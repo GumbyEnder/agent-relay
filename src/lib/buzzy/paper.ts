@@ -91,7 +91,7 @@ function cleanLine(raw: string): string {
   return raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function isInstruction(line: string): boolean {
+export function isInstruction(line: string): boolean {
   return INSTRUCTION.test(line);
 }
 
@@ -544,7 +544,7 @@ function packBody(read: PaperRead, text: string): string {
   return `BZMETA\t${meta}\n${text}`;
 }
 
-function unpackBody(body: string): { sentence: string; question: string | null; gaps: string[]; reply: string; text: string } {
+export function unpackBody(body: string): { sentence: string; question: string | null; gaps: string[]; reply: string; text: string } {
   const nl = body.indexOf("\n");
   const first = nl === -1 ? body : body.slice(0, nl);
   const rest = nl === -1 ? "" : body.slice(nl + 1);

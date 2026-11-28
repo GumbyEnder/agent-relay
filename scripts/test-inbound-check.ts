@@ -162,10 +162,12 @@ async function main() {
     })}::jsonb, now())
   `;
   const paperId = `pp_${run}real0001`;
+  const storedBody = 'BZMETA\t{"sentence":"s","question":null,"gaps":[],"reply":"r"}\n' +
+    "Invoice from Northwind Ltd. Total due $1,250.00 by 2026-12-01. Line item prose that is NOT a confirmed fact.";
   await sql`
     INSERT INTO buzzy_papers (id, user_id, company_id, job_id, session_id, filename, kind, place, body)
     VALUES (${paperId}, ${USER}, ${CO}, ${jobId}, NULL, 'invoice-118.pdf', 'invoice',
-            'the file invoice-118.pdf', ${'BZMETA\t{"sentence":"s","question":null,"gaps":[],"reply":"r"}\n' + "Invoice from Northwind Ltd. Total due $1,250.00 by 2026-12-01. Line item prose that is NOT a confirmed fact."})
+            'the file invoice-118.pdf', ${storedBody})
   `;
   await sql`
     INSERT INTO buzzy_paper_facts (id, paper_id, user_id, company_id, job_id, fact_key, label, value, status, place, original_value)
@@ -204,7 +206,13 @@ async function main() {
   check("the proposed due date is a gap, not a finding",
     !!report && !report.findings.some((f) => f.key === "due") && report.gaps.some((g) => g.key === "due"));
   check("the unknown (blank) date is a gap too", !!report && report.gaps.some((g) => g.key === "date"));
-  check("the paper's prose is never quoted", !!report && !/Line item prose/.test(JSON.stringify(report)));
+  // CR-23: the page's prose may be quoted only as a clause (an exact stored
+  // span), never as a confirmed finding. The fact list is still facts-only.
+  check("no clause becomes a confirmed finding",
+    !!report && !report.findings.some((f) => f.sentence.includes("Line item prose")));
+  check("every clause quote is an exact substring of the stored body",
+    !!report && report.clauses.every((c) => storedBody.includes(c.text)) && report.clauses.length > 0,
+    JSON.stringify(report?.clauses));
   check("every finding has a place", !!report && report.findings.every((f) => f.place.trim().length > 0));
   check("the amount's place is the file it came from",
     !!report && report.findings.find((f) => f.key === "amount")?.place === "the file invoice-118.pdf");

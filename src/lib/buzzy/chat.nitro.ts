@@ -5717,12 +5717,13 @@ export default defineEventHandler(async (event) => {
   }
 
   // ── GET /api/buzzy/papers/:id/check — the inbound check (CR-21) ────────
-  // Facts-only v0: the lines the owner CONFIRMED, each with the place it came
-  // from, what is still unconfirmed, and up to three questions. It reads no
-  // prose (buzzy_papers.body is never selected) and writes nothing — calling it
-  // twice leaves the account byte-identical. A locked PDF has no row at all
-  // (savePaper refuses it before the INSERT), so it is a 404 here like any other
-  // paper that is not on this account.
+  // The lines the owner CONFIRMED, each with the place it came from, what is
+  // still unconfirmed, and up to three questions — plus (CR-23) exact stored
+  // clause quotes picked by the server, never by the model. A quote is what the
+  // page says, never a confirmed line. It writes nothing — calling it twice
+  // leaves the account byte-identical. A locked PDF has no row at all (savePaper
+  // refuses it before the INSERT), so it is a 404 here like any other paper that
+  // is not on this account.
   const paperCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/check$/);
   if (method === "GET" && paperCheck) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
