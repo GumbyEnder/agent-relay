@@ -193,11 +193,53 @@
     return k ? k.charAt(0).toUpperCase() + k.slice(1) : "Card";
   }
 
-  // A read-only card inside a dialog: kind, title, notes, link, optional "Leads to".
+  // The work on a card (a picture, a song, a video, a 3D model), from an address the server
+  // checks every time: only open-boards addresses are ever used here.
+  function mediaView(url, type, kind, title) {
+    var u = str(url);
+    if (!/^\/api\/buzzy\/open-boards\/[A-Za-z0-9_\/-]+$/.test(u)) return null;
+    var t = str(type).toLowerCase();
+    var k = str(kind).toLowerCase();
+    var name = str(title) || "this file";
+    if (/^image\//.test(t) || k === "photo" || k === "image" || k === "picture") {
+      var img = make("img", "obd-media");
+      img.src = u;
+      img.alt = name;
+      img.loading = "lazy";
+      return img;
+    }
+    if (/^audio\//.test(t) || k === "audio" || k === "music") {
+      var au = make("audio", "obd-media");
+      au.controls = true;
+      au.preload = "none";
+      au.src = u;
+      au.setAttribute("aria-label", "Play " + name);
+      return au;
+    }
+    if (/^video\//.test(t) || k === "video") {
+      var v = make("video", "obd-media");
+      v.controls = true;
+      v.preload = "none";
+      v.src = u;
+      v.setAttribute("aria-label", "Play " + name);
+      return v;
+    }
+    var p = make("p", "obd-urlline");
+    var a = make("a", "obd-link", "Open " + name);
+    a.href = u;
+    a.target = "_blank";
+    a.rel = LINK_REL;
+    p.appendChild(a);
+    return p;
+  }
+
+  // A read-only card inside a dialog: kind, title, the work on it, notes, link, optional "Leads to".
   function cardView(c, leadsTo) {
     var box = make("div", "obd-cardview");
     box.appendChild(make("p", "obd-kind", kindWord(c.kind)));
     box.appendChild(make("p", "obd-cardtitle", str(c.title) || "Untitled"));
+    var media = c.fileUrl ? mediaView(c.fileUrl, c.type, c.kind, c.title) : null;
+    if (media) box.appendChild(media);
     if (c.body) box.appendChild(make("p", "obd-notes", str(c.body)));
     var a = webLink(c.url);
     if (a) { var p = make("p", "obd-urlline"); p.appendChild(a); box.appendChild(p); }
@@ -272,6 +314,8 @@
               col.appendChild(make("p", "obd-kind", side[0]));
               var v = side[1] || {};
               col.appendChild(make("p", "obd-cardtitle", str(v.title) || "Untitled"));
+              var m = side[0] === "After" && it.fileUrl ? mediaView(it.fileUrl, v.type, "", v.title) : null;
+              if (m) col.appendChild(m);
               if (v.body) col.appendChild(make("p", "obd-notes", str(v.body)));
               var a = webLink(v.url);
               if (a) { var p = make("p", "obd-urlline"); p.appendChild(a); col.appendChild(p); }
@@ -335,7 +379,9 @@
       into.className = "obd-msg obd-msg--on";
       act(btn, function () { return api("POST", BASE + "/" + enc(handle) + "/" + enc(boardId) + "/build", {}); }, function (data) {
         var b = (data && data.build) || {};
-        notice = "Built on " + (str(b.sourceTitle) || str(b.title) || "that board") + ". It is now in your own conversations.";
+        notice = data && data.already
+          ? "You built on " + (str(b.sourceTitle) || "this board") + " before. Opening your copy."
+          : "Built on " + (str(b.sourceTitle) || str(b.title) || "that board") + ". It is now in your own conversations, with its pictures and music.";
         if (d) d.close();
         load();
         openConversation(b.board, b.title);
@@ -377,7 +423,8 @@
     function boardCard(b, opts) {
       var card = make("div", "obd-card");
       card.appendChild(make("p", "obd-cardtitle", str(b.title) || "Untitled board"));
-      card.appendChild(make("p", "obd-by", "By " + str(b.owner) + " - " + plural(Number(b.cards) || 0, "card", "cards")));
+      card.appendChild(make("p", "obd-by", "By " + str(b.owner) + " - " + plural(Number(b.cards) || 0, "card", "cards") +
+        (Number(b.files) > 0 ? ", with " + plural(Number(b.files), "picture, song or model", "pictures, songs or models") : "")));
       if (opts && opts.why) card.appendChild(make("p", "obd-lead", opts.why));
       var titles = Array.isArray(b.titles) ? b.titles.slice(0, 4) : [];
       if (titles.length) {
@@ -498,7 +545,7 @@
         sec.appendChild(make("p", "obd-note", "Your boards are private. Switch to Open (the privacy button on the Talk bar) to share them."));
       }
       var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine; });
-      if (!others.length) { sec.appendChild(make("p", "obd-note", "Nobody is sharing boards yet.")); return sec; }
+      if (!others.length) { sec.appendChild(make("p", "obd-note", m === "open" ? "Nobody else is sharing boards yet." : "Nobody is sharing boards yet.")); return sec; }
       var grid = make("div", "obd-grid");
       others.forEach(function (b) { grid.appendChild(boardCard(b)); });
       sec.appendChild(grid);

@@ -8,7 +8,7 @@
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
-import { openBoardsRoute } from "./openBoards";
+import { fileHeaders, isFilePath, openBoardsRoute, readFile } from "./openBoards";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -35,12 +35,22 @@ export default defineEventHandler(async (event) => {
   const user = await getSessionUserFromHeaders(headersFromEvent(event));
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
 
+  let which = rest[1] ?? "";
+  try { which = decodeURIComponent(which); } catch { return json(404, { ok: false, error: "Not found", code: "not_found" }); }
+
+  // The work on a shared board (a picture, a song, a 3D model): served as the file itself,
+  // only while it is on a board that is shared, or in a change sent to or by this person.
+  if (isFilePath(which)) {
+    if (method !== "GET" && method !== "HEAD") return json(405, { ok: false, error: "Use GET.", code: "method_not_allowed" });
+    const f = await readFile(await getSql(), user.id, which);
+    if (!f.body) return json(f.status, { ok: false, error: f.error ?? "That file isn't shared.", code: "not_shared" });
+    return new Response(method === "HEAD" ? null : (f.body as unknown as BodyInit), { status: 200, headers: fileHeaders(f) });
+  }
+
   let body: unknown = null;
   if (method === "POST") {
     try { body = await event.req.json(); } catch { /* an empty body is fine for these */ }
   }
-  let which = rest[1] ?? "";
-  try { which = decodeURIComponent(which); } catch { return json(404, { ok: false, error: "Not found", code: "not_found" }); }
   const out = await openBoardsRoute(await getSql(), user.id, method, which, body);
   return json(out.status, out.body);
 });

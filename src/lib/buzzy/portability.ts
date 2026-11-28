@@ -104,6 +104,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   // they sent or were sent.
   buzzy_board_builds: "DELETE FROM buzzy_board_builds WHERE user_id = $1 RETURNING 1",
   buzzy_board_changes: "DELETE FROM buzzy_board_changes WHERE from_user_id = $1 OR to_user_id = $1 RETURNING 1",
+  // Other people's copies of this person's boards are theirs to keep, but the record of
+  // what this person's board said when it was copied is emptied with the account.
+  buzzy_board_builds_sources: "UPDATE buzzy_board_builds SET source_state = '{\"cards\":[],\"lines\":[]}'::jsonb, source_title = '' WHERE source_user_id = $1 RETURNING 1",
   // The privacy mode (0057) and, since 0065, the public handle for shared boards.
   buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",

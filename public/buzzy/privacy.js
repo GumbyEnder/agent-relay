@@ -86,8 +86,11 @@
   var yesBtn = document.getElementById("privacyYes");
   var noBtn = document.getElementById("privacyNo");
   var confirmSaid = ""; // the server's own sentence once it has told us; else the page's copy
-  var CONFIRM_FALLBACK = "Everyone signed in to BeeZilla will be able to see your boards, build on them, and send you changes. " +
-    "Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
+  var CONFIRM_FALLBACK = "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
+    "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
+  // The desktop app has no one to share with: the server says so (openAvailable: false) and
+  // refuses Open there; the question then says why instead of offering a Yes.
+  var openSays = "";
 
   function paint() {
     var mode = read();
@@ -127,7 +130,8 @@
     }).then(function (r) {
       if (r.ok) return { ok: true, status: r.status };
       return r.json().catch(function () { return {}; }).then(function (j) {
-        return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm };
+        return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm,
+          code: j && j.code, error: j && typeof j.error === "string" ? j.error : "" };
       });
     }).catch(function () { return { ok: false, status: 0 }; });
   }
@@ -148,10 +152,13 @@
   function showConfirm(said) {
     if (said) confirmSaid = said;
     if (!confirmBox) return;
-    if (confirmText) confirmText.textContent = confirmSaid || CONFIRM_FALLBACK;
+    if (confirmText) confirmText.textContent = openSays || confirmSaid || CONFIRM_FALLBACK;
     if (confirmErr) { confirmErr.textContent = ""; confirmErr.classList.add("hidden"); }
     confirmBox.classList.remove("hidden");
-    if (yesBtn) { yesBtn.disabled = false; yesBtn.focus(); }
+    if (yesBtn) { yesBtn.classList.toggle("hidden", !!openSays); yesBtn.disabled = false; }
+    if (noBtn) noBtn.textContent = openSays ? "OK" : "Not now";
+    var first = openSays ? noBtn : yesBtn;
+    if (first) first.focus();
   }
   function hideConfirm() {
     if (confirmBox) confirmBox.classList.add("hidden");
@@ -162,10 +169,19 @@
     if (!MODES[mode] || mode === read()) { paint(); return; }
     if (mode === "open") { showConfirm(); return; } // Open always asks first
     hideConfirm();
+    var was = read();
     apply(mode);
     save({ mode: mode }).then(function (res) {
       if (res.confirmNeeded) { showConfirm(res.confirm); return; }
-      if (!res.ok && desc) desc.textContent = MODES[mode].desc + " (Saved in this browser only — couldn't reach your account.)";
+      if (res.ok) return;
+      if (was === "open") {
+        // Leaving Open did not reach the account, so the boards are still shared: say so
+        // plainly and show Open again rather than a mode that isn't true.
+        apply("open");
+        if (desc) desc.textContent = "That did not save, so your boards are still shared. Please try again.";
+        return;
+      }
+      if (desc) desc.textContent = MODES[mode].desc + " (Saved in this browser only — couldn't reach your account.)";
     });
   }
 
@@ -180,6 +196,7 @@
         if (on) on.focus();
         return;
       }
+      if (res.code === "not_available_here" && res.error) { openSays = res.error; showConfirm(); return; }
       if (confirmErr) {
         confirmErr.textContent = "Sorry, that did not save, so nothing is shared and you are still on " + MODES[read()].label + ". Please try again.";
         confirmErr.classList.remove("hidden");
@@ -202,6 +219,7 @@
     .then(function (j) {
       if (!j || !j.ok || !MODES[j.mode]) return;
       if (j.confirm) confirmSaid = j.confirm;
+      if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
       var local = null;

@@ -5,6 +5,7 @@ DROP INDEX IF EXISTS buzzy_board_changes_waiting;
 DROP INDEX IF EXISTS buzzy_board_changes_from;
 DROP INDEX IF EXISTS buzzy_board_changes_to;
 DROP TABLE IF EXISTS buzzy_board_changes;
+DROP INDEX IF EXISTS buzzy_board_builds_once;
 DROP INDEX IF EXISTS buzzy_board_builds_source;
 DROP INDEX IF EXISTS buzzy_board_builds_board;
 DROP TABLE IF EXISTS buzzy_board_builds;

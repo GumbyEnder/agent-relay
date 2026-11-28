@@ -504,7 +504,7 @@
   {
     "id": "sk-024",
     "q": "What are the privacy modes?",
-    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Your own work stays private. Lockdown: no web lookups, no music, picture or 3D makers, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Your own work stays private. Lockdown: no web lookups, no music, picture or 3D makers, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
@@ -550,7 +550,7 @@
   {
     "id": "sk-026",
     "q": "What happens to my work in Open mode?",
-    "a": "Your boards are shared with everyone signed in to BeeZilla. They can build on a board (a copy in their own account, so yours is never changed) and send you back changes. Only additions and improvements come back, never removals, and nothing changes on your board unless you accept it. You can decline any change, and leaving Open stops the sharing at once.",
+    "a": "Your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla. They can build on a board (a copy in their own account, so yours is never changed) and send you back changes. Only additions and improvements come back, never removals, and nothing changes on your board unless you accept it. If you changed a card since, your version stays and theirs is added beside it. You can decline any change, and leaving Open stops the sharing at once.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",

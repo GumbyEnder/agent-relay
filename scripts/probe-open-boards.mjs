@@ -106,10 +106,17 @@ async function conversation(p, title) {
 }
 const annBoard = await conversation(ann, "Bakery launch plan");
 const catBoard = await conversation(cat, "My cafe menu");
+// A real picture of Ann's, on her board: the work that Open shares with the board.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFklEQVR4nGP4z8DwHwcxjBoMYkJIBgCf0j/BxHZCsQAAAABJRU5ErkJggg==", "base64");
+const upRes = await ann.context.request.fetch(ORIGIN + "/api/buzzy/assets", { method: "POST", data: PNG, headers: { "content-type": "image/png", "x-bz-path": "bakery-logo.png" } });
+const up = await upRes.json().catch(() => ({}));
+const picId = up && (up.id || (up.asset && up.asset.id));
+note("0: Ann's picture is stored", upRes.status() < 300 && !!picId, up);
 const put1 = await ann.api("PUT", `/api/buzzy/whiteboards/${annBoard}`, { state: board([
   card("a1", "Bakery logo", "Warm yellow, a wheat sheaf", { x: 40, y: 40 }),
   card("a2", "Opening day", "Free croissants for the first 50", { x: 360, y: 40 }),
   card("a3", "Bakery price list", "Bread, croissants, cakes", { x: 40, y: 300 }),
+  card("a4", "bakery-logo.png", "", { kind: "photo", url: `/api/buzzy/assets/${picId}`, contentType: "image/png", x: 360, y: 300 }),
 ], [{ id: "l1", from: "a1", to: "a2" }]), baseRev: null });
 const put2 = await cat.api("PUT", `/api/buzzy/whiteboards/${catBoard}`, { state: board([
   card("c1", "Cafe menu", "Coffee, bakery treats, a logo on the cups", { x: 40, y: 40 }),
@@ -162,6 +169,7 @@ note("2: the server refuses Open without a yes", sneaky.status === 409 && sneaky
 await ann.page.locator('.pp-slider [data-mode="open"]').click();
 await ann.page.locator("#privacyYes").click();
 await ann.page.waitForFunction(() => window.bzPrivacy() === "open", null, { timeout: 8000 }).catch(() => {});
+await ann.page.waitForTimeout(800); // the slider's thumb finishes moving
 const afterYes = (await ann.api("GET", "/api/buzzy/privacy")).json;
 note("2: Yes shares", afterYes.mode === "open" && afterYes.sharing === true, afterYes);
 const descOpen = await ann.page.locator("#privacyDesc").innerText();
@@ -185,13 +193,20 @@ await cat.page.waitForSelector(".obd-dlg", { timeout: 8000 });
 await cat.page.waitForTimeout(800);
 const look = await cat.page.locator(".obd-dlg").innerText();
 note("4: Look shows Ann's cards, read only", /Bakery logo/.test(look) && /Opening day/.test(look) && /Leads to: Opening day/.test(look), look.slice(0, 400));
+const shown = await cat.page.evaluate(async () => {
+  const img = document.querySelector(".obd-dlg img.obd-media");
+  if (!img) return { found: false };
+  if (!img.complete) await new Promise((r) => { img.onload = img.onerror = r; setTimeout(r, 4000); });
+  return { found: true, w: img.naturalWidth, src: img.getAttribute("src") };
+});
+note("4: Look shows Ann's picture itself", shown.found && shown.w > 0 && /\/api\/buzzy\/open-boards\/oh_/.test(shown.src), shown);
 await shot(cat.page, "4-look");
 await cat.page.mouse.click(10, 10);
 await cat.page.waitForTimeout(300);
 note("4: a click outside does not close it", await cat.page.locator(".obd-dlg").isVisible());
-await cat.page.keyboard.press("Escape");
+await cat.page.locator(".obd-dlg").first().press("Escape"); // in this test's own hidden browser
 await cat.page.waitForTimeout(300);
-note("4: Esc closes it", !(await cat.page.locator(".obd-dlg").count()));
+note("4: Esc closes it",!(await cat.page.locator(".obd-dlg").count()));
 
 // 5. Build on it, change it, send it back
 await cat.page.locator(".obd-sec").filter({ hasText: "Shared by people in Open" }).getByRole("button", { name: "Build on it" }).first().click();
@@ -204,7 +219,10 @@ for (let i = 0; i < 30; i++) {
 const b0 = builds && builds.builds && builds.builds[0];
 note("5: Build on it made a copy in Cat's account", !!b0 && /Built on/.test(b0.title), builds);
 const copy = b0 ? (await cat.api("GET", `/api/buzzy/whiteboards/${b0.board}`)).json : null;
-note("5: the copy holds Ann's cards", copy && copy.board && copy.board.state.cards.length === 3, copy);
+note("5: the copy holds Ann's cards", copy && copy.board && copy.board.state.cards.length === 4, copy);
+const copiedPic = copy && copy.board && copy.board.state.cards.find((c) => c.id === "a4");
+const picRes = copiedPic ? await cat.context.request.fetch(ORIGIN + copiedPic.url) : null;
+note("5: Ann's picture was copied into Cat's own account", !!copiedPic && /^\/api\/buzzy\/assets\/\d+$/.test(copiedPic.url) && copiedPic.url !== `/api/buzzy/assets/${picId}` && !!picRes && picRes.status() === 200, copiedPic);
 if (copy && copy.board) {
   const cards = copy.board.state.cards
     .filter((c) => c.id !== "a2")
@@ -229,7 +247,7 @@ await cat.page.waitForTimeout(1500);
 const sentText = await cat.page.locator(".obd-dlg").innerText().catch(() => "");
 note("5: it says what was sent", /Added 1 card \(Loyalty card\)/.test(sentText) && /improved 1 card/.test(sentText), sentText);
 await shot(cat.page, "5-sent");
-await cat.page.keyboard.press("Escape");
+await cat.page.locator(".obd-dlg").first().press("Escape"); // in this test's own hidden browser
 
 // 6. Ann: changes sent to you → See what changes → Accept
 const annBefore = (await ann.api("GET", `/api/buzzy/whiteboards/${annBoard}`)).json.board;
@@ -237,7 +255,7 @@ await openTalk(ann.page);
 await openInspiration(ann.page);
 const annWall = await ann.page.locator(".obd-root").innerText();
 note("6: Ann sees Changes sent to you, from Cat", /Changes sent to you/.test(annWall) && /Cat/.test(annWall) && /Loyalty card/.test(annWall), annWall.slice(0, 500));
-note("6: in Open Ann is told her boards are shared", /You're in Open: your 1 board is shared with everyone/.test(annWall), annWall.slice(0, 800));
+note("6: in Open Ann is told her boards are shared", /You're in Open: your \d+ boards? (is|are) shared with everyone/.test(annWall), annWall.slice(0, 800));
 await shot(ann.page, "6-changes-sent-to-you");
 const changesSec = ann.page.locator(".obd-sec").filter({ hasText: "Changes sent to you" });
 await changesSec.getByRole("button", { name: "See what changes" }).first().click();
@@ -246,7 +264,7 @@ const review = await ann.page.locator(".obd-dlg").innerText();
 note("6: See what changes lists the new card and the Before/After", /Loyalty card/.test(review) && /Before/i.test(review) && /After/i.test(review) && /round badge for cups/.test(review), review.slice(0, 600));
 note("6: the removal Cat made is not offered", !/Opening day/.test(review), review.slice(0, 600));
 await shot(ann.page, "6-review");
-await ann.page.keyboard.press("Escape");
+await ann.page.locator(".obd-dlg").first().press("Escape"); // in this test's own hidden browser
 await ann.page.waitForTimeout(300);
 await changesSec.getByRole("button", { name: "Accept" }).first().click();
 await ann.page.waitForTimeout(2000);

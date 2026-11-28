@@ -33,9 +33,10 @@ UPDATE buzzy_privacy_mode SET mode = 'advocate', updated_at = now()
   WHERE mode = 'open' AND open_since IS NULL;
 ALTER TABLE buzzy_privacy_mode ALTER COLUMN mode SET DEFAULT 'advocate';
 
--- "Build on your work": a copy of someone's open board, made into a new conversation in
--- the builder's account. source_state is the board as it was copied, so what the builder
--- added or improved since can be told apart from what they started with.
+-- "Build on your work": a copy of someone's open board (and the files on it), made into a
+-- new conversation in the builder's account. source_state is the copy as it started (and,
+-- after each answered offer, with that offer folded in), so what the builder added or
+-- improved since can be told apart from what was already offered.
 CREATE TABLE IF NOT EXISTS buzzy_board_builds (
   id              TEXT PRIMARY KEY,               -- bb_ + 16 hex
   user_id         TEXT NOT NULL,                  -- the builder
@@ -48,11 +49,14 @@ CREATE TABLE IF NOT EXISTS buzzy_board_builds (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS buzzy_board_builds_board ON buzzy_board_builds (user_id, board_id);
+-- One copy per person and board: asking again opens the copy they have.
+CREATE UNIQUE INDEX IF NOT EXISTS buzzy_board_builds_once ON buzzy_board_builds (user_id, source_user_id, source_board_id);
 CREATE INDEX IF NOT EXISTS buzzy_board_builds_source ON buzzy_board_builds (source_user_id, source_board_id);
 
 -- "Send you back positive changes": what a builder added or improved, offered to the
 -- board's owner. Nothing reaches the owner's board until they choose Accept, and nothing of
--- theirs is ever removed by one (removals are not sent).
+-- theirs is ever removed by one (removals are not sent). Each send is its own row: one still
+-- waiting becomes 'replaced', so an Accept always names exactly the offer the owner saw.
 CREATE TABLE IF NOT EXISTS buzzy_board_changes (
   id            TEXT PRIMARY KEY,                 -- bc_ + 16 hex
   build_id      TEXT NOT NULL,
@@ -64,13 +68,13 @@ CREATE TABLE IF NOT EXISTS buzzy_board_changes (
   changes       JSONB NOT NULL,
   summary       TEXT NOT NULL DEFAULT '',
   note          TEXT NOT NULL DEFAULT '',
-  status        TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'accepted', 'declined')),
+  status        TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'accepted', 'declined', 'replaced')),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS buzzy_board_changes_to ON buzzy_board_changes (to_user_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS buzzy_board_changes_from ON buzzy_board_changes (from_user_id, created_at DESC);
--- One waiting offer per build: sending again replaces it.
+-- One waiting offer per build.
 CREATE UNIQUE INDEX IF NOT EXISTS buzzy_board_changes_waiting
   ON buzzy_board_changes (build_id) WHERE status = 'waiting';

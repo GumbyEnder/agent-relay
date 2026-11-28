@@ -21,17 +21,23 @@ the slider and when hovering each choice, and each mode does what its sentence s
 - **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
   read and answered (that sends nothing).
-- **Open** — the person's boards are readable by everyone signed in to BeeZilla, live, as text
-  (never a private file path, drawing, node setting or the conversation). Anyone can **build on**
-  a board (a copy in their own account, as a new conversation) and **send back** what they added
-  or improved. Removals are never sent. Nothing reaches the owner's board until they accept, and
-  Accept keeps the board as it was in its history.
+- **Open** — the person's boards, and the work on them (the pictures, music, videos and 3D
+  models their cards hold), can be seen by everyone signed in to BeeZilla, live (never a
+  drawing, node setting, a file that is not on a shared board, an id or email, or the
+  conversation). Anyone can **build on** a board (a copy, files included, in their own account,
+  as a new conversation; one copy per person and board) and **send back** what they added or
+  improved. Removals are never sent, and instruction cards (agent.md, skills, API and browser
+  nodes) never change by an offer: a change to one arrives as a note to read. Each send is its
+  own offer, so the owner accepts exactly what they looked at. Nothing reaches the owner's board
+  until they accept; Accept never writes over a card they changed since (the suggestion goes
+  beside it), and keeps the board as it was in its history. An answered offer is not sent again.
 
 Because Open now shares, two things follow:
 
 1. **Everyone starts on Advocate** (website and desktop app), and **choosing Open asks first**
    ("Share your boards with everyone?" · Yes, share my boards · Not now). The server refuses Open
-   without that yes (`confirm: true`), so no page, voice command or script can skip it. This keeps
+   without that yes (`confirm: true`), so no page, voice command or script can skip it.
+   The desktop app has no one to share with, so it does not offer Open at all. This keeps
    the owner's 2026-11-21 rule for page links ("a little pop-up to say yes and confirm before
    they do that").
 2. **Nobody was moved into sharing.** A saved Open from before (when it meant "nothing is
