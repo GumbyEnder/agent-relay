@@ -499,10 +499,28 @@ await ok("a memory card is an instruction too: a change to it arrives as a note"
 await ok("two Build presses at once make one copy", async () => {
   await person("ivy", "Ivy");
   const [a, b] = await Promise.all([route("ivy", "POST", `${gusHandle}/s_gus/build`, {}), route("ivy", "POST", `${gusHandle}/s_gus/build`, {})]);
-  assert.deepEqual([a.status, b.status].sort(), [200, 201], JSON.stringify([a.body, b.body]));
-  assert.equal((a.body.build as { board: string }).board, (b.body.build as { board: string }).board);
+  const made = [a, b].find((r) => r.status === 201)!;
+  const other = [a, b].find((r) => r !== made)!;
+  assert.ok(made, JSON.stringify([a.body, b.body]));
+  assert.ok(other.status === 409 || (other.status === 200 && (other.body.build as { board: string }).board === (made.body.build as { board: string }).board), JSON.stringify(other.body));
   const n = (await db.query("SELECT count(*)::int AS n FROM buzzy_sessions WHERE user_id = 'ivy'")).rows[0] as { n: number };
   assert.equal(n.n, 1, "no stray conversation");
+  const again = await route("ivy", "POST", `${gusHandle}/s_gus/build`, {});
+  assert.equal(again.body.already, true, "once made, asking again opens it");
+});
+
+await ok("a press while the copy is still being made does not make a second copy", async () => {
+  await person("jo", "Jo");
+  // A copy claimed a moment ago whose conversation doesn't exist yet: another press is still making it.
+  await db.query(`INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_state) VALUES ('bb_00000000000000aa', 'jo', 'sess_inflight', 'gus', 's_gus', '{"cards":[],"lines":[]}')`);
+  const r = await route("jo", "POST", `${gusHandle}/s_gus/build`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, "busy");
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM buzzy_board_builds WHERE user_id = 'jo'")).rows[0]!.n, 1, "the copy being made is left alone");
+  // An old claim whose conversation was deleted is cleared, and a new copy is made.
+  await db.query(`UPDATE buzzy_board_builds SET created_at = now() - interval '1 hour' WHERE id = 'bb_00000000000000aa'`);
+  const r2 = await route("jo", "POST", `${gusHandle}/s_gus/build`, {});
+  assert.equal(r2.status, 201, JSON.stringify(r2.body));
 });
 
 await ok("an answered offer is never offered again", async () => {

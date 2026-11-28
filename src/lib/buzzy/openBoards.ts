@@ -114,6 +114,7 @@ export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
   "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
 export const OPEN_NOT_HERE = "Open shares boards on beezilla.net. The desktop app has no one to share with, so it stays private here.";
+const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
   lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
   local: "Sharing boards works on beezilla.net. The desktop app has no one to share with.",
@@ -427,15 +428,18 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
   if (!src) return reply(404, { ok: false, error: SAYS.notShared, code: "not_shared" });
   if (src.user_id === userId) return reply(409, { ok: false, error: "That board is already yours.", code: "already_yours" });
   // One copy per person and board: asking again opens the copy they have.
-  const had = await sql<BuildRow & { title: string | null; alive: boolean }>`
-    SELECT b.*, s.title, (s.id IS NOT NULL) AS alive FROM buzzy_board_builds b
+  const had = await sql<BuildRow & { title: string | null; alive: boolean; stale: boolean }>`
+    SELECT b.*, s.title, (s.id IS NOT NULL) AS alive, (b.created_at < now() - interval '2 minutes') AS stale FROM buzzy_board_builds b
     LEFT JOIN buzzy_sessions s ON s.id = b.board_id AND s.user_id = b.user_id
     WHERE b.user_id = ${userId} AND b.source_user_id = ${src.user_id} AND b.source_board_id = ${src.session_id} LIMIT 1`;
   if (had[0]?.alive) {
     const h = had[0];
     return reply(200, { ok: true, already: true, build: { id: h.id, board: h.board_id, title: clip(h.title, 120) || "Built on: " + h.source_title, sourceTitle: h.source_title, owner: shownName(src.name) } });
   }
-  if (had[0]) await sql`DELETE FROM buzzy_board_builds WHERE id = ${had[0].id}`; // its conversation was deleted
+  // A copy still being made (another press a moment ago) is left to finish; one whose
+  // conversation was deleted is cleared so a new copy can be made.
+  if (had[0] && !had[0].stale) return reply(409, { ok: false, error: BUSY_COPY, code: "busy" });
+  if (had[0]) await sql`DELETE FROM buzzy_board_builds WHERE id = ${had[0].id}`;
   const count = await sql<{ n: string | number }>`SELECT count(*) AS n FROM buzzy_board_builds WHERE user_id = ${userId}`;
   if (Number(count[0]?.n ?? 0) >= MAX_BUILDS) {
     return reply(429, { ok: false, error: `You have built on ${MAX_BUILDS} boards already.`, code: "too_many_builds" });
@@ -450,9 +454,12 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     VALUES (${id}, ${userId}, ${sessionId}, ${src.user_id}, ${src.session_id}, ${sourceTitle}, ${Number(src.rev)}, '{"cards":[],"lines":[]}'::jsonb)
     ON CONFLICT DO NOTHING RETURNING id`;
   if (!claimed.length) {
-    const other = await sql<{ id: string; board_id: string }>`
-      SELECT id, board_id FROM buzzy_board_builds WHERE user_id = ${userId} AND source_user_id = ${src.user_id} AND source_board_id = ${src.session_id} LIMIT 1`;
-    if (!other[0]) return reply(409, { ok: false, error: "Try that again in a moment.", code: "busy" });
+    const other = await sql<{ id: string; board_id: string; alive: boolean }>`
+      SELECT b.id, b.board_id, (s.id IS NOT NULL) AS alive FROM buzzy_board_builds b
+      LEFT JOIN buzzy_sessions s ON s.id = b.board_id AND s.user_id = b.user_id
+      WHERE b.user_id = ${userId} AND b.source_user_id = ${src.user_id} AND b.source_board_id = ${src.session_id} LIMIT 1`;
+    // The other press is still making the copy: say so rather than name a conversation that isn't there yet.
+    if (!other[0]?.alive) return reply(409, { ok: false, error: BUSY_COPY, code: "busy" });
     return reply(200, { ok: true, already: true, build: { id: other[0].id, board: other[0].board_id, title: clip("Built on: " + sourceTitle, 120), sourceTitle, owner: shownName(src.name) } });
   }
   try {
@@ -465,6 +472,7 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     if (c.file !== undefined && files < MAX_BUILD_FILES && bytes < MAX_BUILD_FILE_BYTES) {
       const copied = await copyFile(sql, src.user_id, c.file, userId);
       if (copied) { file = copied.id; files++; bytes += copied.bytes; }
+      await sql`UPDATE buzzy_board_builds SET created_at = now() WHERE id = ${id}`;
     }
     cards.push(boardCardOf(c, file));
   }
@@ -488,10 +496,19 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
   // What the builder starts from, as the builder's own copy sees it: what they add or
   // improve later is told apart from this.
   const sourceJson = JSON.stringify(openStateOf(clean.state));
-  await sql`UPDATE buzzy_board_builds SET source_state = ${sourceJson}::jsonb WHERE id = ${id}`;
+  const kept = await sql<{ id: string }>`UPDATE buzzy_board_builds SET source_state = ${sourceJson}::jsonb WHERE id = ${id} RETURNING id`;
+  if (!kept.length) {
+    await sql`DELETE FROM buzzy_whiteboard_versions WHERE user_id = ${userId} AND session_id = ${sessionId}`;
+    await sql`DELETE FROM buzzy_whiteboards WHERE user_id = ${userId} AND session_id = ${sessionId}`;
+    await sql`DELETE FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}`;
+    return reply(409, { ok: false, error: BUSY_COPY, code: "busy" });
+  }
   return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files } });
   } catch (e) {
     await sql`DELETE FROM buzzy_board_builds WHERE id = ${id}`;
+    await sql`DELETE FROM buzzy_whiteboard_versions WHERE user_id = ${userId} AND session_id = ${sessionId}`;
+    await sql`DELETE FROM buzzy_whiteboards WHERE user_id = ${userId} AND session_id = ${sessionId}`;
+    await sql`DELETE FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}`;
     throw e;
   }
 }
