@@ -10,7 +10,11 @@
  *   5. every finding carries a place — a confirmed line with no place is named
  *      in `uncited` and never quoted;
  *   6. the tool gate: "paper" is on the union, check_paper is free / read-only /
- *      no egress, and it is offered only while a paper is on the job.
+ *      no egress, and it is offered only while a paper is on the job;
+ *   7. the tap writes obligation and question cards onto job.data.board, is
+ *      idempotent, leaves a moved card where the owner put it, creates the four
+ *      columns on a boardless job, and refuses a Sketch canvas by name instead of
+ *      overwriting it — and the GET still writes nothing after cards exist.
  *
  * Runs the REAL module against the REAL migrations on PGlite, so the SQL and the
  * rules are checked against each other rather than against my memory of them.
@@ -24,6 +28,7 @@ import {
   inboundCheck,
   inboundReport,
   inboundCards,
+  inboundWriteCards,
   INBOUND_COLUMNS,
   INBOUND_NO_FACTS,
   INBOUND_NOTE,
@@ -117,13 +122,23 @@ async function main() {
   check("…it is named in uncited", odd.uncited.length === 1 && odd.uncited[0].key === "amount");
   check("…and it is not also called a gap (that would be false)", !odd.gaps.some((g) => g.key === "amount"));
 
-  // Cards: built here, written nowhere. Findings wait; questions need you; a gap is no card.
+  // Cards: built here, written by the tap. An OBLIGATION waits; a fact
+  // (parties, date) is not work and makes no card; a question needs you; a gap
+  // is no card at all.
   const cards = inboundCards(gapped);
   check("cards use the four board columns", cards.every((c) => (INBOUND_COLUMNS as readonly string[]).includes(c.column)));
   check("a confirmed obligation waits", cards.some((c) => c.column === "Waiting"));
   check("a question needs you", cards.filter((c) => c.column === "Needs you").length === gapped.questions.length);
   check("a gap makes no card", cards.length === gapped.findings.length + gapped.questions.length);
   check("card ids are deterministic", JSON.stringify(inboundCards(gapped)) === JSON.stringify(cards));
+
+  // The case the first head missed (10628): a five-line report. amount, asked and
+  // due are the obligations; parties and date are facts about the paper.
+  const fiveCards = inboundCards(full);
+  check("a five-line report makes three Waiting cards", fiveCards.length === 3 && fiveCards.every((c) => c.column === "Waiting"),
+    JSON.stringify(fiveCards.map((c) => c.id)));
+  check("…amount, asked and due only", fiveCards.map((c) => c.id.split(":").pop()).join() === "amount,asked,due");
+  check("…no card for parties or date", !fiveCards.some((c) => /:(parties|date)$/.test(c.id)));
 
   // ── 2. the real queries, on the real schema ────────────────────────────
   await sql`
@@ -257,14 +272,31 @@ async function main() {
 
   // ── 7. the route, and the two files that must stay as they were ────────
   const routeSrc = src("src/lib/buzzy/chat.nitro.ts");
-  check("chat.nitro.ts imports inboundCheck", /import \{ inboundCheck \} from "\.\/inboundCheck"/.test(routeSrc));
+  check("chat.nitro.ts imports inboundCheck", /import \{ inboundCheck \} from "\.\/inboundCheck"/.test(routeSrc) ||
+    /import \{ inboundCheck, inboundWriteCards \} from "\.\/inboundCheck"/.test(routeSrc));
   check("GET /api/buzzy/papers/:id/check is wired", /method === "GET" && paperCheck/.test(routeSrc));
   check("the check route sits before the unmatched-route 404",
     routeSrc.indexOf('method === "GET" && paperCheck') > 0 &&
       routeSrc.indexOf('method === "GET" && paperCheck') < routeSrc.indexOf("unmatched /api/buzzy route"));
+  // The tap: POST /api/buzzy/papers/:id/check/cards, signed in, after the lines
+  // route (whose anchored regex cannot swallow /check/cards) and before the 404.
+  check("POST /api/buzzy/papers/:id/check/cards is wired", /method === "POST" && paperCheckCards/.test(routeSrc));
+  check("the tap route is ordered after the lines route and before the 404",
+    routeSrc.indexOf('method === "POST" && paperCheckCards') > routeSrc.indexOf('method === "POST" && paperLine') &&
+      routeSrc.indexOf('method === "POST" && paperCheckCards') < routeSrc.indexOf("unmatched /api/buzzy route"));
+  const tapRegion = routeSrc.slice(routeSrc.indexOf("const paperCheckCards"), routeSrc.indexOf("POST /api/buzzy/review"));
+  check("the tap refuses a signed-out caller before it writes",
+    /getSessionUserFromHeaders/.test(tapRegion) && tapRegion.indexOf("getSessionUserFromHeaders") < tapRegion.indexOf("inboundWriteCards"));
+  check("the GET /check route does not write", !/inboundWriteCards/.test(
+    routeSrc.slice(routeSrc.indexOf('const paperCheck = path.match'), routeSrc.indexOf('const paperCheckCards'))));
 
   const moduleSrc = src("src/lib/buzzy/inboundCheck.ts");
-  check("the module writes nothing", !/\b(INSERT\s+INTO|UPDATE\s+buzzy|DELETE\s+FROM)\b/i.test(moduleSrc));
+  // The read is still write-free; the tap is the one write, and it comes after
+  // the read functions in the file.
+  check("the module's only write is the tap", (moduleSrc.match(/UPDATE buzzy_jobs/g) ?? []).length === 1 &&
+    moduleSrc.indexOf("UPDATE buzzy_jobs") > moduleSrc.indexOf("export async function inboundWriteCards"));
+  check("the module never inserts or deletes", !/\b(INSERT\s+INTO|DELETE\s+FROM)\b/i.test(moduleSrc));
+  check("the tap does not open an execution board", !/ensureExecutionBoard|buzzy_missions|honey_drops|honeyDrops/.test(moduleSrc));
   check("the module never selects the paper body", !/\bbody\b/.test(moduleSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")));
   check("the module imports no arithmetic checker", !/from "\.\/review"|from "\.\/calc"/.test(moduleSrc));
 
@@ -275,6 +307,142 @@ async function main() {
   const registrySrc = src("src/lib/buzzy/toolRegistry.ts");
   check('the gate union gained "paper"', /export type ToolGate = "always" \| "draft" \| "browser" \| "paper"/.test(registrySrc));
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
+
+  // ── 8. the tap: cards onto job.data.board, and nowhere else ────────────
+  const canon = (v: unknown): string => {
+    if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+    if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      return "{" + Object.keys(o).sort().map((k) => JSON.stringify(k) + ":" + canon(o[k])).join(",") + "}";
+    }
+    return JSON.stringify(v);
+  };
+  const jobData = async (id: string) =>
+    JSON.parse((await sql`SELECT data::text AS d FROM buzzy_jobs WHERE id = ${id}`)[0].d as string) as Record<string, unknown>;
+  const boardOf = (d: Record<string, unknown>) => (d.board ?? null) as Record<string, unknown[]> | null;
+  const cardIds = (b: Record<string, unknown[]> | null) =>
+    b ? INBOUND_COLUMNS.flatMap((c) => (b[c] ?? []).map((x) => String((x as { id?: unknown })?.id ?? ""))) : [];
+  const paperOn = async (job: string | null, id: string, confirmed: Array<[string, string, string]>) => {
+    await sql`
+      INSERT INTO buzzy_papers (id, user_id, company_id, job_id, session_id, filename, kind, place, body)
+      VALUES (${id}, ${USER}, ${CO}, ${job}, NULL, 'note.pdf', 'letter', 'the file note.pdf',
+              ${'BZMETA\t{"sentence":"s","question":null,"gaps":[],"reply":"r"}\nprose that is NOT a confirmed fact'})
+    `;
+    for (const [key, label, value] of confirmed) {
+      await sql`
+        INSERT INTO buzzy_paper_facts (id, paper_id, user_id, company_id, job_id, fact_key, label, value, status, place, original_value)
+        VALUES (${`pf_${run}_${id.slice(-8)}_${key}`}, ${id}, ${USER}, ${CO}, ${job}, ${key}, ${label}, ${value}, 'confirmed', 'the file note.pdf', ${value})
+      `;
+    }
+  };
+
+  const emptyBoard = { Waiting: [], Working: [], "Needs you": [], Done: [] };
+  check("the job starts on an empty Talk board",
+    canon(boardOf(await jobData(jobId))) === canon(emptyBoard), JSON.stringify(boardOf(await jobData(jobId))));
+
+  // The GET, twice, on the job this is about: no write at all.
+  const preTap = await jobData(jobId);
+  await inboundCheck(sql, USER, paperId);
+  await inboundCheck(sql, USER, paperId);
+  check("two GETs still write nothing with the tap in the file",
+    canon(await jobData(jobId)) === canon(preTap));
+
+  // POST 1: parties/amount/asked confirmed → 2 obligation cards + 2 questions.
+  const tap1 = await inboundWriteCards(sql, USER, paperId);
+  const afterTap1 = await jobData(jobId);
+  check("POST writes the cards", tap1.ok === true, JSON.stringify(tap1));
+  check("…onto job.data.board", canon(boardOf(afterTap1)) === canon(tap1.ok ? tap1.board : null),
+    `${JSON.stringify(boardOf(afterTap1))} vs ${JSON.stringify(tap1.ok ? tap1.board : null)}`);
+  check("…the obligations wait (amount, asked)", cardIds(boardOf(afterTap1)).filter((i) => i.startsWith(`inbound:${paperId}:`) && !/:q\d+$/.test(i)).join() === `inbound:${paperId}:amount,inbound:${paperId}:asked`,
+    cardIds(boardOf(afterTap1)).join());
+  check("…the questions need you", (boardOf(afterTap1)?.["Needs you"] ?? []).length === 2,
+    JSON.stringify(boardOf(afterTap1)?.["Needs you"]));
+  check("…no card for the parties fact", !cardIds(boardOf(afterTap1)).some((i) => /:(parties|date)$/.test(i)));
+  check("…the tap reports four new cards", tap1.ok && tap1.written === 4 && tap1.kept === 0 && tap1.createdBoard === false);
+
+  // POST 2: the same paper again. Same ids, no duplicates, no second write — and
+  // not even an updated_at bump, because nothing on the board actually changed.
+  const updatedBeforeTap2 = (await sql`SELECT updated_at::text AS t FROM buzzy_jobs WHERE id = ${jobId}`)[0].t;
+  const tap2 = await inboundWriteCards(sql, USER, paperId);
+  const afterTap2 = await jobData(jobId);
+  const updatedAfterTap2 = (await sql`SELECT updated_at::text AS t FROM buzzy_jobs WHERE id = ${jobId}`)[0].t;
+  check("a second POST is idempotent (writes 0)", tap2.ok && tap2.written === 0 && tap2.kept === 4, JSON.stringify(tap2));
+  check("…the board is unchanged", canon(afterTap2) === canon(afterTap1));
+  check("…and job.updated_at is not bumped for no change", updatedBeforeTap2 === updatedAfterTap2,
+    `${updatedBeforeTap2} vs ${updatedAfterTap2}`);
+  const ids = cardIds(boardOf(afterTap2));
+  check("…no duplicate card ids", ids.length === new Set(ids).size, ids.join());
+
+  // GET after the write: the read still touches nothing (board or updated_at).
+  await inboundCheck(sql, USER, paperId);
+  check("GET /check writes nothing after cards exist", canon(await jobData(jobId)) === canon(afterTap2));
+
+  // Another account: 404, board untouched.
+  const otherTap = await inboundWriteCards(sql, OTHER, paperId);
+  check("another user's paper is 404 and writes nothing",
+    otherTap.ok === false && otherTap.status === 404 && canon(await jobData(jobId)) === canon(afterTap2), JSON.stringify(otherTap));
+
+  // A paper with nothing confirmed: the read's sentence, and no write.
+  const unreadTap = await inboundWriteCards(sql, USER, unreadId);
+  check("no_confirmed_fact writes nothing (200)", unreadTap.ok === false && unreadTap.status === 200 &&
+    unreadTap.code === "no_confirmed_fact" && unreadTap.error === INBOUND_NO_FACTS, JSON.stringify(unreadTap));
+  check("…the job is untouched", canon(await jobData(jobId)) === canon(afterTap2));
+
+  // A job with no board at all: the four columns are created, beside its own keys.
+  const jobFresh = `job_${run}noboard`;
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${jobFresh}, ${USER}, NULL, 'Fresh job', 'Not started', ${CO},
+            ${JSON.stringify({ title: "Fresh job", status: "Not started" })}::jsonb, now())
+  `;
+  const paperFresh = `pp_${run}fresh001`;
+  await paperOn(jobFresh, paperFresh, [["amount", "The amount", "$80.00"]]);
+  const tapFresh = await inboundWriteCards(sql, USER, paperFresh);
+  const freshData = await jobData(jobFresh);
+  check("a job with no board gets the four columns", tapFresh.ok && tapFresh.createdBoard === true &&
+    INBOUND_COLUMNS.every((c) => Array.isArray(boardOf(freshData)?.[c])), JSON.stringify(tapFresh));
+  check("…and the cards", tapFresh.ok && cardIds(boardOf(freshData)).includes(`inbound:${paperFresh}:amount`), JSON.stringify(boardOf(freshData)));
+  check("…and the job's own keys survive", freshData.title === "Fresh job" && freshData.status === "Not started");
+  check("…it does not open an execution, mission or spend surface",
+    !Object.keys(freshData).some((k) => /^(execution|mission|missions|spend)$/i.test(k)) &&
+      !Object.keys(afterTap2).some((k) => /^(execution|mission|missions|spend)$/i.test(k)),
+    Object.keys(freshData).join());
+
+  // A Sketch canvas keeps job.data.board for its own document. The tap refuses
+  // by name and leaves it byte-identical rather than overwrite it.
+  const jobCanvas = `job_${run}canvas1`;
+  const canvas = { w: 1, h: 1, bg: "#141414", raster: null, strokes: [], images: [], order: [] };
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${jobCanvas}, ${USER}, NULL, 'Sketch job', 'Not started', ${CO},
+            ${JSON.stringify({ title: "Sketch job", board: canvas })}::jsonb, now())
+  `;
+  const paperCanvas = `pp_${run}canvas01`;
+  await paperOn(jobCanvas, paperCanvas, [["amount", "The amount", "$15.00"]]);
+  const tapCanvas = await inboundWriteCards(sql, USER, paperCanvas);
+  check("a canvas-style board is refused by name", tapCanvas.ok === false && tapCanvas.status === 409 &&
+    tapCanvas.code === "board_not_talk", JSON.stringify(tapCanvas));
+  check("…and left untouched", canon(boardOf(await jobData(jobCanvas))) === canon(canvas));
+
+  // A paper that is on no job: nowhere to put cards, refused by name.
+  const paperNoJob = `pp_${run}nojob001`;
+  const jobsBefore = (await sql`SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = ${USER}`)[0].n;
+  await paperOn(null, paperNoJob, [["asked", "What's being asked", "Sign the form"]]);
+  const tapNoJob = await inboundWriteCards(sql, USER, paperNoJob);
+  const jobsAfter = (await sql`SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = ${USER}`)[0].n;
+  check("a paper with no job is refused by name", tapNoJob.ok === false && tapNoJob.code === "no_job" && tapNoJob.status === 409, JSON.stringify(tapNoJob));
+  check("…and no job is created", jobsAfter === jobsBefore);
+
+  // A card the owner already moved out of Waiting stays where they put it.
+  const moved = boardOf(afterTap2)!;
+  const working = moved.Waiting.splice(0, 1);
+  moved.Working.push(...working);
+  await sql`UPDATE buzzy_jobs SET data = jsonb_set(data, '{board}', ${JSON.stringify(moved)}::jsonb, true) WHERE id = ${jobId}`;
+  const tapMoved = await inboundWriteCards(sql, USER, paperId);
+  const movedData = boardOf(await jobData(jobId))!;
+  check("the tap does not move a card the owner moved", tapMoved.ok && tapMoved.written === 0 &&
+    movedData.Working.some((c) => String((c as { id?: unknown }).id) === String((working[0] as { id?: unknown }).id)) &&
+    movedData.Waiting.length === 1, JSON.stringify(movedData));
 
   console.log(`\n${failures === 0 ? "all checks passed" : failures + " FAILED"}`);
   if (failures) process.exit(1);

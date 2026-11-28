@@ -7,9 +7,12 @@
  * I ask about it?"
  *
  * The one rule that keeps v0 honest: **it quotes only a confirmed fact.** It
- * never reads buzzy_papers.body, never invents a line kind, and never writes.
+ * never reads buzzy_papers.body and never invents a line kind.
  * `GET /api/buzzy/papers/:id/check` can be called twice and leave the account
- * byte-identical — there is no INSERT, UPDATE or DELETE in this file.
+ * byte-identical — the read path (inboundCheck/inboundReport/inboundCards) has
+ * no INSERT, UPDATE or DELETE. The tap is the ONE write in this file:
+ * inboundWriteCards() backs `POST /api/buzzy/papers/:id/check/cards` and touches
+ * nothing but job.data.board.
  *
  * What that costs, stated plainly so the reply cannot overclaim:
  *   - one-sided and missing-clause findings are OUT of v0: catching "the letter
@@ -378,16 +381,20 @@ function clip(s: string, n: number): string {
 }
 
 /**
- * The cards the tap would write onto job.data.board — built here, written
- * nowhere. CR-21's head is the read; writing cards is a separate write surface
- * (the tap), so this function only says what that tap would place:
- *   - a confirmed obligation → Waiting (not started, never Done by this check);
+ * The cards the tap writes onto job.data.board — built here, written by
+ * inboundWriteCards() below:
+ *   - a confirmed OBLIGATION (amount, asked, due) → Waiting. It is work the
+ *     owner has to meet, so it starts where nothing has begun;
+ *   - a fact (parties, date) → no card. Who a paper is between and when it is
+ *     dated are the setting the obligation comes in, not work: a card for them
+ *     would sit in Waiting forever and mean nothing (10628);
  *   - a question the owner must answer → Needs you;
  *   - a gap → no card. A gap stays a gap; there is nothing to put on the board.
  */
 export function inboundCards(report: InboundReport): InboundCard[] {
   const cards: InboundCard[] = [];
   for (const f of report.findings) {
+    if (f.kind !== "obligation") continue;
     cards.push({
       id: `inbound:${report.paperId}:${f.key}`,
       title: clip(f.title, 90),
@@ -406,4 +413,181 @@ export function inboundCards(report: InboundReport): InboundCard[] {
     });
   });
   return cards;
+}
+
+/**
+ * A Talk board is exactly the four columns, each an array. Anything else on
+ * job.data.board is somebody else's surface (the Sketch canvas stores
+ * {strokes, images, …} there), and the tap refuses rather than overwrite it.
+ */
+function talkBoard(raw: unknown): Record<string, unknown[]> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (Object.keys(obj).length !== INBOUND_COLUMNS.length) return null;
+  const board: Record<string, unknown[]> = {};
+  for (const col of INBOUND_COLUMNS) {
+    const arr = obj[col];
+    if (!Array.isArray(arr)) return null;
+    board[col] = arr.slice();
+  }
+  return board;
+}
+
+function boardCardId(entry: unknown): string | null {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const id = (entry as Record<string, unknown>).id;
+  return typeof id === "string" ? id : null;
+}
+
+/** The card as it lands on the board. Deterministic: no clock, no counter. */
+function placedCard(card: InboundCard): Record<string, unknown> {
+  return { id: card.id, title: card.title, note: card.note, place: card.place, source: "inbound" };
+}
+
+/** Scalars as text, so comparing a stored jsonb value never depends on key order. */
+function canonValue(v: unknown): string {
+  if (v === null || v === undefined) return "null";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+export type InboundWriteResult =
+  | {
+      ok: true;
+      paperId: string;
+      jobId: string;
+      /** True when the job had no board and the four empty columns were created. */
+      createdBoard: boolean;
+      /** Cards appended this call. A second identical POST writes 0. */
+      written: number;
+      /** Cards already on the board under the same id (including one the owner moved). */
+      kept: number;
+      cards: InboundCard[];
+      board: Record<string, unknown[]>;
+    }
+  | { ok: false; status: number; code: string; error: string };
+
+/**
+ * POST /api/buzzy/papers/:id/check/cards — the tap (10628).
+ *
+ * The ONE write in CR-21. What it does, in this order:
+ *   1. the same paper lookup as the read (malformed id, another owner, missing
+ *      paper → 404 and nothing written);
+ *   2. run inboundCheck; no confirmed line → the accepted sentence, nothing
+ *      written (the read's answer is the whole answer);
+ *   3. the paper must sit on a job the owner owns — otherwise `no_job`;
+ *   4. the job's board must be the four-column Talk board, or absent (then the
+ *      four empty columns are created). A Sketch canvas or any other shape is
+ *      refused by name and left byte-identical — savePaper does not create a
+ *      board on an existing jobId, and neither does this tap overwrite one;
+ *   5. upsert by the deterministic `inbound:…` ids: a card already in its column
+ *      is refreshed in place; a card the owner moved to Working/Done is left
+ *      exactly where they put it; unrelated cards are never touched;
+ *   6. no execution, mission, spend or Honey Drops key is written — only
+ *      job.data.board.
+ */
+export async function inboundWriteCards(sql: Sql, userId: string, paperId: string): Promise<InboundWriteResult> {
+  const checked = await inboundCheck(sql, userId, paperId);
+  if (!checked.ok) return checked;
+  const report = checked.check;
+
+  if (!report.jobId) {
+    return {
+      ok: false,
+      status: 409,
+      code: "no_job",
+      error: "This paper isn't on a job yet, so there is nowhere to put its cards. Open a job and drop the paper into it first.",
+    };
+  }
+
+  const jobs = await sql.query<{ id: string; data: unknown }>(
+    `SELECT id, data FROM buzzy_jobs WHERE id = $1 AND user_id = $2 LIMIT 1`,
+    [report.jobId, userId],
+  );
+  if (!jobs.length) {
+    return {
+      ok: false,
+      status: 409,
+      code: "no_job",
+      error: "This paper's job isn't on your account, so there is nowhere to put its cards.",
+    };
+  }
+
+  const cards = inboundCards(report);
+  const data = jobs[0].data && typeof jobs[0].data === "object" && !Array.isArray(jobs[0].data)
+    ? (jobs[0].data as Record<string, unknown>)
+    : {};
+  const existing = data.board;
+
+  let createdBoard = false;
+  let board: Record<string, unknown[]>;
+  if (existing == null) {
+    if (!cards.length) {
+      // Nothing to place: leave the job alone rather than create an empty board.
+      return { ok: true, paperId: report.paperId, jobId: report.jobId, createdBoard: false, written: 0, kept: 0, cards, board: {} };
+    }
+    board = Object.fromEntries(INBOUND_COLUMNS.map((c) => [c, [] as unknown[]]));
+    createdBoard = true;
+  } else {
+    const talk = talkBoard(existing);
+    if (!talk) {
+      return {
+        ok: false,
+        status: 409,
+        code: "board_not_talk",
+        error: "This job's board isn't the Talk board (it looks like a sketch), so I won't overwrite it. Open a new conversation for these cards.",
+      };
+    }
+    board = talk;
+  }
+
+  let written = 0;
+  let kept = 0;
+  let changed = createdBoard;
+  for (const card of cards) {
+    const next = placedCard(card);
+    let at = -1;
+    let elsewhere = false;
+    for (const col of INBOUND_COLUMNS) {
+      board[col].forEach((entry, i) => {
+        if (boardCardId(entry) !== card.id) return;
+        if (col === card.column && at === -1) at = i;
+        else if (col !== card.column) elsewhere = true;
+      });
+    }
+    if (at >= 0) {
+      // Already in its column: refresh the words, keep the position and any field
+      // the board added. Compared field by field — jsonb hands keys back in its
+      // own order, and a key-order difference is not a change (a second POST must
+      // not bump updated_at).
+      const entry = board[card.column][at] as Record<string, unknown>;
+      const differs = Object.keys(next).some((k) => canonValue(entry[k]) !== canonValue(next[k]));
+      if (differs) {
+        board[card.column][at] = { ...entry, ...next };
+        changed = true;
+      }
+      kept += 1;
+    } else if (elsewhere) {
+      // The owner moved it out of Waiting / Needs you. Their move wins.
+      kept += 1;
+    } else {
+      board[card.column].push(next);
+      written += 1;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    // Only job.data.board. execution/mission/spend are not written, let alone
+    // cleared: the board is set beside whatever the job already holds.
+    await sql.query(
+      `UPDATE buzzy_jobs
+          SET data = jsonb_set(COALESCE(data, '{}'::jsonb), '{board}', $3::jsonb, true),
+              updated_at = now()
+        WHERE id = $1 AND user_id = $2`,
+      [report.jobId, userId, JSON.stringify(board)],
+    );
+  }
+
+  return { ok: true, paperId: report.paperId, jobId: report.jobId, createdBoard, written, kept, cards, board };
 }
