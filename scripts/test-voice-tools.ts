@@ -4,20 +4,42 @@
  * The voice lane has no model-callable tools, so intent decides whether the
  * harness does a lookup before speaking. These cases pin that decision — a
  * false positive costs half a second of search, a false negative makes the
- * avatar claim it cannot browse, which is the bug this file prevents.
+ * avatar claim it cannot browse, or worse, answer a question about the world
+ * from memory: asked which ChatGPT plan collects banked Codex resets, it said
+ * the answer "depends on the volume of data… a few gigabytes might suffice"
+ * (tester report, 2026-11-28). Every quoted utterance below is real.
  *
  * Run: npx tsx scripts/test-voice-tools.ts
  */
-import { needsWebLookup } from "../src/lib/buzzy/voiceTools";
+
+// The search module reads its key when it loads, so set a stand-in key before importing,
+// and stand in for Brave, the page and the address check below: no test here reaches the network.
+import { createRequire, syncBuiltinESMExports } from "node:module";
+const dnsPromises = createRequire(import.meta.url)("node:dns/promises") as { lookup: unknown };
+dnsPromises.lookup = async () => [{ address: "104.18.32.47", family: 4 }];
+syncBuiltinESMExports();
+process.env.BZ_BRAVE_KEY = "test-key-not-real";
+const { needsWebLookup, lookupQuery, readsTopPage, buildVoiceWebContext } = (await import("../src/lib/buzzy/voiceTools")) as Record<
+  string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  any
+>;
 
 let failures = 0;
-function expect(label: string, actual: boolean, want: boolean) {
+function expect(label: string, actual: unknown, want: unknown) {
   if (actual === want) console.log(`  ok   ${label}`);
   else {
     failures += 1;
-    console.error(`  FAIL ${label} — got ${actual}, want ${want}`);
+    console.error(`  FAIL ${label} — got ${JSON.stringify(actual)}, want ${JSON.stringify(want)}`);
   }
 }
+
+// The tester's three spoken turns, exactly as speech recognition wrote them down.
+const SPOKEN_1 =
+  "No, no, no. You don't understand. What I'm saying is when it comes to um ChatGPT resets, they're like banked resets. resets the like banked resets. Uh what sets. Uh what size of account do you need to use those?";
+const SPOKEN_2 = "help size necessary to use or to collect ChatGPT resets, Tommy. ChatGPT resets, tell me. Tell me.";
+const SPOKEN_3 =
+  "What's the minimum chet GPT size that you need in order to Be able to collect resets. What price is the account is what I'm saying.";
 
 console.log("lookups this turn needs:");
 for (const m of [
@@ -29,13 +51,155 @@ for (const m of [
   "read https://www.usps.com/ship/first-class-mail.htm and tell me the price",
 ]) expect(JSON.stringify(m), needsWebLookup(m), true);
 
+console.log("a question about a real product, plan or price needs one too, however it is worded:");
+for (const m of [
+  SPOKEN_1,
+  SPOKEN_2,
+  SPOKEN_3,
+  "what minimum ChatGPT account is necessary in order to receive banked resets",
+  "Which ChatGPT plan do I need for banked Codex resets?",
+  "Does Claude Pro include Claude Code?",
+  "What's the cheapest Netflix plan?",
+  "is the iPhone 18 out yet",
+  "Does Shopify charge a fee on every sale?",
+  "what price is the Go plan",
+]) expect(JSON.stringify(m), needsWebLookup(m), true);
+
 console.log("ordinary conversation does not:");
 for (const m of [
   "write a short letter to my landlord about the leak",
   "draft a scope of work for a fence install",
   "what are the four things you need from me?",
   "thanks, that's all for now",
+  "make me a logo for my bakery",
+  "can you write an email to my landlord?",
+  "write a pricing page for my bakery",
+  "what can you do?",
+  "how do I add a step to the board?",
+  "what should I name my bakery?",
+  "What is Colony?",
+  "Can BeeZilla make videos?",
+  "What did I say about the budget earlier?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
+
+console.log("a follow-up to a lookup is a lookup:");
+expect(
+  "\"no, I mean the cheapest one\" after a plan question",
+  needsWebLookup("no, I mean the cheapest one", ["Which ChatGPT plan gives banked resets?"]),
+  true,
+);
+expect(
+  "\"thanks, that's all\" after a plan question is not",
+  needsWebLookup("thanks, that's all", ["Which ChatGPT plan gives banked resets?"]),
+  false,
+);
+
+console.log("the search is for what they meant, not every word they said:");
+expect("lookupQuery is exported", typeof lookupQuery, "function");
+if (typeof lookupQuery === "function") {
+  const q1 = String(lookupQuery(SPOKEN_1));
+  const q2 = String(lookupQuery(SPOKEN_2, [SPOKEN_1]));
+  const q3 = String(lookupQuery(SPOKEN_3, [SPOKEN_1, SPOKEN_2]));
+  console.log(`       q1 = ${JSON.stringify(q1)}\n       q2 = ${JSON.stringify(q2)}\n       q3 = ${JSON.stringify(q3)}`);
+  for (const [name, q] of [["q1", q1], ["q2", q2], ["q3", q3]] as const) {
+    expect(`${name} names ChatGPT`, /\bChatGPT\b/.test(q), true);
+    expect(`${name} keeps "resets"`, /\bresets\b/i.test(q), true);
+    expect(`${name} drops the filler`, /\b(um|uh|tell me|you don'?t understand|what i'?m saying|no,? no)\b/i.test(q), false);
+    expect(`${name} is short enough to search`, q.length > 0 && q.length <= 200, true);
+  }
+  expect('q1 reads "size of account" as the plan', /\bplan\b/i.test(q1) && !/\bsize\b/i.test(q1), true);
+  expect('q2 carries "banked" over from the turn before', /\bbanked\b/i.test(q2), true);
+  expect('q3 hears "chet GPT" as ChatGPT', /\bchet\b/i.test(q3), false);
+  expect('q3 keeps "price"', /\bprice\b/i.test(q3), true);
+  expect('q3 carries "banked", said twice before', /\bbanked\b/i.test(q3), true);
+  expect("q3 borrows no one-off word from the turn before", /\b(tommy|help)\b/i.test(q3), false);
+  expect(
+    "a correction with nothing named borrows the question it corrects",
+    String(lookupQuery("no, I mean the cheapest one", ["Which ChatGPT plan gives banked resets?"])),
+    "cheapest ChatGPT plan gives banked resets",
+  );
+  expect(
+    "a clear question is left as asked",
+    String(lookupQuery("what's the current price of a first class stamp?")).toLowerCase().includes("first class stamp"),
+    true,
+  );
+  expect(
+    "an unrelated turn before is not mixed in",
+    /\bfence\b/i.test(String(lookupQuery("Does Shopify charge a fee on every sale?", ["draft a scope of work for a fence install"]))),
+    false,
+  );
+}
+
+console.log("a question about plans reads the official page, not just the search snippet:");
+expect("readsTopPage is exported", typeof readsTopPage, "function");
+if (typeof readsTopPage === "function") {
+  for (const [m, want] of [
+    [SPOKEN_1, true],
+    [SPOKEN_3, true],
+    ["Which ChatGPT plan do I need for banked Codex resets?", true],
+    ["What's the cheapest Netflix plan?", true],
+    ["Does Claude Pro include Claude Code?", true],
+    ["is the iPhone 18 out yet", false],
+    ["who founded Shopify", false],
+  ] as const) {
+    expect(JSON.stringify(m), readsTopPage(m, String(lookupQuery?.(m) ?? "")), want);
+  }
+  expect(
+    "a continuation reads it when its search is about the plan",
+    readsTopPage(SPOKEN_2, String(lookupQuery?.(SPOKEN_2, [SPOKEN_1]) ?? "")),
+    true,
+  );
+}
+
+console.log("the spoken pre-pass searches for it and says how to answer:");
+{
+  const asked: string[] = [];
+  const read: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.hostname === "help.openai.com") {
+      read.push(url.href);
+      return new Response(
+        "<html><body><main><h1>How resets work in Codex</h1><p>A full banked reset restores the main Codex allowances on " +
+          "your current plan: Go: The monthly allowance. Plus and Business Standard: The 5-hour and weekly allowances. " +
+          "Pro 100, Pro 200, and Pro 500: The weekly allowance.</p><p>OpenAI selects the recipients, covered limits, " +
+          "delivery timing, and expiration for each promotional offer.</p></main></body></html>",
+        { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    }
+    if (url.hostname !== "api.search.brave.com") throw new Error(`test reached the network: ${url.hostname}`);
+    asked.push(url.searchParams.get("q") ?? "");
+    return new Response(
+      JSON.stringify({
+        web: {
+          results: [
+            {
+              title: "How resets work in Codex",
+              url: "https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work",
+              description: "A banked reset restores Codex usage. Go: the monthly allowance. Plus and Business Standard: the 5-hour and weekly allowances.",
+            },
+          ],
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+  try {
+    const ctx = await buildVoiceWebContext(SPOKEN_2, [SPOKEN_1]);
+    expect("it searched once", asked.length, 1);
+    expect("for ChatGPT banked resets", /\bChatGPT\b/.test(asked[0] ?? "") && /\bbanked\b/i.test(asked[0] ?? ""), true);
+    expect("the search was logged as a tool call", ctx.calls.some((c: { tool: string }) => c.tool === "web_search"), true);
+    expect("the model is handed the live results", /LIVE WEB RESULTS/.test(ctx.block), true);
+    expect("and the source", ctx.block.includes("help.openai.com"), true);
+    expect("it read the official page", read.length === 1 && read[0].includes("20001498"), true);
+    expect("and handed over what the page says", ctx.block.includes("Go: The monthly allowance"), true);
+    expect("misheard words are read as what was meant", /misheard/i.test(ctx.block), true);
+    expect("a fact is not passed off as an assumption", /not (a choice|something) you (made|decided) for them/i.test(ctx.block), true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
 console.log("");
 if (failures > 0) {
