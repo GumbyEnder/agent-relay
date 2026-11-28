@@ -333,15 +333,20 @@
           accept.addEventListener("click", function () { decide(change, "accept", accept, d.status, d); });
           decline.addEventListener("click", function () { decide(change, "decline", decline, d.status, d); });
         } else {
-          d.status.textContent = ch.status === "accepted" ? "You already accepted this." : "You already declined this.";
+          d.status.textContent = ch.status === "accepted" ? "You already accepted this."
+            : ch.status === "replaced" ? "They sent a newer version of this. Close this and look at the newer one."
+            : "You already declined this.";
           d.status.className = "obd-msg obd-msg--on";
         }
       });
     }
     function decide(change, verb, btn, into, d) {
       into.className = "obd-msg obd-msg--on";
-      act(btn, function () { return api("POST", BASE + "/changes/" + enc(change.id) + "/" + verb, {}); }, function () {
-        notice = verb === "accept" ? "Added to your board." : "Declined. Nothing changed on your board.";
+      act(btn, function () { return api("POST", BASE + "/changes/" + enc(change.id) + "/" + verb, {}); }, function (data) {
+        var got = data ? (Number(data.added) || 0) + (Number(data.improved) || 0) : 1;
+        notice = verb !== "accept" ? "Declined. Nothing changed on your board."
+          : got > 0 ? "Added to your board."
+          : "Nothing was added: those cards are no longer on your board.";
         if (d) d.close();
         load();
       }, into);

@@ -44,7 +44,24 @@ export default defineEventHandler(async (event) => {
     if (method !== "GET" && method !== "HEAD") return json(405, { ok: false, error: "Use GET.", code: "method_not_allowed" });
     const f = await readFile(await getSql(), user.id, which);
     if (!f.body) return json(f.status, { ok: false, error: f.error ?? "That file isn't shared.", code: "not_shared" });
-    return new Response(method === "HEAD" ? null : (f.body as unknown as BodyInit), { status: 200, headers: fileHeaders(f) });
+    const size = f.body.byteLength;
+    const headers: Record<string, string> = { ...fileHeaders(f), "accept-ranges": "bytes" };
+    // A song or a video is asked for in pieces by Safari and iPhones: answer the piece.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(event.req?.headers?.get?.("range") ?? event.node?.req?.headers?.range ?? ""));
+    if (range && (range[1] || range[2])) {
+      let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      let end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (!range[1]) end = size - 1;
+      if (start >= size || start > end) {
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+      }
+      const part = f.body.subarray(start, end + 1);
+      return new Response(method === "HEAD" ? null : (part as unknown as BodyInit), {
+        status: 206,
+        headers: { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(part.byteLength) },
+      });
+    }
+    return new Response(method === "HEAD" ? null : (f.body as unknown as BodyInit), { status: 200, headers: { ...headers, "content-length": String(size) } });
   }
 
   let body: unknown = null;

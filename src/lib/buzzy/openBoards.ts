@@ -24,7 +24,7 @@
  *     builder's own account. One copy per person and board: asking again opens the same one.
  *   - "Send back my changes" offers the board's owner what the builder ADDED or IMPROVED
  *     since (removals are never sent: nothing of theirs can be taken away by an offer).
- *     Instruction cards (agent.md, skills, API and browser nodes) never change by an offer:
+ *     Instruction cards (agent.md, skills, memory, API and browser nodes) never change by an offer:
  *     a change to one arrives as a note to read. The owner sees exactly what would change and
  *     chooses Accept or Decline; each send is its own offer, so what they saw is what they
  *     accept. Accept adds it to their board, never writes over a card they changed since
@@ -92,7 +92,7 @@ const OWN_FILE = /^\/api\/buzzy\/assets\/(\d{1,15})(?:[/?#].*)?$/;
 /** The kinds of work that are shown and copied. Anything else (a page, a script) is not served. */
 const SHAREABLE_TYPE = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(mpeg|mp3|mp4|aac|wav|x-wav|wave|ogg|webm|flac|x-m4a)|video\/(mp4|webm)|model\/gltf-binary)$/;
 /** Cards whose words BeeZilla follows (boardRecipes.ts, boardNodes.ts): an offer never changes them. */
-const INSTRUCTION_KINDS = new Set(["agent", "skill", "api", "browser"]);
+const INSTRUCTION_KINDS = new Set(["agent", "skill", "memory", "api", "browser"]);
 
 export interface Reply { status: number; body: Record<string, unknown> }
 const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
@@ -442,6 +442,20 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
   }
   const open = openStateOf(stateOf(src.state));
   const sourceTitle = titleFor(src.title, open.cards);
+  const id = "bb_" + hex(8);
+  const sessionId = `sess_${hex(10)}`;
+  // The one copy is claimed first: a second press at the same moment finds it and opens it.
+  const claimed = await sql<{ id: string }>`
+    INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_rev, source_state)
+    VALUES (${id}, ${userId}, ${sessionId}, ${src.user_id}, ${src.session_id}, ${sourceTitle}, ${Number(src.rev)}, '{"cards":[],"lines":[]}'::jsonb)
+    ON CONFLICT DO NOTHING RETURNING id`;
+  if (!claimed.length) {
+    const other = await sql<{ id: string; board_id: string }>`
+      SELECT id, board_id FROM buzzy_board_builds WHERE user_id = ${userId} AND source_user_id = ${src.user_id} AND source_board_id = ${src.session_id} LIMIT 1`;
+    if (!other[0]) return reply(409, { ok: false, error: "Try that again in a moment.", code: "busy" });
+    return reply(200, { ok: true, already: true, build: { id: other[0].id, board: other[0].board_id, title: clip("Built on: " + sourceTitle, 120), sourceTitle, owner: shownName(src.name) } });
+  }
+  try {
   // The work comes too: each file on the board is copied into the builder's account.
   let files = 0;
   let bytes = 0;
@@ -460,8 +474,10 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     links: open.lines.map((l, i) => ({ id: "l" + i + "_" + hex(3), from: l.from, to: l.to, ...(l.label ? { label: l.label } : {}) })),
     view: { x: 0, y: 0, z: 1 },
   });
-  if (!clean.ok) return reply(clean.status, { ok: false, error: clean.error, code: clean.code });
-  const sessionId = `sess_${hex(10)}`;
+  if (!clean.ok) {
+    await sql`DELETE FROM buzzy_board_builds WHERE id = ${id}`;
+    return reply(clean.status, { ok: false, error: clean.error, code: clean.code });
+  }
   const title = clip("Built on: " + sourceTitle, 120);
   await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${sessionId}, ${userId}, ${title})`;
   const json = JSON.stringify(clean.state);
@@ -469,14 +485,15 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     INSERT INTO buzzy_whiteboards (user_id, session_id, state, rev, card_count, bytes)
     VALUES (${userId}, ${sessionId}, ${json}::jsonb, 1, ${clean.cards}, ${clean.bytes})`;
   await insertVersion(sql, userId, sessionId, 1, json, clean);
-  const id = "bb_" + hex(8);
   // What the builder starts from, as the builder's own copy sees it: what they add or
   // improve later is told apart from this.
   const sourceJson = JSON.stringify(openStateOf(clean.state));
-  await sql`
-    INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_rev, source_state)
-    VALUES (${id}, ${userId}, ${sessionId}, ${src.user_id}, ${src.session_id}, ${sourceTitle}, ${Number(src.rev)}, ${sourceJson}::jsonb)`;
+  await sql`UPDATE buzzy_board_builds SET source_state = ${sourceJson}::jsonb WHERE id = ${id}`;
   return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files } });
+  } catch (e) {
+    await sql`DELETE FROM buzzy_board_builds WHERE id = ${id}`;
+    throw e;
+  }
 }
 
 /** A new history entry for a board (never folded into the one before it). */
@@ -601,6 +618,7 @@ async function sendBack(sql: Sql, userId: string, buildId: string, body: unknown
   // Each send is its own offer: one still waiting is replaced, so the owner never accepts
   // something other than what they looked at (an Accept names the offer it saw).
   await sql`UPDATE buzzy_board_changes SET status = 'replaced', updated_at = now() WHERE build_id = ${buildId} AND status = 'waiting'`;
+  await sql`DELETE FROM buzzy_board_changes WHERE build_id = ${buildId} AND status = 'replaced' AND updated_at < now() - interval '7 days'`;
   await sql`
     INSERT INTO buzzy_board_changes (id, build_id, from_user_id, from_board_id, to_user_id, to_board_id, changes, summary, note)
     VALUES (${id}, ${buildId}, ${userId}, ${build.board_id}, ${build.source_user_id}, ${build.source_board_id}, ${json}::jsonb, ${summary}, ${note})`;
@@ -735,9 +753,14 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
     const from = shownName(r.from_name);
     // The files come into the owner's account once, whatever happens to the sender's.
     const fileFor = new Map<number, number>();
+    let copiedFiles = 0;
+    let copiedBytes = 0;
     const fetchFile = async (f: number | undefined) => {
       if (f === undefined) return undefined;
-      if (!fileFor.has(f)) { const c = await copyFile(sql, r.from_user_id, f, userId); if (c) fileFor.set(f, c.id); }
+      if (!fileFor.has(f) && copiedFiles < MAX_BUILD_FILES && copiedBytes < MAX_BUILD_FILE_BYTES) {
+        const c = await copyFile(sql, r.from_user_id, f, userId);
+        if (c) { fileFor.set(f, c.id); copiedFiles++; copiedBytes += c.bytes; }
+      }
       return fileFor.get(f);
     };
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -918,6 +941,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       title: d.title,
       owner: shownName(d.r.name),
       cards: d.open.cards.length,
+      files: d.open.cards.filter((c) => c.file !== undefined).length,
       titles: d.open.cards.map((c) => c.title.trim()).filter(Boolean).slice(0, 4),
       words: shared.slice(0, 5),
       why: `You both work on ${list(shared.slice(0, 3))}.`,
