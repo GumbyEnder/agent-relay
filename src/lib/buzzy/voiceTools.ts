@@ -46,10 +46,18 @@ const SEARCH_INTENT =
 // suffice". A question about a real product, plan or price is a lookup however it is
 // put, and so is the follow-up that corrects it.
 
-/** Products, companies and services people ask about by name (lower case). Words
- *  that are also everyday English (word, teams, prime, target, square) stay out. */
+/** Products, companies and services people ask about by name, in any case. Words that
+ *  are also everyday English (word, teams, prime, target, square) stay out. */
 const KNOWN_NAMES =
-  /\b(chatgpt|openai|codex|gpt-?\d*[a-z]?|sora|dall-?e|claude|anthropic|gemini|google|youtube|gmail|android|chrome|apple|iphone|ipad|macbook|icloud|siri|microsoft|windows|xbox|copilot|outlook|azure|linkedin|github|amazon|aws|alexa|kindle|facebook|instagram|whatsapp|meta|llama|twitter|grok|xai|tesla|starlink|netflix|spotify|hulu|disney\+?|tiktok|snapchat|reddit|discord|slack|zoom|notion|canva|figma|adobe|photoshop|midjourney|elevenlabs|perplexity|deepseek|mistral|cursor|replit|vercel|shopify|etsy|ebay|paypal|venmo|stripe|wix|squarespace|wordpress|godaddy|quickbooks|turbotax|uber|lyft|airbnb|doordash|costco|walmart|ikea|samsung|sony|playstation|nintendo|steam|nvidia|usps|fedex|dhl|irs)\b/gi;
+  /\b(chatgpt|openai|codex|gpt-?\d*[a-z]?|dall-?e|claude|anthropic|google|youtube|gmail|android|iphone|ipad|macbook|icloud|siri|microsoft|xbox|azure|linkedin|github|aws|facebook|instagram|whatsapp|twitter|xai|starlink|netflix|spotify|hulu|disney\+?|tiktok|snapchat|reddit|canva|figma|adobe|photoshop|midjourney|elevenlabs|perplexity|deepseek|replit|vercel|shopify|etsy|ebay|paypal|venmo|wix|squarespace|wordpress|godaddy|quickbooks|turbotax|lyft|airbnb|doordash|costco|walmart|ikea|samsung|sony|playstation|nintendo|nvidia|usps|fedex|dhl|irs)\b/gi;
+
+/** Names that are also ordinary words ("an apple pie", "zoom in", "the steam"): a name
+ *  only when written as one. */
+const NAMES_WHEN_CAPITALISED =
+  /\b(Apple|Amazon|Meta|Llama|Discord|Slack|Zoom|Notion|Cursor|Stripe|Steam|Chrome|Windows|Outlook|Alexa|Kindle|Copilot|Mistral|Uber|Gemini|Tesla|Sora|Grok)\b/g;
+
+/** With a capitalised word that may be a name (the Super Bowl): news that changes. */
+const EVENT_WORDS = /\b(won|win|wins|winner|winners|score|scores|election|elected|announced|weather|forecast|stock price)\b/i;
 
 /** Subscriptions sold in plans: "the ChatGPT size you need" means the plan. */
 const PLAN_PRODUCTS =
@@ -70,7 +78,7 @@ const QUESTION_SHAPE =
 
 /** A request to make something: answered by doing the work, not by searching. */
 const MAKE_REQUEST =
-  /(?:^|[.!?]\s+)(?:(?:can|could|would|will) you\s+|please\s+|help me\s+|i (?:want|need|would like) you to\s+|let'?s\s+)?(make|write|draft|create|build|design|generate|draw|compose|paint|edit|rewrite|summari[sz]e|translate|prepare|produce|record|sketch|code)\b/i;
+  /(?:^|[.!?]\s+)(?:(?:can|could|would|will) you\s+|please\s+|help me\s+|i (?:want|need|would like) you to\s+|let'?s\s+)?(make|write|draft|create|build|design|generate|draw|compose|paint|edit|rewrite|summari[sz]e|translate|prepare|produce|record|sketch|code)\b|\bhow (?:do|can|should|would) (?:i|we|you) (?:make|build|create|write|draft|design|cook|bake|draw|code|paint)\b/i;
 
 /** What a price question says. */
 const PRICE_WORDS = /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much)\b/i;
@@ -79,13 +87,16 @@ const PRICE_WORDS = /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|c
 const WORLD_FACT_WORDS =
   /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|plan|plans|tier|tiers|subscription|subscriptions|membership|account|accounts|limit|limits|quota|reset|resets|eligible|eligibility|qualify|requirements?|required|minimum|maximum|release|released|launch|launched|out yet|available|availability|version|discount|refund|trial|supports?|supported|include|includes|included|compatible)\b/i;
 
-/** The start of a turn that corrects or continues the last one. */
+/** The start of a turn that corrects the last one, or asks the same about another
+ *  ("what about the Pro one?"). A bare "and…" or "also…" is not one: "And what can you
+ *  do?" after a lookup is a new question. */
 const FOLLOW_UP =
-  /^\s*(?:no\b|nope\b|not (?:that|what)\b|i mean\b|i meant\b|what i'?m (?:saying|asking)\b|you (?:don'?t|do not) (?:understand|get it)\b|you misunderstood\b|that'?s not what\b|and\b|what about\b|how about\b|also\b)|\bis what i'?m (?:saying|asking)\b/i;
+  /^\s*(?:no\b|nope\b|not (?:that|what)\b|i mean\b|i meant\b|what i'?m (?:saying|asking)\b|you (?:don'?t|do not) (?:understand|get it)\b|you misunderstood\b|that'?s not what\b|what about\b|how about\b)|\bis what i'?m (?:saying|asking)\b/i;
 
-/** Names speech recognition often gets wrong, put right before anything reads them. */
+/** Names speech recognition often gets wrong, put right before anything reads them.
+ *  "check GPT-5 pricing" keeps its verb: only sounds that are not words of their own. */
 const MISHEARD: Array<[RegExp, string]> = [
-  [/\b(?:chat|chet|chad|chap|check|jet|shat|chatty)\s*-?\s*g\.?\s*[pb]\.?\s*t\b/gi, "ChatGPT"],
+  [/\b(?:chat|chet|chad|chap|shat)\s*-?\s*g\.?\s*[pb]\.?\s*t\b/gi, "ChatGPT"],
   [/\bopen\s*a\.?\s*i\b/gi, "OpenAI"],
   [/\bco-dex\b/gi, "Codex"],
   [/\bi\s+phone\b/gi, "iPhone"],
@@ -112,6 +123,7 @@ function namesIn(text: string, loose = true): string[] {
     if (!found.some((f) => f.toLowerCase() === key)) found.push(w);
   };
   for (const m of t.matchAll(KNOWN_NAMES)) add(m[0]);
+  for (const m of t.matchAll(NAMES_WHEN_CAPITALISED)) add(m[0]);
   for (const m of t.matchAll(/\b(?:[a-z]+[A-Z]|[A-Z][a-z]+[A-Z])[A-Za-z0-9]*\b|\b[A-Z]{2,6}\d*\b/g)) add(m[0]);
   if (loose) {
     for (const sentence of t.split(/[.!?]+\s+/)) {
@@ -131,13 +143,19 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   const text = heard(String(message || ""));
   if (/\bhttps?:\/\/\S+/i.test(text)) return true;
   if (SEARCH_INTENT.test(text)) return true;
-  const named = namesIn(text).length > 0;
+  const asked = QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text);
+  // A known product or company: ChatGPT, Netflix, iPhone, IRS.
+  const named = namesIn(text, false).length > 0;
+  // Only a capitalised word (Sarah, France, Honda): a name only alongside a fact that changes.
+  const maybeNamed = !named && namesIn(text).length > 0;
   // A product's name with a fact that changes: its plans, prices, limits, release.
   if (named && WORLD_FACT_WORDS.test(text)) return true;
-  // Any question about a named thing, or about a price, unless it asks to make something.
-  if (QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text) && (named || PRICE_WORDS.test(text))) return true;
+  if (maybeNamed && asked && (WORLD_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
+  // Any question about a known product, or about a price, unless it asks to make something.
+  if (asked && (named || PRICE_WORDS.test(text))) return true;
   // "No, I mean the cheapest one": a correction of a lookup is a lookup.
-  const last = earlier.length ? earlier[earlier.length - 1] : "";
+  const prior = earlier.filter((e) => String(e || "").trim() !== String(message || "").trim());
+  const last = prior.length ? prior[prior.length - 1] : "";
   return FOLLOW_UP.test(text) && !!last && needsWebLookup(last);
 }
 
@@ -187,21 +205,28 @@ function contentWords(text: string): string[] {
  * account do you need to use those?"; this gives "ChatGPT resets banked sets plan".
  * A turn that continues the last one ("ChatGPT resets, tell me") borrows the words the
  * person kept repeating earlier ("banked"); a correction ("no, I mean the cheapest one")
- * borrows the whole last question. An unrelated earlier turn lends nothing.
+ * borrows the whole last question. An unrelated earlier turn lends nothing, and neither
+ * does one that shares a single word ("the cheapest Netflix plan", then "the cheapest
+ * Honda SUV").
  */
 export function lookupQuery(message: string, earlier: string[] = []): string {
   const own = contentWords(message);
   const have = new Set(own.map((w) => w.toLowerCase()));
   const extra: string[] = [];
-  const recent = earlier.slice(-2);
+  // The turn itself can already be in the history (a retried turn): it lends nothing.
+  const recent = earlier.filter((e) => String(e || "").trim() !== String(message || "").trim()).slice(-2);
   const last = recent.length ? recent[recent.length - 1] : "";
   // Nothing named this turn: a correction or a short follow-up is about the last question.
-  const namesNothing = namesIn(message, false).length === 0;
+  const ownNames = namesIn(message, false).map((n) => n.toLowerCase());
+  const namesNothing = ownNames.length === 0;
   if (last && namesNothing && (FOLLOW_UP.test(heard(message)) || own.length < 3)) {
     for (const w of contentWords(last)) if (!have.has(w.toLowerCase()) && extra.length < 6) extra.push(w);
   } else if (recent.length) {
     const before = recent.map(contentWords);
-    const sameTopic = before.some((ws) => ws.some((w) => have.has(w.toLowerCase())));
+    const names = new Set(recent.flatMap((turn) => namesIn(turn, false)).map((n) => n.toLowerCase()));
+    // The same topic: a name in common, or at least two words in common.
+    const shared = new Set(before.flat().map((w) => w.toLowerCase()).filter((k) => have.has(k)));
+    const sameTopic = ownNames.some((n) => names.has(n)) || shared.size >= 2;
     if (sameTopic) {
       // Words said at least twice before, or names, carry the topic; one-off words are noise.
       const counts = new Map<string, { word: string; n: number }>();
@@ -213,12 +238,12 @@ export function lookupQuery(message: string, earlier: string[] = []): string {
           else counts.set(key, { word: w, n: 1 });
         }
       }
-      const names = new Set(recent.flatMap((turn) => namesIn(turn, false)).map((n) => n.toLowerCase()));
       for (const ws of before) {
         for (const w of ws) {
           const key = w.toLowerCase();
           if (have.has(key) || extra.some((e) => e.toLowerCase() === key) || extra.length >= 4) continue;
-          if ((counts.get(key)?.n ?? 0) >= 2 || names.has(key)) extra.push(w);
+          // A name from before only when this turn names nothing of its own.
+          if ((counts.get(key)?.n ?? 0) >= 2 || (namesNothing && names.has(key))) extra.push(w);
         }
       }
     }

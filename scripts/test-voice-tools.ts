@@ -19,11 +19,8 @@ const dnsPromises = createRequire(import.meta.url)("node:dns/promises") as { loo
 dnsPromises.lookup = async () => [{ address: "104.18.32.47", family: 4 }];
 syncBuiltinESMExports();
 process.env.BZ_BRAVE_KEY = "test-key-not-real";
-const { needsWebLookup, lookupQuery, readsTopPage, buildVoiceWebContext } = (await import("../src/lib/buzzy/voiceTools")) as Record<
-  string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  any
->;
+// The module's own types are checked by tsc; here every export is probed, present or not.
+const { needsWebLookup, lookupQuery, readsTopPage, buildVoiceWebContext } = (await import("../src/lib/buzzy/voiceTools")) as Record<string, any>;
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -80,7 +77,13 @@ for (const m of [
   "What is Colony?",
   "Can BeeZilla make videos?",
   "What did I say about the budget earlier?",
+  // Independent review (2026-11-28): a capitalised word alone, a recipe, or a fact any
+  // model knows is not a search — each one would cost the voice lane a second.
+  "how do I make an apple pie?",
+  "What did Sarah think of the movie?",
+  "What's the capital of France?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
+expect("\"Who won the Super Bowl?\" is", needsWebLookup("Who won the Super Bowl?"), true);
 
 console.log("a follow-up to a lookup is a lookup:");
 expect(
@@ -92,6 +95,16 @@ expect(
   "\"thanks, that's all\" after a plan question is not",
   needsWebLookup("thanks, that's all", ["Which ChatGPT plan gives banked resets?"]),
   false,
+);
+expect(
+  "\"And what can you do?\" after a plan question is not",
+  needsWebLookup("And what can you do?", ["Which ChatGPT plan gives banked resets?"]),
+  false,
+);
+expect(
+  "\"What about the Pro one?\" after a plan question is",
+  needsWebLookup("What about the Pro one?", ["Which ChatGPT plan gives banked resets?"]),
+  true,
 );
 
 console.log("the search is for what they meant, not every word they said:");
@@ -127,6 +140,17 @@ if (typeof lookupQuery === "function") {
     "an unrelated turn before is not mixed in",
     /\bfence\b/i.test(String(lookupQuery("Does Shopify charge a fee on every sale?", ["draft a scope of work for a fence install"]))),
     false,
+  );
+  expect(
+    "one shared word is not the same topic: Netflix stays out of a Honda search",
+    /\bnetflix\b/i.test(String(lookupQuery("What's the cheapest Honda SUV?", ["What's the cheapest Netflix plan?"]))),
+    false,
+  );
+  expect('"check GPT-5 pricing" keeps its verb, not ChatGPT', /\bChatGPT\b/.test(String(lookupQuery("check GPT-5 pricing"))), false);
+  expect(
+    "the turn itself, already in the history on a retry, lends nothing",
+    String(lookupQuery(SPOKEN_2, [SPOKEN_1, SPOKEN_2])),
+    String(lookupQuery(SPOKEN_2, [SPOKEN_1])),
   );
 }
 
