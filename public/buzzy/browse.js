@@ -517,7 +517,6 @@
   // ── Tabs: Inspiration · Library · Memory · Experts ─────────────────────
   var current = null;
   var mounted = null;
-  var mountedBoards = null;
 
   function parkRecent() {
     // Recent work belongs to Library; elsewhere it waits, hidden, in Talk's own page
@@ -532,6 +531,7 @@
     return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
   }
 
+  var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
