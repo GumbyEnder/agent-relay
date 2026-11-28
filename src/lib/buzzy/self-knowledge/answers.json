@@ -504,19 +504,23 @@
   {
     "id": "sk-024",
     "q": "What are the privacy modes?",
-    "a": "Advocate: BeeZilla works only for you and nothing is published. Lockdown: nothing extra leaves BeeZilla (no web lookups, no music, picture or 3D makers). Open: your finished work can be shared with everyone, but publishing isn't switched on yet.",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Your own work stays private. Lockdown: no web lookups, no music, picture or 3D makers, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
-        "symbol": "BeeZilla works only for you"
+        "symbol": "BeeZilla looks for opportunities for collaboration"
       },
       {
         "file": "public/buzzy/privacy.js",
-        "symbol": "Nothing extra leaves BeeZilla"
+        "symbol": "BeeZilla goes the extra mile to protect your data"
       },
       {
         "file": "public/buzzy/privacy.js",
-        "symbol": "Publishing is not switched on yet"
+        "symbol": "send you back positive changes"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
       }
     ],
     "surfaces": [
@@ -527,7 +531,7 @@
   {
     "id": "sk-025",
     "q": "What exactly does Lockdown turn off?",
-    "a": "Web lookups and the music, picture and 3D makers. It also hides the Inspiration wall. Your messages still go to the AI that answers you, because that is how BeeZilla replies.",
+    "a": "Web lookups and the music, picture and 3D makers. It also hides the Inspiration wall. Your messages still go to the AI provider that answers you, because that is how BeeZilla replies.",
     "sources": [
       {
         "file": "src/lib/buzzy/server.ts",
@@ -535,7 +539,7 @@
       },
       {
         "file": "public/buzzy/privacy.js",
-        "symbol": "Your messages still reach the AI that answers you"
+        "symbol": "your messages still reach the AI provider that answers you"
       }
     ],
     "surfaces": [
@@ -545,28 +549,40 @@
   },
   {
     "id": "sk-026",
-    "q": "Does Open mode publish my work?",
-    "a": "Not yet. Publishing isn't switched on, so nothing is published automatically. Sharing stays your choice, one item at a time.",
+    "q": "What happens to my work in Open mode?",
+    "a": "Your boards are shared with everyone signed in to BeeZilla. They can build on a board (a copy in their own account, so yours is never changed) and send you back changes. Only additions and improvements come back, never removals, and nothing changes on your board unless you accept it. You can decline any change, and leaving Open stops the sharing at once.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
-        "symbol": "Publishing is not switched on yet, so nothing is published automatically"
+        "symbol": "send you back positive changes"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "positiveChanges"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
       }
     ],
     "surfaces": [
       "website",
       "desktop"
     ],
-    "limits": "Automatic publishing in Open mode is planned; what it would publish is still being decided."
+    "limits": "Open shares boards with people signed in to BeeZilla, not with the whole public web."
   },
   {
     "id": "sk-027",
     "q": "Which privacy mode do I start in?",
-    "a": "The website starts on Open and the desktop app starts on Advocate. Once you pick a mode, it is saved to your account and applies everywhere you sign in.",
+    "a": "Everyone starts on Advocate, on the website and in the desktop app. Switching to Open asks you first and nothing is shared until you say yes. Once you pick a mode, it is saved to your account and applies everywhere you sign in.",
     "sources": [
       {
-        "file": "src/lib/buzzy/chat.nitro.ts",
-        "symbol": "=== \"local\" ? \"advocate\" : \"open\""
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "DEFAULT_MODE"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
       },
       {
         "file": "public/buzzy/privacy.js",
@@ -1054,14 +1070,14 @@
   {
     "id": "sk-050",
     "q": "Is there a desktop app, and can it share links?",
-    "a": "Yes, there is a BeeZilla desktop app that runs on your own computer and starts in Advocate mode. Share links only work from the website: links made on your computer would point at a machine nobody else can reach, so the desktop app says so instead of making one.",
+    "a": "Yes, there is a BeeZilla desktop app that runs on your own computer and, like every account, starts in Advocate mode. Share links only work from the website: links made on your computer would point at a machine nobody else can reach, so the desktop app says so instead of making one.",
     "sources": [
       {
         "file": "public/buzzy/share.js",
         "symbol": "Sharing works on the BeeZilla website."
       },
       {
-        "file": "src/lib/buzzy/chat.nitro.ts",
+        "file": "src/lib/buzzy/openBoards.ts",
         "symbol": "BZ_RUNTIME"
       }
     ],

@@ -10,6 +10,7 @@ mark the old one "Superseded by …" — never edit the old reasoning away.
 
 | Decision | Date |
 |---|---|
+| [The modes do what they say](the-modes-do-what-they-say.md) | 2026-11-28 |
 | [Budget before going](budget-before-going.md) | 2026-11-23 |
 | [Look on BeeZilla first, then the world](look-on-beezilla-first.md) | 2026-11-23 |
 | [Guardrails, not specifications](guardrails-not-specifications.md) | 2026-11-23 |

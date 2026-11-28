@@ -551,6 +551,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/pageShare.nitro.ts",
               },
               {
+                // Open shares boards with everyone signed in; Advocate looks through them
+                // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
+                route: "/api/buzzy/open-boards",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/open-boards/**",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },

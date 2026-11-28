@@ -67,11 +67,13 @@
         // its own Fold away): the switch stays in the page, out of sight.
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
-        return [
+        var steps = [
           { sel: "#privacyBtn", name: "the Privacy button", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
           { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
-          { sel: "#privacyClose", name: "Close", optional: true },
         ];
+        // Open asks first: leave the question on screen for the person to answer.
+        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", optional: true });
+        return steps;
       case "history":
         return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];
       case "newChat":

@@ -42,6 +42,7 @@ import { enrichLater, backfillTags, searchTagged, recallPrompt } from "./tags";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
+import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
@@ -2805,10 +2806,12 @@ export default defineEventHandler(async (event) => {
   }
 
   // ── /api/buzzy/privacy — the owner's privacy mode, per account ─────────
-  // GET → { mode, saved, defaultMode }. Until the owner chooses, the mode is this
-  // deployment's default: Open on the hosted site, Advocate in the desktop app
-  // (BZ_RUNTIME=local) — roadmap phase 5. PUT { mode } → saves it. The chat reads
-  // the same row on every turn, so Lockdown holds on every device and page.
+  // GET → { mode, saved, defaultMode, sharing, words, confirm }. Until the owner chooses,
+  // the mode is Advocate everywhere (owner, 2026-11-28: Open now shares boards with
+  // everyone, so nobody starts there). PUT { mode } saves it; PUT { mode: "open" } is
+  // refused unless it carries confirm: true — the privacy window's "Yes, share my
+  // boards". The chat reads the same row on every turn, so Lockdown holds on every
+  // device and page. openBoards.ts holds the rules.
   if (path === "/api/buzzy/privacy" && (method === "GET" || method === "PUT")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -2817,25 +2820,14 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     if (method === "PUT") {
-      let body: Record<string, unknown> = {};
-      try {
-        const parsed = await event.req.json();
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
-      } catch { /* handled below */ }
-      const mode = body.mode;
-      if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
-        setResponseStatus(event, 400);
-        return { error: "mode must be advocate, lockdown or open", code: "bad_mode" };
-      }
-      await sql`
-        INSERT INTO buzzy_privacy_mode (user_id, mode, updated_at) VALUES (${user.id}, ${mode}, now())
-        ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()
-      `;
-      return { ok: true, mode };
+      let body: unknown = {};
+      try { body = await event.req.json(); } catch { /* handled below */ }
+      const out = await setPrivacyMode(sql, user.id, body);
+      setResponseStatus(event, out.status);
+      return out.body;
     }
-    const defaultMode = (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local" ? "advocate" : "open";
-    const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-    return { ok: true, mode: rows[0]?.mode ?? defaultMode, saved: rows.length > 0, defaultMode };
+    const out = await getPrivacyModeReply(sql, user.id);
+    return out.body;
   }
 
   // ── GET /api/buzzy/profile — account-scoped business profile + defaults ──
