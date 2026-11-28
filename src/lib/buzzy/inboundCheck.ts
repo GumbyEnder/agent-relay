@@ -11,8 +11,9 @@
  * `GET /api/buzzy/papers/:id/check` can be called twice and leave the account
  * byte-identical — the read path (inboundCheck/inboundReport/inboundCards) has
  * no INSERT, UPDATE or DELETE. The tap is the ONE write in this file:
- * inboundWriteCards() backs `POST /api/buzzy/papers/:id/check/cards` and touches
- * nothing but job.data.board.
+ * inboundWriteCards() backs `POST /api/buzzy/papers/:id/check/cards` and the tool
+ * `write_paper_cards` (CR-22, so a Talk turn puts the cards there instead of
+ * describing them), and it touches nothing but job.data.board.
  *
  * What that costs, stated plainly so the reply cannot overclaim:
  *   - one-sided and missing-clause findings are OUT of v0: catching "the letter
@@ -342,6 +343,23 @@ export async function inboundCheck(sql: Sql, userId: string, paperId: string): P
   };
 }
 
+/**
+ * The paper this turn is about: the newest one on the job, on this account.
+ * check_paper and write_paper_cards both read it through here, so the model
+ * cannot aim either tool at another paper — the id is never an argument.
+ */
+export async function newestPaperId(sql: Sql, userId: string, jobId: string): Promise<string | null> {
+  const rows = await sql.query<{ id: string }>(
+    `SELECT id, created_at
+       FROM buzzy_papers
+      WHERE job_id = $1 AND user_id = $2
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1`,
+    [jobId, userId],
+  );
+  return rows.length ? rows[0].id : null;
+}
+
 /** The tool the owner's confirmed lines are read through (toolRegistry gate "paper"). */
 export const CHECK_PAPER_TOOL = {
   type: "function",
@@ -360,6 +378,56 @@ export const CHECK_PAPER_TOOL = {
     },
   },
 } as const;
+
+/**
+ * The tool the tap is called through (toolRegistry gate "paper"), so a Talk turn
+ * puts the cards on the board instead of describing them.
+ *
+ * No parameters on purpose. The paper is the newest one on THIS job, on this
+ * account (newestPaperId) — the same row check_paper reads — so nothing the
+ * model writes can aim the write at another paper or another owner. The write
+ * itself is inboundWriteCards(): the board, and only the board.
+ */
+export const WRITE_PAPER_CARDS_TOOL = {
+  type: "function",
+  function: {
+    name: "write_paper_cards",
+    description:
+      "Put this paper's cards on the job's board: one Waiting card per confirmed obligation (the amount, what is " +
+      "asked, the due date) and one Needs you card per question still open. Parties and the date are context, so " +
+      "they make no card; a gap makes no card. Safe to call twice — a second call changes nothing and never moves " +
+      "a card the owner has already moved. It writes the board only: no mission, no plan, no spend. Call it when " +
+      "the owner asks for the tickets or cards on the board, and never claim a card it did not return.",
+    parameters: {
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+  },
+} as const;
+
+/**
+ * Did the owner ask, in words, for this paper's cards on the board? ("put those
+ * tickets on the board", "add the cards to my board".)
+ *
+ * Only this opens a tool surface on an otherwise plain chat turn — a non-empty
+ * tool list is what turns streaming off — so the pattern stays narrow: a board
+ * word AND a placing verb AND something to place. "How do I put cards on the
+ * board?" is a question, not an instruction; "can you put those on the board?"
+ * is an instruction and does match.
+ */
+export function asksForPaperCards(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  // A question ABOUT the board is not a request to act on it. "Can you…" and
+  // "could you…" are requests, so only a leading interrogative is refused.
+  if (/^\s*(how|why|what|when|where|which|who)\b/i.test(m)) return false;
+  if (/\b(how (do|can|should|would) i|what'?s the best way)\b/i.test(m)) return false;
+  if (!/\b(board|waiting column|needs you|to-?do list)\b/i.test(m)) return false;
+  if (!/\b(put|add|place|make|create|write|drop|stick|move|send)\b/i.test(m)) return false;
+  return /\b(cards?|tickets?|to-?dos?|tasks?|obligations?|them|those|these|it)\b/i.test(m);
+}
 
 /** The four columns already on a Talk job (talk.html emptyJob / goBoard, and savePaper's new job). */
 export const INBOUND_COLUMNS = ["Waiting", "Working", "Needs you", "Done"] as const;
@@ -466,6 +534,31 @@ export type InboundWriteResult =
       board: Record<string, unknown[]>;
     }
   | { ok: false; status: number; code: string; error: string };
+
+/**
+ * What a turn may say the tap did — built from the result, never from the
+ * model's memory of it. "Nothing changed" is a sentence, not a failure: a second
+ * call, a paper whose confirmed lines are only parties/date, and a card the
+ * owner already moved all end here.
+ */
+export function inboundTapLine(result: { written: number; kept: number; cards: InboundCard[] }): string {
+  if (!result.cards.length) {
+    return "There was nothing to place: this paper has no confirmed obligation and no open question, so the board is unchanged.";
+  }
+  if (result.written === 0) {
+    return result.kept === 1
+      ? "That card was already on the board, so the board is unchanged."
+      : `Those ${result.kept} cards were already on the board, so the board is unchanged.`;
+  }
+  const made = result.written === 1 ? "one card" : `${result.written} cards`;
+  const rest =
+    result.kept === 0
+      ? ""
+      : result.kept === 1
+        ? " The other card was already on the board and stayed where you put it."
+        : ` The other ${result.kept} cards were already on the board and stayed where you put them.`;
+  return `Put ${made} on the board.${rest}`;
+}
 
 /**
  * POST /api/buzzy/papers/:id/check/cards — the tap (10628).

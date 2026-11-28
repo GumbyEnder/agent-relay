@@ -14,7 +14,12 @@
  *   7. the tap writes obligation and question cards onto job.data.board, is
  *      idempotent, leaves a moved card where the owner put it, creates the four
  *      columns on a boardless job, and refuses a Sketch canvas by name instead of
- *      overwriting it — and the GET still writes nothing after cards exist.
+ *      overwriting it — and the GET still writes nothing after cards exist;
+ *   8. the tap as a TOOL (CR-22): the owner's ask is recognised and a question is
+ *      not, the schema has no paper argument, the registry puts it on the paper
+ *      gate, the harness picks the paper (newest on this job, this account) while
+ *      the model's arguments never can, and the sentence the reply is built from
+ *      never claims more than the write returned.
  *
  * Runs the REAL module against the REAL migrations on PGlite, so the SQL and the
  * rules are checked against each other rather than against my memory of them.
@@ -29,9 +34,14 @@ import {
   inboundReport,
   inboundCards,
   inboundWriteCards,
+  inboundTapLine,
+  newestPaperId,
+  asksForPaperCards,
+  WRITE_PAPER_CARDS_TOOL,
   INBOUND_COLUMNS,
   INBOUND_NO_FACTS,
   INBOUND_NOTE,
+  type InboundCard,
   type InboundReport,
 } from "@/lib/buzzy/inboundCheck";
 import { offeredToolNames, policyFor, refusalFor } from "@/lib/buzzy/toolRegistry";
@@ -267,7 +277,10 @@ async function main() {
   // The tool the model calls resolves the job's paper itself, and the route reads
   // the same module — no second copy of the rules.
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts runs the same module for the tool", /if \(tc\.name === "check_paper"\)/.test(serverSrc) && /inboundCheck\(sql, userId, on\[0\]\.id\)/.test(serverSrc));
+  // Both paper tools read the paper through newestPaperId (the newest row on this
+  // job, this account), so the read and the write can never disagree about which
+  // paper they are about — and the id is never an argument the model supplies.
+  check("server.ts runs the same module for the tool", /if \(tc\.name === "check_paper"\)/.test(serverSrc) && /inboundCheck\(sql, userId, paperId\)/.test(serverSrc) && /newestPaperId\(sql, userId, jobId\)/.test(serverSrc));
   check("the tool is offered only when a paper exists on the job", /paper: paperOnJob/.test(serverSrc) && /SELECT 1 FROM buzzy_papers WHERE job_id = \$\{jobId\}/.test(serverSrc));
 
   // ── 7. the route, and the two files that must stay as they were ────────
@@ -443,6 +456,125 @@ async function main() {
   check("the tap does not move a card the owner moved", tapMoved.ok && tapMoved.written === 0 &&
     movedData.Working.some((c) => String((c as { id?: unknown }).id) === String((working[0] as { id?: unknown }).id)) &&
     movedData.Waiting.length === 1, JSON.stringify(movedData));
+
+  // ── 9. the tap as a tool (CR-22): asked for, gated, aimed by the harness ──
+  // §8 proved the tap writes correctly. This section is about the one thing a tool
+  // adds to a button: the MODEL chooses to call it. So the harness — never the
+  // model's arguments — must decide which paper, a plain chat turn must keep
+  // streaming unless the owner actually asked for cards, and the sentence the
+  // reply is built from must never claim more than the write returned.
+  const oneCard: InboundCard = { id: "inbound:x:amount", title: "The amount", note: "n", place: "p", column: "Waiting" };
+  const needCard: InboundCard = { id: "inbound:x:q1", title: "What is the due date?", note: "n", place: null, column: "Needs you" };
+
+  check("a new card is reported as put on the board",
+    inboundTapLine({ written: 1, kept: 0, cards: [oneCard] }) === "Put one card on the board.",
+    inboundTapLine({ written: 1, kept: 0, cards: [oneCard] }));
+  check("two new cards are counted",
+    /^Put 2 cards on the board\.$/.test(inboundTapLine({ written: 2, kept: 0, cards: [oneCard, needCard] })),
+    inboundTapLine({ written: 2, kept: 0, cards: [oneCard, needCard] }));
+  check("a second call says the board is unchanged, not that it failed",
+    /already on the board/.test(inboundTapLine({ written: 0, kept: 2, cards: [oneCard, needCard] })) &&
+      !/fail|error/i.test(inboundTapLine({ written: 0, kept: 2, cards: [oneCard, needCard] })),
+    inboundTapLine({ written: 0, kept: 2, cards: [oneCard, needCard] }));
+  check("a partial write names both numbers",
+    /Put one card on the board\. The other card was already on the board/.test(inboundTapLine({ written: 1, kept: 1, cards: [oneCard, needCard] })),
+    inboundTapLine({ written: 1, kept: 1, cards: [oneCard, needCard] }));
+  check("a paper with nothing to place says so",
+    /nothing to place/i.test(inboundTapLine({ written: 0, kept: 0, cards: [] })) &&
+      !/Put 0|0 cards/i.test(inboundTapLine({ written: 0, kept: 0, cards: [] })),
+    inboundTapLine({ written: 0, kept: 0, cards: [] }));
+
+  // The ask. A false positive only costs a buffered turn (the write is gated by a
+  // paper being on the job); a false negative would leave the owner's request
+  // answered by prose, which is the bug this tool exists to end.
+  const asked = [
+    "put those tickets on the board",
+    "add the cards to my board",
+    "can you put them on the board?",
+    "Put the obligations on the Waiting column",
+    "stick this on the board as tasks",
+  ];
+  const notAsked = [
+    "how do I put cards on the board?",
+    "what's on the board",
+    "put the file in the Library",
+    "does this look right to you?",
+    "",
+  ];
+  check("an ask for the cards on the board is recognised",
+    asked.every((m) => asksForPaperCards(m)), asked.filter((m) => !asksForPaperCards(m)).join(" | "));
+  check("a question about the board, or an unrelated ask, is not",
+    notAsked.every((m) => !asksForPaperCards(m)), notAsked.filter((m) => asksForPaperCards(m)).join(" | "));
+
+  // The schema: no arguments, so nothing the model writes can pick the paper.
+  const writeSchema = WRITE_PAPER_CARDS_TOOL.function;
+  check("the tool is named write_paper_cards", writeSchema.name === "write_paper_cards", writeSchema.name);
+  check("it takes no arguments — the paper is never the model's to choose",
+    Object.keys(writeSchema.parameters.properties).length === 0 &&
+      writeSchema.parameters.required.length === 0 &&
+      writeSchema.parameters.additionalProperties === false,
+    JSON.stringify(writeSchema.parameters));
+  check("it says what it will not do",
+    /no mission, no plan, no spend/.test(writeSchema.description) && /Safe to call twice/.test(writeSchema.description));
+
+  // The registry: same gate as the read, free, no egress, and honest about writing.
+  const writePolicy = policyFor("write_paper_cards");
+  check("the tap is registered on the paper gate",
+    !!writePolicy && writePolicy.gate === "paper" && writePolicy.offered === true,
+    JSON.stringify(writePolicy));
+  check("…free, no egress, and marked as writing the owner's account",
+    writePolicy?.cost === "free" && !writePolicy?.egress && writePolicy?.sideEffects === "writes-account",
+    JSON.stringify(writePolicy));
+  check("…with a wall clock and a byte cap",
+    (writePolicy?.timeoutMs ?? 0) > 0 && (writePolicy?.maxResultBytes ?? 0) > 0);
+  const paperTurn = offeredToolNames({ draftGateOpen: false, paper: true });
+  check("a paper turn is offered both the read and the tap",
+    paperTurn.includes("check_paper") && paperTurn.includes("write_paper_cards"), paperTurn.join(","));
+  const noPaperTurn = offeredToolNames({ draftGateOpen: true });
+  check("a turn with no paper is offered neither",
+    !noPaperTurn.includes("check_paper") && !noPaperTurn.includes("write_paper_cards"), noPaperTurn.join(","));
+  check("withheld, the tap says why",
+    /no paper/.test(refusalFor("write_paper_cards", { draftGateOpen: false }) ?? ""),
+    String(refusalFor("write_paper_cards", { draftGateOpen: false })));
+
+  // The harness sends exactly one paper, and the model never names it.
+  const jobNewest = `job_${run}newest1`;
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${jobNewest}, ${USER}, NULL, 'Two papers', 'Not started', ${CO},
+            ${JSON.stringify({ title: "Two papers" })}::jsonb, now())
+  `;
+  const paperOlder = `pp_${run}older001`;
+  const paperNewer = `pp_${run}newer001`;
+  await paperOn(jobNewest, paperOlder, [["date", "The date", "2026-11-01"]]);
+  // Two papers can land in the same millisecond, so the test states which is
+  // older rather than hoping the clock separates them.
+  await sql`UPDATE buzzy_papers SET created_at = now() - interval '1 hour' WHERE id = ${paperOlder}`;
+  await paperOn(jobNewest, paperNewer, [["due", "The due date", "2026-12-01"]]);
+  check("the harness picks the newest paper on the job",
+    (await newestPaperId(sql, USER, jobNewest)) === paperNewer, String(await newestPaperId(sql, USER, jobNewest)));
+  check("…none when the job has no paper",
+    (await newestPaperId(sql, USER, `job_${run}none0001`)) === null);
+  check("…and never another account's paper",
+    (await newestPaperId(sql, OTHER, jobNewest)) === null);
+
+  // And the wiring in the loop: an executor exists, it calls the tap with the
+  // harness's paper, and an explicit ask forces the call while nothing else does.
+  const serverSrc22 = src("src/lib/buzzy/server.ts");
+  const branch = (serverSrc22.match(/tc\.name === "write_paper_cards"[\s\S]{0,1400}/) ?? [""])[0];
+  check("the loop has an executor for the tap", branch.length > 0);
+  check("…it calls inboundWriteCards with the paper the harness chose",
+    /newestPaperId\(sql, userId, jobId\)/.test(branch) && /inboundWriteCards\(sql, userId, paperId\)/.test(branch),
+    branch.slice(0, 220));
+  check("…and never with anything the model wrote",
+    !/content\.paper|content\.id|String\(content\./.test(branch), branch.slice(0, 220));
+  check("an explicit ask forces the call, on a paper turn only",
+    /const paperWriteAsk = asksForPaperCards\(message\)/.test(serverSrc22) &&
+      /paperOnJob && paperWriteAsk[\s\S]{0,200}write_paper_cards/.test(serverSrc22),
+    "");
+  check("a tool echo is caught, and the board card is named",
+    /check_paper\|write_paper_cards/.test(serverSrc22) &&
+      /write_paper_cards: "Put the tickets on the board"/.test(serverSrc22));
 
   console.log(`\n${failures === 0 ? "all checks passed" : failures + " FAILED"}`);
   if (failures) process.exit(1);
