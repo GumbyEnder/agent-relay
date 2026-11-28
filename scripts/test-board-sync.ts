@@ -842,7 +842,9 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     // Inside the else block itself: a reset after the if/else would also run on a resume.
     const ifAt = taBody.search(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{/);
     const elseOpen = ifAt >= 0 ? taBody.indexOf("} else {", ifAt) : -1;
-    const elseClose = elseOpen >= 0 ? taBody.indexOf("\n          }\n", elseOpen) : -1;
+    // The else block ends at the first line after it that starts with its own indent and "}".
+    const closeRel = elseOpen >= 0 ? taBody.slice(elseOpen).search(/\n {10}\}/) : -1;
+    const elseClose = closeRel >= 0 ? elseOpen + closeRel : -1;
     const resetAt = taBody.indexOf("BeeZillaWhiteboard.reset(");
     truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.startsWith('BeeZillaWhiteboard.reset("talk")', resetAt) &&
       taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
