@@ -107,7 +107,18 @@ async function conversation(p, title) {
 const annBoard = await conversation(ann, "Bakery launch plan");
 const catBoard = await conversation(cat, "My cafe menu");
 // A real picture of Ann's, on her board: the work that Open shares with the board.
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFklEQVR4nGP4z8DwHwcxjBoMYkJIBgCf0j/BxHZCsQAAAABJRU5ErkJggg==", "base64");
+// A 320×200 picture: a yellow field with a dark band, so a person can see it on the page.
+function makePng(w, h) {
+  const zlib = require("node:zlib");
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const rows = [];
+  for (let y = 0; y < h; y++) { const row = [0]; for (let x = 0; x < w; x++) { const band = y > h * 0.4 && y < h * 0.6; row.push(band ? 30 : 255, band ? 30 : 193, band ? 30 : 7); } rows.push(Buffer.from(row)); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
+const PNG = makePng(320, 200);
 const upRes = await ann.context.request.fetch(ORIGIN + "/api/buzzy/assets", { method: "POST", data: PNG, headers: { "content-type": "image/png", "x-bz-path": "bakery-logo.png" } });
 const up = await upRes.json().catch(() => ({}));
 const picId = up && (up.id || (up.asset && up.asset.id));
@@ -190,7 +201,8 @@ await shot(cat.page, "3-advocate-wall");
 // 4. Look: read only; outside click does nothing; Esc closes
 await cat.page.locator(".obd-sec").filter({ hasText: "Shared by people in Open" }).getByRole("button", { name: "Look" }).first().click();
 await cat.page.waitForSelector(".obd-dlg", { timeout: 8000 });
-await cat.page.waitForTimeout(800);
+await cat.page.waitForFunction(() => { const d = document.querySelector(".obd-dlg"); return d && !/Loading/.test(d.innerText); }, null, { timeout: 10000 }).catch(() => {});
+await cat.page.waitForTimeout(500);
 const look = await cat.page.locator(".obd-dlg").innerText();
 note("4: Look shows Ann's cards, read only", /Bakery logo/.test(look) && /Opening day/.test(look) && /Leads to: Opening day/.test(look), look.slice(0, 400));
 const shown = await cat.page.evaluate(async () => {
@@ -260,6 +272,7 @@ await shot(ann.page, "6-changes-sent-to-you");
 const changesSec = ann.page.locator(".obd-sec").filter({ hasText: "Changes sent to you" });
 await changesSec.getByRole("button", { name: "See what changes" }).first().click();
 await ann.page.waitForSelector(".obd-dlg", { timeout: 8000 });
+await ann.page.waitForFunction(() => { const d = document.querySelector(".obd-dlg"); return d && !/Loading/.test(d.innerText); }, null, { timeout: 10000 }).catch(() => {});
 const review = await ann.page.locator(".obd-dlg").innerText();
 note("6: See what changes lists the new card and the Before/After", /Loyalty card/.test(review) && /Before/i.test(review) && /After/i.test(review) && /round badge for cups/.test(review), review.slice(0, 600));
 note("6: the removal Cat made is not offered", !/Opening day/.test(review), review.slice(0, 600));
