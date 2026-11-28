@@ -80,8 +80,14 @@ const QUESTION_SHAPE =
 const MAKE_REQUEST =
   /(?:^|[.!?]\s+)(?:(?:can|could|would|will) you\s+|please\s+|help me\s+|i (?:want|need|would like) you to\s+|let'?s\s+){0,3}(make|write|draft|create|build|design|generate|draw|compose|paint|edit|rewrite|summari[sz]e|translate|prepare|produce|record|sketch|code)\b|\bhow (?:do|can|should|would) (?:i|we|you) (?:make|build|create|write|draft|design|cook|bake|draw|code|paint)\b/i;
 
-/** What a price question says. */
-const PRICE_WORDS = /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much)\b/i;
+/** What a price question says. "How much time do we have?" is not one. */
+const PRICE_WORDS =
+  /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much (?:is|are|does|do|did|will|would|for|to|money))\b/i;
+
+/** With only a capitalised word (Honda, not Sarah): facts about a product, not a person's
+ *  diary ("Is Sarah available on Friday?" is not a search). */
+const PRODUCT_FACT_WORDS =
+  /\b(price|prices|pricing|cost|costs|fee|fees|cheapest|subscription|subscriptions|membership|tier|tiers|plan|plans|release|released|launch|launched|version|out yet|discontinued|recall|warranty)\b/i;
 
 /** Facts that change: with a product's name these are always a lookup. */
 const WORLD_FACT_WORDS =
@@ -153,15 +159,21 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   const maybeNamed = !named && namesIn(text).length > 0;
   // A product's name with a fact that changes: its plans, prices, limits, release.
   if (named && WORLD_FACT_WORDS.test(text)) return true;
-  if (maybeNamed && asked && (WORLD_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
+  if (maybeNamed && asked && (PRODUCT_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
   // Any question about a known product, or about a price, unless it asks to make something.
   if (asked && (named || PRICE_WORDS.test(text))) return true;
   // "No, I mean the cheapest one": a correction of a lookup is a lookup, and so is a
   // correction of that correction (the turn it corrects is judged with its own history).
+  // "How about we build a website?" and "No, cancel that" are not: they ask for something else.
+  if (MAKE_REQUEST.test(text) || NOT_A_QUESTION_AFTER_ALL.test(text)) return false;
   const prior = earlier.filter((e) => String(e || "").trim() !== String(message || "").trim());
   const last = prior.length ? prior[prior.length - 1] : "";
   return FOLLOW_UP.test(text) && !!last && needsWebLookup(last, prior.slice(0, -1));
 }
+
+/** A turn that starts like a follow-up but suggests, cancels or stops instead. "No wait,
+ *  I mean…" and "No, I don't mean that one" are still corrections. */
+const NOT_A_QUESTION_AFTER_ALL = /^\s*how about (?:we|i|you|us)\b|\b(?:cancel|stop|never ?mind|forget (?:it|that))\b/i;
 
 /** Said aloud but meaning nothing to a search engine. */
 const FILLER: RegExp[] = [

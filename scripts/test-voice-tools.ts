@@ -116,6 +116,27 @@ expect("\"can you help me write a ChatGPT prompt?\" asks to make something", nee
 expect("a how-to about a named product is looked up (its screens change)", needsWebLookup("how do I use ChatGPT on my phone?"), true);
 expect("a question typed in capitals is not all names", needsWebLookup("WHAT IS THE CAPITAL OF FRANCE"), false);
 expect("but a product in capitals still is", needsWebLookup("WHICH CHATGPT PLAN GIVES BANKED RESETS?"), true);
+// Third independent review (GLM-5.3, 2026-11-28): searches nobody needs.
+expect("\"How much time do we have before the meeting?\" is not a price", needsWebLookup("How much time do we have before the meeting?"), false);
+expect("\"How much for a Plus account?\" is", needsWebLookup("How much for a Plus account?"), true);
+expect("\"Is Sarah available for dinner on Friday?\" is not a product", needsWebLookup("Is Sarah available for dinner on Friday?"), false);
+expect("\"Does Honda include a warranty?\" is", needsWebLookup("Does Honda include a warranty?"), true);
+expect(
+  "\"How about we build a website?\" after a lookup is a request, not a follow-up",
+  needsWebLookup("How about we build a website?", ["what does Netflix cost?"]),
+  false,
+);
+expect("\"No, cancel that\" after a lookup is not a search", needsWebLookup("No, cancel that", ["what does Netflix cost?"]), false);
+expect(
+  "\"No wait, I mean the cheapest one\" still is",
+  needsWebLookup("No wait, I mean the cheapest one", ["Which ChatGPT plan gives banked resets?"]),
+  true,
+);
+expect(
+  "\"No, I don't mean that one, the cheaper one\" still is",
+  needsWebLookup("No, I don't mean that one, the cheaper one", ["Which ChatGPT plan gives banked resets?"]),
+  true,
+);
 
 console.log("the search is for what they meant, not every word they said:");
 expect("lookupQuery is exported", typeof lookupQuery, "function");
