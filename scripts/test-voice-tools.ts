@@ -106,6 +106,16 @@ expect(
   needsWebLookup("What about the Pro one?", ["Which ChatGPT plan gives banked resets?"]),
   true,
 );
+// Second independent review (DeepSeek, 2026-11-28).
+expect(
+  "a correction of a correction is still a lookup",
+  needsWebLookup("no, the real cheapest one", ["Which ChatGPT plan gives banked resets?", "no, I mean the cheapest one"]),
+  true,
+);
+expect("\"can you help me write a ChatGPT prompt?\" asks to make something", needsWebLookup("can you help me write a ChatGPT prompt?"), false);
+expect("a how-to about a named product is looked up (its screens change)", needsWebLookup("how do I use ChatGPT on my phone?"), true);
+expect("a question typed in capitals is not all names", needsWebLookup("WHAT IS THE CAPITAL OF FRANCE"), false);
+expect("but a product in capitals still is", needsWebLookup("WHICH CHATGPT PLAN GIVES BANKED RESETS?"), true);
 
 console.log("the search is for what they meant, not every word they said:");
 expect("lookupQuery is exported", typeof lookupQuery, "function");
@@ -152,6 +162,17 @@ if (typeof lookupQuery === "function") {
     String(lookupQuery(SPOKEN_2, [SPOKEN_1, SPOKEN_2])),
     String(lookupQuery(SPOKEN_2, [SPOKEN_1])),
   );
+  const claude = String(lookupQuery("What about Claude?", ["Which ChatGPT plan gives banked resets?"]));
+  expect(
+    '"What about Claude?" asks the same about Claude, not about ChatGPT',
+    /\bClaude\b/.test(claude) && /\bbanked\b/i.test(claude) && /\bplan\b/i.test(claude) && !/\bChatGPT\b/.test(claude),
+    true,
+  );
+  const pro = String(lookupQuery("What about the Pro one?", ["Which ChatGPT plan gives banked resets?"]));
+  expect('"What about the Pro one?" keeps the product it is about', /\bPro\b/.test(pro) && /\bChatGPT\b/.test(pro), true);
+  const again = String(lookupQuery("no, the real cheapest one", ["Which ChatGPT plan gives banked resets?", "no, I mean the cheapest one"]));
+  expect("a correction of a correction reaches the question", /\bChatGPT\b/.test(again) && /\bbanked\b/i.test(again), true);
+  expect('"Chat G.P.T." is heard as ChatGPT', /\bChatGPT\b/.test(String(lookupQuery("what plan for Chat G.P.T. resets"))), true);
 }
 
 console.log("a question about plans reads the official page, not just the search snippet:");
@@ -179,6 +200,18 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
 {
   const asked: string[] = [];
   const read: string[] = [];
+  const OFFICIAL = {
+    title: "How resets work in Codex",
+    url: "https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work",
+    description: "A banked reset restores Codex usage. Go: the monthly allowance. Plus and Business Standard: the 5-hour and weekly allowances.",
+  };
+  // A blog listed first: the official help centre is still the page that gets read.
+  const BLOG = {
+    title: "ChatGPT banked resets explained (2026 guide)",
+    url: "https://someblog.example.com/chatgpt-banked-resets",
+    description: "Everything you need to know about ChatGPT banked resets, which plans get them and how to use them before they expire.",
+  };
+  let braveResults: unknown[] = [BLOG, OFFICIAL];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -194,20 +227,10 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     }
     if (url.hostname !== "api.search.brave.com") throw new Error(`test reached the network: ${url.hostname}`);
     asked.push(url.searchParams.get("q") ?? "");
-    return new Response(
-      JSON.stringify({
-        web: {
-          results: [
-            {
-              title: "How resets work in Codex",
-              url: "https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work",
-              description: "A banked reset restores Codex usage. Go: the monthly allowance. Plus and Business Standard: the 5-hour and weekly allowances.",
-            },
-          ],
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
+    return new Response(JSON.stringify({ web: { results: braveResults } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as typeof fetch;
   try {
     const ctx = await buildVoiceWebContext(SPOKEN_2, [SPOKEN_1]);
@@ -220,6 +243,11 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     expect("and handed over what the page says", ctx.block.includes("Go: The monthly allowance"), true);
     expect("misheard words are read as what was meant", /misheard/i.test(ctx.block), true);
     expect("a fact is not passed off as an assumption", /not (a choice|something) you (made|decided) for them/i.test(ctx.block), true);
+    // A search that finds nothing (or a key out of quota) must not turn into an answer from memory.
+    braveResults = [];
+    const empty = await buildVoiceWebContext(SPOKEN_3, [SPOKEN_1, SPOKEN_2]);
+    expect("an empty search is said plainly", /returned nothing usable/i.test(empty.block), true);
+    expect("and the question is not answered from memory", /from memory/i.test(empty.block), true);
   } finally {
     globalThis.fetch = realFetch;
   }

@@ -78,7 +78,7 @@ const QUESTION_SHAPE =
 
 /** A request to make something: answered by doing the work, not by searching. */
 const MAKE_REQUEST =
-  /(?:^|[.!?]\s+)(?:(?:can|could|would|will) you\s+|please\s+|help me\s+|i (?:want|need|would like) you to\s+|let'?s\s+)?(make|write|draft|create|build|design|generate|draw|compose|paint|edit|rewrite|summari[sz]e|translate|prepare|produce|record|sketch|code)\b|\bhow (?:do|can|should|would) (?:i|we|you) (?:make|build|create|write|draft|design|cook|bake|draw|code|paint)\b/i;
+  /(?:^|[.!?]\s+)(?:(?:can|could|would|will) you\s+|please\s+|help me\s+|i (?:want|need|would like) you to\s+|let'?s\s+){0,3}(make|write|draft|create|build|design|generate|draw|compose|paint|edit|rewrite|summari[sz]e|translate|prepare|produce|record|sketch|code)\b|\bhow (?:do|can|should|would) (?:i|we|you) (?:make|build|create|write|draft|design|cook|bake|draw|code|paint)\b/i;
 
 /** What a price question says. */
 const PRICE_WORDS = /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much)\b/i;
@@ -123,6 +123,9 @@ function namesIn(text: string, loose = true): string[] {
     if (!found.some((f) => f.toLowerCase() === key)) found.push(w);
   };
   for (const m of t.matchAll(KNOWN_NAMES)) add(m[0]);
+  // Written in capitals throughout ("WHAT IS THE CAPITAL OF FRANCE"): capitals mark nothing.
+  const letters = t.replace(/[^A-Za-z]/g, "");
+  if (letters.length >= 8 && letters.replace(/[^A-Z]/g, "").length / letters.length > 0.6) return found;
   for (const m of t.matchAll(NAMES_WHEN_CAPITALISED)) add(m[0]);
   for (const m of t.matchAll(/\b(?:[a-z]+[A-Z]|[A-Z][a-z]+[A-Z])[A-Za-z0-9]*\b|\b[A-Z]{2,6}\d*\b/g)) add(m[0]);
   if (loose) {
@@ -153,10 +156,11 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   if (maybeNamed && asked && (WORLD_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
   // Any question about a known product, or about a price, unless it asks to make something.
   if (asked && (named || PRICE_WORDS.test(text))) return true;
-  // "No, I mean the cheapest one": a correction of a lookup is a lookup.
+  // "No, I mean the cheapest one": a correction of a lookup is a lookup, and so is a
+  // correction of that correction (the turn it corrects is judged with its own history).
   const prior = earlier.filter((e) => String(e || "").trim() !== String(message || "").trim());
   const last = prior.length ? prior[prior.length - 1] : "";
-  return FOLLOW_UP.test(text) && !!last && needsWebLookup(last);
+  return FOLLOW_UP.test(text) && !!last && needsWebLookup(last, prior.slice(0, -1));
 }
 
 /** Said aloud but meaning nothing to a search engine. */
@@ -216,11 +220,24 @@ export function lookupQuery(message: string, earlier: string[] = []): string {
   // The turn itself can already be in the history (a retried turn): it lends nothing.
   const recent = earlier.filter((e) => String(e || "").trim() !== String(message || "").trim()).slice(-2);
   const last = recent.length ? recent[recent.length - 1] : "";
-  // Nothing named this turn: a correction or a short follow-up is about the last question.
   const ownNames = namesIn(message, false).map((n) => n.toLowerCase());
   const namesNothing = ownNames.length === 0;
-  if (last && namesNothing && (FOLLOW_UP.test(heard(message)) || own.length < 3)) {
-    for (const w of contentWords(last)) if (!have.has(w.toLowerCase()) && extra.length < 6) extra.push(w);
+  const followUp = FOLLOW_UP.test(heard(message));
+  // A correction ("no, I mean the cheapest one"), the same question about another thing
+  // ("what about Claude?") or a short nameless follow-up is about the last question.
+  if (last && ((followUp && (namesNothing || own.length < 4)) || (namesNothing && own.length < 3))) {
+    // When the last turn was itself a nameless correction, the question it corrected comes too.
+    const sources = recent.length > 1 && FOLLOW_UP.test(heard(last)) && namesIn(last, false).length === 0 ? recent : [last];
+    const theirNames = new Set(sources.flatMap((s) => namesIn(s, false)).map((n) => n.toLowerCase()));
+    for (const source of sources) {
+      for (const w of contentWords(source)) {
+        const key = w.toLowerCase();
+        if (have.has(key) || extra.some((e) => e.toLowerCase() === key) || extra.length >= 6) continue;
+        // "What about Claude?" asks the same about Claude: ChatGPT stays behind.
+        if (!namesNothing && theirNames.has(key)) continue;
+        extra.push(w);
+      }
+    }
   } else if (recent.length) {
     const before = recent.map(contentWords);
     const names = new Set(recent.flatMap((turn) => namesIn(turn, false)).map((n) => n.toLowerCase()));
@@ -292,6 +309,8 @@ function rankHits(hits: SearchHit[]): SearchHit[] {
     if (/\.gov(\.[a-z]{2})?$/.test(host)) s += 5;
     if (/\.org(\.[a-z]{2})?$/.test(host)) s += 2;
     if (/(^|\.)(usps|irs|state|county|city|chamber|sba)\./.test(host)) s += 3;
+    // A company's own help centre answers "which plan?" better than a blog about it.
+    if (/^(help|support|docs|developers?|learn)\./.test(host)) s += 3;
     if (/(reddit|quora|pinterest|facebook|tiktok)/.test(host)) s -= 4;
     if (h.snippet.length > 80) s += 1;
     return s;
@@ -341,7 +360,10 @@ export async function buildVoiceWebContext(message: string, earlier: string[] = 
 
   if (!needsWebLookup(message, earlier)) return { block: "", calls };
   if (!searchAvailable()) {
-    return { block: "\n\nWeb search is not configured on this deployment. Say that plainly rather than guessing.", calls };
+    return {
+      block: "\n\nWeb search is not configured on this deployment. Say plainly that you could not look this up, and do not answer it from memory.",
+      calls,
+    };
   }
 
   const started = Date.now();
@@ -356,7 +378,12 @@ export async function buildVoiceWebContext(message: string, earlier: string[] = 
     errorCode: found.ok ? undefined : "search_failed",
   });
   if (!found.ok || !found.results.length) {
-    return { block: "\n\nA web search was attempted and returned nothing usable. Say that plainly; do not invent a source.", calls };
+    return {
+      block:
+        "\n\nA web search was attempted and returned nothing usable. Say that plainly; do not invent a source, " +
+        "and do not answer the question from memory — say you could not confirm it.",
+      calls,
+    };
   }
 
   const ranked = rankHits(found.results);
