@@ -839,7 +839,12 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     truthy(ta > 0, "found talkAs");
     const taEnd = talk.indexOf("\n        },", ta);
     const taBody = talk.slice(ta, taEnd > ta ? taEnd : undefined);
-    truthy(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{[\s\S]*BeeZillaWhiteboard\.reset\("talk"\)/.test(taBody),
+    // Inside the else block itself: a reset after the if/else would also run on a resume.
+    const ifAt = taBody.search(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{/);
+    const elseOpen = ifAt >= 0 ? taBody.indexOf("} else {", ifAt) : -1;
+    const elseClose = elseOpen >= 0 ? taBody.indexOf("\n          }\n", elseOpen) : -1;
+    const resetAt = taBody.indexOf('BeeZillaWhiteboard.reset("talk")');
+    truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
       "a first talk with an agent is the other, and only when there is no conversation to resume");
   });
 
