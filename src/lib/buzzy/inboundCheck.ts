@@ -7,30 +7,45 @@
  * I ask about it?"
  *
  * The one rule that keeps v0 honest: **it quotes only a confirmed fact.** It
- * never reads buzzy_papers.body and never invents a line kind.
- * `GET /api/buzzy/papers/:id/check` can be called twice and leave the account
- * byte-identical — the read path (inboundCheck/inboundReport/inboundCards) has
- * no INSERT, UPDATE or DELETE. The tap is the ONE write in this file:
- * inboundWriteCards() backs `POST /api/buzzy/papers/:id/check/cards` and the tool
- * `write_paper_cards` (CR-22, so a Talk turn puts the cards there instead of
- * describing them), and it touches nothing but job.data.board.
+ * never invents a line kind. `GET /api/buzzy/papers/:id/check` can be called
+ * twice and leave the account byte-identical — the read path
+ * (inboundCheck/inboundReport/inboundCards) has no INSERT, UPDATE or DELETE.
+ * The tap is the ONE write in this file: inboundWriteCards() backs
+ * `POST /api/buzzy/papers/:id/check/cards` and the tool `write_paper_cards`
+ * (CR-22, so a Talk turn puts the cards there instead of describing them), and
+ * it touches nothing but job.data.board.
  *
- * What that costs, stated plainly so the reply cannot overclaim:
- *   - one-sided and missing-clause findings are OUT of v0: catching "the letter
- *     names who it is from but never who it is to" means quoting prose, and
- *     prose is not a confirmed fact;
- *   - "whether the money adds up" is OUT of v0: review.ts stays the outbound
- *     checker (checkArithmetic still needs two item lines plus a total), and
- *     this report issues no arithmetic verdict at all — see `arithmetic: null`;
- *   - a promise (a commitment sentence) is prose too, so v0 states obligations
- *     only as the five confirmed keys state them.
+ * CR-23 adds clause quotes beside those facts: paperClauses.ts opens the stored
+ * body once, after at least one line is confirmed, and returns exact stored
+ * spans. A quote is what the page says; a fact is what the owner confirmed. They
+ * travel side by side and are never merged: `clauses`/`clauseFindings` are
+ * evidence, `findings` stays exactly the confirmed lines, and no quote becomes a
+ * finding, a card, or a confirmed line.
+ *
+ * What that still costs, stated plainly so the reply cannot overclaim:
+ *   - a one-sided or missing-clause finding is never a legal opinion: a stored
+ *     page gap suppresses those findings entirely, and the sentence is "I found
+ *     no payment-terms line I can quote", never "there are no terms";
+ *   - "whether the money adds up" is OUT: review.ts stays the outbound checker
+ *     (checkArithmetic still needs two item lines plus a total), and this report
+ *     issues no arithmetic verdict at all — see `arithmetic: null`;
+ *   - a promise (a commitment sentence) is not quoted: the probes are a fixed
+ *     table for addressing, terms, the ask and the total, nothing open-ended.
  *
  * A gap is reported as a gap — "No due date is confirmed" — never as a claim
- * about what the document's prose says.
+ * about what the document's prose says. A quote is not a gap either.
  */
 
 import type { Sql } from "@/lib/db";
 import { PAPER_KEYS, type PaperKey } from "./paper";
+import {
+  CLAUSE_REPLY_MAX,
+  clauseReplySentences,
+  readPaperClauses,
+  type ClauseFinding,
+  type ClauseQuote,
+  type ClauseScan,
+} from "./paperClauses";
 
 /** The refusal a paper with no confirmed line gets. Named, never a shrug. */
 export const INBOUND_NO_FACTS =
@@ -150,6 +165,17 @@ export interface InboundReport {
   /** v0 issues no arithmetic verdict. Named null so nobody reads a silence as a pass. */
   arithmetic: null;
   note: string;
+  /**
+   * CR-23: exact stored spans the server picked for four questions. Evidence,
+   * never confirmed facts. Empty when the page could not be read, when there was
+   * nothing to open (no confirmed line), or when no probe found a line.
+   */
+  clauses: ClauseQuote[];
+  /** Bounds 1: suppressed entirely when paper.ts stored a page gap. */
+  clauseFindings: ClauseFinding[];
+  prose: "read" | "unreadable";
+  /** Lines dropped because they told BeeZilla what to do. Never quoted. */
+  ignoredLines: number;
   /** One paragraph the chat may say instead of composing its own. */
   reply: string;
 }
@@ -174,6 +200,14 @@ function tie(f: InboundFinding): { key: PaperKey; value: string; place: string }
   return { key: f.key, value: f.value, place: f.place };
 }
 
+/** Hard cap for the whole reply; a word boundary keeps the cut from splitting a word. */
+function capReply(reply: string): string {
+  if (reply.length <= CLAUSE_REPLY_MAX) return reply;
+  const head = reply.slice(0, CLAUSE_REPLY_MAX);
+  const at = head.lastIndexOf(" ");
+  return (at > CLAUSE_REPLY_MAX - 80 ? head.slice(0, at) : head).replace(/[ \t]+$/, "");
+}
+
 /**
  * The report, from confirmed rows only. Pure: no SQL, no clock, no randomness —
  * the same facts always produce the same report (and the same card ids).
@@ -185,6 +219,12 @@ export function inboundReport(input: {
   filename: string;
   place: string;
   facts: InboundFactRow[];
+  /**
+   * CR-23 evidence, read by paperClauses.readPaperClauses() only after a
+   * confirmed row exists. Absent for pure callers and tests: nothing is quoted
+   * and `prose` says "unreadable", because this report did not read a page.
+   */
+  scan?: ClauseScan;
 }): InboundReport {
   // One confirmed row per key; the first one read wins. A key we do not know is
   // not a paper key (a later line kind), so it is not quoted here.
@@ -261,6 +301,25 @@ export function inboundReport(input: {
     "Nothing is sent or filed from this.",
   ];
 
+  // CR-23: at most three clause sentences, each quote carrying its place, and
+  // never past the reply cap. A sentence that will not fit is dropped whole —
+  // a half-quote would be a different claim.
+  const scan: ClauseScan = input.scan ?? {
+    place: input.place,
+    clauses: [],
+    clauseFindings: [],
+    prose: "unreadable",
+    ignoredLines: 0,
+  };
+  let reply = replyParts.join(" ");
+  if (scan.clauses.length) {
+    for (const sentence of clauseReplySentences(scan)) {
+      if (reply.length + 1 + sentence.length > CLAUSE_REPLY_MAX) break;
+      reply += " " + sentence;
+    }
+  }
+  reply = capReply(reply);
+
   return {
     paperId: input.paperId,
     jobId: input.jobId,
@@ -274,7 +333,11 @@ export function inboundReport(input: {
     questions,
     arithmetic: null,
     note: INBOUND_NOTE,
-    reply: replyParts.join(" "),
+    clauses: scan.clauses,
+    clauseFindings: scan.clauseFindings,
+    prose: scan.prose,
+    ignoredLines: scan.ignoredLines,
+    reply,
   };
 }
 
@@ -285,8 +348,9 @@ function notFound(): InboundCheckResult {
 /**
  * GET /api/buzzy/papers/:id/check — the read.
  *
- * Read-only by construction: two queries, no writes. The paper's body is never
- * selected. Another owner's paper is a 404 (same answer as a paper that does not
+ * Read-only by construction: two queries for the facts, then one owner-scoped
+ * body query for the clause quotes (and only when a confirmed row exists). No
+ * writes. Another owner's paper is a 404 (same answer as a paper that does not
  * exist), and a locked PDF never has a row at all — savePaper refuses it with
  * locked_pdf before any INSERT — so it is a 404 here too.
  */
@@ -326,8 +390,17 @@ export async function inboundCheck(sql: Sql, userId: string, paperId: string): P
     // 200, not 4xx: the paper is the owner's and the answer is a sentence about
     // it ("nothing is confirmed yet"), not a failed request. The body still says
     // ok:false so a caller cannot mistake it for a report.
+    //
+    // CR-23 bounds 4: return HERE. A no_confirmed_fact answer must not open
+    // buzzy_papers.body — the check confirms first, and only then may it quote.
     return { ok: false, status: 200, code: "no_confirmed_fact", error: INBOUND_NO_FACTS };
   }
+
+  // The only body read on this path, and only now that a confirmed line exists.
+  // It is owner-scoped and write-free; a race that removed the paper is a 404,
+  // the same answer the read above gives.
+  const scanned = await readPaperClauses(sql, userId, paperId);
+  if (!scanned.ok) return scanned;
 
   const row = papers[0];
   return {
@@ -339,6 +412,7 @@ export async function inboundCheck(sql: Sql, userId: string, paperId: string): P
       filename: row.filename,
       place: row.place,
       facts,
+      scan: scanned.scan,
     }),
   };
 }
