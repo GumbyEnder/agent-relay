@@ -843,8 +843,9 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     const ifAt = taBody.search(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{/);
     const elseOpen = ifAt >= 0 ? taBody.indexOf("} else {", ifAt) : -1;
     const elseClose = elseOpen >= 0 ? taBody.indexOf("\n          }\n", elseOpen) : -1;
-    const resetAt = taBody.indexOf('BeeZillaWhiteboard.reset("talk")');
-    truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
+    const resetAt = taBody.indexOf("BeeZillaWhiteboard.reset(");
+    truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.startsWith('BeeZillaWhiteboard.reset("talk")', resetAt) &&
+      taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
       "a first talk with an agent is the other, and only when there is no conversation to resume");
   });
 
