@@ -11,7 +11,7 @@
  *    You should also update them to work like that"
  *
  * Part 1 — the logic (src/lib/buzzy/openBoards.ts), on an in-memory database:
- *   - everyone starts on Advocate; a saved Open from before 0065 (when Open meant "nothing is
+ *   - everyone starts on Advocate; a saved Open from before this page (when Open meant "nothing is
  *     published automatically") becomes Advocate, so nobody is moved into sharing;
  *   - Open is refused without `confirm: true`, and nothing changes; with it, boards are shared;
  *     any other mode stops sharing at once;
@@ -35,7 +35,7 @@
  * Part 2 — the real handler (openBoards.nitro.ts) with a real sign-in: 401 signed out, 200
  *   signed in on the default mode.
  *
- * Run: npx tsx scripts/test-open-boards.ts   (wired into test:ci through posttest:page-share)
+ * Run: npx tsx scripts/test-open-boards.ts   (named in test:ci)
  */
 import { PGlite } from "@electric-sql/pglite";
 import assert from "node:assert/strict";
@@ -63,7 +63,11 @@ const db = new PGlite();
 const dir = join(process.cwd(), "migrations");
 const files = readdirSync(dir).filter((n) => n.endsWith(".sql")).sort();
 for (const f of files) {
-  if (f.startsWith("0065_")) {
+  // Matched by NAME, not by number: this file is renumbered whenever a migration lands
+  // ahead of it (0065 -> 0080 already), and a number-prefix hook silently stops seeding
+  // the two pre-feature rows — which then read as "everyone starts on Advocate" and the
+  // backfill assertion passes for the wrong reason.
+  if (/open_boards/.test(f)) {
     // Before 0065: someone chose Open when it meant "nothing is published automatically".
     await db.exec(`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ('old-open', 'open'), ('old-lock', 'lockdown')`);
   }
