@@ -33,13 +33,16 @@
  * so in a robots meta tag too; a crawler can read both because /robots.txt does not shut
  * /buzzy/p/ out. Unticked, the page says `index, follow`.
  *
- * Privacy modes keep their word: only Open shares. Advocate ("nothing is published") and
- * Lockdown ("nothing extra leaves BeeZilla") refuse and say how to switch. The desktop app
- * has no public address, so it refuses too.
+ * Privacy modes keep their word: only Open shares ("Your boards and work are shared with
+ * everyone", owner 2026-11-28). Advocate (the person's work stays theirs; BeeZilla looks
+ * out for them) and Lockdown ("goes the extra mile to protect your data") refuse and say
+ * how to switch. The desktop app has no public address, so it refuses too. Nobody has a
+ * row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
+import { DEFAULT_MODE } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -192,9 +195,9 @@ export async function mayShare(sql: Sql, userId: string, env: Record<string, str
     return { ok: false, code: "not_available_here", error: "Sharing a page works on beezilla.net. The desktop app has no public address to share from." };
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
-  const mode = rows[0]?.mode ?? "open";
+  const mode = rows[0]?.mode ?? DEFAULT_MODE;
   if (mode === "advocate") {
-    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so nothing is published. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your pages stay private. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
   }
   if (mode === "lockdown") {
     return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };

@@ -533,12 +533,17 @@
     return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
   }
 
+  var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
         pane.innerHTML = '<p class="bz-pane-text">Inspiration is off while privacy is set to Lockdown. ' +
-          "Your own work is still under Library.</p>";
+          "Your own work is still under Library.</p>" + '<div class="bz-open-boards"></div>';
+        // Changes already sent to you can still be answered in Lockdown.
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         return;
       }
       if (window.BeeZillaInspiration && window.BeeZillaInspiration.mount) {
@@ -547,10 +552,15 @@
         var KINDS = [["all", "All"], ["photo", "Pictures"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
         var want = store("bz.insp.kind") || "all";
         if (!KINDS.some(function (k) { return k[0] === want; })) want = "all";
-        pane.innerHTML = '<div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
+        // Open boards first (changes sent to you, opportunities, shared boards), then the
+        // wall's own kind buttons right above the wall they filter.
+        pane.innerHTML = '<div class="bz-open-boards"></div><div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
           KINDS.map(function (k) {
             return '<button type="button" role="radio" data-kind="' + k[0] + '" aria-checked="' + (k[0] === want) + '">' + k[1] + "</button>";
           }).join("") + '</div><div class="bz-insp-wall"></div>';
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         mounted = window.BeeZillaInspiration.mount(pane.querySelector(".bz-insp-wall"), {
           onPrompt: function (t) { if (window.bzPrompt) window.bzPrompt(t); },
         });
@@ -747,6 +757,8 @@
     if (!TABS[name]) name = "inspiration";
     if (mounted && mounted.destroy) { try { mounted.destroy(); } catch (_) { /* nothing to do */ } }
     mounted = null;
+    if (mountedBoards && mountedBoards.destroy) { try { mountedBoards.destroy(); } catch (_) { /* nothing to do */ } }
+    mountedBoards = null;
     parkRecent();
     pane.innerHTML = "";
     current = name;

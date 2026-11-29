@@ -1576,6 +1576,7 @@
 <link rel="stylesheet" href="/buzzy/nav.css" />
   <link rel="stylesheet" href="/buzzy/browse.css" />
   <link rel="stylesheet" href="/buzzy/privacy.css" />
+  <link rel="stylesheet" href="/buzzy/open-boards.css" />
   <link rel="stylesheet" href="/buzzy/inspiration.css" />
   <link rel="stylesheet" href="/buzzy/voice-stage.css" />
   <link rel="stylesheet" href="/buzzy/whiteboard.css" />
@@ -1685,7 +1686,7 @@
                   title="Attach a file. You can also drop it on this bar.">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
           </button>
-          <!-- Privacy: one three-position slider (privacy.js). Open is the cloud default. -->
+          <!-- Privacy: one three-position slider (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
           <div class="talk-privacy">
             <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
               <span class="pv-icons"></span>
@@ -1705,6 +1706,15 @@
                 <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
               </div>
               <p class="pp-desc" id="privacyDesc"></p>
+              <div class="pp-confirm hidden" id="privacyConfirm" role="group" aria-labelledby="privacyConfirmHead">
+                <strong id="privacyConfirmHead">Share your boards with everyone?</strong>
+                <p id="privacyConfirmText"></p>
+                <p class="pp-confirm-err hidden" id="privacyConfirmErr" role="alert"></p>
+                <div class="pp-confirm-btns">
+                  <button type="button" class="pp-yes" id="privacyYes">Yes, share my boards</button>
+                  <button type="button" class="pp-no" id="privacyNo">Not now</button>
+                </div>
+              </div>
             </div>
           </div>
         </span>
@@ -8786,6 +8796,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/experts-data.js"></script>
 <script src="/buzzy/privacy.js"></script>
 <script src="/buzzy/inspiration.js"></script>
+<script src="/buzzy/open-boards.js"></script>
 <script src="/buzzy/qr.js"></script>
 <script src="/buzzy/share.js"></script>
 <script src="/buzzy/page-share.js"></script>

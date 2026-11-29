@@ -80,6 +80,9 @@ const textOf = async (sel) => (await page.locator(sel).first().innerText().catch
 const checks = {};
 const note = (name, ok, detail) => { checks[name] = { ok: !!ok, detail }; };
 
+// Everyone starts on Advocate and only Open shares (owner, 2026-11-28): choose Open, with the yes.
+const opened = await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
+if (opened.status !== 200) throw new Error("could not choose Open: " + JSON.stringify(opened));
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
 await page.waitForFunction(() => window.BeeZillaShell && window.bzAddToBoard && window.BeeZillaPageShare && document.getElementById("bzChrome"), null, { timeout: 25000 });
 await settle(800);
@@ -178,7 +181,7 @@ await page.locator("#bzCopy").click();
 await box().waitFor({ state: "visible" });
 await page.waitForFunction(() => /can't be shared right now/.test(document.querySelector(".pshare-box")?.innerText || ""), null, { timeout: 8000 });
 const adv = await textOf(".pshare-box");
-note("6: Advocate says why, and how to switch", /nothing is published/.test(adv) && /Switch to Open/.test(adv), adv);
+note("6: Advocate says why, and how to switch", /your pages stay private/.test(adv) && /Switch to Open/.test(adv), adv);
 note("6: no Yes button is offered", (await page.getByRole("button", { name: "Yes, share this page" }).count()) === 0);
 await shot("6-advocate");
 await page.keyboard.press("Escape");
