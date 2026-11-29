@@ -844,7 +844,7 @@ interface Moved { layout: ag.LayoutItem[]; colonies: ag.Colony[]; agents: ag.Sea
 
   console.log("\nThe rollback\n");
 
-  await ok("rolling 0066 back (twice is fine) drops the colonies and keeps every agent in the order the sidebar showed", async () => {
+  await ok("rolling 0082 back (twice is fine) drops the colonies and keeps every agent in the order the sidebar showed", async () => {
     const ids = await crew("krb", 5);
     await make("krb", "X", [ids[2]!, ids[1]!]);
     await make("krb", "Y", [ids[4]!]);

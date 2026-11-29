@@ -328,12 +328,16 @@ async function main() {
   const registrySrc = src("src/lib/buzzy/toolRegistry.ts");
   // Parsed, not pinned: this test was written when "paper" was the only gate #429 had not
   // yet added. The union that lands carries both (#429's "diagram" and this CR's "paper"),
-  // and a literal-string assertion would call that correct union a failure.
+  // and a literal-string assertion would call that correct union a failure. The agents' Hive
+  // (#365) adds its own gate, "hive". Compared as a SET (sorted), because the order the gates
+  // are declared in carries no meaning — only which gates exist does.
   const gateUnion = ((registrySrc.match(/export type ToolGate = ([^;]+);/)?.[1] ?? "").match(/"([a-z]+)"/g) ?? [])
-    .map((s) => s.slice(1, -1));
+    .map((s) => s.slice(1, -1))
+    .sort();
   check(
-    'the gate union is always/draft/browser/diagram/paper',
-    gateUnion.join(",") === "always,draft,browser,diagram,paper",
+    'the gate union is exactly always/draft/browser/diagram/paper/hive',
+    gateUnion.join(",") === "always,browser,diagram,draft,hive,paper",
+    gateUnion.join(","),
   );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
   check("ToolContext still carries diagram (#429)", /diagram\?: boolean/.test(registrySrc));
