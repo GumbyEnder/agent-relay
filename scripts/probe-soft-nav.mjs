@@ -80,7 +80,8 @@ const sketchState = () => page.evaluate(() => ({
   board: Math.round(document.querySelector("#bzPage #board")?.getBoundingClientRect().height ?? 0),
   // anything of Talk's still drawn outside a page (the stash is display:none)
   talkStrays: [...document.querySelectorAll(".bz-totop, .insp-overlay, .insp-mini, .sh-root")]
-    .filter((n) => !n.closest("#bzPage, #bzPageCache")).length,
+    // Talk's own nodes (.bz-talk-own) are styled on every page since Talk became the header.
+    .filter((n) => !n.closest("#bzPage, #bzPageCache") && !n.closest(".bz-talk-own")).length,
 }));
 
 await page.goto(`${ORIGIN}/buzzy/sketch`, { waitUntil: "load" });

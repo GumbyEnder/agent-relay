@@ -24,6 +24,10 @@
  *   GET  /api/buzzy/papers          — latest paper on the active company (?companyId, ?jobId)
  *                                     with no jobId: only a paper whose job is still open
  *   DELETE /api/buzzy/papers/:id    — take the paper off the landing (accepted lines stay)
+ *   GET  /api/buzzy/papers/:id/check — the inbound check: confirmed lines only, each with its place,
+ *                                     the gaps, and up to three questions. No arithmetic verdict.
+ *   POST /api/buzzy/papers/:id/check/cards — the tap: the obligation and question cards onto the
+ *                                     Talk job's job.data.board. Idempotent; no mission, no spend.
  *   POST /api/buzzy/papers/:id/lines — confirm, correct, or drop one line
  *   POST /api/buzzy/money-check — compare a draft to the paper and the brief
  *   POST /api/buzzy/promise-check — mark a committing sentence; do not approve or send
@@ -94,6 +98,7 @@ import { fallbackCompanyName, readPublicWebsite, WEBSITE_SOURCE } from "./websit
 import { checkMoney, type MoneyBriefLine, type MoneyFact } from "./money";
 import { checkPromise } from "./promise";
 import { cleanFilename, deletePaper, latestPaper, paperForConversation, savePaper, updatePaperLine } from "./paper";
+import { inboundCheck, inboundWriteCards } from "./inboundCheck";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
@@ -5788,6 +5793,65 @@ export default defineEventHandler(async (event) => {
       return { error: updated.error, code: updated.code };
     }
     return { ok: true, paper: updated.paper };
+  }
+
+  // ── GET /api/buzzy/papers/:id/check — the inbound check (CR-21) ────────
+  // The lines the owner CONFIRMED, each with the place it came from, what is
+  // still unconfirmed, and up to three questions — plus (CR-23) exact stored
+  // clause quotes picked by the server, never by the model. A quote is what the
+  // page says, never a confirmed line. It writes nothing — calling it twice
+  // leaves the account byte-identical. A locked PDF has no row at all (savePaper
+  // refuses it before the INSERT), so it is a 404 here like any other paper that
+  // is not on this account.
+  const paperCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/check$/);
+  if (method === "GET" && paperCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const checked = await inboundCheck(sql, user.id, paperCheck[1]);
+    if (!checked.ok) {
+      // no_confirmed_fact is a 200 on purpose: the paper is theirs and the answer
+      // is the sentence ("nothing is confirmed yet"), not a failed request. The
+      // body still says ok:false so no caller reads it as a report.
+      setResponseStatus(event, checked.status);
+      return { ok: false, error: checked.error, code: checked.code };
+    }
+    return { ok: true, check: checked.check };
+  }
+
+  // ── POST /api/buzzy/papers/:id/check/cards — the tap (CR-21) ──────────
+  // The one write: the obligation and question cards go onto the Talk job's
+  // job.data.board. Not ensureExecutionBoard — no mission, no spend, no Honey
+  // Drops, no plan. A board that is not the four Talk columns (a Sketch canvas)
+  // is refused by name and left untouched; a job with no board gets the four
+  // empty columns first. Upsert is by the deterministic inbound:… ids, so a
+  // second POST writes nothing and a card the owner moved stays where they put it.
+  const paperCheckCards = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/check\/cards$/);
+  if (method === "POST" && paperCheckCards) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const tapped = await inboundWriteCards(sql, user.id, paperCheckCards[1]);
+    if (!tapped.ok) {
+      setResponseStatus(event, tapped.status);
+      return { ok: false, error: tapped.error, code: tapped.code };
+    }
+    return {
+      ok: true,
+      paperId: tapped.paperId,
+      jobId: tapped.jobId,
+      wrote: tapped.written,
+      kept: tapped.kept,
+      createdBoard: tapped.createdBoard,
+      cards: tapped.cards,
+      board: tapped.board,
+    };
   }
 
   // ── POST /api/buzzy/review — the SEPARATE risk-aware check (BZ-F014) ────
