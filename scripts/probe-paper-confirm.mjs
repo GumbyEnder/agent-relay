@@ -94,6 +94,26 @@ await context.route("**/api/**", async (route) => {
         body: JSON.stringify({ paper: { ...PAPER, facts: PAPER.facts.map((f) => (f.id === "pf_aa1" ? { ...f, status: "confirmed" } : f)) } }),
       });
     }
+    // The Read path: the sheet comes back with the reply that goes above it, which
+    // is what grows the page and pushes the panel down on the signed-in page.
+    if (path === "/api/buzzy/papers") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          paper: PAPER,
+          reply: "Read it. Invoice 0412 from Northwind Ltd, $2,400 due on Net 30. I have proposed the lines below — confirm each one that is right.",
+        }),
+      });
+    }
+    if (/\/sessions$/.test(path)) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, session: { id: "s_probe", companyId: PAPER.companyId } }),
+      });
+    }
   }
   return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, paper: null, session: null }) });
 });
@@ -174,6 +194,79 @@ const posted = posts.find((p) => /\/api\/buzzy\/papers\/pp_probe00001\/lines$/.t
 check("clicking confirm posts the confirm for the right line",
   clicked && !!posted && posted.body === JSON.stringify({ lineId: "pf_aa1", action: "confirm" }),
   JSON.stringify(posted || posts));
+
+// ---- #449: a conversation above the sheet must not hide the gate after Read -------
+//
+// Signed-in QA on e108e45 pressed Read at 1280x800 and got a letter with the panel at
+// top 878.9 — below the fold, because the conversation chrome sits above it. This
+// drives the real Read path (paste + #paperRead, POST /api/buzzy/papers mocked) on a
+// page that already has a conversation in it, and measures the gate with no wheel or
+// touch of any kind between the click and the measurement.
+async function readWithConversationAbove(width, height, label) {
+  const p = await context.newPage();
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.setViewportSize({ width, height });
+  await p.goto(`${origin}/buzzy/talk.html`, { waitUntil: "domcontentloaded" });
+  await p.waitForFunction(() => typeof window.renderPaper === "function", null, { timeout: 5000 }).catch(() => {});
+  const before = await p.evaluate((paper) => {
+    /* eslint-disable no-undef -- these are the page's own globals: this callback runs
+       inside talk.html, where chatState and renderChatMessages are the real ones (a
+       classic script's top-level `let`/`function`), not imports. */
+    chatState.boundCompanyId = paper.companyId;
+    chatState.messages = [];
+    for (let i = 0; i < 6; i++) {
+      chatState.messages.push({ role: "user", content: `turn ${i}: what we said before the paper, long enough to take a line or two of the column.` });
+      chatState.messages.push({ role: "assistant", content: `reply ${i}: the answer from before the paper, long enough to take a line or two of the column.` });
+    }
+    renderChatMessages();
+    /* eslint-enable no-undef */
+    document.getElementById("paperPaste").value = "Invoice 0412 — Payment terms: Net 30 — Total due: $2,400";
+    const panel = document.getElementById("paperPanel");
+    return {
+      scrollY: Math.round(window.scrollY),
+      panelTop: Math.round(panel.getBoundingClientRect().top),
+      panelHidden: panel.classList.contains("hidden"),
+      view: window.innerHeight,
+    };
+  }, PAPER);
+  check(`${label}: no sheet and no asks before Read`, before.panelHidden === true, JSON.stringify(before));
+  // Press Read, then wait for the panel to carry the asks — no scrolling of our own.
+  await p.evaluate(() => document.getElementById("paperRead").click());
+  await p.waitForSelector("#paperPanel:not(.hidden) .paper-asks button[data-act='confirm']", { timeout: 5000 }).catch(() => {});
+  const after = await p.evaluate(() => {
+    const gate = document.querySelector("#paperPanel .paper-asks button[data-act='confirm']");
+    const asks = document.querySelector("#paperPanel .paper-asks");
+    const g = gate ? gate.getBoundingClientRect() : null;
+    const a = asks ? asks.getBoundingClientRect() : null;
+    return {
+      scrollY: Math.round(window.scrollY),
+      view: window.innerHeight,
+      gate: g ? { top: Math.round(g.top), bottom: Math.round(g.bottom), w: Math.round(g.width), h: Math.round(g.height) } : null,
+      asks: a ? { top: Math.round(a.top), bottom: Math.round(a.bottom) } : null,
+      hasAsks: !!asks,
+    };
+  });
+  check(`${label}: Read paints the asks`, after.hasAsks && !!after.gate, JSON.stringify(after));
+  console.log(`      ${label}: panel hidden before Read=${before.panelHidden} · gate top ${after.gate ? after.gate.top : "none"} of view ${after.view} (bottom ${after.gate ? after.gate.bottom : "-"}) · scrollY ${before.scrollY}→${after.scrollY} · asks ${after.asks ? `${after.asks.top}..${after.asks.bottom}` : "-"}`);
+  check(`${label}: the gate is fully in view with no scroll from the person`,
+    !!after.gate && after.gate.top >= 0 && after.gate.bottom <= after.view,
+    `before panelTop ${before.panelTop} / view ${before.view}; after ${JSON.stringify(after.gate)}`);
+  check(`${label}: the page moved only to reveal it`,
+    after.scrollY > before.scrollY,
+    `before ${before.scrollY} after ${after.scrollY}`);
+  // A re-render (what a line click does) must not move the page under the finger.
+  const stable = await p.evaluate((paper) => {
+    const y0 = Math.round(window.scrollY);
+    window.renderPaper(paper);
+    return { y0, y1: Math.round(window.scrollY) };
+  }, PAPER);
+  check(`${label}: a re-render leaves the page where it was`, stable.y0 === stable.y1, JSON.stringify(stable));
+  await p.close();
+}
+
+await readWithConversationAbove(1280, 800, "1280x800");
+await readWithConversationAbove(390, 844, "390x844");
+
 check("no page errors", errors.length === 0, errors.join(" | "));
 
 await browser.close();

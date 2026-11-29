@@ -3397,6 +3397,31 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
     }
 
+    // Bring the confirm gate into view once a sheet is painted.
+    //
+    // #447 moved the asks onto the panel, above the document, which fixed the case
+    // where they were painted into a display:none subtree. On the signed-in page the
+    // conversation above the panel still pushes it below the fold (panel top 878.9 at
+    // 1280x800, buzzygrok on e108e45): the person who had just pressed Read saw a
+    // letter and no question, and the approval gate only came into view after a
+    // scroll they had no reason to make. One nearest scroll, and only when the ask is
+    // actually off screen — a line click re-renders the panel and must not move the
+    // page under the person's finger.
+    function revealPaperAsk() {
+      var panel = document.getElementById("paperPanel");
+      if (!panel || panel.classList.contains("hidden")) return false;
+      var ask = panel.querySelector(".paper-asks");
+      if (!ask) return false;
+      // The button is the gate; measure the gate, but scroll the ask block so the
+      // question and the line it is about come with it.
+      var gate = ask.querySelector('button[data-act="confirm"]') || ask;
+      var view = window.innerHeight || document.documentElement.clientHeight || 0;
+      var box = gate.getBoundingClientRect();
+      if (box.top >= 0 && box.bottom <= view) return false;
+      ask.scrollIntoView({ block: "nearest" });
+      return true;
+    }
+
     function downloadPaper() {
       var paper = chatState.paper;
       if (!paper) return;
@@ -3611,6 +3636,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var file = document.getElementById("paperFile");
         if (file) file.value = "";
         if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one.";
+        // The reply just pushed the sheet down, so this is measured on the page the
+        // person is now looking at. Read is the only place that reveals: a restored
+        // sheet on load, or a re-render after a line click, must not move the page.
+        revealPaperAsk();
       }).catch(function (e) {
         if (e && e.message === "signed_out") return;
         if (note) note.textContent = (e && e.message) || "Couldn't read that.";
