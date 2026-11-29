@@ -262,6 +262,17 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     expect("and the source", ctx.block.includes("help.openai.com"), true);
     expect("it read the official page", read.length === 1 && read[0].includes("20001498"), true);
     expect("and handed over what the page says", ctx.block.includes("Go: The monthly allowance"), true);
+    // #450 QA: with the official page read, the reply still cited a blog from the leads.
+    expect(
+      "the page it read is marked as the one to cite",
+      /CITE: https:\/\/help\.openai\.com\/en\/articles\/20001498/.test(ctx.block),
+      true,
+    );
+    expect(
+      "a blog in the leads is named as a lead, not a source",
+      /blog or tracker in the leads is a lead, not a source/i.test(ctx.block),
+      true,
+    );
     expect("misheard words are read as what was meant", /misheard/i.test(ctx.block), true);
     expect("a fact is not passed off as an assumption", /not (a choice|something) you (made|decided) for them/i.test(ctx.block), true);
     // A search that finds nothing (or a key out of quota) must not turn into an answer from memory.
