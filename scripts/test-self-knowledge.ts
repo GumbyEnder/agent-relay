@@ -22,7 +22,9 @@ function check(ok: unknown, label: string): void {
 // ── The answer base ──────────────────────────────────────────────────
 // 50 until 2026-11-20; the owner: "Beezilla has got to know about itself. That is a core
 // principle" (what it can do, what makes it different, working and reading the board).
-check(SELF_ANSWERS.length === 56, `exactly 56 answers (got ${SELF_ANSWERS.length})`);
+// 57 since main's "What is a colony?" (sk-056) and this branch's "Can BeeZilla see and
+// understand my pictures?" (sk-057) met in one merge, 2026-11-29.
+check(SELF_ANSWERS.length === 57, `exactly 57 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
