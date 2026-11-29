@@ -326,8 +326,17 @@ async function main() {
   check("review.ts was not touched by this CR", !/inboundCheck/.test(reviewSrc));
 
   const registrySrc = src("src/lib/buzzy/toolRegistry.ts");
-  check('the gate union gained "paper"', /export type ToolGate = "always" \| "draft" \| "browser" \| "paper"/.test(registrySrc));
+  // Parsed, not pinned: this test was written when "paper" was the only gate #429 had not
+  // yet added. The union that lands carries both (#429's "diagram" and this CR's "paper"),
+  // and a literal-string assertion would call that correct union a failure.
+  const gateUnion = ((registrySrc.match(/export type ToolGate = ([^;]+);/)?.[1] ?? "").match(/"([a-z]+)"/g) ?? [])
+    .map((s) => s.slice(1, -1));
+  check(
+    'the gate union is always/draft/browser/diagram/paper',
+    gateUnion.join(",") === "always,draft,browser,diagram,paper",
+  );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
+  check("ToolContext still carries diagram (#429)", /diagram\?: boolean/.test(registrySrc));
 
   // ── 8. the tap: cards onto job.data.board, and nowhere else ────────────
   const canon = (v: unknown): string => {
