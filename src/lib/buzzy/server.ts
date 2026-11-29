@@ -2728,7 +2728,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the questions fills the brief: who it is for, the outcome, done when.
   // Both are summaries, so both point back to their words as typed and never replace
   // them (owner, 2026-11-23): the request stays in the conversation, word for word.
-  const assumptions = parseAssumptions(cleanReply);
+  // A question about BeeZilla itself is not a job: nothing is being assumed for
+  // them. #450 QA asked "What is Colony?" and got a "What I assumed for you" card
+  // on the board beside a wrong answer; the card came from a reply that had no
+  // work in it to assume anything about.
+  const assumptions = selfNote ? [] : parseAssumptions(cleanReply);
   if (assumptions.length) {
     // Kept per conversation; a turn with no conversation id would write an account-wide row.
     if (conversationKey) {
