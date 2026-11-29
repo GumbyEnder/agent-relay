@@ -141,7 +141,7 @@ const server = http.createServer((req, res) => {
         }
         return json({ ok: true, saved: true });
       }
-      if (u.pathname === "/api/buzzy/art") return json({ board: boards[u.searchParams.get("job")] || null, images: [] });
+      if (u.pathname === "/api/buzzy/art") return json({ ok: true, board: boards[u.searchParams.get("job")] || null, images: [] });
       if (u.pathname.startsWith("/api/buzzy/projects/")) return json({ project: { title: "Probe board" } });
       return json({ error: "stub" }, 404);
     });

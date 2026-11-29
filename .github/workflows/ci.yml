@@ -73,6 +73,14 @@ jobs:
       - name: Install Chromium for the built-server probes
         run: npx playwright install --with-deps chromium
 
+      # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
+      # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
+      # failed only when a person ran it, so a Sketch regression could reach live QA
+      # exactly like the ?job= one did. It serves the built page itself on an
+      # ephemeral port and needs no account, so it runs here on the same .output.
+      - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
+        run: node scripts/probe-sketch-tools.mjs
+
       - name: Probe — the address names the job it is in (CR-14c)
         env:
           # The server leg must be production: dev mode turns off Better Auth rate
