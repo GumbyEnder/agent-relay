@@ -17,6 +17,7 @@
  */
 
 import { CALCULATE_TOOL } from "./calc";
+import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
@@ -36,14 +37,18 @@ import { USE_BROWSER_TOOL } from "./browserRun";
  * diagram: the draft gate AND an explicit ask for a diagram/flow/map on this turn. It shares
  * the deliverable gate but is narrower: a sketch is never drawn for a turn that did not ask
  * for one, so an ordinary conversational turn can never reach it.
+ * paper: only while a paper is on the job — the confirmed-lines check (CR-21) and the
+ * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
+ * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
  */
-export type ToolGate = "always" | "draft" | "browser" | "code" | "diagram";
+export type ToolGate = "always" | "draft" | "browser" | "code" | "diagram" | "paper";
 export type ToolCost = "free" | "metered";
 /**
  * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
  * starts-work: hands a job to agents (Code Monkey's board); it can be stopped, so it is a two-way door.
+ * writes-account: writes the owner's own account (the Talk board) — nothing outbound, no money, no plan.
  */
-export type ToolSideEffect = "read-only" | "render-to-memory" | "acts-on-websites" | "starts-work";
+export type ToolSideEffect = "read-only" | "render-to-memory" | "acts-on-websites" | "starts-work" | "writes-account";
 
 export interface ToolPolicy {
   name: string;
@@ -131,6 +136,35 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 2_000,
     cost: "free",
     sideEffects: "read-only",
+  },
+  {
+    // CR-21: the owner's confirmed lines, read back with the place each came from.
+    // Read-only and free, no egress; offered only while a paper is on the job.
+    name: "check_paper",
+    schema: CHECK_PAPER_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
+  },
+  {
+    // CR-22: the tap, from a Talk turn. The owner asked for the tickets on the
+    // board ("put those on the board"); the tool calls inboundWriteCards, which
+    // writes job.data.board and nothing else. Same gate as check_paper: on the
+    // table only while a paper is on the job, and the paper is chosen by the
+    // harness (newest on this job, this account), never by the model.
+    name: "write_paper_cards",
+    schema: WRITE_PAPER_CARDS_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 6000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "writes-account",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
   },
   // ── Superseded: kept executable, never offered ───────────────────────
   {
@@ -287,6 +321,8 @@ export interface ToolContext {
    * conversational turn has no diagram in it, so it is never offered one.
    */
   diagram?: boolean;
+  /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
+  paper?: boolean;
 }
 
 function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
@@ -294,6 +330,7 @@ function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
   if (p.gate === "code") return ctx.codeRequest === true;
   if (p.gate === "browser") return !!ctx.browser;
   if (p.gate === "diagram") return ctx.draftGateOpen && !!ctx.diagram;
+  if (p.gate === "paper") return !!ctx.paper;
   return ctx.draftGateOpen;
 }
 
@@ -345,6 +382,9 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   }
   if (policy.gate === "browser" && !ctx.browser) {
     return `${name} is not offered in this turn — ${policy.withheldReason ?? "there is no browser job."}`;
+  }
+  if (policy.gate === "paper" && !ctx.paper) {
+    return `${name} is not offered in this turn — ${policy.withheldReason ?? "there is no paper on this job."}`;
   }
   if (ctx.documentsOnly && policy.gate === "draft" && policy.egress) {
     return `${name} runs when the owner asks for it — this turn only writes documents.`;
