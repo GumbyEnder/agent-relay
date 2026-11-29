@@ -132,7 +132,13 @@ export interface ClauseQuote {
   place: string;
   /** 1-based line number in the pasted text (blank/instruction lines still count). */
   line: number;
-  /** Offset of `text` in the cleaned text — for a UI highlight. */
+  /**
+   * Offset of `text` in the PAGE text (what /api/buzzy/papers publishes as
+   * `paper.text`), so a UI can highlight the quote in the document on screen.
+   * This is NOT an offset into the cleaned scan text: cleaned lines drop their
+   * outer whitespace, so the two differ by exactly the trimmed characters (the
+   * 4–5 character drift the signed-in paper QA measured against the letter).
+   */
   offset: number;
   /** True only when the 240-character cap cut the line. */
   truncated: boolean;
@@ -159,14 +165,17 @@ export interface ClauseScan {
 export interface CleanLine {
   /** 1-based line number in the pasted text. */
   line: number;
-  /** Offset of this line in the cleaned text. */
+  /** Offset of this line's first visible character in the PAGE text. */
   offset: number;
   /** The stored line, control bytes stripped and outer whitespace removed. */
   text: string;
 }
 
 export interface CleanText {
+  /** The quotable body: kept lines joined with "\n" (scan coordinates). */
   text: string;
+  /** The page as pasted (CRLF → LF), which is what `paper.text` publishes. */
+  page: string;
   lines: CleanLine[];
   ignoredLines: number;
 }
@@ -181,25 +190,35 @@ export interface CleanText {
  * Internal spacing and case are left alone: a quote is the page's words.
  */
 export function cleanPaperText(raw: string): CleanText {
-  const rawLines = String(raw ?? "").replace(/\r\n/g, "\n").split("\n");
+  // One normalisation, used TWICE: `page` is what the paper publishes for display,
+  // and every line's offset is an index into it. Offsets used to be indexes into
+  // the cleaned/joined text, which dropped each line's outer whitespace — so the
+  // index drifted early by exactly the trimmed characters and no highlight could
+  // land on the letter the owner was reading.
+  const page = String(raw ?? "").replace(/\r\n/g, "\n");
+  const rawLines = page.split("\n");
   const lines: CleanLine[] = [];
   const kept: string[] = [];
   let ignoredLines = 0;
-  let offset = 0;
+  let lineStart = 0;
   rawLines.forEach((rawLine, i) => {
+    const start = lineStart;
+    lineStart += rawLine.length + 1; // + the "\n" that follows this line
     // eslint-disable-next-line no-control-regex -- deliberate: matches control bytes so they can be stripped
-    const text = rawLine.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/^[ \t]+|[ \t]+$/g, "");
+    const sanitized = rawLine.replace(/[\u0000-\u001f\u007f]/g, " ");
+    const text = sanitized.replace(/^[ \t]+|[ \t]+$/g, "");
     if (!text.trim()) return;
     if (isInstruction(text)) {
       ignoredLines += 1;
       return;
     }
-    if (kept.length) offset += 1; // the "\n" that joins this line to the previous
-    lines.push({ line: i + 1, offset, text });
+    // Control-byte replacement is length-preserving, so the leading run measured
+    // on `sanitized` is the same run in the page text.
+    const lead = /^[ \t]*/.exec(sanitized)?.[0].length ?? 0;
+    lines.push({ line: i + 1, offset: start + lead, text });
     kept.push(text);
-    offset += text.length;
   });
-  return { text: kept.join("\n"), lines, ignoredLines };
+  return { text: kept.join("\n"), page, lines, ignoredLines };
 }
 
 /** Cut at 240 characters, preferring a word boundary. Never adds an ellipsis. */

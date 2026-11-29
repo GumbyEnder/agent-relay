@@ -874,6 +874,11 @@
     .paper-x:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 2px; }
     #paperBrief { margin-top: 0.8rem; }
     #paperBrief.hidden { display: none; }
+    /* The asks sit on the sheet itself, above the document: the confirm buttons
+       are the gate, so they are never below a nine-rem scroll of letter body. */
+    .paper-asks { margin: 0.6rem 0 0.2rem; }
+    .paper-asks h3 { margin: 0 0 0.35rem; font-size: 0.95rem; }
+    .paper-asks .paper-fact:first-of-type { border-top: 1px solid #1A1A1A; }
     .paper-doc {
       white-space: pre-wrap;
       max-height: 9rem;
@@ -3342,6 +3347,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var doc = paper.text
         ? '<div class="paper-doc">' + esc(paper.text) + "</div>"
         : '<p class="muted">No words could be read on this.</p>';
+      // The asks (what the paper says, and the confirm/edit buttons) belong on the
+      // sheet the person is looking at. They used to be written only into
+      // #paperBrief, which lives inside the brief strip — and updateChrome() hides
+      // that strip permanently in one mode, so "That's right" rendered into a
+      // display:none subtree and had no box to click. The approval gate has to be
+      // visible where the paper is.
+      var asks = '<div class="paper-asks">' +
+        '<h3>From the paper</h3>' +
+        (paper.question ? "<p>" + esc(paper.question) + "</p>" : "") +
+        gaps +
+        factHtml +
+        "</div>";
       if (panel) {
         panel.classList.remove("hidden");
         // Which job this sheet came from, when it is not the conversation's own. The
@@ -3357,6 +3374,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             where + "</div>" +
             '<button type="button" id="paperDismiss" class="paper-x" aria-label="Hide this paper" title="Hide this paper">&#10005;</button>' +
           "</div>" +
+          asks +
           doc +
           '<p class="muted">Nothing is sent, filed, or paid from this.</p>' +
           '<div class="row"><button type="button" id="paperDownload">Download the paper</button></div>';
@@ -3367,12 +3385,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       if (brief) {
         brief.classList.remove("hidden");
-        brief.innerHTML =
-          "<h3>From the paper</h3>" +
-          (paper.question ? "<p>" + esc(paper.question) + "</p>" : "") +
-          gaps +
-          factHtml;
-        brief.querySelectorAll("button[data-act]").forEach(function (btn) {
+        brief.innerHTML = asks;
+      }
+      // One wiring pass over both containers: a button works wherever it is painted.
+      [panel, brief].forEach(function (host) {
+        if (!host) return;
+        host.querySelectorAll("button[data-act]").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var act = btn.getAttribute("data-act");
             var line = btn.getAttribute("data-line");
@@ -3380,7 +3398,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             else startPaperEdit(line);
           });
         });
-      }
+      });
       renderMoneyCheck();
     }
 
@@ -3396,11 +3414,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function startPaperEdit(lineId) {
-      var brief = document.getElementById("paperBrief");
-      if (!brief || !chatState.paper) return;
+      if (!chatState.paper) return;
       var fact = (chatState.paper.facts || []).filter(function (f) { return f.id === lineId; })[0];
       if (!fact) return;
-      var row = brief.querySelector('.paper-fact[data-line="' + lineId + '"]');
+      // The row may be painted on the panel (visible) or in the brief strip (hidden
+      // in one mode). Edit it wherever it actually is.
+      var row = null;
+      ["paperPanel", "paperBrief"].forEach(function (id) {
+        if (row) return;
+        var host = document.getElementById(id);
+        row = host && host.querySelector('.paper-fact[data-line="' + lineId + '"]');
+      });
       if (!row) return;
       row.innerHTML =
         "<strong>" + esc(fact.label) + "</strong>" +

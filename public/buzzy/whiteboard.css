@@ -96,6 +96,9 @@
 .wb-canvas.wb-hand { cursor: grab; }
 .wb-canvas.wb-panning { cursor: grabbing; }
 .wb-canvas.wb-placing { cursor: crosshair; }
+/* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
+   a scroll now moves the board, not the page. */
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.35), inset 0 0 90px rgba(0, 0, 0, 0.28); }
 .wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.55); }
 .wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px rgba(255, 193, 7, 0.18); }
 .wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; will-change: transform; }
