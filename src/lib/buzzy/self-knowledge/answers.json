@@ -1197,6 +1197,25 @@
   },
   {
     "id": "sk-056",
+    "q": "What is a colony?",
+    "a": "A colony is BeeZilla's own word for Zillas kept together for one purpose: a named group of Zilla agents that work on the same kind of job, for example \"Invoices\", with one Zilla reading the papers and another checking them. The Zillas are the helpers down the left of BeeZilla; BeeZilla is the one you talk to, and it hands the work to them. A colony is not a company, a board or a team seat, and it changes nothing about who owns the work or what your plan allows.",
+    "sources": [
+      {
+        "file": "docs/beezilla/GLOSSARY.md",
+        "symbol": "Zillas dragged together into a named, purposeful group"
+      },
+      {
+        "file": "docs/beezilla/GLOSSARY.md",
+        "symbol": "The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-057",
     "q": "Can BeeZilla see and understand my pictures?",
     "a": "Yes. When you point at a picture on the Idea Board, add one in Talk, join one to a step, or have pictures on your board, BeeZilla looks at them and knows what is in them — shapes, colours, words written in them. Ask about a picture and it looks at that picture to answer. It also reads the board in the order your lines join the cards.",
     "sources": [

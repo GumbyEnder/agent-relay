@@ -1791,10 +1791,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // So when the request is a lookup, the harness does it and hands the model
   // what it read, with the URLs. The model cannot skip the research.
   const researchIntent = /\b(research|look ?up|find out|check|verify|current|latest|today|right now|how much|price|cost|deadline|hours)\b/i.test(message);
+  // Their last two turns: "no, I mean the cheapest one" is looked up with the question it corrects.
+  const earlierAsks = history.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content));
   // A turn that builds on the board answers in one sentence: nothing to look up.
-  const runWebPrepass = !lockdown && !orchestrating && (surface === "voice" || (surface === "text" && (needsWebLookup(message) || (wantsLibraryFile && researchIntent))));
+  const runWebPrepass = !lockdown && !orchestrating && (surface === "voice" || (surface === "text" && (needsWebLookup(message, earlierAsks) || (wantsLibraryFile && researchIntent))));
   if (runWebPrepass) {
-    const webCtx = await buildVoiceWebContext(message);
+    const webCtx = await buildVoiceWebContext(message, earlierAsks);
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -2927,7 +2929,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the questions fills the brief: who it is for, the outcome, done when.
   // Both are summaries, so both point back to their words as typed and never replace
   // them (owner, 2026-11-23): the request stays in the conversation, word for word.
-  const assumptions = parseAssumptions(cleanReply);
+  // A question about BeeZilla itself is not a job: nothing is being assumed for
+  // them. #450 QA asked "What is Colony?" and got a "What I assumed for you" card
+  // on the board beside a wrong answer; the card came from a reply that had no
+  // work in it to assume anything about.
+  const assumptions = selfNote ? [] : parseAssumptions(cleanReply);
   if (assumptions.length) {
     // Kept per conversation; a turn with no conversation id would write an account-wide row.
     if (conversationKey) {

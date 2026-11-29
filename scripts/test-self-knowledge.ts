@@ -22,7 +22,9 @@ function check(ok: unknown, label: string): void {
 // ── The answer base ──────────────────────────────────────────────────
 // 50 until 2026-11-20; the owner: "Beezilla has got to know about itself. That is a core
 // principle" (what it can do, what makes it different, working and reading the board).
-check(SELF_ANSWERS.length === 56, `exactly 56 answers (got ${SELF_ANSWERS.length})`);
+// 57 since main's "What is a colony?" (sk-056) and this branch's "Can BeeZilla see and
+// understand my pictures?" (sk-057) met in one merge, 2026-11-29.
+check(SELF_ANSWERS.length === 57, `exactly 57 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
@@ -63,6 +65,9 @@ const about = [
   "Can BeeZilla send emails for me?",
   "can you look things up on the web?",
   "What is the Inspiration wall?",
+  "What is Colony?",
+  "What is a colony?",
+  "what is the hive?",
   "Is there a desktop app?",
   "what does the do it button do?",
   "can you remember things about my business?",
@@ -112,6 +117,8 @@ const expected: [string, string][] = [
   ["What does Lockdown do?", "What exactly does Lockdown turn off?"],
   ["How do I share a document?", "How do I share a document?"],
   ["What are Honey Drops?", "What are Honey Drops?"],
+  ["What is Colony?", "What is a colony?"],
+  ["what is a colony?", "What is a colony?"],
   ["Can I make music on the free plan?", "Can I make music on the free plan?"],
   ["how do I invite a teammate?", "How do I invite a teammate?"],
   ["How long does a public link last?", "How long does a public link last, and can I turn it off?"],
@@ -138,6 +145,18 @@ const note = selfKnowledgeNote("What does Lockdown do?");
 check(typeof note === "string" && note.startsWith("VERIFIED FACTS ABOUT BEEZILLA"), "note for a question about BeeZilla");
 check(typeof note === "string" && note.length <= 2600, `note stays short (${note?.length})`);
 check(typeof note === "string" && note.includes("not sure rather than guessing"), "note forbids guessing");
+
+// #450 QA: "What is Colony?" was answered as the Colony DAO (smart contracts,
+// reputation voting) with a "What I assumed for you" card on the board. The word
+// is BeeZilla's own, and the note must carry our meaning, not the world's.
+const colony = selfKnowledgeNote("What is Colony?");
+check(typeof colony === "string", "a note for \"What is Colony?\"");
+check(typeof colony === "string" && /Zillas/.test(colony), "the Colony note is about Zillas");
+check(typeof colony === "string" && /named/.test(colony), "the Colony note says the group is named");
+check(
+  typeof colony === "string" && !/\b(dao|smart contracts?|blockchain|reputation voting)\b/i.test(colony),
+  "the Colony note does not carry the blockchain Colony",
+);
 
 if (failures) {
   console.error(`self-knowledge: ${failures} check(s) failed`);
