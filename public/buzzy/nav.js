@@ -388,6 +388,10 @@
       "#bzFeedback .bz-panel-tools{display:flex;align-items:center;gap:.35rem}",
       "#bzFeedback.min{max-height:60px;top:auto;bottom:1rem;width:auto;min-width:220px}",
       "#bzFeedback.min .bz-panel-body{display:none}",
+      // Short desktop Sketch windows need the document to scroll past the shared
+      // header and page controls, while keeping a drawable canvas in the page flow.
+      // The shell rewrites the page body height to body > #bzPage, so override it here.
+      "@media (min-width:641px) and (max-height:700px){html:has(body > #bzPage #board) .bz-head{position:static}html:has(body > #bzPage #board) body > #bzPage{height:auto;min-height:100vh;overflow:visible}}",
       "#bzFeedback .bz-fb-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:.55rem;padding:0 .1rem .2rem}",
       "#bzFeedback .bz-fb-label{font-size:.8rem;color:#c9c9c9}",
       "#bzFeedback .bz-fb-text{width:100%;box-sizing:border-box;background:#0b0b0b;color:#f2f2f2;border:1px solid #333;border-radius:10px;padding:.6rem .7rem;font:inherit;font-size:.9rem;resize:vertical;min-height:96px;flex:1 1 auto}",
