@@ -819,18 +819,36 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     truthy(!/method:\s*"(PUT|PATCH)"/.test(sites.map((s) => s.tail).join("")), "no paper is ever rewritten");
   });
   // A visit empties the scratch board only: a conversation's board is read back as it is
-  // (the two production call sites of reset, voice-stage.js and New conversation).
+  // (the production call sites of reset: voice-stage.js, New conversation, and a first talk
+  // with one of the person's agents, which is a new conversation too).
   await ok("a visit empties only the scratch board", () => {
     const vs = readFileSync(join(process.cwd(), "public/buzzy/voice-stage.js"), "utf8");
     const calls = vs.split("\n").filter((l) => l.includes("BeeZillaWhiteboard.reset("));
     eq(calls.length, 1, "the board driver empties one board, in one place");
     truthy(/boardId\(\) === "talk"\s*&&/.test(calls[0]!), `and only when the scratch board is in front: ${calls[0]!.trim()}`);
     const talk = readFileSync(join(process.cwd(), "public/buzzy/talk.html"), "utf8");
-    eq((talk.match(/BeeZillaWhiteboard\.reset\(/g) || []).length, 1, "the page has one other, on New conversation");
+    eq((talk.match(/BeeZillaWhiteboard\.reset\(/g) || []).length, 2, "the page has two others: New conversation, and a first talk with an agent");
+    eq((talk.match(/BeeZillaWhiteboard\.reset\("talk"\)/g) || []).length, 2, "both empty the scratch board, nothing else");
     const at = talk.indexOf("function newChatNow(");
     truthy(at > 0, "found newChatNow");
     const end = talk.indexOf("\n    function ", at + 10);
     truthy(talk.slice(at, end > at ? end : undefined).includes('BeeZillaWhiteboard.reset("talk")'), "New conversation is where it is");
+    // The agents strip (agents.js → BeeZillaTalk.talkAs): an agent with no conversation to pick
+    // back up starts a new one, on a blank board; one that has a conversation opens it as it is.
+    const ta = talk.indexOf("talkAs: function (agent) {");
+    truthy(ta > 0, "found talkAs");
+    const taEnd = talk.indexOf("\n        },", ta);
+    const taBody = talk.slice(ta, taEnd > ta ? taEnd : undefined);
+    // Inside the else block itself: a reset after the if/else would also run on a resume.
+    const ifAt = taBody.search(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{/);
+    const elseOpen = ifAt >= 0 ? taBody.indexOf("} else {", ifAt) : -1;
+    // The else block ends at the first line after it that starts with its own indent and "}".
+    const closeRel = elseOpen >= 0 ? taBody.slice(elseOpen).search(/\n {10}\}/) : -1;
+    const elseClose = closeRel >= 0 ? elseOpen + closeRel : -1;
+    const resetAt = taBody.indexOf("BeeZillaWhiteboard.reset(");
+    truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.startsWith('BeeZillaWhiteboard.reset("talk")', resetAt) &&
+      taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
+      "a first talk with an agent is the other, and only when there is no conversation to resume");
   });
 
   server.close();
