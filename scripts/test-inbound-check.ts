@@ -334,9 +334,11 @@ async function main() {
   const gateUnion = ((registrySrc.match(/export type ToolGate = ([^;]+);/)?.[1] ?? "").match(/"([a-z]+)"/g) ?? [])
     .map((s) => s.slice(1, -1))
     .sort();
+  // Code Monkey's workshop (#372) adds "code" and the agents' Hive (#365) adds "hive":
+  // this landing carries every gate, so the assertion is the whole union, sorted.
   check(
-    'the gate union is exactly always/draft/browser/diagram/paper/hive',
-    gateUnion.join(",") === "always,browser,diagram,draft,hive,paper",
+    'the gate union is always/browser/code/diagram/draft/hive/paper',
+    gateUnion.join(",") === "always,browser,code,diagram,draft,hive,paper",
     gateUnion.join(","),
   );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
