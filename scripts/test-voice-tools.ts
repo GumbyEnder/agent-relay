@@ -233,6 +233,7 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     description: "Everything you need to know about ChatGPT banked resets, which plans get them and how to use them before they expire.",
   };
   let braveResults: unknown[] = [BLOG, OFFICIAL];
+  let scopedResults: unknown[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -247,8 +248,9 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
       );
     }
     if (url.hostname !== "api.search.brave.com") throw new Error(`test reached the network: ${url.hostname}`);
-    asked.push(url.searchParams.get("q") ?? "");
-    return new Response(JSON.stringify({ web: { results: braveResults } }), {
+    const q = url.searchParams.get("q") ?? "";
+    asked.push(q);
+    return new Response(JSON.stringify({ web: { results: /site:openai\.com/.test(q) ? scopedResults : braveResults } }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
@@ -264,10 +266,14 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     expect("and handed over what the page says", ctx.block.includes("Go: The monthly allowance"), true);
     // #450 QA: with the official page read, the reply still cited a blog from the leads.
     expect(
-      "the page it read is marked as the one to cite",
-      /CITE: https:\/\/help\.openai\.com\/en\/articles\/20001498/.test(ctx.block),
+      "the page it read is named as the URL to cite",
+      ctx.block.includes("URL: https://help.openai.com/en/articles/20001498"),
       true,
     );
+    // #452 QA: the marker itself was copied into the reply, so the block carries a
+    // sentence and the URL, never a token the model can echo.
+    expect("no 'CITE:' token is left for the model to copy", /CITE:/.test(ctx.block), false);
+    expect("the read URL is returned to the caller", ctx.citedUrl, OFFICIAL.url);
     expect(
       "a blog in the leads is named as a lead, not a source",
       /blog or tracker in the leads is a lead, not a source/i.test(ctx.block),
@@ -275,8 +281,22 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     );
     expect("misheard words are read as what was meant", /misheard/i.test(ctx.block), true);
     expect("a fact is not passed off as an assumption", /not (a choice|something) you (made|decided) for them/i.test(ctx.block), true);
+    // #452 QA, live: the five hits were blogs only (openclawdc.com, codex-reset.com), no
+    // official page, so the "top page" read was a blog and the answer cited it. When the
+    // vendor is known, the official site is searched for rather than hoped for.
+    braveResults = [BLOG, { ...BLOG, title: "Codex resets tracker", url: "https://codex-reset.example.org/banked" }];
+    scopedResults = [OFFICIAL];
+    read.length = 0;
+    asked.length = 0;
+    const live = await buildVoiceWebContext("Which ChatGPT plan do I need for banked Codex resets?");
+    expect("no official hit: one scoped search", asked.some((q) => /site:openai\.com/.test(q)), true);
+    expect("the scoped search is logged too", live.calls.filter((c: { tool: string }) => c.tool === "web_search").length, 2);
+    expect("and the official page is the one read", read.length === 1 && read[0].includes("20001498"), true);
+    expect("the official URL is the one named to cite", live.block.includes("URL: https://help.openai.com/en/articles/20001498"), true);
+    expect("no blog is handed over as the page read", /The page you read[^\n]*\nURL: https:\/\/someblog/.test(live.block), false);
     // A search that finds nothing (or a key out of quota) must not turn into an answer from memory.
     braveResults = [];
+    scopedResults = [];
     const empty = await buildVoiceWebContext(SPOKEN_3, [SPOKEN_1, SPOKEN_2]);
     expect("an empty search is said plainly", /returned nothing usable/i.test(empty.block), true);
     expect("and the question is not answered from memory", /from memory/i.test(empty.block), true);

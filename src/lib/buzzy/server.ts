@@ -63,6 +63,7 @@ import {
   questionOptions,
   questionText,
   quoteTheirWords,
+  stripAssumptions,
   turnNote,
   withTheirWords,
   WAITING_NOTE,
@@ -77,6 +78,7 @@ import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
+import { stripCitationMarkers, nameTheSource } from "./replyGuards";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql } from "@/lib/db";
@@ -996,11 +998,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The rule's "go" on a request to make something real (a document, a plan, a project).
   const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo;
   if (goHow !== "fresh" && !wants3d && !wantsVideo) requestedDraft = true;
+  // Does this turn make or change something for them? Only then is there anything to
+  // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
+  // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
+  // Colony?" and the reply ended with "What I assumed for you:" and two bullets.
+  const turnMakesSomething = goHow !== "fresh" || requestedDraft || goMakesSomething;
   const oneModeNote = orchestrating || browserGo ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
     budget: step.kind === "go" ? step.budget : undefined,
     agentWork: step.kind === "go" ? step.agentWork : undefined,
+    assumptions: turnMakesSomething,
   });
   // The amount they set is kept for this conversation, so a follow-up to the same work
   // is not asked again (a turn with no conversation id would write an account-wide row).
@@ -1593,8 +1601,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const earlierAsks = history.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content));
   // A turn that builds on the board answers in one sentence: nothing to look up.
   const runWebPrepass = !lockdown && !orchestrating && (surface === "voice" || (surface === "text" && (needsWebLookup(message, earlierAsks) || (wantsLibraryFile && researchIntent))));
+  // The one page this turn read: the only source a figure may be cited from. The
+  // reply is checked against it below (nameTheSource).
+  let webCitation: string | null = null;
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message, earlierAsks);
+    webCitation = webCtx.citedUrl ?? null;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -2644,6 +2656,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let cleanReply = renderedImage
     ? finalReply.replace(/^\s*(?:\/api\/buzzy\/assets\/\d+|art-[\w.-]+\.png)\s*/i, "")
     : finalReply;
+  // Two guarantees about what the bubble can contain, applied to the settled text:
+  //  1. no internal marker ("CITE:") the model copied out of its instructions;
+  //  2. no assumptions list on a turn that decided nothing for them.
+  cleanReply = stripCitationMarkers(cleanReply);
+  if (!turnMakesSomething) {
+    const withoutList = stripAssumptions(cleanReply);
+    if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");
+    cleanReply = withoutList;
+  }
+  // A figure is only ever cited from the page this turn read: if the reply does not
+  // name it, name it. Spoken turns skip this — the text is read aloud.
+  if (surface === "text") cleanReply = nameTheSource(cleanReply, webCitation);
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this
   // reply with its buttons (a pending answer never stalls unrelated work).

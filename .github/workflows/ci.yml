@@ -146,6 +146,41 @@ jobs:
           fi
           exit "$probe_rc"
 
+      # Same shape, and the same reason: "the reply carried CITE: and an invented
+      # assumptions list" is a visible-reply bug that unit tests of the prompt cannot
+      # catch (#452 QA of 8074514). The probe answers like the live model did and
+      # asserts on the reply the page renders.
+      - name: Probe — the reply carries no internal marker (#452)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8247 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8247 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8247 \
+            BETTER_AUTH_SECRET=ci-cite-guard-secret \
+            BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8250/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/cite-guard-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8247/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" npm run test:cite-guard -- http://127.0.0.1:8247
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/cite-guard-server.log; fi
+          exit "$probe_rc"
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7
