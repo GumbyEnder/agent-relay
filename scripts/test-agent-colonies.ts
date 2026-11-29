@@ -25,7 +25,7 @@
  *   npx tsx scripts/test-agent-colonies.ts     (AGENT_COLONIES_SHOW=1 also prints a real list answer)
  */
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { H3 } from "h3";
@@ -584,7 +584,9 @@ interface Moved { layout: ag.LayoutItem[]; colonies: ag.Colony[]; agents: ag.Sea
 
   console.log("\nWhat BeeZilla is told\n");
 
-  const chat = server.personaForMode("chat");
+  // One mode, one persona: main replaced personaForMode("chat") with ONE_PERSONA
+  // (oneMode.ts), so this suite reads the same persona BeeZilla actually sends.
+  const { ONE_PERSONA: chat } = await import("../src/lib/buzzy/oneMode");
   const OLD_TWO =
     "\n\nTHE PERSON'S ZILLA AGENTS. They have dedicated helpers, each looking after one part of their life or work. You are BeeZilla, their executive assistant: you work across all of it and look after these agents (names and jobs are what the person typed):\n- Bunnyzilla: helps with calendars\n- Blue Frogzilla: helps with trips\nWhen what they ask clearly belongs to one of these, say which agent looks after it: they open an agent by clicking its Zilla in the sidebar on the left. Don't say you have asked an agent, passed something on or checked with one: you can't do that yet, and saying so would be false.";
   const TRAVEL = { id: "co_travel000001", name: "Travel and time", purpose: "Plans \"my\" year" };
@@ -847,7 +849,12 @@ interface Moved { layout: ag.LayoutItem[]; colonies: ag.Colony[]; agents: ag.Sea
     await make("krb", "X", [ids[2]!, ids[1]!]);
     await make("krb", "Y", [ids[4]!]);
     eq(await outline("krb", ids), "a [X: c b] d [Y: e]");
-    const down = readFileSync(join(process.cwd(), "migrations", "rollback", "0066_buzzy_agent_colonies.down.sql"), "utf8");
+    // Found by NAME, not by number: the migration was renumbered 0066 -> 0082 when
+    // this stack was recut, and a hard-coded number turns a renumber into ENOENT.
+    const rbDir = join(process.cwd(), "migrations", "rollback");
+    const downFile = readdirSync(rbDir).find((n) => /agent_colonies\.down\.sql$/.test(n));
+    if (!downFile) throw new Error("no colonies rollback in migrations/rollback");
+    const down = readFileSync(join(rbDir, downFile), "utf8");
     await (await getPglite()).exec(down);
     await (await getPglite()).exec(down); // and again: nothing is left to do, and nothing fails
     const col = await sql.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'buzzy_agents' AND column_name = 'colony_id'");
