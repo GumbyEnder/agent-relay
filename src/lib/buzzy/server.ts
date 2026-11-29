@@ -330,7 +330,8 @@ export interface ChatRequest {
    * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
    * lookups, no music, picture or 3D providers. "advocate" and "open" change
-   * nothing here yet (Open does not publish anything automatically).
+   * nothing in a chat turn: what they do with boards (Open shares them, Advocate
+   * looks through shared ones for the person) is in openBoards.ts.
    */
   privacy?: "advocate" | "lockdown" | "open";
   /**
