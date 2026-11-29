@@ -331,9 +331,10 @@ async function main() {
   // and a literal-string assertion would call that correct union a failure.
   const gateUnion = ((registrySrc.match(/export type ToolGate = ([^;]+);/)?.[1] ?? "").match(/"([a-z]+)"/g) ?? [])
     .map((s) => s.slice(1, -1));
+  // Code Monkey's workshop (#372) adds "code": a turn that asks for software to be made.
   check(
-    'the gate union is always/draft/browser/diagram/paper',
-    gateUnion.join(",") === "always,draft,browser,diagram,paper",
+    'the gate union is always/draft/browser/code/diagram/paper',
+    gateUnion.join(",") === "always,draft,browser,code,diagram,paper",
   );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
   check("ToolContext still carries diagram (#429)", /diagram\?: boolean/.test(registrySrc));
