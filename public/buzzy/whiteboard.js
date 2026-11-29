@@ -16,7 +16,8 @@
  *
  * Board behaviour follows Miro's defaults, so it works the way people already expect:
  *   - Pan: drag with the Hand tool (H), hold Space and drag, middle-drag, or scroll /
- *     two-finger swipe. Zoom: pinch, or Ctrl/⌘ + scroll, at the cursor; − / + and
+ *     two-finger swipe once the board has been pressed (until then a scroll moves the
+ *     page past the board). Zoom: pinch, or Ctrl/⌘ + scroll, at the cursor; − / + and
  *     "Fit" (Shift+1) sit bottom-right with the zoom level.
  *   - Select (V): click a card, Shift-click to add, drag on empty board for a box
  *     selection. Ctrl/⌘+A all, Esc none, Delete removes, Ctrl/⌘+D duplicates,
@@ -2251,7 +2252,7 @@
     keyList.hidden = true;
     keyList.setAttribute("role", "dialog");
     keyList.setAttribute("aria-label", "Keyboard shortcuts");
-    [["V", "Select"], ["H or Space", "Move the board"], ["Scroll", "Move the board"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
+    [["V", "Select"], ["H or Space", "Move the board"], ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
      ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"], ["N / A / P / K / E / D", "Note / core identity / who it serves / skill / end result / drawing"], ["Drag on empty board", "Select an area"],
      ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
      ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"], ["B", "Browser: BeeZilla does a job in its own browser (or drag the globe in)"], ["M", "More nodes: API use, Browser use"]]
@@ -2756,7 +2757,7 @@
       top.appendChild(icon("note", "wb-cico"));
       top.appendChild(el("span", "wb-ckind", "Conversation"));
       top.appendChild(el("span", "wb-chat-grip", "Drag here to move"));
-      top.title = "Your conversation with BeeZilla. Drag this bar to move it; scroll inside to read back.";
+      top.title = "Your conversation with BeeZilla. Drag this bar to move it; press the board, then scroll inside to read back.";
       n.appendChild(top);
       var holder = el("div", "wb-chat-body");
       holder.appendChild(side);
@@ -3951,6 +3952,60 @@
       steer();
       zoomAtPointer(e.clientX, e.clientY, view.z * zoomFactor(e.deltaY, e.deltaMode));
     }, { passive: false });
+    // ── The wheel is the page's until the board is pressed ───────────────
+    // Owner, 2026-11-28: "when I scroll down, I want to scroll down past the board, not
+    // on the board, unless I click the board itself." The board sits in the header of
+    // every page with the page under it, so a scroll (a mouse wheel, a two-finger swipe)
+    // over a board nobody has pressed scrolls the page past it: over the cards, the
+    // conversation card and a long note alike. Pressing the board (anywhere but the Talk
+    // bar, which belongs to every page) gives it the wheel: a scroll then moves the board
+    // and scrolls inside the conversation, as before. Pressing anywhere off the board
+    // gives the wheel back to the page; folding the board away does too. A pinch or
+    // Ctrl/⌘ + scroll zooms the board either way (above): it is never a scroll.
+    var wheelHere = false;
+    function holdWheel(on) {
+      if (wheelHere === on) return;
+      wheelHere = on;
+      root.classList.toggle("wb-wheel", on);
+    }
+    root.addEventListener("pointerdown", function (e) {
+      if (dock.contains(e.target)) return;
+      holdWheel(true);
+    }, true);
+    function pressedOffBoard(e) {
+      if (!root.contains(e.target)) holdWheel(false);
+    }
+    document.addEventListener("pointerdown", pressedOffBoard, true);
+    // What scrolls the page under the board: the nearest box above it that can scroll,
+    // else the page itself.
+    function pageScroller() {
+      for (var p = root.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        var oy = getComputedStyle(p).overflowY;
+        if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) return p;
+      }
+      return document.scrollingElement || document.documentElement;
+    }
+    // Would this part of the board scroll itself (the conversation, a long note)?
+    function scrollsItself(n) {
+      for (; n && n !== root; n = n.parentElement) {
+        if (n.nodeType !== 1) continue;
+        var s = getComputedStyle(n);
+        if ((s.overflowY === "auto" || s.overflowY === "scroll") && n.scrollHeight > n.clientHeight) return true;
+        if ((s.overflowX === "auto" || s.overflowX === "scroll") && n.scrollWidth > n.clientWidth) return true;
+      }
+      return false;
+    }
+    root.addEventListener("wheel", function (e) {
+      if (wheelHere || e.ctrlKey || e.metaKey) return;
+      // Not the board's: its pan and the conversation's own scrolling never see it.
+      e.stopPropagation();
+      // Where nothing on the board would scroll, the browser scrolls the page as it
+      // always does. Over a part that would scroll itself, the page is scrolled here.
+      if (!scrollsItself(e.target)) return;
+      e.preventDefault();
+      var k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+      pageScroller().scrollBy(e.deltaX * k, e.deltaY * k);
+    }, { capture: true, passive: false });
     // Safari pinches with gesture events of its own, and zooms the page unless told not to.
     root.addEventListener("gesturestart", function (e) {
       e.preventDefault();
@@ -5951,6 +6006,7 @@
         document.removeEventListener("dragstart", dragStarted);
         document.removeEventListener("dragend", dragFinished);
         document.removeEventListener("drop", dragFinished);
+        document.removeEventListener("pointerdown", pressedOffBoard, true);
         document.removeEventListener("visibilitychange", onVisibility);
         window.removeEventListener("pagehide", leaving);
         window.removeEventListener("pointerup", pointerDone, true);
