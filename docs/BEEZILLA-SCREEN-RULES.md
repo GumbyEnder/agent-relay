@@ -183,7 +183,9 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
 1. Corners, not clutter: tools in a slim column on the left; zoom, fit and the
    shortcut list bottom-right; the conversation on the right where nothing covers it.
 2. Moving around: Space-drag, middle-drag, the Hand tool (H) or a two-finger scroll
-   pans; pinch or Ctrl/⌘ + scroll zooms at the cursor. Alt/Option + 1 fits
+   pans — a scroll only once the board has been pressed; until then it scrolls the page
+   past the board ([decision](decisions/the-wheel-scrolls-the-page-until-the-board-is-pressed.md)).
+   Pinch or Ctrl/⌘ + scroll zooms at the cursor. Alt/Option + 1 fits
    everything, Alt/Option + 2 zooms to the selection, Ctrl/⌘ + 0 is 100%.
 3. Selecting: click, Shift-click to add, drag on empty board to box-select everything
    the box touches, Ctrl/⌘ + A for all, Esc for none.
