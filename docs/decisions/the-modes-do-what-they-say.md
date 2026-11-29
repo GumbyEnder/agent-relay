@@ -45,7 +45,7 @@ Because Open now shares, two things follow:
 
 **In the code:** `src/lib/buzzy/openBoards.ts` (`MODE_WORDS`, `CONFIRM_OPEN`, `DEFAULT_MODE`,
 `setMode`, `positiveChanges`, the open-boards routes), `openBoards.nitro.ts`,
-`migrations/0065_buzzy_open_boards.sql`, `public/buzzy/privacy.js` (the words, the question),
+`migrations/0080_buzzy_open_boards.sql`, `public/buzzy/privacy.js` (the words, the question),
 `public/buzzy/open-boards.js` (the Inspiration wall's sections). Guarded by
 `scripts/test-open-boards.ts`, `scripts/test-privacy-words.mjs` (the page says exactly the
 server's words), `scripts/test-open-boards-ui.mjs`, and the real-browser
