@@ -197,7 +197,7 @@
   // checks every time: only open-boards addresses are ever used here.
   function mediaView(url, type, kind, title) {
     var u = str(url);
-    if (!/^\/api\/buzzy\/open-boards\/[A-Za-z0-9_\/-]+$/.test(u)) return null;
+    if (!/^\/api\/buzzy\/open-boards\/[A-Za-z0-9_/-]+$/.test(u)) return null;
     var t = str(type).toLowerCase();
     var k = str(kind).toLowerCase();
     var name = str(title) || "this file";

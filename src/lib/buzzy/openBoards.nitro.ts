@@ -49,7 +49,7 @@ export default defineEventHandler(async (event) => {
     // A song or a video is asked for in pieces by Safari and iPhones: answer the piece.
     const range = /^bytes=(\d*)-(\d*)$/.exec(String(event.req?.headers?.get?.("range") ?? event.node?.req?.headers?.range ?? ""));
     if (range && (range[1] || range[2])) {
-      let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
       let end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
       if (!range[1]) end = size - 1;
       if (start >= size || start > end) {
