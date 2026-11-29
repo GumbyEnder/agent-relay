@@ -45,7 +45,9 @@ import { MAKE_AGENT_TOOL } from "./orchestrate";
  * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
  * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
  * hive: offered only on a turn whose ToolContext.hive says so (the Hive's two delegation tools).
- * Both spend model tokens, so they are egress and Lockdown withholds them.
+ * Neither is egress: a delegation IS the turn's own model call (one completion, no tools), and
+ * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
+ * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
  */
 export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive";
 export type ToolCost = "free" | "metered";
@@ -303,9 +305,10 @@ export const TOOL_POLICIES: ToolPolicy[] = [
   // ── The Hive: one agent asking another (hive.ts) ─────────────────────
   // Owner, 2026-11-21: agents "talking to each other to get things done". Each call is ONE
   // model completion with no tools (so depth is one, nothing can chain) and writes the
-  // question and its answer to the Hive log. A call spends model tokens, so it is egress and
-  // Lockdown withholds it like every other tool that reaches a model. They write only to the
-  // person's own log.
+  // question and its answer to the Hive log. It spends model tokens, but it is NOT egress:
+  // it is the turn's own model call, and Lockdown already says messages still reach the AI
+  // provider — so Lockdown leaves it on. They write only to the person's own log.
+  // (The flags below are the product decision; these comments must keep saying the same thing.)
   {
     name: "ask_bzilla",
     schema: ASK_BZILLA_TOOL,

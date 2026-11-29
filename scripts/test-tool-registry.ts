@@ -68,8 +68,10 @@ check("a fast tool returns its value", fast.ok && fast.value === "1+1=2");
 
 console.log("lockdown (the owner's privacy mode):");
 const locked = offeredToolNames({ draftGateOpen: true, lockdown: true });
-// The Hive's tools are egress too (a delegation spends model tokens), but they are never in the
-// generic offered set — only ToolContext.hive offers them — so this list is the generic ones.
+// The Hive's tools are not egress (a delegation is the turn's own model call, and Lockdown
+// already says messages still reach the AI provider), and they are never in the generic offered
+// set — only ToolContext.hive offers them — so this list is the generic ones. Their Lockdown
+// behaviour is asserted on its own further down ("Lockdown leaves them on").
 const outside = TOOL_POLICIES.filter((p) => p.egress).map((p) => p.name);
 check("web, page reading and music are marked as leaving BeeZilla", ["web_search", "read_web_page", "generate_music"].every((n) => outside.includes(n)), outside.join(","));
 check("lockdown offers none of them", outside.every((n) => !locked.includes(n)), locked.join(","));
