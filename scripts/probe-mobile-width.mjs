@@ -193,7 +193,7 @@ for (const width of WIDTHS) {
         rows.push({ width, page: `${where} (privacy open)`, privacy: pm.box });
         if (pm.box.left < -1 || pm.box.right > width + 1) fail(`${where}: #privacyPop off-screen (left ${pm.box.left}, right ${pm.box.right})`);
         if (pm.bg === "rgba(0, 0, 0, 0)" || pm.bg === "transparent") fail(`${where}: #privacyPop has no background`);
-        if (!/sharing stays your choice|Publishing is not switched on/.test(pm.text)) fail(`${where}: #privacyPop copy is missing/truncated`);
+        if (!/send you back positive changes|BeeZilla looks for opportunities for collaboration/.test(pm.text)) fail(`${where}: #privacyPop copy is missing/truncated`);
       }
       await page.keyboard.press("Escape").catch(() => {});
       await page.waitForTimeout(150);

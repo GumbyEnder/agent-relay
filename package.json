@@ -47,6 +47,7 @@
     "test:tenancy-endpoints": "npx tsx scripts/test-tenancy-endpoints.ts",
     "test:read-scope": "npx tsx scripts/test-agent-read-scope.ts",
     "test:page-share": "npx tsx scripts/test-page-share.ts",
+    "posttest:page-share": "npx tsx scripts/test-open-boards.ts && node scripts/test-privacy-words.mjs && node scripts/test-open-boards-ui.mjs",
     "test:github-ingest": "npx tsx scripts/test-github-ingest-extras.ts && npx tsx scripts/test-ingest-authz.ts",
     "test:api": "node scripts/agent-api-smoke.mjs",
     "test:buzzy-jobs": "node scripts/test-buzzy-jobs-ownership.mjs",

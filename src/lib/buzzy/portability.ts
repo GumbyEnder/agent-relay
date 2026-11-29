@@ -99,6 +99,16 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_share_links: "DELETE FROM buzzy_share_links WHERE user_id = $1 RETURNING 1",
   // Pages the person shared by link (0064): the copies go with the account.
   buzzy_page_shares: "DELETE FROM buzzy_page_shares WHERE user_id = $1 RETURNING 1",
+  // Open boards (0065): the boards this person built on (their copies are their own
+  // conversations, deleted with buzzy_sessions/buzzy_whiteboards below) and every change
+  // they sent or were sent.
+  buzzy_board_builds: "DELETE FROM buzzy_board_builds WHERE user_id = $1 RETURNING 1",
+  buzzy_board_changes: "DELETE FROM buzzy_board_changes WHERE from_user_id = $1 OR to_user_id = $1 RETURNING 1",
+  // Other people's copies of this person's boards are theirs to keep, but the record of
+  // what this person's board said when it was copied is emptied with the account.
+  buzzy_board_builds_sources: "UPDATE buzzy_board_builds SET source_state = '{\"cards\":[],\"lines\":[]}'::jsonb, source_title = '' WHERE source_user_id = $1 RETURNING 1",
+  // The privacy mode (0057) and, since 0065, the public handle for shared boards.
+  buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",
