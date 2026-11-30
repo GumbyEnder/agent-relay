@@ -144,7 +144,9 @@ const L = "local_owner";     // the same person, on their computer
     truthy(/already the cloud/.test(ALREADY_THE_CLOUD));
   });
   await ok("asking to push is recognised; questions and other sends are not", () => {
+    // A typed "yes, push it" is a request too: it gets the question again, never a push.
     for (const m of ["push this to the cloud", "Can you push this conversation to the cloud?", "upload my files to my BeeZilla account",
+      "Yes, push it to the cloud",
       "send everything up to the cloud", "please back this up to the cloud", "save it in the cloud", "sync this board to the website"]) {
       truthy(asksToPush(m), `should be a push: ${m}`);
     }

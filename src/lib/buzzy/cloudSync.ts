@@ -454,7 +454,7 @@ export function filesNamed(value: unknown, into: Set<number> = new Set()): Set<n
 // ABOUT the cloud ("write a post on how to push your app to the cloud") from becoming a push,
 // and a bare "online" is not a destination ("put the recipe I found online on the board").
 const PUSH_TO_CLOUD = new RegExp(
-  "^(?:(?:please|pls|kindly|now|ok|okay|so|and|hey|hi|beezilla|bee zilla)[,!]?\\s+)*" +
+  "^(?:(?:please|pls|kindly|now|ok|okay|so|and|hey|hi|yes|yeah|yep|sure|beezilla|bee zilla)[,!.]?\\s+)*" +
     "(?:(?:can|could|would|will) you (?:please )?|go ahead and |i (?:want|would like|'d like) (?:you )?to |let'?s )?" +
     "(push|send|upload|put|move|copy|sync|save|back(?:\\s|-)?up|back (?:\\w+ ){1,3}up)\\b[^.?!]{0,60}?" +
     "\\b(?:to|into|in|on|onto|up to)\\s+(?:the\\s+|my\\s+|our\\s+)?" +
