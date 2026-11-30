@@ -1736,6 +1736,18 @@
     });
   }
   var ASSET_URL = /^\/api\/buzzy\/assets\/(\d{1,12})(?:[/?#]|$)/;
+  // The pictures on a board that are Library files: id, the card's name, the card, where it is.
+  function picturesOfCards(cards) {
+    var out = [], seen = {};
+    (cards || []).forEach(function (c) {
+      if (out.length >= 160 || kindOf(c) !== "image") return;
+      var m = ASSET_URL.exec(String(c.url || ""));
+      if (!m || seen[m[1]]) return;
+      seen[m[1]] = 1;
+      out.push({ file: Number(m[1]), title: String(c.title || "").slice(0, 140), card: String(c.id), x: Math.round(c.x || 0), y: Math.round(c.y || 0) });
+    });
+    return out;
+  }
   var MADE_NAME = /^(?:art|music|video|model|model3d|clip|track)-\d{4}-\d\d-\d\d/i;
   function byPlace(a, b) { return a.x - b.x || a.y - b.y; }
   // One thing on the board, in a line. Made files go by kind, never by their name.
@@ -5895,6 +5907,25 @@
           c = made({ title: a.title || "From your Library", url: a.url, contentType: a.contentType || "" });
           if (!c) return no("The board is full — remove a few cards first.");
           return ok("Put " + nameOf(c) + " from your Library on the board.");
+        // GIFs BeeZilla made from pictures (animateTurn.ts): each beside the picture it came
+        // from, all in one undo step, none twice.
+        case "animations":
+          list = (Array.isArray(a.items) ? a.items : []).filter(function (it) { return it && it.url; }).slice(0, 60);
+          if (!list.length) return no("There were no animations to put on the board.");
+          snapshot();
+          var put = [];
+          list.forEach(function (it) {
+            var had = state.cards.filter(function (x) { return x.url === it.url; })[0];
+            if (had) { put.push(had); return; }
+            var src = it.near ? state.cards.filter(function (x) { return x.url === it.near; })[0] : null;
+            var beside = src ? { x: src.x + (nodes[src.id] ? nodes[src.id].offsetWidth : 200) + 24, y: src.y } : null;
+            c = addCard({ title: it.title || "Animation", url: it.url, contentType: it.contentType || "image/gif" }, beside || nextSpot(), true);
+            if (c) put.push(c);
+          });
+          if (!put.length) return no("The board is full — remove a few cards first.");
+          selectOnly(put);
+          lightUp(put);
+          return ok(put.length === 1 ? "Put the GIF on the board beside its picture." : "Put " + put.length + " GIFs on the board beside their pictures.");
         case "start":
           var g = a.graph;
           if (!g || !Array.isArray(g.nodes) || !g.nodes.length) return no("I couldn't find a simple starting board for that.");
@@ -5940,6 +5971,9 @@
     // The browser nodes, with their details, sent with a message so BeeZilla can run one
     // (the board text names them; this is what it runs).
     function browserNodes() { return nodesOfCards(state.cards); }
+    // Every picture of theirs on the board (a Library file), so "animate each of these" reaches
+    // all of them, not only the ones the view description has room for (animateTurn.ts).
+    function pictures() { return picturesOfCards(state.cards); }
 
     // ── The account's copy, put on the board in place ────────────────────
     // Cards keep their objects where they still exist, so an upload or an edit in
@@ -6077,6 +6111,7 @@
       },
       instructions: instructions,
       browserNodes: browserNodes,
+      pictures: pictures,
       /** The board as the owner sees it this moment (viewOf). */
       seeing: seeing,
       fit: fit,
@@ -6188,6 +6223,11 @@
     instructionsFor: function (boardId) {
       var v = load(keyFor(boardId));
       return v ? compile(v.cards, v.links) : "";
+    },
+    /** The pictures on a board that is not on screen (folded away). */
+    picturesFor: function (boardId) {
+      var v = load(keyFor(boardId));
+      return v ? picturesOfCards(v.cards) : [];
     },
     /** The browser nodes of a board that is not on screen (folded away). */
     nodesFor: function (boardId) {

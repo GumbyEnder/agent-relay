@@ -1906,6 +1906,24 @@ export default defineEventHandler(async (event) => {
           .filter((n) => Number.isSafeInteger(n) && n > 0)
           .slice(0, 4)
       : [];
+    // Every picture on the board (whiteboard.js picturesOfCards): ids of their own Library files
+    // (only ever read with their own user id), the card's name, the card and where it sits.
+    const boardPictures = (Array.isArray(body.boardPictures) ? (body.boardPictures as unknown[]) : [])
+      .slice(0, 160)
+      .map((v) => {
+        const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+        const id = Number(o.file);
+        if (!Number.isSafeInteger(id) || id <= 0) return null;
+        const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.max(-1e6, Math.min(1e6, n))) : undefined);
+        return {
+          id,
+          title: typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 140) : "",
+          card: typeof o.card === "string" && /^[A-Za-z0-9_:-]{1,64}$/.test(o.card) ? o.card : undefined,
+          x: num(o.x),
+          y: num(o.y),
+        };
+      })
+      .filter((p): p is NonNullable<typeof p> => p !== null);
     // Pictures added earlier in this conversation (Talk keeps them with the conversation).
     const chatPictureIds = Array.isArray(body.chatPictureIds)
       ? (body.chatPictureIds as unknown[]).map((v) => Number(v)).filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 6)
@@ -2100,6 +2118,7 @@ export default defineEventHandler(async (event) => {
         onTalk: opts?.onTalk,
         boardInstructions,
         boardView,
+        boardPictures,
         pictureIds,
         browserNodes,
         chatPictureIds,

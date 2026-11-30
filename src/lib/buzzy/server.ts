@@ -135,6 +135,10 @@ import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
 import { keepConversationPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
+import {
+  wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch,
+  animationNote, repairAnimationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
+} from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
 import { lostNote, soundsLost } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
@@ -408,6 +412,11 @@ export interface ChatRequest {
   pictureIds?: number[] | null;
   /** Pictures added earlier in this conversation (Talk), newest first: "this photo" later on. */
   chatPictureIds?: number[] | null;
+  /**
+   * Every picture on the Idea Board (Library ids of their own files, the card's name, the card,
+   * where it sits), cleaned by chat.nitro.ts: what "animate each of these" reaches.
+   */
+  boardPictures?: Array<{ id: number; title: string; card?: string; x?: number; y?: number }> | null;
   /** The expert they came from (Experts page), e.g. "model3d": brings that know-how. */
   expert?: string | null;
 }
@@ -534,6 +543,18 @@ export interface ChatResponse {
    * owner can see them, with Stop at every step (public/buzzy/pilot.js).
    */
   actions?: AppAction[];
+  /**
+   * Animations made this turn (animateTurn.ts): per picture, the GIF, its frames as one PNG
+   * sheet (the image sequence), the same inside the holder when asked, and the plan in words.
+   */
+  animations?: Array<{
+    source: number; title: string; see: string; say: string; by: "model" | "parts"; frames: number; fps: number;
+    gif: { id: number; url: string; name: string; bytes: number };
+    sheet: { id: number; url: string; name: string; bytes: number };
+    staged?: { id: number; url: string; name: string; bytes: number };
+  }>;
+  /** Pictures asked for that wait for "keep going". */
+  animationsLeft?: number;
   /**
    * One mode (oneMode.ts). `choice`: buttons under this reply, either the one quick
    * choice (a few questions, or just go) or the suggested answer to a question.
@@ -758,7 +779,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
   // that the job always starts; the model never gets a vote.
-  const videoRequest = videoAsk(message);
+  // Animating their pictures ("make these into GIFs", "animate this one", "keep going" after
+  // animations) is the animator's (animateTurn.ts), never a video job.
+  const animateAsk = wantsAnimation(message);
+  const lastReplyText = String([...history].reverse().find((h) => h.role === "assistant")?.content ?? "");
+  /** The words that asked for the animations a "keep going" would carry on with. */
+  const lastAnimationAsk = !animateAsk && asksForTheRest(message)
+    ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
+    : "";
+  // "Keep going" right after animations: whether it carries a request on is settled below from
+  // the conversation's last request (only one for every picture leaves pictures to do).
+  const continuingAsk = Boolean(lastAnimationAsk) && /\b(?:GIFs?|animat\w*)\b/i.test(lastReplyText);
+  const videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
@@ -899,6 +931,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const boardSeen = takeBoardSeen(board.text);
   const boardText = boardSeen.text.trim().slice(0, BOARD_TEXT_MAX);
   const boardPictureIds = board.ids;
+  // Every picture on the board as they see it (in view, then off it, then named on the board's
+  // summary): what "each of these" and "the wink one" mean to the animator.
+  const boardPictures: BoardPicture[] = [...(req.boardView?.items ?? []), ...(req.boardView?.offItems ?? [])]
+    .filter((i) => i.kind === "Picture" && i.file)
+    .map((i) => ({ id: i.file!, title: i.title, x: i.x, y: i.y, card: i.id }));
+  // The board's own full list comes first (the view description has room for 38 cards).
+  for (const p of req.boardPictures ?? []) {
+    const had = boardPictures.find((b) => b.id === p.id);
+    if (had) { had.card ??= p.card; had.x ??= p.x; had.y ??= p.y; }
+    else boardPictures.push({ id: p.id, title: p.title, x: p.x, y: p.y, card: p.card });
+  }
+  for (const seen of boardSeen.seen) if (!boardPictures.some((p) => p.id === seen.id)) boardPictures.push({ id: seen.id, title: seen.label });
+  // An animating turn says so at once: the page then gives it as long as BeeZilla's browser
+  // gets (talk.html longTurnClock), not a plain answer's two minutes.
+  if (animateAsk || continuingAsk) {
+    req.onFlow?.({ kind: "skill", id: "animate:ready", title: "Getting ready to animate", parent: "agent", state: "running" });
+  }
 
   // ── Pictures BeeZilla looks at this turn (vision.ts) ───────────────
   // Testers, 2026-11-24: "BeeZilla able to read and analyze a referred or uploaded
@@ -952,6 +1001,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   for (const i of viewPictures) lookPicks.push({ id: i.file!, why: "in view", label: i.title });
   for (const p of earlySeen) lookPicks.push({ id: p.id, why: "on the board", label: p.label });
   for (const id of chatPictureIds) lookPicks.push({ id, why: "in the conversation" });
+  // The animator looks at each picture it animates itself, with its parts numbered: those
+  // aren't sent out to be looked at twice (animateTurn.ts).
+  if (animateAsk || continuingAsk) {
+    // "Keep going" is about the rest of the board's pictures: none of them is looked at twice.
+    const early = continuingAsk
+      ? { ids: boardPictures.map((p) => p.id), left: [] as number[] }
+      : pickSources({
+          message, pointed: pointedLookId, attached: attachedPictureIds, board: boardPictures,
+          conversation: [], newestMade: null, done: new Set(), continuing: false,
+        });
+    const animated = new Set([...early.ids, ...early.left]);
+    for (let i = lookPicks.length - 1; i >= 0; i--) if (animated.has(lookPicks[i]!.id)) lookPicks.splice(i, 1);
+  }
   const lookIds = new Set(lookPicks.map((p) => p.id));
   // A picture named by its card ("read the wiring diagram"): when exactly one picture's
   // name is in the message, that is the one the question is about.
@@ -1019,7 +1081,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // answer, then a ticket and the work. "Just go" or Do it ends the asking at once.
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
-  const makerLane = wants3d || wantsVideo || isMusicRequest(message) || isImageRequest(message, { history });
+  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
   // Work handed to agents (a coding project, research at scale) costs more than a
   // reply: it needs a budget before it starts (askOrGo.ts). Lockdown sends nothing to
   // outside agents, and a maker lane makes its thing inside the turn.
@@ -1704,10 +1766,74 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
   }
 
+  // ── Animation pre-pass (animateTurn.ts, animate.ts) ─────────────────
+  // "Animate each of these into a GIF", "make this one blink", "keep going": the harness
+  // animates, the model narrates what exists — the same rule as pictures and music. Each
+  // picture is looked at with its parts numbered, its motion planned, and its frames and
+  // GIF made here, pixel-exact. Lockdown: planned from the shapes alone, nothing sent.
+  let animationRun: AnimationRun | null = null;
+  let animationStageWanted = false;
+  let animationNothing = "";
+  if (animateAsk || continuingAsk) {
+    // A new request starts its own batch; "keep going" carries on the conversation's last one, and
+    // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
+    const previous = continuingAsk ? await lastBatch(sql, userId, sessionId ?? null) : null;
+    const carriesOn = Boolean(previous?.everyPicture);
+    const batch = carriesOn ? previous!.batch : newBatch(sessionId ?? null, message);
+    const done = carriesOn ? await alreadyAnimated(sql, userId, batch) : new Set<number>();
+    const newestStill = newestMade && /^image\//i.test(String(newestMade.contentType || "")) && !/^(?:anim|frames)-/i.test(newestMade.filename)
+      ? newestMade.id : null;
+    const pick = pickSources({
+      message, pointed: pointedPictureId, attached: attachedPictureIds, board: boardPictures,
+      conversation: chatPictureIds, newestMade: newestStill, done, continuing: continuingAsk,
+    });
+    // "Keep going" after a request that wasn't for every picture: nothing of it is left.
+    if (continuingAsk && !carriesOn) { pick.ids = []; pick.left = []; }
+    animationStageWanted = wantsStage(message) || (continuingAsk && wantsStage(lastAnimationAsk));
+    if (pick.ids.length) {
+      const titleOf = (id: number) =>
+        boardPictures.find((p) => p.id === id)?.title || madeThings.find((t) => t.id === id)?.filename || "your picture";
+      req.onStage?.({ phase: "animate", label: pick.ids.length === 1 ? "Animating your picture" : `Animating ${pick.ids.length} pictures`, etaMs: 8_000 * pick.ids.length });
+      animationRun = await runAnimations(sql, userId, pick.ids.map((id) => ({ id, title: titleOf(id) })), {
+        message: continuingAsk && lastAnimationAsk ? lastAnimationAsk : message,
+        sessionId: sessionId ?? null,
+        canLook: !lookBlocked && animatorConfigured(),
+        stageWanted: animationStageWanted,
+        board: boardPictures,
+        holderAlone: pick.why !== "all on the board" && pick.why !== "the rest",
+        batch,
+        pick: pick.why,
+        left: pick.left,
+        onFlow: req.onFlow,
+      });
+      if (animationRun.made.length) {
+        const first = animationRun.made[0]!;
+        renderedImage = { url: first.gif.url, name: first.gif.name, bytes: first.gif.bytes, type: "image/gif" };
+        // "If I search wink, it should bring up the wink GIF": the Library's words, as for any made file.
+        for (const m of animationRun.made) {
+          void enrichLater(sql, userId, m.gif.id, { prompt: `${m.title}: ${m.plan.see} ${m.plan.say} (an animated GIF)`, filename: m.gif.name, contentType: "image/gif" }, { local: lockdown || lookBlocked });
+          void enrichLater(sql, userId, m.frames.id, { prompt: `${m.title}: the frames of its animation, an image sequence (sprite sheet)`, filename: m.frames.name, contentType: "image/png" }, { local: lockdown || lookBlocked });
+        }
+      }
+    } else if (continuingAsk) {
+      req.onFlow?.({ kind: "skill", id: "animate:ready", title: "Nothing left to animate", parent: "agent", state: "done" });
+      animationNothing = carriesOn
+        ? "They asked to keep going with the animations, and every picture their request covered has one already. Say so in one sentence."
+        : "They said to keep going, but their last animation request was for particular pictures and it is finished. In one sentence, " +
+          "say it's done and ask which pictures to animate next (or say \"animate each of these\" for all of them).";
+    } else {
+      req.onFlow?.({ kind: "skill", id: "animate:ready", title: "No picture to animate", parent: "agent", state: "failed" });
+      animationNothing =
+        "They asked for an animation (a GIF or an image sequence) but there is no picture to animate: none on their board, none " +
+        "added to this conversation and none made here. In one sentence, ask them to put the picture on the board (or add it here) " +
+        "and say again what should move. Never say you cannot make GIFs or animations: you can, from a picture.";
+    }
+  }
+
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !wants3d && !wantsVideo && !boardFound && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !boardFound && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -1976,7 +2102,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // and this is the same test that adds ORCHESTRATE_USER_LINE above, so the two can't both
   // act. Opening the Orchestrate editor builds nothing, so it doesn't count.
   const codeRequest = isCodeTurn(message, { budgetAsked, codeThread, buildsOnBoard });
-  if (renderedImage) {
+  if (animationRun) afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted }));
+  else if (animationNothing) afterNotes.push(animationNothing);
+  if (renderedImage && !animationRun?.made.length) {
     afterNotes.push(
       "A picture was already made for this request and is attached to this reply. " +
         "Describe what is in it in two sentences. Never say you cannot create images, " +
@@ -3105,7 +3233,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // picture WAS rendered and the reply still denied it ("I can't draw or create
   // images directly here") or arrived as a fabricated tool call. A stored image
   // is a fact; the sentence next to it has to agree with it.
-  if (renderedImage) {
+  if (animationRun?.made.length) {
+    const repaired = repairAnimationReply(finalReply, animationRun);
+    if (repaired) {
+      console.warn("[buzzy] reply denied or faked the animations this turn made");
+      finalReply = repaired;
+    }
+  } else if (renderedImage) {
     const repaired = repairImageReply(finalReply);
     if (repaired) {
       console.warn("[buzzy] reply denied or faked a picture this turn actually rendered");
@@ -3405,6 +3539,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     },
   };
   if (appPlan) response.actions = appPlan;
+  // The GIFs go on the board beside the pictures they came from (whiteboard.js act "animations").
+  const animationStep = animationRun ? animationBoardStep(animationRun) : null;
+  if (animationStep) response.actions = [...(response.actions ?? []), animationStep];
   if (rememberedThisTurn) response.remembered = rememberedThisTurn;
   response.oneMode = { step: goHow === "ticket" ? "ticket" : "go", why: oneModeWhy };
   if (carried) response.choice = { kind: carried.kind, options: carried.options, note: WAITING_NOTE };
@@ -3441,6 +3578,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // fresh conversation showed the picture but no way to reach its Library copy
       // (measured 2026-11-18: response keys were image/artifacts/reply/timings only).
       response.jobId = artJobId;
+      // Every GIF, frame sheet and holder version made this turn belongs to the same project.
+      for (const m of animationRun?.made ?? []) {
+        for (const f of [m.gif, m.frames, m.staged]) {
+          if (f && f.url !== renderedImage.url) {
+            await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${sessionId} WHERE user_id = ${userId} AND id = ${f.id}`;
+          }
+        }
+      }
     } catch (e) {
       console.error("art project record failed", (e as Error).message);
     }
@@ -3683,7 +3828,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ...(response.document.libraryUrl ? { libraryUrl: response.document.libraryUrl } : {}),
     });
   }
-  if (renderedImage) {
+  if (animationRun?.made.length) {
+    for (const m of animationRun.made) {
+      artifacts.push({ kind: "image", name: m.gif.name, url: m.gif.url, bytes: m.gif.bytes, contentType: "image/gif" });
+      if (m.staged) artifacts.push({ kind: "image", name: m.staged.name, url: m.staged.url, bytes: m.staged.bytes, contentType: "image/gif" });
+      // One animation: its image sequence shows too. Many: the sheets are in the Library.
+      if (animationRun.made.length === 1) artifacts.push({ kind: "image", name: m.frames.name, url: m.frames.url, bytes: m.frames.bytes, contentType: "image/png" });
+    }
+    response.animations = animationRun.made.map((m) => ({
+      source: m.sourceId, title: m.title, see: m.plan.see, say: m.plan.say, by: m.plan.by, frames: m.frameCount, fps: m.plan.fps,
+      gif: m.gif, sheet: m.frames, ...(m.staged ? { staged: m.staged } : {}),
+    }));
+    if (animationRun.left.length) response.animationsLeft = animationRun.left.length;
+  } else if (renderedImage) {
     artifacts.push({
       kind: "image",
       name: renderedImage.name,

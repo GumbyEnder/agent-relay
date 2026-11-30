@@ -85,6 +85,7 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | Screen rules and the design philosophy | `docs/BEEZILLA-SCREEN-RULES.md` |
 | Life first, the friction rule, owner's harness decisions | `docs/beezilla/PRINCIPLES.md` |
 | Code Monkey's workshop (coding projects) | `docs/beezilla/CODE-MONKEY.md` |
+| BeeZilla animates pictures into GIFs and image sequences | `docs/beezilla/ANIMATE.md` |
 | Local signed-in testing, probes, CI hooks | `docs/beezilla/LOCAL-TESTING.md` |
 | Words | `docs/beezilla/GLOSSARY.md` |
 | Decisions | `docs/decisions/README.md` |

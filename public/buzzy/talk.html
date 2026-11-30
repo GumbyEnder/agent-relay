@@ -6460,8 +6460,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (!dataLines.length) return;
           var payload;
           try { payload = JSON.parse(dataLines.join("\n")); } catch (_) { return; }
-          // BeeZilla's browser is doing a job: that takes minutes, not seconds.
-          if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^browser:/.test(String(payload.id || "")))) turnClock.stretch();
+          // BeeZilla's browser is doing a job, or the animator is making GIFs: minutes, not seconds.
+          if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^(?:browser|animate):/.test(String(payload.id || "")))) turnClock.stretch();
           if (ev === "stage") {
             if (window.__bzStage) window.__bzStage(payload);
           } else if (ev === "text") {
@@ -6584,8 +6584,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (!dataLines.length) return;
           var payload;
           try { payload = JSON.parse(dataLines.join("\n")); } catch (_) { return; }
-          // BeeZilla's browser is doing a job: that takes minutes, not seconds.
-          if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^browser:/.test(String(payload.id || "")))) turnClock.stretch();
+          // BeeZilla's browser is doing a job, or the animator is making GIFs: minutes, not seconds.
+          if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^(?:browser|animate):/.test(String(payload.id || "")))) turnClock.stretch();
           if (ev === "stage") {
             // The server names the work and how long it should take ("Composing
             // 15s of audio"). This frame was silently dropped on the typed lane,
@@ -7878,6 +7878,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           boardNodes: (function () { try { var n = window.bzBoardNodes && window.bzBoardNodes(); return n && n.length ? n : undefined; } catch (_) { return undefined; } })(),
           // What they were looking at on the Idea Board as this turn started (above).
           boardView: boardView,
+          // Every picture on the board (Library files): "animate each of these" reaches them all.
+          boardPictures: (function () { try { var p = window.bzBoardPictures && window.bzBoardPictures(); return p && p.length ? p : undefined; } catch (_) { return undefined; } })(),
           // Pictures they added to the conversation since their last message.
           pictureIds: (chatState.pendingPictureIds && chatState.pendingPictureIds.length) ? chatState.pendingPictureIds.slice() : undefined,
           // …and every picture of this conversation, newest first ("make this photo 3D" later on),

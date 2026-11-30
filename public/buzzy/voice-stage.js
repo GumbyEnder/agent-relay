@@ -412,6 +412,11 @@
     if (board && board.browserNodes) return board.browserNodes();
     return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.nodesFor ? window.BeeZillaWhiteboard.nodesFor(boardId()) : [];
   };
+  // Every picture on the board, sent with a message (talk.html): what "each of these" means.
+  window.bzBoardPictures = function () {
+    if (board && board.pictures) return board.pictures();
+    return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.picturesFor ? window.BeeZillaWhiteboard.picturesFor(boardId()) : [];
+  };
   // Run a saved recipe: its steps ride the next message as board instructions.
   window.bzRunRecipe = function (recipe) {
     if (!recipe || !input) return;
