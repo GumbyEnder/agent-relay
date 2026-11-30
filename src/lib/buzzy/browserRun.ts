@@ -246,19 +246,88 @@ export function cleanToolNodes(raw: unknown): ToolBoardNode[] {
   return out;
 }
 
+// ── When BeeZilla reaches for its browser ──────────────────────────────────
+//
+// Owner, 2026-11-30: BeeZilla "is not able to use browsers". Of twenty everyday ways of asking,
+// four reached the browser: an address typed out with a verb ("go to mureka.ai and make…") or
+// "use YOUR browser". "Use the browser to…", "open a browser and…", "go to Mureka and…", "log into
+// my Gmail…" and an address said aloud ("mureka dot ai", as speech-to-text writes it) were not
+// offered the tool, so BeeZilla answered in words that it can't use a browser — and a spoken turn
+// stays on the voice lane, which has no tools at all, unless this says it is a browser turn.
+
+/** The endings of web addresses people use ("mureka.ai", or said aloud "mureka dot ai"). */
+const TLDS = "com|ai|io|net|org|app|co|dev|me|so|xyz|fm|tv|studio|music|art|us|uk|de|fr|ca|site|online|tech|gg|ly|to|sh";
+/** A web address in the words. */
+const SITE = new RegExp(`(?:https?:\\/\\/|www\\.)\\S+|\\b[a-z0-9-]+\\.(?:${TLDS})\\b`);
+/**
+ * An address said aloud, to be written the way it is typed ("mureka dot ai" → "mureka.ai"). Not
+ * after a little word: "the dot com era" and "a dot com bubble" are not addresses.
+ */
+const SAID_ADDRESS = new RegExp(`\\b(?!(?:the|a|an|this|that|my|our|your|their|his|her|its|early|late|old|new|big)\\b)([a-z0-9][a-z0-9-]{1,62}) dot (${TLDS})\\b`, "g");
+/**
+ * Well-known websites people name without their address ("go to Mureka and…", "open YouTube").
+ * Only sites people do things on, and only names that are nothing else: an everyday word (target,
+ * booking, zoom, medium, notion, indeed, kayak) stays out.
+ */
+const WEB_NAMES = [
+  "youtube", "google docs", "google drive", "google sheets", "google maps", "google", "gmail",
+  "ebay", "etsy", "facebook", "instagram", "twitter", "linkedin", "reddit", "tiktok", "pinterest",
+  "twitch", "canva", "figma", "mureka", "suno", "udio", "elevenlabs", "soundcloud", "spotify",
+  "bandcamp", "netflix", "expedia", "tripadvisor", "doordash", "uber eats", "instacart", "wikipedia",
+  "github", "shopify", "wix", "squarespace", "wordpress", "godaddy", "typeform", "yelp", "zillow",
+  "craigslist", "upwork", "fiverr", "chatgpt", "perplexity", "midjourney", "ttsmp3",
+];
+/**
+ * Names that are buildings too: "go to Amazon warehouse and pick up the package" and "go to my
+ * Airbnb and check in" are not about the website (review, 2026-11-30). Going ON one, opening or
+ * logging into one is the website; going TO one is only when it says so ("…and order", "…'s website").
+ */
+const STORE_NAMES = ["amazon", "walmart", "costco", "ikea", "airbnb"];
+const WEB_SITE = `(?:${WEB_NAMES.join("|")})`;
+const STORE = `(?:${STORE_NAMES.join("|")})`;
+/** What makes a shop the website: "…'s website", "my Amazon orders", "…and order", "…and check my orders" (not "check in"). */
+const STORE_ONLINE = "(?:(?:'s)?(?: website| site| page| app| orders?| returns| cart| account| wish ?list)\\b|,? (?:and|to) (?:order|find|search|look up|add|compare|reserve|book|check(?! ?in\\b| ?out\\b))\\b)";
+/** Buying at a shop can be done in person ("go to Costco and buy groceries"): offered the browser, never forced. */
+const STORE_MAYBE = ",? (?:and|to) (?:buy|get me|shop for)\\b";
+/** Going somewhere that can only be the web: "go on", "hop on", "open", "browse", "log into". */
+const GO_ONLINE = "(?:go|hop|jump|get)(?: back)? (?:on|onto)|open(?: up)?|browse|pull up|bring up|(?:log|sign) ?(?:in|into|on)(?: to)?";
+/** Going somewhere that could be a place: "go to", "head over to", "visit". */
+const GO_PLACE = "(?:go|head|hop|jump|get|navigate|surf)(?: over| back)? (?:to|into)|visit";
+/** Plain Google is searched with web search, not the browser; Google Docs, Drive, Sheets and Maps are sites to work in. */
+const NOT_PLAIN_GOOGLE = "(?!google\\b(?! (?:docs|drive|sheets|maps)\\b))";
+/** Going to a site named without its address ("go to mureka", "log into my gmail", "search etsy"); "open the amazon box" is not. */
+const NAMED_SITE_GO = `(?:${GO_ONLINE}|${GO_PLACE}) (?:my )?${WEB_SITE}\\b|(?:${GO_ONLINE}) (?:my )?${STORE}\\b|(?:${GO_PLACE}) (?:my )?${STORE}${STORE_ONLINE}|search (?:on )?(?:my )?${NOT_PLAIN_GOOGLE}(?:${WEB_SITE}|${STORE})\\b`;
+const TO_NAMED_SITE = new RegExp(`\\b(?:${NAMED_SITE_GO})|\\b(?:${GO_PLACE}) (?:my )?${STORE}${STORE_MAYBE}|\\b(?:search|look|find|order|buy|shop)\\b.{1,60}\\bon (?:my )?(?:${WEB_SITE}|${STORE})\\b`);
+/** The same as the first words of an order, or "use canva to…". */
+const TO_NAMED_SITE_FIRST = new RegExp(`^(?:${NAMED_SITE_GO}|use (?:${WEB_SITE}|${STORE}) (?:to|and|for)\\b)`);
+/**
+ * Playing something for the person: BeeZilla's browser is on a server, so "open YouTube and play
+ * lo-fi" would play where nobody hears it. Offered, never forced. Only when playing is the job
+ * itself: "open Etsy and find a toy for my cat to play with" is still an order.
+ */
+const TO_PLAY = new RegExp(`^(?:${GO_ONLINE}|${GO_PLACE}) (?:my )?${WEB_SITE},? (?:and|to|then) (?:play|watch|listen|stream)\\b`);
+/** Asking for a browser in so many words: "use your browser", "use the browser", "open a browser", "browse the web". */
+const BROWSER_WORDS = /\b(?:use|using|with|in|open|run|try|via) (?:your|beezilla'?s|its) (?:own )?(?:web )?browser\b|\b(?:use|using|via|open|launch|start|fire up|pull up|bring up)(?: up)? (?:the|a|an) (?:web |internet )?browser\b|\bbrowse (?:the )?(?:web|internet)\b|\b(?:go|get) (?:on|onto) (?:the )?(?:internet|web)\b|\bsurf the (?:web|internet)\b|\b(?:run|use|open|start|try) (?:the|my|that|this) globe\b|\bbrowser (?:job|node|step)\b/;
+/** Words before an order that are not the order: "ok", "BeeZilla,", "I want you to". */
+const LEAD = /^(?:(?:ok(?:ay)?|so|now|please|hey|b(?:ee)? ?zilla|alright|right|just|i (?:want|need) you to)[,.!]?\s+)+/;
+
+/** The words as these rules read them: lower case, plain apostrophes, an address said aloud typed out. */
+function heard(message: string): string {
+  return String(message || "").toLowerCase().replace(/[’]/g, "'").replace(SAID_ADDRESS, "$1.$2");
+}
+
 /**
  * Is this a turn for BeeZilla's browser? The owner asks for something to be done on a website
- * ("go to mureka.ai and make…", "log in to…", "use your browser"), or the board has a globe and
- * they say to get going ("do it", "run the steps", "carry on") or name it. Only then is the tool
- * offered: a tool list turns off the streaming of an ordinary reply.
+ * ("go to mureka.ai and make…", "go to Mureka and…", "log in to…", "use the browser to…"), or the
+ * board has a globe and they say to get going ("do it", "run the steps", "carry on") or name it.
+ * Only then is the tool offered: a tool list turns off the streaming of an ordinary reply.
  */
 export function wantsBrowser(message: string, nodes: ToolBoardNode[]): boolean {
-  const m = String(message || "").toLowerCase().replace(/[’]/g, "'");
+  const m = heard(message);
   if (!m.trim()) return false;
-  if (/\b(?:use|using|with|in|open|run|try|via) (?:your|beezilla'?s|its) (?:own )?(?:web )?browser\b|\b(?:run|use|open|start|try) (?:the|my|that|this) globe\b|\bbrowser (?:job|node|step)\b/.test(m)) return true;
-  const site = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|ai|io|net|org|app|co|dev|me|so|xyz|fm|tv|studio|music|art|us|uk|de|fr|ca|site|online|tech|gg|ly|to|sh)\b/;
-  const doing = /\b(?:go|head|navigate|open|visit|log ?in|sign ?in|click|type|fill|press|submit|create|make|generate|download|upload|order|book|post|send|record)\b/;
-  if (site.test(m) && doing.test(m)) return true;
+  if (BROWSER_WORDS.test(m) || TO_NAMED_SITE.test(m) || TO_NAMED_SITE_FIRST.test(m.trim().replace(LEAD, ""))) return true;
+  const doing = /\b(?:go|head|navigate|open|visit|browse|log ?in(?:to)?|sign ?in(?:to)?|click|type|fill|press|submit|create|make|generate|download|upload|order|book|post|send|record|screenshot)\b/;
+  if (SITE.test(m) && doing.test(m)) return true;
   if (nodes.length) {
     if (/\b(?:do it|do that|run (?:it|them|this|that|the (?:board|recipe|steps|workflow|job|whole thing|node|globe))|go ahead|get going|start (?:it|now|the (?:job|steps|work|globe|browser))|carry on|continue|keep going|next step|follow (?:the|my) (?:steps|recording)|let'?s go|execute|try (?:it )?again|run it again|do it again)\b/.test(m)) return true;
     if (nodes.some((n) => n.title && n.title.length >= 4 && m.includes(n.title.toLowerCase()))) return true;
@@ -268,17 +337,21 @@ export function wantsBrowser(message: string, nodes: ToolBoardNode[]): boolean {
 
 /**
  * A command for BeeZilla's browser, not just a mention: the owner tells it to do the job now ("use
- * your browser to…", "go to mureka.ai and make…", or "do it" / "carry on" with a globe on the board).
- * Such a turn calls the tool for sure: a model treats an optional tool as optional and can answer in
- * words instead (server.ts forces it).
+ * your browser to…", "use the browser to…", "open a browser and…", "go to mureka.ai and make…", "go
+ * to Mureka and make…", or "do it" / "carry on" with a globe on the board). Such a turn calls the
+ * tool for sure: a model treats an optional tool as optional and can answer in words instead
+ * (server.ts forces it). A question is never one ("can you use a browser?" is offered the tool).
  */
 export function browserCommand(message: string, nodes: ToolBoardNode[]): boolean {
-  const m = String(message || "").toLowerCase().replace(/[’]/g, "'").trim();
+  const m = heard(message).trim();
   if (/\?\s*$/.test(m)) return false;
   if (/\b(?:use|using|with|in|via) (?:your|beezilla'?s|its) (?:own )?(?:web )?browser\b/.test(m)) return true;
-  const lead = m.replace(/^(?:(?:ok(?:ay)?|so|now|please|hey|bee ?zilla|alright|right)[,.!]?\s+)+/, "");
-  const site = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|ai|io|net|org|app|co|dev|me|so|xyz|fm|tv|studio|music|art|us|uk|de|fr|ca|site|online|tech|gg|ly|to|sh)\b/;
-  if (site.test(lead) && /^(?:go|head|navigate|open|visit|log ?in|sign ?in|download|upload|make|create|generate|post|book|order)\b/.test(lead)) return true;
+  const lead = m.replace(LEAD, "");
+  // "Use the browser TO…": a bare "open a browser" is offered the tool, not forced — forcing it
+  // would open a metered browser on a job the model has to make up.
+  if (/^(?:use|open|launch|start|fire up|pull up|bring up)(?: up)? (?:the|a|an) (?:web |internet )?browser (?:to|and|for)\b/.test(lead)) return true;
+  if (SITE.test(lead) && /^(?:go|head|navigate|open|visit|browse|log ?in(?:to)?|sign ?in(?:to)?|download|upload|make|create|generate|post|book|order)\b/.test(lead)) return true;
+  if (TO_NAMED_SITE_FIRST.test(lead) && !TO_PLAY.test(lead)) return true;
   if (nodes.length && /^(?:(?:the [^.]{1,80}\.\s+)?)(?:do it|do that|run (?:it|them|the (?:steps|job|globe|board))|go ahead|carry on|continue|keep going|let'?s go|start (?:it|now))\b/.test(lead)) return true;
   return nodes.length > 0 && /(?:^|[.!]\s+)(?:do it|go ahead|carry on|run it)[.!]?$/.test(lead);
 }

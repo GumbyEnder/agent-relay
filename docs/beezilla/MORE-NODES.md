@@ -45,9 +45,14 @@ the sound and send it elsewhere."
   the composer's Do it — BeeZilla calls its tool **use_browser** with that id and the words of the
   moment, and the globe's card shows it working, then how it went. A job can also be asked for in words
   alone ("go to mureka.ai and make a song about bees"): it becomes a globe on the board too. A clear
-  command ("use your browser to…", "go to … and make…", "do it" with a globe on the board) always calls
-  the tool (`browserCommand`); one turn can run one globe after another (make the song, then post it),
-  each round seeing the last one's result.
+  command ("use your browser to…", "use the browser to…", "open a browser and…", "go to … and make…",
+  "go to Mureka and…", "log into my Gmail…", "do it" with a globe on the board) always calls the tool
+  (`browserCommand`); one turn can run one globe after another (make the song, then post it), each
+  round seeing the last one's result. An address said aloud counts as typed ("mureka dot ai"), and a
+  well-known site counts by its name alone after "go to", "open", "log into" (`SITE_NAMES` in
+  `browserRun.ts`). Until 2026-11-30 only a typed address with a verb, or "use *your* browser", did:
+  the owner found BeeZilla "not able to use browsers", because every other way of asking was answered
+  in words — and a spoken turn stays on the voice lane, which has no tools, unless it is a browser turn.
 - **Said to BeeZilla**: "when you get to the make the song step, go to mureka.ai/create, type the song
   idea, press Create and download it" puts a globe with that job, in those words, on the board, joined
   to that step (`boardPilot.ts` browserAtStep). "That step" is the step selected on the board.
@@ -151,6 +156,14 @@ The Hyperbrowser calls follow its documented API (docs.hyperbrowser.ai, read 202
 `DELETE /profile/<id>`; `GET /session/<id>/downloads-url` → `status`, `downloadsUrl`) and are
 exercised against a stand-in for it (`scripts/probe-remote-browser.ts`, `scripts/probe-browser-globe.ts`
 part 7). **They have not been run against the live service**, which needs a key.
+
+Checked again against its API description on 2026-11-30 (docs.hyperbrowser.ai/openapi.json): every
+field sent is one it takes. Ad blocking now sends `adblock`, `trackers` and `annoyances` together —
+its rule is that pop-up blocking needs the other two. When it refuses a browser, its own words go to
+the server log (`[buzzy/browser] the browser service refused a session: <status> <its message>`) and
+the owner hears the reason (`serviceRefusal`: a key it won't take, an account out of credit, a plan
+that doesn't allow it, too many browsers) instead of "said no, try again" (`scripts/test-browser-globe.ts`,
+"When the browser service says no").
 
 ## How it works
 
