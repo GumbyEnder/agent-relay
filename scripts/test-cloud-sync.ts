@@ -25,8 +25,8 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import type { Sql } from "../src/lib/db";
 import {
-  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything,
-  cleanCloudUrl, filesComingDown, filesGoingUp, offerIdOfChoice, whereThingsLiveNote,
+  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything,
+  asksToPushSomethingElse, cleanCloudUrl, filesComingDown, filesGoingUp, offerIdOfChoice, whereThingsLiveNote,
 } from "../src/lib/buzzy/cloudSync";
 import {
   approveLinkCode, collectDeviceKey, describeLinkCode, deviceOf, deviceStatus, fileForDevice, pullPage, receiveFile,
@@ -514,12 +514,62 @@ const L = "local_owner";     // the same person, on their computer
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l2'"), 0, "nothing went yet");
   });
   await ok("the press of Yes pushes exactly that, once", async () => {
-    const said = await acceptOffer(h, L, offerId, deps);
-    truthy(/^Pushed to the cloud/.test(said), said);
+    const said = (await acceptOffer(h, L, offerId, deps)).text;
+    truthy(/^Pushed to the cloud: “Birthday party”/.test(said), said);
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l2'"), 1);
-    const again = await acceptOffer(h, L, offerId, deps);
+    const again = (await acceptOffer(h, L, offerId, deps)).text;
     truthy(/expired/.test(again), again);
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l1' AND title = 'Novel (draft 2)'"), 0, "nothing else went");
+  });
+  await ok("a Yes never sends what was written after the question: it asks again", async () => {
+    await h`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_l4', ${L}, 'Diary')`;
+    await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l4', 'user', 'Monday')`;
+    const o = await offerPush(h, L, { sessionId: "sess_l4", everything: false }, deps);
+    const first = offerIdOfChoice(o.options![0]!.value)!;
+    // The question and its answer in the conversation are talk about pushing, not new content.
+    await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content, model) VALUES (${L}, 'sess_l4', 'assistant', ${o.text}, 'cloud-sync')`;
+    await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l4', 'user', 'Tuesday: something private')`;
+    const r = await acceptOffer(h, L, first, deps);
+    truthy(/^It changed since I asked, so nothing was pushed yet\./.test(r.text) && r.options?.length === 2, r.text);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l4'"), 0, "nothing went");
+    const second = await acceptOffer(h, L, offerIdOfChoice(r.options![0]!.value)!, deps);
+    truthy(/^Pushed to the cloud: “Diary”/.test(second.text), second.text);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content LIKE 'Tuesday%'"), 1, "after the new yes, it went");
+  });
+  await ok("asked for one document or file in a conversation, BeeZilla says where that is done", () => {
+    truthy(asksToPushSomethingElse("push my document to the cloud"));
+    truthy(asksToPushSomethingElse("upload my files to my BeeZilla account"));
+    truthy(!asksToPushSomethingElse("push this conversation to the cloud"));
+    truthy(!asksToPushSomethingElse("push this to the cloud"));
+    truthy(!asksToPushSomethingElse("push everything to the cloud"));
+    truthy(/Push to the cloud next to it/.test(PUSH_ONE_THING));
+  });
+  await ok("a long conversation goes up in batches, every message", async () => {
+    await h`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_long', ${L}, 'Long chat')`;
+    await h.query(`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content)
+                   SELECT $1, 'sess_long', CASE WHEN g % 2 = 0 THEN 'user' ELSE 'assistant' END, 'line ' || g FROM generate_series(1, 1200) g`, [L]);
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_long" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r).slice(0, 300));
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_long'"), 1200);
+  });
+  await ok("new search words for a file on the website come down (any update moves sync_at)", async () => {
+    await c`UPDATE buzzy_asset_tags SET description = 'a sunny beach' WHERE asset_id = ${cloudFile}`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT description FROM buzzy_asset_tags WHERE asset_id = ${localFile}`)[0], { description: "a sunny beach" });
+  });
+  await ok("a message that arrives before its conversation waits for it, never left out", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_late', ${U}, 'Arrived late')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${U}, 'sess_late', 'user', 'first words')`;
+    // This round has already read conversations past it (as if it was made a moment after).
+    const link = (await h`SELECT cursors FROM buzzy_sync_link WHERE user_id = ${L}`)[0] as { cursors: Record<string, unknown> };
+    const kept = link.cursors.conversation;
+    await h`UPDATE buzzy_sync_link SET cursors = jsonb_set(cursors, '{conversation}', ${JSON.stringify({ s: "2999-01-01T00:00:00.000000Z", k: "" })}::jsonb) WHERE user_id = ${L}`;
+    await pullNow(h, L, deps);
+    eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE content = 'first words'"), 0, "not yet: its conversation is not here");
+    await h`UPDATE buzzy_sync_link SET cursors = jsonb_set(cursors, '{conversation}', ${JSON.stringify(kept)}::jsonb) WHERE user_id = ${L}`;
+    await pullNow(h, L, deps);
+    eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_late'"), 1);
+    eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE content = 'first words'"), 1, "the message came down with it");
   });
   await ok("in Open, the offer says a pushed board is shared with everyone", async () => {
     await c`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES (${U}, 'open') ON CONFLICT (user_id) DO UPDATE SET mode = 'open'`;

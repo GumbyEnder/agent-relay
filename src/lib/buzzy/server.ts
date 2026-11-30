@@ -134,7 +134,7 @@ import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { VIDEO_RECIPES, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import type { VideoTopicInput } from "./video";
 import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./browserRun";
-import { ALREADY_THE_CLOUD, PUSH_DECLINE, asksToPush, asksToPushEverything, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
+import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
 import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
 
@@ -647,16 +647,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     let replyText: string;
     let cloudQuestion: ChatResponse["choice"] | undefined;
     if (!local) replyText = ALREADY_THE_CLOUD;
-    else if (cloudPress) replyText = await acceptOffer(sql, userId, cloudPress);
-    else if (cloudNo) replyText = "Okay. It stays on this computer only; nothing was pushed.";
+    else if (cloudPress) {
+      // Exactly what the question named; if it changed since, the question is asked again.
+      const done = await acceptOffer(sql, userId, cloudPress);
+      replyText = done.text;
+      if (done.options) cloudQuestion = { kind: "question", options: done.options };
+    } else if (cloudNo) replyText = "Okay. It stays on this computer only; nothing was pushed.";
+    else if (asksToPushSomethingElse(message)) replyText = PUSH_ONE_THING;
     else {
       const offer = await offerPush(sql, userId, { sessionId, everything: asksToPushEverything(message) });
       replyText = offer.text;
       if (offer.options) cloudQuestion = { kind: "question", options: offer.options };
     }
+    // Both lines of this turn are marked 'cloud-sync': talk about pushing is not, on its own,
+    // something new in the conversation to push (cloudSyncLocal.ts onlyHere).
     await sql`
-      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
-      VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model)
+      VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message}, 'cloud-sync')
     `;
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)

@@ -40,10 +40,16 @@ const refuse = (status: number, code: string, error: string): Refusal => ({ ok: 
 
 /** How far back each round looks again, for a row the cloud wrote while the last round read. */
 const OVERLAP_MS = 60_000;
+/** A row that has to wait (its conversation is not here yet, a file failed) gets this many rounds. */
+const WAIT_ROUNDS = 3;
+/** Rounds each waiting row has waited (per person, kind and row). */
+const tries = new Map<string, number>();
 /** A round stops here and the next goes on (a first round can have a lot of files to fetch). */
 const ROUND_MS = 50_000;
 const CALL_MS = 30_000;
 const FILE_CALL_MS = 120_000;
+/** Rows per push request (the cloud takes up to PUSH_MAX_ROWS, 2000). */
+const PUSH_BATCH = 500;
 
 const NOT_LINKED = "This computer isn't linked to a BeeZilla account yet. Link it on the Cloud page.";
 
@@ -301,8 +307,13 @@ async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
 }
 const ALWAYS_SET = new Set(["created_at", "updated_at", "added_at", "placed_at"]);
 
-/** The cloud's version of a row, over the one here (only ever when it was not changed here). */
-async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row): Promise<void> {
+/**
+ * The cloud's version of a row, over the one here (only ever when it was not changed here).
+ * `still`: the row as it was read when that was decided. The write happens only if the row is
+ * still exactly that, checked by the same statement, so an edit made here a moment before is
+ * never written over (false: it changed; the caller keeps the cloud's copy beside it instead).
+ */
+async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row, still?: Row): Promise<boolean> {
   const sets: string[] = [];
   const params: unknown[] = [];
   for (const c of k.columns) {
@@ -311,10 +322,19 @@ async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
     params.push(p.value);
     sets.push(k.latest?.includes(c) ? `${c} = GREATEST(t.${c}, ${p.sql})` : `${c} = ${p.sql}`);
   }
-  if (!sets.length) return;
+  if (!sets.length) return true;
   const where = k.key.map((c, i) => `t.${c}::text = $${params.length + i + 1}`).join(" AND ");
   params.push(...key, userId);
-  await sql.query(`UPDATE ${k.table} t SET ${sets.join(", ")} WHERE ${where} AND ${ownHere(k, params.length)}`, params);
+  const conds = [where, ownHere(k, params.length)];
+  if (still) {
+    for (const c of k.edits ?? k.columns) {
+      if (k.json?.includes(c)) { params.push(JSON.stringify(jsonOf(still[c]) ?? null)); conds.push(`t.${c}::jsonb IS NOT DISTINCT FROM $${params.length}::jsonb`); }
+      else if (k.times?.includes(c)) { params.push(isoOf(still[c])); conds.push(`date_trunc('milliseconds', t.${c}) IS NOT DISTINCT FROM date_trunc('milliseconds', $${params.length}::timestamptz)`); }
+      else { params.push(still[c] === undefined ? null : still[c]); conds.push(`t.${c} IS NOT DISTINCT FROM $${params.length}`); }
+    }
+  }
+  const done = await sql.query(`UPDATE ${k.table} t SET ${sets.join(", ")} WHERE ${conds.join(" AND ")} RETURNING 1`, params);
+  return done.length > 0;
 }
 
 // ── Coming down ────────────────────────────────────────────────────────────
@@ -364,6 +384,15 @@ async function conversationHere(round: Round, sessionId: unknown): Promise<boole
   return rows.length > 0;
 }
 
+/**
+ * What a row hangs off (its conversation, its document, its file) is not here. Removed here
+ * (it came down once): the row is left out on purpose. Not come down yet (it reached the cloud
+ * after this round read its kind): the row waits for the next round, never skipped for good.
+ */
+async function parentMissing(round: Round, kind: string, cloudKey: string): Promise<Outcome> {
+  return (await mapByCloud(round.sql, round.userId, kind, cloudKey)) ? "skipped" : "wait";
+}
+
 async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcome> {
   const { sql, userId } = round;
   const cloudKeyVals = k.key.map((c) => (row[c] === null || row[c] === undefined ? null : String(row[c])));
@@ -371,10 +400,16 @@ async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcom
   for (const c of k.fileKey ?? []) {
     const i = k.key.indexOf(c);
     const local = round.files.down.get(Number(cloudKeyVals[i]));
-    if (!local) return "skipped"; // its file never came down (too big, or gone)
+    if (!local) return "wait"; // its file has not come down yet (the next round brings it)
     localKeyVals[i] = String(local);
   }
-  if (k.kind === "chat_picture" && !(await conversationHere(round, row.session_id))) return "skipped";
+  if (k.kind === "chat_picture" && !(await conversationHere(round, row.session_id))) {
+    return parentMissing(round, "conversation", keyOf([row.session_id]));
+  }
+  if (k.kind === "document_version") {
+    const doc = await sql`SELECT 1 FROM buzzy_documents WHERE id = ${String(row.doc_id)} AND user_id = ${userId} LIMIT 1`;
+    if (!doc.length) return parentMissing(round, "document", keyOf([row.doc_id]));
+  }
   const cloudKey = keyOf(cloudKeyVals);
   const localKey = keyOf(localKeyVals);
   const stamp = String(row._stamp);
@@ -393,14 +428,18 @@ async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcom
       await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
       return "conflict";
     }
-    await updateHere(sql, userId, k, keyValues(map.local_key), values);
+    if (!(await updateHere(sql, userId, k, keyValues(map.local_key), values, here))) {
+      // Changed here in the moment between reading it and writing: it stays, the cloud's waits.
+      await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, map.local_hash);
+      return "conflict";
+    }
     const after = await readHere(sql, userId, k, keyValues(map.local_key));
     await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
     return "updated";
   }
   if (here && k.kind === "brain_place" && here.placed_by === "auto") {
     // Where the person filed it themselves (in the cloud) beats where the tidy put it here.
-    await updateHere(sql, userId, k, localKeyVals, values);
+    if (!(await updateHere(sql, userId, k, localKeyVals, values, here))) return "wait";
     const after = await readHere(sql, userId, k, localKeyVals);
     await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
     return "updated";
@@ -449,7 +488,7 @@ async function pairStarter(round: Round, starter: string, cloudId: string, cloud
   }
   if (untouchedStarter(starter, mine)) {
     const { created_at: _keep, ...rest } = values; // this computer's own seeding time stays
-    await updateHere(sql, userId, k, [localId], rest);
+    if (!(await updateHere(sql, userId, k, [localId], rest, mine))) return "wait"; // changed this very moment: next round
     const after = await readHere(sql, userId, k, [localId]);
     await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
     remember();
@@ -470,7 +509,7 @@ async function applyMessage(round: Round, row: Row): Promise<Outcome> {
   const cloudKey = keyOf([row.id]);
   if (await mapByCloud(sql, userId, "message", cloudKey)) return "same";
   // A conversation removed here (or never let in) doesn't get its messages back.
-  if (!(await conversationHere(round, row.session_id))) return "skipped";
+  if (!(await conversationHere(round, row.session_id))) return parentMissing(round, "conversation", keyOf([row.session_id]));
   const content = swapDown(round)(String(row.content ?? ""));
   const made = await sql<{ id: number }>`
     INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model, created_at)
@@ -498,7 +537,13 @@ async function applyMemory(round: Round, row: Row): Promise<Outcome> {
       await keepCloudCopy(sql, userId, "memory", map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
       return "conflict";
     }
-    await sql`UPDATE buzzy_user_memory SET value = ${String(values.value ?? "")}, updated_at = GREATEST(updated_at, ${isoOf(values.updated_at)}::timestamptz) WHERE id = ${Number(here.id)}`;
+    const wrote = await sql`
+      UPDATE buzzy_user_memory SET value = ${String(values.value ?? "")}, updated_at = GREATEST(updated_at, ${isoOf(values.updated_at)}::timestamptz)
+      WHERE id = ${Number(here.id)} AND user_id = ${userId} AND value = ${String(here.value ?? "")} RETURNING 1`;
+    if (!wrote.length) {
+      await keepCloudCopy(sql, userId, "memory", map.local_key, cloudKey, stamp, values, map, map.local_hash);
+      return "conflict";
+    }
     const after = (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(here.id)}`)[0];
     await saveMap(sql, userId, "memory", map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
     return "updated";
@@ -570,7 +615,8 @@ async function applyBoard(round: Round, row: Row): Promise<Outcome> {
   const stamp = String(row._stamp);
   const map = await mapByCloud(sql, userId, "board", cloudKey);
   if (map && map.cloud_stamp === stamp) return "same";
-  if (!(await ownsBoard(sql, userId, sessionId)) || sessionId === "talk") return "skipped";
+  if (sessionId === "talk") return "skipped";
+  if (!(await ownsBoard(sql, userId, sessionId))) return parentMissing(round, "conversation", cloudKey);
   const clean = cleanWhiteboard(rewriteFiles(jsonOf(row.state), swapDown(round)));
   if (!clean.ok) return "skipped";
   const here = await getWhiteboard(sql, userId, sessionId);
@@ -619,14 +665,15 @@ async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
   if (map && map.cloud_stamp === stamp) return "same";
   const spec = jsonOf(row.spec) as Record<string, unknown> | null;
   if (!spec || spec.schema !== ORCH_SCHEMA) return "skipped"; // an older kind of graph: not an orchestration
-  const owner = (await sql<{ user_id: string; spec: unknown }>`SELECT user_id, spec FROM buzzy_graphs WHERE id = ${id} LIMIT 1`)[0];
+  const owner = (await sql<{ user_id: string; spec: unknown; version: number }>`SELECT user_id, spec, version FROM buzzy_graphs WHERE id = ${id} LIMIT 1`)[0];
   if (owner && owner.user_id !== userId) return "skipped";
-  const save = async () => {
+  // expectVersion: replace only the version read just now (an edit here a moment before stays).
+  const save = async (expectVersion?: number): Promise<string | "changed" | null> => {
     try {
-      const saved = await saveOrchestrationGraph(userId, { ...spec, id }, sql);
+      const saved = await saveOrchestrationGraph(userId, { ...spec, id }, sql, expectVersion === undefined ? undefined : { expectVersion });
       return specHash(saved.spec);
-    } catch {
-      return null;
+    } catch (e) {
+      return (e as { code?: string }).code === "changed" ? "changed" : null;
     }
   };
   if (map) {
@@ -635,7 +682,11 @@ async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
       await keepCloudCopy(sql, userId, "orchestration", map.local_key, cloudKey, stamp, { spec }, map, specHash(owner.spec));
       return "conflict";
     }
-    const hash = await save();
+    const hash = await save(Number(owner.version));
+    if (hash === "changed") {
+      await keepCloudCopy(sql, userId, "orchestration", map.local_key, cloudKey, stamp, { spec }, map, map.local_hash);
+      return "conflict";
+    }
     if (!hash) return "skipped";
     await saveMap(sql, userId, "orchestration", map.local_key, cloudKey, { origin: map.origin, stamp, hash });
     return "updated";
@@ -648,7 +699,7 @@ async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
     return same ? "same" : "conflict";
   }
   const hash = await save();
-  if (!hash) return "skipped";
+  if (!hash || hash === "changed") return "skipped";
   await saveMap(sql, userId, "orchestration", cloudKey, cloudKey, { origin: "cloud", stamp, hash });
   return "added";
 }
@@ -706,18 +757,29 @@ async function pullRound(sql: Sql, userId: string, deps: Deps) {
       const rows = (r.body.rows ?? []) as Row[];
       let stoppedAt: Cursor | null = null;
       for (const row of rows) {
-        const got = await applyRow(round, k, row).catch((e) => {
+        const id = `${userId}|${k.kind}|${String(row._k)}`;
+        let got = await applyRow(round, k, row).catch((e) => {
+          // A failure is not a reason to leave something out for good: it is tried again.
           console.warn(`[cloud-sync] ${k.kind} could not come down:`, (e as Error)?.message ?? e);
-          return "skipped" as Outcome;
+          return "wait" as Outcome;
         });
+        if (got === "wait") {
+          const n = (tries.get(id) ?? 0) + 1;
+          tries.set(id, n);
+          if (n < WAIT_ROUNDS) { round.count.wait++; stoppedAt = { s: String(row._stamp), k: String(row._k) }; break; }
+          // Three rounds in a row: left out, and said, so one bad row never stops everything after it.
+          tries.delete(id);
+          note = `A ${k.noun} could not come down after ${WAIT_ROUNDS} tries and was left out.`;
+          got = "skipped";
+        } else tries.delete(id);
         round.count[got]++;
-        if (got === "wait") { stoppedAt = { s: String(row._stamp), k: String(row._k) }; break; }
         high = later({ s: String(row._stamp), k: String(row._k) }, high);
       }
-      // As far as it got: a row that has to wait (a file still on its way) holds its kind there.
+      // As far as it got: a row that has to wait holds its kind there.
       cursors[k.kind] = high;
       await sql`UPDATE buzzy_sync_link SET cursors = ${JSON.stringify(cursors)}::jsonb, updated_at = now() WHERE user_id = ${userId}`;
-      if (stoppedAt) { note = "Some files are still on their way down."; break; }
+      // What comes after may hang off it (a message off its conversation): the round stops here.
+      if (stoppedAt) { note = note || "Some things are still on their way down."; break kinds; }
       if (!r.body.more || !rows.length) break;
       at = r.body.next as Cursor;
       if (Date.now() - started > ROUND_MS) { note = "More is still coming down."; break kinds; }
@@ -754,6 +816,7 @@ export async function onlyHere(sql: Sql, userId: string): Promise<HereUnit[]> {
   // Conversations with something in them: their messages made here, their board.
   const convs = await sql.query<Row & { fresh: number; cards: number | null }>(
     `SELECT s.*, (SELECT count(*) FROM buzzy_chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id
+                    AND COALESCE(m.model, '') <> 'cloud-sync'
                     AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = s.user_id AND x.kind = 'message' AND x.local_key = ${localKeySql("m.id")})) AS fresh,
             (SELECT w.card_count FROM buzzy_whiteboards w WHERE w.user_id = s.user_id AND w.session_id = s.id) AS cards
      FROM buzzy_sessions s WHERE s.user_id = $1 ORDER BY s.updated_at DESC LIMIT 500`,
@@ -1108,14 +1171,23 @@ async function pushAfterYes(sql: Sql, userId: string, unitsRaw: unknown, force: 
     if (k.fileKey && r.keyHere) key = key.map((v, i) => (k.fileKey!.includes(k.key[i]!) ? String(up.get(Number(v)) ?? v) : v));
     return { kind: r.kind, key, local: r.local, values: rewriteFiles(r.values, swapUp) as Row, base: r.base };
   });
+  // In batches the cloud takes (a long conversation has thousands of messages), in order, each
+  // paired as soon as it lands: a batch that cannot go stops the push, and what went is kept.
   let pushed = 0;
-  if (outgoing.length) {
-    const r = await call(deps, link.cloud_url, "/api/buzzy/sync/push", { key, json: { rows: outgoing, force }, ms: 120_000 });
+  let stopped = "";
+  for (let from = 0; from < outgoing.length && !stopped; from += PUSH_BATCH) {
+    const batch = outgoing.slice(from, from + PUSH_BATCH);
+    const r = await call(deps, link.cloud_url, "/api/buzzy/sync/push", { key, json: { rows: batch, force }, ms: 120_000 });
     if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
-    if (r.status !== 200 || !Array.isArray(r.body?.results)) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached. Nothing was pushed.");
+    if (r.status !== 200 || !Array.isArray(r.body?.results)) {
+      if (!pushed && !sentFiles) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached. Nothing was pushed.");
+      stopped = r.body?.error || "The cloud stopped answering.";
+      break;
+    }
     const results = r.body.results as Array<{ local: string; ok: boolean; key?: (string | null)[]; stamp?: string; code?: string; error?: string }>;
-    for (let i = 0; i < results.length; i++) {
-      const res = results[i]!;
+    for (let j = 0; j < results.length; j++) {
+      const i = from + j;
+      const res = results[j]!;
       const sent = rows[i]!;
       if (!res.ok) {
         refused.push({ kind: sent.kind, name: names.get(sent.kind + " " + sent.local) ?? sent.kind, code: res.code || "refused", error: res.error || "The cloud said no." });
@@ -1128,6 +1200,7 @@ async function pushAfterYes(sql: Sql, userId: string, unitsRaw: unknown, force: 
       });
     }
   }
+  if (stopped) refused.push({ kind: "push", name: "the rest", code: "stopped", error: `${stopped} What did not go is still here; push again to send it` });
   const total = pushed + sentFiles;
   // Say it by name ("My secret novel"), not as a count of rows.
   const named = await unitNames(sql, userId, units);
@@ -1176,7 +1249,10 @@ export async function offerPush(sql: Sql, userId: string, o: { sessionId: string
     return { text: o.everything || !o.sessionId ? "Everything on this computer is already in the cloud too." : "This conversation is already the same in the cloud: nothing in it is only on this computer." };
   }
   const id = "off_" + randomBytes(12).toString("hex");
-  const items = chosen.map((u) => ({ kind: u.kind, id: u.id }));
+  // What each thing looked like when the question was asked: a Yes pushes that, and only that.
+  const units = [];
+  for (const u of chosen) units.push({ kind: u.kind, id: u.id, print: await printOf(sql, userId, u) });
+  const items = { scope: { sessionId: o.sessionId, everything: o.everything }, units };
   const listed = chosen.slice(0, 6).map((u) => {
     const what = u.detail.replace(/^(Made|Changed) here:?\s*/, "");
     return `“${u.name}” (the ${u.kind}${what ? `: ${what}` : ""})`;
@@ -1196,15 +1272,59 @@ export async function offerPush(sql: Sql, userId: string, o: { sessionId: string
   };
 }
 
-/** The person pressed Yes under BeeZilla's offer: push exactly what it named, once. */
-export async function acceptOffer(sql: Sql, userId: string, offerId: string, deps: Deps = {}): Promise<string> {
+/**
+ * A thing as the question described it: for a conversation, its name and the messages, board
+ * and files only here; for the rest, the row itself. Talk about pushing (the question and its
+ * answer, marked 'cloud-sync') is not counted, so asking does not change what was asked about.
+ */
+async function printOf(sql: Sql, userId: string, u: { kind: string; id: string }): Promise<string> {
+  if (u.kind === "conversation") {
+    const s = await readHere(sql, userId, KIND.conversation!, [u.id]);
+    const msgs = await sql<{ id: number }>`
+      SELECT m.id FROM buzzy_chat_messages m WHERE m.user_id = ${userId} AND m.session_id = ${u.id}
+        AND COALESCE(m.model, '') <> 'cloud-sync'
+        AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = ${userId} AND x.kind = 'message' AND x.local_key = ('["' || m.id::text || '"]'))
+      ORDER BY m.id`;
+    const board = await getWhiteboard(sql, userId, u.id);
+    return stableJson({ s: s ? rowHash(KIND.conversation!, s) : null, m: msgs.map((r) => Number(r.id)), b: board ? boardHash(board.state) : null });
+  }
+  if (u.kind === "document") {
+    const d = await readHere(sql, userId, KIND.document!, [u.id]);
+    const v = await sql<{ version: number; content: string }>`SELECT version, content FROM buzzy_document_versions WHERE doc_id = ${u.id} ORDER BY version`;
+    return stableJson({ d: d ? rowHash(KIND.document!, d) : null, v: v.map((r) => [r.version, createHash("sha256").update(String(r.content)).digest("hex").slice(0, 16)]) });
+  }
+  if (u.kind === "agent") {
+    const a = await readHere(sql, userId, KIND.agent!, [u.id]);
+    return stableJson({ a: a ? rowHash(KIND.agent!, a) : null });
+  }
+  if (u.kind === "orchestration") {
+    const g = (await sql<{ spec: unknown }>`SELECT spec FROM buzzy_graphs WHERE id = ${u.id} AND user_id = ${userId}`)[0];
+    return stableJson({ o: g ? specHash(g.spec) : null });
+  }
+  return stableJson({ f: u.id }); // a file never changes
+}
+
+/**
+ * The person pressed Yes under BeeZilla's offer: push exactly what it named, once. If any of it
+ * changed since the question (a new message, a changed board), nothing goes: the question is
+ * asked again about what is there now, so a Yes never sends something the person did not see.
+ */
+export async function acceptOffer(sql: Sql, userId: string, offerId: string, deps: Deps = {}): Promise<Offer> {
   const got = await sql<{ items: unknown }>`
     UPDATE buzzy_sync_offers SET used_at = now()
     WHERE id = ${offerId} AND user_id = ${userId} AND used_at IS NULL AND created_at > now() - interval '1 hour'
     RETURNING items`;
-  if (!got.length) return "That question has expired, so nothing was pushed. Ask me again if you still want it in the cloud.";
-  const r = await pushUnits(sql, userId, jsonOf(got[0]!.items), { confirm: true }, deps);
-  return r.ok ? r.said : r.error;
+  if (!got.length) return { text: "That question has expired, so nothing was pushed. Ask me again if you still want it in the cloud." };
+  const offer = (jsonOf(got[0]!.items) ?? {}) as { scope?: { sessionId?: string | null; everything?: boolean }; units?: Array<{ kind: string; id: string; print: string }> };
+  const units = Array.isArray(offer.units) ? offer.units : [];
+  for (const u of units) {
+    if ((await printOf(sql, userId, u)) !== u.print) {
+      const again = await offerPush(sql, userId, { sessionId: offer.scope?.sessionId ?? null, everything: !!offer.scope?.everything }, deps);
+      return { text: `It changed since I asked, so nothing was pushed yet. ${again.text}`, options: again.options };
+    }
+  }
+  const r = await pushUnits(sql, userId, units.map((u) => ({ kind: u.kind, id: u.id })), { confirm: true }, deps);
+  return { text: r.ok ? r.said : r.error };
 }
 
 // ── Showing it ─────────────────────────────────────────────────────────────

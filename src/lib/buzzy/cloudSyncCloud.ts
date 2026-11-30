@@ -226,6 +226,18 @@ function selectList(k: SyncKind): string {
   return cols.join(", ");
 }
 
+/** When the oldest transaction still open on this database began (null: none, or not knowable). */
+async function openSince(sql: Sql): Promise<string | null> {
+  try {
+    const rows = await sql.query<{ h: string | null }>(
+      `SELECT to_char(min(xact_start) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS h
+       FROM pg_stat_activity WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()`);
+    return rows[0]?.h ?? null;
+  } catch {
+    return null; // an embedded database (one connection) has nothing else open
+  }
+}
+
 export async function pullPage(
   sql: Sql,
   device: Device,
@@ -236,12 +248,18 @@ export async function pullPage(
   if (!k) return refuse(400, "unknown_kind", "No such kind of thing.");
   const after = cleanCursor(afterRaw);
   const own = k.owned ? "t.user_id = $1" : k.owner!;
+  // A row's stamp is when its transaction STARTED (now()). While a transaction is still open,
+  // rows it writes are not visible yet but will carry its start time; handing out anything at
+  // or after the oldest open transaction's start would let the computer's cursor pass them for
+  // good. So a page stops just before that moment, and the rest comes next time.
+  const horizon = await openSince(sql);
   const text =
     `SELECT ${selectList(k)}, ${stampSql(k)} AS _stamp, ${keyTextSql(k)} AS _k FROM ${k.table} t ` +
     `WHERE ${own}${k.where ? ` AND ${k.where}` : ""} ` +
     `AND ((${k.stamp}) > $2::timestamptz OR ((${k.stamp}) = $2::timestamptz AND ${keyTextSql(k)} > $3)) ` +
+    `AND (${k.stamp}) < COALESCE($4::timestamptz, 'infinity'::timestamptz) ` +
     `ORDER BY (${k.stamp}) ASC, ${keyTextSql(k)} ASC LIMIT ${PAGE_ROWS + 1}`;
-  const got = await sql.query<Row>(text, [device.userId, after.s || "-infinity", after.k]);
+  const got = await sql.query<Row>(text, [device.userId, after.s || "-infinity", after.k, horizon]);
   const rows: Row[] = [];
   let bytes = 0;
   let more = got.length > PAGE_ROWS;
@@ -413,13 +431,18 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
     if (!SAFE_ID.test(id)) return { ok: false, code: "bad_row", error: "That orchestration has no proper id." };
     const spec = jsonOf(values.spec) as Record<string, unknown> | null;
     if (!spec || spec.schema !== ORCH_SCHEMA) return { ok: false, code: "bad_row", error: "Only orchestrations made in the Orchestrate editor can be pushed." };
-    const owner = await sql<{ user_id: string }>`SELECT user_id FROM buzzy_graphs WHERE id = ${id} LIMIT 1`;
+    const owner = await sql.query<{ user_id: string; version: number; s: string }>(
+      `SELECT t.user_id, t.version, ${stampSql(k)} AS s FROM buzzy_graphs t WHERE t.id = $1 LIMIT 1`, [id]);
     if (owner.length && owner[0]!.user_id !== u) return notYours();
-    if (owner.length && !force) {
-      const now = await stampOf(sql, k, "t.id = $1 AND t.user_id = $2", [id, u]);
-      if (now !== base) return changed();
+    if (owner.length && !force && owner[0]!.s !== base) return changed();
+    // The version read with the stamp is the one replaced, checked again as it is written, so an
+    // edit on the website between the two is never written over.
+    try {
+      await saveOrchestrationGraph(u, { ...spec, id }, sql, owner.length && !force ? { expectVersion: Number(owner[0]!.version) } : undefined);
+    } catch (e) {
+      if ((e as { code?: string }).code === "changed") return changed();
+      throw e;
     }
-    await saveOrchestrationGraph(u, { ...spec, id }, sql);
     return { ok: true, key: [id], stamp: (await stampOf(sql, k, "t.id = $1 AND t.user_id = $2", [id, u])) ?? undefined };
   }
 
@@ -441,16 +464,10 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
 
   const keyWhere = k.key.map((c, i) => `t.${c}::text = $${i + 1}`).join(" AND ");
   const keyParams = key as string[];
-  const ownerOf = k.owned
-    ? await sql.query<{ user_id: string }>(`SELECT t.user_id FROM ${k.table} t WHERE ${keyWhere} LIMIT 1`, keyParams)
-    : [];
-  if (ownerOf.length && ownerOf[0]!.user_id !== u) return notYours();
-  const exists = k.owned
-    ? ownerOf.length > 0
-    : (await sql.query(`SELECT 1 FROM ${k.table} t WHERE ${keyWhere} LIMIT 1`, keyParams)).length > 0;
-  if (exists && !force && !k.appendOnly) {
-    const now = await stampOf(sql, k, keyWhere, keyParams);
-    if (now !== base) return changed();
+  // Someone else's row is refused before anything is tried (a row's owner never changes).
+  if (k.owned) {
+    const ownerOf = await sql.query<{ user_id: string }>(`SELECT t.user_id FROM ${k.table} t WHERE ${keyWhere} LIMIT 1`, keyParams);
+    if (ownerOf.length && ownerOf[0]!.user_id !== u) return notYours();
   }
 
   const cols = [...(k.owned ? ["user_id"] : []), ...k.key, ...k.columns];
@@ -465,15 +482,30 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
       : ALWAYS_SET_TIMES.has(c) ? `COALESCE($${i + 1}::timestamptz, now())`
         : k.times?.includes(c) ? `$${i + 1}::timestamptz`
           : `$${i + 1}`);
-  // A column the person never set (null) keeps the table's own default.
+  // One statement decides and writes: a row already there is replaced only if it is this
+  // person's AND still the version the computer last saw (its stamp is `base`), unless the
+  // person chose to replace the cloud's (force). A row the computer has never seen (base null)
+  // is never written over. Checked as it is written, so a change on the website a moment
+  // before is never lost.
   const updates = k.columns.map((c) => `${c} = EXCLUDED.${c}`);
   if (k.stamp.includes("sync_at")) updates.push("sync_at = now()");
-  const guard = k.owned ? ` WHERE ${k.table}.user_id = EXCLUDED.user_id` : "";
+  const conds: string[] = [];
+  if (k.owned) conds.push("t.user_id = EXCLUDED.user_id");
+  if (!force) {
+    if (base) { params.push(base); conds.push(`(${stampSql(k)}) = $${params.length}`); }
+    else conds.push("false");
+  }
   const text =
-    `INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${placeholders.join(", ")}) ` +
-    `ON CONFLICT (${k.pk.join(", ")}) DO ${k.appendOnly ? "NOTHING" : `UPDATE SET ${updates.join(", ")}${guard}`}`;
-  await sql.query(text, params);
-  const stamp = await stampOf(sql, k, keyWhere + (k.owned ? ` AND t.user_id = $${key.length + 1}` : ""), k.owned ? [...keyParams, u] : keyParams);
-  if (!stamp) return notYours();
-  return { ok: true, key, stamp };
+    `INSERT INTO ${k.table} AS t (${cols.join(", ")}) VALUES (${placeholders.join(", ")}) ` +
+    `ON CONFLICT (${k.pk.join(", ")}) DO ${k.appendOnly ? "NOTHING" : `UPDATE SET ${updates.join(", ")}${conds.length ? ` WHERE ${conds.join(" AND ")}` : ""}`} ` +
+    `RETURNING ${stampSql(k)} AS s`;
+  const written = await sql.query<{ s: string }>(text, params);
+  if (written[0]?.s) return { ok: true, key, stamp: written[0].s };
+  // Nothing written: someone else's row, a row that changed in the cloud, or (append-only) the same row again.
+  const now = await sql.query<{ user_id?: string; s: string }>(
+    `SELECT ${k.owned ? "t.user_id, " : ""}${stampSql(k)} AS s FROM ${k.table} t WHERE ${keyWhere} LIMIT 1`, keyParams);
+  if (!now.length) return { ok: false, code: "bad_row", error: "That could not be saved in the cloud." };
+  if (k.owned && now[0]!.user_id !== u) return notYours();
+  if (k.appendOnly) return { ok: true, key, stamp: now[0]!.s };
+  return changed();
 }

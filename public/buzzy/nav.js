@@ -1814,15 +1814,15 @@
       '<div class="bzs-meter" data-bzs="music"><div class="bzs-meter-top"><span>Music</span><b></b></div><div class="bzs-bar"><span></span></div></div>',
       '<div class="bzs-note">Counted over the last 24 hours.</div>',
       "</div>",
-      '<div class="bzs-sec" data-bzs="honey">',
-      '<div class="bzs-h" role="heading" aria-level="3">Honey Drops</div>',
-      '<div class="bzs-row"><span class="bzs-honey"></span><a class="bzs-link" href="/buzzy/wallet">Open wallet</a></div>',
-      "</div>",
       // The cloud comes down to a linked computer by itself; what is made on the computer
       // goes up only when the person pushes it (cloudSync.ts). Linking and pushing live here.
       '<div class="bzs-sec" data-bzs="cloud">',
       '<div class="bzs-h" role="heading" aria-level="3">Cloud</div>',
       '<div class="bzs-row"><span class="bzs-muted">Your computers, and what goes up or comes down</span><a class="bzs-link" href="/buzzy/cloud">Open</a></div>',
+      "</div>",
+      '<div class="bzs-sec" data-bzs="honey">',
+      '<div class="bzs-h" role="heading" aria-level="3">Honey Drops</div>',
+      '<div class="bzs-row"><span class="bzs-honey"></span><a class="bzs-link" href="/buzzy/wallet">Open wallet</a></div>',
       "</div>",
     ].join("");
     dock.appendChild(panel);
@@ -1899,10 +1899,10 @@
     // ── What the panel shows ───────────────────────────────────────────
     function showSignedIn(on) {
       sec("out").hidden = on;
+      sec("cloud").hidden = !on;
       sec("account").hidden = !on;
       sec("plan").hidden = !on;
       sec("honey").hidden = !on;
-      sec("cloud").hidden = !on;
     }
     function paintAccount(name, email) {
       q(".bzs-name").textContent = name || "";
