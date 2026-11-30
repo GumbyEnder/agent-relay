@@ -228,8 +228,9 @@ function selectList(k: SyncKind): string {
 
 /**
  * When the oldest transaction still open on this database began (null: none). If that cannot be
- * read on a shared database, two minutes ago: later is only slower, never a row passed for good.
- * An embedded database (PGlite, one connection) has nothing else open.
+ * read on a shared database, nothing is handed out (the computer asks again next minute): a guess
+ * could let a cursor pass a row still being written. An embedded database (PGlite, one
+ * connection) has nothing else open.
  */
 async function openSince(sql: Sql): Promise<string | null> {
   try {
@@ -237,8 +238,9 @@ async function openSince(sql: Sql): Promise<string | null> {
       `SELECT to_char(min(xact_start) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS h
        FROM pg_stat_activity WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()`);
     return rows[0]?.h ?? null;
-  } catch {
-    return dbSource === "pglite" ? null : new Date(Date.now() - 120_000).toISOString();
+  } catch (e) {
+    if (dbSource === "pglite") return null;
+    throw Object.assign(new Error("The cloud can't tell yet what is safe to hand out. Try again in a minute."), { code: "busy", cause: e });
   }
 }
 

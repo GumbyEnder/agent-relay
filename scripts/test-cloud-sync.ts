@@ -538,6 +538,24 @@ const L = "local_owner";     // the same person, on their computer
     const left = (await onlyHere(h, L)).find((u) => u.id === "sess_l4");
     truthy(left && /1 message/.test(left.detail) && /its name/.test(left.detail), JSON.stringify(left));
   });
+  await ok("the question counts from the very copy it froze; a file changed after it is not sent", async () => {
+    await h`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_l5', ${L}, 'Recipes')`;
+    await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l5', 'user', 'Pancakes')`;
+    const body = "photo-of-pancakes";
+    const fid = Number(((await h`
+      INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, bytes, body, session_id) VALUES (${L}, ${sha(body)}, 'pancakes.png', 'pancakes.png', ${body.length}, ${new TextEncoder().encode(body)}, 'sess_l5')
+      RETURNING id`)[0] as { id: number }).id);
+    const o = await offerPush(h, L, { sessionId: "sess_l5", everything: false }, deps);
+    truthy(/1 message, 1 file/.test(o.text), o.text);
+    // After the question, the picture's bytes are swapped (no normal path does this; the push must
+    // still never send what was not shown).
+    const other = "a-different-picture";
+    await h`UPDATE buzzy_assets SET body = ${new TextEncoder().encode(other)}, bytes = ${other.length} WHERE id = ${fid}`;
+    const r = await acceptOffer(h, L, offerIdOfChoice(o.options![0]!.value)!, deps);
+    truthy(/pancakes\.png \(It changed on this computer after it was chosen/.test(r.text), r.text);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_assets WHERE filename = 'pancakes.png'"), 0, "the changed file did not go");
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l5' AND content = 'Pancakes'"), 1, "the message did");
+  });
   await ok("asked for one document or file in a conversation, BeeZilla says where that is done", () => {
     truthy(asksToPushSomethingElse("push my document to the cloud"));
     truthy(asksToPushSomethingElse("upload my files to my BeeZilla account"));

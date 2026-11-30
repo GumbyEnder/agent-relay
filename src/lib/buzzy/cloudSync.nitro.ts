@@ -143,8 +143,14 @@ export default defineEventHandler(async (event) => {
       return json(200, { ok: true });
     }
     if (which === "pull" && method === "GET") {
-      const r = await pullPage(sql, device, query.get("kind"), { s: query.get("s") ?? "", k: query.get("k") ?? "" });
-      return json(status(r), r);
+      try {
+        const r = await pullPage(sql, device, query.get("kind"), { s: query.get("s") ?? "", k: query.get("k") ?? "" });
+        return json(status(r), r);
+      } catch (e) {
+        // Nothing handed out rather than a guess: the computer asks again next round.
+        if ((e as { code?: string }).code === "busy") return json(503, { ok: false, code: "busy", error: (e as Error).message });
+        throw e;
+      }
     }
     const f = /^file\/(\d{1,15})$/.exec(which);
     if (f && method === "GET") {

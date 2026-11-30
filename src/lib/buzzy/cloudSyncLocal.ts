@@ -974,6 +974,8 @@ async function pick(sql: Sql, userId: string, kindRaw: unknown, keyRaw: unknown,
 
 interface Outgoing {
   kind: string;
+  /** Which chosen thing it goes with ("conversation sess_…"). */
+  unit?: string;
   local: string;
   key: (string | null)[];
   /** The key is this computer's (never in the cloud yet): its file numbers still need the cloud's. */
@@ -1123,7 +1125,7 @@ export async function pushUnits(
  * like, its hash), and the files they name. A question in a conversation keeps this, and its Yes
  * sends this and nothing newer.
  */
-interface Manifest { units: Array<{ kind: string; id: string }>; rows: Outgoing[]; files: number[] }
+interface Manifest { units: Array<{ kind: string; id: string }>; rows: Outgoing[]; files: FrozenFile[] }
 
 const UNIT_KINDS: readonly string[] = ["conversation", "file", "document", "agent", "orchestration"];
 function cleanUnits(raw: unknown): Array<{ kind: string; id: string }> {
@@ -1135,13 +1137,54 @@ function cleanUnits(raw: unknown): Array<{ kind: string; id: string }> {
 
 async function collect(sql: Sql, userId: string, units: Array<{ kind: string; id: string }>): Promise<Manifest> {
   const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
-  const files = new Set<number>();
+  const { up } = await fileNumbers(sql, userId);
   const rows: Outgoing[] = [];
+  const files: FrozenFile[] = [];
+  const seen = new Set<number>();
   for (const u of units) {
-    const got = await rowsOf(sql, userId, u, files, maps);
-    if (got) rows.push(...got);
+    const named = new Set<number>();
+    const got = await rowsOf(sql, userId, u, named, maps);
+    if (got) rows.push(...got.map((r) => ({ ...r, unit: `${u.kind} ${u.id}` })));
+    // Each file as it is now: its content (sha256) and what it is called and belongs to. A file
+    // changed after this is refused, never sent as it became.
+    for (const id of named) {
+      if (seen.has(id) || up.has(id)) continue;
+      seen.add(id);
+      const a = (await sql<Row>`SELECT id, sha256, filename, rel_path, content_type, job_id, session_id FROM buzzy_assets WHERE id = ${id} AND user_id = ${userId} LIMIT 1`)[0];
+      if (!a) continue;
+      files.push({
+        id, unit: `${u.kind} ${u.id}`, sha256: String(a.sha256), filename: String(a.filename), relPath: String(a.rel_path ?? a.filename),
+        contentType: (a.content_type as string) ?? null, sessionId: (a.session_id as string) ?? null, jobId: (a.job_id as string) ?? null,
+      });
+    }
   }
-  return { units, rows, files: [...files] };
+  return { units, rows, files };
+}
+
+/** A file as the push will send it: its bytes must still hash to `sha256` when they go. */
+interface FrozenFile {
+  id: number;
+  unit: string;
+  sha256: string;
+  filename: string;
+  relPath: string;
+  contentType: string | null;
+  sessionId: string | null;
+  jobId: string | null;
+}
+
+/** What one thing in a manifest holds, in the person's words ("2 messages, its Idea Board, 1 file"). */
+function describe(m: Manifest, unit: string): string {
+  const rows = m.rows.filter((r) => r.unit === unit);
+  const msgs = rows.filter((r) => r.kind === "message" && r.values?.model !== "cloud-sync").length;
+  const files = m.files.filter((f) => f.unit === unit).length;
+  const bits = [
+    msgs ? `${msgs} message${msgs === 1 ? "" : "s"}` : "",
+    rows.some((r) => r.kind === "board") ? "its Idea Board" : "",
+    files ? `${files} file${files === 1 ? "" : "s"}` : "",
+    rows.some((r) => r.kind === "document_version") ? "its versions" : "",
+  ].filter(Boolean);
+  return bits.join(", ");
 }
 
 /** Still here, as a row of this kind with this key (a frozen row whose thing was deleted since stays out). */
@@ -1168,14 +1211,25 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
   const manifest = frozen ?? (await collect(sql, userId, units));
   const rows: Outgoing[] = [];
-  for (const r of Array.isArray(manifest.rows) ? manifest.rows : []) {
+  for (const frozenRow of Array.isArray(manifest.rows) ? manifest.rows : []) {
+    let r = frozenRow;
     if (!r || !KIND[r.kind]) continue;
     const m = maps.get(r.kind + " " + r.local);
     if (m && m.state === "same" && m.local_hash && m.local_hash === r.hash) continue; // already the same in the cloud
     if (frozen && !(await stillHere(sql, userId, r))) continue; // deleted here since the question
+    // A conversation still called "New session" when it was asked about gets the name BeeZilla
+    // gave it a moment later (made from the very messages being pushed), not a stale placeholder.
+    if (frozen && r.kind === "conversation" && r.values?.title === "New session") {
+      const now = await readHere(sql, userId, KIND.conversation!, keyValues(r.local));
+      if (now?.title && now.title !== "New session") {
+        const values = { ...r.values, title: now.title };
+        r = { ...r, values, hash: rowHash(KIND.conversation!, values) };
+      }
+    }
     rows.push(r);
   }
-  const files = new Set<number>((Array.isArray(manifest.files) ? manifest.files : []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0));
+  const files: FrozenFile[] = (Array.isArray(manifest.files) ? manifest.files : [])
+    .filter((f) => f && Number.isSafeInteger(Number(f.id)) && Number(f.id) > 0 && typeof f.sha256 === "string");
   const names = new Map<string, string>();
   for (const r of rows) {
     const v = r.values;
@@ -1186,20 +1240,28 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   const { up } = await fileNumbers(sql, userId);
   const refused: PushOutcome["refused"] = [];
   let sentFiles = 0;
-  for (const id of files) {
+  for (const f of files) {
+    const id = Number(f.id);
     if (up.has(id)) continue;
     const a = await assetRow(sql, userId, id);
     if (!a) continue; // a file named in a message but no longer here
+    // The bytes that go are the bytes that were there when it was chosen (their sha256), with the
+    // name and place it had then. Changed since: it is not sent.
+    const bytes = new Uint8Array(a.body as Uint8Array);
+    if (createHash("sha256").update(bytes).digest("hex") !== f.sha256) {
+      refused.push({ kind: "file", name: f.filename, code: "changed_here", error: "It changed on this computer after it was chosen; push it again to send it as it is now." });
+      continue;
+    }
     const r = await call(deps, link.cloud_url, "/api/buzzy/sync/file", {
-      method: "PUT", key, bytes: new Uint8Array(a.body as Uint8Array), ms: FILE_CALL_MS,
+      method: "PUT", key, bytes, ms: FILE_CALL_MS,
       headers: {
-        "x-bz-sha256": String(a.sha256), "x-bz-filename": encodeURIComponent(String(a.filename)),
-        "x-bz-rel-path": encodeURIComponent(String(a.rel_path ?? a.filename)), "x-bz-content-type": String(a.content_type ?? ""),
-        "x-bz-session-id": String(a.session_id ?? ""), "x-bz-job-id": String(a.job_id ?? ""),
+        "x-bz-sha256": f.sha256, "x-bz-filename": encodeURIComponent(f.filename),
+        "x-bz-rel-path": encodeURIComponent(f.relPath), "x-bz-content-type": String(f.contentType ?? ""),
+        "x-bz-session-id": String(f.sessionId ?? ""), "x-bz-job-id": String(f.jobId ?? ""),
       },
     });
     if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
-    if (r.status !== 200 || !r.body?.ok) { refused.push({ kind: "file", name: String(a.filename), code: r.body?.code || "failed", error: r.body?.error || "It couldn't be sent." }); continue; }
+    if (r.status !== 200 || !r.body?.ok) { refused.push({ kind: "file", name: f.filename, code: r.body?.code || "failed", error: r.body?.error || "It couldn't be sent." }); continue; }
     const cloudId = Number(r.body.id);
     up.set(id, cloudId);
     await saveMap(sql, userId, "file", keyOf([id]), keyOf([cloudId]), { origin: "here", stamp: null, hash: null });
@@ -1295,15 +1357,19 @@ export async function offerPush(sql: Sql, userId: string, o: { sessionId: string
     return { text: o.everything || !o.sessionId ? "Everything on this computer is already in the cloud too." : "This conversation is already the same in the cloud: nothing in it is only on this computer." };
   }
   const id = "off_" + randomBytes(12).toString("hex");
-  // Exactly what the question shows, frozen now: its Yes sends this, never anything written after.
-  const manifest = await collect(sql, userId, chosen.map((u) => ({ kind: u.kind, id: u.id })));
+  // Exactly what the question shows, frozen now, and the question is written from that same frozen
+  // copy: its Yes sends this, never anything written after (or before it was described).
+  const frozen = await collect(sql, userId, chosen.map((u) => ({ kind: u.kind, id: u.id })));
+  const shown = chosen.filter((u) => frozen.rows.some((r) => r.unit === `${u.kind} ${u.id}`) || frozen.files.some((f) => f.unit === `${u.kind} ${u.id}`));
+  if (!shown.length) return { text: "That is already the same in the cloud: nothing in it is only on this computer." };
+  const manifest: Manifest = { ...frozen, units: shown.map((u) => ({ kind: u.kind, id: u.id })) };
   const items = { scope: { sessionId: o.sessionId, everything: o.everything }, manifest };
   await sql`DELETE FROM buzzy_sync_offers WHERE user_id = ${userId} AND created_at < now() - interval '1 day'`;
-  const listed = chosen.slice(0, 6).map((u) => {
-    const what = u.detail.replace(/^(Made|Changed) here:?\s*/, "");
-    return `“${u.name}” (the ${u.kind}${what ? `: ${what}` : ""})`;
+  const listed = shown.slice(0, 6).map((u) => {
+    const what = describe(manifest, `${u.kind} ${u.id}`) || (u.state === "made_here" ? "made here" : "changed here");
+    return `“${u.name}” (the ${u.kind}: ${what})`;
   }).join("; ");
-  const more = chosen.length > 6 ? ` and ${chosen.length - 6} more` : "";
+  const more = shown.length > 6 ? ` and ${shown.length - 6} more` : "";
   const summary = `${listed}${more}`;
   await sql`INSERT INTO buzzy_sync_offers (id, user_id, items, summary) VALUES (${id}, ${userId}, ${JSON.stringify(items)}::jsonb, ${summary})`;
   // In Open, a board in the cloud is shared with everyone signed in: say so before the yes.
