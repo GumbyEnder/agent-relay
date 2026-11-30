@@ -136,7 +136,7 @@ import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThi
 import { keepConversationPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
-  wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch,
+  wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
   animationNote, repairAnimationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
 } from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
@@ -781,15 +781,20 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // that the job always starts; the model never gets a vote.
   // Animating their pictures ("make these into GIFs", "animate this one", "keep going" after
   // animations) is the animator's (animateTurn.ts), never a video job.
-  const animateAsk = wantsAnimation(message);
   const lastReplyText = String([...history].reverse().find((h) => h.role === "assistant")?.content ?? "");
+  const afterAnimations = /\b(?:GIFs?|animat\w*)\b/i.test(lastReplyText);
+  // "Now show the wink and loading ones inside the blank head", right after animations: the same
+  // animations, shown in the holder (never a new picture from the picture maker).
+  const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
+    /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
+  const animateAsk = wantsAnimation(message) || stageOnlyAsk;
   /** The words that asked for the animations a "keep going" would carry on with. */
   const lastAnimationAsk = !animateAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
-  const continuingAsk = Boolean(lastAnimationAsk) && /\b(?:GIFs?|animat\w*)\b/i.test(lastReplyText);
+  const continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   const videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
@@ -1003,16 +1008,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   for (const id of chatPictureIds) lookPicks.push({ id, why: "in the conversation" });
   // The animator looks at each picture it animates itself, with its parts numbered: those
   // aren't sent out to be looked at twice (animateTurn.ts).
-  if (animateAsk || continuingAsk) {
-    // "Keep going" is about the rest of the board's pictures: none of them is looked at twice.
-    const early = continuingAsk
-      ? { ids: boardPictures.map((p) => p.id), left: [] as number[] }
-      : pickSources({
-          message, pointed: pointedLookId, attached: attachedPictureIds, board: boardPictures,
-          conversation: [], newestMade: null, done: new Set(), continuing: false,
-        });
-    const animated = new Set([...early.ids, ...early.left]);
-    for (let i = lookPicks.length - 1; i >= 0; i--) if (animated.has(lookPicks[i]!.id)) lookPicks.splice(i, 1);
+  // An animating turn sends nothing to the general look: the animator looks at each picture it
+  // animates itself (with its parts numbered), and the reply is about the animations. On any
+  // turn, BeeZilla's own GIFs and frame sheets aren't sent out to be described (a GIF isn't a
+  // picture every model can read, and what it shows is its source's).
+  const ownOutputs = new Set(boardPictures.filter((p) => madeHere(p.title)).map((p) => p.id));
+  for (let i = lookPicks.length - 1; i >= 0; i--) {
+    if (animateAsk || continuingAsk || ownOutputs.has(lookPicks[i]!.id)) lookPicks.splice(i, 1);
   }
   const lookIds = new Set(lookPicks.map((p) => p.id));
   // A picture named by its card ("read the wiring diagram"): when exactly one picture's
@@ -1791,6 +1793,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (continuingAsk && !carriesOn) { pick.ids = []; pick.left = []; }
     animationStageWanted = wantsStage(message) || (continuingAsk && wantsStage(lastAnimationAsk));
     if (pick.ids.length) {
+      // Shown in the holder: the same motion as before, when there was one (no new look).
+      const reuse = stageOnlyAsk ? await keptPlans(sql, userId, sessionId ?? null, pick.ids) : undefined;
       const titleOf = (id: number) =>
         boardPictures.find((p) => p.id === id)?.title || madeThings.find((t) => t.id === id)?.filename || "your picture";
       req.onStage?.({ phase: "animate", label: pick.ids.length === 1 ? "Animating your picture" : `Animating ${pick.ids.length} pictures`, etaMs: 8_000 * pick.ids.length });
@@ -1803,6 +1807,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         holderAlone: pick.why !== "all on the board" && pick.why !== "the rest",
         batch,
         pick: pick.why,
+        reuse,
         left: pick.left,
         onFlow: req.onFlow,
       });
@@ -2102,7 +2107,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // and this is the same test that adds ORCHESTRATE_USER_LINE above, so the two can't both
   // act. Opening the Orchestrate editor builds nothing, so it doesn't count.
   const codeRequest = isCodeTurn(message, { budgetAsked, codeThread, buildsOnBoard });
-  if (animationRun) afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted }));
+  if (animationRun) {
+    // The same file under two names on the board (an identical upload is one Library file).
+    const names = new Map<number, string[]>();
+    for (const p of req.boardPictures ?? []) {
+      if (!animationRun.made.some((m) => m.sourceId === p.id)) continue;
+      const list = names.get(p.id) ?? [];
+      if (p.title && !list.includes(p.title)) list.push(p.title);
+      names.set(p.id, list);
+    }
+    const twins = [...names.values()].filter((l) => l.length > 1).map((l) => l.map((t) => `“${t}”`).join(" and "));
+    afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted, twins }));
+  }
   else if (animationNothing) afterNotes.push(animationNothing);
   if (renderedImage && !animationRun?.made.length) {
     afterNotes.push(

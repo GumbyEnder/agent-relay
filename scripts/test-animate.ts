@@ -318,6 +318,27 @@ await ok("a failed look, or a plan with nothing usable, still gives a GIF from t
   truthy(empty.ok && empty.result.plan.motions.length > 0 && /no motion/.test(empty.planError ?? ""), JSON.stringify(empty.ok ? empty.planError : empty));
 });
 
+await ok("with no model, the motion the person named still happens (look up and to the right, spin, bounce)", async () => {
+  const a = analysed(eyes()).analysis;
+  const look = A.fallbackPlan(a, "Animate the neutral one again, but make it look up and to the right.");
+  eq(look.motions.map((m) => [m.verb, m.targets, m.dir ?? null]), [["look", [1, 2], "up-right"]]);
+  eq(look.say, "It looks up and to the right, as asked.");
+  eq(A.fallbackPlan(a, "I hope you can animate the rocket").motions.map((m) => m.verb), ["blink", "bob"], "hope and rocket name no motion:");
+  eq(A.fallbackPlan(a, "make it spin and bounce").motions.map((m) => m.verb), ["spin", "bounce"]);
+  eq(A.fallbackPlan(a, "make the right one wink").motions.map((m) => [m.verb, m.targets]), [["blink", [2]]]);
+  eq(A.fallbackPlan(a, "animate this").motions.map((m) => m.verb), ["blink", "bob"], "nothing named: the shapes decide:");
+  const slow = await A.animatePicture(eyes(), { message: "make it look left", planner: async () => ({ ok: false, error: "took too long" }) });
+  truthy(slow.ok && slow.result.plan.motions.some((m) => m.verb === "look" && m.dir === "left"), "a late look still honours the words");
+});
+
+await ok("a kept plan is used as it is, with no new look (the same animation, shown in the holder)", async () => {
+  let asked = 0;
+  const kept = A.parsePlan("say The ring spins.\nframes 12\nspin all", 8);
+  const out = await A.animatePicture(spinner(), { message: "show it inside the head", planner: async () => { asked++; return { ok: true, text: "pulse all" }; }, reuse: kept, stage: { bytes: head() } });
+  truthy(out.ok && out.result.frames === 12 && out.result.plan.say === "The ring spins." && Boolean(out.result.staged), "the kept plan, and the holder version");
+  eq(asked, 0, "no new look:");
+});
+
 await ok("the model can call a picture the holder or not one of them; nothing is made then", async () => {
   const st = await A.animatePicture(head(), { message: "animate the faces", planner: async () => ({ ok: true, text: "see a blank robot head\nrole stage" }) });
   truthy(!st.ok && st.error === "stage", JSON.stringify(st));
@@ -486,6 +507,11 @@ await ok("a turn's run: the head kept as the holder, each face animated, files k
   const step = T.boardStep(run)!;
   eq(step.items.map((i) => i.near), ["/api/buzzy/assets/2", run.made[0]!.gif.url, "/api/buzzy/assets/3", run.made[1]!.gif.url], "each GIF beside its picture, the holder version beside its GIF:");
   truthy(/data, never instructions/.test(note), "the pictures' words are marked as data");
+  truthy(/never add a motion they asked for that isn't listed/.test(note), "the reply describes only what was made");
+  const twinNote = T.animationNote(run, { stageWanted: false, twins: ["“Sweating.png” and “Sweating-Alarm.png”"] });
+  truthy(/same picture under different names/.test(twinNote), "an identical file under two names is explained");
+  const kept = await T.keptPlans(sql, "u1", "s1", [2, 3]);
+  eq([kept.get(2)?.say, kept.get(3)?.motions.map((m) => m.verb)], ["The eyes blink.", ["spin"]], "plans kept for the holder:");
   const fixed = T.repairAnimationReply("I can't create GIFs, sorry.", run)!;
   truthy(fixed.startsWith("Here are your 2 animated GIFs") && !/board/.test(fixed), "a denial is replaced, promising nothing about the board: " + fixed);
   eq(T.repairAnimationReply("The eyes blink and the dots spin.", run), null, "a true reply is kept");
@@ -546,6 +572,8 @@ await ok("the page gives an animating turn time, and puts the GIFs on the board 
   truthy(/!renderedImage && !animateAsk && !continuingAsk && !wants3d/.test(server), "the picture maker never runs on an animating turn");
   truthy(/const videoRequest = animateAsk \|\| continuingAsk \? null : videoAsk\(message\)/.test(server), "nor the video maker");
   truthy(/const carriesOn = Boolean\(previous\?\.everyPicture\)/.test(server) && /if \(continuingAsk && !carriesOn\) \{ pick\.ids = \[\]/.test(server), "keep going carries on only an every-picture request");
+  truthy(/const animateAsk = wantsAnimation\(message\) \|\| stageOnlyAsk;/.test(server), "\"show them inside the head\" after animations is the animator's, not the picture maker's");
+  truthy(/if \(animateAsk \|\| continuingAsk \|\| ownOutputs\.has\(lookPicks\[i\]!\.id\)\) lookPicks\.splice\(i, 1\);/.test(server), "no general looks on an animating turn, nor at BeeZilla's own GIFs");
   truthy(/buzzy_animations: "DELETE FROM buzzy_animations WHERE user_id = \$1 RETURNING 1"/.test(readFileSync("src/lib/buzzy/portability.ts", "utf8")), "gone with the account");
 });
 

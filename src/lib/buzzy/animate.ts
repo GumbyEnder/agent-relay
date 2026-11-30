@@ -748,13 +748,64 @@ function parseMotion(verb: Verb, rest: string, partCount: number, dropped: strin
   return motion;
 }
 
-/** A plan from the parts alone: eyes blink, a ring spins, anything else breathes. */
-export function fallbackPlan(a: Analysis): Plan {
+/**
+ * Motions the person named in their own words ("make it look up and to the right", "make them
+ * spin"), for when no model plans the picture (Lockdown, a look that failed or came too late):
+ * what they asked for still happens. Eye words go to the pair of eyes when there is one.
+ */
+export function wordsPlan(message: string, a: Analysis): Motion[] {
+  const t = String(message || "").toLowerCase();
+  const out: Motion[] = [];
+  const m = (verb: Verb, targets: Motion["targets"], extra: Partial<Motion> = {}): Motion => {
+    const win = DEFAULT_WINDOW[verb] ?? [0, 1];
+    return { verb, targets, from: win[0], to: win[1], stagger: false, together: false, ...extra };
+  };
+  const eyes: Motion["targets"] = a.pair ? [a.pair[0], a.pair[1]] : "all";
+  const look = /\blook(?:s|ing)?\s+(?:(?:up|down)(?:\s+and(?:\s+to\s+the)?\s+(?:left|right))?|(?:to\s+the\s+)?(?:left|right)|up-?(?:left|right)|down-?(?:left|right))\b/.exec(t);
+  if (look) {
+    const w = look[0];
+    const v = /\bup\b|up-/.test(w) ? "up" : /\bdown\b|down-/.test(w) ? "down" : "";
+    const h = /left/.test(w) ? "left" : /right/.test(w) ? "right" : "";
+    out.push(m("look", a.pair ? eyes : "all", { dir: (v && h ? `${v}-${h}` : v || h) as Direction, amount: 0.06 }));
+  }
+  if (/\bwink/.test(t) && a.pair) out.push(m("blink", [a.pair[1]]));
+  else if (/\bblink/.test(t)) out.push(m("blink", eyes));
+  if (/\b(?:spin|spinning|rotat\w*|turn(?:s|ing)? (?:a)?round|whirl)/.test(t)) out.push(m("spin", "all"));
+  if (/\b(?:bounc\w*|hop(?:s|ping)?|jump(?:s|ing|y)?)\b/.test(t)) out.push(m("bounce", "all"));
+  if (/\b(?:shak\w*|rattl\w*)/.test(t)) out.push(m("shake", "all"));
+  if (/\b(?:trembl\w*|shiver\w*|jitter\w*|quiver\w*)/.test(t)) out.push(m("tremble", "all"));
+  if (/\b(?:heart ?beat\w*|beat(?:s|ing)?)\b/.test(t)) out.push(m("beat", "all"));
+  else if (/\b(?:puls\w*|throb\w*|breath\w*)/.test(t)) out.push(m("pulse", "all", { times: 1 }));
+  if (/\b(?:wiggl\w*|jiggl\w*|wobbl\w*|waggl\w*)/.test(t)) out.push(m("wiggle", "all"));
+  if (/\b(?:glow\w*|shin(?:e|ing)|light(?:s|ing)? up)/.test(t)) out.push(m("glow", "all"));
+  if (/\b(?:flicker\w*|flam\w*|burn\w*)/.test(t)) out.push(m("flicker", "all"));
+  if (/\b(?:twinkl\w*|sparkl\w*|shimmer\w*)/.test(t)) out.push(m("twinkle", "all"));
+  if (/\b(?:float\w*|bob(?:s|bing)?|hover\w*)\b/.test(t)) out.push(m("bob", "all"));
+  if (/\b(?:sway(?:s|ing)?|rock(?:s|ing)?)\b/.test(t)) out.push(m("tilt", "all"));
+  if (/\bzoom\w*/.test(t)) out.push(m("zoom", "all"));
+  return out.slice(0, 6);
+}
+
+/**
+ * A plan from the parts alone: eyes blink, a ring spins, anything else breathes — or, when the
+ * person named the motion, what they named.
+ */
+export function fallbackPlan(a: Analysis, message = ""): Plan {
   const plan: Plan = { see: "", say: "", role: "animate", frames: 24, fps: 12, motions: [], dropped: [], by: "parts" };
   const m = (verb: Verb, targets: Motion["targets"], extra: Partial<Motion> = {}): Motion => {
     const win = DEFAULT_WINDOW[verb] ?? [0, 1];
     return { verb, targets, from: win[0], to: win[1], stagger: false, together: false, ...extra };
   };
+  const asked = wordsPlan(message, a);
+  if (asked.length) {
+    plan.motions.push(...asked);
+    const said: Partial<Record<Verb, string>> = { tilt: "sways", zoom: "slowly zooms", bob: "bobs", blink: "blinks" };
+    const words = asked.map((x) => x.verb === "look"
+      ? `looks ${String(x.dir ?? "up").replace("-", " and to the ")}`
+      : said[x.verb] ?? `${x.verb.replace(/e$/, "")}${x.verb.endsWith("e") ? "es" : "s"}`);
+    plan.say = `It ${[...new Set(words)].join(" and ")}, as asked.`;
+    return plan;
+  }
   if (a.ring) {
     plan.motions.push(m("spin", "all"));
     plan.say = "It spins round like a loading spinner.";
@@ -1500,6 +1551,8 @@ export interface AnimateOptions {
   holderNearby?: boolean;
   /** Also show the animation inside this holder's screen. */
   stage?: Pixels | null;
+  /** A plan made before for this picture: no new look, the same motion ("show them in the head"). */
+  reuse?: Plan | null;
 }
 
 export type AnimateOutcome = { ok: true; result: Animated; planError?: string } | { ok: false; error: string; plan?: Plan };
@@ -1511,9 +1564,9 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   const a = prepared.analysis;
   let plan: Plan | null = null;
   let planError: string | undefined;
-  if (opts.planner) {
+  if (opts.planner && !opts.reuse) {
     // The model sees the same parts, with the same numbers, that the plan will move.
-    const fallbackBg = gifBackground(fallbackPlan(a), a);
+    const fallbackBg = gifBackground(fallbackPlan(a, opts.message), a);
     const bg = fallbackBg === "clear" ? { r: 0, g: 0, b: 0 } : fallbackBg;
     const url = "data:image/png;base64," + Buffer.from(markedPreview(src, a, bg)).toString("base64");
     const asked = await opts.planner(url, planPrompt(opts.message, describeParts(a), { holderNearby: opts.holderNearby }));
@@ -1523,12 +1576,14 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
       if (read.motions.length) plan = read;
       else {
         planError = "the plan had no motion this picture can use";
-        plan = { ...fallbackPlan(a), see: read.see, dropped: read.dropped };
+        plan = { ...fallbackPlan(a, opts.message), see: read.see, dropped: read.dropped };
       }
     } else planError = asked.error;
   }
-  if (!plan) plan = fallbackPlan(a);
-  if (!plan.say) plan.say = fallbackPlan(a).say;
+  // A plan kept from before (the same animation, now also shown in the holder) is used as it is.
+  if (!plan && opts.reuse) plan = opts.reuse;
+  if (!plan) plan = fallbackPlan(a, opts.message);
+  if (!plan.say) plan.say = fallbackPlan(a, opts.message).say;
   const frames = await renderFrames(prepared, plan);
   const bg = gifBackground(plan, a);
   const gif = await encodeGif(frames, plan.fps, bg);
