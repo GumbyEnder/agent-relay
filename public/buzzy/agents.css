@@ -434,10 +434,19 @@ html.bz-agents-open #bzAgents .bzag-toggle-text { display: inline; }
 html.bz-agents-open #bzAgents .bzag-toggle svg { transform: rotate(180deg); }
 html.bz-agents-open #bzAgents .bzag-edge { display: block; }
 
-/* ── Phone width: the strip is a drawer you open, never a column eating the page ── */
+/* ── Phone width: the strip is a drawer you open, never a column eating the page ──
+   The handle IS the collapsed strip: a rail in its own lane, and the page is inset
+   past it. Before this the handle floated over the page and covered the first glyph
+   of whatever sat under it — "Sketch" read "ketch" on Talk, and it was worse on
+   Library/Sketch/Studio/Capabilities/Experts/Recipes/Wallet/Download, because those
+   pages start text at x=0..20. The lane is the same mechanism the desktop strip uses
+   (padding-left on <html>); 40px = the 34px rail + a 6px gap. Desktop is untouched:
+   the rail exists only under 700px and the handle is display:none above it.
+   Gate: scripts/probe-drawer-tab.mjs (zero text/handle intersections at 360, 390,
+   430 and 1280; measured 0 at every one, and the places row still wraps in 4 lines). */
 #bzAgentsTab { display: none; }
 @media (max-width: 700px) {
-  html.bz-has-agents { padding-left: 0 !important; }
+  html.bz-has-agents { padding-left: 40px !important; scroll-padding-left: 40px; }
   html.bz-has-agents #bzFeedback.min { left: 1rem; }
   #bzAgents { width: min(300px, 86vw); transform: translateX(-102%); transition: transform 0.18s ease; box-shadow: 0 0 40px rgba(0, 0, 0, 0.6); }
   html.bz-agents-drawer #bzAgents { transform: none; }
@@ -450,22 +459,24 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
     all: unset;
     position: fixed;
     left: 0;
-    bottom: 84px;
+    top: 0;
+    bottom: 0;
     z-index: 43;
     box-sizing: border-box;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
     width: 34px;
-    height: 56px;
-    border-radius: 0 14px 14px 0;
-    background: #121212;
-    border: 1px solid #2c2c2c;
-    border-left: 0;
+    height: auto;
+    padding-top: 74px;
+    border-radius: 0;
+    background: #0b0b0b;
+    border: 0;
+    border-right: 1px solid #232323;
     cursor: pointer;
   }
   #bzAgentsTab img { width: 26px; height: 26px; object-fit: contain; display: block; pointer-events: none; }
-  #bzAgentsTab:focus-visible { outline: 2px solid #ffd40d; outline-offset: 2px; }
+  #bzAgentsTab:focus-visible { outline: 2px solid #ffd40d; outline-offset: -3px; }
   html.bz-agents-drawer #bzAgentsTab { display: none; }
   #bzAgents .bzag-close { display: flex; }
 }
