@@ -466,7 +466,8 @@ if (STANDIN) {
     return { status: r.status, body: await r.json() };
   });
   check("6. …and the server's own route refuses it too (403, code lockdown), whatever the page says", direct.status === 403 && direct.body.code === "lockdown" && /Lockdown/.test(direct.body.error), J(direct));
-  await page.evaluate(() => fetch("/api/buzzy/privacy", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "open" }) }));
+  // Open shares the device and page, so the landed rule (#441 / openBoards.ts) needs confirm: true.
+  await page.evaluate(() => fetch("/api/buzzy/privacy", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "open", confirm: true }) }));
   const open = await page.evaluate(async () => {
     const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     const r = await fetch("/api/buzzy/art", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "repaint3d", crop: png, mask: png, instruction: "add rust" }) });

@@ -353,7 +353,11 @@ async function main() {
     try { j = JSON.parse(text); } catch { /* not json */ }
     return { status: res.status, json: j, text };
   };
-  const setMode = (mode) => fetch(`${BASE}/api/buzzy/privacy`, { method: "PUT", headers: { "content-type": "application/json", origin: BASE, cookie }, body: JSON.stringify({ mode }) });
+  // Open now shares the person's device and page with everyone, so the landed rule (#441 /
+  // openBoards.ts) refuses PUT { mode: "open" } unless it carries confirm: true. Advocate and
+  // Lockdown still save without it. Sending the confirm here keeps this probe's intent — "the
+  // Lockdown can be switched off again" — instead of asserting the pre-#441 contract.
+  const setMode = (mode) => fetch(`${BASE}/api/buzzy/privacy`, { method: "PUT", headers: { "content-type": "application/json", origin: BASE, cookie }, body: JSON.stringify(mode === "open" ? { mode, confirm: true } : { mode }) });
 
   const noProvider = gotJson?.configured === false;
   check(
