@@ -133,6 +133,20 @@ check("its panel opens beside the strip and the page moves over", L.panelOpen &&
 check("the panel names it and its job", L.panelName === "Code Monkey" && L.panelJob === "helps with coding", [L.panelName, L.panelJob]);
 check("its folders are lit on top: Programming and Web design among them", L.hot.includes("Programming") && L.hot.includes("Web design") && L.hot.includes("Code Monkey"), L.hot);
 check("the rest of the brain is grey below", L.grey.includes("Pictures") && L.grey.includes("Videos") && !L.grey.includes("Programming"), L.grey.slice(0, 12));
+// The press is also Code Monkey's workshop door (agents.js, docs/beezilla/CODE-MONKEY.md
+// "Screen"): it opens over the page and stays until its X or Esc. This probe goes on to use
+// the page (the brain explorer sits under it), so it closes the workshop the way a person
+// does — and checks the workshop's own rule while it is at it: Esc takes the workshop, not
+// the panel.
+const shopOpen = () => page.evaluate(() => !!document.querySelector("#bzCodeMonkey.is-open"));
+check("pressing Code Monkey opens its workshop too", (await shopOpen()) && await page.evaluate(() => {
+  const p = document.getElementById("bzCodeMonkey");
+  return getComputedStyle(p).display === "flex" && (p.querySelector(".bzcm-title")?.textContent || "") === "Workshop";
+}));
+await page.keyboard.press("Escape");
+await page.waitForFunction(() => !document.querySelector("#bzCodeMonkey.is-open"), null, { timeout: 4000 }).catch(() => {});
+const afterShop = await look();
+check("Esc closes the workshop and leaves its panel where it was", !(await shopOpen()) && afterShop.panelOpen && afterShop.panelName === "Code Monkey" && afterShop.pad === "372px", afterShop);
 await shot("2-code-monkey");
 
 // 3. Talk to it about code; its History lists the conversation.
@@ -141,6 +155,10 @@ await page.keyboard.press("Enter");
 await page.waitForFunction(() => /Happy to help/.test(document.getElementById("chatMessages")?.innerText || ""), null, { timeout: 60000 });
 await page.waitForTimeout(800);
 await press("Code Monkey");
+// Its press reopens the workshop; close it before reading the panel, or it sits over the
+// page the next steps use.
+await page.keyboard.press("Escape");
+await page.waitForFunction(() => !document.querySelector("#bzCodeMonkey.is-open"), null, { timeout: 4000 }).catch(() => {});
 await page.waitForFunction(() => document.querySelectorAll("#bzAgentPanel .bzap-chat").length > 0, null, { timeout: 15000 }).catch(() => {});
 L = await look();
 check("talking to it lists the conversation under its History", L.history.length === 1, L.history);
