@@ -12,6 +12,10 @@
 import {
   stakesFloor,
   settleStakes,
+  higherStakes,
+  requestStakes,
+  savedForRequest,
+  openingStakes,
   doorFor,
   reviewPolicy,
   isVagueCheck,
@@ -75,6 +79,20 @@ check("model says play, words say payments → raised to critical", settleStakes
 check("raising is reported", settleStakes("play", "charges credit cards").raised === true);
 check("model may be MORE careful than the words", settleStakes("critical", "a toy for me").stakes === "critical");
 check("no proposal defaults to product", settleStakes(undefined, "a tool").stakes === "product");
+check("the higher of two tiers; a missing one changes nothing", higherStakes("play", "product") === "product" && higherStakes("critical", "play") === "critical" && higherStakes("product", undefined) === "product" && higherStakes("product", null) === "product");
+// One mode's reading of a coding request (askOrGo.ts): its saved tier counts only for the same request.
+const bakery = "Build a booking page for my bakery's customers";
+check("answering the budget question: the request's saved tier, not \"$50\" read alone", requestStakes("play", { request: bakery, stakes: "product" }, [bakery, "$50 — a solid start"]) === "product");
+check("a question left waiting on another request says nothing about this one", requestStakes("play", { request: "Wire $5,000 to our supplier today", stakes: "critical" }, ["Build me a bedtime game for my kids"]) === "play");
+check("no saved state: this message's reading", requestStakes("product", null, [bakery]) === "product" && requestStakes("play", undefined, ["make a game"]) === "play");
+check("a saved tier lower than this message's never lowers it", requestStakes("critical", { request: bakery, stakes: "play" }, [bakery, "it takes card payments too"]) === "critical");
+check("a saved request that is a whole-word start of a longer turn matches it", requestStakes("play", { request: "Build a booking page", stakes: "product" }, ["Build a booking page for my bakery's customers, with reminders"]) === "product");
+check("a saved request matches whole words only", savedForRequest({ request: "Build me a tool" }, ["Build me a toolchain for our CI pipeline"]) === false && savedForRequest({ request: "Build me a tool" }, ["Build me a tool, please"]) === true);
+check("a request cut at the stored 4,000 characters still matches mid-word", (() => { const long = "Build a page " + "x".repeat(4100); return savedForRequest({ request: long.slice(0, 4000) }, [long]); })());
+check("the floor comes from the request, so a later answer (\"the middle one\", \"I'll pay $50\") can neither lower nor raise it", requestStakes("product", null, ["Build me a website for my bakery", "I'll pay $50"]) === "product");
+check("the opening message is read, never the answer: \"I'll pay $50\" on the budget-answer turn reads nothing", openingStakes(["Build me a website for my bakery", "I'll pay $50"], "I'll pay $50", "critical") === "product");
+check("on the opening turn its own reading is used as is", openingStakes(["Build me a website for my bakery"], "Build me a website for my bakery", "product") === "product" && openingStakes(null, "Make me a game", "play") === "play");
+check("a saved state for another request lends nothing, whatever its tier", requestStakes("play", { request: "Build a checkout page that charges cards", stakes: "critical" }, ["Build me a game for my kids, under $10"]) === "play");
 
 console.log("doors — code decides, the model can only add caution:");
 check("sending emails is one-way", doorFor({ title: "Send the newsletter to subscribers", shows: "", doneWhen: [] }).door === "one-way");
@@ -242,6 +260,7 @@ const ok5 = settleBudget({ words: "Build a game, keep it under $5.", stakes: "pl
 check("their marked amount settles it, in their words", ok5.ok && ok5.budget.cents === 500 && ok5.budget.source === "your words" && ok5.budget.words === "Build a game, keep it under $5.");
 check("the model's reading must be an amount they said", (() => { const r = settleBudget({ words: "under $5", stakes: "play", modelDollars: 50 }); return !r.ok && r.reason === "not-their-words"; })());
 check("no amount at all: ask", (() => { const r = settleBudget({ words: "Build a game", stakes: "play" }); return !r.ok && r.reason === "missing"; })());
+check("with no tier for the question, the card's tier reads the answer (as before)", (() => { const r = settleBudget({ words: "Build a page", answer: "the middle one", stakes: "product" }); return r.ok && r.budget.cents === 5000; })());
 check("an unmarked price alone is never taken as the budget", (() => { const r = settleBudget({ words: "a lemonade game where lemonade costs $2.50", stakes: "play" }); return !r.ok && r.reason === "ambiguous"; })());
 check("…but the model can say it is (when they did mean it)", settleBudget({ words: "Do it for $2.50", stakes: "play", modelDollars: 2.5 }).ok);
 check("their answer settles it as 'your answer'", (() => { const r = settleBudget({ words: "Build a game", answer: "the middle one", stakes: "play", modelDollars: 5 }); return r.ok && r.budget.source === "your answer" && r.budget.cents === 500; })());

@@ -23,6 +23,7 @@
 import { durableBoard as board, ensureBoardReady } from "../src/lib/board-store.server";
 import { getSql } from "../src/lib/db";
 import { startCodeProject, advanceCodeProject, readCodeProject, ownerActs, listCodeProjects } from "../src/lib/buzzy/codeMonkey.server";
+import { reviewPolicy } from "../src/lib/buzzy/codeMonkey";
 
 process.env.BZ_CODE_HARNESS = "claude_code";
 process.env.BZ_CODE_REVIEW_HARNESS = "codex";
@@ -74,6 +75,37 @@ async function main() {
   });
   check("refused with reasons", !vague.ok && vague.code === "invalid" && vague.problems.length >= 2, vague);
   check("…including the missing why", !vague.ok && vague.code === "invalid" && vague.problems.some((p) => /why they want it/i.test(p)));
+
+  console.log("one mode's reading of the request is a floor under the card (raise, never lower):");
+  {
+    // An account of its own, so these projects never appear in this one's "look first".
+    const floorUser = `${user}_floor`;
+    const floorWords = "Build me a page that lists my reading notes so I can search them. Keep it under $10.";
+    const floorCard = {
+      making: "a page for my reading notes",
+      why: "so I can find a note again in seconds",
+      forWhom: "me",
+      outcome: "I find any note by typing a word",
+      doneWhen: ["Typing a word shows only the notes that have it"],
+      stakes: "play",
+    };
+    const floorSlices = [{ key: "s1", title: "Search my notes", shows: "type a word in the box", doneWhen: ["Typing a word shows only matching notes"] }];
+    const raised = await startCodeProject(sql, floorUser, { words: floorWords, budgetDollars: 10, card: floorCard, slices: floorSlices, minStakes: "product" });
+    check(
+      "a play card on a request one mode read as product becomes product, and says why",
+      raised.ok && raised.project.card.stakes === "product" && raised.project.stakesRaisedFrom === "play" && /read the request as product work/.test(raised.project.card.stakesWhy),
+      raised.ok ? { stakes: raised.project.card.stakes, why: raised.project.card.stakesWhy, from: raised.project.stakesRaisedFrom } : raised,
+    );
+    check("…and its steps get product care (a video of it working, which play work does not ask for)", raised.ok && reviewPolicy(raised.project.card.stakes, "two-way").proof.includes("video") && !reviewPolicy("play", "two-way").proof.includes("video"));
+    const kept = await startCodeProject(sql, floorUser, { words: floorWords, budgetDollars: 10, card: { ...floorCard, stakes: "product" }, slices: floorSlices, minStakes: "play" });
+    check("a lower reading never lowers the card", kept.ok && kept.project.card.stakes === "product" && !kept.project.stakesRaisedFrom, kept.ok ? kept.project.card : kept);
+    const plain = await startCodeProject(sql, floorUser, { words: floorWords, budgetDollars: 10, card: floorCard, slices: floorSlices });
+    check("with no reading handed over the card is settled as before", plain.ok && plain.project.card.stakes === "play" && !plain.project.stakesRaisedFrom, plain.ok ? plain.project.card : plain);
+    const ownWhy = await startCodeProject(sql, floorUser, { words: floorWords, budgetDollars: 10, card: { ...floorCard, stakesWhy: "just for me" }, slices: floorSlices, minStakes: "critical" });
+    check("the model's own reason is kept beside BeeZilla's", ownWhy.ok && ownWhy.project.card.stakes === "critical" && /^just for me; BeeZilla read the request as critical work/.test(ownWhy.project.card.stakesWhy), ownWhy.ok ? ownWhy.project.card.stakesWhy : ownWhy);
+    const both = await startCodeProject(sql, floorUser, { words: "Build a booking page my customers use to book a table. Keep it under $10.", budgetDollars: 10, card: { ...floorCard, making: "a booking page for my customers", stakes: "play" }, slices: floorSlices, minStakes: "critical" });
+    check("raised by the words and by the reading: both reasons, the highest tier", both.ok && both.project.card.stakes === "critical" && both.project.stakesRaisedFrom === "play" && /customers|other people/i.test(both.project.card.stakesWhy) && /read the request as critical work/.test(both.project.card.stakesWhy), both.ok ? both.project.card : both);
+  }
 
   console.log("1. a bedtime game (play):");
   const words = "Can you build a bedtime adventure game for my kids? They're 8 and 10. Keep it under $20.";
