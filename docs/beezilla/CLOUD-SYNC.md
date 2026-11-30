@@ -127,3 +127,6 @@ BeeZilla and every Zilla agent know it. Questions about it get the verified answ
   would hold their writes for the length of the build, so 0085 does not).
 - Changes that do not move `updated_at` (a conversation's one-line summary) come down with the
   next change that does.
+- The "oldest open transaction" horizon sees this app's own database role (both services share
+  it). A row written by hand under another role inside a long transaction is not guarded; a
+  commit-ordered change log would remove that limit.

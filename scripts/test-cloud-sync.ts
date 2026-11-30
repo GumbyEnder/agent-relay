@@ -531,7 +531,7 @@ const L = "local_owner";     // the same person, on their computer
     await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l4', 'user', 'Tuesday: something private')`;
     await h`UPDATE buzzy_sessions SET title = 'My week' WHERE id = 'sess_l4'`;
     const r = await acceptOffer(h, L, first, deps);
-    truthy(/^Pushed to the cloud: “My week”/.test(r.text) && /still only on this computer/.test(r.text), r.text);
+    truthy(/^Pushed to the cloud: “My week”/.test(r.text) && /Still only on this computer, because it changed after I asked: 1 message, its name/.test(r.text), r.text);
     eq((await c`SELECT title FROM buzzy_sessions WHERE id = 'sess_l4'`)[0], { title: "Diary" }, "the name the question showed");
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content = 'Monday'"), 1);
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content LIKE 'Tuesday%'"), 0, "the private line stayed here");

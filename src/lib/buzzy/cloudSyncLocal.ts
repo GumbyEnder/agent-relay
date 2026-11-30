@@ -1040,9 +1040,12 @@ async function rowsOf(sql: Sql, userId: string, unit: { kind: string; id: string
     for (const f of kept) files.add(Number(f.id));
     const msgs = await sql<Row>`
       SELECT * FROM buzzy_chat_messages m WHERE m.user_id = ${userId} AND m.session_id = ${unit.id}
+        AND COALESCE(m.model, '') <> 'cloud-sync'
         AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = ${userId} AND x.kind = 'message'
                         AND x.local_key = ('["' || m.id::text || '"]'))
       ORDER BY m.created_at ASC, m.id ASC`;
+    // (Talk about pushing — BeeZilla's question and the answer to it, marked 'cloud-sync' — stays
+    // here: it is housekeeping, and the question counts exactly the messages that go.)
     for (const m of msgs) {
       const values: Row = { job_id: m.job_id, session_id: m.session_id, role: m.role, content: m.content, model: m.model, created_at: m.created_at };
       filesNamed(values, files);
@@ -1211,21 +1214,11 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
   const manifest = frozen ?? (await collect(sql, userId, units));
   const rows: Outgoing[] = [];
-  for (const frozenRow of Array.isArray(manifest.rows) ? manifest.rows : []) {
-    let r = frozenRow;
+  for (const r of Array.isArray(manifest.rows) ? manifest.rows : []) {
     if (!r || !KIND[r.kind]) continue;
     const m = maps.get(r.kind + " " + r.local);
     if (m && m.state === "same" && m.local_hash && m.local_hash === r.hash) continue; // already the same in the cloud
     if (frozen && !(await stillHere(sql, userId, r))) continue; // deleted here since the question
-    // A conversation still called "New session" when it was asked about gets the name BeeZilla
-    // gave it a moment later (made from the very messages being pushed), not a stale placeholder.
-    if (frozen && r.kind === "conversation" && r.values?.title === "New session") {
-      const now = await readHere(sql, userId, KIND.conversation!, keyValues(r.local));
-      if (now?.title && now.title !== "New session") {
-        const values = { ...r.values, title: now.title };
-        r = { ...r, values, hash: rowHash(KIND.conversation!, values) };
-      }
-    }
     rows.push(r);
   }
   const files: FrozenFile[] = (Array.isArray(manifest.files) ? manifest.files : [])
@@ -1399,8 +1392,10 @@ export async function acceptOffer(sql: Sql, userId: string, offerId: string, dep
   if (!offer.manifest) return { text: "That question can't be answered any more, so nothing was pushed. Ask me again." };
   const r = await pushUnits(sql, userId, { manifest: offer.manifest }, { confirm: true }, deps);
   if (!r.ok) return { text: r.error };
+  // Say exactly what stayed (a new name, a message written after the question), not just "something".
   const still = (await onlyHere(sql, userId)).filter((u) => offer.manifest!.units.some((m) => m.kind === u.kind && m.id === u.id));
-  return { text: r.said + (still.length ? " What changed after I asked is still only on this computer; ask me again to push it too." : "") };
+  const what = still.map((u) => u.detail.replace(/^(Made|Changed) here:?\s*/, "")).filter(Boolean).join("; ");
+  return { text: r.said + (still.length ? ` Still only on this computer, because it changed after I asked: ${what || "a change"}. Ask me again to push it too.` : "") };
 }
 
 // ── Showing it ─────────────────────────────────────────────────────────────

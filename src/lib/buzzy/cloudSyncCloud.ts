@@ -236,7 +236,10 @@ async function openSince(sql: Sql): Promise<string | null> {
   try {
     const rows = await sql.query<{ h: string | null }>(
       `SELECT to_char(min(xact_start) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS h
-       FROM pg_stat_activity WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()`);
+       FROM pg_stat_activity
+       WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid() AND usename = current_user`);
+    // Only this app's own database role writes BeeZilla's rows, and its sessions are always fully
+    // visible to it; another role's (an admin's psql) are not guarded (docs/beezilla/CLOUD-SYNC.md).
     return rows[0]?.h ?? null;
   } catch (e) {
     if (dbSource === "pglite") return null;
