@@ -44,15 +44,16 @@
  *    colony to add to it, between two to reorder, out to a gap to leave. A colony opens and
  *    closes like a folder. Everything here is also a button: the agent's Edit window has a
  *    Colony choice, and a colony has its own Edit window (name, purpose, ungroup).
- *  - The Hive (owner: "The sidebar opens up above Bzilla. You can scroll up and down the
- *    sidebar to see maybe hundreds of agents. When it scrolls above Bzilla, you see something
- *    called Hive… If you click on it, you can see your agents talking to each other to get
- *    things done, agent-to-agent chat, and observe it happening in the background: a window of
- *    chats that say 'Bunnyzilla asked Bzilla for this.'"). The Hive is the first row of the
- *    strip, scrolled out of sight above BeeZilla until you scroll up (a small "Hive" label at
- *    the top says so, and pressing it scrolls there). Pressing it opens a window beside the
- *    strip that shows what the agents asked each other and what came back; it is not a modal,
- *    so the page stays usable, it updates while it is open, and only Esc or its X closes it.
+ *  - Bots talking to each other are kept in sessions, with both faces (owner, 2026-11-30: "We
+ *    are going to destroy the future where the agents can see the chats they have with one
+ *    another in something called hive above the bots -- instead we will keep these in sessions
+ *    -- Make it so that bots can speak with one another, and that when they do, they see each
+ *    other's face. Like not the bots, but you will see in the session."). There is no Hive row
+ *    and no Hive window any more. When one bot asks another, Talk shows the exchange in the
+ *    conversation with the two faces (talk.html), and every list of sessions shows the faces of
+ *    the bots that spoke in it: the panel below, Talk's sessions drawer, the History tab. This
+ *    file draws those faces for everyone (BeeZillaAgents.faces / fillFaces), from the same
+ *    pictures as the strip.
  *  - "Edit" (the ⋯ button, or a right-click) changes the name, job, face, colour and size,
  *    or removes the agent. It is a dialog that only Esc or its X closes (no click-outside
  *    close, ever), and its box can be pulled bigger by the corner.
@@ -95,7 +96,6 @@
   var LS_OPEN = "bz.agents.open";
   var LS_W = "bz.agents.w";
   var TALK = "/buzzy/talk";
-  var HIVE_API = "/api/buzzy/hive";
   var BRAIN_API = "/api/buzzy/brain";
   var PANEL_W = 300;
   var PANEL_MIN = 240;
@@ -123,7 +123,6 @@
     layout: [],           // the top-level order: [{ type: "agent"|"colony", id }]
     colors: [],
     creatures: [],
-    hive: { open: false, messages: [], lastId: 0, timer: 0, atBottom: true },
     open: false,
     width: OPEN_W,
     current: "bzilla",    // the id of the agent whose conversation is open ("bzilla" for none)
@@ -134,7 +133,7 @@
     highlight: null,      // the ids of the bots lit up for the folder in view (null: none)
     folderSeq: 0,
   };
-  var rail = null, scroll = null, inner = null, peek = null, hiveWin = null, list = null, addRow = null, addBtn = null, toggleBtn = null, edge = null, msgEl = null, tab = null;
+  var rail = null, scroll = null, inner = null, list = null, addRow = null, addBtn = null, toggleBtn = null, edge = null, msgEl = null, tab = null;
   var modal = null, modalOpener = null;
   var panel = null, panelHead = null, panelBody = null, panelEdge = null;
   var retryTimer = 0, msgTimer = 0;
@@ -158,19 +157,6 @@
   var ICON_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
   var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
-  // Three cells of a honeycomb, drawn from their centres so the corners are exact.
-  function hexPath(cx, cy, r) {
-    var pts = [];
-    for (var k = 0; k < 6; k++) {
-      var a = (Math.PI / 180) * (60 * k - 30);
-      pts.push((cx + r * Math.cos(a)).toFixed(2) + " " + (cy + r * Math.sin(a)).toFixed(2));
-    }
-    return "M" + pts.join("L") + "Z";
-  }
-  var ICON_HIVE = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-    '<path d="' + hexPath(8.3, 8.4, 4.6) + '" opacity="0.55"/>' +
-    '<path d="' + hexPath(15.7, 8.4, 4.6) + '" opacity="0.8"/>' +
-    '<path d="' + hexPath(12, 14.8, 4.6) + '"/></svg>';
   function safeImage(src) { return typeof src === "string" && /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(src) ? src : "/buzzy/zillas/bee.webp"; }
   function safeColor(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#ffd40d"; }
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
@@ -284,7 +270,6 @@
     var keepColony = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-colony") : null;
     var scrolled = scroll ? scroll.scrollTop : 0;
     list.textContent = "";
-    list.appendChild(hiveRow());
     if (S.bzilla) list.appendChild(rowFor(S.bzilla, null));
     // The order is the server's layout: agents and colonies together; an open colony shows
     // its agents under it. Anything the layout forgot (a stale answer) still shows, last.
@@ -305,7 +290,6 @@
     if (scroll) scroll.scrollTop = scrolled;
     if (keep) { var again = list.querySelector('[data-agent="' + keep + '"]'); if (again) again.focus({ preventScroll: true }); }
     else if (keepColony) { var c2 = list.querySelector('[data-colony="' + keepColony + '"]'); if (c2) c2.focus({ preventScroll: true }); }
-    paintPeek();
     root.setAttribute("data-bz-agent-count", String(S.agents.length));
   }
   // The strip shows faces only, so each face carries its words as a tooltip; opened, the
@@ -524,7 +508,6 @@
     var li = item.closest(".bzag-row");
     var aid = item.getAttribute("data-agent");
     var cid = item.getAttribute("data-colony");
-    if (item.getAttribute("data-hive")) return { li: li, first: true };                // nothing goes above BeeZilla
     if (aid === "bzilla") return { li: li, first: true };            // BeeZilla stays on top: under her is the first place
     if (cid) return { li: li, target: { colony: cid }, zone: zoneFor(e, li, !!drag.agent) };
     var a = byId(aid);
@@ -566,184 +549,58 @@
     });
   }
 
-  // ── the Hive ─────────────────────────────────────────────────────────────
-  // The first row of the strip, above BeeZilla. The strip opens scrolled so that BeeZilla is
-  // at the top and the Hive is just out of sight: scroll up to find it. (The scroll area
-  // always has that much room to scroll, however few agents there are.)
-  function hiveRow() {
-    var li = el("li", "bzag-row bzag-hive-row");
-    var item = el("div", "bzag-item bzag-hive", {
-      role: "button", tabindex: "0", "data-hive": "1",
-      "aria-label": "Hive, your agents talking to each other",
-    });
-    item.style.setProperty("--c", "var(--bz-accent)");
-    item.setAttribute("data-tip", "Hive: watch your agents ask each other for help.");
-    var slot = el("span", "bzag-slot");
-    var box = el("span", "bzag-hexbox");
-    box.appendChild(svg(ICON_HIVE));
-    slot.appendChild(box);
-    item.appendChild(slot);
-    var text = el("span", "bzag-text");
-    var name = el("span", "bzag-name"); name.textContent = "Hive";
-    var words = el("span", "bzag-role"); words.textContent = "your agents at work";
-    text.appendChild(name); text.appendChild(words);
-    item.appendChild(text);
-    li.appendChild(item);
-    return li;
-  }
-  function hiveHeight() {
-    var r = list && list.querySelector(".bzag-hive-row");
-    return r ? r.offsetHeight : 64;
-  }
-  function hideHiveAbove() {
-    if (!scroll) return;
-    scroll.style.setProperty("--hive-h", hiveHeight() + "px");
-    scroll.scrollTop = Math.min(hiveHeight(), Math.max(0, scroll.scrollHeight - scroll.clientHeight));
-    paintPeek();
-  }
-  // A small "Hive" label at the very top while the Hive is scrolled out of sight.
-  function paintPeek() {
-    if (!peek || !scroll) return;
-    peek.hidden = scroll.scrollTop <= 6;
-  }
-  function showHive() {
-    if (!scroll) return;
-    try { scroll.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" }); } catch { scroll.scrollTop = 0; }
-    var row = list.querySelector(".bzag-hive");
-    if (row) setTimeout(function () { row.focus({ preventScroll: true }); }, reduce ? 0 : 280);
-  }
-
-  function who(id) { return id === "bzilla" ? S.bzilla : byId(id); }
-  function hiveFace(id) {
-    var a = who(id);
-    if (a) return avatar(a, 30);
-    var av = el("span", "bzag-av");
-    av.style.setProperty("--s", "30px");
-    var b = el("span", "bzag-hexbox"); b.appendChild(svg(ICON_HIVE));
-    av.appendChild(b);
-    return av;
-  }
-  function clock(at) {
-    try { return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch { return ""; }
-  }
-  function hiveCard(m) {
-    if (m.kind === "note") {
-      var n = el("div", "bzh-note", { draggable: "true" });
-      n.textContent = m.body;
-      var t = el("time"); t.textContent = " · " + clock(m.at);
-      n.appendChild(t);
-      return n;
+  // ── two faces: the bots that spoke to each other ─────────────────────────
+  // Owner, 2026-11-30: "when they do, they see each other's face. Like not the bots, but you will
+  // see in the session. The two faces of a box that spoke to each other in session". The server
+  // says who spoke (agentTalk.ts: [{ id, name }], the conversation's own bot first) and this draws
+  // them with the strip's own pictures, overlapping, so a list row or a line in Talk shows at a
+  // glance which bots talked. A bot that has since been removed still shows, as a plain ring with
+  // its initial and its name in words.
+  if (window.BeeZillaPanels) window.BeeZillaPanels.register("agent", closePanel);
+  function partyBot(p) { return p && p.id ? (p.id === "bzilla" ? S.bzilla : byId(p.id)) : null; }
+  function faceOf(p, px) {
+    var a = partyBot(p);
+    if (a) {
+      var av = avatar(a, px);
+      av.style.setProperty("--c", safeColor(a.color));
+      return av;
     }
-    var asked = m.kind === "ask";
-    var card = el("article", "bzh-msg " + (asked ? "is-ask" : "is-answer"), { draggable: "true" });
-    var head = el("div", "bzh-head");
-    head.appendChild(hiveFace(m.fromId));
-    var line = el("span", "bzh-line");
-    var from = el("b"); from.textContent = m.fromName || "An agent";
-    var verb = el("span"); verb.textContent = asked ? " asked " : " answered ";
-    var to = el("b"); to.textContent = m.toName || "an agent";
-    line.appendChild(from); line.appendChild(verb); line.appendChild(to);
-    head.appendChild(line);
-    var when = el("time"); when.textContent = clock(m.at);
-    head.appendChild(when);
-    var body = el("p", "bzh-body"); body.textContent = m.body;
-    card.appendChild(head); card.appendChild(body);
-    card.addEventListener("dragstart", function (e) {
-      try {
-        e.dataTransfer.setData("application/x-beezilla-card", JSON.stringify({ kind: "note", title: (m.fromName || "An agent") + (asked ? " asked " : " answered ") + (m.toName || "an agent"), body: m.body }));
-        e.dataTransfer.effectAllowed = "copy";
-      } catch { /* best effort */ }
+    var gone = el("span", "bzag-av bzag-gone");
+    gone.style.setProperty("--s", px + "px");
+    var ring = el("span", "bzag-ring");
+    var f = el("span", "bzag-face bzag-initial");
+    f.textContent = (String((p && p.name) || "?").trim().charAt(0) || "?").toUpperCase();
+    ring.appendChild(f);
+    gone.appendChild(ring);
+    return gone;
+  }
+  function namesOf(list) {
+    var names = list.map(function (p) { var a = partyBot(p); return (a && a.name) || (p && p.name) || "An agent"; });
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
+  }
+  // Up to three faces, overlapping, and "+2" for the rest. Labelled with their names in words.
+  function facesEl(list, px) {
+    var who = (Array.isArray(list) ? list : []).filter(function (p) { return p && p.id; });
+    // Several faces in one row keep only the faces themselves (no corner Zilla), each on its own disc.
+    var box = el("span", "bz-faces" + (who.length > 1 ? " bz-faces-many" : ""), { role: "img" });
+    box.style.setProperty("--s", (px || 24) + "px");
+    box.setAttribute("aria-label", who.length > 1 ? namesOf(who) + " spoke here" : namesOf(who));
+    who.slice(0, 3).forEach(function (p) { box.appendChild(faceOf(p, px || 24)); });
+    if (who.length > 3) box.appendChild(words("span", "bz-faces-more", "+" + (who.length - 3)));
+    return box;
+  }
+  // A page can leave <span data-bz-faces='[{"id":…,"name":…}]' data-bz-px="24"></span> where faces
+  // belong (Talk builds its conversation as text); this fills each one, and fills them all again
+  // once the strip knows the person's bots, so a face drawn before that is drawn right.
+  function fillFaces(scope) {
+    var at = scope && scope.querySelectorAll ? scope : document;
+    Array.prototype.forEach.call(at.querySelectorAll("[data-bz-faces]"), function (n) {
+      var list;
+      try { list = JSON.parse(n.getAttribute("data-bz-faces") || "[]"); } catch { list = []; }
+      var px = parseInt(n.getAttribute("data-bz-px") || "", 10) || 24;
+      n.textContent = "";
+      n.appendChild(facesEl(list, px));
     });
-    return card;
-  }
-  function paintHive() {
-    if (!hiveWin) return;
-    var feed = hiveWin.querySelector(".bzh-feed");
-    var empty = hiveWin.querySelector(".bzh-empty");
-    var msgs = S.hive.messages;
-    empty.hidden = msgs.length > 0;
-    feed.textContent = "";
-    msgs.forEach(function (m) { feed.appendChild(hiveCard(m)); });
-    if (S.hive.atBottom) feed.scrollTop = feed.scrollHeight;
-  }
-  function loadHive(first) {
-    var url = HIVE_API + (S.hive.lastId && !first ? "?after=" + S.hive.lastId : "");
-    return api("GET", url).then(function (res) {
-      if (!res.ok || !Array.isArray(res.body.messages)) return;
-      var got = res.body.messages;
-      if (first) S.hive.messages = got;
-      else if (got.length) S.hive.messages = S.hive.messages.concat(got).slice(-200);
-      else return;
-      S.hive.lastId = S.hive.messages.length ? S.hive.messages[S.hive.messages.length - 1].id : 0;
-      paintHive();
-    }).catch(function () { /* the next tick tries again */ });
-  }
-  function onHiveKey(e) {
-    if (e.key !== "Escape" || !hiveWin) return;
-    // A dialog on top closes first; the Hive window waits for its own Esc.
-    if (modal && modal.classList.contains("open")) return;
-    e.preventDefault();
-    closeHive();
-  }
-  function closeHive() {
-    if (!hiveWin) return;
-    clearInterval(S.hive.timer);
-    S.hive.timer = 0;
-    hiveWin.remove();
-    hiveWin = null;
-    S.hive.open = false;
-    root.classList.remove("bz-hive-panel");
-    document.removeEventListener("keydown", onHiveKey, true);
-    var row = list && list.querySelector(".bzag-hive");
-    if (row) row.focus({ preventScroll: true });
-  }
-  // The window of chats. Not a modal: the page behind it stays usable, so you can watch the
-  // agents work while you carry on. Only its X or Esc closes it, and its corner resizes it.
-  if (window.BeeZillaPanels) {
-    window.BeeZillaPanels.register("hive", closeHive);
-    window.BeeZillaPanels.register("agent", closePanel);
-  }
-  function openHive() {
-    if (hiveWin) { hiveWin.focus(); return; }
-    if (window.BeeZillaPanels) window.BeeZillaPanels.open("hive");
-    root.classList.add("bz-hive-panel");
-    hiveWin = el("section", "", { id: "bzHive", role: "dialog", "aria-label": "Hive: your agents talking to each other", tabindex: "-1", "data-bz-resize": "e s se", "data-bz-resize-key": "hive", "data-bz-resize-min": "320 240" });
-    var head = el("div", "bzh-top");
-    var ico = el("span", "bzag-hexbox"); ico.appendChild(svg(ICON_HIVE));
-    head.appendChild(ico);
-    var ttl = el("div", "bzh-title");
-    var h = el("h2"); h.textContent = "Hive";
-    var sub = el("p"); sub.textContent = "Your agents asking each other for help. Newest at the bottom.";
-    ttl.appendChild(h); ttl.appendChild(sub);
-    head.appendChild(ttl);
-    var x = el("button", "bzh-x", { type: "button", "aria-label": "Close the Hive" });
-    x.innerHTML = "&#10005;";
-    head.appendChild(x);
-    hiveWin.appendChild(head);
-    var feed = el("div", "bzh-feed", { role: "log", "aria-live": "polite", tabindex: "0" });
-    hiveWin.appendChild(feed);
-    var empty = el("p", "bzh-empty");
-    empty.textContent = "Nothing here yet. When one of your agents asks BeeZilla, or BeeZilla asks one of them, to get something done, you can watch it here.";
-    hiveWin.appendChild(empty);
-    document.body.appendChild(hiveWin);
-    if (window.ResizeObserver) {
-      var observedHive = hiveWin;
-      var hiveSizeObserver = new ResizeObserver(function () {
-        if (!observedHive.isConnected) { hiveSizeObserver.disconnect(); return; }
-        if (!phone.matches) root.style.setProperty("--bz-hive-w", observedHive.getBoundingClientRect().width + "px");
-      });
-      hiveSizeObserver.observe(hiveWin);
-    }
-    S.hive.open = true;
-    S.hive.atBottom = true;
-    feed.addEventListener("scroll", function () { S.hive.atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 24; });
-    x.addEventListener("click", closeHive);
-    document.addEventListener("keydown", onHiveKey, true);
-    paintHive();
-    loadHive(true);
-    S.hive.timer = setInterval(function () { loadHive(false); }, 4000);
-    window.addEventListener("bz:hive", function again() { if (!hiveWin) { window.removeEventListener("bz:hive", again); return; } loadHive(false); });
-    hiveWin.focus({ preventScroll: true });
   }
 
   // ── the panel: an agent's folders and its History ────────────────────────
@@ -869,10 +726,27 @@
     return sec;
   }
   function sessionButton(sess) {
-    var b = el("button", "bzap-chat", { type: "button", "data-session": sess.id, draggable: "true" });
-    b.appendChild(words("span", "bzap-chat-title", sess.title || "Conversation"));
-    b.appendChild(words("span", "bzap-chat-sub", [ago(sess.updatedAt), sess.summary].filter(Boolean).join(" · ")));
-    b.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: String(sess.title || "Conversation").slice(0, 120), body: String(sess.summary || "").slice(0, 600) }));
+    // A session where one bot asked another wears both faces (agentTalk.ts says who spoke).
+    var talked = Array.isArray(sess.faces) && sess.faces.length > 1;
+    var b = el("button", "bzap-chat" + (talked ? " bzap-talked" : ""), { type: "button", "data-session": sess.id, draggable: "true" });
+    var title = words("span", "bzap-chat-title", sess.title || "Conversation");
+    var sub = words("span", "bzap-chat-sub", [ago(sess.updatedAt), sess.summary].filter(Boolean).join(" · "));
+    if (talked) {
+      b.appendChild(facesEl(sess.faces, 26));
+      var text = el("span", "bzap-chat-text");
+      text.appendChild(title);
+      text.appendChild(sub);
+      b.appendChild(text);
+    } else {
+      b.appendChild(title);
+      b.appendChild(sub);
+    }
+    var gist = String(sess.summary || "").slice(0, 600);
+    b.setAttribute("data-bz-card", JSON.stringify({
+      kind: "note",
+      title: String(sess.title || "Conversation").slice(0, 120),
+      body: talked ? (namesOf(sess.faces) + " spoke here." + (gist ? " " + gist : "")).slice(0, 600) : gist,
+    }));
     return b;
   }
   function renderPanel() {
@@ -895,7 +769,7 @@
     if (!d) { panelBody.appendChild(words("p", "bzap-note", "Loading " + name + "'s conversations…")); return; }
     if (d.error) { panelBody.appendChild(words("p", "bzap-note", d.error)); return; }
     var bz = isBz(a);
-    var hist = section("History", bz ? "Your recent conversations with BeeZilla." : "Your recent conversations with " + name + ".");
+    var hist = section("History", bz ? "Your recent sessions with BeeZilla, and the ones she spoke in." : "Your recent sessions with " + name + ", and the ones it spoke in.");
     var hs = Array.isArray(d.history) ? d.history.slice().sort(function (a, b) { return Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0); }) : [];
     if (!hs.length) hist.appendChild(words("p", "bzap-note", "No conversations yet. Press Talk to " + name + " at the top to start one."));
     else {
@@ -957,7 +831,7 @@
   }
   function onPanelKey(e) {
     if (e.key !== "Escape" || !S.panel.open || e.defaultPrevented) return;
-    if ((modal && modal.classList.contains("open")) || hiveWin || document.querySelector(".bzb-modal")) return;
+    if ((modal && modal.classList.contains("open")) || document.querySelector(".bzb-modal")) return;
     // The workshop sits over everything, so Esc while it is open closes it, not the panel.
     if (document.querySelector("#bzCodeMonkey.is-open")) return;
     var t = e.target;
@@ -1013,13 +887,6 @@
     addBtn.appendChild(plusText);
     addRow.appendChild(addBtn);
     inner.appendChild(addRow);
-    // "Hive" at the very top while the Hive is scrolled out of sight above BeeZilla.
-    peek = el("button", "bzag-peek", { type: "button", "aria-label": "Show the Hive, above BeeZilla" });
-    peek.hidden = true;
-    var pk = el("span", "bzag-peek-ico"); pk.appendChild(svg(ICON_HIVE));
-    var pt = el("span"); pt.textContent = "Hive";
-    peek.appendChild(pk); peek.appendChild(pt);
-    rail.appendChild(peek);
     rail.appendChild(scroll);
 
     msgEl = el("p", "bzag-msg", { role: "status", "aria-live": "polite" });
@@ -1105,10 +972,8 @@
   function openAgent(a, opts) {
     if (!a) return;
     if (phone.matches) closeDrawer();
-    // Its folders and History, beside the strip (the panel). From a link (?agent=) too.
-    // Switching back to BeeZilla while reading the Hive changes the speaker,
-    // but keeps the ongoing exchange visible instead of opening another panel.
-    if (!(opts && opts.workshop) && !(isBz(a) && hiveWin)) openPanel(isBz(a) ? "bzilla" : a.id);
+    // Its sessions, beside the strip (the panel). From a link (?agent=) too.
+    if (!(opts && opts.workshop)) openPanel(isBz(a) ? "bzilla" : a.id);
     var sh = window.BeeZillaShell;
     var moved = sh && sh.go ? Promise.resolve(sh.go(TALK)) : Promise.resolve();
     moved.then(whenTalk).then(function (talk) {
@@ -1326,9 +1191,7 @@
       var more = e.target.closest && e.target.closest(".bzag-more");
       if (more && more.getAttribute("data-more-colony")) { var mc = colonyById(more.getAttribute("data-more-colony")); if (mc) colonyDialog({ colony: mc, opener: more }); return; }
       if (more) { var m = byId(more.getAttribute("data-more")); if (m) editDialog(m, more); return; }
-      if (e.target.closest && e.target.closest(".bzag-peek")) { showHive(); return; }
       var item = e.target.closest && e.target.closest(".bzag-item");
-      if (item && item.getAttribute("data-hive")) { openHive(); return; }
       if (item && item.getAttribute("data-colony")) { toggleColony(item.getAttribute("data-colony")); return; }
       if (item) { var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
       if (e.target.closest(".bzag-add")) { add(); return; }
@@ -1340,7 +1203,6 @@
     });
     rail.addEventListener("keydown", function (e) {
       var item = e.target.closest && e.target.closest(".bzag-item");
-      if (item && item.getAttribute("data-hive") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHive(); return; }
       if (item && item.getAttribute("data-colony") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleColony(item.getAttribute("data-colony")); return; }
       if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1402,7 +1264,6 @@
     });
     closeBtn.addEventListener("click", closeDrawer);
     tab.addEventListener("click", openDrawer);
-    scroll.addEventListener("scroll", paintPeek);
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && root.classList.contains("bz-agents-drawer") && !(modal && modal.classList.contains("open"))) { closeDrawer(); }
     });
@@ -1858,11 +1719,13 @@
     window.addEventListener("bz:agents", function () {
       load().then(function () { if (S.panel.open) loadPanel(S.panel.agentId); });
     });
+    // Bots talked to each other in a turn (voice-stage.js): the open panel lists that session now.
+    window.addEventListener("bz:talked", function () { if (S.panel.open) loadPanel(S.panel.agentId); });
     load().then(function () {
       if (!rail) return;
       root.classList.add("bz-has-agents");
       setOpen(open, true);
-      hideHiveAbove();
+      fillFaces(document);
       if (wanted) {
         try { window.history.replaceState({}, "", TALK); } catch { /* best effort */ }
         openAgent(byId(wanted), { fromUrl: true });
@@ -1880,7 +1743,10 @@
     update: update,
     noteSession: noteSession,
     refresh: load,
-    hive: openHive,
+    // Faces of the bots that spoke to each other: an element for [{ id, name }, …], or fill every
+    // [data-bz-faces] placeholder under a node (agentTalk.ts says who spoke).
+    faces: function (list, px) { return facesEl(list, px); },
+    fillFaces: fillFaces,
     // The panel (folders and History) and the Memory tab's way back in.
     panel: function (id) { openPanel(id || S.current || "bzilla"); },
     closePanel: closePanel,

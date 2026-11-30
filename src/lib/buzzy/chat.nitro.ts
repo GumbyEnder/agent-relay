@@ -44,7 +44,6 @@
  *   PATCH /api/buzzy/agents/colonies/:id — change its name, purpose or whether it is open
  *   DELETE /api/buzzy/agents/colonies/:id — ungroup it (its agents stay, in its place)
  *   PUT  /api/buzzy/agents/layout   — the whole order and who is in which colony ({ items })
- *   GET  /api/buzzy/hive            — what the agents asked each other, and what came back (?after=<id>, ?limit=)
  *   GET  /api/buzzy/brain           — the brain: every folder and thing in it, A to Z (tidies when due)
  *   GET  /api/buzzy/brain/folder    — one folder (?path=): the bots that work there, its recent conversations
  *   GET  /api/buzzy/brain/agent/:id — an agent's folders (lit on top, grey below) and its History
@@ -63,7 +62,7 @@ import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRec
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
-import { hiveRoute } from "./hive";
+import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
@@ -947,13 +946,17 @@ export default defineEventHandler(async (event) => {
       try { pictures = await conversationPictures(sql, user.id, sessionId); }
       catch { /* an older schema: the conversation still opens */ }
     }
+    const messages = rows.map((r) => ({
+      jobId: ("job_id" in r && typeof r.job_id === "string") ? r.job_id : null,
+      role: String(r.role),
+      content: r.content,
+      createdAt: r.created_at,
+    }));
+    // What the bots said to each other in it (agentTalk.ts), each with the reply it was asked for:
+    // the conversation shows it there again, with both bots' faces (owner, 2026-11-30).
+    const talks = sessionId ? await talksIn(sql, user.id, sessionId) : [];
     return {
-      messages: rows.map((r) => ({
-        jobId: ("job_id" in r && typeof r.job_id === "string") ? r.job_id : null,
-        role: r.role,
-        content: r.content,
-        createdAt: r.created_at,
-      })),
+      messages: talks.length ? attachTalks(messages, talks) : messages,
       slots,
       agentId,
       pictures,
@@ -2064,6 +2067,7 @@ export default defineEventHandler(async (event) => {
       onTool?: (e: { name: string; state: "running" | "done" | "failed"; ms?: number }) => void;
       onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
       onFlow?: (f: FlowStep) => void;
+      onTalk?: (e: TalkEvent) => void;
     }) =>
       withLlmOverride(ownKey, () => chatLoop({
         userId,
@@ -2091,6 +2095,9 @@ export default defineEventHandler(async (event) => {
         onTool: (e) => { turnTools.push(e); opts?.onTool?.(e); },
         onStage: (st) => { turnStages.push({ ...st, atMs: Date.now() - turnStarted }); opts?.onStage?.(st); },
         onFlow: opts?.onFlow,
+        // talk {state,thread,from,to,question,answer?}: one bot asking another, so the page shows
+        // both faces in the conversation while it happens (agentTalk.ts).
+        onTalk: opts?.onTalk,
         boardInstructions,
         boardView,
         pictureIds,
@@ -2148,6 +2155,8 @@ export default defineEventHandler(async (event) => {
               onStage: (st) => send("stage", st),
               // flow {kind,id,title,parent,state,url} — the live whiteboard.
               onFlow: (f) => send("flow", f),
+              // talk {state,thread,from,to,question,answer?} — one bot asking another, with both faces.
+              onTalk: (t) => send("talk", t),
             });
             send("done", result);
             if (result.timings) {
@@ -2222,6 +2231,7 @@ export default defineEventHandler(async (event) => {
               onTool: (e) => send("tool", e),
               onStage: (st) => send("stage", st),
               onFlow: (f) => send("flow", f),
+              onTalk: (t) => send("talk", t),
             });
             send("done", result);
           } catch (err) {
@@ -3713,27 +3723,6 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const out = await agentsRoute(sql, user.id, method, path.slice("/api/buzzy/agents".length), body);
-    setResponseStatus(event, out.status);
-    return out.body;
-  }
-
-  // ── /api/buzzy/hive — the Hive: what the Zilla agents asked each other ────
-  // Owner, 2026-11-21: "you can see your agents talking to each other to get things done,
-  // agent-to-agent chat, and observe it happening in the background". The window in the sidebar
-  // (public/buzzy/agents.js) polls this for the lines after the last one it has. It only reads,
-  // and only the signed-in person's own lines; the lines themselves are written by the agents'
-  // turns (hive.ts: ask_bzilla, ask_agent) and by notes, never by a request.
-  if (path === "/api/buzzy/hive" || path.startsWith("/api/buzzy/hive/")) {
-    const user = await getSessionUserFromHeaders(headersFromEvent(event));
-    if (!user) {
-      setResponseStatus(event, 401);
-      return { ok: false, error: "Sign in required", code: "signed_out" };
-    }
-    const sql = await getSql();
-    const out = await hiveRoute(sql, user.id, method, path.slice("/api/buzzy/hive".length), {
-      after: queryValue(fullPath, "after"),
-      limit: queryValue(fullPath, "limit"),
-    });
     setResponseStatus(event, out.status);
     return out.body;
   }
@@ -5781,6 +5770,10 @@ export default defineEventHandler(async (event) => {
           ORDER BY s.updated_at DESC
           LIMIT 100
         `;
+    // The bots that spoke to each other in each conversation (agentTalk.ts): a list shows their
+    // faces, the conversation's own bot first (owner, 2026-11-30: "you will see in the session…
+    // the two faces"). Only conversations where one bot asked another have it.
+    const talkers = await talkersIn(sql, user.id, rows.map((r) => String(r.id)));
     return {
       sessions: rows.map((r) => ({
         id: r.id,
@@ -5790,6 +5783,11 @@ export default defineEventHandler(async (event) => {
         companyId: typeof r.company_id === "string" ? r.company_id : null,
         // The Zilla agent this conversation is with (null: BeeZilla's own).
         agentId: typeof r.agent_id === "string" ? r.agent_id : null,
+        // Who spoke to whom in it, own bot first, when bots talked; absent otherwise.
+        faces: facesFor(
+          typeof r.agent_id === "string" ? { id: r.agent_id, name: "" } : BEEZILLA,
+          talkers.get(String(r.id)),
+        ),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         messageCount: Number(r.message_count),

@@ -601,7 +601,11 @@
         var focus = window.BeeZillaAgents && window.BeeZillaAgents.focus ? window.BeeZillaAgents.focus() : null;
         var who = focus && focus.agent;
         if (who && !historyAll) {
-          var theirs = sessions.filter(function (c) { return c.agentId === who.id; });
+          // Its own conversations, and the ones it spoke in when another bot asked it or it asked
+          // another (agentTalk.ts: `faces` names everyone who spoke).
+          var theirs = sessions.filter(function (c) {
+            return c.agentId === who.id || (Array.isArray(c.faces) && c.faces.some(function (f) { return f && f.id === who.id; }));
+          });
           var chip = document.createElement("div");
           chip.className = "ob-filter";
           chip.innerHTML = '<span>Conversations with <b></b></span><button type="button" data-all="1">Show everything</button>';
@@ -617,10 +621,15 @@
           var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
           // Drag a conversation onto the Idea Board: it lands as a note with its gist.
           var card = { kind: "note", title: String(c.title || "Conversation").slice(0, 120), body: String(c.summary || n || "").slice(0, 600) };
-          return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + esc(c.title || "Untitled conversation") + "</p>" +
+          // A conversation where bots talked to each other shows their faces (agents.js draws them).
+          var faces = Array.isArray(c.faces) && c.faces.length > 1
+            ? '<span class="ob-faces" data-bz-px="22" data-bz-faces="' + esc(JSON.stringify(c.faces)) + '"></span>'
+            : "";
+          return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
             '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
             '<div class="ob-item-tools"><button type="button" class="ob-go" data-open="' + i + '">Open</button></div></div>';
         }).join("");
+        if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
         listEl.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("[data-open]") : null;
           if (!b) return;

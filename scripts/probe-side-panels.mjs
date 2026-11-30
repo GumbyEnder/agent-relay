@@ -62,7 +62,7 @@ try {
   const measure = () => page.evaluate(() => {
     const b=document.querySelector('#obBoard'), p=document.querySelector('#bzCodeMonkey');
     const r=b?.getBoundingClientRect(), q=p?.getBoundingClientRect();
-    return {count:Number(!!document.querySelector('#bzCodeMonkey.is-open')) + Number(!!document.querySelector('#bzAgentPanel:not([hidden])')) + Number(!!document.querySelector('#bzHive')),
+    return {count:Number(!!document.querySelector('#bzCodeMonkey.is-open')) + Number(!!document.querySelector('#bzAgentPanel:not([hidden])')),
       boardVisible:!!b && !!r && r.width>0 && r.height>0 && getComputedStyle(b).display!=='none',
       boardRight:r?.right ?? null, workshopLeft:q?.left ?? null};
   });
@@ -84,21 +84,21 @@ try {
   console.log('Workshop board geometry (immediate, settled)', JSON.stringify({immediate,settled}));
   check('Code Monkey opens exactly one panel', settled.count === 1);
   check('Idea Board remains visible beside the workshop', settled.boardVisible && settled.boardRight <= settled.workshopLeft + 1);
-  await page.locator('#bzAgents .bzag-item[data-hive]').first().click();
-  await page.waitForSelector('#bzHive');
-  check('Hive closes the workshop', await page.locator('#bzCodeMonkey.is-open').count() === 0);
+  // There is no Hive any more (2026-11-30: bots talking to each other are kept in sessions);
+  // BeeZilla's own panel is the other side panel that takes the workshop's place.
+  await page.locator('#bzAgents .bzag-item[data-agent="bzilla"]').click();
+  await page.waitForSelector('#bzAgentPanel:not([hidden])');
+  check("BeeZilla's panel closes the workshop", await page.locator('#bzCodeMonkey.is-open').count() === 0 && await page.locator('#bzHive, .bzag-hive').count() === 0);
   const created = await page.evaluate(async () => {
     const r = await fetch('/api/buzzy/sessions', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({fresh:true})});
     return r.ok;
   });
   check('created a conversation to test history', created);
-  // Pressing BeeZilla while the Hive is open only changes who speaks (the Hive stays: probe-agent-hive
-  // #365). Opening another agent's panel is what closes the Hive: press the bunny.
+  // BeeZilla's panel was opened before that conversation existed: press the bunny, then BeeZilla,
+  // so her panel reads her sessions again.
   await page.locator('#bzAgents .bzag-item[data-agent]', { has: page.locator('.bzag-name', { hasText: /bunny/i }) }).first().click();
   await page.waitForSelector('#bzAgentPanel:not([hidden])');
-  check('agent panel closes Hive', await page.locator('#bzHive').count() === 0);
-  // The conversation made above is BeeZilla's: with the Hive closed, BeeZilla's press opens her panel.
-  await page.locator('#bzAgents .bzag-item[data-agent]').first().click();
+  await page.locator('#bzAgents .bzag-item[data-agent="bzilla"]').click();
   await page.waitForFunction(() => !/bunny/i.test(document.querySelector('#bzAgentPanel .bzap-name')?.textContent || 'bunny'), null, {timeout:15000});
   await page.waitForFunction(() => /History|No conversations/.test(document.querySelector('#bzAgentPanel')?.innerText || ''), null, {timeout:15000});
   await page.waitForSelector('#bzAgentPanel .bzap-chat', {timeout:15000});
@@ -149,10 +149,6 @@ try {
     const agent = await bounds('#bzAgentPanel', '.bzap-x', 0);
     check(`${viewport.width}: agent sheet covers the page and has its X`, agent.ok, agent);
     await page.locator('#bzAgentPanel .bzap-x').click();
-    await page.evaluate(() => window.BeeZillaAgents.hive());
-    const hive = await bounds('#bzHive', '.bzh-x', 'rail');
-    check(`${viewport.width}: Hive clears rail and has its X`, hive.ok, hive);
-    await page.locator('#bzHive .bzh-x').click();
     await page.evaluate(() => window.BeeZillaCodeMonkey.open());
     const workshop = await bounds('#bzCodeMonkey', '.bzcm-x', 'rail');
     check(`${viewport.width}: Workshop clears rail and has its X`, workshop.ok, workshop);

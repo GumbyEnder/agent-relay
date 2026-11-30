@@ -33,8 +33,8 @@ const asText = (part) => (typeof part === "string" ? part : String(part?.text ||
 const contentOf = (m) => (typeof m?.content === "string" ? m.content
   : Array.isArray(m?.content) ? m.content.map(asText).join(" ") : "");
 
-// The Hive's two delegations (probe-agent-hive.mjs): a turn that is offered ask_bzilla or
-// ask_agent calls it — that is what an agent asking for help looks like from the server's
+// Bots asking each other (probe-agent-talk.mjs): a turn that is offered ask_bzilla or
+// ask_agent calls it — that is what one bot asking another looks like from the server's
 // side — and the completion that follows the tool's result is the one the person sees, so it
 // says "Fake model reply" (the words the probe waits for). Everything else keeps echoing the
 // ask, which the new-conversation and colonies probes assert on. make_agent is here for

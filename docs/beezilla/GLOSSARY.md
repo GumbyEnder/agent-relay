@@ -41,7 +41,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **opportunities** | In Advocate: boards people share in Open that match your own work, with why | "recommendations", "matches" |
 | **Zilla agents** | The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey | "bots" in UI copy |
 | **colony** | Zillas dragged together into a named, purposeful group | "team", "folder" |
-| **Hive** | The row above BeeZilla where agents ask BeeZilla (and each other) for help | |
+| **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces | "Hive" (the old window, removed 2026-11-30) |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
 | **look first** | Searching what already exists — the person's earlier work and BeeZilla's archive, then the wider world — before building anything | "research phase" |

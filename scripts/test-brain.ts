@@ -16,7 +16,7 @@
  *   - Which folder each turn was about (touches), an agent's panel (its folders lit on top, the
  *     rest grey, its History) and a folder's page (who works there, recent conversations).
  *   - make_agent: offered to BeeZilla only when the person asks for an agent; it makes one with a
- *     job, a face and folders, notes it in the Hive, and is checked through the real chat loop.
+ *     job, a face and folders, writes no talk row, and is checked through the real chat loop.
  *   - Everything through the real /api/buzzy handler, signed in; another account's agents,
  *     folders and things are answered as if they were not there; closing an account removes it all.
  *
@@ -452,7 +452,7 @@ const model = http.createServer((req, res) => {
     eq(orc.makeAgentOffer({ agent: { id: "ag_x" }, message: yes[0]! }), false, "an agent never makes agents");
     eq(orc.makeAgentOffer({ agent: null, message: yes[0]!, spoken: true }), false, "a spoken turn has no tools");
   });
-  await ok("the registry: make_agent sits behind the same gate as the Hive's tools, and says why when it is not offered", () => {
+  await ok("the registry: make_agent sits behind the same gate as the asking tools, and says why when it is not offered", () => {
     const p = reg.policyFor("make_agent")!;
     eq([p.gate, p.hiveFlag, p.sideEffects, p.egress, p.cost], ["hive", "makeAgent", "writes-own-rows", false, "free"]);
     truthy(!reg.offeredToolNames({ draftGateOpen: true }).includes("make_agent"), "never always-on");
@@ -460,7 +460,7 @@ const model = http.createServer((req, res) => {
     truthy(reg.offeredToolNames({ draftGateOpen: false, lockdown: true, hive: { makeAgent: true } }).includes("make_agent"), "nothing leaves BeeZilla, so Lockdown keeps it");
     truthy(/only BeeZilla herself can make a new agent/.test(reg.refusalFor("make_agent", { draftGateOpen: false }) ?? ""));
   });
-  await ok("make_agent makes it with its job, face and folders, and the Hive says so", async () => {
+  await ok("make_agent makes it with its job, face and folders without a talk row", async () => {
     await agents("u5");
     const made = await orc.makeAgent(sql, "u5", { name: "Tax Owl", job: "my taxes", subjects: ["money", "legal"], words: "make me an agent for my taxes" });
     truthy(made.ok, JSON.stringify(made));
@@ -472,7 +472,7 @@ const model = http.createServer((req, res) => {
     eq((coder as { agent: { domains: string[]; name: string } }).agent.domains, ["knowledge/web-design", "systems/skills/web-design", "knowledge/bee-keeping"]);
     truthy(/zilla/.test((coder as { agent: { name: string } }).agent.name), "a default Zilla name");
     const lines = await sql.query<{ body: string; from_id: string }>("SELECT body, from_id FROM buzzy_hive_messages WHERE user_id = 'u5' ORDER BY id");
-    eq(lines[0], { body: "BeeZilla made a new agent: Tax Owl, helps with my taxes", from_id: "bzilla" });
+    eq(lines, []);
     eq((await orc.makeAgent(sql, "u5", { job: "  " }) as { code: string }).code, "no_job");
   });
   await ok("through the real chat loop: offered and explained only when asked; the agent is made and the model is told", async () => {

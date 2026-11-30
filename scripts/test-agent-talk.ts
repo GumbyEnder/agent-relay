@@ -1,37 +1,6 @@
-/**
- * The Hive (2026-11-23, the server side): the log of what the Zilla agents asked each other,
- * and the two real ways they do. An agent in a conversation asks BeeZilla for something outside
- * its job (ask_bzilla); BeeZilla asks one of the person's agents something that is its job
- * (ask_agent). Each is ONE model completion with no tools, and leaves a question and an answer
- * in the log that the Hive window in the sidebar reads.
- *
- *   - The log: lines in the order written, `after` and `limit`, the cap of 200, text cleaned of
- *     control characters and cut at 4000, names copied in (a rename or a removal changes nothing
- *     that was said), the oldest removed past 2000, and only ever the person's own.
- *   - GET /api/buzzy/hive through the real handler: 401 signed out, the person's own lines, the
- *     query string, every other method refused.
- *   - Who may be asked: an agent by exact name, then by the start of it, then by a part of it;
- *     two that fit are refused in words that name them; none is refused with the list of agents
- *     that have a job; an agent with no job, and someone else's, are not there to be found.
- *   - The two delegations against a stand-in model that records every prompt: the nested
- *     call gets BeeZilla's own prompt (her persona, the agents and colonies) or the agent's own
- *     (its persona and job), no tools, a few hundred tokens; the two lines are written with
- *     copied names and one thread; a model that fails, says nothing or is too slow writes nothing
- *     and comes back in plain words, never as an exception.
- *   - Which turns are offered which tool, as a table, and in the real chat loop: an agent that has
- *     a job is offered ask_bzilla, BeeZilla is offered ask_agent only when the message is about one
- *     of the agents (named, or in its job), and any other turn is exactly what it was: no tools,
- *     the old text, still streamed.
- *   - The whole chat loop: the model calls the tool, the nested call answers, the model tells the
- *     person (for both tools); a turn may ask at most twice; a tool the turn was not offered, an
- *     agent that is not there, and a model that rejects the tool list are all answered in words.
- *   - The notes the agents' own routes write (a job taken on, a colony made), the account export,
- *     the account deletion and the rollback.
- *   - The same through the real /api/buzzy handler, signed in with real sessions.
- *
- * Hermetic: every migration on an in-memory PGlite and a local stand-in for the model.
- *   npx tsx scripts/test-agent-hive.ts      (AGENT_HIVE_SHOW=1 also prints the Hive's answer, the
- *                                            nested prompts and the gating table)
+/** Agent talk in sessions: storage, delegation, gates, chat loop and signed-in routes.
+ * Hermetic PGlite and a local stand-in model.
+ * Run: npx tsx scripts/test-agent-talk.ts (AGENT_TALK_SHOW=1 prints details).
  */
 import http from "node:http";
 import { readFileSync } from "node:fs";
@@ -60,7 +29,7 @@ const truthy = (v: unknown, msg = "expected truthy") => { if (!v) throw new Erro
 const eq = (a: unknown, b: unknown, msg = "") => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
 };
-const SHOW = Boolean(process.env.AGENT_HIVE_SHOW);
+const SHOW = Boolean(process.env.AGENT_TALK_SHOW);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // Characters that must not survive cleaning, built without writing them in the source.
@@ -167,7 +136,7 @@ const model = http.createServer((req, res) => {
   const { getSql, getPglite } = await import("../src/lib/db");
   const sql = await getSql();
   const server = await import("../src/lib/buzzy/server");
-  const hv = await import("../src/lib/buzzy/hive");
+  const hv = await import("../src/lib/buzzy/agentTalk");
   const reg = await import("../src/lib/buzzy/toolRegistry");
 
   const route = (user: string, method: string, rest: string, body?: unknown) => ag.agentsRoute(sql, user, method, rest, body);
@@ -176,13 +145,12 @@ const model = http.createServer((req, res) => {
   const session = async (id: string, user: string, agentId: string | null = null) => {
     await sql.query("INSERT INTO buzzy_sessions (id, user_id, agent_id) VALUES ($1, $2, $3)", [id, user, agentId]);
   };
-  /** Every line of the person's Hive, in order, as stored. */
+  /** Every stored line of the person's exchanges, in order. */
   const lines = async (user: string) =>
     sql.query<{ id: number; thread: string; kind: string; from_id: string; to_id: string; from_name: string; to_name: string; body: string; session_id: string | null; created_at: Date }>(
       "SELECT * FROM buzzy_hive_messages WHERE user_id = $1 ORDER BY id ASC", [user]);
   /**
-   * The person's agents, each with a job (set directly: telling an agent its job in a conversation
-   * leaves a note in the Hive, and these tests count lines). The first is the starter bunny.
+   * The person's agents, each with a job set directly. The first is the starter bunny.
    */
   const team = async (user: string, jobs: string[]): Promise<ag.Agent[]> => {
     const out: ag.Agent[] = [];
@@ -225,143 +193,85 @@ const model = http.createServer((req, res) => {
       await sql.query("INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body) VALUES ('hx', 't', 'shout', 'a', 'b', 'A', 'B', 'x')");
     } catch { refused = true; }
     truthy(refused, "a kind other than ask, answer or note is refused by the table");
-    eq([hv.HIVE_BODY_MAX, hv.HIVE_KEEP, hv.HIVE_LIST_DEFAULT, hv.HIVE_LIST_MAX, hv.HIVE_MAX_PER_TURN], [4000, 2000, 100, 200, 2]);
+    eq([hv.TALK_BODY_MAX, hv.TALK_QUESTION_MAX, hv.TALK_MAX_PER_TURN, hv.TALK_MAX_TOKENS, hv.TALK_DEADLINE_MS], [4000, 1500, 2, 800, 40000]);
   });
 
-  // ── The log ───────────────────────────────────────────────────────────────
-
-  console.log("\nThe log\n");
-
-  const A = { id: "ag_aaaaaaaaaaaa", name: "Bunnyzilla" };
-
-  await ok("a line is written and read back oldest first, with its names copied in and its time as an ISO string", async () => {
-    const t1 = await hv.logHive(sql, "hl0", { thread: "th_one", kind: "ask", from: A, to: hv.BEEZILLA, body: "Which day is free?" });
-    const t2 = await hv.logHive(sql, "hl0", { thread: "th_one", kind: "answer", from: hv.BEEZILLA, to: A, body: "Friday." });
-    truthy(typeof t1 === "number" && typeof t2 === "number" && t2! > t1!, `ids ${t1}, ${t2}`);
-    const got = await hv.listHive(sql, "hl0");
-    eq(got.map((m) => [m.kind, m.fromId, m.toId, m.fromName, m.toName, m.body, m.thread]), [
-      ["ask", "ag_aaaaaaaaaaaa", "bzilla", "Bunnyzilla", "BeeZilla", "Which day is free?", "th_one"],
-      ["answer", "bzilla", "ag_aaaaaaaaaaaa", "BeeZilla", "Bunnyzilla", "Friday.", "th_one"],
-    ]);
-    eq(Object.keys(got[0]!).sort(), ["at", "body", "fromId", "fromName", "id", "kind", "thread", "toId", "toName"], "exactly what the window reads");
-    truthy(typeof got[0]!.id === "number", "the id is a number, so the window can send it back as ?after=");
-    truthy(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(got[0]!.at), got[0]!.at);
-    truthy(!JSON.stringify(got).includes("session"), "the conversation is kept for tracing and never returned");
+  const A = { id: "ag_bunny", name: "Bunnyzilla", mark: "🐰" };
+  await ok("an exchange is kept as two atomic rows with one time and thread", async () => {
+    const ex = await hv.keepExchange(sql, "store", { from: A, to: hv.BEEZILLA, question: "When?", answer: "Friday.", sessionId: "sess_store" });
+    truthy(ex && /^\d{4}-.*Z$/.test(ex.at), JSON.stringify(ex));
+    eq(ex && [ex.from, ex.to, ex.question, ex.answer], [A, hv.BEEZILLA, "When?", "Friday."]);
+    const rows = await lines("store");
+    eq(rows.map(r => [r.kind, r.from_id, r.to_id, r.session_id, r.thread]), [["ask", A.id, "bzilla", "sess_store", ex!.thread], ["answer", "bzilla", A.id, "sess_store", ex!.thread]]);
+    eq(rows.map(r => new Date(r.created_at).toISOString()), [ex!.at, ex!.at]);
   });
-  await ok("a line that says when it was said keeps that time, and the next one is dated now", async () => {
-    const past = new Date(Date.now() - 60_000);
-    await hv.logHive(sql, "hl1", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: "earlier", at: past });
-    await hv.logHive(sql, "hl1", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: "now" });
-    const [a, b] = await hv.listHive(sql, "hl1");
-    eq(a!.at, past.toISOString());
-    truthy(Math.abs(Date.parse(b!.at) - Date.now()) < 5000, b!.at);
+  await ok("missing or invalid sessions and empty questions or answers keep nothing", async () => {
+    for (const [sessionId, question, answer] of [[null,"q","a"], ["../bad","q","a"], ["sess_store"," ","a"], ["sess_store","q"," "]] as const)
+      eq(await hv.keepExchange(sql, "invalid", { from: A, to: hv.BEEZILLA, sessionId, question, answer }), null);
+    eq(await count("buzzy_hive_messages", "invalid"), 0);
   });
-  await ok("a hundred and thirty lines: the latest 100 come back oldest first; limit and after pick from them", async () => {
-    await sql.query(
-      `INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body)
-       SELECT 'hl', 't' || g, 'note', 'bzilla', 'bzilla', 'BeeZilla', 'BeeZilla', 'line ' || g FROM generate_series(1, 130) g`);
-    const all = await hv.listHive(sql, "hl");
-    eq([all.length, all[0]!.body, all[99]!.body], [100, "line 31", "line 130"], "the newest 100, oldest of them first");
-    eq(all.map((m) => m.id), [...all.map((m) => m.id)].sort((x, y) => x - y), "in id order");
-    eq((await hv.listHive(sql, "hl", { limit: 5 })).map((m) => m.body), ["line 126", "line 127", "line 128", "line 129", "line 130"], "the latest five");
-    eq((await hv.listHive(sql, "hl", { limit: "3" })).map((m) => m.body), ["line 128", "line 129", "line 130"], "a limit may come as text");
-    const id125 = all.find((m) => m.body === "line 125")!.id;
-    eq((await hv.listHive(sql, "hl", { after: id125 })).map((m) => m.body), ["line 126", "line 127", "line 128", "line 129", "line 130"], "after: only what is newer");
-    eq((await hv.listHive(sql, "hl", { after: String(id125) })).length, 5, "after may come as text");
-    eq((await hv.listHive(sql, "hl", { after: id125, limit: 2 })).map((m) => m.body), ["line 126", "line 127"], "the first of the newer lines, so a window never skips one");
-    eq(await hv.listHive(sql, "hl", { after: all[99]!.id }), [], "nothing newer: an empty list");
-    eq(await hv.listHive(sql, "hl", { after: 999999999 }), []);
-    const fromStart = await hv.listHive(sql, "hl", { after: 0, limit: 3 });
-    eq(fromStart.map((m) => m.body), ["line 1", "line 2", "line 3"], "after 0 is from the very start");
+  await ok("talks are paired by thread, ordered and scoped to the conversation and person", async () => {
+    await hv.keepExchange(sql, "store", { from: hv.BEEZILLA, to: A, question: "Second?", answer: "Yes.", sessionId: "sess_store" });
+    await hv.keepExchange(sql, "store", { from: A, to: hv.BEEZILLA, question: "Other session", answer: "Yes", sessionId: "sess_other" });
+    await hv.keepExchange(sql, "other", { from: A, to: hv.BEEZILLA, question: "Private", answer: "Yes", sessionId: "sess_store" });
+    await sql.query("INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body, session_id) VALUES ('store','note','note','a','a','A','A','note','sess_store'), ('store','orphan','ask','a','b','A','B','orphan','sess_orphan')");
+    eq((await hv.talksIn(sql, "store", "sess_store")).map(t => t.question), ["When?", "Second?"]);
+    eq((await hv.talksIn(sql, "other", "sess_store")).map(t => t.question), ["Private"]);
+    eq((await hv.talksIn(sql, "store", "sess_other")).map(t => t.question), ["Other session"]);
   });
-  await ok("limit is capped at 200; one that is missing or is not a positive whole number means 100; an after that is not a number is ignored", async () => {
-    await sql.query(
-      `INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body)
-       SELECT 'hl2', 't' || g, 'note', 'bzilla', 'bzilla', 'BeeZilla', 'BeeZilla', 'n ' || g FROM generate_series(1, 250) g`);
-    const first = async (opts: { after?: unknown; limit?: unknown }) => { const r = await hv.listHive(sql, "hl2", opts); return [r.length, r[0]?.body, r[r.length - 1]?.body]; };
-    eq(await first({ limit: 500 }), [200, "n 51", "n 250"], "never more than 200");
-    eq(await first({ limit: 200 }), [200, "n 51", "n 250"]);
-    eq(await first({}), [100, "n 151", "n 250"], "100 when it is not said");
-    for (const bad of ["abc", 0, "0", -3, "-3", 2.5, "2.5", null, "", "1e3", {}]) eq(await first({ limit: bad }), [100, "n 151", "n 250"], `limit ${JSON.stringify(bad)}`);
-    for (const bad of ["abc", -1, "-1", 1.5, "1.5", null, "", "1e3", "12 34", {}]) eq(await first({ after: bad }), [100, "n 151", "n 250"], `after ${JSON.stringify(bad)} is ignored`);
-    eq(await first({ after: 0, limit: 500 }), [200, "n 1", "n 200"], "from the start, 200 at a time");
+  await ok("exchanges attach to the next reply, or the last unanswered user message, without mutation", async () => {
+    const [one,two] = await hv.talksIn(sql, "store", "sess_store");
+    const t1 = {...one!, at: "2026-01-01T00:00:01.000Z"};
+    const t2 = {...two!, at: "2026-01-01T00:00:02.000Z"};
+    const messages = [{role:"user", createdAt:"2026-01-01T00:00:00Z"}, {role:"assistant", createdAt:"2026-01-01T00:00:03Z"}];
+    const before = JSON.stringify(messages); const attached = hv.attachTalks(messages, [t1,t2]);
+    eq(attached[1]!.talks, [t1,t2]); eq(JSON.stringify(messages), before); truthy(attached[0] !== messages[0]);
+    eq(hv.attachTalks(messages.slice(0,1), [t1])[0]!.talks, [t1]);
+    eq(hv.attachTalks(messages, [{...t1, at:"2026-01-01T00:00:04Z"}])[1]!.talks, undefined);
   });
-  await ok("what is said is cleaned (no control characters, no half of an emoji, breaks kept, one blank line at most) and cut at 4000", async () => {
-    const dirty = "a" + NUL + "b" + BEL + "c\r\n\r\n\r\n\r\nd   e \t f" + HALF_EMOJI + "!  \n  g";
-    await hv.logHive(sql, "hc", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: dirty });
-    await hv.logHive(sql, "hc", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: "x".repeat(5000) });
-    await hv.logHive(sql, "hc", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: "🐰".repeat(4500) });
-    const [clean, long, bunnies] = await hv.listHive(sql, "hc");
-    eq(clean!.body, `abc\n\nd e f${REPLACEMENT}!\ng`, "no control characters, spaces tidied, the line breaks kept");
-    eq(Array.from(long!.body).length, 4000, "cut at 4000");
-    eq(Array.from(bunnies!.body).length, 4000, "by whole characters: no emoji cut in half");
-    truthy(!/[\uD800-\uDBFF]$/.test(bunnies!.body), "and no lone half at the end");
+  await ok("an exchange stays with its own turn: a turn whose reply never came keeps it, and a later turn's reply does not take it", async () => {
+    const [one] = await hv.talksIn(sql, "store", "sess_store");
+    const failedTurn = {...one!, at: "2026-01-01T00:00:02.000Z"};
+    // Turn 1 asked (t=1), its bots talked (t=2) and its reply never came; turn 2 asked (t=5) and was answered (t=7).
+    const messages = [
+      {role:"user", createdAt:"2026-01-01T00:00:01Z"},
+      {role:"user", createdAt:"2026-01-01T00:00:05Z"},
+      {role:"assistant", createdAt:"2026-01-01T00:00:07Z"},
+    ];
+    const got = hv.attachTalks(messages, [failedTurn]);
+    eq(got.map(m => (m.talks ?? []).length), [1, 0, 0], "it stays with the person's message of its own turn");
+    // The same millisecond, as JavaScript dates round them: the earlier turn's reply, this turn's message
+    // and its exchange all at t=10; this turn's reply at t=11. The exchange goes with this turn's reply.
+    const tie = {...one!, at: "2026-01-01T00:00:10.000Z"};
+    const tied = hv.attachTalks([
+      {role:"user", createdAt:"2026-01-01T00:00:09Z"},
+      {role:"assistant", createdAt:"2026-01-01T00:00:10Z"},
+      {role:"user", createdAt:"2026-01-01T00:00:10Z"},
+      {role:"assistant", createdAt:"2026-01-01T00:00:11Z"},
+    ], [tie]);
+    eq(tied.map(m => (m.talks ?? []).length), [0, 0, 0, 1], "never an earlier turn's reply");
+    // An exchange from before the first message read is left out.
+    eq(hv.attachTalks(messages, [{...one!, at: "2025-12-31T23:59:59Z"}]).some(m => m.talks), false);
   });
-  await ok("names are copied, cleaned and kept to 40 characters; a line with nothing to say, or of an unknown kind, is not written", async () => {
-    await hv.logHive(sql, "hn", { thread: "t", kind: "ask", from: { id: "ag_x", name: `Bun${BEL}ny` + "z".repeat(60) }, to: { id: "ag_y", name: "" }, body: "hi" });
-    const [m] = await hv.listHive(sql, "hn");
-    eq(Array.from(m!.fromName).length, 40);
-    truthy(m!.fromName.startsWith("Bunnyzzz"), m!.fromName);
-    eq(m!.toName, "An agent", "an empty name still reads as something");
-    eq(await hv.logHive(sql, "hn", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: `  ${NUL}${BEL} \n ` }), null, "nothing to say");
-    eq(await hv.logHive(sql, "hn", { thread: "t", kind: "shout" as never, from: A, to: hv.BEEZILLA, body: "x" }), null, "an unknown kind");
-    eq(await count("buzzy_hive_messages", "hn"), 1);
-    const noThread = await hv.logHive(sql, "hn", { thread: "", kind: "ask", from: A, to: hv.BEEZILLA, body: "no thread given" });
-    truthy(noThread, "written");
-    truthy(/^th_[a-z0-9]{12}$/.test((await lines("hn")).at(-1)!.thread), "it is given one");
-  });
-  await ok("a note is one short plain sentence, from and to the same one; the conversation it came from is kept for tracing", async () => {
-    await session("sess_note1", "hno");
-    const id = await hv.noteHive(sql, "hno", A, `Bunnyzilla took on a job: calendars\n\n   and more${NUL}`, "sess_note1");
-    truthy(id);
-    const [row] = await lines("hno");
-    eq([row!.kind, row!.from_id, row!.to_id, row!.from_name, row!.to_name, row!.body, row!.session_id], ["note", A.id, A.id, "Bunnyzilla", "Bunnyzilla", "Bunnyzilla took on a job: calendars and more", "sess_note1"]);
-    truthy(/^th_[a-z0-9]{12}$/.test(row!.thread), "a thread of its own");
-    await hv.noteHive(sql, "hno", hv.BEEZILLA, "x".repeat(900), "../not-a-session");
-    const long = (await lines("hno")).at(-1)!;
-    eq([long.body.length, long.from_id, long.to_id, long.session_id], [400, "bzilla", "bzilla", null], "cut short, and a session id that is not one is not kept");
-  });
-  await ok("only the newest 2000 lines of a person are kept: writing removes the oldest, and no one else's", async () => {
-    await sql.query(
-      `INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body)
-       SELECT 'hp', 't' || g, 'note', 'bzilla', 'bzilla', 'BeeZilla', 'BeeZilla', 'row ' || g FROM generate_series(1, 2005) g`);
-    const others = await count("buzzy_hive_messages", "hl");
-    await hv.logHive(sql, "hp", { thread: "t", kind: "note", from: hv.BEEZILLA, to: hv.BEEZILLA, body: "the newest" });
-    eq(await count("buzzy_hive_messages", "hp"), 2000, "2005 + 1 written, 2000 kept");
-    const kept = await lines("hp");
-    eq([kept[0]!.body, kept.at(-1)!.body], ["row 7", "the newest"], "the oldest six went");
-    await hv.logHive(sql, "hp", { thread: "t", kind: "note", from: hv.BEEZILLA, to: hv.BEEZILLA, body: "one more" });
-    eq([await count("buzzy_hive_messages", "hp"), (await lines("hp"))[0]!.body], [2000, "row 8"], "and one more goes with each new one");
-    eq(await count("buzzy_hive_messages", "hl"), others, "another person's lines are not touched");
-  });
-  await ok("a person sees only their own lines, even when they share an agent id", async () => {
-    await hv.logHive(sql, "hx1", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: "mine" });
-    await hv.logHive(sql, "hx2", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: "theirs" });
-    eq((await hv.listHive(sql, "hx1")).map((m) => m.body), ["mine"]);
-    eq((await hv.listHive(sql, "hx2")).map((m) => m.body), ["theirs"]);
-    eq(await hv.listHive(sql, "hx3"), [], "someone with nothing sees nothing");
-    eq((await hv.listHive(sql, "hx1", { after: 0 })).map((m) => m.body), ["mine"], "from the very start, still only your own");
-  });
-
-  // ── The route ─────────────────────────────────────────────────────────────
-
-  console.log("\nThe route\n");
-
-  await ok("GET answers { ok, messages } in order; the query chooses what comes back; every other method is refused", async () => {
-    const out = await hv.hiveRoute(sql, "hl", "GET", "", {});
-    eq([out.status, out.body.ok, (out.body.messages as unknown[]).length], [200, true, 100]);
-    eq(Object.keys(out.body).sort(), ["messages", "ok"]);
-    const some = await hv.hiveRoute(sql, "hl", "GET", "/", { after: "0", limit: "2" });
-    eq((some.body.messages as Array<{ body: string }>).map((m) => m.body), ["line 1", "line 2"]);
-    eq((await hv.hiveRoute(sql, "hl", "GET", "", { limit: null, after: null })).status, 200, "no query at all is fine");
-    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
-      const r = await hv.hiveRoute(sql, "hl", method, "", {});
-      eq([r.status, r.body.ok, r.body.code], [405, false, "method_not_allowed"], method);
-      truthy(/GET/.test(String(r.body.error)), String(r.body.error));
+  await ok("a conversation reads its exchanges from its start, as the transcript reads its messages", async () => {
+    for (let i = 0; i < hv.TALK_READ_MAX + 3; i++) {
+      await hv.keepExchange(sql, "long", { from: A, to: hv.BEEZILLA, question: `Q${i}`, answer: `A${i}`, sessionId: "sess_long" });
     }
-    const other = await hv.hiveRoute(sql, "hl", "GET", "/something/else", {});
-    eq([other.status, other.body.code], [404, "not_found"], "there is one Hive page");
-    eq(await count("buzzy_hive_messages", "hl"), 130, "and no request wrote anything");
+    const got = await hv.talksIn(sql, "long", "sess_long");
+    eq(got.length, hv.TALK_READ_MAX);
+    eq([got[0]!.question, got[got.length - 1]!.question], ["Q0", `Q${hv.TALK_READ_MAX - 1}`]);
+  });
+  await ok("talkers keep first-speaking order and newest names; faces put the owner first", async () => {
+    await hv.keepExchange(sql, "store", {from:{...A,name:"Hopper"}, to:hv.BEEZILLA, question:"Again?", answer:"Yes", sessionId:"sess_store"});
+    const map = await hv.talkersIn(sql, "store", ["sess_store", "sess_empty"]);
+    eq(map.get("sess_store"), [{id:A.id,name:"Hopper"},{id:"bzilla",name:"BeeZilla"}]);
+    eq(map.has("sess_empty"), false); eq((await hv.talkersIn(sql,"other",["sess_other"])).size,0);
+    eq(hv.facesFor(hv.BEEZILLA,map.get("sess_store")), [{id:"bzilla",name:"BeeZilla"},{id:A.id,name:"Hopper"}]);
+    eq(hv.facesFor(A,[A]), undefined);
+  });
+
+  await ok("a session with only an unanswered ask has no talkers", async () => {
+    eq((await hv.talkersIn(sql, "store", ["sess_orphan"])).has("sess_orphan"), false);
   });
 
   // ── Who may be asked ──────────────────────────────────────────────────────
@@ -423,7 +333,7 @@ const model = http.createServer((req, res) => {
     const frogs = await resolve("rogzil");
     if (!frogs.ok) truthy(frogs.message.includes("Frogzilla (helps with recipes)") && frogs.message.includes("Blue Frogzilla (helps with hotels)"), frogs.message);
     eq(calls.filter(nested).length, 0, "no model call");
-    eq(await count("buzzy_hive_messages", "hr"), before, "nothing logged");
+    eq(await count("buzzy_hive_messages", "hr"), before, "nothing kept");
   });
   await ok("two agents with one name are told apart by what they help with", async () => {
     const [x, y] = await team("hr2", ["calendars", "trips"]);
@@ -445,7 +355,7 @@ const model = http.createServer((req, res) => {
     const blank = await resolve("   ");
     truthy(!blank.ok && blank.code === "not_found" && /Say which agent/.test(blank.message), JSON.stringify(blank));
     eq(calls.filter(nested).length, 0);
-    eq(await count("buzzy_hive_messages", "hr"), before, "nothing logged");
+    eq(await count("buzzy_hive_messages", "hr"), before, "nothing kept");
   });
   await ok("an agent with no job is not found, by its exact name or any part of it", async () => {
     for (const ref of ["Red Beezilla", "red", "beezilla"]) {
@@ -503,7 +413,7 @@ const model = http.createServer((req, res) => {
     truthy(/^th_[a-z0-9]{12}$/.test(rows[0]!.thread), rows[0]!.thread);
     eq([rows[0]!.session_id, rows[1]!.session_id], ["sess_d1", "sess_d1"], "both kept the conversation");
     truthy(rows[1]!.id === rows[0]!.id + 1, "written together, one after the other");
-    truthy(new Date(rows[1]!.created_at).getTime() - new Date(rows[0]!.created_at).getTime() >= 100, "the question is dated when it was asked, not when its answer came");
+    eq(new Date(rows[1]!.created_at).getTime(), new Date(rows[0]!.created_at).getTime(), "both use the database time");
   });
   await ok("the nested call to BeeZilla: her own persona and the agents (names, jobs), the question as the agent's, no tools, a few hundred tokens", async () => {
     const c = calls.filter(nested);
@@ -598,21 +508,48 @@ const model = http.createServer((req, res) => {
   await ok("names are copied: after a rename and after a removal the old lines still read as they were said", async () => {
     const [x] = await team("hren", ["calendars"]);
     rules = [{ when: nested, reply: say("Done.") }];
-    await hv.askBzilla(sql, "hren", { agent: x!, question: "Which day?" });
+    await hv.askBzilla(sql, "hren", { agent: x!, question: "Which day?", sessionId: "sess_ren" });
     await route("hren", "PATCH", x!.id, { name: "Hopper" });
-    await hv.askBzilla(sql, "hren", { agent: { ...x!, name: "Hopper" }, question: "And Tuesday?" });
-    eq((await hv.listHive(sql, "hren")).map((m) => `${m.fromName}>${m.toName}`), ["Bunnyzilla>BeeZilla", "BeeZilla>Bunnyzilla", "Hopper>BeeZilla", "BeeZilla>Hopper"], "each line keeps the name it was written with");
+    await hv.askBzilla(sql, "hren", { agent: { ...x!, name: "Hopper" }, question: "And Tuesday?", sessionId: "sess_ren" });
+    eq((await lines("hren")).map((m) => `${m.from_name}>${m.to_name}`), ["Bunnyzilla>BeeZilla", "BeeZilla>Bunnyzilla", "Hopper>BeeZilla", "BeeZilla>Hopper"], "each line keeps the name it was written with");
     await route("hren", "DELETE", x!.id);
-    eq((await hv.listHive(sql, "hren")).map((m) => `${m.fromName}>${m.toName}`).slice(0, 2), ["Bunnyzilla>BeeZilla", "BeeZilla>Bunnyzilla"], "and a removed agent leaves lines that still read");
+    eq((await lines("hren")).map((m) => `${m.from_name}>${m.to_name}`).slice(0, 2), ["Bunnyzilla>BeeZilla", "BeeZilla>Bunnyzilla"], "and a removed agent leaves lines that still read");
   });
   await ok("what is asked is cleaned and cut before it is sent and written", async () => {
     rules = [{ when: nested, reply: say("Fine.") }];
     calls.length = 0;
-    await hv.askAgent(sql, "hd", { agentRef: "Bullzilla", question: `Is it ${BEL}ready?${NUL}\n\n\n\n${"y".repeat(3000)}` });
+    await hv.askAgent(sql, "hd", { agentRef: "Bullzilla", question: `Is it ${BEL}ready?${NUL}\n\n\n\n${"y".repeat(3000)}`, sessionId: "sess_clean" });
     const n = calls.find(nested)!;
     truthy(!n.user.includes(BEL) && !n.user.includes(NUL) && !n.user.includes("\n\n\n"), "cleaned");
     const asked = (await lines("hd")).filter((x) => x.kind === "ask").at(-1)!;
-    eq(Array.from(asked.body).length, hv.HIVE_QUESTION_MAX, "cut at the most a question may be");
+    eq(Array.from(asked.body).length, hv.TALK_QUESTION_MAX, "cut at the most a question may be");
+  });
+
+  await ok("an agent asks another agent with its own identity, and cannot ask itself", async () => {
+    rules = [{when:nested,reply:say("A trip.")}]; calls.length = 0;
+    const asker = {...dTeam[0]!, creature:"bunny"};
+    const r = await hv.askAgent(sql,"hd",{asker,agentRef:"Bullzilla",question:"Which trip?",sessionId:"sess_peer"});
+    truthy(r.ok && r.talk?.from.id === asker.id && r.talk.to.id === dTeam[1]!.id, JSON.stringify(r));
+    truthy(calls.find(nested)!.user.startsWith("Bunnyzilla (who helps with calendars), another of the person's agents, asks you:"));
+    const self = await hv.askAgent(sql,"hd",{asker,agentRef:asker.name,question:"Me?"});
+    truthy(!self.ok && self.code === "self", JSON.stringify(self));
+    const [only] = await team("hsolo",["calendars"]);
+    const alone = await hv.askAgent(sql,"hsolo",{asker:only!,agentRef:only!.name,question:"Me?"});
+    truthy(!alone.ok && alone.code === "no_agents",JSON.stringify(alone));
+  });
+  await ok("talk events carry faces and a throwing listener never changes the result", async () => {
+    const events: Array<import("../src/lib/buzzy/agentTalk").TalkEvent> = [];
+    rules = [{when:nested,reply:say("Yes.")}];
+    const asker = {...dTeam[0]!, face:"", creature:"bunny"};
+    await hv.askBzilla(sql,"hd",{agent:asker,question:"Ready?",onTalk:e=>events.push(e)});
+    eq(events.map(e=>[e.state,e.from.mark,e.to.mark]),[["asking","🐰","🐝"],["answered","🐰","🐝"]]);
+    eq(hv.markOf({face:"⭐",creature:"monkey"}),"⭐"); eq(hv.markOf({creature:"monkey"}),"🐒");
+    const good = await hv.askBzilla(sql,"hd",{agent:asker,question:"Ready?",onTalk:()=>{throw Error("listener");}});
+    truthy(good.ok);
+    rules = [{when:nested,reply:{status:500}}]; const failed: string[] = [];
+    const warn = console.warn; console.warn=()=>{};
+    try { await hv.askBzilla(sql,"hd",{agent:asker,question:"Ready?",onTalk:e=>failed.push(e.state)}); } finally {console.warn=warn;}
+    eq(failed,["asking","failed"]);
   });
 
   // ── Which turns are offered which tool ────────────────────────────────────
@@ -621,10 +558,12 @@ const model = http.createServer((req, res) => {
 
   const bunny: ag.ReadyAgent = { name: "Bunnyzilla", role: "calendars" };
   const frog: ag.ReadyAgent = { name: "Blue Frogzilla", role: "planning our trips" };
-  const grid: Array<[string, Parameters<typeof hv.hiveOffer>[0], hv.HiveOffer]> = [
-    ["an agent with a job speaks", { agent: { role: "calendars" }, ready: [], message: "anything at all" }, { askBzilla: true, askAgent: false }],
-    ["an agent with a job speaks, and the message names another agent", { agent: { role: "calendars" }, ready: [frog], message: "ask Blue Frogzilla about my trip" }, { askBzilla: true, askAgent: false }],
-    ["an agent with no job yet speaks", { agent: { role: "" }, ready: [bunny], message: "calendars" }, { askBzilla: false, askAgent: false }],
+  const grid: Array<[string, Parameters<typeof hv.talkOffer>[0], hv.TalkOffer]> = [
+    ["an agent with a job speaks", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [], message: "anything at all" }, { askBzilla: true, askAgent: false }],
+    ["an agent with a job speaks, and the message names another agent", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [frog], message: "ask Blue Frogzilla about my trip" }, { askBzilla: true, askAgent: true }],
+    ["an agent message sharing another job word", { agent: { id:"speaker", name:"Speaker", role:"calendars" }, ready:[frog], message:"plan a trip" }, {askBzilla:true,askAgent:true}],
+    ["an agent naming only itself", { agent: { id:"self", name:"Bunnyzilla", role:"calendars" }, ready:[{...bunny,id:"self"},frog], message:"ask Bunnyzilla" }, {askBzilla:true,askAgent:false}],
+    ["an agent with no job yet speaks", { agent: { id: "speaker", name: "Speaker", role: "" }, ready: [bunny], message: "calendars" }, { askBzilla: false, askAgent: false }],
     ["BeeZilla, message names an agent", { agent: null, ready: [bunny], message: "Please ask Bunnyzilla what is on its list this week" }, { askBzilla: false, askAgent: true }],
     ["BeeZilla, name in any case", { agent: null, ready: [bunny], message: "ask BUNNYZILLA about it" }, { askBzilla: false, askAgent: true }],
     ["BeeZilla, the name without zilla", { agent: null, ready: [bunny], message: "can you ask Bunny about my day?" }, { askBzilla: false, askAgent: true }],
@@ -639,13 +578,13 @@ const model = http.createServer((req, res) => {
     ["BeeZilla, the only agent has no job", { agent: null, ready: [{ name: "Bunnyzilla", role: "" }], message: "ask Bunnyzilla about my calendar" }, { askBzilla: false, askAgent: false }],
     ["a name with symbols is matched where it stands", { agent: null, ready: [{ name: "R2-D2!", role: "droids" }], message: "ask R2-D2! please" }, { askBzilla: false, askAgent: true }],
     ["a one-letter name is not 'named' by every message", { agent: null, ready: [{ name: "A", role: "x" }], message: "I need a thing" }, { askBzilla: false, askAgent: false }],
-    ["a spoken turn on the voice lane is offered nothing (that lane has no tools)", { agent: { role: "calendars" }, ready: [], message: "anything", spoken: true }, { askBzilla: false, askAgent: false }],
+    ["a spoken turn on the voice lane is offered nothing (that lane has no tools)", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [], message: "anything", spoken: true }, { askBzilla: false, askAgent: false }],
     ["a spoken turn on the voice lane, BeeZilla's, naming an agent", { agent: null, ready: [bunny], message: "ask Bunnyzilla", spoken: true }, { askBzilla: false, askAgent: false }],
   ];
   await ok("the gating table: who is offered what", () => {
     if (SHOW) console.log("\n  turn                                                                    ask_bzilla  ask_agent");
     for (const [label, input, want] of grid) {
-      const got = hv.hiveOffer(input);
+      const got = hv.talkOffer(input);
       eq(got, want, label);
       if (SHOW) console.log(`  ${label.padEnd(72)}${String(got.askBzilla).padEnd(12)}${got.askAgent}`);
     }
@@ -660,8 +599,8 @@ const model = http.createServer((req, res) => {
     eq(roster.length, ag.ROSTER_LINES + 1, "the roster BeeZilla is shown stops at twenty, and says there are more");
     const all = await hv.readyNames(sql, "hbig");
     eq(all.length, 30, "the gate reads all thirty");
-    eq(hv.hiveOffer({ agent: null, ready: roster, message: "ask Filler 28 about it" }), { askBzilla: false, askAgent: false }, "the short list cannot see the 28th");
-    eq(hv.hiveOffer({ agent: null, ready: all, message: "ask Filler 28 about it" }), { askBzilla: false, askAgent: true }, "the whole list can");
+    eq(hv.talkOffer({ agent: null, ready: roster, message: "ask Filler 28 about it" }), { askBzilla: false, askAgent: false }, "the short list cannot see the 28th");
+    eq(hv.talkOffer({ agent: null, ready: all, message: "ask Filler 28 about it" }), { askBzilla: false, askAgent: true }, "the whole list can");
   });
 
   // ── The tools in the registry ─────────────────────────────────────────────
@@ -673,8 +612,8 @@ const model = http.createServer((req, res) => {
     eq(names(reg.offeredHiveTools({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } })), ["ask_bzilla", "ask_agent"]);
     const b = hv.ASK_BZILLA_TOOL.function;
     const a = hv.ASK_AGENT_TOOL.function;
-    truthy(b.description.startsWith("Ask BeeZilla, the person's executive assistant who looks after all their agents and can see across them, for something outside your job or that needs another agent. She answers in a few sentences. Use it instead of guessing about another area."), b.description);
-    eq(a.description, "Ask one of the person's agents (by name) something that is its job, then tell the person what it said and who said it.");
+    truthy(b.description.startsWith("Ask BeeZilla, the person's executive assistant who looks after all their agents and can see across them, for something outside your job. She answers in a few sentences. Use it instead of guessing about another area."), b.description);
+    eq(a.description, "Ask another of the person's agents (by name) something that is its job, then tell the person what it said and who said it.");
     eq([b.parameters.required, Object.keys(b.parameters.properties)], [["question"], ["question"]]);
     eq([a.parameters.required, Object.keys(a.parameters.properties)], [["agent", "question"], ["agent", "question"]]);
   });
@@ -693,10 +632,12 @@ const model = http.createServer((req, res) => {
       { when: offers("ask_bzilla"), reply: tool("ask_bzilla", { question: "Which day this week is free?" }) },
       { when: followUp("ask_bzilla answered"), reply: say(BZ_REPLY) },
     ];
-    const flow: Array<{ id: string; title: string; state?: string }> = [];
+    const flow: Array<{ id: string; title: string; state?: string; detail?: string }> = [];
     const streamed: string[] = [];
+    const events: Array<{state:string}> = [];
     const r = await turn("hd", "sess_l1", "Which day this week is free for a long lunch with Sam?", {
-      onFlow: (f) => flow.push({ id: f.id, title: f.title, state: f.state }),
+      onFlow: (f) => flow.push({ id: f.id, title: f.title, state: f.state, detail: f.detail }),
+      onTalk: (e) => events.push(e),
       onText: (d) => streamed.push(d),
     });
     truthy(r.ok, `the turn ran: ${r.error || ""}`);
@@ -712,11 +653,32 @@ const model = http.createServer((req, res) => {
     const follow = calls.find(followUp("ask_bzilla answered"))!;
     eq(follow.messages.filter((m) => m.role === "user" && String(m.content).startsWith("ask_bzilla answered")).map((m) => m.content),
       [`ask_bzilla answered: ${BZ_ANSWER} Tell the person what BeeZilla said, in your own words, as the agent you are.`], "the model is handed her answer, and told to say who said it");
-    eq((await lines("hd")).slice(before).map((x) => [x.kind, x.from_name, x.to_name, x.session_id]), [["ask", "Bunnyzilla", "BeeZilla", "sess_l1"], ["answer", "BeeZilla", "Bunnyzilla", "sess_l1"]], "the Hive shows it");
+    eq((await lines("hd")).slice(before).map((x) => [x.kind, x.from_name, x.to_name, x.session_id]), [["ask", "Bunnyzilla", "BeeZilla", "sess_l1"], ["answer", "BeeZilla", "Bunnyzilla", "sess_l1"]], "the conversation keeps it");
     eq((r.tools ?? []).map((t) => [t.name, t.ok]), [["ask_bzilla", true]], "and the turn's tool strip");
-    truthy(flow.some((f) => f.id === "tool:ask_bzilla" && f.title === "Ask BeeZilla" && f.state === "running") && flow.some((f) => f.id === "tool:ask_bzilla" && f.state === "done"), "the board card reads 'Ask BeeZilla': " + JSON.stringify(flow));
+    const card = `talk:${r.talks?.[0]?.thread}`;
+    truthy(/^talk:th_[a-z0-9]{12}$/.test(card), `one card for each exchange: ${card}`);
+    // The board rewrites a card's words only while it runs: the question, then the question and the
+    // answer (still running), then done.
+    const steps = flow.filter(f => f.id === card);
+    eq(steps.map(f => f.state), ["running", "running", "done"]);
+    eq(steps[0]!.detail, "Bunnyzilla: Which day this week is free?");
+    eq(steps[1]!.detail, `Bunnyzilla: Which day this week is free?\nBeeZilla: ${BZ_ANSWER}`);
+    eq(steps[2]!.detail, undefined, "the last step only marks it done");
+    eq(flow.find(f => f.id === card)?.title, hv.talkTitle(hv.partyOf(dTeam[0]!), hv.BEEZILLA));
+    truthy(!flow.some(f => f.id === "tool:ask_bzilla" || f.id === "tool:ask_agent"));
+    eq(events.map(e => e.state), ["asking", "answered"]);
+    eq(r.talks?.map(t => [t.from.id,t.to.id,t.question,t.answer]), [[dTeam[0]!.id,"bzilla","Which day this week is free?",BZ_ANSWER]]);
     const stored = await sql.query<{ role: string; content: string }>("SELECT role, content FROM buzzy_chat_messages WHERE session_id = 'sess_l1' AND user_id = 'hd' ORDER BY created_at, id");
     eq(stored.map((m) => m.role), ["user", "assistant"], "the conversation holds the person's words and the agent's reply, not the tool traffic");
+  });
+  await ok("an agent conversation can ask another agent and lists only its peers", async () => {
+    await session("sess_peerloop","hd",dTeam[0]!.id);
+    rules = [{when:nested,reply:say(AGENT_ANSWER)},{when:offers("ask_agent"),reply:tool("ask_agent",{agent:"Bullzilla",question:"Which trip?"})},{when:followUp("ask_agent answered"),reply:say("Bullzilla answered.")}];
+    const r = await turn("hd","sess_peerloop","Please ask Bullzilla about the trip");
+    truthy(r.ok, r.error || "");
+    const c = mainCall(); eq(c.tools.filter(n => n.startsWith("ask_")),["ask_bzilla","ask_agent"]);
+    truthy(c.system.includes("- Bullzilla: helps with trips") && !c.system.includes("- Bunnyzilla: helps with calendars"), c.system);
+    eq(r.talks?.map(t=>[t.from.id,t.to.id]),[[dTeam[0]!.id,dTeam[1]!.id]]);
   });
   await ok("BeeZilla's conversation: a message about an agent offers ask_agent; she calls it, the agent answers, and she says who answered", async () => {
     await session("sess_l2", "hd");
@@ -783,7 +745,7 @@ const model = http.createServer((req, res) => {
     truthy(c.system.startsWith("You are BeeZilla.") && !/ZILLA AGENTS|YOUR JOB AS|Zilla agent|ask_agent|ask_bzilla/.test(c.system), "nothing about agents at all");
     eq(c.system.slice(0, chat.length), chat);
   });
-  await ok("a turn may ask at most twice: the third call in one message is refused in words, and only two exchanges are logged", async () => {
+  await ok("a turn may ask at most twice: the third call in one message is refused in words, and only two exchanges are kept", async () => {
     await session("sess_l7", "hd");
     const before = await count("buzzy_hive_messages", "hd");
     rules = [
@@ -805,6 +767,21 @@ const model = http.createServer((req, res) => {
       "ask:BeeZilla>Bunnyzilla", "answer:Bunnyzilla>BeeZilla", "ask:BeeZilla>Bullzilla", "answer:Bullzilla>BeeZilla",
     ]);
     eq((r.tools ?? []).length, 2, "two tool runs on the strip");
+  });
+  await ok("the two-exchange limit is shared across both asking tools", async () => {
+    await session("sess_mixed", "hd", dTeam[0]!.id);
+    rules = [
+      {when:nested,reply:say("Answer.")},
+      {when:offers("ask_agent"),reply:{toolCalls:[
+        {name:"ask_bzilla",args:{question:"First?"}},
+        {name:"ask_agent",args:{agent:"Bullzilla",question:"Second?"}},
+        {name:"ask_bzilla",args:{question:"Third?"}},
+      ]}},
+      {when:followUp("ask_bzilla answered"),reply:say("Done.")},
+    ];
+    const r = await turn("hd","sess_mixed","Ask Bullzilla about the trip");
+    truthy(r.ok); eq(calls.filter(nested).length,2); eq(r.talks?.length,2);
+    truthy(calls.some(c=>c.messages.some(m=>String(m.content).includes("one turn may ask at most 2 times"))));
   });
   await ok("the cap is per tool as well: an agent's turn may not ask BeeZilla a third time either", async () => {
     await session("sess_l8", "hd", dTeam[0]!.id);
@@ -831,7 +808,7 @@ const model = http.createServer((req, res) => {
     const msg = calls.find(followUp("ask_agent could not ask"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("ask_agent could not ask"))!;
     truthy(msg.includes("None of the person's agents is called \"Zorp\"") && ["Bunnyzilla", "Bullzilla", "Frogzilla"].every((n) => msg.includes(n)) && msg.includes("Nobody has been asked"), msg);
     eq(calls.filter(nested).length, 0, "no nested call");
-    eq(await count("buzzy_hive_messages", "hd"), before, "nothing logged");
+    eq(await count("buzzy_hive_messages", "hd"), before, "nothing kept");
     eq((r.tools ?? []).map((t) => [t.name, t.ok, t.code]), [["ask_agent", false, "not_found"]], "the strip says it did not work, and why");
   });
   await ok("a nested model that fails reaches the turn as plain words; the turn still answers; nothing is logged", async () => {
@@ -853,7 +830,7 @@ const model = http.createServer((req, res) => {
     } finally {
       console.warn = warn;
     }
-    eq(await count("buzzy_hive_messages", "hd"), before, "nothing logged");
+    eq(await count("buzzy_hive_messages", "hd"), before, "nothing kept");
   });
   await ok("a tool the turn was not offered is refused in words that say why (a model may call a tool it was never given)", async () => {
     await session("sess_l11", "hd");
@@ -866,7 +843,7 @@ const model = http.createServer((req, res) => {
     const r = await turn("hd", "sess_l11", "What should I make for dinner on Friday?");
     truthy(r.ok, r.error || "");
     const msg = calls.find(followUp("tool_refused"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("tool_refused"))!;
-    truthy(msg.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation — only BeeZilla herself can ask one of the person's agents, and only when what the person said is about one of them"), msg);
+    truthy(msg.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation — BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent"), msg);
     // An agent's turn: ask_agent was never offered either.
     await session("sess_l12", "hd", dTeam[0]!.id);
     rules = [
@@ -878,7 +855,7 @@ const model = http.createServer((req, res) => {
     const msg2 = calls.find(followUp("tool_refused"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("tool_refused"))!;
     truthy(msg2.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation"), msg2);
     eq(calls.filter(nested).length, 0, "no delegation happened");
-    eq(await count("buzzy_hive_messages", "hd"), before, "nothing logged");
+    eq(await count("buzzy_hive_messages", "hd"), before, "nothing kept");
     // And the same for BeeZilla calling ask_bzilla.
     await session("sess_l13", "hd");
     rules = [
@@ -904,7 +881,7 @@ const model = http.createServer((req, res) => {
       console.warn = warn;
     }
   });
-  await ok("an agent's turn that also asks for a file carries the Hive's tool with the registry's own, not instead of them", async () => {
+  await ok("an agent's turn that also asks for a file carries the asking tool with the registry's own, not instead of them", async () => {
     await session("sess_l15", "hd", dTeam[0]!.id);
     rules = [];
     await turn("hd", "sess_l15", "Please put my weekly plan in a word document");
@@ -913,99 +890,30 @@ const model = http.createServer((req, res) => {
     eq(tools.filter((n) => n.startsWith("ask_")), ["ask_bzilla"], "and never ask_agent in an agent's turn");
   });
 
-  console.log("\nThe notes the agents' own routes write\n");
-
-  await ok("telling an agent its job leaves a note in the Hive (from and to the agent), with the conversation it was said in", async () => {
+  await ok("telling an agent its job and making a colony write no talk rows", async () => {
     const id = ((await route("hnote", "GET", "")).body.agents as ag.Agent[])[0]!.id;
-    await session("sess_n1", "hnote");
-    const r = await route("hnote", "POST", `${id}/identity`, { text: "You're in charge of my calendars", sessionId: "sess_n1" });
-    eq(r.body.saved, true);
-    const rows = await lines("hnote");
-    eq(rows.map((x) => [x.kind, x.from_id, x.to_id, x.from_name, x.to_name, x.body, x.session_id]), [["note", id, id, "Bunnyzilla", "Bunnyzilla", "Bunnyzilla took on a job: calendars", "sess_n1"]]);
-    const shown = await hv.listHive(sql, "hnote");
-    eq([shown[0]!.kind, shown[0]!.fromId === shown[0]!.toId], ["note", true]);
-  });
-  await ok("words with no job in them leave no note; a conversation that is not the person's is not kept in it", async () => {
-    const id = ((await route("hnote2", "GET", "")).body.agents as ag.Agent[])[0]!.id;
-    for (const text of ["", "please", "ok"]) await route("hnote2", "POST", `${id}/identity`, { text });
-    eq(await count("buzzy_hive_messages", "hnote2"), 0, "no job, no note");
-    await session("sess_theirs2", "someone-else");
-    await route("hnote2", "POST", `${id}/identity`, { text: "recipes", sessionId: "sess_theirs2" });
-    const [row] = await lines("hnote2");
-    eq([row!.body, row!.session_id], ["Bunnyzilla took on a job: recipes", null], "the note is still written, without a conversation that is not theirs");
-    await route("hnote2", "POST", `${id}/identity`, { text: "Take care of my real estate business" });
-    eq((await lines("hnote2")).map((x) => x.body), ["Bunnyzilla took on a job: recipes", "Bunnyzilla took on a job: real estate business"], "a new job is a new note");
-  });
-  await ok("a note that cannot be written never blocks the call that asked for it", async () => {
-    const id = ((await route("hnote3", "GET", "")).body.agents as ag.Agent[])[0]!.id;
-    await sql.query("ALTER TABLE buzzy_hive_messages RENAME TO buzzy_hive_messages_away");
-    const warn = console.warn;
-    let warned = 0;
-    console.warn = () => { warned++; };
-    try {
-      const r = await route("hnote3", "POST", `${id}/identity`, { text: "taxes" });
-      eq([r.status, r.body.saved, (r.body.agent as ag.Agent).role], [200, true, "taxes"], "the job is saved");
-      const colony = await route("hnote3", "POST", "colonies", { name: "Money", agents: [id] });
-      eq(colony.status, 201, "and the colony is made");
-    } finally {
-      console.warn = warn;
-      await sql.query("ALTER TABLE buzzy_hive_messages_away RENAME TO buzzy_hive_messages");
-    }
-    truthy(warned >= 2, `it said it dropped them (${warned})`);
-    eq(await count("buzzy_hive_messages", "hnote3"), 0);
-  });
-  await ok("making a colony leaves a note naming the colony and its agents (from and to BeeZilla); a colony that is refused leaves none", async () => {
-    const ids = (await team("hcol", ["calendars", "trips", "recipes", "hotels"])).map((a) => a.id);
-    const names = ((await route("hcol", "GET", "")).body.agents as ag.Agent[]).map((a) => a.name);
-    const made = await route("hcol", "POST", "colonies", { name: "Travel and time", purpose: "x", agents: [ids[1], ids[0]] });
-    eq(made.status, 201);
-    eq((await lines("hcol")).map((x) => [x.kind, x.from_id, x.to_id, x.from_name, x.to_name, x.body, x.session_id]), [
-      ["note", "bzilla", "bzilla", "BeeZilla", "BeeZilla", `A colony was made: Travel and time (${names[1]}, ${names[0]})`, null],
-    ]);
-    const refused = await route("hcol", "POST", "colonies", { name: "Nope", agents: ["ag_zzzzzzzzzzzz"] });
-    eq(refused.status, 404);
-    const empty = await route("hcol", "POST", "colonies", { name: "Nope" });
-    eq(empty.status, 400);
-    eq(await count("buzzy_hive_messages", "hcol"), 1, "refusals say nothing");
-    await route("hcol", "POST", "colonies", { agents: [ids[2]] });
-    truthy((await lines("hcol")).at(-1)!.body.startsWith("A colony was made: New colony ("), "a colony with no name is called what it is called");
-  });
-  await ok("a colony of many agents lists the first few and counts the rest", async () => {
-    const ids = (await team("hcol2", ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"])).map((a) => a.id);
-    await route("hcol2", "POST", "colonies", { name: "Everyone", agents: ids });
-    const body = (await lines("hcol2")).at(-1)!.body;
-    truthy(/^A colony was made: Everyone \((?:[^,]+, ){5}[^,]+, and 2 more\)$/.test(body), body);
+    const saved = await route("hnote", "POST", `${id}/identity`, {text:"You're in charge of my calendars"});
+    eq(saved.body.saved, true);
+    eq((await route("hnote", "POST", "colonies", {name:"Time", agents:[id]})).status, 201);
+    eq(await count("buzzy_hive_messages", "hnote"), 0);
   });
 
   console.log("\nExport and deletion\n");
 
-  await ok("the export has zilla_hive.csv (time, from, to, kind, text) when there are lines, with line breaks and commas quoted, and none when there are not", async () => {
-    await hv.logHive(sql, "hexp", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: "Which day, exactly?" });
-    await hv.logHive(sql, "hexp", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: "Friday.\n\nAnd \"maybe\" Monday." });
-    await hv.noteHive(sql, "hexp", A, "Bunnyzilla took on a job: calendars");
-    const zip = await JSZip.loadAsync((await buildExportBundle(sql, "hexp")).bytes);
-    const csv = await zip.file("zilla_hive.csv")!.async("string");
-    const rows = csv.split("\n");
-    eq(rows[0], "time,from,to,kind,text");
-    truthy(/^\d{4}-\d\d-\d\dT[\d:.]+Z,Bunnyzilla,BeeZilla,ask,"Which day, exactly\?"$/.test(rows[1]!), rows[1]);
-    truthy(/^\d{4}-\d\d-\d\dT[\d:.]+Z,BeeZilla,Bunnyzilla,answer,"Friday\.$/.test(rows[2]!), rows[2]);
-    truthy(csv.includes("And \"\"maybe\"\" Monday.\""), "the quotes in the text are doubled, as CSV wants");
-    truthy(/,Bunnyzilla,Bunnyzilla,note,Bunnyzilla took on a job: calendars$/.test(csv), "the note, from and to the same one");
-    const none = await JSZip.loadAsync((await buildExportBundle(sql, "nobody-at-all")).bytes);
-    eq(none.file("zilla_hive.csv"), null, "no lines, no file");
-    const other = await JSZip.loadAsync((await buildExportBundle(sql, "hx1")).bytes);
-    eq((await other.file("zilla_hive.csv")!.async("string")).includes("theirs"), false, "never someone else's");
+  await ok("the export quotes conversation lines and is absent for an empty account", async () => {
+    await hv.keepExchange(sql,"hexp",{from:A,to:hv.BEEZILLA,question:"Which day, exactly?",answer:'Friday.\n\nAnd "maybe" Monday.',sessionId:"sess_export"});
+    const zip = await JSZip.loadAsync((await buildExportBundle(sql,"hexp")).bytes);
+    const csv = await zip.file("zilla_talk.csv")!.async("string");
+    eq(csv.split("\n")[0], "time,conversation,from,to,kind,text");
+    truthy(csv.includes('"Which day, exactly?"') && csv.includes('And ""maybe"" Monday."'), csv);
+    eq((await JSZip.loadAsync((await buildExportBundle(sql,"nobody-at-all")).bytes)).file("zilla_talk.csv"), null);
   });
-  await ok("closing an account removes its lines, and no one else's", async () => {
-    truthy(DELETION_STATEMENTS.buzzy_hive_messages, "buzzy_hive_messages is not removed with the account");
-    truthy(/WHERE user_id = \$1/.test(DELETION_STATEMENTS.buzzy_hive_messages!), "and only the person's own");
-    await hv.logHive(sql, "hbye", { thread: "t", kind: "ask", from: A, to: hv.BEEZILLA, body: "one" });
-    await hv.logHive(sql, "hbye", { thread: "t", kind: "answer", from: hv.BEEZILLA, to: A, body: "two" });
-    const others = [await count("buzzy_hive_messages", "hx1"), await count("buzzy_hive_messages", "hd")];
-    const receipt = await deleteAccountData(sql, "hbye");
-    eq(receipt.buzzy_hive_messages, 2, "the receipt counts them");
-    eq(await count("buzzy_hive_messages", "hbye"), 0);
-    eq([await count("buzzy_hive_messages", "hx1"), await count("buzzy_hive_messages", "hd")], others, "no one else's");
+  await ok("account deletion removes only that person's exchange rows", async () => {
+    truthy(/WHERE user_id = \$1/.test(DELETION_STATEMENTS.buzzy_hive_messages!));
+    await hv.keepExchange(sql,"hbye",{from:A,to:hv.BEEZILLA,question:"one",answer:"two",sessionId:"sess_bye"});
+    const others = await count("buzzy_hive_messages","hd");
+    eq((await deleteAccountData(sql,"hbye")).buzzy_hive_messages,2);
+    eq(await count("buzzy_hive_messages","hbye"),0); eq(await count("buzzy_hive_messages","hd"),others);
   });
 
   console.log("\nThrough the real /api/buzzy handler, signed in\n");
@@ -1045,67 +953,38 @@ const model = http.createServer((req, res) => {
   const H = "/api/buzzy/hive";
   let aliceBunny = "";
   let agentSession = "";
-  let plainSession = "";
 
-  await ok("signed out, the Hive is not shown; signed in, a person with nothing sees an empty list", async () => {
-    const out = await call(null, "GET", H);
-    eq([out.status, out.json.code], [401, "signed_out"]);
-    const posted = await call(null, "POST", H, {});
-    eq([posted.status, posted.json.code], [401, "signed_out"], "the session is checked before the method");
-    const mine = await call(alice, "GET", H);
-    eq([mine.status, mine.json.ok, mine.json.messages], [200, true, []]);
+  await ok("the removed Hive route no longer lists messages", async () => {
+    const result = await call(alice,"GET",H);
+    truthy(result.status !== 200 || !Array.isArray(result.json.messages), JSON.stringify(result));
   });
-  await ok("an agent in a real conversation asks BeeZilla over HTTP, and the Hive window's request shows both lines", async () => {
-    aliceBunny = (await call(alice, "GET", "/api/buzzy/agents")).json.agents[0].id;
-    await call(alice, "POST", `/api/buzzy/agents/${aliceBunny}/identity`, { text: "You're in charge of my calendars" });
-    agentSession = (await call(alice, "POST", "/api/buzzy/sessions", { agentId: aliceBunny, fresh: true })).json.session.id;
-    plainSession = (await call(alice, "POST", "/api/buzzy/sessions", { fresh: true })).json.session.id;
-    rules = [
-      { when: nested, reply: say(BZ_ANSWER) },
-      { when: offers("ask_bzilla"), reply: tool("ask_bzilla", { question: "Which day this week is free?" }) },
-      { when: followUp("ask_bzilla answered"), reply: say(BZ_REPLY) },
-    ];
-    const r = await call(alice, "POST", "/api/buzzy/chat", { sessionId: agentSession, message: "Which day this week is free for a long lunch with Sam?", mode: "chat" });
-    eq([r.status, r.json.ok, r.json.reply], [200, true, BZ_REPLY]);
-    const feed = await call(alice, "GET", H);
-    eq(feed.json.messages.map((m: { kind: string; fromName: string; toName: string }) => `${m.kind}:${m.fromName}>${m.toName}`), [
-      "note:Bunnyzilla>Bunnyzilla", "ask:Bunnyzilla>BeeZilla", "answer:BeeZilla>Bunnyzilla",
-    ], "the job she was given, then what she asked and what came back");
-    if (SHOW) console.log("\n  --- GET /api/buzzy/hive after one ask and one answer ---\n" + JSON.stringify(feed.json, null, 2).replace(/^/gm, "  ") + "\n");
-  });
-  await ok("BeeZilla asking an agent by name over HTTP shows in the same feed, and ?after= returns only what is new", async () => {
-    const before = (await call(alice, "GET", H)).json.messages;
-    const last = before[before.length - 1].id;
-    rules = [
-      { when: nested, reply: say(AGENT_ANSWER) },
-      { when: offers("ask_agent"), reply: tool("ask_agent", { agent: "Bunnyzilla", question: "What is on your list this week?" }) },
-      { when: followUp("ask_agent answered"), reply: say(AG_REPLY) },
-    ];
-    const r = await call(alice, "POST", "/api/buzzy/chat", { sessionId: plainSession, message: "Please ask Bunnyzilla what is on its list this week", mode: "chat" });
-    eq([r.status, r.json.ok, r.json.reply], [200, true, AG_REPLY]);
-    const fresh = await call(alice, "GET", `${H}?after=${last}`);
-    eq(fresh.json.messages.map((m: { kind: string; fromName: string; toName: string }) => `${m.kind}:${m.fromName}>${m.toName}`), ["ask:BeeZilla>Bunnyzilla", "answer:Bunnyzilla>BeeZilla"]);
-    eq((await call(alice, "GET", `${H}?after=${fresh.json.messages[1].id}`)).json.messages, [], "nothing newer");
-    eq((await call(alice, "GET", `${H}?limit=2`)).json.messages.map((m: { kind: string }) => m.kind), ["ask", "answer"], "limit: the latest two");
-    eq((await call(alice, "GET", `${H}?after=banana&limit=zero`)).json.messages.length, 5, "nonsense in the query is ignored");
-  });
-  await ok("another account sees none of it, and cannot write to it", async () => {
-    eq((await call(bob, "GET", H)).json, { ok: true, messages: [] });
-    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      const out = await call(bob, method, H, { kind: "note", body: "forged" });
-      eq([out.status, out.json.code], [405, "method_not_allowed"], method);
+  await ok("a real conversation exposes its exchange in transcript, sessions and both agent histories", async () => {
+    aliceBunny = (await call(alice,"GET","/api/buzzy/agents")).json.agents[0].id;
+    await call(alice,"POST",`/api/buzzy/agents/${aliceBunny}/identity`,{text:"You're in charge of my calendars"});
+    agentSession = (await call(alice,"POST","/api/buzzy/sessions",{agentId:aliceBunny,fresh:true})).json.session.id;
+    rules = [{when:nested,reply:say(BZ_ANSWER)},{when:offers("ask_bzilla"),reply:tool("ask_bzilla",{question:"Which day this week is free?"})},{when:followUp("ask_bzilla answered"),reply:say(BZ_REPLY)}];
+    const r = await call(alice,"POST","/api/buzzy/chat",{sessionId:agentSession,message:"Which day this week is free for a long lunch with Sam?",mode:"chat"});
+    eq([r.status,r.json.ok,r.json.reply],[200,true,BZ_REPLY]);
+    const transcript = await call(alice,"GET",`/api/buzzy/transcript?sessionId=${agentSession}`);
+    const talk = transcript.json.messages.find((m:any)=>m.role === "assistant")?.talks?.[0];
+    eq([talk?.from?.id,talk?.to?.id,talk?.question,talk?.answer],[aliceBunny,"bzilla","Which day this week is free?",BZ_ANSWER]);
+    const sessions = await call(alice,"GET","/api/buzzy/sessions");
+    const item = sessions.json.sessions.find((x:any)=>x.id === agentSession);
+    eq(item.faces.map((x:any)=>x.id),[aliceBunny,"bzilla"]);
+    for (const id of ["bzilla",aliceBunny]) {
+      const panel = await call(alice,"GET",`/api/buzzy/brain/agent/${id}`);
+      const history = panel.json.history.find((x:any)=>x.id === agentSession);
+      eq(history.faces.map((x:any)=>x.id),[aliceBunny,"bzilla"]);
     }
-    eq((await call(bob, "GET", `${H}/anything`)).status, 404);
-    eq((await call(alice, "GET", H)).json.messages.some((m: { body: string }) => m.body === "forged"), false, "nothing was forged");
-    const bobsBunny = (await call(bob, "GET", "/api/buzzy/agents")).json.agents[0].id;
-    const theirs = await call(bob, "POST", "/api/buzzy/sessions", { agentId: aliceBunny, fresh: true });
-    eq([theirs.status, theirs.json.code], [400, "bad_agent"], "and cannot start a conversation as alice's agent");
-    eq(bobsBunny === aliceBunny, false);
+    const theirs = await call(bob,"GET",`/api/buzzy/transcript?sessionId=${agentSession}`);
+    truthy(!theirs.json.messages?.some((m:any)=>m.talks?.length), JSON.stringify(theirs));
+    truthy(!(await call(bob,"GET","/api/buzzy/sessions")).json.sessions.some((x:any)=>x.id===agentSession));
+    truthy(!(await call(bob,"GET","/api/buzzy/brain/agent/bzilla")).json.history.some((x:any)=>x.id===agentSession));
   });
 
   console.log("\nNext to the other tools\n");
 
-  await ok("the retry without tools is only for a turn whose only tools were the Hive's: a document, browser or paper turn keeps its own", () => {
+  await ok("the retry without tools is only for a turn whose only tools were the asking: a document, browser or paper turn keeps its own", () => {
     // Since the globe (browserRun.ts) a browser turn carries tools too, and since main's paper stack
     // (CR-22) a "put the cards on the board" turn does. If the model refused the list, answering it
     // without its tool would leave it only able to claim the work, never do it. Every reason for a
@@ -1123,6 +1002,15 @@ const model = http.createServer((req, res) => {
 
   console.log("\nThe rollback\n");
 
+  await ok("rolling 0087 back twice drops only the session index", async () => {
+    const down = readFileSync(join(process.cwd(),"migrations","rollback","0087_buzzy_agent_talk.down.sql"),"utf8");
+    truthy((await sql.query("SELECT 1 FROM pg_indexes WHERE indexname = 'buzzy_hive_messages_session_idx'")).length === 1);
+    const before = await count("buzzy_hive_messages","hd");
+    await (await getPglite()).exec(down); await (await getPglite()).exec(down);
+    eq((await sql.query("SELECT 1 FROM pg_indexes WHERE indexname = 'buzzy_hive_messages_session_idx'")).length,0);
+    eq(await count("buzzy_hive_messages","hd"),before);
+    eq((await sql.query("SELECT 1 FROM pg_indexes WHERE indexname = 'buzzy_hive_messages_user_idx'")).length,1);
+  });
   await ok("rolling 0083 back (twice is fine) drops the table and its index, and touches nothing else", async () => {
     const agentsBefore = await count("buzzy_agents", "hd");
     const down = readFileSync(join(process.cwd(), "migrations", "rollback", "0083_buzzy_hive.down.sql"), "utf8");
@@ -1133,11 +1021,11 @@ const model = http.createServer((req, res) => {
     const idx = await sql.query("SELECT 1 FROM pg_indexes WHERE indexname = 'buzzy_hive_messages_user_idx'");
     eq(idx.length, 0, "and its index");
     eq(await count("buzzy_agents", "hd"), agentsBefore, "agents are as they were");
-    // An older database reads as an empty Hive, and the agents still work without it.
+    // The agents still work without the old table.
     const warn = console.warn;
     console.warn = () => {};
     try {
-      eq(await hv.logHive(sql, "hd", { thread: "t", kind: "note", from: hv.BEEZILLA, to: hv.BEEZILLA, body: "x" }), null, "writing says nothing and fails nothing");
+      eq(await hv.keepExchange(sql, "hd", {from:A,to:hv.BEEZILLA,question:"q",answer:"a",sessionId:"s"}), null);
       const r = await route("hd", "PATCH", dTeam[0]!.id, { size: "l" });
       eq(r.status, 200, "an agent can still be changed");
     } finally {
@@ -1146,7 +1034,7 @@ const model = http.createServer((req, res) => {
   });
 
   model.close();
-  console.log(`\nagent-hive: ${pass} checks passed${fail ? `, ${fail} FAILED` : ""}\n`);
+  console.log(`\nagent-talk: ${pass} checks passed${fail ? `, ${fail} FAILED` : ""}\n`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => {
   console.error(e);

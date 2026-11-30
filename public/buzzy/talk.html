@@ -625,6 +625,35 @@
       margin: 0.5rem 0;
       font-size: 0.88rem;
     }
+    /* Bots talking to each other (agentTalk.ts): who asked whom, each with its face, the
+       question and the answer, just before the reply it was asked for. Quieter than a reply:
+       it is how the reply was made. Drags onto the Idea Board like everything else. */
+    .bz-talk {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      margin: 0.5rem 0;
+      padding: 0.55rem 0.75rem;
+      border: 1px solid #262626;
+      border-left: 3px solid #3a3a3a;
+      border-radius: 6px;
+      background: #151515;
+      font-size: 0.84rem;
+      cursor: grab;
+    }
+    .bz-talk-row { display: flex; align-items: flex-start; gap: 0.6rem; }
+    .bz-talk-row > .bz-talk-face { flex: 0 0 auto; display: inline-flex; min-width: 28px; min-height: 28px; }
+    .bz-talk-said { flex: 1 1 auto; min-width: 0; }
+    .bz-talk-who { font-size: 0.74rem; color: #9a9a9a; }
+    .bz-talk-who b { color: #ececec; font-weight: 650; }
+    .bz-talk-said p { margin: 0.1rem 0 0; color: #dcdcdc; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .bz-talk-said p.bz-talk-wait { color: #8d8d8d; font-style: italic; }
+    .bz-talk.is-asking .bz-talk-row + .bz-talk-row .bz-faces { animation: bzTalkPulse 1.2s ease-in-out infinite; }
+    @keyframes bzTalkPulse { 50% { opacity: 0.4; } }
+    @media (prefers-reduced-motion: reduce) { .bz-talk.is-asking .bz-talk-row + .bz-talk-row .bz-faces { animation: none; } }
+    /* A session where bots talked shows their faces in the sessions drawer. */
+    .session-card .sc-title .bz-faces, .session-card .sc-title [data-bz-faces] { margin-right: 0.45rem; vertical-align: -0.35em; }
+
     /* The file a turn produced. Delivered IN the conversation — a banner at the
        top of the page is not delivery. */
     .file-card {
@@ -3271,6 +3300,80 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       window.BeeZillaShare.open({ docId: b.getAttribute("data-doc"), title: b.getAttribute("data-title"), returnFocus: b });
     });
 
+    // ── Bots talking to each other (agentTalk.ts) ────────────────────
+    // Owner, 2026-11-30: "Make it so that bots can speak with one another, and that when they
+    // do… you will see in the session. The two faces of a box that spoke to each other". When
+    // the bot you are talking to asks another (BeeZilla, or one of your agents), the conversation
+    // shows who asked whom, each with its face, the question and the answer, just before the
+    // reply it was asked for. It is kept with the conversation (a reopened one shows it again),
+    // it shows live while the other bot thinks, and it drags onto the Idea Board as a note.
+    // The faces are drawn by agents.js from the same pictures as the strip (fillFaces).
+    function talkFaceHtml(p) {
+      return '<span class="bz-talk-face" data-bz-px="28" data-bz-faces="' + esc(JSON.stringify([{ id: String(p.id || ""), name: String(p.name || "") }])) + '"></span>';
+    }
+    function talkCardHtml(t, state) {
+      if (!t || !t.from || !t.to) return "";
+      var from = String(t.from.name || "An agent"), to = String(t.to.name || "An agent");
+      var asking = state === "asking", failed = state === "failed";
+      var card = {
+        kind: "note",
+        title: (from + " asked " + to).slice(0, 120),
+        body: (from + ": " + String(t.question || "") + (t.answer ? "\n" + to + ": " + String(t.answer) : "")).slice(0, 2000),
+      };
+      return '<div class="bz-talk' + (asking ? " is-asking" : failed ? " is-failed" : "") + '" draggable="true"' +
+        ' data-thread="' + esc(t.thread || "") + '" data-bz-card="' + esc(JSON.stringify(card)) + '">' +
+          '<div class="bz-talk-row">' + talkFaceHtml(t.from) +
+            '<div class="bz-talk-said"><span class="bz-talk-who"><b>' + esc(from) + "</b> asked <b>" + esc(to) + "</b></span>" +
+            "<p>" + esc(t.question || "") + "</p></div></div>" +
+          '<div class="bz-talk-row">' + talkFaceHtml(t.to) +
+            '<div class="bz-talk-said"><span class="bz-talk-who"><b>' + esc(to) + "</b>" + (asking || failed ? "" : " answered") + "</span>" +
+            (asking ? '<p class="bz-talk-wait">Thinking…</p>'
+              : failed ? '<p class="bz-talk-wait">Couldn\'t be reached, so there is no answer.</p>'
+              : "<p>" + esc(t.answer || "") + "</p>") +
+            "</div></div>" +
+        "</div>";
+    }
+    function talksHtml(list) {
+      return Array.isArray(list) ? list.map(function (t) { return talkCardHtml(t, "answered"); }).join("") : "";
+    }
+    function fillTalkFaces(node) {
+      if (node && window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(node);
+    }
+    // A turn's exchanges as they happen (the "talk" events of the stream): one card per exchange,
+    // in a box that sits where the reply will land and goes when the reply is drawn.
+    function showLiveTalk(e) {
+      if (!e || !e.thread || !e.from || !e.to) return;
+      var c = document.getElementById("chatMessages");
+      if (!c) return;
+      var box = c.querySelector(".bz-talk-live");
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "bz-talk-live";
+        mountLiveBubble(box);
+      }
+      var holder = document.createElement("div");
+      holder.innerHTML = talkCardHtml({ thread: e.thread, from: e.from, to: e.to, question: e.question, answer: e.answer }, e.state);
+      var card = holder.firstChild;
+      if (!card) return;
+      var had = null;
+      Array.prototype.forEach.call(box.querySelectorAll(".bz-talk"), function (n) { if (n.getAttribute("data-thread") === String(e.thread)) had = n; });
+      if (had) box.replaceChild(card, had);
+      else box.appendChild(card);
+      fillTalkFaces(card);
+    }
+    // A stream that ended without its reply (an error, a cut connection): an exchange still
+    // waiting for its answer says it got none instead of "Thinking…" for ever.
+    function settleLiveTalk() {
+      var c = document.getElementById("chatMessages");
+      if (!c) return;
+      Array.prototype.forEach.call(c.querySelectorAll(".bz-talk-live .bz-talk.is-asking"), function (n) {
+        n.classList.remove("is-asking");
+        n.classList.add("is-failed");
+        var wait = n.querySelector(".bz-talk-wait");
+        if (wait) wait.textContent = "No answer came back.";
+      });
+    }
+
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -3342,9 +3445,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // One mode (oneMode.ts): the quick choice, or a question's suggested answer.
         // Only under the newest reply: once they answer, the buttons have done their job.
         if (m.choice && m === chatState.messages[chatState.messages.length - 1]) bubble += renderChoice(m.choice);
+        // What the bots said to each other on the way to this reply (or after this message,
+        // when its reply never came): see talkCardHtml.
+        var talked = talksHtml(m.talks);
+        if (talked) bubble = m.role === "user" ? bubble + talked : talked + bubble;
         return bubble;
       }).join("");
       container.innerHTML = html;
+      fillTalkFaces(container);
       container.querySelectorAll(".bz-choice button").forEach(function (b) {
         b.addEventListener("click", function () { pressChoice(b); });
       });
@@ -6281,6 +6389,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function mountLiveBubble(node) {
       var c = document.getElementById("chatMessages");
       if (!c) return;
+      // The bots' exchanges this turn came first (showLiveTalk): the reply goes after them.
+      var talking = c.querySelector(".bz-talk-live");
+      if (talking && talking !== node && talking.parentNode === c) { c.insertBefore(node, talking.nextSibling); return; }
       var prompts = c.querySelectorAll(".bubble.me");
       var last = prompts.length ? prompts[prompts.length - 1] : null;
       var think = document.getElementById("thinkingIndicator");
@@ -6394,9 +6505,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // on this turn's own board only.
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
+          } else if (ev === "talk") {
+            // One bot asking another, with both faces, while it happens (showLiveTalk).
+            if (current()) showLiveTalk(payload);
           } else if (ev === "done") {
             finalData = payload;
           } else if (ev === "error") {
+            settleLiveTalk();
             throw new Error(payload.error || "Voice turn failed.");
           }
         }
@@ -6406,7 +6521,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (r.done) {
               turnClock.done();
               if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              if (!finalData) throw new Error("The voice turn ended without a reply.");
+              if (!finalData) { settleLiveTalk(); throw new Error("The voice turn ended without a reply."); }
               return finalData;
             }
             buf += dec.decode(r.value, { stream: true });
@@ -6496,9 +6611,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
+          } else if (ev === "talk") {
+            if (current()) showLiveTalk(payload);
           } else if (ev === "done") {
             finalData = payload;
           } else if (ev === "error") {
+            settleLiveTalk();
             throw new Error(payload.error || "The turn failed.");
           }
         }
@@ -6508,7 +6626,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (r.done) {
               turnClock.done();
               if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              if (!finalData) throw new Error("The turn ended without a reply.");
+              if (!finalData) { settleLiveTalk(); throw new Error("The turn ended without a reply."); }
               return finalData;
             }
             buf += dec.decode(r.value, { stream: true });
@@ -7901,6 +8019,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           codeProject: data.codeProject || null,
           timings: data.timings || null,
           tools: data.tools || null,
+          // What the bots said to each other on the way to this reply (agentTalk.ts).
+          talks: Array.isArray(data.talks) && data.talks.length ? data.talks : null,
           // Buttons under this reply: the one quick choice, or a suggested answer.
           choice: data.choice || null,
         };
@@ -8461,8 +8581,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           const title = s.title || "Untitled session";
           const summary = s.summary || "No summary yet.";
           const mc = (s.messageCount != null ? s.messageCount : 0) + " message" + (s.messageCount === 1 ? "" : "s");
+          // A session where bots talked to each other shows their faces (agentTalk.ts).
+          var talkers = Array.isArray(s.faces) && s.faces.length > 1
+            ? '<span data-bz-px="22" data-bz-faces="' + esc(JSON.stringify(s.faces)) + '"></span>'
+            : "";
           card.innerHTML =
-            '<p class="sc-title">' + title.replace(/</g, "&lt;") + "</p>" +
+            '<p class="sc-title">' + talkers + title.replace(/</g, "&lt;") + "</p>" +
             '<p class="sc-summary">' + summary.replace(/</g, "&lt;") + "</p>" +
             '<p class="sc-meta">' + mc + "</p>" +
             '<div class="sc-actions">' +
@@ -8470,6 +8594,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '<button type="button" class="sc-rename">Rename</button>' +
             '<button type="button" class="sc-summarize">Summarize</button>' +
             "</div>";
+          fillTalkFaces(card);
           card.querySelector(".sc-open").addEventListener("click", function () { openSession(s); });
           card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card); });
           card.querySelector(".sc-summarize").addEventListener("click", function () { summarizeSession(s); });
@@ -8506,7 +8631,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
         const data = await r.json();
         const msgs = (data.messages || []).map(function (m) {
-          return { role: m.role, content: m.content };
+          // What the bots said to each other on the way to a reply comes back with it (agentTalk.ts).
+          return Array.isArray(m.talks) && m.talks.length ? { role: m.role, content: m.content, talks: m.talks } : { role: m.role, content: m.content };
         });
         // Moved on while it was loading (another conversation opened, New conversation, a
         // new message): what was asked for is no longer wanted.

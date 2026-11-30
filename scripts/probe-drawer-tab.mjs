@@ -107,10 +107,10 @@ function measure() {
 }
 
 // Runs in the page, after measure(): the boxes that are position:fixed, so the page's
-// padding-left does not move them. A minimised feedback pill and an open Hive window are
-// both anchored in viewport coordinates and both used to start at x=8..16 — under the
-// rail. This returns their boxes and the rail's right edge, so the caller can assert the
-// one rule that matters: nothing fixed begins left of the lane.
+// padding-left does not move them. A minimised feedback pill is anchored in viewport
+// coordinates and used to start at x=8..16 — under the rail (so did the Hive window, gone
+// since 2026-11-30). This returns its box and the rail's right edge, so the caller can assert
+// the one rule that matters: nothing fixed begins left of the lane.
 function fixedBoxes() {
   const rail = document.querySelector("#bzAgentsTab");
   const rr = rail ? rail.getBoundingClientRect() : null;
@@ -127,7 +127,6 @@ function fixedBoxes() {
     lane: parseFloat(getComputedStyle(document.documentElement).paddingLeft) || 0,
     feedback: box("#bzFeedback"),
     feedbackFolded: !!document.querySelector("#bzFeedback.min"),
-    hive: box("#bzHive"),
     innerW: window.innerWidth,
     scrollW: document.documentElement.scrollWidth,
   };
@@ -241,21 +240,6 @@ try {
     await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-tools button:last-child")?.click());
     await page.waitForTimeout(150);
 
-    // The Hive window is position:fixed too. Opened through the strip's public API so the
-    // rail is still the thing it would sit on (the drawer's path lays it over the drawer,
-    // which is a separate question from the lane).
-    await page.evaluate(() => window.BeeZillaAgents.hive());
-    await page.waitForSelector("#bzHive", { timeout: 8000 });
-    await page.waitForTimeout(300);
-    const hv = await page.evaluate(fixedBoxes);
-    if (!hv.hive) fail(`${vp.w}x${vp.h} talk: the Hive window did not open`);
-    else {
-      if (hv.hive.l < hv.rail.r) fail(`${vp.w}x${vp.h} talk: the Hive window starts at ${hv.hive.l}, under the rail (right edge ${hv.rail.r})`);
-      else console.log(`  ok   Hive window starts at ${hv.hive.l}, clear of the rail (${hv.rail.r}), width ${hv.hive.w}`);
-      if (hv.hive.r > hv.innerW + 0.5) fail(`${vp.w}x${vp.h} talk: the Hive window ends at ${hv.hive.r}, past the viewport (${hv.innerW})`);
-      if (hv.scrollW !== hv.innerW) fail(`${vp.w}x${vp.h} talk: the Hive window widens the page (${hv.scrollW} > ${hv.innerW})`);
-    }
-    await page.evaluate(() => document.querySelector("#bzHive .bzh-x")?.click());
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/talk${vp.w}.png` });
     await ctx.close();
   }

@@ -7,13 +7,13 @@
  * One tool, make_agent, offered on BeeZilla's own turns when the person asks for a new agent
  * (a helper, an assistant, a bot, a Zilla). It makes the agent with a name, a job and the
  * folders of the brain it works in (its domains of expertise), exactly as if the person had
- * pressed + and told it its job: it appears in the sidebar at once, under the others, and a
- * line in the Hive says BeeZilla made it. Like the Hive's own tools (hive.ts) it is offered
- * only where it makes sense, because a turn with a tool list is buffered instead of streamed,
- * and the prompt mentions it only when it is really offered.
+ * pressed + and told it its job: it appears in the sidebar at once, under the others. Like the
+ * tools the agents ask each other with (agentTalk.ts) it is offered only where it makes sense,
+ * because a turn with a tool list is buffered instead of streamed, and the prompt mentions it
+ * only when it is really offered.
  */
 import type { Sql } from "@/lib/db";
-import { BZILLA, COLORS, CREATURES, createAgentWithJob, type Agent, type AgentTurn } from "./agents";
+import { COLORS, CREATURES, createAgentWithJob, type Agent, type AgentTurn } from "./agents";
 import { cleanPath, domainsForJob, purposeById, slug, subjectById, subjectOf, GENERAL } from "./brainMap";
 
 /** At most this many agents made in one turn ("make me three agents" makes two, then says so). */
@@ -95,9 +95,10 @@ export function domainsFromSubjects(subjects: unknown, job: string): string[] {
 export type MadeAgent = { ok: true; agent: Agent } | { ok: false; code: string; message: string };
 
 /**
- * make_agent: make the agent, leave a line in the Hive ("BeeZilla made a new agent: Tax Owl,
- * helps with my taxes"), and say what was made. `words` is the person's message that asked for
- * it, kept as the agent's instructions (their own words about the job).
+ * make_agent: make the agent, and say what was made. `words` is the person's message that asked
+ * for it, kept as the agent's instructions (their own words about the job). The conversation it
+ * was asked in already says so in BeeZilla's own reply (the Hive's note line went with the Hive,
+ * 2026-11-30).
  */
 export async function makeAgent(
   sql: Sql,
@@ -115,12 +116,6 @@ export async function makeAgent(
     look: typeof args.colour === "string" ? args.colour : undefined,
   });
   if (!made.ok) return { ok: false, code: made.code, message: made.error };
-  try {
-    const { noteHive } = await import("./hive");
-    await noteHive(sql, userId, { id: BZILLA.id, name: BZILLA.name }, `BeeZilla made a new agent: ${made.agent.name}, helps with ${made.agent.role}`, args.sessionId ?? null);
-  } catch (err) {
-    console.warn("[buzzy/orchestrate] a note for the Hive was dropped:", err instanceof Error ? err.message : err);
-  }
   return { ok: true, agent: made.agent };
 }
 
