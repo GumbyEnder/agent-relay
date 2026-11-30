@@ -120,7 +120,7 @@ and **slices**; code then:
   the request is a floor too (`minStakes`, `requestStakes`: askOrGo.ts `assessRequest` of
   the message that opened the request — never of a later answer such as "the middle one"
   or "I'll pay $50" — raised by one mode's saved tier for this same request), so the care
-  the care the work gets matches how BeeZilla read the request; the guide note uses the same floor.
+  the work gets matches how BeeZilla read the request; the guide note uses the same floor.
   Both doors pass it: the Talk tool, and the HTTP `start` action when its caller already has
   the reading (`minStakes`; a caller with no reading leaves it out and the card settles its
   own stakes, as before).

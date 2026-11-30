@@ -1,7 +1,7 @@
 /**
  * POST /api/buzzy/code { action: "start" } carries the stakes BeeZilla already read.
  *
- * The leftover recorded in docs/beezilla/CODE-MONKEY.md (PR #466, issue #465): the card can
+ * The leftover recorded in docs/beezilla/CODE-MONKEY.md (PR #470, issue #465): the card can
  * never sit below one mode's reading of the request, but only the Talk tool handed that
  * reading over — the HTTP start action had no field for it, so an API client that already
  * held the reading (`requestStakes`) had to drop it and the card settled its own stakes.
