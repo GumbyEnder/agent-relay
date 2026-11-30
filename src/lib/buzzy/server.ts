@@ -94,6 +94,7 @@ import { materializeDraft, documentIdForJob } from "./documents";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult } from "./toolRegistry";
+import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
 import {
   isCodeTurn,
   codeRequestThread,
@@ -2025,7 +2026,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // list turns streaming off), and only when a paper is on the job does the tap
   // get offered — see inboundCheck.asksForPaperCards for why the pattern is narrow.
   const paperWriteAsk = asksForPaperCards(message);
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk;
+  // CR-24: a message that asks BeeZilla to WORK OUT WHEN opens the surface too, for the
+  // same reason and with the same cost as the paper-cards ask above — one buffered turn
+  // (a "how long will this take?" answered from real arithmetic beats a fast invented
+  // date). Nothing else changes: every other chat turn still offers no tool list.
+  const scheduleAsk = asksForSchedule(message);
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || scheduleAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2395,6 +2401,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   : `calculate failed: ${calc.error}. Do not invent the number — state what is missing instead.`,
                 errorCode: calc.ok ? undefined : "calc_failed",
               };
+            }
+            if (tc.name === "plan_dates") {
+              // CR-24: BeeZilla works out when. The model hands over order, durations
+              // and dependencies; the dates are computed here, deterministically. A
+              // refusal returns NO dates, so there is nothing for the model to quote —
+              // and the message tells it not to fall back to its own arithmetic.
+              const rawSteps = Array.isArray(content.steps) ? content.steps : [];
+              const plan = planDates(
+                {
+                  start: typeof content.start === "string" ? content.start : undefined,
+                  steps: rawSteps as PlanStepInput[],
+                },
+                todayLocalIso(),
+              );
+              if (!plan.ok) {
+                return {
+                  message: `plan_dates refused: ${plan.error} Do not work the dates out yourself — fix the plan (each step needs an id, a title and whole working days) and call plan_dates again.`,
+                  errorCode: "bad_plan",
+                };
+              }
+              return { message: plan.text, bytes: plan.text.length, path: "plan" };
             }
             if (tc.name === "check_paper") {
               // CR-21: the owner's confirmed lines on this job's paper. Read-only —
@@ -2774,7 +2801,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|calculate|render_document|render_sheet|render_presentation|draw_board|use_browser|check_paper|write_paper_cards|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|calculate|plan_dates|render_document|render_sheet|render_presentation|draw_board|use_browser|check_paper|write_paper_cards|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");

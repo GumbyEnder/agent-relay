@@ -28,7 +28,7 @@ function check(label: string, condition: boolean, detail?: string) {
 
 console.log("closed gate:");
 const closed = offeredToolNames({ draftGateOpen: false });
-check("offers read-only tools", ["web_search", "read_web_page", "lookup_market_rate", "search_knowledge", "calculate"].every((n) => closed.includes(n)), closed.join(","));
+check("offers read-only tools", ["web_search", "read_web_page", "lookup_market_rate", "search_knowledge", "calculate", "plan_dates"].every((n) => closed.includes(n)), closed.join(","));
 check("withholds every render tool", !closed.some((n) => n.startsWith("render_")), closed.join(","));
 check("withholds the superseded fetch_website", !closed.includes("fetch_website"), closed.join(","));
 
