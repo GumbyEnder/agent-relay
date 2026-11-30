@@ -349,6 +349,35 @@ async function suite() {
   const pastReqs = seen.slice(markD);
   check("a question about a past date is sent no tool list", pastReqs.every((p) => !Array.isArray(p.tools) || p.tools.length === 0), JSON.stringify(pastReqs.map((p) => (p.tools ?? []).length)));
   check("the past-date question still answers", r.status === 200, String(r.status));
+
+  // ── 5. the signed-in QA sentence: a "work out when" that mentions money ──────
+  // Reproduced by buzzygrok on #475 (message 11365): this sentence is larger and mentions a
+  // deposit, so one mode offered "ask a few questions / just go" and the turn returned ~900
+  // lines before plan_dates was ever on the table. A clear request for the dates must run the
+  // shaper on its FIRST turn, whatever the stakes.
+  const markE = seen.length;
+  script = [
+    toolCall({
+      steps: [
+        { id: "s1", title: "Measure the yard", days: 2 },
+        { id: "s2", title: "Pay the deposit", days: 1, dependsOn: ["s1"], kind: "money" },
+        { id: "s3", title: "Fit the panels", days: 2, dependsOn: ["s2"] },
+      ],
+    }),
+    { content: "The yard is dated; the deposit needs your date." },
+  ];
+  r = await chat(cookie, {
+    message: "Work out when I can do this: measure the yard takes 2 working days, then pay the deposit, then fit the panels takes 2 working days.",
+    sessionId: "s_" + run + "_e",
+  });
+  const qaReqs = seen.slice(markE);
+  check("the money-shaped schedule ask is not answered with the one-mode choice", !r.json?.choice, JSON.stringify(r.json?.choice ?? null) + " " + String(r.raw).slice(0, 160));
+  check("the money-shaped schedule ask is sent a tool list", qaReqs.some((p) => Array.isArray(p.tools) && p.tools.length > 0), JSON.stringify(qaReqs.map((p) => (p.tools ?? []).length)));
+  const qaOffered = qaReqs.find((p) => Array.isArray(p.tools) && p.tools.length);
+  check("plan_dates is on that list", (qaOffered?.tools ?? []).some((t) => t?.function?.name === "plan_dates"), JSON.stringify((qaOffered?.tools ?? []).map((t) => t?.function?.name)));
+  check("it forces plan_dates on the first completion", qaOffered?.tool_choice?.function?.name === "plan_dates", JSON.stringify(qaOffered?.tool_choice ?? null));
+  check("the money-shaped schedule ask ran plan_dates", (r.json?.tools ?? []).some((t) => t.name === "plan_dates" && t.ok !== false), JSON.stringify(r.json?.tools));
+  check("the money-shaped schedule ask answered after the dates came back", r.json?.reply === "The yard is dated; the deposit needs your date.", JSON.stringify(r.json?.reply));
 }
 
 await new Promise((r) => standIn.listen(0, "127.0.0.1", r));

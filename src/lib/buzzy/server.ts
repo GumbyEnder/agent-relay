@@ -979,6 +979,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const browserNodes = cleanToolNodes(req.browserNodes);
   const browserGo = !lockdown && !orchestrating &&
     ((browserConfigured() && browserCommand(message, [])) || setsUpBrowserJob(message));
+  // CR-24, first-turn fix (#475 QA by buzzygrok): a request that asks BeeZilla to WORK OUT
+  // WHEN is answered by plan_dates, never by the one-mode choice. This was computed only
+  // ~900 lines below, while the offer returned above it, so a clear "Work out when I can do
+  // this…" came back as "ask a few questions, or just go?" and never reached the shaper.
+  const scheduleAsk = asksForSchedule(message);
 
   // ── One mode: ask first, or just go (oneMode.ts) ─────────────────────
   // Silently weigh the cost of misreading this request against the cost of asking.
@@ -1024,7 +1029,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     browserGo,
     canFollowUp: Boolean(conversationKey),
   });
-  if (decided.remember) {
+  // A schedule ask overrides the choice below, so the choice it never showed is not
+  // remembered either (a stored "ask" would steer the next ordinary request).
+  if (decided.remember && !scheduleAsk) {
     try { await saveAskPreference(sql, userId, decided.remember); } catch (_) { /* next time it simply asks again */ }
   }
   const oneModeWhy =
@@ -1037,8 +1044,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     (decided.step.kind === "budget" || (decided.step.kind === "go" && decided.step.agentWork)
       ? ` · ${askBudget(assessment, { agentWork: true, budget: decided.step.kind === "go" ? (decided.step.budget ?? null) : null }).why}`
       : "");
-  let step: OneModeStep = decided.step;
-  let oneState = decided.state;
+  // An explicit "work out when" leaves nothing to choose, and plan_dates is read-only
+  // (it dates only what the owner did not), so the turn goes. oneState is cleared so the
+  // offer this turn never showed is not left waiting on the record for the next one.
+  let step: OneModeStep = scheduleAsk ? { kind: "go", how: "fresh" } : decided.step;
+  let oneState = scheduleAsk ? null : decided.state;
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
@@ -1154,7 +1164,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // same as pressing Do it.
   const goHow = step.kind === "go" ? step.how : "fresh";
   // The rule's "go" on a request to make something real (a document, a plan, a project).
-  const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo;
+  // A schedule ask is answered by plan_dates alone: it must not open the document gate,
+  // or a "work out when" turn would also be offered the renderers.
+  const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk;
   if (goHow !== "fresh" && !wants3d && !wantsVideo) requestedDraft = true;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
@@ -1213,6 +1225,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       "tool returns success. Never say a track is done, that a player is attached, or that it is in the " +
       "Library unless generate_music returned this turn; a description is not a deliverable."
     : "";
+  // CR-24 first-turn fix: the tool list is not an instruction. A model treats an offered
+  // read-only tool as optional and answers a "when" question with invented dates in prose
+  // (the same lesson as render_document and generate_music), so the turn is told what the
+  // shaper is for, in the prompt where it is actually read.
+  const scheduleRule = scheduleAsk
+    ? "\n\nWHEN: they asked you to work out when this lands. Before you write a single date, " +
+      "call plan_dates with every step, each step's duration in WORKING DAYS and what must " +
+      "finish first. Print only the dates plan_dates returns and never compute one yourself. " +
+      "Omit `start` unless the owner gave a start date. A step that pays money or is a health " +
+      "appointment comes back \"needs your date\": ask them for that date and do not guess it."
+    : "";
   // The Zilla agents (agents.ts). A conversation with one of the person's agents is spoken
   // by that agent: its name replaces BeeZilla's in the persona and its job follows it.
   // BeeZilla's own conversation is told who the person's agents are instead (only when
@@ -1245,7 +1268,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + playbookBlock + resumeRecap;
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82.
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -2030,7 +2053,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // same reason and with the same cost as the paper-cards ask above — one buffered turn
   // (a "how long will this take?" answered from real arithmetic beats a fast invented
   // date). Nothing else changes: every other chat turn still offers no tool list.
-  const scheduleAsk = asksForSchedule(message);
+  // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
+  // offer returning first.
   const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || scheduleAsk;
   const paperOnJob =
     wantsToolSurface && jobId
@@ -2062,7 +2086,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
   const explicitDocumentRequest = isExplicitDocumentRequest(message);
-  const toolChoice = draftGateOpen && explicitDocumentRequest
+  const toolChoice =
+    // A message that only asks WHEN forces its one read-only tool: an optional tool is
+    // optional, and the #475 QA sentence is what prose costs (a chat turn with no dates).
+    scheduleAsk && !draftGateOpen && !explicitDocumentRequest && !browserTurn && !diagramIntent && !paperWriteAsk && !codeRequest
+      ? { type: "function", function: { name: "plan_dates" } }
+    : draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
     // Asked for a sketch: force it, for the same reason (an optional tool is optional,
     // and the owner asked for a changeable diagram, not prose about one).

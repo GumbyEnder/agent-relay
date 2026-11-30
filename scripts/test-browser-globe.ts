@@ -317,7 +317,8 @@ section("One mode lets a browser job go");
       at("const browserDoor =") > at("const verdict = askOrGo(assessment)") && at("const browserDoor =") < at("const decided = nextStep(savedStep") &&
       /\n\s+buildsOnBoard: orchestrating \|\| browserGo,\n\s+browserGo,\n/.test(src));
   ok("on that turn: no document, no one-mode note, and a waiting question is left alone",
-    /assessment\.size !== "small" && !orchestrating && !browserGo;/.test(src) &&
+    // A schedule ask is answered by plan_dates alone, so it keeps the document gate shut too.
+    /assessment\.size !== "small" && !orchestrating && !browserGo(?: && !scheduleAsk)?;/.test(src) &&
       /const oneModeNote = orchestrating \|\| browserGo \? "" : turnNote\(/.test(src) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(src));
   ok("the browser gate and one mode's documents-only gate are both on the turn",
