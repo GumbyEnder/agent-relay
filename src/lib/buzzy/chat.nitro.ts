@@ -2118,10 +2118,10 @@ export default defineEventHandler(async (event) => {
         onTalk: opts?.onTalk,
         boardInstructions,
         boardView,
-        boardPictures,
         pictureIds,
         browserNodes,
         chatPictureIds,
+        boardPictures,
         expert,
       })).then(async (result) => {
         try {

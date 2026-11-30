@@ -316,6 +316,9 @@ try {
               .join("\n"),
           );
         });
+      // The response can fail while the UI is still waiting; mark the rejection
+      // handled immediately, then report it when the turn is collected below.
+      responsePromise.catch(() => {});
       const before = await page.locator("#chatMessages .bubble:not(.me):not(.streaming)").count();
       const started = Date.now();
       await page.locator("#chatInput").fill(message);
