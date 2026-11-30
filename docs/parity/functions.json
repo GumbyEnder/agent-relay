@@ -53,6 +53,28 @@
       "consumedBy": "both surfaces' talk.html",
       "breaks": "one surface streams, the other waits or drops the audio lane",
       "verify": "both trees contain voice.ts + the same event names"
+    },
+    {
+      "id": "cloud.sync-link",
+      "endpoint": "POST /api/buzzy/sync/device/start · POST /api/buzzy/sync/device/key",
+      "mints": "a link code the person approves on the website (POST /api/buzzy/sync/approve, confirm: true), then one long random device key (bzd1.…), stored in the cloud as a sha256 only",
+      "consumedBy": "src/lib/buzzy/cloudSyncLocal.ts startLink / checkLink on the local runtime",
+      "breaks": "a computer can no longer be linked; nothing comes down to new installs",
+      "verify": "npx tsx scripts/test-cloud-sync.ts (Linking section)"
+    },
+    {
+      "id": "cloud.sync-pull",
+      "endpoint": "GET /api/buzzy/sync/pull?kind&s&k · GET /api/buzzy/sync/file/:id",
+      "consumedBy": "src/lib/buzzy/cloudSyncLocal.ts pullNow (every minute on the local runtime)",
+      "breaks": "a linked computer stops receiving what is made on the website; a kind renamed or a column dropped stops that kind coming down",
+      "verify": "npx tsx scripts/test-cloud-sync.ts (Anything made in the cloud comes down)"
+    },
+    {
+      "id": "cloud.sync-push",
+      "endpoint": "PUT /api/buzzy/sync/file · POST /api/buzzy/sync/push",
+      "consumedBy": "src/lib/buzzy/cloudSyncLocal.ts pushUnits (only after the person's yes)",
+      "breaks": "Push to the cloud fails on installed computers; nothing is lost on them",
+      "verify": "npx tsx scripts/test-cloud-sync.ts (Pushing) and node scripts/test-cloud-sync-guard.mjs"
     }
   ],
   "functions": [
@@ -1088,6 +1110,34 @@
       "desktop": {
         "evidence": [],
         "note": "not yet in the desktop bundle (reported by the parity gate as bundle drift)"
+      }
+    },
+    {
+      "id": "cloud.sync",
+      "name": "This computer and the cloud: the account comes down by itself; what is made on the computer is pushed only with a yes",
+      "owner": "buzzy",
+      "state": "web-only",
+      "note": "Both halves are in main's src (BZ_RUNTIME decides which answers). The desktop line gets them with its next merge of main; flip this entry to 'both' in that merge. docs/beezilla/CLOUD-SYNC.md.",
+      "web": {
+        "evidence": [
+          "src/lib/buzzy/cloudSync.ts",
+          "src/lib/buzzy/cloudSyncCloud.ts",
+          "src/lib/buzzy/cloudSyncLocal.ts",
+          "src/lib/buzzy/cloudSync.nitro.ts"
+        ],
+        "pages": [
+          "cloud"
+        ],
+        "routes": [
+          "/api/buzzy/sync"
+        ],
+        "migrations": [
+          "0085_buzzy_cloud_sync.sql"
+        ]
+      },
+      "desktop": {
+        "evidence": [],
+        "note": "not merged into feat/local-runtime yet; the Connect window can open the website's /buzzy/cloud?code=… link."
       }
     }
   ],

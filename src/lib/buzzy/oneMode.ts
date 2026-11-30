@@ -129,7 +129,8 @@ export interface ChoiceOption {
   label: string;
   /** The words sent as their message when the button is pressed. */
   send: string;
-  value: "ask" | "go" | "accept" | "amount";
+  /** Also the Yes / Not now under "Push this to the cloud?" (cloudSync.ts) on the BeeZilla app. */
+  value: "ask" | "go" | "accept" | "amount" | `cloud-push:${string}` | "cloud-push-no";
   /** BeeZilla's suggestion among several answers (drawn as the main button). */
   suggested?: boolean;
 }

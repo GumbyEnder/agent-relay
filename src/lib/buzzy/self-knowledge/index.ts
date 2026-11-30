@@ -26,7 +26,10 @@ export interface SelfAnswer {
 export const SELF_ANSWERS: readonly SelfAnswer[] = answers as SelfAnswer[];
 
 // Unambiguous product words: a question that uses one is about BeeZilla.
-const STRONG = /\b(bee ?zilla|buzzy|colony|colonies|hive|lockdown|advocate|privacy modes?|open mode|honey drops?|white ?board|idea board|inspiration( wall)?|talk bar|do it button|speak replies|attach a paper|work mode|chat mode|chats left|public link|share link|invitation link|desktop app|capabilities page|free plan|starter plan|pro plan|my plan|my library|learn a recipe)\b/;
+const STRONG = /\b(bee ?zilla|buzzy|colony|colonies|hive|lockdown|advocate|privacy modes?|open mode|honey drops?|white ?board|idea board|inspiration( wall)?|talk bar|do it button|speak replies|attach a paper|work mode|chat mode|chats left|public link|share link|invitation link|desktop app|capabilities page|free plan|starter plan|pro plan|my plan|my library|learn a recipe|cloud version|local version|desktop version|cloud page|link (my|this) computer|linked computers?|push(ed|ing)? (it |this |that |them |everything )?(up )?to the cloud)\b/;
+// The cloud and the BeeZilla app on a computer (cloudSync.ts): "the app" with the website or
+// the cloud in one question. Not "an app" ("should my business have an app or a website?").
+const CLOUD_AND_APP = /\b(website|the cloud)\b[^?]{0,60}\bthe (beezilla |desktop )?app\b|\bthe (beezilla |desktop )?app\b[^?]{0,60}\b(website|the cloud)\b|\bon (my|this) computer\b[^?]{0,60}\b(website|the cloud)\b/;
 // Words BeeZilla shares with everyday life ("recipe", "history"): only a short
 // "what is a …?" question about one of them is taken as a question about BeeZilla.
 // "Colony" is BeeZilla's own word and also a well-known crypto project, so the
@@ -52,7 +55,7 @@ export function isAboutBeeZilla(message: string): boolean {
   const m = normal(message);
   if (!m || m.length > 300 || !QUESTION.test(m)) return false;
   if (/\brecipe for\b/.test(m) && !/\bbee ?zilla\b/.test(m)) return false; // cooking, not BeeZilla recipes
-  if (STRONG.test(m) || DEFINE.test(m) || HOW_IN_APP.test(m) || ABOUT_YOU.test(m)) return true;
+  if (STRONG.test(m) || DEFINE.test(m) || HOW_IN_APP.test(m) || ABOUT_YOU.test(m) || CLOUD_AND_APP.test(m)) return true;
   if (CAN_YOU.test(m) && !CONCRETE.test(m) && m.length <= 90) return true;
   return false;
 }

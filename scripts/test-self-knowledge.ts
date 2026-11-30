@@ -24,7 +24,9 @@ function check(ok: unknown, label: string): void {
 // principle" (what it can do, what makes it different, working and reading the board).
 // 57 since main's "What is a colony?" (sk-056) and this branch's "Can BeeZilla see and
 // understand my pictures?" (sk-057) met in one merge, 2026-11-29.
-check(SELF_ANSWERS.length === 57, `exactly 57 answers (got ${SELF_ANSWERS.length})`);
+// 61 since the cloud and the BeeZilla app on a computer (sk-058…061, owner 2026-11-30: "the
+// agents should know that and make that clear to the user").
+check(SELF_ANSWERS.length === 61, `exactly 61 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
@@ -78,6 +80,11 @@ const about = [
   "How do I zoom out?",
   "what are the controls on the idea board?",
   "I'm lost on the board, what do I do?",
+  "Does what I make in the BeeZilla app go to the cloud?",
+  "Will what I make on the website show up in the app?",
+  "how do I link my computer to my account?",
+  "how do I push this to the cloud?",
+  "Is this conversation in the cloud version?",
 ];
 const notAbout = [
   "Write a menu for my cafe.",
@@ -102,6 +109,9 @@ const notAbout = [
   "Who won the World Cup in 2022?",
   "How do I connect my printer to wifi?",
   "What makes a logo memorable?",
+  "What is cloud computing?",
+  "Should my business have an app or a website?",
+  "How do I back up my photos to the cloud?",
   "",
 ];
 for (const m of about) check(isAboutBeeZilla(m), `about BeeZilla: ${JSON.stringify(m)}`);
@@ -132,6 +142,10 @@ const expected: [string, string][] = [
   ["can you work the idea board for me?", "Can BeeZilla work the Idea Board for me?"],
   ["what are the controls on the idea board?", "How do I use the Idea Board's controls?"],
   ["I'm lost on the board, how do I see everything?", "I'm lost on the Idea Board. How do I see everything again?"],
+  ["Does what I make in the app go to the cloud?", "Does what I make in the BeeZilla app on my computer go to the cloud?"],
+  ["Will what I make on the website show up in the app?", "Will what I make on the website show up in the BeeZilla app on my computer?"],
+  ["how do I link my computer to my account?", "How do I link my computer to my BeeZilla account?"],
+  ["what if I change something on my computer and on the website?", "What happens if I change the same thing on my computer and on the website?"],
 ];
 for (const [message, question] of expected) {
   const top = relevantAnswers(message, 3).map((e) => e.id);

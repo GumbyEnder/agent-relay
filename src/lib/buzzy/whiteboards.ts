@@ -120,10 +120,15 @@ export interface WhiteboardVersion {
   cards: number;
   /** A few card titles, newest first. */
   titles: string[];
-  reason: "save" | "restore";
+  /**
+   * "save" for the person's own saves, "restore" for going back, "cloud" for a board that came
+   * down from the cloud to the BeeZilla app, "pushed" for one a computer pushed up (cloudSync.ts).
+   */
+  reason: VersionReason;
   startedAt: string;
   savedAt: string;
 }
+export type VersionReason = "save" | "restore" | "cloud" | "pushed";
 export type CleanBoard = { ok: true; state: WhiteboardState; bytes: number; cards: number; titles: string };
 type Refusal = { ok: false; status: number; code: string; error: string };
 
@@ -294,12 +299,14 @@ export async function recordVersion(
   rev: number,
   json: string,
   board: CleanBoard,
-  reason: "save" | "restore",
+  reason: VersionReason,
 ): Promise<void> {
-  if (reason === "save") {
+  if (reason !== "restore") {
     // A blank save never rolls into an entry that had cards: emptying the board is how
     // a new visit starts, and the drawing has to stay here to be gone back to. (Two
-    // blank saves in a row still share one entry.)
+    // blank saves in a row still share one entry.) A board that came from the other side
+    // (cloudSync.ts) only rolls into an entry that came from there too: the person's own
+    // board before it stays an entry of its own.
     const merged = await sql`
       UPDATE buzzy_whiteboard_versions
       SET state = ${json}::jsonb, rev = ${rev}::int, card_count = ${board.cards}::int, bytes = ${board.bytes}::int,
@@ -307,7 +314,7 @@ export async function recordVersion(
       WHERE id = (SELECT id FROM buzzy_whiteboard_versions
                   WHERE user_id = ${userId} AND session_id = ${boardId}
                   ORDER BY id DESC LIMIT 1)
-        AND reason = 'save'
+        AND reason = ${reason}::text
         AND rev < ${rev}::int
         AND started_at > now() - ${VERSION_WINDOW_MINUTES}::int * interval '1 minute'
         AND NOT (${board.cards}::int = 0 AND card_count > 0)
@@ -333,7 +340,8 @@ export async function recordVersion(
 
 /**
  * Save a board that was opened at `baseRev` (null: it was never in the account).
- * Refused with the account's copy when another computer saved since.
+ * Refused with the account's copy when another computer saved since. `reason` is "save" for
+ * the person's own saves; cloudSync.ts saves with "cloud" (came down) or "pushed" (came up).
  */
 export async function saveWhiteboard(
   sql: Sql,
@@ -341,6 +349,7 @@ export async function saveWhiteboard(
   boardId: string,
   board: CleanBoard,
   baseRev: number | null,
+  reason: "save" | "cloud" | "pushed" = "save",
 ): Promise<{ ok: true; rev: number; updatedAt: string } | { ok: false; board: StoredWhiteboard }> {
   const json = JSON.stringify(board.state);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -352,7 +361,7 @@ export async function saveWhiteboard(
         RETURNING rev, updated_at`;
       if (moved.length) {
         const rev = Number(moved[0]!.rev);
-        await recordVersion(sql, userId, boardId, rev, json, board, "save");
+        await recordVersion(sql, userId, boardId, rev, json, board, reason);
         return { ok: true, rev, updatedAt: iso(moved[0]!.updated_at) };
       }
     }
@@ -363,7 +372,7 @@ export async function saveWhiteboard(
       ON CONFLICT (user_id, session_id) DO NOTHING
       RETURNING rev, updated_at`;
     if (made.length) {
-      await recordVersion(sql, userId, boardId, 1, json, board, "save");
+      await recordVersion(sql, userId, boardId, 1, json, board, reason);
       return { ok: true, rev: 1, updatedAt: iso(made[0]!.updated_at) };
     }
     // Another computer saved first: hand its copy back to merge with.
@@ -387,7 +396,7 @@ export async function listWhiteboardVersions(sql: Sql, userId: string, boardId: 
     rev: Number(r.rev),
     cards: Number(r.card_count),
     titles: String(r.titles ?? "").split("\n").filter(Boolean),
-    reason: r.reason === "restore" ? "restore" : "save",
+    reason: r.reason === "restore" || r.reason === "cloud" || r.reason === "pushed" ? r.reason : "save",
     startedAt: iso(r.started_at),
     savedAt: iso(r.saved_at),
   }));
