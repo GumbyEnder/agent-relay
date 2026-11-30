@@ -79,8 +79,11 @@ check(
 check([...local.matchAll(/\bpushUnits\s*\(/g)].filter((m) => !inComment(local, m.index)).length === 2, "cloudSyncLocal.ts: the definition and one call (acceptOffer)");
 check(/export async function acceptOffer[\s\S]*?const r = await pushUnits\(sql, userId, \{ manifest: offer\.manifest \}, \{ confirm: true \}, deps\);/.test(local),
   "acceptOffer pushes exactly the frozen manifest its own question showed");
-check(/const manifest = await collect\(sql, userId, chosen\.map/.test(local) && /const items = \{ scope: \{ sessionId: o\.sessionId, everything: o\.everything \}, manifest \};/.test(local),
-  "the question freezes what it shows when it is asked");
+check(/const frozen = await collect\(sql, userId, chosen\.map/.test(local) && /const items = \{ scope: \{ sessionId: o\.sessionId, everything: o\.everything \}, manifest \};/.test(local)
+  && /const what = describe\(manifest, /.test(local),
+  "the question freezes what it shows when it is asked, and is written from that frozen copy");
+check(/createHash\("sha256"\)\.update\(bytes\)\.digest\("hex"\) !== f\.sha256/.test(local),
+  "a file goes only if its bytes are still the ones that were chosen");
 check(/UPDATE buzzy_sync_offers SET used_at = now\(\)\s*WHERE id = \$\{offerId\} AND user_id = \$\{userId\} AND used_at IS NULL/.test(local),
   "an offer is claimed once, by its own person, before anything is pushed");
 check((nitro.match(/\bpushUnits\s*\(/g) ?? []).length === 1 && /which === "push" && method === "POST"[\s\S]{0,400}pushUnits\(sql, user\.id, b\.items, \{ confirm: b\.confirm/.test(nitro),
