@@ -47,9 +47,11 @@ come next time, and a cursor can never pass a row that was still being written. 
 looks a minute back. The six append-only tables carry `sync_at`, moved by a trigger on every
 UPDATE (new search words for a file come down too).
 
-A row that cannot be applied yet (its conversation has not come down, a file failed) stops the
-round there and is tried again next round; after three rounds it is left out and the Cloud page
-says so. Something removed here is left out on purpose and never comes back.
+A row that cannot be applied yet (its conversation has not come down, a file failed) holds its own
+kind there and is tried again next round (rows that hang off it wait for it by themselves; other
+kinds go on); after three rounds, counted with the cursor so a restart does not reset them, it is
+left out and the Cloud page says so. Something removed here is left out on purpose and never
+comes back. Where an agent or colony sits in the list (`pos`) stays this computer's own.
 `buzzy_sync_map` pairs each row's key here with its key in the cloud:
 
 - New in the cloud → written here (files fetched by `GET /file/:id`, checked against their sha256).
@@ -75,10 +77,11 @@ without `confirm: true`, and only two callers exist (the guard test enforces bot
 
 - the Cloud page's Push button, after its question (`POST /api/buzzy/sync/push`);
 - `acceptOffer()`, when the person presses **Yes, push it to the cloud** under BeeZilla's offer in
-  a conversation. The offer (`buzzy_sync_offers`) records what each thing looked like when it was
-  asked about (`printOf`: for a conversation, its messages, board and name); if anything changed
-  since (a message written after the question), nothing goes and the question is asked again.
-  It is claimed once and expires after an hour. BeeZilla's offer is written by the harness
+  a conversation. The question freezes exactly what it shows (`collect` → a manifest of the rows,
+  their values and the files they name, kept in `buzzy_sync_offers`), and its Yes sends that frozen
+  copy and nothing newer: a message written after the question, or a new name BeeZilla gave the
+  conversation meanwhile, stays here and is said to stay. Something deleted here since is left
+  out. The offer is claimed once and expires after an hour. BeeZilla's offer is written by the harness
   (`server.ts`), never by the model, and the press arrives as the request's own `choice`
   (`cloud-push:off_…`). The turns about pushing are stored with `model = 'cloud-sync'` and do not,
   on their own, count as something new to push. Asked for one file or document, BeeZilla says

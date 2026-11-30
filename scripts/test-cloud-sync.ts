@@ -521,20 +521,22 @@ const L = "local_owner";     // the same person, on their computer
     truthy(/expired/.test(again), again);
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l1' AND title = 'Novel (draft 2)'"), 0, "nothing else went");
   });
-  await ok("a Yes never sends what was written after the question: it asks again", async () => {
+  await ok("a Yes sends exactly what the question showed; what came after stays here", async () => {
     await h`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_l4', ${L}, 'Diary')`;
     await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l4', 'user', 'Monday')`;
     const o = await offerPush(h, L, { sessionId: "sess_l4", everything: false }, deps);
     const first = offerIdOfChoice(o.options![0]!.value)!;
-    // The question and its answer in the conversation are talk about pushing, not new content.
-    await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content, model) VALUES (${L}, 'sess_l4', 'assistant', ${o.text}, 'cloud-sync')`;
+    // After the question: a private line, a new name (BeeZilla names a conversation by itself
+    // after its first answer), and the first line edited.
     await h`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${L}, 'sess_l4', 'user', 'Tuesday: something private')`;
+    await h`UPDATE buzzy_sessions SET title = 'My week' WHERE id = 'sess_l4'`;
     const r = await acceptOffer(h, L, first, deps);
-    truthy(/^It changed since I asked, so nothing was pushed yet\./.test(r.text) && r.options?.length === 2, r.text);
-    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_l4'"), 0, "nothing went");
-    const second = await acceptOffer(h, L, offerIdOfChoice(r.options![0]!.value)!, deps);
-    truthy(/^Pushed to the cloud: “Diary”/.test(second.text), second.text);
-    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content LIKE 'Tuesday%'"), 1, "after the new yes, it went");
+    truthy(/^Pushed to the cloud: “My week”/.test(r.text) && /still only on this computer/.test(r.text), r.text);
+    eq((await c`SELECT title FROM buzzy_sessions WHERE id = 'sess_l4'`)[0], { title: "Diary" }, "the name the question showed");
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content = 'Monday'"), 1);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_l4' AND content LIKE 'Tuesday%'"), 0, "the private line stayed here");
+    const left = (await onlyHere(h, L)).find((u) => u.id === "sess_l4");
+    truthy(left && /1 message/.test(left.detail) && /its name/.test(left.detail), JSON.stringify(left));
   });
   await ok("asked for one document or file in a conversation, BeeZilla says where that is done", () => {
     truthy(asksToPushSomethingElse("push my document to the cloud"));

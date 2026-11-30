@@ -77,8 +77,10 @@ check(
   `pushUnits is called only by the Push route and acceptOffer (found: ${callers.join(", ") || "none"})`,
 );
 check([...local.matchAll(/\bpushUnits\s*\(/g)].filter((m) => !inComment(local, m.index)).length === 2, "cloudSyncLocal.ts: the definition and one call (acceptOffer)");
-check(/export async function acceptOffer[\s\S]*?if \(\(await printOf\(sql, userId, u\)\) !== u\.print\) \{[\s\S]*?return \{ text: `It changed since I asked, so nothing was pushed yet\.[\s\S]*?pushUnits\(sql, userId, units\.map\(\(u\) => \(\{ kind: u\.kind, id: u\.id \}\)\), \{ confirm: true \}, deps\)/.test(local),
-  "acceptOffer pushes exactly the things its own offer named, only if none changed since the question");
+check(/export async function acceptOffer[\s\S]*?const r = await pushUnits\(sql, userId, \{ manifest: offer\.manifest \}, \{ confirm: true \}, deps\);/.test(local),
+  "acceptOffer pushes exactly the frozen manifest its own question showed");
+check(/const manifest = await collect\(sql, userId, chosen\.map/.test(local) && /const items = \{ scope: \{ sessionId: o\.sessionId, everything: o\.everything \}, manifest \};/.test(local),
+  "the question freezes what it shows when it is asked");
 check(/UPDATE buzzy_sync_offers SET used_at = now\(\)\s*WHERE id = \$\{offerId\} AND user_id = \$\{userId\} AND used_at IS NULL/.test(local),
   "an offer is claimed once, by its own person, before anything is pushed");
 check((nitro.match(/\bpushUnits\s*\(/g) ?? []).length === 1 && /which === "push" && method === "POST"[\s\S]{0,400}pushUnits\(sql, user\.id, b\.items, \{ confirm: b\.confirm/.test(nitro),
@@ -89,7 +91,7 @@ const push = bodyOf(local, "pushUnits");
 check(push.length > 0, "pushUnits exists");
 const firstIf = push.slice(push.indexOf("{", push.indexOf(")")) + 1).trim();
 check(firstIf.startsWith("if (o.confirm !== true)"), "pushUnits refuses before anything else unless confirm is exactly true");
-check(/\n {2}return oneAtATime\(userId, \(\) => pushAfterYes\(sql, userId, unitsRaw, o\.force === true, deps\)\);\n\}/.test(push),
+check(/\n {2}return oneAtATime\(userId, \(\) => pushAfterYes\(sql, userId, what, o\.force === true, deps\)\);\n\}/.test(push),
   "after the yes, pushUnits hands the work to pushAfterYes, one at a time per person");
 const afterYes = [...local.matchAll(/\bpushAfterYes\s*\(/g)].filter((m) => !inComment(local, m.index));
 check(afterYes.length === 2 && !/export\s+async\s+function\s+pushAfterYes/.test(local), "pushAfterYes is not exported and is called only by pushUnits");

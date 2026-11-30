@@ -151,6 +151,8 @@ export interface SyncKind {
   edits?: string[];
   /** Columns that become the later of the two values rather than the cloud's. */
   latest?: string[];
+  /** Columns this computer keeps as its own once the row is here (where an agent sits in the list). */
+  keepHere?: string[];
   /** Never changed once made: a row in the map is done. */
   appendOnly?: boolean;
   /** The key the cloud and this computer share by meaning rather than number (memory's key). */
@@ -222,13 +224,14 @@ export const SYNC_KINDS: readonly SyncKind[] = [
   {
     kind: "colony", noun: "colony", table: "buzzy_agent_colonies", pk: ["id"], key: ["id"], owned: true, stamp: "t.updated_at",
     columns: ["name", "purpose", "open", "pos", ...TS], times: TS, edits: ["name", "purpose", "open"], latest: ["updated_at"],
+    keepHere: ["pos"],
   },
   {
     kind: "agent", noun: "agent", table: "buzzy_agents", pk: ["id"], key: ["id"], owned: true, stamp: "t.updated_at",
     columns: ["creature", "look", "name", "color", "size", "role", "instructions", "face", "pos", "colony_id", "domains", ...TS],
     json: ["domains"], times: TS,
     edits: ["creature", "look", "name", "color", "size", "role", "instructions", "face", "colony_id", "domains"],
-    latest: ["updated_at"], extra: `${STARTER_SQL} AS _starter`,
+    latest: ["updated_at"], keepHere: ["pos"], extra: `${STARTER_SQL} AS _starter`,
   },
   {
     kind: "conversation", noun: "conversation", table: "buzzy_sessions", pk: ["id"], key: ["id"], owned: true,
@@ -475,11 +478,20 @@ export function asksToPush(message: string): boolean {
  * document to the cloud"): BeeZilla says where that is done instead of offering the conversation.
  */
 export function asksToPushSomethingElse(message: string): boolean {
-  const m = String(message || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const m = String(message || "").toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
   if (!asksToPush(m)) return false;
-  if (/\b(conversation|chat|board|idea board|session|everything|all of (it|them|my)|all my)\b/.test(m)) return false;
-  return /\b(documents?|docs?|files?|pictures?|photos?|images?|songs?|tracks?|videos?|3d models?|agents?|zillas?|colon(y|ies)|orchestrations?|recipes?)\b/.test(m);
+  // What is to be pushed: the words between the verb and where to ("push THE DOCUMENT FROM THIS
+  // CONVERSATION to the cloud"). The conversation only when it is the thing itself.
+  const what = PUSH_OBJECT.exec(m)?.[1]?.trim() ?? "";
+  if (/^(?:(?:this|that|the|my|our|whole|entire)\s+)*(?:conversation|chat|board|idea board|session)\b/.test(what)) return false;
+  if (/^(?:(?:it|this|that|everything|all)\b|all of (?:it|them|my)\b|all my\b)/.test(what) && !OTHER_THING.test(what)) return false;
+  return OTHER_THING.test(what);
 }
+const OTHER_THING = /\b(documents?|docs?|files?|pictures?|photos?|images?|songs?|tracks?|videos?|3d models?|agents?|zillas?|colon(y|ies)|orchestrations?|recipes?)\b/;
+const PUSH_OBJECT = new RegExp(
+  "\\b(?:push|send|upload|put|move|copy|sync|save|back(?:\\s|-)?up|back (?:\\w+ ){1,3}up)\\b\\s*([^.?!]{0,60}?)\\s*" +
+    "\\b(?:to|into|in|on|onto|up to)\\s+(?:the\\s+|my\\s+|our\\s+)?(?:cloud|website|web site|beezilla account|online account|account online|beezilla\\.net)\\b",
+);
 export const PUSH_ONE_THING =
   "From a conversation I can push this conversation (with its Idea Board and the files in it), or everything that is only on this computer. To push one file, document, agent or orchestration on its own, open the settings gear, choose Cloud, and press Push to the cloud next to it. Nothing goes until you do.";
 

@@ -42,8 +42,6 @@ const refuse = (status: number, code: string, error: string): Refusal => ({ ok: 
 const OVERLAP_MS = 60_000;
 /** A row that has to wait (its conversation is not here yet, a file failed) gets this many rounds. */
 const WAIT_ROUNDS = 3;
-/** Rounds each waiting row has waited (per person, kind and row). */
-const tries = new Map<string, number>();
 /** A round stops here and the next goes on (a first round can have a lot of files to fetch). */
 const ROUND_MS = 50_000;
 const CALL_MS = 30_000;
@@ -287,8 +285,8 @@ function param(k: SyncKind, col: string, v: unknown, i: number): { sql: string; 
   return { sql: `$${i}`, value: v === undefined ? null : v };
 }
 
-/** A new row here, as it came down. False when the key is taken by someone else's row here. */
-async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row): Promise<boolean> {
+/** A new row here, as it came down: the row as written, or null when the key is already taken here. */
+async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row): Promise<Row | null> {
   const cols: string[] = [];
   const marks: string[] = [];
   const params: unknown[] = [];
@@ -299,11 +297,11 @@ async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
   if (k.owned) add("user_id", userId);
   k.key.forEach((c, i) => add(c, key[i]));
   for (const c of k.columns) if (values[c] !== undefined && values[c] !== null || !ALWAYS_SET.has(c)) add(c, values[c]);
-  const made = await sql.query(
-    `INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks.join(", ")}) ON CONFLICT (${k.pk.join(", ")}) DO NOTHING RETURNING 1`,
+  const made = await sql.query<Row>(
+    `INSERT INTO ${k.table} AS t (${cols.join(", ")}) VALUES (${marks.join(", ")}) ON CONFLICT (${k.pk.join(", ")}) DO NOTHING RETURNING t.*`,
     params,
   );
-  return made.length > 0;
+  return made[0] ?? null;
 }
 const ALWAYS_SET = new Set(["created_at", "updated_at", "added_at", "placed_at"]);
 
@@ -313,16 +311,16 @@ const ALWAYS_SET = new Set(["created_at", "updated_at", "added_at", "placed_at"]
  * still exactly that, checked by the same statement, so an edit made here a moment before is
  * never written over (false: it changed; the caller keeps the cloud's copy beside it instead).
  */
-async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row, still?: Row): Promise<boolean> {
+async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row, still?: Row): Promise<Row | null> {
   const sets: string[] = [];
   const params: unknown[] = [];
   for (const c of k.columns) {
-    if (values[c] === undefined) continue;
+    if (values[c] === undefined || k.keepHere?.includes(c)) continue;
     const p = param(k, c, values[c], params.length + 1);
     params.push(p.value);
     sets.push(k.latest?.includes(c) ? `${c} = GREATEST(t.${c}, ${p.sql})` : `${c} = ${p.sql}`);
   }
-  if (!sets.length) return true;
+  if (!sets.length) return readHere(sql, userId, k, key);
   const where = k.key.map((c, i) => `t.${c}::text = $${params.length + i + 1}`).join(" AND ");
   params.push(...key, userId);
   const conds = [where, ownHere(k, params.length)];
@@ -333,8 +331,10 @@ async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
       else { params.push(still[c] === undefined ? null : still[c]); conds.push(`t.${c} IS NOT DISTINCT FROM $${params.length}`); }
     }
   }
-  const done = await sql.query(`UPDATE ${k.table} t SET ${sets.join(", ")} WHERE ${conds.join(" AND ")} RETURNING 1`, params);
-  return done.length > 0;
+  // The row as this statement left it: the baseline for "changed here since", taken in the same
+  // breath as the write (a re-read could already hold an edit that never reached the cloud).
+  const done = await sql.query<Row>(`UPDATE ${k.table} t SET ${sets.join(", ")} WHERE ${conds.join(" AND ")} RETURNING t.*`, params);
+  return done[0] ?? null;
 }
 
 // ── Coming down ────────────────────────────────────────────────────────────
@@ -428,20 +428,20 @@ async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcom
       await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
       return "conflict";
     }
-    if (!(await updateHere(sql, userId, k, keyValues(map.local_key), values, here))) {
+    const after = await updateHere(sql, userId, k, keyValues(map.local_key), values, here);
+    if (!after) {
       // Changed here in the moment between reading it and writing: it stays, the cloud's waits.
       await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, map.local_hash);
       return "conflict";
     }
-    const after = await readHere(sql, userId, k, keyValues(map.local_key));
-    await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
+    await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: rowHash(k, after) });
     return "updated";
   }
   if (here && k.kind === "brain_place" && here.placed_by === "auto") {
     // Where the person filed it themselves (in the cloud) beats where the tidy put it here.
-    if (!(await updateHere(sql, userId, k, localKeyVals, values, here))) return "wait";
-    const after = await readHere(sql, userId, k, localKeyVals);
-    await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+    const after = await updateHere(sql, userId, k, localKeyVals, values, here);
+    if (!after) return "wait";
+    await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: rowHash(k, after) });
     return "updated";
   }
   if (here) {
@@ -452,9 +452,11 @@ async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcom
     });
     return same ? "same" : "conflict";
   }
-  if (!(await insertHere(sql, userId, k, localKeyVals, values))) return "skipped";
-  const after = await readHere(sql, userId, k, localKeyVals);
-  await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+  // The key is taken. Made here by this person a moment ago: the next round looks again and pairs
+  // it. Another person's row on this computer: left out (it is never theirs to write over).
+  const made = await insertHere(sql, userId, k, localKeyVals, values);
+  if (!made) return (await readHere(sql, userId, k, localKeyVals)) ? "wait" : "skipped";
+  await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: rowHash(k, made) });
   return "added";
 }
 
@@ -488,9 +490,9 @@ async function pairStarter(round: Round, starter: string, cloudId: string, cloud
   }
   if (untouchedStarter(starter, mine)) {
     const { created_at: _keep, ...rest } = values; // this computer's own seeding time stays
-    if (!(await updateHere(sql, userId, k, [localId], rest, mine))) return "wait"; // changed this very moment: next round
-    const after = await readHere(sql, userId, k, [localId]);
-    await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+    const after = await updateHere(sql, userId, k, [localId], rest, mine);
+    if (!after) return "wait"; // changed this very moment: next round
+    await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: rowHash(k, after) });
     remember();
     return "updated";
   }
@@ -537,15 +539,14 @@ async function applyMemory(round: Round, row: Row): Promise<Outcome> {
       await keepCloudCopy(sql, userId, "memory", map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
       return "conflict";
     }
-    const wrote = await sql`
+    const wrote = await sql<Row>`
       UPDATE buzzy_user_memory SET value = ${String(values.value ?? "")}, updated_at = GREATEST(updated_at, ${isoOf(values.updated_at)}::timestamptz)
-      WHERE id = ${Number(here.id)} AND user_id = ${userId} AND value = ${String(here.value ?? "")} RETURNING 1`;
+      WHERE id = ${Number(here.id)} AND user_id = ${userId} AND value = ${String(here.value ?? "")} RETURNING *`;
     if (!wrote.length) {
       await keepCloudCopy(sql, userId, "memory", map.local_key, cloudKey, stamp, values, map, map.local_hash);
       return "conflict";
     }
-    const after = (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(here.id)}`)[0];
-    await saveMap(sql, userId, "memory", map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
+    await saveMap(sql, userId, "memory", map.local_key, cloudKey, { origin: map.origin, stamp, hash: rowHash(k, wrote[0]!) });
     return "updated";
   }
   if (here) {
@@ -668,9 +669,10 @@ async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
   const owner = (await sql<{ user_id: string; spec: unknown; version: number }>`SELECT user_id, spec, version FROM buzzy_graphs WHERE id = ${id} LIMIT 1`)[0];
   if (owner && owner.user_id !== userId) return "skipped";
   // expectVersion: replace only the version read just now (an edit here a moment before stays).
-  const save = async (expectVersion?: number): Promise<string | "changed" | null> => {
+  const save = async (expectVersion?: number, createOnly = false): Promise<string | "changed" | null> => {
     try {
-      const saved = await saveOrchestrationGraph(userId, { ...spec, id }, sql, expectVersion === undefined ? undefined : { expectVersion });
+      const saved = await saveOrchestrationGraph(userId, { ...spec, id }, sql,
+        createOnly ? { createOnly: true } : expectVersion === undefined ? undefined : { expectVersion });
       return specHash(saved.spec);
     } catch (e) {
       return (e as { code?: string }).code === "changed" ? "changed" : null;
@@ -698,13 +700,16 @@ async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
     });
     return same ? "same" : "conflict";
   }
-  const hash = await save();
-  if (!hash || hash === "changed") return "skipped";
+  // Not here when read: only made now; one made here meanwhile is looked at again next round.
+  const hash = await save(undefined, true);
+  if (hash === "changed") return "wait";
+  if (!hash) return "skipped";
   await saveMap(sql, userId, "orchestration", cloudKey, cloudKey, { origin: "cloud", stamp, hash });
   return "added";
 }
 
-interface Cursor { s: string; k: string }
+/** Where a kind has got to: (stamp, key); `wk`/`wn` the row it waits on and for how many rounds. */
+interface Cursor { s: string; k: string; wk?: string; wn?: number }
 const later = (a: Cursor, b: Cursor) => (a.s > b.s || (a.s === b.s && a.k > b.k) ? a : b);
 
 /**
@@ -742,10 +747,13 @@ async function pullRound(sql: Sql, userId: string, deps: Deps) {
   let note = "";
   let ok = true;
   kinds: for (const k of SYNC_KINDS) {
-    const kept = cursors[k.kind] ?? { s: "", k: "" };
+    const kept: Cursor = cursors[k.kind] ?? { s: "", k: "" };
     // Look a minute back: a row the cloud was still writing when the last round read is seen now.
     let at: Cursor = kept.s ? { s: new Date(Date.parse(kept.s.replace(/(\.\d{3})\d+/, "$1")) - OVERLAP_MS).toISOString(), k: "" } : kept;
-    let high = kept;
+    let high: Cursor = { s: kept.s, k: kept.k };
+    // The row this kind is waiting on, and how many rounds it has waited (kept with the cursor, so
+    // a restart does not reset it).
+    let waiting = { k: kept.wk ?? "", n: kept.wn ?? 0 };
     for (;;) {
       const q = `/api/buzzy/sync/pull?kind=${encodeURIComponent(k.kind)}&s=${encodeURIComponent(at.s)}&k=${encodeURIComponent(at.k)}`;
       const r = await call(deps, link.cloud_url, q, { key });
@@ -757,29 +765,28 @@ async function pullRound(sql: Sql, userId: string, deps: Deps) {
       const rows = (r.body.rows ?? []) as Row[];
       let stoppedAt: Cursor | null = null;
       for (const row of rows) {
-        const id = `${userId}|${k.kind}|${String(row._k)}`;
+        const rowKey = String(row._k);
         let got = await applyRow(round, k, row).catch((e) => {
           // A failure is not a reason to leave something out for good: it is tried again.
           console.warn(`[cloud-sync] ${k.kind} could not come down:`, (e as Error)?.message ?? e);
           return "wait" as Outcome;
         });
         if (got === "wait") {
-          const n = (tries.get(id) ?? 0) + 1;
-          tries.set(id, n);
-          if (n < WAIT_ROUNDS) { round.count.wait++; stoppedAt = { s: String(row._stamp), k: String(row._k) }; break; }
-          // Three rounds in a row: left out, and said, so one bad row never stops everything after it.
-          tries.delete(id);
+          waiting = { k: rowKey, n: waiting.k === rowKey ? waiting.n + 1 : 1 };
+          if (waiting.n < WAIT_ROUNDS) { round.count.wait++; stoppedAt = { s: String(row._stamp), k: rowKey }; break; }
+          // Three rounds in a row: left out, and said, so one bad row never holds back what follows.
           note = `A ${k.noun} could not come down after ${WAIT_ROUNDS} tries and was left out.`;
           got = "skipped";
-        } else tries.delete(id);
+        }
+        if (waiting.k === rowKey) waiting = { k: "", n: 0 };
         round.count[got]++;
-        high = later({ s: String(row._stamp), k: String(row._k) }, high);
+        high = later({ s: String(row._stamp), k: rowKey }, high);
       }
-      // As far as it got: a row that has to wait holds its kind there.
-      cursors[k.kind] = high;
+      // As far as it got: a row that has to wait holds its own kind there (rows that hang off it
+      // wait for it by themselves); every other kind goes on.
+      cursors[k.kind] = { s: high.s, k: high.k, ...(waiting.k ? { wk: waiting.k, wn: waiting.n } : {}) };
       await sql`UPDATE buzzy_sync_link SET cursors = ${JSON.stringify(cursors)}::jsonb, updated_at = now() WHERE user_id = ${userId}`;
-      // What comes after may hang off it (a message off its conversation): the round stops here.
-      if (stoppedAt) { note = note || "Some things are still on their way down."; break kinds; }
+      if (stoppedAt) { note = note || "Some things are still on their way down."; break; }
       if (!r.body.more || !rows.length) break;
       at = r.body.next as Cursor;
       if (Date.now() - started > ROUND_MS) { note = "More is still coming down."; break kinds; }
@@ -956,8 +963,7 @@ async function pick(sql: Sql, userId: string, kindRaw: unknown, keyRaw: unknown,
     const after = (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(key[0])}`)[0];
     hash = after ? rowHash(k, after) : null;
   } else {
-    await updateHere(sql, userId, k, key, copy);
-    const after = await readHere(sql, userId, k, key);
+    const after = await updateHere(sql, userId, k, key, copy);
     hash = after ? rowHash(k, after) : null;
   }
   await saveMap(sql, userId, k.kind, m.local_key, m.cloud_key, { origin: m.origin, stamp: m.cloud_stamp, hash });
@@ -1102,35 +1108,75 @@ export interface PushOutcome {
 export async function pushUnits(
   sql: Sql,
   userId: string,
-  unitsRaw: unknown,
+  what: unknown,
   o: { confirm: unknown; force?: unknown },
   deps: Deps = {},
 ): Promise<PushOutcome | Refusal> {
   if (o.confirm !== true) {
     return refuse(400, "confirm_required", `${PUSH_QUESTION} Nothing goes to the cloud without your yes.`);
   }
-  return oneAtATime(userId, () => pushAfterYes(sql, userId, unitsRaw, o.force === true, deps));
+  return oneAtATime(userId, () => pushAfterYes(sql, userId, what, o.force === true, deps));
+}
+
+/**
+ * Exactly what would go: the rows of each chosen thing as they are now (each with what it looked
+ * like, its hash), and the files they name. A question in a conversation keeps this, and its Yes
+ * sends this and nothing newer.
+ */
+interface Manifest { units: Array<{ kind: string; id: string }>; rows: Outgoing[]; files: number[] }
+
+const UNIT_KINDS: readonly string[] = ["conversation", "file", "document", "agent", "orchestration"];
+function cleanUnits(raw: unknown): Array<{ kind: string; id: string }> {
+  return (Array.isArray(raw) ? raw : [])
+    .map((u) => ({ kind: String((u as { kind?: unknown })?.kind ?? ""), id: String((u as { id?: unknown })?.id ?? "") }))
+    .filter((u) => UNIT_KINDS.includes(u.kind) && /^[A-Za-z0-9_.:-]{1,120}$/.test(u.id))
+    .slice(0, 200);
+}
+
+async function collect(sql: Sql, userId: string, units: Array<{ kind: string; id: string }>): Promise<Manifest> {
+  const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
+  const files = new Set<number>();
+  const rows: Outgoing[] = [];
+  for (const u of units) {
+    const got = await rowsOf(sql, userId, u, files, maps);
+    if (got) rows.push(...got);
+  }
+  return { units, rows, files: [...files] };
+}
+
+/** Still here, as a row of this kind with this key (a frozen row whose thing was deleted since stays out). */
+async function stillHere(sql: Sql, userId: string, r: Outgoing): Promise<boolean> {
+  const k = KIND[r.kind];
+  if (!k) return false;
+  if (r.kind === "message") return (await sql`SELECT 1 FROM buzzy_chat_messages WHERE id = ${Number(keyValues(r.local)[0])} AND user_id = ${userId}`).length > 0;
+  if (r.kind === "board") return !!(await getWhiteboard(sql, userId, String(keyValues(r.local)[0])));
+  if (r.kind === "orchestration") return (await sql`SELECT 1 FROM buzzy_graphs WHERE id = ${String(keyValues(r.local)[0])} AND user_id = ${userId}`).length > 0;
+  return !!(await readHere(sql, userId, k, keyValues(r.local)));
 }
 
 /** pushUnits' work, after the yes, with nothing else running for this person. Only pushUnits calls it. */
-async function pushAfterYes(sql: Sql, userId: string, unitsRaw: unknown, force: boolean, deps: Deps): Promise<PushOutcome | Refusal> {
-  const units = (Array.isArray(unitsRaw) ? unitsRaw : [])
-    .map((u) => ({ kind: String((u as { kind?: unknown })?.kind ?? ""), id: String((u as { id?: unknown })?.id ?? "") }))
-    .filter((u) => (["conversation", "file", "document", "agent", "orchestration"] as string[]).includes(u.kind) && /^[A-Za-z0-9_.:-]{1,120}$/.test(u.id))
-    .slice(0, 200);
+async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: boolean, deps: Deps): Promise<PushOutcome | Refusal> {
+  // Either the things chosen on the Cloud page (as they are now), or the frozen manifest a
+  // question in a conversation showed (as they were then).
+  const frozen = (what && typeof what === "object" && !Array.isArray(what) ? (what as { manifest?: Manifest }).manifest : undefined) ?? null;
+  const units = frozen ? cleanUnits(frozen.units) : cleanUnits(what);
   if (!units.length) return refuse(400, "nothing_chosen", "Choose what to push.");
   const link = await readLink(sql, userId);
   const key = linkKey(link);
   if (!link || !key) return refuse(409, "not_linked", NOT_LINKED);
 
   const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
-  const files = new Set<number>();
+  const manifest = frozen ?? (await collect(sql, userId, units));
   const rows: Outgoing[] = [];
-  const names = new Map<string, string>();
-  for (const u of units) {
-    const got = await rowsOf(sql, userId, u, files, maps);
-    if (got) rows.push(...got);
+  for (const r of Array.isArray(manifest.rows) ? manifest.rows : []) {
+    if (!r || !KIND[r.kind]) continue;
+    const m = maps.get(r.kind + " " + r.local);
+    if (m && m.state === "same" && m.local_hash && m.local_hash === r.hash) continue; // already the same in the cloud
+    if (frozen && !(await stillHere(sql, userId, r))) continue; // deleted here since the question
+    rows.push(r);
   }
+  const files = new Set<number>((Array.isArray(manifest.files) ? manifest.files : []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0));
+  const names = new Map<string, string>();
   for (const r of rows) {
     const v = r.values;
     names.set(r.kind + " " + r.local, String(v.title ?? v.name ?? v.filename ?? r.kind));
@@ -1249,10 +1295,10 @@ export async function offerPush(sql: Sql, userId: string, o: { sessionId: string
     return { text: o.everything || !o.sessionId ? "Everything on this computer is already in the cloud too." : "This conversation is already the same in the cloud: nothing in it is only on this computer." };
   }
   const id = "off_" + randomBytes(12).toString("hex");
-  // What each thing looked like when the question was asked: a Yes pushes that, and only that.
-  const units = [];
-  for (const u of chosen) units.push({ kind: u.kind, id: u.id, print: await printOf(sql, userId, u) });
-  const items = { scope: { sessionId: o.sessionId, everything: o.everything }, units };
+  // Exactly what the question shows, frozen now: its Yes sends this, never anything written after.
+  const manifest = await collect(sql, userId, chosen.map((u) => ({ kind: u.kind, id: u.id })));
+  const items = { scope: { sessionId: o.sessionId, everything: o.everything }, manifest };
+  await sql`DELETE FROM buzzy_sync_offers WHERE user_id = ${userId} AND created_at < now() - interval '1 day'`;
   const listed = chosen.slice(0, 6).map((u) => {
     const what = u.detail.replace(/^(Made|Changed) here:?\s*/, "");
     return `“${u.name}” (the ${u.kind}${what ? `: ${what}` : ""})`;
@@ -1273,41 +1319,9 @@ export async function offerPush(sql: Sql, userId: string, o: { sessionId: string
 }
 
 /**
- * A thing as the question described it: for a conversation, its name and the messages, board
- * and files only here; for the rest, the row itself. Talk about pushing (the question and its
- * answer, marked 'cloud-sync') is not counted, so asking does not change what was asked about.
- */
-async function printOf(sql: Sql, userId: string, u: { kind: string; id: string }): Promise<string> {
-  if (u.kind === "conversation") {
-    const s = await readHere(sql, userId, KIND.conversation!, [u.id]);
-    const msgs = await sql<{ id: number }>`
-      SELECT m.id FROM buzzy_chat_messages m WHERE m.user_id = ${userId} AND m.session_id = ${u.id}
-        AND COALESCE(m.model, '') <> 'cloud-sync'
-        AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = ${userId} AND x.kind = 'message' AND x.local_key = ('["' || m.id::text || '"]'))
-      ORDER BY m.id`;
-    const board = await getWhiteboard(sql, userId, u.id);
-    return stableJson({ s: s ? rowHash(KIND.conversation!, s) : null, m: msgs.map((r) => Number(r.id)), b: board ? boardHash(board.state) : null });
-  }
-  if (u.kind === "document") {
-    const d = await readHere(sql, userId, KIND.document!, [u.id]);
-    const v = await sql<{ version: number; content: string }>`SELECT version, content FROM buzzy_document_versions WHERE doc_id = ${u.id} ORDER BY version`;
-    return stableJson({ d: d ? rowHash(KIND.document!, d) : null, v: v.map((r) => [r.version, createHash("sha256").update(String(r.content)).digest("hex").slice(0, 16)]) });
-  }
-  if (u.kind === "agent") {
-    const a = await readHere(sql, userId, KIND.agent!, [u.id]);
-    return stableJson({ a: a ? rowHash(KIND.agent!, a) : null });
-  }
-  if (u.kind === "orchestration") {
-    const g = (await sql<{ spec: unknown }>`SELECT spec FROM buzzy_graphs WHERE id = ${u.id} AND user_id = ${userId}`)[0];
-    return stableJson({ o: g ? specHash(g.spec) : null });
-  }
-  return stableJson({ f: u.id }); // a file never changes
-}
-
-/**
- * The person pressed Yes under BeeZilla's offer: push exactly what it named, once. If any of it
- * changed since the question (a new message, a changed board), nothing goes: the question is
- * asked again about what is there now, so a Yes never sends something the person did not see.
+ * The person pressed Yes under BeeZilla's offer: push exactly what the question showed, once.
+ * The question froze it (its manifest); anything written after the question stays here (and is
+ * said to stay), so a Yes never sends something the person had not seen.
  */
 export async function acceptOffer(sql: Sql, userId: string, offerId: string, deps: Deps = {}): Promise<Offer> {
   const got = await sql<{ items: unknown }>`
@@ -1315,16 +1329,12 @@ export async function acceptOffer(sql: Sql, userId: string, offerId: string, dep
     WHERE id = ${offerId} AND user_id = ${userId} AND used_at IS NULL AND created_at > now() - interval '1 hour'
     RETURNING items`;
   if (!got.length) return { text: "That question has expired, so nothing was pushed. Ask me again if you still want it in the cloud." };
-  const offer = (jsonOf(got[0]!.items) ?? {}) as { scope?: { sessionId?: string | null; everything?: boolean }; units?: Array<{ kind: string; id: string; print: string }> };
-  const units = Array.isArray(offer.units) ? offer.units : [];
-  for (const u of units) {
-    if ((await printOf(sql, userId, u)) !== u.print) {
-      const again = await offerPush(sql, userId, { sessionId: offer.scope?.sessionId ?? null, everything: !!offer.scope?.everything }, deps);
-      return { text: `It changed since I asked, so nothing was pushed yet. ${again.text}`, options: again.options };
-    }
-  }
-  const r = await pushUnits(sql, userId, units.map((u) => ({ kind: u.kind, id: u.id })), { confirm: true }, deps);
-  return { text: r.ok ? r.said : r.error };
+  const offer = (jsonOf(got[0]!.items) ?? {}) as { manifest?: Manifest };
+  if (!offer.manifest) return { text: "That question can't be answered any more, so nothing was pushed. Ask me again." };
+  const r = await pushUnits(sql, userId, { manifest: offer.manifest }, { confirm: true }, deps);
+  if (!r.ok) return { text: r.error };
+  const still = (await onlyHere(sql, userId)).filter((u) => offer.manifest!.units.some((m) => m.kind === u.kind && m.id === u.id));
+  return { text: r.said + (still.length ? " What changed after I asked is still only on this computer; ask me again to push it too." : "") };
 }
 
 // ── Showing it ─────────────────────────────────────────────────────────────
