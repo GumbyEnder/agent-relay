@@ -197,6 +197,50 @@ try {
     await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-tools button:last-child")?.click());
     await page.waitForTimeout(150);
 
+    // The agent panel is a phone-only overlay over the page. The folded feedback pill is a
+    // fixed box in the bottom corner; with the panel open it either stacks on the panel or,
+    // measured on 1de0364, sits at left 388 on a 360 viewport — off-screen, so unreachable
+    // and useless. Product call (11204): hide the pill while the panel is open, do not stack
+    // it on the full-width panel. Assert the pill is not rendered in that state.
+    await page.evaluate(() => document.querySelector("#bzChrome button.bz-ask")?.click());
+    await page.waitForSelector("#bzFeedback.open", { timeout: 5000 });
+    await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-min")?.click());
+    await page.waitForTimeout(200);
+    await page.evaluate(() => document.querySelector("#bzAgentsTab")?.click());
+    await page.waitForTimeout(300);
+    const drawer = await page.evaluate(() => {
+      const el = document.querySelector("#bzFeedback.min");
+      const b = el ? el.getBoundingClientRect() : null;
+      const cs = el ? getComputedStyle(el) : null;
+      return {
+        open: document.documentElement.classList.contains("bz-agents-drawer"),
+        present: !!el,
+        display: cs ? cs.display : null,
+        w: b ? +b.width.toFixed(1) : 0,
+        l: b ? +b.left.toFixed(1) : null,
+        r: b ? +b.right.toFixed(1) : null,
+        innerW: window.innerWidth,
+        scrollW: document.documentElement.scrollWidth,
+      };
+    });
+    if (!drawer.open) fail(`${vp.w}x${vp.h} talk: the agent panel did not open`);
+    else if (!drawer.present) fail(`${vp.w}x${vp.h} talk: the folded feedback pill is absent before the panel opens — cannot prove it hides`);
+    else if (drawer.display !== "none" && drawer.w > 0) {
+      fail(`${vp.w}x${vp.h} talk: the folded feedback pill is still rendered under the open agent panel (display ${drawer.display}, box ${drawer.l}..${drawer.r} of ${drawer.innerW})`);
+    } else console.log(`  ok   folded feedback pill hidden while the agent panel is open (display ${drawer.display})`);
+    if (drawer.scrollW !== drawer.innerW) fail(`${vp.w}x${vp.h} talk: the open agent panel widens the page (${drawer.scrollW} > ${drawer.innerW})`);
+    await page.evaluate(() => document.querySelector("#bzAgents .bzag-close")?.click());
+    await page.waitForTimeout(250);
+    const back = await page.evaluate(() => {
+      const el = document.querySelector("#bzFeedback.min");
+      const b = el ? el.getBoundingClientRect() : null;
+      return { present: !!el, display: el ? getComputedStyle(el).display : null, l: b ? +b.left.toFixed(1) : null };
+    });
+    if (!back.present || back.display === "none") fail(`${vp.w}x${vp.h} talk: the folded pill did not come back when the panel closed (present=${back.present} display=${back.display})`);
+    else console.log(`  ok   folded pill comes back at left ${back.l} when the panel closes`);
+    await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-tools button:last-child")?.click());
+    await page.waitForTimeout(150);
+
     // The Hive window is position:fixed too. Opened through the strip's public API so the
     // rail is still the thing it would sit on (the drawer's path lays it over the drawer,
     // which is a separate question from the lane).

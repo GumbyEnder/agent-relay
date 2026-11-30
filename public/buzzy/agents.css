@@ -455,6 +455,14 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
      from the edge. The old gate missed this because feedback is closed on a fresh
      sign-in; probe-drawer-tab.mjs now opens it and folds it before measuring. */
   html.bz-has-agents #bzFeedback.min { left: calc(40px + 1rem); }
+  /* Phone only: the agent panel opens over the page (width min(300px, 86vw)). A folded
+     feedback pill under it is stacked on the panel — measured at 56..281.9 on all three
+     phone widths, painted on top of it — and it is unusable while the panel is up. Hide
+     it with the panel and let it come back when the panel closes. The desktop strip
+     never sets bz-agents-drawer, so this rule is inert above 700px.
+     Gate: scripts/probe-drawer-tab.mjs opens the panel with the pill folded and fails if
+     the pill is still rendered, then checks it returns on close. */
+  html.bz-agents-drawer #bzFeedback.min { display: none; }
   #bzAgents { width: min(300px, 86vw); transform: translateX(-102%); transition: transform 0.18s ease; box-shadow: 0 0 40px rgba(0, 0, 0, 0.6); }
   html.bz-agents-drawer #bzAgents { transform: none; }
   html.bz-agents-drawer #bzAgents .bzag-text { display: block; }
