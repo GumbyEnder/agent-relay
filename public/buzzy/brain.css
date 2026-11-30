@@ -127,10 +127,27 @@
 
 /* A phone: the tree sits above the folder page and scrolls inside itself. */
 @media (max-width: 700px) {
+  /* The explorer's own top bar was 141px at 390 with the tidy sentence wrapped over two
+     lines. On a phone the sentence gives way to the buttons that do the thing and the
+     bar keeps one row of tools, so the tree starts 50.8px below the top of the bar
+     instead of 141.4 (measured on the local production build, signed in, 390x664). */
+  .bzb { margin: 0.2rem 0 1.5rem; }
+  .bzb .bzb-top { padding: 8px 10px; gap: 6px 10px; }
+  .bzb .bzb-tidy-note { display: none; }
   .bzb .bzb-cols { flex-direction: column; }
   .bzb .bzb-tree { width: 100%; max-width: none; max-height: 40vh; position: static; resize: vertical; }
   .bzb .bzb-item { flex-wrap: wrap; }
   .bzb .bzb-acts { max-width: none; width: 100%; justify-content: flex-start; }
   .bzb .bzb-tidy-note { max-width: none; }
+  /* Memory on a phone: the last 25px between the bar and the fold. Everything here is
+     chrome around the tree, and at 360x640 the first tree row still ended 17px past the
+     bottom edge (626.8..657.1 on a 640px screen). Tightened on Memory only, at phone
+     widths only, so the desktop page and /agents are untouched. After: 390x664 tree
+     564.5 first row 570.5..600.8 (3 rows in view); 360x640 tree 602.1 row 608.1..638.4. */
+  html.bz-on-memory .bzb { margin: 0 0 1rem; }
+  html.bz-on-memory .bzb .bzb-top { padding: 6px 10px; }
+  html.bz-on-memory .bzb .bzb-btn { padding: 4px 10px; font-size: 12px; }
+  html.bz-on-memory .bzb .bzb-cols { margin-top: 8px; }
+  html.bz-on-memory .bzb .bzb-tree { padding: 5px 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .bzb * { transition: none !important; } }

@@ -147,6 +147,23 @@
       padding: 0.4rem 0.6rem;
     }
     .header-inner, header { position: relative; }
+    /* A phone: the tree is the page, so it comes first. The site's bar above it is
+       ~441px at 390 (the composer, the search, the twelve-link places row), and with
+       the facts list first the brain tree began at y=970 on a 664px screen — buzzygrok,
+       signed-in QA of 7121752: "Memory only shows the REMEMBERED heading in view; the
+       new /brain tree is below the fold". Nothing below a pinned bar of that height can
+       be seen (it leaves an 84px band forever), so nav.js unpins the bar on this page
+       the way it already does for Library, Orchestrate and Sketch; this rule then puts
+       the explorer directly under it and the facts one flick below, where they are still
+       editable and removable. Desktop keeps Remembered on top. */
+    @media (max-width: 640px) {
+      main { display: flex; flex-direction: column; padding: 0.5rem; }
+      #content { order: 1; }
+      #remembered { order: 2; }
+      .mem-remembered { margin: 0.9rem 0 1.5rem; }
+      .mem-remembered h2 { margin: 0 0 0.35rem; }
+      .mem-remembered p.empty { padding: 0.4rem 0; }
+    }
 </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <link rel="stylesheet" href="/buzzy/brain.css" />

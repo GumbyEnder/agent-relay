@@ -531,7 +531,35 @@
       // Sketch is the third: the canvas is the page, and 515px of bar above it left a
       // 34px strip of canvas at 360 (measured on a local production build, CR-15). The
       // bar scrolls away there too; the canvas page then starts right under the face row.
-      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head{position:static}}",
+      //
+      // Memory is the fourth, and it was the one left out. The bar is 441px at 390 and
+      // the tree began at y=970 on a 664px screen behind a bar that never moved: a pinned
+      // 441 leaves an 84px band for the whole visit, so the brain tree could never be
+      // seen at all, only scrolled past 84px at a time (buzzygrok, signed-in QA of
+      // 7121752: "Memory only shows the REMEMBERED heading in view"). Unpinned, the bar
+      // scrolls away and the tree (now first on the page, see memory.html) starts at 527.
+      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head,html.bz-on-memory .bz-head{position:static}}",
+      // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
+      // second row, See board, the search's status line, the twelve-link places row), and
+      // the tree — the whole point of the page — started at y=657 with its first row at
+      // 666, two pixels under the fold. The call (buzzygrok, 2026-11-29): drop the paper
+      // clip and See board; keep the mic, the field, Send, the search and the places row.
+      // See board goes because tapping the field already opens the board (voice-stage.js
+      // opens it on pointerdown), so the button is a second door on the one page where
+      // the pixels are the point. Privacy STAYS: the settings gear has no Privacy section
+      // (nav.js buildSettings: Account, Plan & usage, Honey Drops), so the button moves up
+      // onto the bar's own line instead of riding the wrapped second row — same control,
+      // same pop, no 37px row. The search's status line only collapses while it is empty,
+      // so "nothing found" can still be read.
+      "@media (max-width:640px){" +
+        "html.bz-on-memory .bz-head .talk-extras .paper-toggle," +
+        "html.bz-on-memory .bz-head .ob-see-board{display:none}" +
+        "html.bz-on-memory .bz-head .talk-bar{flex-wrap:nowrap}" +
+        "html.bz-on-memory .bz-head .talk-bar .talk-field{flex:1 1 auto;min-width:0}" +
+        "html.bz-on-memory .bz-head .talk-bar .talk-extras{flex:0 0 auto;height:auto;align-self:center;padding-right:0}" +
+        "html.bz-on-memory .bz-head .talk-extras .privacy-btn{padding:0 0.4rem}" +
+        "html.bz-on-memory .bz-head #bzSearchNote:empty{display:none}" +
+      "}",
       // ── Sketch on a phone: the page is exactly the screen under the face row ─────
       // nav.js moves a page's `body` layout onto its #bzPage, and Sketch's `body` says
       // height:100vh — so #bzPage is a full 100vh block that starts BELOW the pinned
@@ -1437,6 +1465,10 @@
     // face row (see the bz-on-sketch rules in style() above). Desktop keeps the pinned
     // bar and the 406px offset it has always had — CR-15 is phone-only.
     document.documentElement.classList.toggle("bz-on-sketch", section() === "sketch");
+    // Memory is a tree, not a workspace, and on a phone it had the same pinned bar every
+    // other page had: 441px at 390x664, leaving an 84px band — the tree could not be
+    // reached, only scrolled 84px at a time (see the bz-on-memory rule in style()).
+    document.documentElement.classList.toggle("bz-on-memory", section() === "memory");
     // The website's header (#bzHead: Talk to BeeZilla, the search, the row of places)
     // is on every page that has it, so the old link row up here hides there too.
     document.documentElement.classList.toggle("bz-has-head", !!document.getElementById("bzHead"));
