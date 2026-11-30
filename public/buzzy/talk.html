@@ -10,8 +10,8 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
-      --bz-yellow-dim: #B8860B;
+      --bz-yellow: var(--bz-accent);
+      --bz-yellow-dim: color-mix(in srgb, var(--bz-accent) 70%, #141414);
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
       --bz-status-blue: #5B8DB8;
@@ -51,7 +51,7 @@
     header .brand strong {
       letter-spacing: .06em;
       font-size: 1.15rem;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       text-transform: uppercase;
       font-weight: 800;
     }
@@ -72,11 +72,11 @@
       font-size: 0.85rem;
       transition: color 0.15s;
     }
-    header nav a:hover { color: var(--bz-yellow); }
-    header nav a.active { color: var(--bz-yellow); font-weight: 600; }
+    header nav a:hover { color: var(--bzag-text, var(--bz-accent)); }
+    header nav a.active { color: var(--bzag-text, var(--bz-accent)); font-weight: 600; }
     header .brand-link { text-decoration: none; cursor: pointer; }
     header nav .phase {
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       font-weight: 600;
       font-size: 0.85rem;
       margin-left: 0.5rem;
@@ -112,12 +112,12 @@
     button:active { transform: scale(0.98); }
     button.secondary {
       background: transparent;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       border: 1px solid #444;
     }
     button.secondary:hover {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     button:disabled {
       opacity: 0.35;
@@ -139,7 +139,7 @@
     textarea:focus, input:focus {
       outline: none;
       border-color: var(--bz-yellow);
-      box-shadow: 0 0 0 2px rgba(255,193,7,0.15);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 15%, transparent);
     }
     textarea::placeholder, input::placeholder {
       color: #555;
@@ -237,20 +237,20 @@
       letter-spacing: 0.01em;
       white-space: nowrap;
       cursor: pointer;
-      background: linear-gradient(180deg, #FFD54F 0%, #FFC107 55%, #FFB300 100%);
+      background: linear-gradient(180deg, var(--bz-accent) 0%, var(--bz-accent) 55%, var(--bz-accent) 100%);
       clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
-      filter: drop-shadow(0 0 10px rgba(255, 193, 7, 0.45));
+      filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bz-accent) 45%, transparent));
       transition: filter 0.15s, transform 0.1s;
     }
-    .talk-btn:hover { filter: drop-shadow(0 0 16px rgba(255, 193, 7, 0.7)); }
+    .talk-btn:hover { filter: drop-shadow(0 0 16px color-mix(in srgb, var(--bz-accent) 70%, transparent)); }
     .talk-btn:active { transform: scale(0.98); }
     .talk-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     .talk-btn .tb-mic { width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }
     .talk-btn .tb-pause { display: none; width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }
     .talk-btn.on { animation: talkPulse 1.6s ease-in-out infinite; }
     @keyframes talkPulse {
-      0%, 100% { filter: drop-shadow(0 0 8px rgba(255, 193, 7, 0.45)); }
-      50% { filter: drop-shadow(0 0 20px rgba(255, 193, 7, 0.9)); }
+      0%, 100% { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--bz-accent) 45%, transparent)); }
+      50% { filter: drop-shadow(0 0 20px color-mix(in srgb, var(--bz-accent) 90%, transparent)); }
     }
     .talk-field {
       flex: 1 1 auto;
@@ -284,15 +284,14 @@
     /* Do it and Send stay on the first line, at the box's right end, like the button. */
     .talk-actions { display: none; align-items: center; align-self: flex-start; min-height: calc(var(--tb-h) - 2px); gap: 0.35rem; flex: 0 0 auto; }
     .talk-bar.has-text .talk-actions { display: inline-flex; }
-    .talk-doit { min-height: 0; padding: 0.42rem 0.8rem; border-radius: 999px; font-size: 0.85rem; }
     .talk-send {
       display: inline-flex; align-items: center; justify-content: center;
       width: 2.5rem; height: 2.5rem; min-height: 0; padding: 0;
       border-radius: 50%; border: none;
-      background: var(--bz-yellow); color: #141414; cursor: pointer;
+      background: var(--bz-yellow); color: var(--bz-accent-ink); cursor: pointer;
     }
     .talk-send svg { width: 1.25rem; height: 1.25rem; fill: currentColor; }
-    .talk-send:disabled, .talk-doit:disabled { opacity: 0.45; cursor: default; }
+    .talk-send:disabled { opacity: 0.45; cursor: default; }
     .talk-drop-hint {
       display: none;
       position: absolute; inset: 0;
@@ -300,11 +299,11 @@
       align-items: center; justify-content: center;
       border-radius: inherit;
       background: rgba(20, 20, 20, 0.92);
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       font-weight: 700;
       pointer-events: none;
     }
-    .talk-bar.over { border-color: var(--bz-yellow); box-shadow: 0 0 0 1px var(--bz-yellow), 0 0 24px rgba(255, 193, 7, 0.35); }
+    .talk-bar.over { border-color: var(--bz-yellow); box-shadow: 0 0 0 1px var(--bz-yellow), 0 0 24px color-mix(in srgb, var(--bz-accent) 35%, transparent); }
     .talk-bar.over .talk-drop-hint { display: flex; }
     .talk-sub {
       display: flex;
@@ -315,12 +314,12 @@
     }
     .talk-attach { margin: 0; font-size: 0.78rem; padding: 0.24rem 0.7rem; }
     .talk-sub-right { display: inline-flex; align-items: center; gap: 0.45rem; }
-    .file-card .file-share { min-height: 0; padding: 0.2rem 0.65rem; border-radius: 999px; border: 1px solid #6B5A1E; background: transparent; color: #FFC107; font: inherit; font-size: 0.8rem; cursor: pointer; }
-    .file-card .file-share:hover { background: #2A2204; }
+    .file-card .file-share { min-height: 0; padding: 0.2rem 0.65rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); background: transparent; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; cursor: pointer; }
+    .file-card .file-share:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
     .board-solo { margin-top: 0.7rem; }
     .board-solo:empty { display: none; }
     .board-solo .wb-panel { min-height: 20rem; }
-    #boardToggle[aria-pressed="true"] { color: #FFC107; border-color: #FFC107; }
+    #boardToggle[aria-pressed="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
     @media (max-width: 640px) {
       .talk-bar { --tf-padt: 0.7rem; --tf-padb: 0.7rem; border-radius: 22px; padding: 0.45rem; gap: 0.45rem; }
       .talk-btn { padding: 0 0.95rem; font-size: 0; gap: 0; min-height: 2.9rem;
@@ -328,7 +327,6 @@
       .talk-btn .tb-label { display: none; }
       .talk-field { padding-left: 0.85rem; border-radius: 18px; }
       .composer-card .talk-field #chatInput { font-size: 16px; }
-      .talk-doit { display: none; }
     }
     /* Once the box is more than one line, the pill's half-circle ends would cut into the
        words; the bar and the box keep the corners they had as one line and become
@@ -364,13 +362,13 @@
       text-align: left;
       min-height: 0;
     }
-    .brief-bar-btn:hover { color: var(--bz-yellow); }
+    .brief-bar-btn:hover { color: var(--bzag-text, var(--bz-accent)); }
     .bb-label {
       font-size: 0.68rem;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       font-weight: 700;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
     }
     .bb-count { font-size: 0.72rem; color: #A8A8A8; font-variant-numeric: tabular-nums; }
     .bb-dots { display: flex; gap: 4px; }
@@ -382,8 +380,8 @@
     .bb-dots span.skipped { background: #555; border-color: #555; }
     .bb-dots span.pulse { animation: bbPulse 0.6s ease-out; }
     @keyframes bbPulse {
-      0% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.55); }
-      100% { box-shadow: 0 0 0 7px rgba(255, 193, 7, 0); }
+      0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bz-accent) 55%, transparent); }
+      100% { box-shadow: 0 0 0 7px transparent; }
     }
     .bb-preview {
       flex: 1;
@@ -482,7 +480,7 @@
       cursor: pointer;
     }
     .hero-more-btn:hover,
-    .hero-more-btn[aria-expanded="true"] { color: var(--bz-yellow); border-color: #6B5A1E; }
+    .hero-more-btn[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: color-mix(in srgb, var(--bz-accent) 35%, #141414); }
     .hero-more-btn:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 2px; }
     .hero-more-menu {
       position: absolute;
@@ -511,7 +509,7 @@
       text-align: left;
       cursor: pointer;
     }
-    .hero-more-menu .hero-menu-item:hover { background: #1E1E1E; color: var(--bz-yellow); }
+    .hero-more-menu .hero-menu-item:hover { background: #1E1E1E; color: var(--bzag-text, var(--bz-accent)); }
     .hero-more-menu .hero-menu-item.hidden { display: none; }
     .chat-company-kicker {
       margin: 0;
@@ -545,7 +543,7 @@
       width: 64px;
       height: auto;
       display: block;
-      filter: drop-shadow(0 0 8px rgba(255, 193, 7, 0.12));
+      filter: drop-shadow(0 0 8px color-mix(in srgb, var(--bz-accent) 12%, transparent));
     }
 
     /* ── Voice stage ───────────────────────────────────────────────── */
@@ -570,7 +568,7 @@
       margin: 0;
       font-size: 0.95rem;
       font-weight: 600;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       letter-spacing: 0.01em;
     }
     .vs-lat {
@@ -635,7 +633,7 @@
       gap: 0.7rem;
       margin: 0.5rem 0;
       padding: 0.7rem 0.85rem;
-      border: 1px solid var(--bz-yellow-dim, #6b5a1e);
+      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
       border-left: 3px solid var(--yellow, #f5c518);
       border-radius: 6px;
       background: #1b1b1b;
@@ -655,7 +653,7 @@
     .file-card a {
       color: var(--yellow, #f5c518);
       text-decoration: none;
-      border: 1px solid var(--bz-yellow-dim, #6b5a1e);
+      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
       border-radius: 4px;
       padding: 0.25rem 0.55rem;
       font-size: 0.78rem;
@@ -711,7 +709,7 @@
       font-size: 0.78rem;
       text-transform: uppercase;
       letter-spacing: .06em;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       font-weight: 700;
     }
     .slot-item {
@@ -771,7 +769,7 @@
       border: 1px solid var(--bz-yellow);
       border-radius: 6px;
       text-align: left;
-      background: rgba(255,193,7,0.06);
+      background: color-mix(in srgb, var(--bz-accent) 6%, transparent);
     }
     .outward-confirm p {
       color: #E8E8E8;
@@ -817,8 +815,8 @@
       cursor: pointer;
       font-weight: 600;
     }
-    .paper-toggle:hover { color: #FFC107; border-color: #B8860B; }
-    .paper-toggle[aria-expanded="true"] { color: #FFC107; border-color: #FFC107; }
+    .paper-toggle:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
+    .paper-toggle[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
     .media-card { flex-wrap: wrap; }
     .media-img { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; margin-top: 0.4rem; }
     .media-audio { display: block; width: 100%; margin-top: 0.4rem; }
@@ -870,7 +868,7 @@
       line-height: 1;
       cursor: pointer;
     }
-    .paper-x:hover, .paper-x:focus-visible { color: var(--bz-yellow); border-color: #4A3B0A; }
+    .paper-x:hover, .paper-x:focus-visible { color: var(--bzag-text, var(--bz-accent)); border-color: #4A3B0A; }
     .paper-x:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 2px; }
     #paperBrief { margin-top: 0.8rem; }
     #paperBrief.hidden { display: none; }
@@ -1035,7 +1033,7 @@
       border-radius: 4px;
       resize: vertical;
     }
-    .slot-edit-row textarea:focus { outline: none; box-shadow: 0 0 0 2px rgba(255,193,7,0.25); }
+    .slot-edit-row textarea:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 25%, transparent); }
     .slot-edit-hint { color: #777; font-size: 0.7rem; align-self: center; }
     .slot-edit-row .edit-actions {
       flex-wrap: wrap;
@@ -1059,8 +1057,8 @@
       align-self: center;
     }
     .slot-edit-icon:hover {
-      color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      color: var(--bzag-text, var(--bz-accent));
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     .slot-item.filled .slot-check {
       background: var(--bz-yellow);
@@ -1096,7 +1094,7 @@
       border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.8rem; cursor: pointer;
       min-height: 0;
     }
-    .rw-ex:hover { border-color: #FFC107; color: #FFC107; }
+    .rw-ex:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
     .rw-item {
       display: block; width: 100%; text-align: left; font: inherit;
       background: transparent; border: 1px solid #222; border-radius: 7px;
@@ -1119,14 +1117,14 @@
       border-radius: 5px; padding: 0 0.4rem; font-size: 0.75rem; cursor: pointer; line-height: 1.5;
       min-height: 0; min-width: 0;
     }
-    .rw-rename:hover { color: #FFC107; border-color: #FFC107; }
+    .rw-rename:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
     .rw-delete:hover { color: #ff6b6b; border-color: #ff6b6b; }
     .rw-item .rw-sub {
       display: block; color: #858585; font-size: 0.75rem; margin-top: 0.1rem;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 1.5rem;
     }
-    .rw-item.needs-input { border-left: 3px solid #FFC107; }
-    .rw-item.needs-input .rw-title { color: #FFC107; }
+    .rw-item.needs-input { border-left: 3px solid var(--bz-accent); }
+    .rw-item.needs-input .rw-title { color: var(--bzag-text, var(--bz-accent)); }
     .rw-head-row .rw-search { margin: 0; flex: 0 1 290px; }
     .rw-search { margin: 0 0 0.7rem; }
     .rw-search input {
@@ -1135,7 +1133,7 @@
       padding: 0.4rem 0.8rem;
     }
     .rw-search input::placeholder { color: #6F6F6F; }
-    .rw-search input:focus { outline: none; border-color: #FFC107; }
+    .rw-search input:focus { outline: none; border-color: var(--bz-accent); }
     .rw-group {
       margin: 0.9rem 0 0.4rem; font-size: 0.72rem; letter-spacing: 0.09em;
       text-transform: uppercase; color: #9a9a9a;
@@ -1163,6 +1161,8 @@
        file) would override `.hidden{display:none}` and paint the dark backdrop
        on load, blocking the page. Explicitly win the hidden state here. */
     .sessions-overlay.hidden { display: none; }
+    @media (min-width: 700px) { .sessions-overlay { display: none; } html.bz-sessions-open { padding-right: 380px; } }
+    @media (max-width: 699px) { #sessionsDrawer { width: 100vw; max-width: none; } }
     #sessionsDrawer {
       position: fixed;
       top: 0;
@@ -1186,6 +1186,7 @@
     }
     #sessionsDrawer.mounted { display: flex; }
     #sessionsDrawer.open { transform: translateX(0); }
+    @media (max-width: 699px) { #sessionsDrawer { width: 100vw; max-width: none; } }
     .drawer-header {
       display: flex;
       align-items: center;
@@ -1198,7 +1199,7 @@
       font-size: 0.85rem;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       font-weight: 700;
     }
     .drawer-close {
@@ -1208,17 +1209,17 @@
       padding: 0.25rem 0.6rem;
       font-size: 0.8rem;
     }
-    .drawer-close:hover { border-color: var(--bz-yellow); background: rgba(255,193,7,0.08); }
+    .drawer-close:hover { border-color: var(--bz-yellow); background: color-mix(in srgb, var(--bz-accent) 8%, transparent); }
     .drawer-tools { display: flex; align-items: center; gap: 0.4rem; }
     /* History minimised: a tab on the right edge brings the drawer back. */
     .sessions-pill {
       position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 60;
-      min-height: 0; padding: 0.7rem 0.4rem; border: 1px solid #6B5A1E; border-right: none;
-      border-radius: 10px 0 0 10px; background: #141414; color: var(--bz-yellow);
+      min-height: 0; padding: 0.7rem 0.4rem; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); border-right: none;
+      border-radius: 10px 0 0 10px; background: #141414; color: var(--bzag-text, var(--bz-accent));
       font: inherit; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em;
       writing-mode: vertical-rl; cursor: pointer;
     }
-    .sessions-pill:hover { background: #2A2204; }
+    .sessions-pill:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
     .sessions-pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
     .sessions-pill.hidden { display: none; }
     .drawer-actions { padding: 0.8rem 1rem; border-bottom: 1px solid #222; }
@@ -1301,9 +1302,9 @@
       background: transparent;
     }
     .slot-skip:hover {
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     .slot-item.skipped .slot-value-headline {
       color: #999;
@@ -1323,7 +1324,7 @@
       display: block;
       font-size: 0.85rem;
       font-weight: 600;
-      color: var(--bz-yellow);
+      color: var(--bzag-text, var(--bz-accent));
       margin-bottom: 0.3rem;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -1344,7 +1345,7 @@
     .form-group textarea:focus {
       outline: none;
       border-color: var(--bz-yellow);
-      box-shadow: 0 0 0 2px rgba(255,193,7,0.15);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 15%, transparent);
     }
     .form-group input::placeholder,
     .form-group textarea::placeholder {
@@ -1449,12 +1450,12 @@
       line-height: 1;
       cursor: pointer;
     }
-    .bz-digest-close:hover { background: #222; color: var(--bz-yellow); }
+    .bz-digest-close:hover { background: #222; color: var(--bzag-text, var(--bz-accent)); }
     .bz-digest-close:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 1px; }
 
 /* ── Mobile/async pass (plan doc 23): one-thumb approval + legibility ── */
 @media (max-width: 640px) {
-  button, [role="button"] { min-height: 48px; min-width: 48px; font-size: 16px; }
+  button, [role="button"]:not(.bz-rs) { min-height: 48px; min-width: 48px; font-size: 16px; }
   .bz-digest { font-size: 13px; padding: 4px 6px 4px 10px; }
 }
 .bz-approve-bar { position: sticky; bottom: 0; background: var(--bz-panel, #141414); padding: 10px; display: flex; gap: 8px; }
@@ -1489,7 +1490,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ctx-meter.warn .ctx-bar > span { background: var(--bz-yellow); }
-.ctx-meter.warn .ctx-text { color: var(--bz-yellow); }
+.ctx-meter.warn .ctx-text { color: var(--bzag-text, var(--bz-accent)); }
 .ctx-meter.hot .ctx-bar > span { background: var(--bz-status-red, #C45B5B); }
 .ctx-meter.hot .ctx-text { color: var(--bz-status-red, #C45B5B); }
 
@@ -1509,7 +1510,7 @@
   min-height: 0;
   min-width: 0;
 }
-.voice-toggle:hover { color: var(--bz-yellow); border-color: var(--bz-yellow); }
+.voice-toggle:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-yellow); }
 .voice-toggle.on {
   color: var(--bz-black);
   background: var(--bz-yellow);
@@ -1530,7 +1531,7 @@
   min-height: 0;
   min-width: 0;
 }
-.mic-btn:hover { color: var(--bz-yellow); border-color: var(--bz-yellow); }
+.mic-btn:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-yellow); }
 .mic-btn.on {
   color: var(--bz-black);
   background: var(--bz-yellow);
@@ -1538,13 +1539,13 @@
   animation: micPulse 1.6s ease-in-out infinite;
 }
 @keyframes micPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.35); }
-  50% { box-shadow: 0 0 0 6px rgba(255, 193, 7, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bz-accent) 35%, transparent); }
+  50% { box-shadow: 0 0 0 6px transparent; }
 }
 .voice-status {
   margin: 0.4rem 0 0;
   font-size: 0.76rem;
-  color: var(--bz-yellow);
+  color: var(--bzag-text, var(--bz-accent));
 }
 
 /* ── One mode: the quick choice and a question's suggested answer ────
@@ -1671,8 +1672,6 @@
         <div class="talk-field">
           <textarea id="chatInput" rows="1" placeholder="What would you like to make?" aria-label="What would you like to make?" disabled></textarea>
           <div class="talk-actions">
-            <button id="chatDoIt" class="secondary talk-doit" type="button" disabled
-                    title="Stop asking — produce it now">Do it</button>
             <button id="chatSend" class="talk-send" disabled aria-label="Send" title="Send">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12.6l-4.3-4.3 1.4-1.4L20.4 13l-6.7 6.7-1.4-1.4 4.3-4.3H4z"/></svg>
             </button>
@@ -2542,7 +2541,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // job steers its side of the conversation: the conversation (session) carries the
     // agent's id, and the server speaks as that agent.
     var bzAgent = null;
-    function talkWho() { return bzAgent && bzAgent.name ? bzAgent.name : "BeeZilla"; }
+    function talkWho() {
+      // The header also lives on other pages, where the strip may select an agent
+      // before this Talk instance has restored its own conversation state.
+      var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());
+      return current && current.name ? current.name : "BeeZilla";
+    }
     // A conversation opened from History belongs to the agent it was had with (or to
     // BeeZilla): the header, the button and the strip follow it.
     function syncAgentFor(agentId) {
@@ -3196,7 +3200,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       b.parentNode.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
       var value = b.getAttribute("data-choice");
       pendingChoice = value;
-      // "Just go for it" is the Do it button by another name.
+      // "Just go for it" means: stop asking and produce it now.
       if (value === "go") pendingExecute = true;
       box.value = b.getAttribute("data-send") || b.textContent || "";
       sendFromBox();
@@ -8196,21 +8200,6 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     // Wire up chat events
     document.getElementById("chatSend").onclick = sendFromBox;
-    var doItBtn = document.getElementById("chatDoIt");
-    doItBtn.onclick = function () {
-      var el = document.getElementById("chatInput");
-      if (!el.value.trim()) { el.focus(); return; }
-      pendingExecute = true;
-      sendFromBox();
-    };
-    // The button lives and dies with Send: same disabled state, no dead control.
-    var sendObserver = new MutationObserver(function () {
-      var send = document.getElementById("chatSend");
-      var it = document.getElementById("chatDoIt");
-      if (send && it) it.disabled = send.disabled;
-    });
-    sendObserver.observe(document.getElementById("chatSend"), { attributes: true, attributeFilter: ["disabled"] });
-
     // ── Talk chrome wiring ──────────────────────────────────────────
     // (There was a Chat / Work switch here. One mode now: oneMode.ts decides per
     // request whether to ask first or just go.)
@@ -8400,7 +8389,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // after the new open and unmount the drawer that was just opened, so the
     // handle is kept here and every open cancels any pending close.
     var sessionsCloseTimer = null;
+    if (window.BeeZillaPanels) window.BeeZillaPanels.register("sessions", closeSessionsDrawer);
+    else (window.BeeZillaPanelQueue = window.BeeZillaPanelQueue || []).push(["sessions", closeSessionsDrawer]);
     function openSessionsDrawer() {
+      if (window.BeeZillaPanels) window.BeeZillaPanels.open("sessions");
+      document.documentElement.classList.add("bz-sessions-open");
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
       if (sessionsCloseTimer !== null) {
@@ -8419,8 +8412,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       loadSessions();
     }
     function closeSessionsDrawer() {
+      document.documentElement.classList.remove("bz-sessions-open");
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
+      if (!drawer || !overlay) return;
       drawer.classList.remove("open");
       drawer.setAttribute("aria-hidden", "true");
       if (sessionsCloseTimer !== null) clearTimeout(sessionsCloseTimer);

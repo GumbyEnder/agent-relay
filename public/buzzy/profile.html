@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -80,7 +80,7 @@
     button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
     button:active { transform: scale(0.98); }
     button.secondary { background: transparent; color: var(--bz-yellow); border: 1px solid #444; }
-    button.secondary:hover { border-color: var(--bz-yellow); background: rgba(255,193,7,0.08); }
+    button.secondary:hover { border-color: var(--bz-yellow); background: color-mix(in srgb, var(--bz-accent) 8%, transparent); }
     button:disabled { opacity: 0.35; cursor: not-allowed; }
     .reuse-item { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid #222; }
     .reuse-item input { width: auto; margin-top: 0.2rem; }

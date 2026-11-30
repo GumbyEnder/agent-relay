@@ -3,9 +3,9 @@
  * Advocate / Lockdown greens, yellows and reds are left to the privacy modes. */
 :root {
   /* BeeZilla is dark everywhere; these sit on its board colours (oneboard.css). */
-  --cm: #b8591f;          /* Code Monkey: fills, borders, buttons */
-  --cm-text: #ec9a63;     /* the same orange, light enough to read as text on dark */
-  --cm-soft: #2a1d15;
+  --cm: var(--bz-accent);          /* Code Monkey: fills, borders, buttons */
+  --cm-text: var(--bzag-text, var(--bz-accent));     /* the same orange, light enough to read as text on dark */
+  --cm-soft: color-mix(in srgb, var(--bz-accent) 12%, #101010);
   --cm-ink: #f2f2f2;
   --cm-muted: #9aa0a8;
   --cm-line: #2f343c;
@@ -19,10 +19,11 @@
 
 .bzcm {
   position: fixed;
-  top: 72px;
+  top: 0;
   right: 0;
   bottom: 0;
-  width: min(520px, 100vw);
+  width: 360px;
+  max-width: none;
   z-index: 60;
   display: none;
   flex-direction: column;
@@ -53,7 +54,8 @@
   border: 1px solid var(--cm-line); background: var(--cm-surface); color: var(--cm-ink);
   border-radius: 9px; cursor: pointer; font: inherit; font-size: 0.85rem;
 }
-.bzcm-all { padding: 6px 10px; }
+.bzcm-head-actions { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--cm-line); }
+.bzcm-all { padding: 6px 14px; }
 .bzcm-x { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; }
 .bzcm-all:hover, .bzcm-x:hover { border-color: var(--cm); }
 .bzcm-body { flex: 1; overflow: auto; padding: 14px; display: grid; gap: 12px; align-content: start; }
@@ -143,7 +145,7 @@
 .bzcm-btn:disabled { opacity: 0.6; cursor: default; }
 /* Page styles must not repaint the workshop: BeeZilla's own button and heading rules
  * (yellow hovers, coloured h2s) stay outside it. */
-.bzcm-btn:hover, .bzcm-btn:focus-visible { background: #a14c19; color: #fff; }
+.bzcm-btn:hover, .bzcm-btn:focus-visible { background: color-mix(in srgb, var(--bz-accent) 75%, #000); color: #fff; }
 .bzcm-btn.ghost:hover, .bzcm-btn.ghost:focus-visible { background: var(--cm-soft); color: var(--cm-text); }
 .bzcm h2, .bzcm h3, .bzcm h4, .bzcm-talk-card b { color: var(--cm-ink); }
 .bzcm-notyet { margin-top: 8px; }
@@ -177,7 +179,10 @@
 .bzcm-talk-text { flex: 1; min-width: 180px; }
 .bzcm-talk-sub { color: var(--cm-muted); font-size: 0.9rem; }
 
-@media (max-width: 640px) {
-  .bzcm { top: 56px; width: 100vw; border-left: 0; border-top: 3px solid var(--cm); }
+@media (max-width: 699px) {
+  .bzcm { top: 0; width: 100vw !important; max-width: none !important; border-left: 0; border-top: 3px solid var(--cm); }
+  .bzcm .bz-rs { display: none; }
   .bzcm-all { padding: 5px 8px; font-size: 0.8rem; }
 }
+
+@media (min-width: 700px) { html.bz-workshop-open { padding-right: var(--bz-workshop-width, 360px); } }

@@ -8,7 +8,7 @@
  */
 
 /* ── More: the list beside the tools ─────────────────────────────────────── */
-.wb-more-btn.on { background: var(--ob-yellow); color: #141414; }
+.wb-more-btn.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 .wb-more {
   position: absolute;
   z-index: 48;
@@ -93,7 +93,7 @@
   font-weight: 700;
   cursor: pointer;
 }
-.wb-nd-btn:hover, .wb-nd-btn:focus-visible { background: rgba(255, 193, 7, 0.12); outline: none; }
+.wb-nd-btn:hover, .wb-nd-btn:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12.0%, transparent); outline: none; }
 
 /* ── The window ──────────────────────────────────────────────────────────── */
 .wb-nwin {
@@ -134,7 +134,7 @@
 .wb-rs-l { left: -5px; top: 14px; bottom: 14px; width: 10px; cursor: ew-resize; }
 .wb-rs-t { top: -5px; left: 14px; right: 14px; height: 10px; cursor: ns-resize; }
 .wb-rs-tl { left: -6px; top: -6px; width: 18px; height: 18px; cursor: nwse-resize; }
-.wb-rs:hover, .wb-rs:active { background: rgba(255, 193, 7, 0.25); border-radius: 6px; }
+.wb-rs:hover, .wb-rs:active { background: color-mix(in srgb, var(--bz-accent) 25.0%, transparent); border-radius: 6px; }
 
 /* ── Forms (API use) ─────────────────────────────────────────────────────── */
 .wb-nf { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -154,7 +154,7 @@
   font: inherit;
   font-size: 0.88rem;
 }
-.wb-nf-input:focus-visible { outline: none; border-color: var(--ob-yellow); box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.25); }
+.wb-nf-input:focus-visible { outline: none; border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 25.0%, transparent); }
 textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.45; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
 .wb-nf-line { display: flex; gap: 6px; }
 .wb-nf-method { flex: 0 0 auto; width: 96px; font-weight: 700; }
@@ -225,7 +225,7 @@ textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-h
 .wb-nw-where .wb-nw-ico { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; }
 .wb-nw-good { border-color: rgba(91, 175, 107, 0.55); color: #cfe9d4; }
 .wb-nw-good .wb-nw-ico { color: var(--ob-out); }
-.wb-nw-warn { border-color: rgba(255, 193, 7, 0.55); color: #f1dca0; }
+.wb-nw-warn { border-color: color-mix(in srgb, var(--bz-accent) 55.0%, transparent); color: #f1dca0; }
 .wb-nw-warn .wb-nw-ico { color: var(--ob-yellow); }
 .wb-nw-grid { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
 .wb-nwin.wb-nw-wide .wb-nw-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; overflow: hidden; }
@@ -315,7 +315,7 @@ textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-h
 .wb-nw-steprm .wb-ico { width: 14px; height: 14px; }
 .wb-nw-steprm:hover:not(:disabled), .wb-nw-steprm:focus-visible { background: #262b33; color: #f0a0a0; outline: none; }
 .wb-nw-steprm:disabled { opacity: 0.35; cursor: default; }
-.wb-nw-m-running { border-color: var(--ob-yellow); background: rgba(255, 193, 7, 0.1); }
+.wb-nw-m-running { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 10.0%, transparent); }
 .wb-nw-m-ok { border-color: rgba(91, 175, 107, 0.6); }
 .wb-nw-m-skipped { border-color: #4a4130; }
 .wb-nw-m-failed { border-color: var(--ob-red); background: rgba(224, 122, 122, 0.1); }
@@ -330,7 +330,7 @@ textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-h
 /* ── The globe: a job in words, or a recording followed exactly ─────────── */
 .wb-nw-tabs { display: flex; gap: 4px; flex: 0 0 auto; padding: 3px; border-radius: 11px; background: #0d0f12; border: 1px solid #2a2f37; align-self: flex-start; }
 .wb-nw-tab { min-height: 0; height: 32px; padding: 0 14px; border-radius: 8px; border: 0; background: transparent; color: #c4c9d0; font: inherit; font-size: 0.86rem; font-weight: 700; cursor: pointer; }
-.wb-nw-tab.on { background: var(--ob-yellow); color: #141414; }
+.wb-nw-tab.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 .wb-nw-tab:hover:not(.on):not(:disabled), .wb-nw-tab:focus-visible { color: var(--ob-yellow); outline: none; }
 .wb-nw-tab:disabled:not(.on) { opacity: 0.5; cursor: default; }
 .wb-nw-task { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }

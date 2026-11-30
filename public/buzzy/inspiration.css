@@ -12,7 +12,7 @@
   --insp-border: #242424;
   --insp-text: #F2F2F2;
   --insp-muted: #8D8D8D;
-  --insp-accent: #FFC107;
+  --insp-accent: var(--bz-accent);
   --insp-btn-bg: rgba(11, 11, 11, 0.55);
   --insp-btn-bg-hover: rgba(11, 11, 11, 0.85);
   --insp-btn-text: #F2F2F2;
@@ -316,7 +316,7 @@
 
 .insp-type--ink {
   background: #0B0B0B;
-  color: #FFC107;
+  color: var(--bzag-text, var(--bz-accent));
   border-color: #242424;
 }
 
@@ -328,7 +328,7 @@
 }
 
 .insp-type--sun {
-  background: #FFC107;
+  background: var(--bz-accent);
   color: #0B0B0B;
   border-color: transparent;
 }
@@ -373,7 +373,7 @@
   width: 44px;
   height: 4px;
   border-radius: 2px;
-  background: #FFC107;
+  background: var(--bz-accent);
 }
 
 .insp-sub {
@@ -401,10 +401,10 @@
 .insp-tag {
   align-self: flex-start;
   padding: 4px 9px;
-  border: 1px solid rgba(255, 193, 7, 0.55);
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 55%, transparent);
   border-radius: 999px;
   background: #0B0B0B;
-  color: #FFC107;
+  color: var(--bzag-text, var(--bz-accent));
   font-size: 10.5px;
   font-weight: 800;
   line-height: 1.2;

@@ -171,6 +171,9 @@ export function isDraftRequest(message: string): boolean {
   // "stop asking, just do it" is a request to execute, not a question to answer.
   if (isExecuteCommand(message)) return true;
   const m = String(message || "");
+  // Only an instruction addressed to BeeZilla starts a new written deliverable.
+  // Questions about how, third-person reports and refusals stay ordinary answers.
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".

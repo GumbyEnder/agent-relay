@@ -16,11 +16,11 @@
      colour per type on its left edge, yellow lines and ports. Every colour the SVG
      uses is a class below, so nothing in the script carries a light colour again. */
   :root {
-    --bz-black: #0A0A0A; --bz-panel: #141414; --bz-yellow: #FFC107;
+    --bz-black: #0A0A0A; --bz-panel: #141414; --bz-yellow: var(--bz-accent);
     --ink: #f2f2f2; --muted: #9aa0a8; --line: #2a2f37; --line-strong: #3a3f47;
     --paper: #0A0A0A; --panel: #121418; --panel-2: #1a1d22; --field: #0f1114;
     --node: #15171b; --node-head: #1c2026; --node-edge: #2f343c; --slate: #262a30;
-    --honey: #ffc107; --honey-ink: #141414; --honey-soft: rgba(255, 193, 7, 0.14); --honey-line: rgba(255, 193, 7, 0.45);
+    --honey: var(--bz-accent); --honey-ink: #141414; --honey-soft: color-mix(in srgb, var(--bz-accent) 14%, transparent); --honey-line: color-mix(in srgb, var(--bz-accent) 45%, transparent);
     --bad: #ff6b6b; --warn: #e0a93b; --ok: #6ee7a8;
     /* One colour per node type, the same family as the Idea Board's card edges. */
     --t-start: #5baf6b; --t-agent: #9b8ec4; --t-tool: #5b8db8; --t-decision: #e0a93b; --t-parallel: #4fb3a9;
@@ -117,7 +117,7 @@
   .o-elabel { fill: #d9dde3; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; paint-order: stroke; stroke: var(--slate); stroke-width: 4px; stroke-linejoin: round; }
   #arrow path { fill: var(--honey); }
   .o-temp { fill: none; stroke: var(--honey); stroke-width: 2; stroke-dasharray: 5 4; }
-  .o-marquee { fill: rgba(255, 193, 7, .08); stroke: var(--honey); stroke-dasharray: 4 3; }
+  .o-marquee { fill: color-mix(in srgb, var(--bz-accent) 8%, transparent); stroke: var(--honey); stroke-dasharray: 4 3; }
   .o-mini { fill: #4a505a; }
   .o-mini.o-on { fill: var(--honey); }
   #miniView { stroke: var(--honey); }

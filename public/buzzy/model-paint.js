@@ -245,7 +245,7 @@ function style() {
 .mp-x{background:none;border:1px solid #444;color:#ddd;border-radius:8px;width:36px;height:36px;cursor:pointer;font-size:15px}
 .mp-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem .9rem;border-bottom:1px solid #2a2a2a}
 .mp-tools button{background:#1e1e1e;color:#eee;border:1px solid #3a3a3a;border-radius:9px;padding:.35rem .7rem;cursor:pointer;font-size:.86rem}
-.mp-tools button.on{border-color:#ffd40d;background:#2a2610}
+.mp-tools button.on{border-color:var(--bz-accent);background:#2a2610}
 .mp-tools button[disabled],.mp-tools input[disabled]{opacity:.45;cursor:default}
 .mp-tools .dot{display:inline-block;width:.8em;height:.8em;border-radius:50%;margin-right:.35em;vertical-align:-1px}
 .mp-tools label{font-size:.8rem;color:#aaa;display:inline-flex;align-items:center;gap:.35rem}
@@ -260,14 +260,14 @@ function style() {
 .mp-area .count{color:#999;font-weight:400;font-size:.78rem}
 .mp-area textarea{width:100%;box-sizing:border-box;min-height:64px;background:#101010;color:#eee;border:1px solid #3a3a3a;border-radius:8px;padding:.4rem;font:inherit;font-size:.85rem;resize:vertical}
 .mp-note{margin:.35rem 0 0;font-size:.78rem;color:#b9b9b9}
-.mp-note b{color:#ffd40d;font-weight:600}
+.mp-note b{color:var(--bzag-text, var(--bz-accent));font-weight:600}
 .mp-picks{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.35rem}
 .mp-picks button{background:#1e1e1e;color:#ccc;border:1px solid #3a3a3a;border-radius:999px;padding:.15rem .55rem;font-size:.75rem;cursor:pointer}
 .mp-picks button[disabled],.mp-area textarea[disabled]{opacity:.5;cursor:default}
 .mp-empty{color:#999;font-size:.84rem}
 .mp-foot{display:flex;align-items:center;gap:.6rem;padding:.6rem .9rem;border-top:1px solid #2a2a2a}
 .mp-status{flex:1;font-size:.84rem;color:#bbb}
-.mp-apply{background:#ffd40d;color:#111;border:1px solid #ffd40d;border-radius:9px;padding:.45rem .9rem;font-weight:650;cursor:pointer}
+.mp-apply{background:var(--bz-accent);color:var(--bz-accent-ink);border:1px solid var(--bz-accent);border-radius:9px;padding:.45rem .9rem;font-weight:650;cursor:pointer}
 .mp-apply[disabled]{opacity:.5;cursor:default}
 @container mp (max-width:640px){.mp-main{flex-direction:column}.mp-side{width:auto;max-width:none;border-left:none;border-top:1px solid #2a2a2a;max-height:40%}}
 @media (max-width:760px){.mp-main{flex-direction:column}.mp-side{width:auto;max-width:none;border-left:none;border-top:1px solid #2a2a2a;max-height:40%}}`;

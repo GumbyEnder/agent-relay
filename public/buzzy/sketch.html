@@ -6,7 +6,7 @@
 <title>BeeZilla — Sketch</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <style>
-  :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:#ffd40d;
+  :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:var(--bz-accent);
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bz-bg); color:var(--bz-text); height:100vh; display:flex; flex-direction:column;
@@ -23,8 +23,8 @@
   button { background:#1b1b1b; color:var(--bz-text); border:1px solid var(--bz-line); border-radius:8px;
            padding:0.3rem 0.5rem; font-size:0.8rem; cursor:pointer; }
   button:hover { border-color:#3a3a3a; }
-  button.on { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); font-weight:600; }
-  button.primary { background:var(--bz-yellow); color:#111; font-weight:600; border-color:var(--bz-yellow); }
+  button.on { background:var(--bz-yellow); color:var(--bz-accent-ink); border-color:var(--bz-yellow); font-weight:600; }
+  button.primary { background:var(--bz-yellow); color:var(--bz-accent-ink); font-weight:600; border-color:var(--bz-yellow); }
   button:disabled { opacity:0.5; cursor:default; }
   /* Looks disabled but still answers a click (with a hint in the status line), so a
      button with nothing to act on explains itself instead of doing nothing. */
@@ -81,7 +81,7 @@
                        display:none; pointer-events:auto; cursor:pointer; z-index:2;
                        background:#1b1b1b; color:var(--bz-yellow); border:1px solid var(--bz-yellow);
                        font-size:16px; line-height:1; font-weight:600; }
-  .img-wrap .img-del:hover { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); }
+  .img-wrap .img-del:hover { background:var(--bz-yellow); color:var(--bz-accent-ink); border-color:var(--bz-yellow); }
   #layers.select-tool .img-wrap.selected .img-del { display:block; }
   /* The right padding keeps the bar's last words clear of the settings gear, which
      nav.js pins to the bottom-right corner of every page (44px, 22px in). */
@@ -96,7 +96,7 @@
 
   #regionOverlay { position: absolute; inset: 0; cursor: crosshair; display: none; }
   #regionOverlay.on { display: block; }
-  #regionRect { position: absolute; border: 2px dashed #ffd40d; background: rgba(255,212,13,0.16); display: none; }
+  #regionRect { position: absolute; border: 2px dashed var(--bz-accent); background: color-mix(in srgb, var(--bz-accent) 16%, transparent); display: none; }
   #regionPanel { display: flex; gap: 0.45rem; align-items: center; margin-top: 0.5rem; flex-wrap: wrap; }
   #regionPanel input { flex: 1; min-width: 220px; }
 

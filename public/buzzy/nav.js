@@ -20,6 +20,29 @@
  */
 (function () {
   "use strict";
+  // Shared control shapes and the dark native form/scrollbar palette.
+  if (!document.querySelector('link[href="/buzzy/shapes.css"]')) {
+    var sharedShapes = document.createElement("link");
+    sharedShapes.rel = "stylesheet"; sharedShapes.href = "/buzzy/shapes.css";
+    document.head.appendChild(sharedShapes);
+  }
+
+
+  if (!document.querySelector('script[src="/buzzy/shapes.js"]')) {
+    var shapeScript = document.createElement("script");
+    shapeScript.src = "/buzzy/shapes.js";
+    document.head.appendChild(shapeScript);
+  }
+
+  // A single owner for the side-panel family. Each panel supplies its own close action.
+  var panels = {};
+  window.BeeZillaPanels = {
+    register: function (name, close) { panels[name] = close; },
+    open: function (name) { Object.keys(panels).forEach(function (key) { if (key !== name) panels[key](); }); }
+  };
+  (window.BeeZillaPanelQueue || []).forEach(function (entry) { window.BeeZillaPanels.register(entry[0], entry[1]); });
+  window.BeeZillaPanelQueue = [];
+
 
   /**
    * CR-6 diagnostic ring buffer. Ships with the nav so every page that has the
@@ -325,25 +348,25 @@
       "#bzDock [hidden]{display:none!important}",
       "#bzGear{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:44px;height:44px;min-width:0;min-height:0;margin:0;padding:0;border-radius:50%;border:1px solid #3a3a3a;background:#161616;color:#d6d6d6;box-shadow:0 6px 18px rgba(0,0,0,.45);cursor:pointer;transition:color .15s,border-color .15s}",
       "#bzGear svg{width:22px;height:22px;display:block;transition:transform .25s}",
-      "#bzGear:hover,#bzGear[aria-expanded='true']{color:#ffd40d;border-color:#ffd40d;background:#161616}",
+      "#bzGear:hover,#bzGear[aria-expanded='true']{color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent);background:#161616}",
       "#bzGear[aria-expanded='true'] svg{transform:rotate(45deg)}",
-      "#bzGear:focus-visible{outline:2px solid #ffd40d;outline-offset:3px}",
+      "#bzGear:focus-visible{outline:2px solid var(--bz-accent);outline-offset:3px}",
       "@media (prefers-reduced-motion:reduce){#bzGear svg,#bzSettings .bzs-bar span{transition:none}}",
-      "#bzMicLive{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;height:36px;padding:0 6px 0 12px;border-radius:999px;border:1px solid #5b4a10;background:#1a1606;color:#ffe680;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45)}",
+      "#bzMicLive{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;height:36px;padding:0 6px 0 12px;border-radius:999px;border:1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);background:color-mix(in srgb, var(--bz-accent) 5%, #141414);color:var(--bzag-text, var(--bz-accent));font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45)}",
       "#bzMicLive .bz-mic-dot{width:8px;height:8px;border-radius:50%;background:#ff5a5a;box-shadow:0 0 0 3px rgba(255,90,90,.2)}",
       "#bzMicLive.paused .bz-mic-dot{background:#9a9a9a;box-shadow:none}",
       "#bzMicLive.paused{padding-right:12px}",
       "#bzMicLive button{display:inline-flex;align-items:center;box-sizing:border-box;height:26px;min-height:0;min-width:0;margin:0;box-shadow:none;padding:0 10px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;letter-spacing:normal;text-transform:none;cursor:pointer}",
-      "#bzMicLive button:focus-visible{outline:2px solid #ffd40d;outline-offset:2px}",
-      "#bzMicCut{border:1px solid #6b5a1e;background:#2a2306;color:#ffe680}",
-      "#bzMicCut:hover{background:#3a300a}",
+      "#bzMicLive button:focus-visible{outline:2px solid var(--bz-accent);outline-offset:2px}",
+      "#bzMicCut{border:1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414);background:color-mix(in srgb, var(--bz-accent) 10%, #141414);color:var(--bzag-text, var(--bz-accent))}",
+      "#bzMicCut:hover{background:color-mix(in srgb, var(--bz-accent) 18%, #141414)}",
       "#bzMicStop{border:1px solid #5b1f24;background:#2a1214;color:#ffb4b4}",
       "#bzMicStop:hover{background:#3a171a}",
       "#bzSettings{position:fixed;right:22px;bottom:78px;box-sizing:border-box;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 110px);overflow-y:auto;padding:14px 16px 16px;border-radius:14px;border:1px solid #2c2c2c;background:#121212;color:#e8e8e8;box-shadow:0 24px 60px rgba(0,0,0,.6);text-align:left}",
       "#bzSettings .bzs-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px}",
       "#bzSettings .bzs-title{font-size:15px;font-weight:700;color:#f2f2f2;margin:0}",
       "#bzSettings .bzs-close{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;min-height:0;min-width:0;margin:0;box-shadow:none;padding:0;border:0;border-radius:8px;background:none;color:#8d8d8d;font:inherit;font-size:20px;line-height:1;cursor:pointer}",
-      "#bzSettings .bzs-close:hover{color:#ffd40d;background:#1c1c1c}",
+      "#bzSettings .bzs-close:hover{color:var(--bzag-text, var(--bz-accent));background:#1c1c1c}",
       "#bzSettings .bzs-sec{padding:12px 0;border-top:1px solid #232323}",
       "#bzSettings .bzs-sec:last-child{padding-bottom:0}",
       "#bzSettings .bzs-h{margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8d8d8d}",
@@ -351,25 +374,25 @@
       "#bzSettings .bzs-email{font-size:13px;color:#9a9a9a;margin-top:2px;word-break:break-all}",
       "#bzSettings .bzs-row{display:flex;align-items:center;justify-content:space-between;gap:10px}",
       "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row{margin-top:12px}",
-      "#bzSettings a.bzs-link{color:#ffd40d;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}",
+      "#bzSettings a.bzs-link{color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}",
       "#bzSettings a.bzs-link:hover{text-decoration:underline}",
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
-      "#bzSettings .bzs-btn:hover{border-color:#ffd40d;color:#ffd40d;background:#1b1b1b}",
-      "#bzSettings .bzs-btn.primary{background:#ffd40d;border-color:#ffd40d;color:#111}",
-      "#bzSettings .bzs-btn.primary:hover{background:#ffe14d;color:#111}",
-      "#bzSettings a:focus-visible,#bzSettings button:focus-visible{outline:2px solid #ffd40d;outline-offset:2px}",
+      "#bzSettings .bzs-btn:hover{border-color:var(--bz-accent);color:var(--bzag-text, var(--bz-accent));background:#1b1b1b}",
+      "#bzSettings .bzs-btn.primary{background:var(--bz-accent);border-color:var(--bz-accent);color:var(--bz-accent-ink)}",
+      "#bzSettings .bzs-btn.primary:hover{background:var(--bzag-hi);color:var(--bzag-hi-ink)}",
+      "#bzSettings a:focus-visible,#bzSettings button:focus-visible{outline:2px solid var(--bz-accent);outline-offset:2px}",
       "#bzSettings .bzs-plan{display:inline-flex;align-items:center;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;letter-spacing:.04em;border:1px solid #3a3a3a;color:#cfcfcf}",
-      "#bzSettings .bzs-plan.pro{background:#ffd40d;color:#111;border-color:#ffd40d}",
+      "#bzSettings .bzs-plan.pro{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
       "#bzSettings .bzs-plan.starter{background:#1d2b22;color:#a9f0c4;border-color:#2c5138}",
       "#bzSettings .bzs-renew{font-size:12px;color:#9a9a9a}",
       "#bzSettings .bzs-meter{margin-top:12px}",
       "#bzSettings .bzs-meter-top{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#cfcfcf}",
       "#bzSettings .bzs-meter-top b{font-weight:600;color:#f2f2f2}",
       "#bzSettings .bzs-bar{height:6px;margin-top:6px;border-radius:999px;background:#262626;overflow:hidden}",
-      "#bzSettings .bzs-bar span{display:block;height:100%;width:0;border-radius:999px;background:#ffd40d;transition:width .3s}",
+      "#bzSettings .bzs-bar span{display:block;height:100%;width:0;border-radius:999px;background:var(--bz-accent);transition:width .3s}",
       "#bzSettings .bzs-bar.low span{background:#ff7a59}",
       "#bzSettings .bzs-note{margin:10px 0 0;font-size:12px;color:#7d7d7d}",
-      "#bzSettings .bzs-honey{font-size:15px;font-weight:700;color:#ffd40d}",
+      "#bzSettings .bzs-honey{font-size:15px;font-weight:700;color:var(--bzag-text, var(--bz-accent))}",
       "#bzSettings .bzs-muted{font-size:13px;color:#9a9a9a;margin:0}",
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
@@ -377,14 +400,14 @@
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
       // panels (share, Inspiration): bottom-right is the settings gear's.
-      "#bzChrome button.bz-ask{display:inline-flex;align-items:center;gap:.35rem;background:#ffd40d;color:#111;border:0;border-radius:999px;padding:.3rem .7rem;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}",
-      "#bzChrome button.bz-ask[aria-expanded='true']{background:#fff0a8}",
-      "#bzChrome button.bz-ask:focus-visible{outline:2px solid #ffd40d;outline-offset:2px}",
+      "#bzChrome button.bz-ask{display:inline-flex;align-items:center;gap:.35rem;background:var(--bz-accent);color:var(--bz-accent-ink);border:0;border-radius:999px;padding:.3rem .7rem;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}",
+      "#bzChrome button.bz-ask[aria-expanded='true']{background:var(--bzag-hi);color:var(--bzag-hi-ink)}",
+      "#bzChrome button.bz-ask:focus-visible{outline:2px solid var(--bz-accent);outline-offset:2px}",
       "#bzFeedback{position:fixed;right:1rem;top:64px;width:min(440px,calc(100vw - 2rem));max-height:min(640px,calc(100vh - 88px));background:#101010;border:1px solid #2c2c2c;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55);display:none;flex-direction:column;z-index:900;padding:.7rem}",
       "#bzFeedback.open{display:flex}",
       "#bzFeedback .bz-panel-head{display:flex;align-items:center;justify-content:space-between;padding:0 .2rem .5rem;font-size:.85rem;color:#c9c9c9}",
       "#bzFeedback .bz-panel-close{background:none;border:0;color:#8d8d8d;font-size:1rem;cursor:pointer;padding:0 .2rem}",
-      "#bzFeedback .bz-panel-close:hover{color:#ffd40d}",
+      "#bzFeedback .bz-panel-close:hover{color:var(--bzag-text, var(--bz-accent))}",
       "#bzFeedback .bz-panel-tools{display:flex;align-items:center;gap:.35rem}",
       "#bzFeedback.min{max-height:60px;top:auto;bottom:1rem;width:auto;min-width:220px}",
       "#bzFeedback.min .bz-panel-body{display:none}",
@@ -395,21 +418,21 @@
       "#bzFeedback .bz-fb-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:.55rem;padding:0 .1rem .2rem}",
       "#bzFeedback .bz-fb-label{font-size:.8rem;color:#c9c9c9}",
       "#bzFeedback .bz-fb-text{width:100%;box-sizing:border-box;background:#0b0b0b;color:#f2f2f2;border:1px solid #333;border-radius:10px;padding:.6rem .7rem;font:inherit;font-size:.9rem;resize:vertical;min-height:96px;flex:1 1 auto}",
-      "#bzFeedback .bz-fb-text:focus{outline:2px solid #ffd40d;outline-offset:1px}",
+      "#bzFeedback .bz-fb-text:focus{outline:2px solid var(--bz-accent);outline-offset:1px}",
       "#bzFeedback .bz-fb-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}",
       "#bzFeedback .bz-fb-mic{background:#1b1b1b;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:999px;padding:.32rem .75rem;font:inherit;font-size:.82rem;cursor:pointer}",
-      "#bzFeedback .bz-fb-mic[aria-pressed='true']{background:#ffd40d;color:#111;border-color:#ffd40d}",
+      "#bzFeedback .bz-fb-mic[aria-pressed='true']{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
       "#bzFeedback .bz-fb-hint{font-size:.75rem;color:#8d8d8d}",
       "#bzFeedback .bz-fb-check{display:flex;align-items:center;gap:.45rem;font-size:.82rem;color:#c9c9c9}",
-      "#bzFeedback .bz-fb-link{background:none;border:0;color:#ffd40d;font:inherit;font-size:.8rem;cursor:pointer;padding:0;text-align:left}",
+      "#bzFeedback .bz-fb-link{background:none;border:0;color:var(--bzag-text, var(--bz-accent));font:inherit;font-size:.8rem;cursor:pointer;padding:0;text-align:left}",
       "#bzFeedback .bz-fb-diag{margin:0;max-height:220px;overflow:auto;background:#070707;border:1px solid #262626;border-radius:8px;padding:.5rem;font-size:.7rem;line-height:1.35;color:#bdbdbd;white-space:pre-wrap;word-break:break-word}",
       "#bzFeedback .bz-fb-never{font-size:.72rem;line-height:1.4;color:#7d7d7d;margin:0}",
       "#bzFeedback .bz-fb-actions{display:flex;justify-content:flex-end}",
-      "#bzFeedback .bz-fb-send{background:#ffd40d;color:#111;border:0;border-radius:999px;padding:.45rem 1rem;font:inherit;font-size:.85rem;font-weight:700;cursor:pointer}",
+      "#bzFeedback .bz-fb-send{background:var(--bz-accent);color:var(--bz-accent-ink);border:0;border-radius:999px;padding:.45rem 1rem;font:inherit;font-size:.85rem;font-weight:700;cursor:pointer}",
       "#bzFeedback .bz-fb-send:disabled{opacity:.55;cursor:default}",
       "#bzFeedback .bz-fb-status{font-size:.78rem;color:#c9c9c9;margin:0;min-height:1em}",
       "#bzFeedback .bz-fb-done p{margin:.25rem 0;font-size:.88rem;color:#e6e6e6}",
-      "#bzFeedback .bz-fb-done code{background:#1b1b1b;border-radius:6px;padding:.1rem .35rem;color:#ffd40d}",
+      "#bzFeedback .bz-fb-done code{background:#1b1b1b;border-radius:6px;padding:.1rem .35rem;color:var(--bzag-text, var(--bz-accent))}",
       "@media (max-width:560px){#bzFeedback{left:.5rem;right:.5rem;top:56px;width:auto;max-height:calc(100vh - 68px)}}",
       "#bzFeedback.min{left:1rem;right:auto}",
       // The chrome renders inside eleven different page stylesheets, and three of
@@ -438,17 +461,18 @@
       // never clip the first link.
       ".bz-brandrow #bzNav{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:safe center;gap:.9rem;overflow-x:auto;scrollbar-width:none;padding:0 4px}",
       ".bz-brandrow #bzNav::-webkit-scrollbar{display:none}",
-      "#bzChrome{flex:0 0 auto}",
+      "#bzChrome{flex:0 1 auto;min-width:0;max-width:100%}",
       // The chrome must style itself: /buzzy/landing has no nav CSS of its own, so
       // links fell back to the browser default (blue, underlined) on the one page
       // every visitor sees first. Page styles that are more specific still win.
       "#bzNav a{color:#9a9a9a;text-decoration:none;font-size:.86rem;font-weight:500;white-space:nowrap;padding:.15rem 0;border:0}",
       "#bzNav a:hover{color:#f2f2f2}",
-      "#bzNav a:focus-visible{outline:2px solid #ffd40d;outline-offset:3px;border-radius:4px}",
-      "#bzNav a.active{color:#ffd40d;font-weight:700}",
+      "#bzNav a:focus-visible{outline:2px solid var(--bz-accent);outline-offset:3px;border-radius:4px}",
+      "#bzNav a.active{color:var(--bzag-text, var(--bz-accent));font-weight:700}",
       ".bz-chrome-scroll{overflow-x:auto;scrollbar-width:none}",
-      "#bzChrome .bz-account{color:#8d8d8d;font-size:.82rem;text-decoration:none;white-space:nowrap}",
-      "#bzChrome .bz-account:hover{color:#ffd40d}",
+      "#bzChrome .bz-account{display:block;flex:0 1 auto;min-width:0!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:#8d8d8d;font-size:.82rem;text-decoration:none;white-space:nowrap}",
+      "#bzChrome button.bz-ask{flex:0 0 auto}",
+      "#bzChrome .bz-account:hover{color:var(--bzag-text, var(--bz-accent))}",
       // The dropdown is chrome, so the chrome styles it: pages without a local
       // .account-menu rule (landing, wallet) would otherwise get an unstyled block.
       "#bzChrome .account-menu{position:absolute;top:100%;right:0;margin-top:.4rem;background:#141414;border:1px solid #2A2A2A;border-radius:6px;padding:.7rem .9rem;min-width:200px;z-index:60;box-shadow:0 6px 20px rgba(0,0,0,.5);text-align:left}",
@@ -479,7 +503,7 @@
       "#bzChrome .bz-co-wrap{grid-column:1 / -1;display:flex;align-items:center;gap:.45rem;min-width:0;width:100%}",
       "#bzChrome .bz-co-label{flex:0 0 auto}",
       "#bzChrome select.bz-co-select{flex:1 1 auto;min-width:0;max-width:100%;width:100%}",
-      "#bzChrome .bz-account{min-width:0!important;justify-self:start;font-size:.9rem;padding:.2rem 0}",
+      "#bzChrome .bz-account{min-width:0!important;max-width:100%;justify-self:stretch;font-size:.9rem;padding:.2rem 0}",
       "#bzChrome button.bz-ask{justify-self:end;font-size:.78rem;padding:.28rem .6rem}",
       ".bz-brandrow #bzNav{order:3;flex:1 1 100%;width:100%;flex-wrap:wrap!important;justify-content:flex-start;gap:.3rem .7rem;overflow-x:visible}",
       ".bz-brandrow #bzNav a{font-size:.8rem}",
@@ -2433,7 +2457,7 @@
   Array.prototype.forEach.call(
     document.querySelectorAll('head style, head link[rel="stylesheet"]'),
     function (el) {
-      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.hasAttribute("data-bz-style")) return;
+      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.hasAttribute("data-bz-style")) return;
       el.setAttribute("data-bz-style", currentKey);
       firstSheets.push(el);
     }

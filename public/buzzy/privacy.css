@@ -79,8 +79,8 @@
   border: none; border-radius: 8px; background: transparent; color: #BDBDBD;
   font-size: 1rem; line-height: 1; cursor: pointer;
 }
-.pp-tools button:hover { background: #222; color: #FFC107; }
-.pp-tools button:focus-visible { outline: 2px solid #FFC107; }
+.pp-tools button:hover { background: #222; color: var(--bzag-text, var(--bz-accent)); }
+.pp-tools button:focus-visible { outline: 2px solid var(--bz-accent); }
 
 /* One three-position slider: a sliding thumb under three equal choices. */
 .pp-slider {

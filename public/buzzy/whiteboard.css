@@ -13,6 +13,7 @@
  * right where nothing covers it.
  */
 :root {
+  --wb-agent-role: #ffc107; /* board roles retain their meaning */
   --ob-slate: #262a30;
   --ob-slate-edge: #3b4049;
   --ob-card: #15171b;
@@ -70,7 +71,7 @@
   font-weight: 600;
   cursor: pointer;
 }
-.wb-btn:hover, .wb-btn:focus-visible { border-color: var(--ob-yellow); color: var(--ob-yellow); background: transparent; outline: none; }
+.wb-btn:hover, .wb-btn:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); background: transparent; outline: none; }
 .wb-btn .wb-ico { width: 16px; height: 16px; }
 
 .wb-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
@@ -92,20 +93,20 @@
   background-size: 24px 24px, auto;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03), inset 0 0 90px rgba(0, 0, 0, 0.28);
 }
-.wb-canvas:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.5); }
+.wb-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
 .wb-canvas.wb-hand { cursor: grab; }
 .wb-canvas.wb-panning { cursor: grabbing; }
 .wb-canvas.wb-placing { cursor: crosshair; }
 /* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
    a scroll now moves the board, not the page. */
-.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.35), inset 0 0 90px rgba(0, 0, 0, 0.28); }
-.wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.55); }
-.wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px rgba(255, 193, 7, 0.18); }
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
+.wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
+.wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
 .wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; will-change: transform; }
 .wb-world.wb-glide { transition: transform 0.38s ease; }
 @media (prefers-reduced-motion: reduce) { .wb-world.wb-glide { transition: none; } }
 .wb-links { position: absolute; left: 0; top: 0; pointer-events: none; }
-.wb-link { fill: none; stroke: var(--ob-yellow); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px rgba(255, 193, 7, 0.35)); }
+.wb-link { fill: none; stroke: var(--ob-yellow); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--bz-accent) 35.0%, transparent)); }
 .wb-link.wb-preview { stroke-dasharray: 6 6; opacity: 0.9; }
 .wb-link.wb-sel { stroke: #fff; stroke-width: 3.5; }
 .wb-link.wb-bad { stroke: var(--ob-red); filter: none; }
@@ -161,7 +162,7 @@
 .wb-marquee {
   position: absolute;
   border: 1.5px solid var(--ob-yellow);
-  background: rgba(255, 193, 7, 0.09);
+  background: color-mix(in srgb, var(--bz-accent) 9.0%, transparent);
   border-radius: 4px;
   pointer-events: none;
 }
@@ -197,7 +198,7 @@
   cursor: pointer;
 }
 .wb-tool:hover, .wb-tool:focus-visible { background: #262b33; color: #fff; outline: none; }
-.wb-tool.on { background: var(--ob-yellow); color: #141414; }
+.wb-tool.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 .wb-tool .wb-ico { width: 20px; height: 20px; }
 .wb-key { position: absolute; right: 3px; bottom: 1px; font-size: 9px; font-weight: 700; opacity: 0.55; }
 .wb-ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -292,9 +293,9 @@
 .wb-hist-count { font-weight: 500; color: var(--ob-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wb-hist-titles { font-size: 0.8rem; color: var(--ob-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-hist-now { font-size: 0.78rem; color: var(--ob-out); }
-.wb-hist-tag { font-size: 0.78rem; color: var(--ob-yellow); }
+.wb-hist-tag { font-size: 0.78rem; color: var(--bzag-text, var(--bz-accent)); }
 .wb-history .wb-hist-go { align-self: flex-start; height: 30px; padding: 0 10px; border: 1px solid #3a3f47; font-size: 0.8rem; }
-.wb-history .wb-hist-go:hover, .wb-history .wb-hist-go:focus-visible { border-color: var(--ob-yellow); color: var(--ob-yellow); background: transparent; }
+.wb-history .wb-hist-go:hover, .wb-history .wb-hist-go:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); background: transparent; }
 .wb-history .wb-hist-go:disabled { opacity: 0.6; cursor: default; }
 .wb-hist-empty { padding: 6px 2px; color: var(--ob-muted); }
 .wb-hist-note { margin: 0; font-size: 0.75rem; line-height: 1.4; color: var(--ob-muted); }
@@ -326,13 +327,13 @@
   cursor: default;
   outline: none;
 }
-.wb-card:focus-visible, .wb-card.wb-on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.45), 0 8px 22px rgba(0, 0, 0, 0.4); }
+.wb-card:focus-visible, .wb-card.wb-on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 45.0%, transparent), 0 8px 22px rgba(0, 0, 0, 0.4); }
 .wb-card.wb-moving { opacity: 0.92; box-shadow: 0 16px 34px rgba(0, 0, 0, 0.5); }
 .wb-ctop { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--ob-muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
 .wb-cico { width: 14px; height: 14px; }
 .wb-ckind { flex: 1 1 auto; }
 .wb-badge { font-size: 0.66rem; padding: 1px 7px; border-radius: 999px; letter-spacing: 0.02em; }
-.wb-badge-run { background: rgba(255, 193, 7, 0.16); color: var(--ob-yellow); }
+.wb-badge-run { background: color-mix(in srgb, var(--bz-accent) 16.0%, transparent); color: var(--bzag-text, var(--bz-accent)); }
 .wb-badge-fail { background: rgba(224, 122, 122, 0.16); color: var(--ob-red); }
 .wb-name { display: block; font-weight: 700; font-size: 0.95rem; line-height: 1.3; word-break: break-word; }
 .wb-body-text {
@@ -387,7 +388,7 @@
 .wb-sw { left: -6px; bottom: -6px; } .wb-se { right: -6px; bottom: -6px; }
 
 /* What each card is, at a glance: an edge colour per role. */
-.wb-r-agent { border-left: 4px solid var(--ob-yellow); width: 250px; }
+.wb-r-agent { border-left: 4px solid var(--wb-agent-role); width: 250px; }
 .wb-r-skill { border-left: 4px solid var(--ob-skill); }
 .wb-k-memory { border-left-color: #5b8db8; }
 .wb-r-output { border-left: 4px solid var(--ob-out); }
@@ -396,21 +397,21 @@
 .wb-k-note { background: #ffe680; color: #2a2400; border-color: #e7c94c; }
 .wb-k-note .wb-ctop, .wb-k-note .wb-body-text { color: #4d4300; }
 .wb-k-note .wb-body-text.wb-empty { color: #7a6c1a; }
-.wb-s-running { border-color: rgba(255, 193, 7, 0.75); animation: wbPulse 1.4s ease-in-out infinite; }
+.wb-s-running { border-color: color-mix(in srgb, var(--bz-accent) 75.0%, transparent); animation: wbPulse 1.4s ease-in-out infinite; }
 .wb-s-failed { border-color: var(--ob-red); }
-@keyframes wbPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.0), 0 6px 18px rgba(0, 0, 0, 0.35); } 50% { box-shadow: 0 0 0 5px rgba(255, 193, 7, 0.18), 0 6px 18px rgba(0, 0, 0, 0.35); } }
+@keyframes wbPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bz-accent) 0.0%, transparent), 0 6px 18px rgba(0, 0, 0, 0.35); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bz-accent) 18.0%, transparent), 0 6px 18px rgba(0, 0, 0, 0.35); } }
 @media (prefers-reduced-motion: reduce) { .wb-s-running { animation: none; } }
 .wb-wave { margin-top: 10px; }
 .wb-model { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.wb-cube { width: 54px; height: 54px; color: var(--ob-yellow); }
+.wb-cube { width: 54px; height: 54px; color: var(--bzag-text, var(--bz-accent)); }
 .wb-cube.wb-spin { animation: wbSpin 2.4s linear infinite; }
 @keyframes wbSpin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .wb-cube.wb-spin { animation: none; } }
 .wb-progress { font-size: 0.82rem; color: #d8c36a; }
-.wb-open { color: var(--ob-yellow); font-size: 0.85rem; font-weight: 600; }
+.wb-open { color: var(--bzag-text, var(--bz-accent)); font-size: 0.85rem; font-weight: 600; }
 /* "Paint changes" on a 3D model card: a button that reads as one (model-paint.js). */
-.wb-paint3d { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--ob-yellow); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
-.wb-paint3d:hover, .wb-paint3d:focus-visible { background: var(--ob-yellow); color: #111; }
+.wb-paint3d { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.wb-paint3d:hover, .wb-paint3d:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 /* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
 .wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
 .wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
@@ -453,9 +454,9 @@
 }
 .wb-selbtn:hover, .wb-selbtn:focus-visible { background: #262b33; outline: none; color: #fff; }
 .wb-selbtn .wb-ico { width: 16px; height: 16px; }
-.wb-recipe-btn { color: var(--ob-yellow); }
-.wb-primary { background: var(--ob-yellow); color: #141414; }
-.wb-primary:hover, .wb-primary:focus-visible { background: #ffd54f; color: #141414; }
+.wb-recipe-btn { color: var(--bzag-text, var(--bz-accent)); }
+.wb-primary { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-primary:hover, .wb-primary:focus-visible { background: var(--bz-accent); color: var(--bz-accent-ink); }
 .wb-namer { display: flex; align-items: center; gap: 4px; }
 .wb-namer[hidden] { display: none; }
 .wb-namer-in { width: 200px; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; }
@@ -598,10 +599,10 @@
 }
 .wb-port::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }   /* a bigger target than it looks */
 .wb-port:hover, .wb-connecting .wb-port { opacity: 1; transform: scale(1.15); }
-.wb-card.wb-target { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px rgba(255, 193, 7, 0.65), 0 10px 26px rgba(0, 0, 0, 0.45); }
-.wb-card.wb-lit:not(.wb-k-area) { border-color: rgba(255, 193, 7, 0.85); box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.35), 0 8px 22px rgba(0, 0, 0, 0.4); }
+.wb-card.wb-target { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 65.0%, transparent), 0 10px 26px rgba(0, 0, 0, 0.45); }
+.wb-card.wb-lit:not(.wb-k-area) { border-color: color-mix(in srgb, var(--bz-accent) 85.0%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), 0 8px 22px rgba(0, 0, 0, 0.4); }
 .wb-link.wb-plain { stroke: #8a9099; stroke-dasharray: 5 6; filter: none; }
-.wb-link.wb-lit { stroke: #ffd54f; stroke-width: 3.5; }
+.wb-link.wb-lit { stroke: var(--bz-accent); stroke-width: 3.5; }
 .wb-arrow-feed { fill: var(--ob-yellow); }
 .wb-arrow-plain { fill: #8a9099; }
 .wb-arrow-sel { fill: #fff; }
@@ -631,13 +632,13 @@
 .wb-card.wb-k-area {
   padding: 0;
   pointer-events: none;            /* the board under it still selects and places */
-  background: rgba(255, 193, 7, 0.035);
-  border: 2px dashed rgba(255, 193, 7, 0.5);
+  background: color-mix(in srgb, var(--bz-accent) 3.5%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--bz-accent) 50.0%, transparent);
   border-radius: 18px;
   box-shadow: none;
 }
 .wb-card.wb-k-area.wb-on, .wb-card.wb-k-area:focus-visible { border-style: solid; border-color: var(--ob-yellow); box-shadow: none; }
-.wb-card.wb-k-area.wb-lit { border-color: var(--ob-yellow); background: rgba(255, 193, 7, 0.07); }
+.wb-card.wb-k-area.wb-lit { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 7.0%, transparent); }
 .wb-k-area .wb-area-bar, .wb-k-area .wb-grip, .wb-k-area .wb-port, .wb-k-area .wb-rm { pointer-events: auto; }
 .wb-area-bar {
   position: absolute;
@@ -672,14 +673,14 @@
   border-radius: 8px;
   border: 1px solid #4a4130;
   background: transparent;
-  color: var(--ob-yellow);
+  color: var(--bzag-text, var(--bz-accent));
   font: inherit;
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
 }
 .wb-area-sell .wb-ico { width: 14px; height: 14px; }
-.wb-area-sell:hover, .wb-area-sell:focus-visible { background: rgba(255, 193, 7, 0.12); outline: none; }
+.wb-area-sell:hover, .wb-area-sell:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12.0%, transparent); outline: none; }
 .wb-k-area .wb-port { top: 12px; }
 .wb-grip {
   position: absolute;
@@ -688,7 +689,7 @@
   width: 16px;
   height: 16px;
   cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 0 55%, rgba(255, 193, 7, 0.7) 55% 62%, transparent 62% 72%, rgba(255, 193, 7, 0.7) 72% 79%, transparent 79%);
+  background: linear-gradient(135deg, transparent 0 55%, color-mix(in srgb, var(--bz-accent) 70.0%, transparent) 55% 62%, transparent 62% 72%, color-mix(in srgb, var(--bz-accent) 70.0%, transparent) 72% 79%, transparent 79%);
   touch-action: none;
 }
 
@@ -697,15 +698,15 @@
   display: inline-block;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(255, 193, 7, 0.16);
-  color: var(--ob-yellow);
+  background: color-mix(in srgb, var(--bz-accent) 16.0%, transparent);
+  color: var(--bzag-text, var(--bz-accent));
   font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
-.wb-sell-btn { border-color: #4a4130; color: var(--ob-yellow); }
-.wb-selsell-btn { color: var(--ob-yellow); }
+.wb-sell-btn { border-color: #4a4130; color: var(--bzag-text, var(--bz-accent)); }
+.wb-selsell-btn { color: var(--bzag-text, var(--bz-accent)); }
 .wb-selbar:has(.wb-namer:not([hidden])) .wb-area-btn,
 .wb-selbar:has(.wb-namer:not([hidden])) .wb-selsell-btn { display: none; }
 
@@ -772,8 +773,8 @@
 }
 
 /* A card BeeZilla is working on for you (board.act, by voice): lit for a moment. */
-.wb-card.wb-pilot { box-shadow: 0 0 0 3px var(--ob-yellow), 0 0 24px rgba(255, 193, 7, 0.55); transition: box-shadow 0.2s; }
-.wb-card.wb-k-area.wb-pilot { border-style: solid; border-color: var(--ob-yellow); box-shadow: 0 0 24px rgba(255, 193, 7, 0.35); }
+.wb-card.wb-pilot { box-shadow: 0 0 0 3px var(--ob-yellow), 0 0 24px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); transition: box-shadow 0.2s; }
+.wb-card.wb-k-area.wb-pilot { border-style: solid; border-color: var(--ob-yellow); box-shadow: 0 0 24px color-mix(in srgb, var(--bz-accent) 35.0%, transparent); }
 @media (prefers-reduced-motion: reduce) { .wb-card.wb-pilot { transition: none; } }
 
 /* ── Drawing on the board (Sketch, merged in), and Who it serves ──────────── */
@@ -787,10 +788,10 @@
 }
 .wb-sk-btn .wb-ico { width: 14px; height: 14px; }
 .wb-sk-btn:hover, .wb-sk-btn:focus-visible { border-color: var(--ob-yellow); outline: none; }
-.wb-sk-real { background: var(--ob-yellow); border-color: var(--ob-yellow); color: #141414; }
+.wb-sk-real { background: var(--ob-yellow); border-color: var(--ob-yellow); color: var(--bz-accent-ink); }
 .wb-sk-btn:disabled { opacity: 0.55; cursor: default; }
 .wb-sk-canvas { display: block; margin: 0 0 0; border-top: 1px solid #ebe8df; border-bottom: 1px solid #ebe8df; background: #fff; touch-action: none; }
-.wb-card.wb-drawing { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px rgba(255, 193, 7, 0.55), 0 10px 26px rgba(0, 0, 0, 0.45); }
+.wb-card.wb-drawing { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 55.0%, transparent), 0 10px 26px rgba(0, 0, 0, 0.45); }
 .wb-card.wb-drawing .wb-sk-canvas { cursor: crosshair; }
 .wb-sk-what { margin: 6px 10px 0; font-size: 0.78rem; line-height: 1.35; color: #5a5a5f; }
 .wb-sketchbar {
@@ -804,10 +805,10 @@
   background: transparent; color: #e6e9ed; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
 }
 .wb-sk-tool:hover, .wb-sk-size:hover, .wb-sk-act:hover, .wb-sk-tool:focus-visible, .wb-sk-size:focus-visible, .wb-sk-act:focus-visible { background: #262b33; outline: none; }
-.wb-sk-tool.on, .wb-sk-size.on { border-color: var(--ob-yellow); color: var(--ob-yellow); }
+.wb-sk-tool.on, .wb-sk-size.on { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
 .wb-sk-swatches { display: inline-flex; gap: 3px; padding: 0 4px; }
 .wb-sk-ink { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #3a3f47; cursor: pointer; }
-.wb-sk-ink.on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.4); }
+.wb-sk-ink.on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 40.0%, transparent); }
 .wb-k-person { border-left: 4px solid #6fb3d9; }
 .wb-ed-speak.on { background: var(--ob-red); color: #141414; }
 .wb-ed-speak .wb-ico { width: 15px; height: 15px; }
@@ -818,10 +819,10 @@
 /* "See board" by the Talk bar while the board is folded (voice-stage.js paintSeeBoard). */
 .ob-see-board {
   display: inline-flex; align-items: center; justify-content: center; margin: 8px 0 0; min-height: 2.4rem; padding: 0 1.1rem;
-  border-radius: 999px; border: 1px solid #ffc107; background: transparent; color: #ffc107;
+  border-radius: 999px; border: 1px solid var(--bz-accent); background: transparent; color: var(--bzag-text, var(--bz-accent));
   font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer;
 }
-.ob-see-board:hover, .ob-see-board:focus-visible { background: rgba(255, 193, 7, 0.12); outline: none; }
+.ob-see-board:hover, .ob-see-board:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12%, transparent); outline: none; }
 .ob-see-board[hidden] { display: none; }
 
 /* ── Orchestrations on the board (owner, 2026-11-24: "use it on the normal whiteboard
@@ -834,7 +835,7 @@
 .wb-k-decision { border-left-color: #e0a93b; }
 .wb-k-parallel { border-left-color: #4fb3a9; }
 .wb-k-loop { border-left-color: #b07ad6; }
-.wb-k-approval { border-left-color: var(--ob-yellow); }
+.wb-k-approval { border-left-color: var(--wb-agent-role); }
 .wb-k-trigger { border-left-color: #6fa8dc; }
 .wb-k-subflow { border-left-color: #9aa0a8; }
 .wb-k-start .wb-ctop { color: #7fcf8e; }
@@ -842,7 +843,7 @@
 .wb-k-decision .wb-ctop { color: #f0c066; }
 .wb-k-parallel .wb-ctop { color: #77cfc6; }
 .wb-k-loop .wb-ctop { color: #cba0ea; }
-.wb-k-approval .wb-ctop { color: var(--ob-yellow); }
+.wb-k-approval .wb-ctop { color: var(--wb-agent-role); }
 .wb-k-trigger .wb-ctop { color: #93c1ea; }
 .wb-k-subflow .wb-ctop { color: #c4c9d0; }
 
@@ -851,7 +852,7 @@
 .wb-card.wb-end .wb-ctop { color: #7fcf8e; }
 
 /* What a line says ("yes", "approved", "again"): a small pill at its middle. */
-.wb-llabel rect { fill: #121418; stroke: rgba(255, 193, 7, 0.55); stroke-width: 1; }
+.wb-llabel rect { fill: #121418; stroke: color-mix(in srgb, var(--bz-accent) 55.0%, transparent); stroke-width: 1; }
 .wb-llabel text { fill: #f2f2f2; font: 600 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.01em; }
 .wb-llabel.wb-sel rect { stroke: #fff; }
 
@@ -876,7 +877,7 @@
   padding: 8px 8px 8px 14px;
   border-radius: 14px;
   background: rgba(18, 20, 24, 0.96);
-  border: 1px solid rgba(255, 193, 7, 0.5);
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 50.0%, transparent);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   color: #eef1f4;
   font-size: 0.86rem;
@@ -901,7 +902,7 @@
   font-weight: 600;
   cursor: pointer;
 }
-.wb-build-stop:hover, .wb-build-stop:focus-visible { border-color: var(--ob-yellow); color: var(--ob-yellow); outline: none; }
+.wb-build-stop:hover, .wb-build-stop:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
 @media (max-width: 760px) {
   .wb-buildbar { top: auto; bottom: 64px; max-width: calc(100% - 24px); }
   /* The selection bar is one line; on a phone this button keeps only its icon. */

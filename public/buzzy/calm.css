@@ -27,7 +27,7 @@
   font-size: 1rem;
   filter: none;
 }
-.talk-btn:hover { filter: drop-shadow(0 0 8px rgba(255, 193, 7, 0.45)); }
+.talk-btn:hover { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--bz-accent) 45%, transparent)); }
 .talk-btn.on { animation: none; } /* the level inside says it hears you; no glow */
 .talk-btn .tb-level { display: none; width: 26px; height: 18px; flex: 0 0 auto; }
 .talk-btn[aria-pressed="true"] .tb-mic { display: none; }
@@ -52,7 +52,7 @@
   cursor: pointer;
 }
 .talk-more-btn:hover,
-.talk-more-btn[aria-expanded="true"] { color: #ffc107; border-color: #6b5a1e; }
+.talk-more-btn[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: color-mix(in srgb, var(--bz-accent) 35%, #141414); }
 .talk-more-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tm-sr {
   position: absolute;
@@ -99,7 +99,7 @@
 }
 .talk-more-panel > button:hover,
 .talk-more-panel > button:focus-visible { background: #222; outline: none; }
-.talk-more-panel > button[aria-pressed="true"] { color: #ffc107; }
+.talk-more-panel > button[aria-pressed="true"] { color: var(--bzag-text, var(--bz-accent)); }
 .talk-more-panel .voice-toggle .vt-icon { font-size: 0.95rem; }
 .tm-row {
   display: flex;
@@ -198,10 +198,10 @@
 .talk-ws-status button {
   margin-left: auto;
   padding: 0.25rem 0.85rem;
-  border: 1px solid #6b5a1e;
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414);
   border-radius: 999px;
   background: transparent;
-  color: #ffc107;
+  color: var(--bzag-text, var(--bz-accent));
   font: inherit;
   font-size: 0.85rem;
   cursor: pointer;

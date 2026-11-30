@@ -110,11 +110,10 @@
     ".bz-pilot-note{display:block;font-size:13px;opacity:.85}" +
     ".bz-pilot-ask{display:flex;gap:8px;margin-top:6px}" +
     ".bz-pilot-ask button,.bz-pilot-foot button{border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;border-radius:999px;padding:4px 14px;font:inherit;cursor:pointer}" +
-    ".bz-pilot-ask .bz-pilot-allow{background:var(--bz-yellow,#ffc107);border-color:var(--bz-yellow,#ffc107);color:#0a0a0a;font-weight:650}" +
+    ".bz-pilot-ask .bz-pilot-allow{background:var(--bz-yellow,var(--bz-accent));border-color:var(--bz-yellow,var(--bz-accent));color:#0a0a0a;font-weight:650}" +
     ".bz-pilot-foot{display:flex;justify-content:space-between;align-items:center;padding:6px 14px 12px;font-size:13px}" +
     ".bz-pilot.min ol,.bz-pilot.min .bz-pilot-foot{display:none}" +
-    ".bz-pilot-target{outline:3px solid var(--bz-yellow,#ffc107)!important;outline-offset:3px!important;box-shadow:0 0 0 8px rgba(255,193,7,.32)!important;" +
-    "border-radius:8px;transition:outline-offset .2s}" +
+    ".bz-pilot-overlay{position:fixed;z-index:2147483100;pointer-events:none;box-sizing:border-box;border:3px solid var(--bzag-text,var(--bz-accent));box-shadow:0 0 0 5px #111,0 0 0 8px var(--bzag-text,var(--bz-accent));border-radius:8px}" +
     "@media (max-width:600px){.bz-pilot{right:16px;left:16px;width:auto;bottom:88px}}";
 
   function injectStyle() {
@@ -130,6 +129,35 @@
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
+  }
+
+  // A separate overlay is not clipped by the target's hexagonal clip-path.
+  function unlight(run) {
+    if (run.lit) run.lit.classList.remove("bz-pilot-target");
+    run.lit = null;
+    if (run.lightFrame) window.cancelAnimationFrame(run.lightFrame);
+    run.lightFrame = null;
+    if (run.lightOverlay) run.lightOverlay.remove();
+    run.lightOverlay = null;
+  }
+  function light(run, target) {
+    unlight(run);
+    run.lit = target;
+    target.classList.add("bz-pilot-target");
+    var overlay = el("div", "bz-pilot-overlay");
+    overlay.setAttribute("aria-hidden", "true");
+    document.body.appendChild(overlay);
+    run.lightOverlay = overlay;
+    function follow() {
+      if (run.lit !== target || !target.isConnected) { unlight(run); return; }
+      var r = target.getBoundingClientRect();
+      overlay.style.left = (r.left - 3) + "px";
+      overlay.style.top = (r.top - 3) + "px";
+      overlay.style.width = (r.width + 6) + "px";
+      overlay.style.height = (r.height + 6) + "px";
+      run.lightFrame = window.requestAnimationFrame(follow);
+    }
+    follow();
   }
 
   var MARK = { waiting: "○", doing: "…", done: "✓", failed: "✕", stopped: "–", skipped: "–", asking: "?" };
@@ -232,11 +260,11 @@
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     this.stopBtn.onclick = function () { self.remove(); };
-    if (this.lit) { this.lit.classList.remove("bz-pilot-target"); this.lit = null; }
+    unlight(this);
   };
 
   Run.prototype.remove = function () {
-    if (this.lit) this.lit.classList.remove("bz-pilot-target");
+    unlight(this);
     if (this.card.parentNode) this.card.parentNode.removeChild(this.card);
     if (current === this) current = null;
   };
@@ -274,11 +302,9 @@
     if (!panel || !more || !panel.classList.contains("hidden")) return;
     var inside = panel.querySelector(sel);
     if (!inside) return;
-    more.classList.add("bz-pilot-target");
-    this.lit = more;
+    light(this, more);
     await wait(LIT_MS);
-    more.classList.remove("bz-pilot-target");
-    this.lit = null;
+    unlight(this);
     if (this.stopped) return;
     more.click();
     this.openedMore = true;
@@ -306,11 +332,9 @@
     }
     if (p.already && p.already(target)) return "ok";
     try { target.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" }); } catch (e) { /* old browsers */ }
-    target.classList.add("bz-pilot-target");
-    this.lit = target;
+    light(this, target);
     await wait(LIT_MS);
-    target.classList.remove("bz-pilot-target");
-    this.lit = null;
+    unlight(this);
     if (this.stopped) return "stopped";
     target.click();
     await wait(250);

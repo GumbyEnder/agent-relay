@@ -8,12 +8,12 @@
   --sh-border: #2a2a2a;
   --sh-text: #f2f2f2;
   --sh-muted: #bdbdbd;
-  --sh-accent: #ffc107;
+  --sh-accent: var(--bz-accent);
   --sh-ink: #141414;
   --sh-field: #1e1e1e;
   --sh-field-border: #3d3d3d;
   --sh-card: #1b1b1b;
-  --sh-warn: rgba(255, 193, 7, 0.1);
+  --sh-warn: color-mix(in srgb, var(--bz-accent) 10%, transparent);
   --sh-danger: #ff8a80;
   --sh-scrim: rgba(0, 0, 0, 0.6);
   color-scheme: dark;
@@ -25,7 +25,7 @@ html[data-theme="light"] .sh-pill {
   --sh-border: #dadada;
   --sh-text: #141414;
   --sh-muted: #4d4d4d;
-  --sh-accent: #ffc107;
+  --sh-accent: var(--bz-accent);
   --sh-ink: #141414;
   --sh-field: #f6f6f6;
   --sh-field-border: #b8b8b8;
@@ -168,7 +168,7 @@ html[data-theme="light"] .sh-pill {
 }
 
 .sh-hint.sh-hint-on {
-  color: var(--sh-accent, #FFC107);
+  color: var(--sh-accent, var(--bz-accent));
   font-weight: 600;
 }
 

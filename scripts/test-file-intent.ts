@@ -47,7 +47,21 @@ console.log("draft request (file request OR the owner says enough):");
 expect("write it up", isDraftRequest("ok, write it up"), true);
 expect("that's enough", isDraftRequest("that's enough — go ahead"), true);
 expect("plain question", isDraftRequest("what is a lien waiver?"), false);
+expect("writing request produces the work", isDraftRequest("Write me a poem about bees"), true);
+expect("question about writing stays a question", isDraftRequest("How do I write a poem?"), false);
+expect("refusal is not an order", isDraftRequest("Do not write a poem"), false);
 expect("file phrasing", isDraftRequest("save it in the file"), true);
+for (const m of [
+  "Can you explain how to write a cover letter?", "Is it better to write an email or call them?",
+  "Hi! How do I write a poem?", "Quick question: what's the best way to write a proposal?",
+  "Which app should I use to create a checklist?", "Tell me how to write a good summary",
+  "My boss asked me to write a summary yesterday", "I don't want you to write the letter yet…",
+  "Let's not make a plan yet",
+]) expect("not an instruction: " + m, isDraftRequest(m), false);
+for (const m of [
+  "Write me a cover letter for a barista job", "Draft an email to my landlord about the leak",
+  "Can you write a poem about my dog?", "Please make a checklist for moving house",
+]) expect("make the requested work: " + m, isDraftRequest(m), true);
 
 console.log("explicit document request (forces render_document):");
 for (const m of [

@@ -855,7 +855,8 @@ check(!/PLAN_FIRST_INSTRUCTION|shouldPlanFirst|Does this plan look right/.test(s
 check(!/DISCOVERY FIRST|PRECISION PASS|MANDATED GOAL|CHAT_PERSONA|personaForMode/.test(server), "the Work persona and the persona switch are gone");
 check(server.includes("ONE_PERSONA") && server.includes("askOrGo(") && server.includes("nextStep("), "the server uses the one persona and the rule");
 check(!/id="modeTabs"|class="work-offer"|Define the work|shouldOfferWork/.test(talk), "Talk has no Chat/Work switch and no 'define the work' offer");
-check(/execute: sentExecute/.test(talk), "Do it really sends execute (it used to send false)");
+check(!/id="chatDoIt"|talk-doit/.test(talk), "Talk has no second Do it composer button");
+check(/execute: sentExecute/.test(talk), "explicit one-mode go choices retain their execute signal");
 check(/choice: sentChoice/.test(talk) && /bz-choice/.test(talk), "Talk sends the pressed choice and draws the buttons");
 
 // ── 5. Reading the reply ───────────────────────────────────────────────

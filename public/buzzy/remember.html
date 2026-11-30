@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -152,7 +152,7 @@
     }
     button.secondary:hover {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     button:disabled {
       opacity: 0.35;

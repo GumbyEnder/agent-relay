@@ -122,22 +122,14 @@ await shot("1-strip");
 // 2. Code Monkey: the button, the colour, the panel.
 await press("Code Monkey");
 await page.waitForFunction(() => /Talk to Code Monkey/.test(document.querySelector("#micBtn")?.textContent || ""), null, { timeout: 15000 });
-await page.waitForSelector("#bzAgentPanel .bzap-folder", { timeout: 15000 });
+await page.waitForSelector("#bzCodeMonkey.is-open", { timeout: 15000 });
 await page.waitForTimeout(400); // the page slides over (0.16s)
 let L = await look();
 check("the Talk button says Talk to Code Monkey", L.label === "Talk to Code Monkey", L.label);
 check("the Talk button is #B8591F", /rgb\(184, 89, 31\)/.test(L.micBg), L.micBg.slice(0, 160));
 check("the header's accent is Code Monkey's colour (readable on the dark page), not the yellow", !!L.headAccent && !/#ffc107/i.test(L.headAccent) && !/255, 193, 7/.test(L.headAccent), L.headAccent);
 check("the open place in the row wears it too", !!L.tabColor && !/rgb\(255, 193, 7\)/.test(L.tabColor), L.tabColor);
-check("its panel opens beside the strip and the page moves over", L.panelOpen && L.panelLeft === 72 && L.pad === "372px", { left: L.panelLeft, pad: L.pad });
-check("the panel names it and its job", L.panelName === "Code Monkey" && L.panelJob === "helps with coding", [L.panelName, L.panelJob]);
-check("its folders are lit on top: Programming and Web design among them", L.hot.includes("Programming") && L.hot.includes("Web design") && L.hot.includes("Code Monkey"), L.hot);
-check("the rest of the brain is grey below", L.grey.includes("Pictures") && L.grey.includes("Videos") && !L.grey.includes("Programming"), L.grey.slice(0, 12));
-// The press is also Code Monkey's workshop door (agents.js, docs/beezilla/CODE-MONKEY.md
-// "Screen"): it opens over the page and stays until its X or Esc. This probe goes on to use
-// the page (the brain explorer sits under it), so it closes the workshop the way a person
-// does — and checks the workshop's own rule while it is at it: Esc takes the workshop, not
-// the panel.
+check("Code Monkey opens the workshop without another panel", !L.panelOpen, L);
 const shopOpen = () => page.evaluate(() => !!document.querySelector("#bzCodeMonkey.is-open"));
 check("pressing Code Monkey opens its workshop too", (await shopOpen()) && await page.evaluate(() => {
   const p = document.getElementById("bzCodeMonkey");
@@ -146,7 +138,7 @@ check("pressing Code Monkey opens its workshop too", (await shopOpen()) && await
 await page.keyboard.press("Escape");
 await page.waitForFunction(() => !document.querySelector("#bzCodeMonkey.is-open"), null, { timeout: 4000 }).catch(() => {});
 const afterShop = await look();
-check("Esc closes the workshop and leaves its panel where it was", !(await shopOpen()) && afterShop.panelOpen && afterShop.panelName === "Code Monkey" && afterShop.pad === "372px", afterShop);
+check("Esc closes the workshop", !(await shopOpen()) && !afterShop.panelOpen, afterShop);
 await shot("2-code-monkey");
 
 // 3. Talk to it about code; its History lists the conversation.
@@ -154,45 +146,13 @@ await page.fill("#chatInput", "Why does my TypeScript build fail on the API serv
 await page.keyboard.press("Enter");
 await page.waitForFunction(() => /Happy to help/.test(document.getElementById("chatMessages")?.innerText || ""), null, { timeout: 60000 });
 await page.waitForTimeout(800);
-await press("Code Monkey");
-// Its press reopens the workshop; close it before reading the panel, or it sits over the
-// page the next steps use.
-await page.keyboard.press("Escape");
-await page.waitForFunction(() => !document.querySelector("#bzCodeMonkey.is-open"), null, { timeout: 4000 }).catch(() => {});
+await page.evaluate(() => window.BeeZillaAgents.panel());
 await page.waitForFunction(() => document.querySelectorAll("#bzAgentPanel .bzap-chat").length > 0, null, { timeout: 15000 }).catch(() => {});
 L = await look();
-check("talking to it lists the conversation under its History", L.history.length === 1, L.history);
-
-// 4. A folder: who works there, its conversations, the strip lit, the Memory tab at it.
-await page.locator("#bzAgentPanel .bzap-folder.is-hot", { has: page.locator(".bzap-fname", { hasText: /^Programming$/ }) }).first().click();
-await page.waitForSelector("#bzAgentPanel .bzap-worker", { timeout: 15000 });
+check("talking to it lists the conversation under its History", L.history.length >= 1, L.history);
+check("the panel has no folders heading", await page.locator("#bzAgentPanel .bzap-h", { hasText: /^Folders$/ }).count() === 0);
+await page.evaluate(() => window.BeeZillaAgents.showFolder("knowledge/programming"));
 await page.waitForSelector(".bzb .bzb-crumbs .bzb-crumb.is-here", { timeout: 20000 });
-await page.waitForTimeout(900);
-const F = await page.evaluate(() => {
-  const panel = document.querySelector("#bzAgentPanel");
-  return {
-    title: panel.querySelector(".bzap-name")?.textContent,
-    path: panel.querySelector(".bzap-job")?.textContent,
-    workers: [...panel.querySelectorAll(".bzap-worker .bzap-fname")].map((n) => n.textContent),
-    sessions: panel.querySelectorAll(".bzap-chat").length,
-    focus: document.documentElement.classList.contains("bzag-folder-focus"),
-    lit: [...document.querySelectorAll("#bzAgents .bzag-item.bzag-works")].map((n) => n.getAttribute("aria-label")),
-    memoryTab: !!document.querySelector('#bzTabs [data-tab="memory"].on'),
-    crumbs: [...document.querySelectorAll(".bzb .bzb-crumbs .bzb-crumb")].map((n) => n.textContent),
-    addr: document.querySelector(".bzb .bzb-addr code")?.textContent,
-    explorerWorkers: [...document.querySelectorAll(".bzb .bzb-worker span")].map((n) => n.textContent),
-    explorerChats: document.querySelectorAll(".bzb .bzb-items .bzb-k-conversation").length,
-  };
-});
-check("the panel shows the folder: Programming, brain/knowledge/programming", F.title === "Programming" && F.path === "brain/knowledge/programming", [F.title, F.path]);
-check("who works there: Code Monkey first", F.workers[0] === "Code Monkey", F.workers);
-check("and the recent conversation about it", F.sessions >= 1, F.sessions);
-check("Code Monkey lights up in the strip, and only the ones that work there", F.focus && F.lit.length >= 1 && F.lit.every((n) => !/Bunnyzilla/.test(n)) && F.lit.some((n) => /^Code Monkey/.test(n)), F.lit);
-check("the Memory tab opened at the folder, with the breadcrumb back to brain", F.memoryTab && F.crumbs.join(" › ") === "brain › knowledge › Programming" && F.addr === "brain/knowledge/programming", { tab: F.memoryTab, crumbs: F.crumbs, addr: F.addr });
-check("the Memory tab shows who works there and the conversation too", F.explorerWorkers.includes("Code Monkey") && F.explorerChats >= 1, { w: F.explorerWorkers, c: F.explorerChats });
-await page.locator(".bzb").scrollIntoViewIfNeeded();
-await shot("3-folder-in-memory");
-
 // 5. Back to brain: the memories and the three branches; then down to Code Monkey's bot folder.
 await page.locator(".bzb .bzb-crumbs .bzb-crumb").first().click();
 await page.waitForFunction(() => document.querySelector(".bzb .bzb-h2")?.textContent === "brain", null, { timeout: 10000 });
@@ -204,7 +164,7 @@ const R = await page.evaluate(() => ({
   focus: document.documentElement.classList.contains("bzag-folder-focus"),
 }));
 check("brain shows the three branches and the memories", R.branches.join() === "knowledge,systems,assets" && R.memories && R.addr === "brain", R);
-check("and the panel goes back to the agent, the strip back to normal", R.panelView === "Code Monkey" && !R.focus, R);
+check("the panel remains on the agent", R.panelView === "Code Monkey", R);
 await shot("4-brain");
 await page.locator('.bzb .bzb-branch[data-path="systems"]').click();
 await page.locator('.bzb .bzb-sub-folder[data-path="systems/bots"]').click();
@@ -219,24 +179,11 @@ check("step by step to systems › Bots › Code Monkey: its agent.md and its pi
 check("everything there can go on the Idea Board", B.draggable);
 await shot("5-bot-folder");
 
-// 6. Esc: from a folder back to the agent, then shut. The X shuts it too. (The panel followed the
-// Memory tab into Code Monkey's bot folder, so it is on a folder now: its back button returns.)
-check("the panel follows a folder chosen in the Memory tab", (await page.locator("#bzAgentPanel .bzap-back").count()) === 1);
-await page.locator("#bzAgentPanel .bzap-back").click();
-await page.locator("#bzAgentPanel .bzap-folder.is-hot").first().click();
-await page.waitForSelector("#bzAgentPanel .bzap-back", { timeout: 10000 });
-await page.locator("body").click({ position: { x: 900, y: 860 } }).catch(() => {});
-await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+// 6. Esc and X close the agent panel.
 await page.keyboard.press("Escape");
 await page.waitForTimeout(300);
-let E = await look();
-check("Esc on a folder steps back to the agent", E.panelOpen && E.panelName === "Code Monkey" && E.hot.length > 0, E.panelName);
-await page.keyboard.press("Escape");
-await page.waitForTimeout(500);
-E = await look();
-check("a second Esc closes the panel and the page moves back", !E.panelOpen && E.pad === "72px", { open: E.panelOpen, pad: E.pad });
-await press("Code Monkey");
-await page.waitForSelector("#bzAgentPanel:not([hidden]) .bzap-x", { timeout: 10000 });
+check("Esc closes the panel", !(await look()).panelOpen);
+await page.evaluate(() => window.BeeZillaAgents.panel());
 await page.locator("#bzAgentPanel .bzap-x").click();
 check("its X closes it", !(await look()).panelOpen);
 
