@@ -15,7 +15,7 @@
  *     unless the person chose to replace it, so a push never silently overwrites the cloud.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import type { Sql } from "@/lib/db";
+import { dbSource, type Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { saveOrchestrationGraph } from "./graphs";
 import { ORCH_SCHEMA } from "./orchestration";
@@ -226,7 +226,11 @@ function selectList(k: SyncKind): string {
   return cols.join(", ");
 }
 
-/** When the oldest transaction still open on this database began (null: none, or not knowable). */
+/**
+ * When the oldest transaction still open on this database began (null: none). If that cannot be
+ * read on a shared database, two minutes ago: later is only slower, never a row passed for good.
+ * An embedded database (PGlite, one connection) has nothing else open.
+ */
 async function openSince(sql: Sql): Promise<string | null> {
   try {
     const rows = await sql.query<{ h: string | null }>(
@@ -234,7 +238,7 @@ async function openSince(sql: Sql): Promise<string | null> {
        FROM pg_stat_activity WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()`);
     return rows[0]?.h ?? null;
   } catch {
-    return null; // an embedded database (one connection) has nothing else open
+    return dbSource === "pglite" ? null : new Date(Date.now() - 120_000).toISOString();
   }
 }
 
@@ -438,7 +442,9 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
     // The version read with the stamp is the one replaced, checked again as it is written, so an
     // edit on the website between the two is never written over.
     try {
-      await saveOrchestrationGraph(u, { ...spec, id }, sql, owner.length && !force ? { expectVersion: Number(owner[0]!.version) } : undefined);
+      // Not there when read: only made now, never over one that appeared meanwhile.
+      await saveOrchestrationGraph(u, { ...spec, id }, sql,
+        !owner.length ? { createOnly: true } : !force ? { expectVersion: Number(owner[0]!.version) } : undefined);
     } catch (e) {
       if ((e as { code?: string }).code === "changed") return changed();
       throw e;
@@ -471,17 +477,21 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
   }
 
   const cols = [...(k.owned ? ["user_id"] : []), ...k.key, ...k.columns];
-  const params: unknown[] = [...(k.owned ? [u] : []), ...key.map((v, i) => (k.fileKey?.includes(k.key[i]!) ? Number(v) : v))];
+  const params: unknown[] = [];
+  const placeholders: string[] = [];
+  const put = (v: unknown, cast = "") => { params.push(v); placeholders.push(`$${params.length}${cast}`); };
+  if (k.owned) put(u);
+  key.forEach((v, i) => put(k.fileKey?.includes(k.key[i]!) ? Number(v) : v));
   for (const c of k.columns) {
-    // A row pushed now changed in the cloud now: the next computer's cursor must see it.
-    if (c === "updated_at") { params.push(new Date().toISOString()); continue; }
-    params.push(valueFor(k, c, values[c]));
+    // A row pushed now changed in the cloud now, by the database's own clock (the one every
+    // computer's cursor follows), so the next computer sees it.
+    if (c === "updated_at") { placeholders.push("now()"); continue; }
+    const v = valueFor(k, c, values[c]);
+    if (k.json?.includes(c)) put(v, "::jsonb");
+    else if (ALWAYS_SET_TIMES.has(c)) { params.push(v); placeholders.push(`COALESCE($${params.length}::timestamptz, now())`); }
+    else if (k.times?.includes(c)) put(v, "::timestamptz");
+    else put(v);
   }
-  const placeholders = cols.map((c, i) =>
-    k.json?.includes(c) ? `$${i + 1}::jsonb`
-      : ALWAYS_SET_TIMES.has(c) ? `COALESCE($${i + 1}::timestamptz, now())`
-        : k.times?.includes(c) ? `$${i + 1}::timestamptz`
-          : `$${i + 1}`);
   // One statement decides and writes: a row already there is replaced only if it is this
   // person's AND still the version the computer last saw (its stamp is `base`), unless the
   // person chose to replace the cloud's (force). A row the computer has never seen (base null)

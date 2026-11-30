@@ -182,11 +182,11 @@ export async function saveOrchestrationGraph(
   raw: unknown,
   sqlIn?: Sql,
   /**
-   * Replace only the version this caller read (cloudSync.ts: a change that comes down or is
-   * pushed never writes over an edit made a moment before). Throws { code: "changed" } when the
-   * graph is at another version now.
+   * cloudSync.ts: a change that comes down or is pushed never writes over an edit made a moment
+   * before. `expectVersion`: replace only the version this caller read. `createOnly`: only make
+   * it, never replace one that appeared meanwhile. Either throws { code: "changed" } when not met.
    */
-  opts?: { expectVersion?: number },
+  opts?: { expectVersion?: number; createOnly?: boolean },
 ): Promise<{ id: string; version: number; spec: OrchSpec }> {
   const checked = validateOrchestration(raw);
   if (!checked.ok) {
@@ -198,7 +198,7 @@ export async function saveOrchestrationGraph(
   const sql = sqlIn ?? await getSql();
   const rows = toGraphRows(spec);
 
-  const bumped = await sql<{ revision: number }>`
+  const bumped = opts?.createOnly ? [] : await sql<{ revision: number }>`
     WITH bumped AS (
       UPDATE buzzy_graphs
          SET title = ${spec.name}, description = ${spec.description ?? null},
@@ -223,6 +223,7 @@ export async function saveOrchestrationGraph(
       WITH g AS (
         INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
         VALUES (${id}, ${userId}, ${spec.name}, ${spec.description ?? null}, ${JSON.stringify(spec)}::jsonb)
+        ON CONFLICT (id) DO NOTHING
         RETURNING version
       ), rev AS (
         INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
@@ -232,6 +233,7 @@ export async function saveOrchestrationGraph(
       SELECT revision FROM rev
     `;
     version = Number(made[0]?.revision ?? 0);
+    if (!version && opts?.createOnly) throw Object.assign(new Error("The orchestration was made meanwhile."), { code: "changed" });
     if (!version) throw new Error("could not save the orchestration");
   }
   await replaceChildren(sql, id, rows.nodes, rows.edges);
