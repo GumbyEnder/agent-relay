@@ -5,7 +5,7 @@
  *   GET  /api/buzzy/code?job=<id>       → one project: result card, slices, proof, questions
  *   POST /api/buzzy/code                → { action: "tick", jobId } the poll: moves the project
  *                                         along and answers with the same project shape as GET
- *                                       → { action: "start", card, slices, words?, budgetDollars? }
+ *                                       → { action: "start", card, slices, words?, budgetDollars?, minStakes? }
  *                                       → { action: "answer", jobId, callId, text }
  *                                       → { action: "looks-right", jobId, slice }
  *                                       → { action: "not-yet", jobId, slice, text }
@@ -19,6 +19,7 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { advanceCodeProject, startCodeProject, readCodeProject, ownerActs, listCodeProjects } from "./codeMonkey.server";
+import type { Stakes } from "./codeMonkey";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -72,11 +73,20 @@ export default defineEventHandler(async (event) => {
     return json(200, { ok: true, project });
   }
   if (action === "start") {
+    // One mode's reading of the request, when the caller already has it: the card is
+    // raised to it and never lowered (startCodeProject). A caller that has no reading
+    // leaves the field out and the card settles its own stakes, exactly as before.
+    // A value that is not a tier is a caller bug: refuse it rather than silently drop it.
+    const minStakes = body.minStakes;
+    if (minStakes !== undefined && minStakes !== null && minStakes !== "play" && minStakes !== "product" && minStakes !== "critical") {
+      return json(400, { error: "minStakes must be play, product or critical", code: "bad_request" });
+    }
     const r = await startCodeProject(sql, user.id, {
       card: body.card,
       slices: body.slices,
       words: typeof body.words === "string" ? body.words.slice(0, 4000) : undefined,
       budgetDollars: body.budgetDollars,
+      minStakes: (minStakes ?? null) as Stakes | null,
       companyId: typeof body.companyId === "string" ? body.companyId : null,
     });
     return r.ok ? json(200, r) : json(422, r);

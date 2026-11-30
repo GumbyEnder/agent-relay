@@ -199,7 +199,7 @@ type StartInput = {
    * How BeeZilla read the request before any card was written: codeMonkey.ts requestStakes
    * (askOrGo.ts assessRequest of the message that opened the coding request, raised by one
    * mode's saved tier for the same request). The card's stakes are never below it. Passed
-   * by the Talk tool; the HTTP start action does not take it.
+   * by the Talk tool, and by the HTTP start action when its caller already has the reading.
    */
   minStakes?: Stakes | null;
   companyId?: string | null;

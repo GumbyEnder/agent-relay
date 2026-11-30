@@ -120,8 +120,10 @@ and **slices**; code then:
   the request is a floor too (`minStakes`, `requestStakes`: askOrGo.ts `assessRequest` of
   the message that opened the request — never of a later answer such as "the middle one"
   or "I'll pay $50" — raised by one mode's saved tier for this same request), so the care
-  the work gets matches how BeeZilla read the request; the guide note uses the same floor.
-  (The Talk tool passes it; the HTTP `start` action does not.)
+  the care the work gets matches how BeeZilla read the request; the guide note uses the same floor.
+  Both doors pass it: the Talk tool, and the HTTP `start` action when its caller already has
+  the reading (`minStakes`; a caller with no reading leaves it out and the card settles its
+  own stakes, as before).
 - **Refuses checks that can't fail** ("looks professional") and **layer-only slices**
   ("Set up the database"), and checks the `after` links form no circle.
 - **Decides each slice's door**: `one-way` when it sends messages to people, moves money,
@@ -212,7 +214,11 @@ to attach). No role-play, no capital-letter rules.
   (release the next step, open the independent review, accept per policy, count each
   delivery once) and answers with the same project shape as `GET ?job=`. This is the only
   door to that movement; `readCodeProject` answers GET, `advanceCodeProject` answers ticks.
-- `POST {action:"start", card, slices, words, budgetDollars}` — what the Talk tool calls.
+- `POST {action:"start", card, slices, words, budgetDollars, minStakes?}` — what the Talk tool
+  calls, and the API door for a client that already holds one mode's reading of the request.
+  `minStakes` is that reading (`play` / `product` / `critical`): the card is raised to it and
+  never lowered. Any other value is refused with `bad_request`, never silently dropped; left
+  out, the card settles its own stakes.
 - `POST {action:"answer", jobId, callId, text}` — reply to an agent's question.
 - `POST {action:"looks-right"|"not-yet", jobId, slice, text?}` — the owner's look ("Go ahead"
   on a one-way step; on a launch it also sets the project's launch policy). Refused with
