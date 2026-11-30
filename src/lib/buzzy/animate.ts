@@ -22,6 +22,8 @@
  * This file is pure: bytes in, bytes out. Asking the model and storing the files is
  * animateTurn.ts.
  */
+import { deflate } from "node:zlib";
+import { promisify } from "node:util";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import * as gifencModule from "gifenc";
@@ -1296,23 +1298,69 @@ export async function encodeGif(frames: Raster[], fps: number, bg: Rgb | "clear"
   return gif.bytes();
 }
 
-/** The image sequence as one PNG: the frames in a grid, left to right, row by row, see-through kept. */
-export function framesSheet(frames: Raster[]): { png: Uint8Array; cols: number; rows: number } {
+/**
+ * The image sequence as one PNG: the frames in a grid, left to right, row by row, see-through
+ * kept. Compressed off the main thread (zlib's own pool), so a sheet never stalls the server.
+ */
+export async function framesSheet(frames: Raster[]): Promise<{ png: Uint8Array; cols: number; rows: number }> {
   const { w, h } = frames[0]!;
   const cols = Math.min(frames.length, Math.ceil(Math.sqrt(frames.length * 1.5)));
   const rows = Math.ceil(frames.length / cols);
-  const png = new PNG({ width: cols * w, height: rows * h });
-  png.data.fill(0);
-  frames.forEach((f, i) => {
-    const bytes = toBytes(f, null);
+  const W = cols * w, H = rows * h;
+  const rgba = new Uint8Array(W * H * 4);
+  for (let i = 0; i < frames.length; i++) {
+    const bytes = toBytes(frames[i]!, null);
     const ox = (i % cols) * w, oy = Math.floor(i / cols) * h;
-    for (let y = 0; y < h; y++) {
-      const from = y * w * 4;
-      Buffer.from(bytes.buffer, bytes.byteOffset + from, w * 4).copy(png.data, ((oy + y) * cols * w + ox) * 4);
-    }
-  });
-  const out = PNG.sync.write(png, { colorType: 6 });
-  return { png: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), cols, rows };
+    for (let y = 0; y < h; y++) rgba.set(bytes.subarray(y * w * 4, (y + 1) * w * 4), ((oy + y) * W + ox) * 4);
+    if (i % 4 === 3) await new Promise<void>((r) => setImmediate(r));
+  }
+  return { png: await encodePng(rgba, W, H), cols, rows };
+}
+
+const deflateAsync = promisify(deflate);
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(parts: Uint8Array[]): number {
+  let c = 0xffffffff;
+  for (const b of parts) for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]!) & 255]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type: string, data: Uint8Array): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "ascii");
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE(crc32([head.subarray(4), data]), 0);
+  return Buffer.concat([head, data, tail]);
+}
+
+/** RGBA → PNG (8-bit, colour + alpha), each row "Sub"-filtered, deflated asynchronously. */
+export async function encodePng(rgba: Uint8Array, w: number, h: number): Promise<Uint8Array> {
+  const stride = w * 4;
+  const raw = Buffer.alloc((stride + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const o = y * (stride + 1), row = y * stride;
+    raw[o] = 1;
+    for (let x = 0; x < stride; x++) raw[o + 1 + x] = (rgba[row + x]! - (x >= 4 ? rgba[row + x - 4]! : 0)) & 255;
+    if (y % 128 === 127) await new Promise<void>((r) => setImmediate(r));
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const idat = await deflateAsync(raw, { level: 6 });
+  const out = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array(0)),
+  ]);
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
 
 /** A small PNG of a raster on a background (what the planning model is shown). */
@@ -1478,7 +1526,7 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   const frames = await renderFrames(prepared, plan);
   const bg = gifBackground(plan, a);
   const gif = await encodeGif(frames, plan.fps, bg);
-  const sheet = framesSheet(frames).png;
+  const sheet = (await framesSheet(frames)).png;
   let staged: Uint8Array | undefined;
   if (opts.stage) {
     const stage = toRaster(opts.stage, STAGE_SIDE);

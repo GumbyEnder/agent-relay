@@ -274,12 +274,20 @@ await ok("the GIF loops forever with every frame at the plan's speed; the sheet 
   const info = A.gifInfo(out.result.gif);
   eq([info.ok, info.loops, info.frames, info.width, info.height], [true, true, 24, 200, 200]);
   truthy(info.delaysCs.every((d) => d === Math.round(100 / 12)), JSON.stringify(info.delaysCs));
-  const sheet = PNG.sync.read(Buffer.from(out.result.sheet));
+  const sheet = PNG.sync.read(Buffer.from(out.result.sheet));   // a standard decoder reads it
   truthy(sheet.width % 200 === 0 && sheet.height % 200 === 0, `${sheet.width}×${sheet.height}`);
   truthy((sheet.width / 200) * (sheet.height / 200) >= 24, "room for every frame");
   // See-through kept in the image sequence (a corner of a frame is clear).
   eq(sheet.data[3], 0, "corner alpha:");
   eq(out.result.plan.by, "parts");
+});
+
+await ok("the sheet's own PNG writer round-trips every pixel", async () => {
+  const rgba = new Uint8Array(37 * 11 * 4);
+  for (let i = 0; i < rgba.length; i++) rgba[i] = (i * 53 + (i >> 3)) & 255;
+  const back = PNG.sync.read(Buffer.from(await A.encodePng(rgba, 37, 11)));
+  eq([back.width, back.height], [37, 11]);
+  eq(Buffer.from(back.data).equals(Buffer.from(rgba)), true, "pixels:");
 });
 
 await ok("a see-through GIF can be asked for, and keeps a real transparent colour", async () => {
