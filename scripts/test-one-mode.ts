@@ -241,6 +241,119 @@ for (const message of [
 for (const message of ["pay attention to the layout", "order a $5 coffee", "the pay page needs a tidier header"]) {
   check(tier(message) !== "critical", `no money signal here: "${message}" (got ${tier(message)})`);
 }
+// The owner's own budget is not a payment (PAY_HEAD + budgetTail): "I'll pay $20" for the work has
+// no one on the other side of it. Before, it read critical and a one-way door, so a kids'
+// game was asked about first and offered the $100/$200/$1,000 budget choices.
+for (const message of [
+  "Build me a game for my kids, I'll pay $20",
+  "I can pay up to $50 for a logo",
+  "We'd happily pay you $200 for a bedtime story app",
+  "I'm willing to pay $30 for this script",
+  "I will pay 40 dollars for a birthday card design",
+  "I'll pay $50",
+  "I'll pay $50 to get a logo made for my shop",
+  "I'd be happy to pay $100 for this",
+  "I would be willing to pay $50",
+  "Willing to pay $30 for this task",
+  "Happy to pay $25 for a logo",
+  "I'm paying up to $50 for this",
+  "I'll pay $50 to have it done",
+  "we will pay $3k for a website",
+  "I’ll pay $20 for a birthday card",
+  "I'll pay $20. To be clear, make it fun for my kids",
+  "I'd like to pay $50 for a logo",
+  "I want to pay $50 for this",
+  "I'd love to pay $40 for a bedtime story",
+  "I'm going to pay $50 for this script",
+  "I'm ready to pay $50",
+  "I plan to pay $50",
+  "I'm prepared to pay $60",
+  "Let me pay $50",
+  "I can afford to pay $50",
+  "I'm gonna pay $50",
+  "I'm okay paying $50 for this",
+  "I'd rather pay $20",
+  "I'll pay $20, thanks",
+  "I'll pay $20, please",
+  "I'll pay $20 - thanks",
+  "I'll pay $50 for the app",
+  "I'll pay $100 for the logo",
+  "I'll pay $50 for my website",
+  "Build me a website for my bakery business, I'll pay $50",
+  "Make a flyer for my dental office, I'll pay $30",
+]) {
+  const a = assessRequest(message);
+  check(a.stakes !== "critical" && a.irreversible === false, `the owner's budget is not a payment: "${message}" (got ${a.stakes}, irreversible ${a.irreversible})`);
+}
+// The same phrase is the budget one mode keeps, so the budget question is not asked again.
+check(budgetInWords("Build me a bedtime game for my kids, I'll pay $20") === 20, "\"I'll pay $20\" is a $20 budget");
+check(budgetInWords("We'd happily pay you $200 for a bedtime story app") === 200, "\"we'd happily pay you $200\" is a $200 budget");
+check(budgetInWords("I'll pay $500 to our contractor tomorrow") === null, "a payment to someone is not a budget");
+check(budgetInWords("I'll pay $300 rent this week") === null, "a bill is not a budget");
+check(budgetInWords("I'll pay up to $500 to the supplier") === null, "an amount someone is being paid is never the budget, even with \"up to\"");
+check(budgetInWords("I'll pay $2,000 for the website from that agency") === null, "paying an agency is not the budget");
+check(budgetInWords("The invoice came in. We will pay $3,000.") === null, "a payment named before the amount is not the budget");
+check(budgetInWords("I'll pay $500 for the work\nthe supplier will deliver") === 500, "a later line (another answer) does not undo a budget");
+check(budgetInWords("I'll pay $20, thanks") === 20, "\"I'll pay $20, thanks\" is a $20 budget");
+check(budgetInWords("I'll pay $20. To be clear, make it fun for my kids") === 20, "a full stop after the amount ends its clause: still a $20 budget");
+// …and still money: an amount on its way to someone, a named recipient, a bill.
+for (const message of [
+  "I'll pay $500 to our contractor tomorrow",
+  "we will pay $5,000 to the new supplier",
+  "I'll pay the contractor $2,000",
+  "I'll pay $300 rent this week",
+  "I'll pay my $120 electric bill",
+  "pay our contractor $2,000",
+  "we'll pay $2,000 on Friday to Bob",
+  "I'll pay $100 to settle it",
+  "I'll pay $40 into savings",
+  "I'll pay $500 for the supplier's invoice",
+  "we will pay $3k to the supplier",
+  "I'll pay $5k to the supplier",
+  "I'll pay $500 today to the landlord",
+  "I'll pay $2,000 next month to the supplier",
+  "I'll pay $100 for the contractor's invoice",
+  "I'll pay $500 for the fine",
+  "I'll pay $500 on the supplier's invoice",
+  "I'll pay $10k for the lawyer",
+  "we're able to pay $500 to the supplier",
+  "I'll pay $5,000 to the new supplier",
+  "I'll pay $300 on the mortgage",
+  "I'll pay $200 on my credit card",
+  "I'll pay $99 for the subscription",
+  "I'll pay $150 for the insurance",
+  "I'll pay $500 on the first business day of next month to Bob",
+  "we'll pay $2,000 after the inspection is complete on Friday to Bob",
+  "I'll pay $500 for the people who painted our house",
+  "I'll pay $500 for the repairs",
+  "I'll pay $250 for the dental work",
+  "I'll pay $500 for Bob",
+  "I'll pay $80 for the parking ticket",
+  "I'll pay $2,000 for the website from that agency",
+  "I'll pay $100 to see the show",
+  "I'll pay $100 to have Bob fix it",
+  "I'll pay $500. Our contractor starts Monday.",
+  "I'll pay $500; the supplier delivers Friday",
+  "Our contractor finished, so I'll pay $500.",
+  "The supplier delivered the goods. I'll pay $500.",
+  "We owe the plumber. I'll pay $500.",
+  "The invoice came in. We will pay $3,000.",
+  "The invoice is due, so I'll pay $500.",
+  "Bob sent the invoice, I'll pay $500",
+  "For rent, I'll pay $500",
+  "Tell the landlord I'll pay $500",
+  "I'll pay $500. Mike will build it.",
+  "I'll pay $500; Bob will build it.",
+  "I'll pay $500 to get a logo made by Bob",
+  "I'll pay $500 for a logo made by Bob",
+  "I'll pay $500 for a website from a designer",
+  "I'll pay $500 for a logo from an artist",
+  "I'll pay $500 for a moving company",
+  "I'll pay $500, Bob",
+]) {
+  const a = assessRequest(message);
+  check(a.stakes === "critical" && a.irreversible === true, `still a payment: "${message}" (got ${a.stakes}, irreversible ${a.irreversible})`);
+}
 // The recipient is a door on its own, not only the amount. "owe the landlord" read
 // critical through MONEY_RECIPIENT but was neither irreversible nor a door, so a
 // remembered "just go" walked it through as a payment.
