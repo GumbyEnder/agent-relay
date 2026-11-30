@@ -222,6 +222,41 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/drawer-tab-server.log; fi
           exit "$probe_rc"
 
+      # Pressing Code Monkey is the workshop's door as well as the panel's: the press calls
+      # BeeZillaCodeMonkey.open() and still selects it in Talk with its panel. Both are
+      # click behaviour in a real browser over the built bytes, so Chromium against the
+      # built server is the only honest check — and a probe wired to nothing never fails
+      # anything, which is why this runs here and not only by hand. No model is needed:
+      # the workshop's list is a GET, and the checks read the button, the panel and the page.
+      - name: Probe — pressing Code Monkey opens the workshop (and still selects it)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8255 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8255 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8255 \
+            BETTER_AUTH_SECRET=ci-code-monkey-strip-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/code-monkey-strip-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8255/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node scripts/probe-code-monkey-strip.mjs http://127.0.0.1:8255
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/code-monkey-strip-server.log; fi
+          exit "$probe_rc"
+
       # Fourth of the same shape: the Hive is where one of the person's agents asks BeeZilla,
       # and where BeeZilla asks one of them by name. The probe was already in scripts/ and
       # wired to nothing — the trap the three probes above exist to close. stand-in-model.mjs
