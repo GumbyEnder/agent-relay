@@ -60,7 +60,8 @@
  *  - Code Monkey (owner, 2026-11-23: "By default, there's going to be this monkey on the left
  *    side underneath the Bzilla thing… this is your coding monkey"): every account starts with
  *    it right under BeeZilla, ready to talk to, in its own picture and colour (#B8591F). It is
- *    an agent like the others; the server makes it (agents.ts).
+ *    an agent like the others; the server makes it (agents.ts). Pressing it opens its own
+ *    workshop (code-monkey.js) as well as selecting it in Talk: its work lives in its projects.
  *  - The panel (owner, 2026-11-23: "Each time you click one, there's a list of folders that is
  *    highlighted and a list of folders that is grayed out. The highlighted ones are on top.
  *    Those are the domains that the bot in question often operates from. If you click any of the
@@ -1079,6 +1080,8 @@
   function onPanelKey(e) {
     if (e.key !== "Escape" || !S.panel.open || e.defaultPrevented) return;
     if ((modal && modal.classList.contains("open")) || hiveWin || document.querySelector(".bzb-modal")) return;
+    // The workshop sits over everything, so Esc while it is open closes it, not the panel.
+    if (document.querySelector("#bzCodeMonkey.is-open")) return;
     var t = e.target;
     var typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
     var mine = t && ((panel && panel.contains(t)) || (rail && rail.contains(t)));
@@ -1274,6 +1277,26 @@
   }
   function byId(id) { return id === "bzilla" ? S.bzilla : S.agents.filter(function (a) { return a.id === id; })[0] || null; }
 
+  // Code Monkey's press opens its workshop (code-monkey.js) as well as doing what every
+  // other face does — select it in Talk with its panel (folders, History) — so the coding
+  // environment is one press away and talking to it stays where it was. The monkey is
+  // Code Monkey's: agents.ts keeps it out of the "+" rotation, so no other agent arrives
+  // looking like it.
+  function isCodeMonkey(a) { return !!a && !isBz(a) && a.creature === "monkey"; }
+  function openWorkshop() {
+    if (window.BeeZillaCodeMonkey) { window.BeeZillaCodeMonkey.open(); return; }
+    // nav.js asks for code-monkey.js on every page; a press before it lands waits for it.
+    var s = document.querySelector('script[src="/buzzy/code-monkey.js"]');
+    if (!s) {
+      s = document.createElement("script");
+      s.src = "/buzzy/code-monkey.js";
+      document.head.appendChild(s);
+    }
+    s.addEventListener("load", function () {
+      if (window.BeeZillaCodeMonkey) window.BeeZillaCodeMonkey.open();
+    });
+  }
+
   function add() {
     var waiting = S.agents.filter(function (a) { return !isSet(a); })[0];
     // One waiting seat at a time: the plus brings you to it instead of piling up grey faces.
@@ -1449,7 +1472,7 @@
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-hive")) { openHive(); return; }
       if (item && item.getAttribute("data-colony")) { toggleColony(item.getAttribute("data-colony")); return; }
-      if (item) { openAgent(byId(item.getAttribute("data-agent"))); return; }
+      if (item) { var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) openWorkshop(); openAgent(a); return; }
       if (e.target.closest(".bzag-add")) { add(); return; }
       if (e.target.closest(".bzag-toggle")) { toggle(); return; }
       // The empty part of the strip opens and closes it too ("when you click on it,
@@ -1461,7 +1484,7 @@
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-hive") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHive(); return; }
       if (item && item.getAttribute("data-colony") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleColony(item.getAttribute("data-colony")); return; }
-      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openAgent(byId(item.getAttribute("data-agent"))); return; }
+      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) openWorkshop(); openAgent(a); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         var fs = focusables();
         var i = fs.indexOf(document.activeElement);

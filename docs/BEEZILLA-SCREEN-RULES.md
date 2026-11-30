@@ -202,7 +202,9 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
     the owner's monkey picture, working in `brain/knowledge/programming`,
     `brain/knowledge/web-design` and the programming and web design skills. It is an agent like
     any other: rename it, recolour it, change its job or folders, or remove it (it stays removed).
-    A deployment can leave it out with `BZ_STARTER_AGENTS=bunny`.
+    Pressing it in the agents strip opens its workshop (`code-monkey.js`) over the page as
+    well as selecting it in Talk with its panel: its projects live there, and Talk stays the
+    one place to talk. A deployment can leave it out with `BZ_STARTER_AGENTS=bunny`.
 11. Pressing an agent (or BeeZilla) opens its panel beside the strip (owner: "Each time you click
     one, there's a list of folders that is highlighted and a list of folders that is grayed out.
     The highlighted ones are on top. Those are the domains that the bot in question often operates

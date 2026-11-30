@@ -223,8 +223,10 @@ to attach). No role-play, no capital-letter rules.
 ## Screen
 
 `public/buzzy/code-monkey.js` + `.css`, loaded on every page by nav.js. Opens from the Talk
-card, a `#code` / `#code=<job>` link, or `BeeZillaCodeMonkey.open(jobId)`. Closes only with
-its X or Esc; every card drags to the Idea Board; "Change" on a decision puts a sentence in
+card, a `#code` / `#code=<job>` link, or by pressing Code Monkey in the agents strip — that
+press calls `BeeZillaCodeMonkey.open()` (agents.js `isCodeMonkey`) and still selects it in
+Talk with its panel, so its History and folders stay where they were. Closes only with
+its X or Esc (Esc with the workshop open is the workshop's; the panel keeps its place); every card drags to the Idea Board; "Change" on a decision puts a sentence in
 the Talk box (Talk stays the one place to talk).
 
 ## Tests
@@ -253,8 +255,6 @@ The code-monkey suites are named explicitly in `test:ci` (no `posttest:buzzy-job
 
 ## Not done yet
 
-- Clicking Code Monkey in the agents strip (the agents-sidebar PRs) should call
-  `BeeZillaCodeMonkey.open()`; a one-line follow-up once both are merged.
 - Where the built software runs for the owner to try (preview hosting) is whatever the
   builder harness reports as its try-it link; a BeeZilla-hosted preview is a later step.
 - The search allowance is a number in the brief; an outside agent's own searches are only
