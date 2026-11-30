@@ -51,7 +51,8 @@
  * Everything that can be wrong here is checked by scripts/test-code-monkey.ts.
  */
 import { BUDGET_QUESTION, budgetChoices, money, type Budget, type BudgetSettled, type Effort } from "./budget";
-import { isCodeWork } from "./askOrGo";
+import { assessRequest, isCodeWork } from "./askOrGo";
+import { REQUEST_MAX } from "./oneMode";
 
 export type Stakes = "play" | "product" | "critical";
 export type Door = "two-way" | "one-way";
@@ -180,6 +181,49 @@ export function settleStakes(proposed: Stakes | undefined, text: string): { stak
   const p: Stakes = proposed && proposed in RANK ? proposed : "product";
   if (RANK[floor] > RANK[p]) return { stakes: floor, raised: true, why };
   return { stakes: p, raised: false, why };
+}
+
+/** The higher of two tiers; an unknown or missing second one changes nothing. */
+export function higherStakes(a: Stakes, b?: Stakes | null): Stakes {
+  return b && b in RANK && RANK[b] > RANK[a] ? b : a;
+}
+
+/**
+ * One mode's reading of a coding request's stakes: `assessed` is askOrGo.ts assessRequest of
+ * the message that opened the request (the same on every turn of it — never an answer such
+ * as "the middle one" or "I'll pay $50", which says nothing about the work), raised by the
+ * tier one mode saved for this same request (its words open one of the thread's turns). A
+ * question left waiting on another request says nothing about this one.
+ */
+export function requestStakes(assessed: Stakes, saved: { request?: string; stakes?: Stakes } | null | undefined, thread: readonly string[]): Stakes {
+  return savedForRequest(saved, thread) ? higherStakes(assessed, saved?.stakes) : assessed;
+}
+
+
+/**
+ * One mode's reading of the message that opened this coding request: `here` (this
+ * message's own assessment) when this message is the opening one, else assessRequest of
+ * the thread's first turn. A later answer ("the middle one", "I'll pay $50") is never read.
+ */
+export function openingStakes(thread: readonly string[] | null | undefined, message: string, here: Stakes): Stakes {
+  const opening = thread?.[0] ?? message;
+  return opening === message ? here : assessRequest(opening).stakes;
+}
+
+/**
+ * True when one mode's saved state is for this coding request: its request is one of the
+ * thread's turns, word for word, or the start of one that it was cut from (a whole-word
+ * prefix, or any prefix when it was cut at the stored length).
+ */
+export function savedForRequest(saved: { request?: string } | null | undefined, thread: readonly string[]): boolean {
+  const request = saved?.request?.trim() ?? "";
+  if (!request) return false;
+  return thread.some((w) => {
+    const turn = String(w).trim();
+    if (turn === request) return true;
+    if (!turn.startsWith(request)) return false;
+    return request.length >= REQUEST_MAX || !/\w/.test(turn.charAt(request.length));
+  });
 }
 
 // ── Doors ───────────────────────────────────────────────────────────────

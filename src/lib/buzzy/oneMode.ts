@@ -273,7 +273,8 @@ export function interviewOf(state: OneModeState): Interview {
 }
 
 /** Their words as typed, kept whole (only the ends trimmed) up to a generous cap. */
-const REQUEST_MAX = 4000;
+/** How much of a request the saved state keeps (codeMonkey.ts savedForRequest reads it too). */
+export const REQUEST_MAX = 4000;
 
 /** What the budget rule needs from the turn. */
 export interface BudgetContext {

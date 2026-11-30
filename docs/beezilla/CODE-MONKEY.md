@@ -116,7 +116,12 @@ and **slices**; code then:
 
 - **Settles the stakes** — `play` (you and people close to you), `product` (other people
   use it), `critical` (money, health, sign-in, other people's data, harm if wrong). The
-  model proposes; `stakesFloor` can only raise it, never lower it.
+  model proposes; `stakesFloor` can only raise it, never lower it. One mode's reading of
+  the request is a floor too (`minStakes`, `requestStakes`: askOrGo.ts `assessRequest` of
+  the message that opened the request — never of a later answer such as "the middle one"
+  or "I'll pay $50" — raised by one mode's saved tier for this same request), so the care
+  the work gets matches how BeeZilla read the request; the guide note uses the same floor.
+  (The Talk tool passes it; the HTTP `start` action does not.)
 - **Refuses checks that can't fail** ("looks professional") and **layer-only slices**
   ("Set up the database"), and checks the `after` links form no circle.
 - **Decides each slice's door**: `one-way` when it sends messages to people, moves money,
@@ -250,8 +255,6 @@ The code-monkey suites are named explicitly in `test:ci` (no `posttest:buzzy-job
 
 - Clicking Code Monkey in the agents strip (the agents-sidebar PRs) should call
   `BeeZillaCodeMonkey.open()`; a one-line follow-up once both are merged.
-- One mode's stakes reading (askOrGo.ts `assessRequest`) isn't handed to the card yet;
-  the card still settles its own stakes from the owner's words (`settleStakes`).
 - Where the built software runs for the owner to try (preview hosting) is whatever the
   builder harness reports as its try-it link; a BeeZilla-hosted preview is a later step.
 - The search allowance is a number in the brief; an outside agent's own searches are only

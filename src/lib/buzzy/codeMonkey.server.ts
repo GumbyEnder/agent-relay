@@ -62,6 +62,7 @@ import {
   normalizeSlices,
   settleSlices,
   settleStakes,
+  higherStakes,
   validateCard,
   validateSlices,
   topoOrder,
@@ -194,6 +195,13 @@ type StartInput = {
   budgetDollars?: unknown;
   /** The owner's reply to the budget question, when this turn is one. */
   budgetAnswer?: string;
+  /**
+   * How BeeZilla read the request before any card was written: codeMonkey.ts requestStakes
+   * (askOrGo.ts assessRequest of the message that opened the coding request, raised by one
+   * mode's saved tier for the same request). The card's stakes are never below it. Passed
+   * by the Talk tool; the HTTP start action does not take it.
+   */
+  minStakes?: Stakes | null;
   companyId?: string | null;
 };
 export type StartResult =
@@ -266,11 +274,19 @@ export async function startCodeProject(sql: Sql, userId: string, input: StartInp
   const ownerWords = String(input.words ?? "").slice(0, 8000);
   const words = [ownerWords, card.making, card.why, card.forWhom, card.outcome, ...card.doneWhen.map((c) => c.text)].filter(Boolean).join("\n");
   const settled = settleStakes(card.stakes, words);
-  const stakesRaisedFrom = settled.raised ? card.stakes : undefined;
+  const proposedStakes = card.stakes;
   if (settled.raised) {
     card.stakes = settled.stakes;
     card.stakesWhy = settled.why.join("; ");
   }
+  // One mode's reading of the request is a floor too (raise, never lower); its reason is
+  // added to what was already said.
+  const floored = higherStakes(card.stakes, input.minStakes);
+  if (floored !== card.stakes) {
+    card.stakes = floored;
+    card.stakesWhy = [card.stakesWhy, `BeeZilla read the request as ${floored} work before the card was written`].filter(Boolean).join("; ");
+  }
+  const stakesRaisedFrom = card.stakes !== proposedStakes ? proposedStakes : undefined;
   const sliceInputs = normalizeSlices(input.slices);
   const problems = [...validateCard(card), ...validateSlices(sliceInputs)];
   if (problems.length) return { ok: false, code: "invalid", problems };

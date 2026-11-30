@@ -103,6 +103,9 @@ import {
   codeProjectRefusedMessage,
   codeProjectNeedsBudgetMessage,
   settleStakes,
+  higherStakes,
+  requestStakes,
+  openingStakes,
 } from "./codeMonkey";
 import { askedForBudget, money } from "./budget";
 import { startCodeProject } from "./codeMonkey.server";
@@ -1952,7 +1955,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         "Never say it is finished or attached, and never answer with JSON or a tool call.",
     );
   }
-  if (codeRequest && !lockdown) afterNotes.push(codeMonkeyGuide(settleStakes(undefined, (codeThread ?? [message]).join("\n")).stakes));
+  // One mode's reading of this coding request's stakes (codeMonkey.ts requestStakes): the
+  // message that opened the request (the same on every turn of it; an answer such as "the
+  // middle one" or "I'll pay $50" is never read for it), raised by one mode's saved tier for
+  // this request. Code Monkey's guide and card are never below it.
+  const oneModeStakes = requestStakes(openingStakes(codeThread, message, assessment.stakes), savedStep, codeThread ?? [message]);
+  if (codeRequest && !lockdown) {
+    afterNotes.push(codeMonkeyGuide(higherStakes(settleStakes(undefined, (codeThread ?? [message]).join("\n")).stakes, oneModeStakes)));
+  }
   // One mode's turn note, said once more as the last thing in the instructions: do
   // the work, placeholders not questions, and end with what was assumed for them.
   // Not as a system message after theirs: some providers refuse a system message
@@ -2352,6 +2362,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 words: (codeThread ?? [message]).join("\n\n"),
                 budgetDollars,
                 budgetAnswer: budgetAsked ? message : undefined,
+                // One mode's reading of the request: the card's stakes are never below it.
+                minStakes: oneModeStakes,
               });
               if (!started.ok) {
                 if (started.code === "needs-budget") return { message: codeProjectNeedsBudgetMessage(started.stakes, started.reason), errorCode: "needs_budget" };
