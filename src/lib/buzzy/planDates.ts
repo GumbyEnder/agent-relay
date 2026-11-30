@@ -101,9 +101,11 @@ function iso(t: number): string {
   return new Date(t).toISOString().slice(0, 10);
 }
 
+// The year is always printed: a plan that crosses New Year must not read
+// "Fri 1 Jan" with no way to tell which January it is.
 function friendly(t: number): string {
   const d = new Date(t);
-  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 function isWorkday(t: number): boolean {

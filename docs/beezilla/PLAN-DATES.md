@@ -33,6 +33,17 @@ working days, and an explicit "needs your date" wherever BeeZilla will not guess
 | Existing `data.due_date` only, no schema change | no migration, no new column, no plan table |
 | Tests wired into `test:ci` | `scripts/test-plan-dates.ts` (50 checks) |
 
+## Proof
+
+- `scripts/test-plan-dates.ts` — 50 unit checks on the shaper and its contract, in `test:ci`.
+- `scripts/probe-plan-dates.mjs` — signed in, against the BUILT server, with a stand-in
+  provider (no provider call spent). It proves the harness, not the prose: that a
+  schedule ask is sent a tool list carrying `plan_dates`; that the dates the model is
+  handed match the probe's OWN calendar arithmetic (weekday walk written separately
+  from the shaper); that a payment step comes back `NEEDS YOUR DATE` with no date on it
+  and the step after it undated too; and that a plain question and a past-date question
+  are sent no tool list at all. 26/26 PASS.
+
 ## Refusals, not guesses
 
 A loop, an unknown dependency, a zero duration, more than 20 steps or a loose date
