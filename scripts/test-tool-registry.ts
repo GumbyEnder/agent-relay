@@ -68,7 +68,7 @@ check("a fast tool returns its value", fast.ok && fast.value === "1+1=2");
 
 console.log("lockdown (the owner's privacy mode):");
 const locked = offeredToolNames({ draftGateOpen: true, lockdown: true });
-// The Hive's tools are not egress (a delegation is the turn's own model call, and Lockdown
+// The asking tools are not egress (a delegation is the turn's own model call, and Lockdown
 // already says messages still reach the AI provider), and they are never in the generic offered
 // set — only ToolContext.hive offers them — so this list is the generic ones. Their Lockdown
 // behaviour is asserted on its own further down ("Lockdown leaves them on").
@@ -101,7 +101,7 @@ check("the always-on tools stay", ["calculate", "web_search"].every((n) => going
 check("a withheld maker says it runs when asked", /when the owner asks/.test(refusalFor("generate_video", { draftGateOpen: true, documentsOnly: true }) ?? ""));
 check("documentsOnly changes nothing while the gate is shut", offeredToolNames({ draftGateOpen: false, documentsOnly: true }).join() === offeredToolNames({ draftGateOpen: false }).join());
 
-console.log("the Hive's tools (agents asking each other, hive.ts):");
+console.log("the asking tools (agents asking each other, agentTalk.ts):");
 const names = (tools: unknown[]) => (tools as Array<{ function?: { name?: string } }>).map((t) => String(t.function?.name));
 const hiveNames = ["ask_bzilla", "ask_agent"];
 const isHive = (n: string) => hiveNames.includes(n);
@@ -116,11 +116,11 @@ check("askBzilla offers ask_bzilla and only that", names(offeredHiveTools({ draf
 check("askAgent offers ask_agent and only that", names(offeredHiveTools({ draftGateOpen: false, hive: { askAgent: true } })).join() === "ask_agent");
 check("both flags offer both", names(offeredHiveTools({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } })).join() === "ask_bzilla,ask_agent");
 const withHive = offeredToolNames({ draftGateOpen: false, hive: { askBzilla: true } });
-check("with the draft gate shut the Hive's tool joins the always-on ones, not the draft ones", withHive.join() === [...closed, "ask_bzilla"].join(), withHive.join(","));
+check("with the draft gate shut the asking tool joins the always-on ones, not the draft ones", withHive.join() === [...closed, "ask_bzilla"].join(), withHive.join(","));
 const withHiveOpen = offeredToolNames({ draftGateOpen: true, hive: { askAgent: true } });
 check("with the draft gate open it joins those too", withHiveOpen.join() === [...open, "ask_agent"].join(), withHiveOpen.join(","));
 const hiveSchemas = offeredTools({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } });
-check("one schema per offered tool, the Hive's included", hiveSchemas.length === offeredToolNames({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } }).length && names(hiveSchemas).slice(-2).join() === "ask_bzilla,ask_agent", names(hiveSchemas).join(","));
+check("one schema per offered tool, the asking tools included", hiveSchemas.length === offeredToolNames({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } }).length && names(hiveSchemas).slice(-2).join() === "ask_bzilla,ask_agent", names(hiveSchemas).join(","));
 check("Lockdown leaves them on (nothing leaves BeeZilla that the turn's own model call does not)", names(offeredTools({ draftGateOpen: true, lockdown: true, hive: { askBzilla: true, askAgent: true } })).filter(isHive).join() === "ask_bzilla,ask_agent");
 check("they declare 45 seconds, 4000 bytes, nothing outside BeeZilla, read-only", hiveNames.every((n) => {
   const p = policyFor(n)!;
@@ -129,7 +129,7 @@ check("they declare 45 seconds, 4000 bytes, nothing outside BeeZilla, read-only"
 const askRefusal = refusalFor("ask_bzilla", { draftGateOpen: false });
 check("ask_bzilla withheld says why, in words: only an agent that has a job can ask", !!askRefusal && /not available in this conversation/.test(askRefusal) && /agents? that has a job can ask BeeZilla/.test(askRefusal), String(askRefusal));
 const agentRefusal = refusalFor("ask_agent", { draftGateOpen: true });
-check("ask_agent withheld says why, in words: BeeZilla only, and only when the message is about an agent", !!agentRefusal && /not available in this conversation/.test(agentRefusal) && /only BeeZilla herself/.test(agentRefusal) && /about one of them/.test(agentRefusal), String(agentRefusal));
+check("ask_agent withheld says why, in words: BeeZilla or an agent with a job, only when the message is about the other agent", !!agentRefusal && /not available in this conversation/.test(agentRefusal) && /BeeZilla or one of the person's agents that has a job/.test(agentRefusal) && /about that other agent/.test(agentRefusal), String(agentRefusal));
 check("a tool offered to the other speaker is still withheld from this one", refusalFor("ask_agent", { draftGateOpen: false, hive: { askBzilla: true } }) !== null && refusalFor("ask_bzilla", { draftGateOpen: false, hive: { askAgent: true } }) !== null);
 check("an offered one has no refusal", refusalFor("ask_bzilla", { draftGateOpen: false, hive: { askBzilla: true } }) === null && refusalFor("ask_agent", { draftGateOpen: false, hive: { askAgent: true } }) === null);
 const askSchema = (n: string) => (offeredHiveTools({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } }) as Array<{ function: { name: string; parameters: { required: string[] } } }>).find((t) => t.function.name === n)!.function;

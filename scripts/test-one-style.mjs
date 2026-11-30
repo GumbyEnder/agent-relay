@@ -38,7 +38,8 @@ const baseAgentLabelRule = agentStyles.match(/html\[data-bz-agent\] #micBtn \.tb
 assert.ok(baseAgentLabelRule, 'agent label rule exists');
 assert.doesNotMatch(baseAgentLabelRule[1], /display\s*:/, 'agent label cannot override the phone hide rule');
 assert.match(agentStyles, /@media\s*\(min-width:\s*641px\)\s*\{\s*html\[data-bz-agent\] #micBtn \.tb-label\s*\{\s*display:\s*inline-block/, 'agent label returns above phone width');
-assert.match(agentStyles, /min-height:\s*calc\(100%\s*\+\s*var\(--hive-h/, 'Hive starts above the strip viewport');
+// The Hive is gone (owner, 2026-11-30: bots talking to each other are kept in sessions, with both faces).
+assert.doesNotMatch(agentStyles, /--hive-h|#bzHive|\.bzag-hive|\.bzag-peek/, 'no Hive: nothing waits above BeeZilla in the strip');
 assert.match(agentStyles, /scrollbar-width:\s*none/, 'the strip scrolls without a visible bar');
 assert.match(agentStyles, /ctx-meter[^}]*warn[\s\S]*?#ffc107/i, 'context warning retains its meaning colour');
 assert.match(read('public/buzzy/calm.css'), /\.ws-busy\s*\{[^}]*#ffc107/i, 'busy warning retains its meaning colour');
@@ -49,14 +50,14 @@ assert.match(agentStyles, /inset:\s*0 0 0 var\(--bz-phone-rail\)\s*!important/, 
 assert.match(agentStyles, /width:\s*calc\(100vw - var\(--bz-phone-rail\)\)\s*!important/, 'sheets end at the viewport edge');
 assert.match(agentScript, /left:"0px"[\s\S]*?width:window\.innerWidth/, 'the agent sheet covers the page');
 assert.match(agentStyles, /#bzAgentPanel\s*\{\s*left:\s*0\s*!important;\s*width:\s*100vw\s*!important/, 'agent sheet covers the rail');
-assert.match(agentScript, /isBz\(a\) && hiveWin/, 'switching to BeeZilla while Hive is open keeps the Hive');
+assert.doesNotMatch(agentScript, /hiveWin|openHive|\/api\/buzzy\/hive/, 'no Hive window: pressing BeeZilla opens her panel like any bot');
 assert.match(shapeScript, /attributeFilter:\['data-bz-agent'\]/, 'outline colours refresh when the active agent or the accent variables change');
 assert.match(shapeScript, /queueMicrotask\(refresh\)/, 'the refresh runs right after the change, even in a tab that draws no frames');
 assert.match(shapeScript, /matches\('link\[rel="stylesheet"\]'\)\) scheduleRefresh\(\)/, 'a late stylesheet re-reads every marked control, not only new ones');
 assert.match(agentStyles, /html\.bz-agents-drawer #bzFeedback\.min\s*\{\s*display:\s*none/, 'folded feedback hides with the drawer');
 assert.match(agentStyles, /#bzAgentPanel\s*\{\s*transition:\s*none\s*!important;\s*transform:\s*none\s*!important/, 'phone sheet has no residual desktop position animation');
 assert.match(agentScript, /micLabel\.textContent = "Talk to " \+ micName/, 'idle header follows the agent');
-assert.match(agentScript, /"data-bz-resize": "e s se"[\s\S]*?"data-bz-resize-key": "hive"/, 'Hive retains its corner resize grip');
+assert.match(agentScript, /fillFaces: fillFaces/, 'the strip lends the faces of bots that talked to Talk and the session lists');
 assert.match(nav, /BeeZillaPanelQueue[\s\S]*register/, 'queued panel registrations are drained');
 assert.match(talk, /BeeZillaPanelQueue[\s\S]*closeSessionsDrawer/, 'direct Talk load queues sessions');
 assert.match(read('public/buzzy/brain.js'), /if \(full && p\) root\.classList\.add\("bzb-show-right"\)/, 'all folder opens reveal the phone tree');

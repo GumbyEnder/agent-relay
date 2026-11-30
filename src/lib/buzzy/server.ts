@@ -117,7 +117,17 @@ import { recordToolCall } from "./toolTelemetry";
 import { buildVoiceWebContext, needsWebLookup } from "./voiceTools";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
-import { askAgent, askBzilla, hiveOffer, readyNames, sentence, HIVE_MAX_PER_TURN } from "./hive";
+import {
+  askAgent,
+  askBzilla,
+  readyNames,
+  sentence,
+  talkOffer,
+  talkTitle,
+  TALK_MAX_PER_TURN,
+  type AgentTalk,
+  type TalkEvent,
+} from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
@@ -366,6 +376,12 @@ export interface ChatRequest {
    */
   agent?: AgentTurn | null;
   /**
+   * One bot asking another during this turn (agentTalk.ts), as it happens: "asking", then
+   * "answered" or "failed". The page shows the two bots' faces in the conversation while it runs
+   * (owner, 2026-11-30: "when they do… you will see in the session the two faces").
+   */
+  onTalk?: (e: TalkEvent) => void;
+  /**
    * The person's own edits to the process, compiled from their whiteboard: changed
    * agent.md text, skills they added, the output they defined, or a recipe they ran.
    * Their instructions for this conversation — appended to the system prompt, capped.
@@ -418,6 +434,9 @@ export interface FlowStep {
   /** A browser job BeeZilla started from words alone: the globe it becomes on the board (its details). */
   node?: string;
 }
+
+/** The tools one bot asks another with: their card on the board says who asked whom (agentTalk.ts talkTitle). */
+const TALK_TOOLS = new Set(["ask_bzilla", "ask_agent"]);
 
 /** Plain names for the tools the agent calls, as skill cards on the board. */
 const TOOL_SKILL_NAMES: Record<string, string> = {
@@ -526,6 +545,12 @@ export interface ChatResponse {
   assumptions?: string[];
   /** What ran this turn, in order — the "what happened" strip reads this. */
   tools?: Array<{ name: string; ms: number; ok: boolean; code?: string }>;
+  /**
+   * What the bots said to each other this turn (agentTalk.ts), in order: who asked whom, the
+   * question and the answer. The conversation shows each just before this reply, with both
+   * faces, and keeps it (a reopened conversation reads it back from the transcript).
+   */
+  talks?: AgentTalk[];
   /** The file this turn produced, with links the chat can show inline. */
   document?: { filename: string; contentType: string; bytes: number | null; documentId?: string; downloadUrl: string; libraryUrl: string };
   /**
@@ -592,6 +617,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // What ran this turn, in order. The "what happened" strip is built from this,
   // so latency and tool activity are visible to the owner, not just to us.
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
+  // What the bots said to each other this turn (agentTalk.ts), kept with the reply.
+  const talks: AgentTalk[] = [];
 
   const memory = new DbMemory(sql, userId, jobId || sessionId);
 
@@ -1244,29 +1271,35 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (!req.agent) {
     try { readyForRoster = await readyAgents(sql, userId); } catch { readyForRoster = []; }
   }
-  // The Hive (hive.ts): the two ways one agent asks another. An agent's turn may ask BeeZilla for
-  // what is outside its job; BeeZilla's own turn may ask one of the person's agents, but only when
-  // the message is about one of them. It is decided here, before the prompt is written, because the
-  // prompt only mentions a tool that is really offered (a sentence that says "call ask_bzilla" over
-  // a tool list that does not have it is how a model ends up saying it asked when it did not).
-  // A spoken turn on the voice lane has no tools at all, and sending it to the text lane for a
-  // possible question would slow every spoken conversation with an agent, so it offers neither.
+  // Bots asking each other (agentTalk.ts). An agent's turn may ask BeeZilla for what is outside its
+  // job; any turn, BeeZilla's or an agent's, may ask another of the person's agents, but only when
+  // the message is about one of them (owner, 2026-11-30: "Make it so that bots can speak with one
+  // another"). It is decided here, before the prompt is written, because the prompt only mentions a
+  // tool that is really offered (a sentence that says "call ask_bzilla" over a tool list that does
+  // not have it is how a model ends up saying it asked when it did not). A spoken turn on the voice
+  // lane has no tools at all, and sending it to the text lane for a possible question would slow
+  // every spoken conversation with an agent, so it offers neither.
   const spokenLane = surface === "voice" && !!req.speech && voiceAvailable();
-  let hiveAgents = readyForRoster;
-  if (!req.agent && readyForRoster.length > ROSTER_LINES) {
-    // The roster BeeZilla is shown stops at twenty agents; the person may name the thirtieth.
+  let talkAgents = readyForRoster;
+  if (req.agent ? Boolean(req.agent.role) && !spokenLane : readyForRoster.length > ROSTER_LINES) {
+    // An agent is told about the others only when it may ask them, so its list is read here; and the
+    // roster BeeZilla is shown stops at twenty agents, while the person may name the thirtieth.
     const all = await readyNames(sql, userId);
-    if (all.length) hiveAgents = all;
+    if (all.length) talkAgents = all;
   }
   // BeeZilla the orchestrator (orchestrate.ts): on her own written turn, when the person asks for a
-  // new agent, she is offered make_agent and told how to use it. Decided with the Hive's tools, for
+  // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
   const hive = {
-    ...hiveOffer({ agent: req.agent, ready: hiveAgents, message, spoken: spokenLane }),
+    ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
   };
+  // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
+  const peers = req.agent && hive.askAgent
+    ? talkAgents.filter((a) => a.role && (a.id ? a.id !== req.agent!.id : a.name !== req.agent!.name))
+    : [];
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
-  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent);
+  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
@@ -2074,11 +2107,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // always-on tool list forced every chat turn onto the buffered path (a
   // non-empty tool list is what disables streaming), which is the 12s answer.
   // Web lookups are already handled by the deterministic research pre-pass.
-  // The Hive's tools (hive.ts) are the exception, and only on the turns that are offered one:
-  // an agent's turn, and a BeeZilla turn about one of the person's agents. Those turns carry
-  // them (alone, when nothing else is offered), which makes them buffered instead of streamed:
-  // an agent that can ask for help pays that price, accepted. Every other turn offers none and
-  // is exactly what it was.
+  // The asking tools (agentTalk.ts) are the exception, and only on the turns that are offered one:
+  // an agent's turn, and a turn about another of the person's agents. Those turns carry them
+  // (alone, when nothing else is offered), which makes them buffered instead of streamed: a bot
+  // that can ask another pays that price, accepted. Every other turn offers none and is exactly
+  // what it was.
   const loopTools = wantsToolSurface
     ? (offeredTools(toolCtx) as unknown[])
     : (offeredHiveTools(toolCtx) as unknown[]);
@@ -2245,22 +2278,39 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined });
       } catch (err) {
         // A model that refuses a tool list must not cost the person their agents. When the only
-        // tools on this turn were the Hive's (an ordinary chat turn used to carry none), a request
+        // tools on this turn were the asking ones (an ordinary chat turn used to carry none), a request
         // the model rejected as malformed is answered once more as the ordinary turn it used to be.
         // A turn with its own reason for tools is not one of those (wantsToolSurface: a document,
         // a browser job, a paper's cards…): without its tool it could only claim the work.
         const onlyHive = loopTools.length > 0 && !wantsToolSurface;
         if (!onlyHive || !/LLM request failed \((400|404|415|422)\)/.test(err instanceof Error ? err.message : "")) throw err;
-        console.warn("[buzzy/hive] the model rejected the delegation tools; answering this turn without them");
+        console.warn("[buzzy/agent-talk] the model rejected the asking tools; answering this turn without them");
         reply = await chatCompletionFull(messages, { model: routedModel, maxTokens: 4096 });
       }
       llmMs = Date.now() - llmStarted;
     }
 
-    // How many times this turn has asked someone else (the Hive, hive.ts). A turn may ask at most
-    // HIVE_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
+    // How many times this turn has asked someone else (agentTalk.ts). A turn may ask at most
+    // TALK_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
     // loop allows three rounds, and one round may carry several calls.
     const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0 };
+    // One bot asking another, as it happens (agentTalk.ts): the page hears it (req.onTalk) and the
+    // conversation's Idea Board gets a card that says who asked whom, with their faces, one card for
+    // each exchange (asked twice, two cards). What was said is kept with the reply (`talks`).
+    const onTalk = (e: TalkEvent) => {
+      req.onTalk?.(e);
+      const card = { kind: "skill" as const, id: `talk:${e.thread}`, title: talkTitle(e.from, e.to), parent: "agent" };
+      if (e.state === "asking") {
+        req.onFlow?.({ ...card, state: "running", detail: `${e.from.name}: ${e.question.slice(0, 600)}` });
+      } else if (e.state === "answered") {
+        // The board rewrites a card's words only while it is running (whiteboard.js flow), so the
+        // answer goes up as the last running step, and then the card is done.
+        req.onFlow?.({ ...card, state: "running", detail: `${e.from.name}: ${e.question.slice(0, 600)}\n${e.to.name}: ${e.answer.slice(0, 1400)}` });
+        req.onFlow?.({ ...card, state: "done" });
+      } else {
+        req.onFlow?.({ ...card, state: "failed", detail: `${e.to.name} could not be reached, so there was no answer.` });
+      }
+    };
     // Bounded model-paced loop: execute render_document calls and feed the
     // result back until the model returns a final answer or we hit the cap.
     // A browser turn's rounds build on each other (make the song, then post it): each round sees
@@ -2298,10 +2348,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           continue;
         }
         if (tc.name === "ask_bzilla" || tc.name === "ask_agent") {
-          if (asked.total >= HIVE_MAX_PER_TURN || asked[tc.name]! >= HIVE_MAX_PER_TURN) {
+          if (asked.total >= TALK_MAX_PER_TURN || asked[tc.name]! >= TALK_MAX_PER_TURN) {
             followUpMessages.push({
               role: "user",
-              content: `tool_refused (${tc.name}): one turn may ask at most ${HIVE_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`,
+              content: `tool_refused (${tc.name}): one turn may ask at most ${TALK_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`,
             });
             await recordToolCall(sql, {
               userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -2329,8 +2379,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         }
 
         req.onTool?.({ name: tc.name, state: "running" });
-        // BeeZilla's browser shows on the board as its globe (browserRun.ts), not as a second card.
-        if (tc.name !== "use_browser") req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: "running" });
+        // BeeZilla's browser shows on the board as its globe (browserRun.ts), not as a second card, and
+        // one bot asking another as a card that says who asked whom (onTalk below), not as "Ask an agent".
+        if (tc.name !== "use_browser" && !TALK_TOOLS.has(tc.name)) req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: "running" });
         // Every tool runs inside its declared wall clock (toolRegistry).
         // A slow tool becomes a named failure instead of a stalled turn.
         const run = await withToolBudget(
@@ -2745,8 +2796,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             }
             if (tc.name === "make_agent") {
               // BeeZilla makes the person a new agent (orchestrate.ts): a real row, in the sidebar at
-              // once, with a line in the Hive. Only on her own turn; the person's message is kept as
-              // the new agent's instructions (their own words about its job).
+              // once. Only on her own turn; the person's message is kept as the new agent's
+              // instructions (their own words about its job).
               if (req.agent) return { message: "make_agent is only for BeeZilla's own conversation.", errorCode: "refused" };
               const made = await makeAgent(sql, userId, {
                 name: content.name, job: content.job, subjects: content.subjects,
@@ -2757,23 +2808,28 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               return { message: text, bytes: text.length };
             }
             if (tc.name === "ask_bzilla" || tc.name === "ask_agent") {
-              // The Hive (hive.ts): ONE completion with no tools, so nothing here can ask again, and the
-              // question and its answer are written to the log once the answer is in. A model that fails
-              // or is too slow comes back as plain words, never as an exception, and nothing is logged.
-              // The nested call is sent to the model this turn was routed to, on the person's own key
-              // when the turn runs on it.
+              // One bot asks another (agentTalk.ts): ONE completion with no tools, so nothing here can
+              // ask again, and the exchange is kept in this conversation once the answer is in. A model
+              // that fails or is too slow comes back as plain words, never as an exception, and nothing
+              // is kept. The nested call is sent to the model this turn was routed to, on the person's
+              // own key when the turn runs on it. While it runs the page shows both bots' faces (onTalk).
               if (tc.name === "ask_bzilla") {
                 if (!req.agent) return { message: "ask_bzilla is only for an agent's own conversation.", errorCode: "refused" };
-                const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId, model: routedModel });
+                const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId, model: routedModel, onTalk });
                 if (!answer.ok) return { message: `ask_bzilla could not ask: ${answer.message}`, errorCode: answer.code };
+                if (answer.talk) talks.push(answer.talk);
                 const text = clampResult("ask_bzilla", answer.text);
                 return {
                   message: `ask_bzilla answered: ${sentence(text)} Tell the person what BeeZilla said, in your own words, as the agent you are.`,
                   bytes: text.length,
                 };
               }
-              const answer = await askAgent(sql, userId, { agentRef: String(content.agent ?? ""), question: String(content.question ?? ""), sessionId, model: routedModel });
+              const answer = await askAgent(sql, userId, {
+                agentRef: String(content.agent ?? ""), question: String(content.question ?? ""),
+                asker: req.agent ?? null, sessionId, model: routedModel, onTalk,
+              });
               if (!answer.ok) return { message: `ask_agent could not ask: ${answer.message}`, errorCode: answer.code };
+              if (answer.talk) talks.push(answer.talk);
               const text = clampResult("ask_agent", answer.text);
               const who = answer.agentName ?? "The agent";
               return {
@@ -2787,7 +2843,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
         toolLog.push({ name: tc.name, ms: run.ms ?? 0, ok: run.ok, code: run.ok ? undefined : "failed" });
         req.onTool?.({ name: tc.name, state: run.ok ? "done" : "failed", ms: run.ms ?? 0 });
-        if (tc.name !== "use_browser") req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: run.ok ? "done" : "failed" });
+        if (tc.name !== "use_browser" && !TALK_TOOLS.has(tc.name)) req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: run.ok ? "done" : "failed" });
         if (!run.ok) {
           followUpMessages.push({
             role: "user",
@@ -3647,6 +3703,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   if (artifacts.length) response.artifacts = artifacts;
 
+  if (talks.length) response.talks = talks;
   if (toolLog.length) {
     response.tools = toolLog;
     // Honest empty state: when the reason a capability did not run is OUR

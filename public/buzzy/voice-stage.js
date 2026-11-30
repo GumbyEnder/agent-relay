@@ -373,15 +373,15 @@
   window.__bzTurnDone = function (data) {
     running = {};
     if (!data) { paintFace(); return; }
-    // An agent asked BeeZilla, or she asked one: the Hive window (agents.js), if it is open,
-    // reads what was said without waiting for its next look.
-    if ((data.tools || []).some(function (t) { return t && /^ask_(bzilla|agent)$/.test(t.name); })) {
-      try { window.dispatchEvent(new CustomEvent("bz:hive")); } catch (_) { /* old browsers */ }
+    // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
+    // again, so this conversation shows there at once with both faces.
+    if (Array.isArray(data.talks) && data.talks.length) {
+      try { window.dispatchEvent(new CustomEvent("bz:talked")); } catch (_) { /* old browsers */ }
     }
     // BeeZilla made a new agent (make_agent, orchestrate.ts): the strip reads the list again so it
-    // shows up at once, and the Hive has a line about it.
+    // shows up at once.
     if ((data.tools || []).some(function (t) { return t && t.name === "make_agent"; })) {
-      try { window.dispatchEvent(new CustomEvent("bz:agents")); window.dispatchEvent(new CustomEvent("bz:hive")); } catch (_) { /* old browsers */ }
+      try { window.dispatchEvent(new CustomEvent("bz:agents")); } catch (_) { /* old browsers */ }
     }
     var outs = [];
     (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });

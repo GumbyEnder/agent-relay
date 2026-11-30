@@ -24,9 +24,8 @@
  *     shows agents and colonies in (see "Colonies" below);
  *   - the rows (buzzy_agents, migration 0065; buzzy_agent_colonies, migration 0066) and
  *     the route /api/buzzy/agents;
- *   - two short notes for the Hive (hive.ts, migration 0083): one when an agent takes on a
- *     job, one when a colony is made. Everything else the Hive holds (an agent asking
- *     BeeZilla, BeeZilla asking an agent) lives in hive.ts, which reads this file.
+ *   - what the agents say to each other (one asking another for help) lives in agentTalk.ts,
+ *     which reads this file; it is kept in the conversation it was said in.
  *
  * BeeZilla herself is never a row. The sidebar always starts with her, she cannot be
  * renamed, moved, grouped or deleted, and a conversation with no agent is hers (BZILLA
@@ -165,6 +164,8 @@ export interface AgentTurn {
   role: string;
   instructions: string;
   face: string;
+  /** Its Zilla (bee, bunny, monkey…), when known: the face it shows before it has an emoji of its own. */
+  creature?: string;
 }
 
 /** The most colonies one person keeps. Each holds an agent, so this is a roof, not a plan. */
@@ -311,11 +312,11 @@ function line(v: unknown, max: number, noTags = false): string {
 const REPLACEMENT = String.fromCharCode(0xfffd);
 
 /**
- * Free text that may run to a few paragraphs (what an agent and BeeZilla say to each other in
- * the Hive): cleaned as line() cleans a line, with no control characters and no half of an
- * emoji, and cut at `max` whole characters, but the line breaks stay (the Hive window shows
- * them as written). Spaces at the end of a line go, other white space is one space, and no
- * more than one blank line runs on.
+ * Free text that may run to a few paragraphs (what one agent asks another, and the answer, kept in
+ * the conversation it was said in: agentTalk.ts): cleaned as line() cleans a line, with no control
+ * characters and no half of an emoji, and cut at `max` whole characters, but the line breaks stay
+ * (the conversation shows them as written). Spaces at the end of a line go, other white space is
+ * one space, and no more than one blank line runs on.
  */
 export function cleanBody(v: unknown, max: number): string {
   let s = typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
@@ -608,7 +609,7 @@ function confirmation(role: string, hadJob: boolean): string {
 
 /**
  * The one sentence an agent is told when it may ask BeeZilla for help (the ask_bzilla tool,
- * hive.ts). It is only ever in the prompt of a turn that really offers the tool: telling a
+ * agentTalk.ts). It is only ever in the prompt of a turn that really offers the tool: telling a
  * model to "call ask_bzilla" over a tool list that does not have it is how it ends up
  * saying it asked when it did not, so the prompt and the tool list are decided together.
  */
@@ -617,13 +618,34 @@ const ASK_BZILLA_SENTENCE =
   "Never say you did something you did not.";
 
 /**
+ * What an agent is told when it may ask one of the person's other agents itself (the ask_agent
+ * tool, agentTalk.ts; owner, 2026-11-30: "Make it so that bots can speak with one another"): how
+ * to ask, the rule that it may only say another agent answered when the tool returned the answer
+ * this turn, and who the others are (names and jobs are the person's words, so they are data).
+ * Like the sentence above, only ever in the prompt of a turn that really offers the tool. '' with
+ * nobody else to ask.
+ */
+export function askPeersBlock(peers: ReadyAgent[]): string {
+  const others = peers.filter((a) => a && a.name && a.role);
+  if (!others.length) return "";
+  const shown = others.slice(0, ROSTER_LINES).map((a) => `- ${a.name}: helps with ${a.role}`);
+  const more = others.length > ROSTER_LINES ? `\n- …and ${others.length - ROSTER_LINES} more.` : "";
+  return (
+    ` You can also ask one of the person's other agents something that is its job: call ask_agent with its name and your ` +
+    `question, then tell the person which agent answered and what it said. Only say another agent answered if ask_agent ` +
+    `returned its answer this turn. The person's other agents (names and jobs are what the person typed):\n${shown.join("\n")}${more}`
+  );
+}
+
+/**
  * The part of the system prompt for a turn spoken by an agent: who it is and what its
  * job is. What the person wrote about the job is quoted as theirs: it describes the job
  * and never changes the rules above it. `canAsk` is true only on a turn that offers the
- * agent the ask_bzilla tool (see hive.ts), and adds the sentence that says how to use it;
- * an agent that has no job yet has nothing to ask for and is never given it.
+ * agent the ask_bzilla tool (see agentTalk.ts), and adds the sentence that says how to use it;
+ * `peers` are the person's other agents it is offered ask_agent for on this turn (none on a turn
+ * that does not offer it). An agent that has no job yet has nothing to ask for and is given neither.
  */
-export function agentIdentityBlock(agent: AgentTurn, canAsk = false): string {
+export function agentIdentityBlock(agent: AgentTurn, canAsk = false, peers: ReadyAgent[] = []): string {
   const name = agent.name || "your agent";
   if (!agent.role) {
     return (
@@ -643,7 +665,8 @@ export function agentIdentityBlock(agent: AgentTurn, canAsk = false): string {
     `(don't introduce yourself as BeeZilla). If they ask for something that belongs to another part of their life, say so in ` +
     `one short sentence and tell them BeeZilla, their executive assistant who looks after all their agents, can take it; ` +
     `don't refuse to talk to them. Be warm, brief and practical.` +
-    (canAsk ? ` ${ASK_BZILLA_SENTENCE}` : ``)
+    (canAsk ? ` ${ASK_BZILLA_SENTENCE}` : ``) +
+    askPeersBlock(peers)
   );
 }
 
@@ -662,6 +685,8 @@ export function personaFor(agent: { name: string } | null | undefined, basePerso
 
 /** The few things BeeZilla needs to know about each of the person's agents. */
 export interface ReadyAgent {
+  /** Its id, where the list was read with it (agentTalk.ts readyNames): how an agent knows itself in the list. */
+  id?: string;
   name: string;
   role: string;
   /** The colony it sits in, when it is in one: the person's own words for it. */
@@ -669,7 +694,7 @@ export interface ReadyAgent {
 }
 
 /** How many agents BeeZilla is told about by name in her own prompt; the rest are counted. Exported so
- *  the Hive knows when the list she was shown is not the whole list. */
+ *  agentTalk.ts knows when the list she was shown is not the whole list. */
 export const ROSTER_LINES = 20;
 
 /** The person's words, as data: in double quotes, any double quote of theirs turned into a single one. */
@@ -685,7 +710,7 @@ const quoted = (s: string) => `"${String(s).replace(/"/g, "'")}"`;
  * rules), then the agents on their own, one line each. A person with no colonies gets the
  * text they have always got, byte for byte.
  *
- * `canAsk` is true only on a turn that offers BeeZilla the ask_agent tool (hive.ts: the
+ * `canAsk` is true only on a turn that offers BeeZilla the ask_agent tool (agentTalk.ts: the
  * message names one of these agents, or is about its job). Then the closing caution is
  * replaced by how to ask, and by the rule that she may only say an agent answered when the
  * tool returned its answer this turn. Everywhere else (the default) the caution is the one
@@ -735,17 +760,19 @@ export function agentsRosterBlock(agents: ReadyAgent[], canAsk = false): string 
  * section that follows it (the agent's job, or BeeZilla's agent list). A person with no
  * agents gets { persona: basePersona, section: "" }, byte for byte.
  *
- * `canAsk` says that this turn offers the delegation tool that belongs to the speaker (the Hive,
- * hive.ts): ask_bzilla when an agent is speaking, ask_agent when BeeZilla is. False by default,
- * which is every turn that offers none, and then the text is exactly what it was before.
+ * `canAsk` says that this turn offers the tool that belongs to the speaker (agentTalk.ts):
+ * ask_bzilla when an agent is speaking, ask_agent when BeeZilla is. `peers`, for an agent's turn
+ * only, are the person's other agents it is offered ask_agent for. Both are off by default, which
+ * is every turn that offers none, and then the text is exactly what it was before.
  */
 export function agentPromptParts(
   agent: AgentTurn | null | undefined,
   basePersona: string,
   ready: ReadyAgent[],
   canAsk = false,
+  peers: ReadyAgent[] = [],
 ): { persona: string; section: string } {
-  if (agent) return { persona: personaFor(agent, basePersona), section: agentIdentityBlock(agent, canAsk) };
+  if (agent) return { persona: personaFor(agent, basePersona), section: agentIdentityBlock(agent, canAsk, peers) };
   return { persona: basePersona, section: agentsRosterBlock(ready, canAsk) };
 }
 
@@ -1111,55 +1138,6 @@ export async function deleteAgent(sql: Sql, userId: string, id: string): Promise
   return true;
 }
 
-// ── Notes for the Hive ──────────────────────────────────────────────────────
-//
-// The Hive window (hive.ts) shows what the agents asked each other, and among it a short
-// note whenever something happens to them that the person would want to see in that
-// history: an agent takes on a job, a colony is made. Both are written from this file, after
-// the work they describe is already done, and neither can ever stop it: a note that cannot be
-// written (the table is missing on an older database, the write fails) is dropped, and the
-// call that asked for it goes on exactly as it would have.
-//
-// hive.ts is loaded here when the first note is written, not when this file is. It reads this
-// file (the persona, the roster, the agents' jobs) and it loads the model client, which takes
-// its address from the environment as it is first loaded; this file is loaded by tests, and by
-// anything else that needs only the agents, long before that matters. A note is the end of a
-// call, so loading hive.ts on first use costs the call nothing it was waiting for.
-
-/** The most agent names a colony's note lists; the rest are counted. */
-const NOTE_NAMES = 6;
-
-async function hiveNote(
-  sql: Sql,
-  userId: string,
-  who: { id: string; name: string },
-  body: string,
-  sessionId?: string | null,
-): Promise<void> {
-  try {
-    const { noteHive } = await import("./hive");
-    await noteHive(sql, userId, who, body, sessionId);
-  } catch (err) {
-    console.warn("[buzzy/agents] a note for the Hive was dropped:", err instanceof Error ? err.message : err);
-  }
-}
-
-/** "A colony was made: Travel (Bullzilla, Bunnyzilla)" for a colony that has just been made. */
-async function noteColony(sql: Sql, userId: string, colony: Colony): Promise<void> {
-  try {
-    const inside = await sql<{ name: string }>`
-      SELECT name FROM buzzy_agents
-      WHERE user_id = ${userId} AND colony_id = ${colony.id}
-      ORDER BY pos ASC, created_at ASC, id ASC
-    `;
-    const names = inside.map((r) => r.name);
-    const listed = names.slice(0, NOTE_NAMES).join(", ") + (names.length > NOTE_NAMES ? `, and ${names.length - NOTE_NAMES} more` : "");
-    await hiveNote(sql, userId, { id: BZILLA.id, name: BZILLA.name }, `A colony was made: ${colony.name} (${listed})`);
-  } catch (err) {
-    console.warn("[buzzy/agents] a note for the Hive was dropped:", err instanceof Error ? err.message : err);
-  }
-}
-
 export type IdentityResult =
   | { ok: true; saved: true; agent: Agent; reply: string }
   | { ok: true; saved: false; reply: string }
@@ -1200,12 +1178,10 @@ export async function setIdentity(
   }
 
   const sid = typeof sessionId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(sessionId) ? sessionId : "";
-  // The conversation the exchange was kept in, when there was one and it is the person's.
-  let keptIn: string | null = null;
+  // The exchange is kept in the conversation, when there was one and it is the person's.
   if (sid && said) {
     const mine = await sql<{ id: string }>`SELECT id FROM buzzy_sessions WHERE id = ${sid} AND user_id = ${userId}`;
     if (mine.length) {
-      keptIn = sid;
       const before = await sql<{ n: number }>`
         SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = ${userId} AND session_id = ${sid}
       `;
@@ -1231,9 +1207,6 @@ export async function setIdentity(
       `;
     }
   }
-  // The Hive remembers when an agent was given its job ("Bunnyzilla took on a job: calendars").
-  // Only a job that was really saved; words with no job in them change nothing and say nothing.
-  if (saved) await hiveNote(sql, userId, { id: saved.id, name: saved.name }, `${saved.name} took on a job: ${saved.role}`, keptIn);
   return saved ? { ok: true, saved: true, agent: saved, reply } : { ok: true, saved: false, reply };
 }
 
@@ -1715,10 +1688,8 @@ const refuse = (r: Refusal): AgentsReply => reply(r.status, { ok: false, error: 
  *   PATCH /<id>              change: { name?, color?, size?, role?, instructions?, face?, look?, creature?, domains? }
  *   DELETE /<id>             remove it (a colony that loses its last agent goes too)
  *   POST /<id>/identity      tell it its job: { text, sessionId? } → { saved, agent?, reply }
- *                            (a job that was saved leaves a note in the Hive: "<Name> took on a job: <job>")
  *
  *   POST /colonies           make one from a drop: { name?, purpose?, agents: [id, …] } → 201 { colony, layout, colonies, agents }
- *                            (and a note in the Hive: "A colony was made: <name> (<its agents>)")
  *   PATCH /colonies/<id>     change: { name?, purpose?, open? } → { colony }
  *   DELETE /colonies/<id>    ungroup it: its agents stand on their own, in its place → { layout, colonies, agents }
  *   PUT  /layout             the whole order and who is in which colony:
@@ -1761,7 +1732,6 @@ export async function agentsRoute(
       if (method !== "POST") return reply(405, { ok: false, error: "Use POST.", code: "method_not_allowed" });
       const made = await createColony(sql, userId, obj);
       if (!made.ok) return refuse(made);
-      await noteColony(sql, userId, made.colony);
       return reply(201, { ok: true, colony: made.colony, layout: made.layout, colonies: made.colonies, agents: made.agents });
     }
     const cid = parts[1]!;

@@ -735,7 +735,7 @@ const CHANGE_SOFTWARE =
 const CODE_WORDS = /\b(fix (the|a|this) bug|debug (my|the|this)|refactor|deploy (my|the|this)|code monkey)\b/i;
 /**
  * A question put to Code Monkey through BeeZilla ("Please ask Code Monkey what is on its list
- * today") is the Hive's ask_agent, answered inside the turn: the agent's name alone is not an
+ * today") is ask_agent (agentTalk.ts), answered inside the turn: the agent's name alone is not an
  * order for code. Its name is taken out of such a question before the code words are read, so
  * "ask Code Monkey to fix the login", "Code Monkey, fix the bug" and a question that also orders
  * software ("ask Code Monkey if it can build me a website") still count.

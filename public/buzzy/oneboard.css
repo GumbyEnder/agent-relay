@@ -283,6 +283,8 @@ a.ob-item { text-decoration: none; }
 }
 .ob-item-main { flex: 1 1 auto; min-width: 0; }
 .ob-item-title { margin: 0; font-weight: 700; font-size: 0.95rem; color: #f2f2f2; }
+/* A conversation where bots talked to each other: their faces before its title (agents.js draws them). */
+.ob-item-title .ob-faces { display: inline-flex; margin-right: 0.45rem; vertical-align: -0.3em; }
 .ob-item-sub { margin: 3px 0 0; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
 .ob-item-tools { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .ob-item-tools button {

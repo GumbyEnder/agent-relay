@@ -183,15 +183,24 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    productivity", "…fun and hobbies"). Onto a colony adds to it; between two rows reorders; out
    to a gap leaves. A colony opens and closes like a folder and can be ungrouped (its agents
    stay). Dragging is never the only way: an agent's Edit window has a Colony choice.
-8. The Hive (owner: "When it scrolls above Bzilla, you see something called Hive… you can see
-   your agents talking to each other to get things done, agent-to-agent chat, and observe it
-   happening in the background: a window of chats that say 'Bunnyzilla asked Bzilla for
-   this.'"): the first row of the strip, above BeeZilla and scrolled out of sight; a small
-   "Hive" label at the top of the strip says it is there and scrolls to it. It opens a window
-   beside the strip (not a modal: the page behind stays usable) that lists who asked whom and
-   what came back, and updates while it is open. Only Esc or its X closes it; its corner
-   resizes it. BeeZilla manages the agents and can talk across all of them, so the asking
-   goes through her: an agent calls ask_bzilla, and she calls ask_agent.
+8. Bots talking to each other are kept in sessions, with both faces (owner, 2026-11-30: "We are
+   going to destroy the future where the agents can see the chats they have with one another in
+   something called hive above the bots -- instead we will keep these in sessions -- Make it so
+   that bots can speak with one another, and that when they do, they see each other's face. Like
+   not the bots, but you will see in the session. The two faces of a box that spoke to each other
+   in session onboard."). This replaced the Hive (2026-11-21: a row above BeeZilla that opened a
+   window of every chat the agents had). Now:
+   - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
+     agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
+     tools inside it, at most twice a turn, and only when the person's words are about the other
+     bot (agentTalk.ts).
+   - In the conversation, the exchange sits just before the reply it was asked for: the asker's
+     face beside its question, the other bot's face beside its answer. It shows live while the
+     other bot thinks, comes back when the conversation is reopened, and drags onto the Idea Board.
+   - On the conversation's Idea Board, a card says who asked whom ("🗓️ Bunnyzilla asked 🐝 BeeZilla").
+   - Every list of sessions shows the faces of the bots that spoke in one, its own bot first: the
+     bot's panel, Talk's sessions drawer and the History tab. A session is listed under each bot
+     that spoke in it, not only the one it belongs to.
 9. More Zillas arrive as files: a picture named `<creature>.webp` (and `<creature>-<colour>.webp`
    for each colour) in `public/buzzy/zillas`, and one line in the roster in agents.ts. The
    colour versions there now are stand-ins made from the owner's starter picture
@@ -225,7 +234,7 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
 14. BeeZilla makes agents too (owner: "Bzilla is an orchestrator agent that can create new
     sub-agents itself, not only the human, give them defined domains of expertise"): ask her for
     a new agent and she makes it (the make_agent tool, orchestrate.ts) with a name, a job and the
-    folders it works in. It appears in the strip at once and the Hive notes it. She is offered the
+    folders it works in. It appears in the strip at once. She is offered the
     tool only when the person asks for an agent, and may not say she made one unless she did.
 
 ## The brain: one tree for everything that is kept

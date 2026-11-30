@@ -72,15 +72,16 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
       WHERE a.user_id = ${userId}
       ORDER BY c.pos ASC, c.created_at ASC, a.pos ASC, a.created_at ASC`;
   } catch { seats = []; }
-  // What the agents asked each other and what came back, kept by the Hive (0083): their own
-  // agents' words, so they leave with them. The kept lines only (the newest 2000), oldest first;
-  // an older database without the table exports none.
-  let hive: any[] = [];
+  // What their agents said to each other (one asking another, and the answer: agentTalk.ts), kept
+  // in the conversation it was said in (0083, read per conversation since 0087): their own agents'
+  // words, so they leave with them, each with its conversation. Oldest first; an older database
+  // without the table exports none.
+  let talk: any[] = [];
   try {
-    hive = await sql`
-      SELECT created_at, from_name, to_name, kind, body
-      FROM buzzy_hive_messages WHERE user_id = ${userId} ORDER BY id ASC LIMIT 2000`;
-  } catch { hive = []; }
+    talk = await sql`
+      SELECT created_at, session_id, from_name, to_name, kind, body
+      FROM buzzy_hive_messages WHERE user_id = ${userId} ORDER BY id ASC LIMIT 20000`;
+  } catch { talk = []; }
   // The brain (0084): the folders the person made and where they moved things themselves. What the
   // tidy decided is not theirs to keep (it is worked out again from what they have).
   let brainPlaces: any[] = [];
@@ -128,9 +129,10 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
       ...brainPlaces.map((p: any) => ({ kind: "thing you moved", path: "brain/" + p.path, thing: p.item })),
     ]));
   }
-  if (hive.length) {
-    zip.file("zilla_hive.csv", toCsv(hive.map((m: any) => ({
+  if (talk.length) {
+    zip.file("zilla_talk.csv", toCsv(talk.map((m: any) => ({
       time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at,
+      conversation: m.session_id ?? "",
       from: m.from_name, to: m.to_name, kind: m.kind, text: m.body,
     }))));
   }
@@ -230,7 +232,7 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_agent_seed: "DELETE FROM buzzy_agent_seed WHERE user_id = $1 RETURNING 1",
   // The colonies those agents are grouped into (0066), with the purpose the person wrote for each.
   buzzy_agent_colonies: "DELETE FROM buzzy_agent_colonies WHERE user_id = $1 RETURNING 1",
-  // What the agents asked each other and what came back (0083), the Hive's whole log.
+  // What the agents asked each other and what came back (0083), in every conversation.
   buzzy_hive_messages: "DELETE FROM buzzy_hive_messages WHERE user_id = $1 RETURNING 1",
   // The brain (0084): where the person and the tidy filed things, the folders they made, which
   // folders their turns were about, when it was last tidied, and the marker for Code Monkey.

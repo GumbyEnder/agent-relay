@@ -14,10 +14,12 @@
  *   - A declared-but-not-offered tool returns a plain-language refusal naming
  *     why, so the reply can say "not yet, because …" instead of "can't".
  *   - Adding a tool means adding ONE entry here plus its executor branch.
- *   - The Hive's two tools (ask_bzilla, ask_agent: one agent asking another, hive.ts) are
- *     never in the always-on list. They have their own gate, "hive", and are offered only
- *     when the turn says so (ToolContext.hive): an agent's turn is offered the first, a
- *     BeeZilla turn that is about one of the person's agents the second.
+ *   - The two tools one bot asks another with (ask_bzilla, ask_agent, agentTalk.ts) are never
+ *     in the always-on list. They have their own gate, "hive" (named for the Hive window that
+ *     once showed these exchanges; they are kept in their conversation now), and are offered
+ *     only when the turn says so (ToolContext.hive): an agent's turn is offered the first, and
+ *     the second on any turn, BeeZilla's or an agent's, that is about another of the person's
+ *     agents.
  */
 
 import { CALCULATE_TOOL } from "./calc";
@@ -33,7 +35,7 @@ import { GENERATE_MUSIC_TOOL } from "./music";
 import { GENERATE_VIDEO_TOOL } from "./video";
 import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
-import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./hive";
+import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
 
 /**
@@ -47,7 +49,7 @@ import { MAKE_AGENT_TOOL } from "./orchestrate";
  * paper: only while a paper is on the job — the confirmed-lines check (CR-21) and the
  * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
  * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
- * hive: offered only on a turn whose ToolContext.hive says so (the Hive's two delegation tools).
+ * hive: offered only on a turn whose ToolContext.hive says so (the tools one bot asks another with, and make_agent).
  * Neither is egress: a delegation IS the turn's own model call (one completion, no tools), and
  * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
  * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
@@ -58,7 +60,7 @@ export type ToolCost = "free" | "metered";
  * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
  * starts-work: hands a job to agents (Code Monkey's board); it can be stopped, so it is a two-way door.
  * writes-account: writes the owner's own account (the Talk board) — nothing outbound, no money, no plan.
- * writes-own-rows: it changes only the person's own rows (make_agent: a new agent and a Hive line).
+ * writes-own-rows: it changes only the person's own rows (make_agent: a new agent).
  */
 export type ToolSideEffect = "read-only" | "render-to-memory" | "acts-on-websites" | "writes-account" | "writes-own-rows" | "starts-work";
 
@@ -85,11 +87,11 @@ export interface ToolPolicy {
   hiveFlag?: keyof HiveFlags;
 }
 
-/** Which of the Hive's two tools a turn is offered (hive.ts decides; see hiveOffer). */
+/** Which of the "hive" gate's tools a turn is offered (agentTalk.ts decides the two asking tools; see talkOffer). */
 export interface HiveFlags {
   /** An agent's turn may ask BeeZilla. */
   askBzilla?: boolean;
-  /** BeeZilla's turn may ask one of the person's agents. */
+  /** The turn (BeeZilla's, or an agent's) may ask another of the person's agents. */
   askAgent?: boolean;
   /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
   makeAgent?: boolean;
@@ -320,12 +322,13 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     sideEffects: "render-to-memory",
     withheldReason: "the deliverable is not ready yet — same gate as the document.",
   },
-  // ── The Hive: one agent asking another (hive.ts) ─────────────────────
-  // Owner, 2026-11-21: agents "talking to each other to get things done". Each call is ONE
-  // model completion with no tools (so depth is one, nothing can chain) and writes the
-  // question and its answer to the Hive log. It spends model tokens, but it is NOT egress:
-  // it is the turn's own model call, and Lockdown already says messages still reach the AI
-  // provider — so Lockdown leaves it on. They write only to the person's own log.
+  // ── One bot asking another (agentTalk.ts) ────────────────────────────
+  // Owner, 2026-11-21: agents "talking to each other to get things done"; 2026-11-30: "Make it
+  // so that bots can speak with one another". Each call is ONE model completion with no tools
+  // (so depth is one, nothing can chain) and keeps the question and its answer in the
+  // conversation it was asked in. It spends model tokens, but it is NOT egress: it is the
+  // turn's own model call, and Lockdown already says messages still reach the AI provider —
+  // so Lockdown leaves it on. They write only the person's own rows.
   // (The flags below are the product decision; these comments must keep saying the same thing.)
   {
     name: "ask_bzilla",
@@ -353,13 +356,13 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     sideEffects: "read-only",
     egress: false,
     withheldReason:
-      "only BeeZilla herself can ask one of the person's agents, and only when what the person said is about one of them (it names one, or is about its job), which this message is not.",
+      "BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent (it names it, or is about its job), which this message is not.",
   },
   // ── BeeZilla the orchestrator: she makes new agents (orchestrate.ts) ──
   // Owner, 2026-11-23: "Bzilla is an orchestrator agent that can create new sub-agents itself,
-  // not only the human." Same gate as the Hive's: offered only on BeeZilla's own written turn
-  // when the message asks for a new agent. It writes only the person's own rows (an agent, and
-  // a line in their Hive); no model call and nothing leaves BeeZilla, so Lockdown leaves it on.
+  // not only the human." Same gate as the asking tools': offered only on BeeZilla's own written turn
+  // when the message asks for a new agent. It writes only the person's own rows (an agent); no
+  // model call and nothing leaves BeeZilla, so Lockdown leaves it on.
   {
     name: "make_agent",
     schema: MAKE_AGENT_TOOL,
@@ -415,7 +418,7 @@ export interface ToolContext {
   diagram?: boolean;
   /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
   paper?: boolean;
-  /** The Hive's tools this turn is offered. Absent or false: none, which is every ordinary turn. */
+  /** The tools one bot asks another with (and make_agent) this turn is offered. Absent or false: none, which is every ordinary turn. */
   hive?: HiveFlags;
 }
 
@@ -444,9 +447,9 @@ export function offeredTools(ctx: ToolContext): unknown[] {
 }
 
 /**
- * Only the Hive's tools this turn is offered, for a turn that is not offered the others (no
- * draft gate, no document asked for): the schemas of ask_bzilla and ask_agent, whichever
- * ctx.hive allows, and [] when it allows neither.
+ * Only the "hive" gate's tools this turn is offered (ask_bzilla, ask_agent, make_agent), for a
+ * turn that is not offered the others (no draft gate, no document asked for): whichever ctx.hive
+ * allows, and [] when it allows none.
  */
 export function offeredHiveTools(ctx: ToolContext): unknown[] {
   return TOOL_POLICIES.filter((p) => p.gate === "hive" && allowed(p, ctx)).map((p) => p.schema);

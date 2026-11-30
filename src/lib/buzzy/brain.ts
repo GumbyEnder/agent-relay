@@ -40,6 +40,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { BZILLA, agentImage, listAgents, type Agent } from "./agents";
+import { facesFor, talkersIn, type TalkParty } from "./agentTalk";
 import {
   ASSET_KINDS,
   BRANCHES,
@@ -712,6 +713,12 @@ export interface SessionLine {
   summary: string;
   agentId: string;
   updatedAt: string;
+  /**
+   * The bots that spoke to each other in it (agentTalk.ts), its own bot first, when one asked
+   * another: the list shows their faces (owner, 2026-11-30: "you will see in the session… the two
+   * faces of a bot that spoke to each other"). Absent for a conversation where no bot asked another.
+   */
+  faces?: TalkParty[];
 }
 
 function crumbsOf(path: string, folders: BrainFolder[]): string[] {
@@ -775,15 +782,30 @@ export async function agentPanel(
   // Lit first, the most worked-in on top; then the rest in the tree's own A-to-Z order.
   const hot = folders.filter((f) => f.hot).sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
   const grey = folders.filter((f) => !f.hot);
+  // Its sessions: the conversations that are its own, and the ones it spoke in when another bot
+  // asked it something or it asked another (agentTalk.ts). Those are under each bot that spoke.
   const history = (await safe(() => isBz
     ? sql<{ id: string; title: string; summary: string | null; agent_id: string | null; updated_at: Date | string }>`
-        SELECT id, title, summary, agent_id, updated_at FROM buzzy_sessions
-        WHERE user_id = ${userId} AND agent_id IS NULL
-        ORDER BY updated_at DESC LIMIT 12`
+        SELECT s.id, s.title, s.summary, s.agent_id, s.updated_at FROM buzzy_sessions s
+        WHERE s.user_id = ${userId}
+          AND (s.agent_id IS NULL OR EXISTS (
+            SELECT 1 FROM buzzy_hive_messages h
+            WHERE h.user_id = s.user_id AND h.session_id = s.id AND h.kind = 'answer'
+              AND (h.from_id = ${BZILLA.id} OR h.to_id = ${BZILLA.id})))
+        ORDER BY s.updated_at DESC LIMIT 12`
     : sql<{ id: string; title: string; summary: string | null; agent_id: string | null; updated_at: Date | string }>`
-        SELECT id, title, summary, agent_id, updated_at FROM buzzy_sessions
-        WHERE user_id = ${userId} AND agent_id = ${agentId}
-        ORDER BY updated_at DESC LIMIT 12`)).map(toLine);
+        SELECT s.id, s.title, s.summary, s.agent_id, s.updated_at FROM buzzy_sessions s
+        WHERE s.user_id = ${userId}
+          AND (s.agent_id = ${agentId} OR EXISTS (
+            SELECT 1 FROM buzzy_hive_messages h
+            WHERE h.user_id = s.user_id AND h.session_id = s.id AND h.kind = 'answer'
+              AND (h.from_id = ${agentId} OR h.to_id = ${agentId})))
+        ORDER BY s.updated_at DESC LIMIT 12`)).map(toLine);
+  const talkers = await talkersIn(sql, userId, history.map((h) => h.id));
+  for (const h of history) {
+    const faces = facesFor({ id: h.agentId, name: "" }, talkers.get(h.id));
+    if (faces) h.faces = faces;
+  }
   return {
     agent: { id: isBz ? BZILLA.id : agent!.id, name: isBz ? BZILLA.name : agent!.name, color: isBz ? BZILLA.color : agent!.color, folder: bots.get(agentId) ?? "" },
     folders: [...hot, ...grey],

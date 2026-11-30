@@ -82,7 +82,7 @@ const strip = () => page.evaluate(() => {
     left: r ? Math.round(r.left) : null, width: r ? Math.round(r.width) : null,
     pad: getComputedStyle(document.documentElement).paddingLeft,
     head: document.querySelector("#bzHead")?.getBoundingClientRect().left ?? null,
-    names: [...document.querySelectorAll("#bzAgents .bzag-item:not(.bzag-hive)")].map((n) => n.getAttribute("aria-label")),
+    names: [...document.querySelectorAll("#bzAgents .bzag-item")].map((n) => n.getAttribute("aria-label")),
   };
 });
 const hop = async (path) => {
@@ -169,7 +169,7 @@ check("opening an agent's conversation from History brings the agent back", awai
 
 // 6. The plus: the next one, once.
 await page.locator("#bzAgents .bzag-add").click();
-await page.waitForFunction(() => document.querySelectorAll("#bzAgents .bzag-item:not(.bzag-hive)").length === 3, null, { timeout: 8000 });
+await page.waitForFunction(() => document.querySelectorAll("#bzAgents .bzag-item").length === 3, null, { timeout: 8000 });
 await page.waitForTimeout(700);
 const added = (await strip()).names;
 check("the plus brings in Bullzilla, waiting for a job", /^Bullzilla, waiting for a job/.test(added[2] || ""), added);
@@ -217,7 +217,7 @@ await page.waitForSelector("#bzAgents .bzag-item");
 await page.waitForTimeout(500);
 const many = await page.evaluate(() => {
   const sc = document.getElementById("bzagScroll");
-  return { n: document.querySelectorAll("#bzAgents .bzag-item:not(.bzag-hive)").length, scrolls: sc.scrollHeight > sc.clientHeight, plusBottom: Math.round(document.querySelector("#bzAgents .bzag-add").getBoundingClientRect().bottom), vh: innerHeight };
+  return { n: document.querySelectorAll("#bzAgents .bzag-item").length, scrolls: sc.scrollHeight > sc.clientHeight, plusBottom: Math.round(document.querySelector("#bzAgents .bzag-add").getBoundingClientRect().bottom), vh: innerHeight };
 });
 check("many agents: the strip scrolls and the plus stays on screen", many.n > 20 && many.scrolls && many.plusBottom <= many.vh, many);
 await shot("6-many");
