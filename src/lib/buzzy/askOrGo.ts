@@ -147,6 +147,102 @@ const MONEY_AMOUNT =
   /\b(?:pay|paid|paying|wire|wiring|transfer|transferring|send|sending|sent)\b[^.!?\n]{0,40}(?:\$\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:dollars?|usd|eur|gbp)\b)/i;
 
 /**
+ * The owner saying what they will pay for the work — "I'll pay $20", "we can pay up to
+ * $500", "I'd happily pay you $50 for a logo" — is their budget, not a payment to make: no
+ * one is on the other side of it. Read as MONEY_AMOUNT, "build me a game for my kids, I'll
+ * pay $20" became a critical one-way door (questions first, the $100/$200/$1,000 budget
+ * choices).
+ *
+ * It is a budget only when the words after the amount say so (BUDGET_TAILS: nothing more
+ * in the clause, a limit word, "for this / for the work", "to make it", "to get it made",
+ * "for a logo"), and no one being paid or bill is named near it (PAYEE_NOUN, PAYEE_TO).
+ * Anything else stays money: an unclear phrase costs one extra tap, a missed payment costs
+ * money. Still payments: "I'll pay $500 for the repairs", "… for Bob", "… to see the show",
+ * "I'll pay the contractor $2,000" (MONEY_RECIPIENT), "I'll pay $500. Our contractor starts
+ * Monday."
+ */
+const PAY_HEAD = new RegExp(
+  // Who: I / we with a modal ("I'll", "we can", "I'd rather", "I'm gonna", "I'd be happy
+  // to", "I'm okay paying"), a bare "happy / willing / ready to", or "let me".
+  "(?:\\b(?:i|we)(?:'ll|'d|'m|'re|’ll|’d|’m|’re|\\s+will|\\s+would|\\s+can|\\s+could|\\s+am|\\s+are|\\s+gonna)?(?:\\s+be)?" +
+    "(?:\\s+(?:happy|willing|able|glad|ok(?:ay)?|fine|like|love|want|plan|planning|ready|prepared|going|gonna|afford|rather)(?:\\s+to)?)?" +
+    "|\\b(?:happy|willing|able|glad|ready|prepared)\\s+to|\\blet\\s+me)" +
+    "\\s+(?:happily\\s+|gladly\\s+|only\\s+)?pay(?:ing)?\\s+(?:you\\s+)?(?:up\\s+to\\s+|at\\s+most\\s+|no\\s+more\\s+than\\s+|max(?:imum)?\\s+|around\\s+|about\\s+|roughly\\s+)?" +
+    // The amount: digits, commas between digits, decimals, a k or thousand ("$3k") — never
+    // the full stop or comma after it ("I'll pay $20, thanks").
+    "(?:\\$\\s?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:\\s?(?:k|thousand)\\b)?|\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?\\s?(?:k|thousand)?\\s?(?:dollars?|usd|eur|gbp|bucks)\\b)",
+  "gi",
+);
+
+/** A bill or someone being paid, named after the amount (even past a full stop, not past a new line). */
+const PAYEE_NOUN =
+  /\b(?:rent|bills?|mortgages?|subscriptions?|insurance|utilit(?:y|ies)|credit\s+cards?|invoices?|tax(?:es)?|fees?|fines?|tickets?|repairs?|salar(?:y|ies)|wages?|deposits?|tuition|premiums?|dues|debts?|loans?|contractors?|suppliers?|vendors?|landlords?|lawyers?|attorneys?|agenc(?:y|ies)|employees?|staff|workers?|freelancers?|plumbers?|electricians?|tenants?|accountants?|doctors?|dentists?|dental|mechanics?|people|persons?|crews?|folks|painters?|cleaners?|builders?|nann(?:y|ies)|babysitters?|tutors?|designers?|developers?|programmers?|engineers?|artists?|photographers?|writers?|editors?|consultants?|coach(?:es)?|trainers?|chefs?|cooks?|drivers?|architects?|translators?|assistants?|movers?|compan(?:y|ies)|firms?)\b/i;
+/**
+ * Payment talk just before "I'll pay $N" ("Our contractor finished, so I'll pay $500", "For
+ * rent, I'll pay $500", "We owe the plumber. I'll pay $500."). Narrower than PAYEE_NOUN: a
+ * request names who the work is for ("a website for my dental office, I'll pay $50") and
+ * that must stay a budget.
+ */
+const PAYEE_BEFORE =
+  /\b(?:owe[ds]?|owing|due|rent|bills?|invoices?|mortgages?|contractors?|suppliers?|vendors?|landlords?|plumbers?|electricians?|mechanics?|lawyers?|attorneys?|tenants?|movers?)\b/i;
+/** The amount on its way to someone or somewhere, in the same clause ("to Bob", "into savings"). */
+const PAYEE_TO = /\b(?:to|into|towards?)\s+(?!(?:make|build|create|design|write|draw|get|have)\b)[a-z0-9$]/i;
+/** A named person doing the work or being paid ("… made by Bob", "I'll pay $500. Mike will build it."). */
+const NAMED_DOER = /\b(?:by|from)\s+[A-Z][a-z]+|[.;,]\s+(?!(?:I|We|It|This|That|They|You|Thanks|Thank|Please|To|And|But|So|If|Just|Ok|Okay|Cheers)\b)[A-Z][a-z]+\s+(?:will|can|could|would|'ll|’ll|is|was|does|did)\b|^\s*,\s*(?!(?:thanks|thank|please|that|this|it|and|but|so|if|just|ok|okay|cheers|i|we)\b)[A-Z][a-z]+\s*(?:$|[.!?\n])/;
+/** Words right after the amount that make it the budget for the work. */
+const BUDGET_TAILS: RegExp[] = [
+  /^\s*(?:$|[.,;!?\n–—-])/,
+  /^\s*(?:thanks|thank\s+you|please)\b/i,
+  /^\s*(?:max(?:imum)?|tops|budget|all\s+in|or\s+less|at\s+most)\b/i,
+  /^\s*(?:for|on)\s+(?:this|that|it|them|the\s+(?:work|job|task|project|whole\s+thing)|your\s+(?:help|time|work))\b/i,
+  /^\s*to\s+(?:make|build|create|design|write|draw)\b/i,
+  /^\s*to\s+(?:get|have)\b[^.!?\n;]{0,40}?\b(?:made|done|built|written|designed|drawn|created)\b/i,
+];
+/**
+ * "for a logo", "for the app", "for my website": something to be made. Deliverables only —
+ * a company, a shop or an event is someone or something being paid ("for a moving company").
+ */
+const FOR_A_MADE_THING =
+  /^\s*(?:for|on)\s+(?:a|an|the|my|our|this|that)\s+[^.!?\n;,]{0,30}?\b(?:apps?|applications?|games?|web ?sites?|sites|pages?|logos?|designs?|flyers?|posters?|banners?|pictures?|drawings?|illustrations?|videos?|songs?|icons?|stickers?|labels?|mockups?|prototypes?|animations?|stor(?:y|ies)|books?|scripts?|letters?|proposals?|reports?|essays?|articles?|blog\s+posts?|posts|presentations?|decks?|slides|spreadsheets?|menus?|cards?|poems?|bots?|chatbots?|dashboards?|tools?|plugins?|extensions?|templates?|forms?|resumes?|cvs?|plans?|guides?|checklists?|newsletters?|e-?mails?|invitations?|songs?|tracks?|models?|maps?|charts?)\b/i;
+
+/** True when the words around "I'll pay $N" make it the owner's budget for the work. */
+function budgetTail(rest: string, before: string): boolean {
+  // Read to the end of the line only: oneMode joins a request and its answers with new lines.
+  const line = rest.split("\n", 1)[0] ?? "";
+  const clause = line.split(/[.!?;]/)[0] ?? "";
+  const lineBefore = before.slice(before.lastIndexOf("\n") + 1);
+  if (PAYEE_BEFORE.test(lineBefore)) return false;
+  if (PAYEE_NOUN.test(line.slice(0, 100)) || PAYEE_TO.test(clause) || NAMED_DOER.test(line.slice(0, 100))) return false;
+  return BUDGET_TAILS.some((re) => re.test(rest)) || FOR_A_MADE_THING.test(rest);
+}
+
+/**
+ * Every "I'll pay $N" in the words, each marked budget (the owner's budget for the work) or
+ * not (a payment, or unclear: money).
+ */
+function payPhrases(text: string): Array<{ start: number; end: number; budget: boolean }> {
+  const t = String(text || "");
+  return [...t.matchAll(PAY_HEAD)].map((p) => {
+    const start = p.index ?? 0;
+    const end = start + p[0].length;
+    return { start, end, budget: budgetTail(t.slice(end), t.slice(Math.max(0, start - 100), start)) };
+  });
+}
+
+/** The words with the owner's own budget ("I'll pay $20") taken out, for the money and door checks. */
+export function withoutBudgetPay(text: string): string {
+  const t = String(text || "");
+  let out = "";
+  let at = 0;
+  for (const p of payPhrases(t)) {
+    if (!p.budget) continue;
+    out += t.slice(at, p.start) + " ";
+    at = p.end;
+  }
+  return out + t.slice(at);
+}
+
+/**
  * The person or the bill on the other side of a payment, read as a *direct object*:
  * "pay our contractor", "pay the invoice", "pay suppliers", "owe the landlord".
  *
@@ -394,11 +490,14 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   }
 
   // ── Stakes ── (the highest tier any signal reaches; code only ever raises it)
+  // The money and door checks read the words without the owner's own budget ("I'll pay
+  // $20" is what they will spend on the work, not a payment: PAY_HEAD, budgetTail).
+  const moneyText = withoutBudgetPay(m);
   let stakes: Stakes = "play";
-  const critical = CRITICAL.find(([, re]) => re.test(m));
+  const critical = CRITICAL.find(([, re]) => re.test(moneyText));
   if (critical) {
     stakes = "critical";
-    why.push(`critical (${critical[0]}): ${m.match(critical[1])?.[0]}`);
+    why.push(`critical (${critical[0]}): ${moneyText.match(critical[1])?.[0]}`);
   } else if (PRODUCT.test(m) || SOCIAL.test(m)) {
     stakes = "product";
     why.push("for other people: " + (m.match(PRODUCT)?.[0] ?? m.match(SOCIAL)?.[0]));
@@ -418,8 +517,8 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   // silently with another. The object is not the signal; the verb is.
   const question = QUESTION.test(m);
   const doorVerb = question ? null : (m.match(DOOR_VERB)?.[1] ?? null);
-  const irreversible = !question && (IRREVERSIBLE.test(m) || doorVerb !== null);
-  if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? m.match(IRREVERSIBLE)?.[0]));
+  const irreversible = !question && (IRREVERSIBLE.test(moneyText) || doorVerb !== null);
+  if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? moneyText.match(IRREVERSIBLE)?.[0]));
   // A door described inside work that makes something ("write a tweet announcing
   // our sale", "draft the email") is not performed here: the deliverable is a draft
   // the person reads, and the maker lanes already stop short of sending. Likewise a
@@ -720,11 +819,18 @@ const BUDGET_AFTER = /^\s*(budget|max(imum)?|tops|or less|at most|limit|cap|all 
 export function budgetInWords(text: string, opts: { answer?: boolean } = {}): number | null {
   const t = String(text || "");
   let found: number | null = null;
+  // "I'll pay $20", "we can pay you $50": what the owner will pay for the work is their
+  // budget (payPhrases — the same phrases the money check leaves out).
+  const pays = payPhrases(t);
   for (const a of amountsIn(t)) {
     const before = t.slice(Math.max(0, a.index - 40), a.index);
     const lineStart = /(^|\n)\s*$/.test(t.slice(0, a.index));
+    const pay = pays.find((p) => a.index >= p.start && a.index < p.end);
+    // An amount someone is being paid ("I'll pay up to $500 to the supplier") is never the budget.
+    if (pay && !pay.budget && !opts.answer) continue;
+    const saysPay = !!pay?.budget;
     // An answer to the budget question: any amount in it is the budget ("just go, $20").
-    if (opts.answer || a.bucks || lineStart || BUDGET_BEFORE.test(before) || BUDGET_AFTER.test(t.slice(a.end, a.end + 20))) found = a.dollars;
+    if (opts.answer || a.bucks || lineStart || saysPay || BUDGET_BEFORE.test(before) || BUDGET_AFTER.test(t.slice(a.end, a.end + 20))) found = a.dollars;
   }
   if (found == null && opts.answer) {
     const bare = /^\s*(?:about|around|maybe|roughly|say|up to|under|max|at most|no more than)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s?(k|thousand)?\b/i.exec(t);
