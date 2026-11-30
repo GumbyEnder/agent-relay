@@ -114,9 +114,18 @@ ok("with no lines, the summary is exactly main's, on every board", () => {
   // The one addition with no lines: every picture is named on a line the server takes
   // off before the model reads the board (takeBoardSeen), so BeeZilla can look at it.
   const unseen = (t: string) => t.replace(/^\[\[board-seen: [^\]\n]*\]\]\n/, "");
+  // Lines between things only add how the cards are joined (testers, 2026-11-24).
+  const flow = (t: string) => t.replace(/^How the cards are joined[^\n]*\n(?:\d+\) [^\n]*\n)+\n/, "");
+  // BOTH sides, always. A push run checks out the landing commit and origin/main is
+  // that same commit, so main's own whiteboard.js carries the same additions; a
+  // one-sided strip passes on the PR and fails on every landing (runs 46322852431,
+  // 46324295925, 46325478731, all on this assert). Nothing is lost by stripping both:
+  // the seen line is pinned in "every picture on the board is named…" and the flow
+  // line is pinned just below, so both are still asserted to exist.
+  const strip = (t: string) => labelStep(flow(unseen(t)));
   for (const b of boards) {
     const text = unseen(now.summary(b));
-    if (before) eq(labelStep(text), labelStep(before.summary(b)), "same as main:");
+    if (before) eq(strip(text), strip(before.summary(b)), "same as main:");
     truthy(!/Connected to BeeZilla/.test(text), "no Connected section without lines");
     truthy(!/\[\[board-pictures/.test(text), "no pictures line without lines");
   }
@@ -125,14 +134,14 @@ ok("with no lines, the summary is exactly main's, on every board", () => {
     "the step is still called Core identity");
   // A long board without lines is cut where main cuts it.
   const many: Card[] = Array.from({ length: 24 }, (_, i) => ({ id: "z" + i, kind: "note", title: "Idea " + i, body: "word ".repeat(60), x: 0, y: i * 150 }));
-  if (before) eq(now.summary(many), before.summary(many), "a long board, cut at the same place:");
+  if (before) eq(strip(now.summary(many)), strip(before.summary(many)), "a long board, cut at the same place:");
   truthy(now.summary(many).length <= 4000, "no lines: at most 4,000 characters, as on main");
   // Lines that lead to no step add only how the cards are joined (testers, 2026-11-24:
   // "it should understand the sequence of how they're connected"); the rest is main's.
   const noStep = now.summary([note, photo, web], [L("n", "p"), L("p", "w")]);
   truthy(noStep.includes("1) Note “Palette” → Picture “beach.jpg” → Link “Fair poster ideas”"), noStep);
-  const withoutFlow = unseen(noStep).replace(/^How the cards are joined[^\n]*\n(?:\d+\) [^\n]*\n)+\n/, "");
-  if (before) eq(withoutFlow, before.summary([note, photo, web], [L("n", "p"), L("p", "w")]), "lines between things only, apart from the flow:");
+  const withoutFlow = flow(unseen(noStep));
+  if (before) eq(withoutFlow, strip(before.summary([note, photo, web], [L("n", "p"), L("p", "w")])), "lines between things only, apart from the flow:");
 });
 
 ok("a note joined to a step goes in full under that step, and not again below", () => {
