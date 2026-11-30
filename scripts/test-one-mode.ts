@@ -1214,10 +1214,21 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
   );
   check(
     /const oneModeNote = orchestrating(?: \|\| browserGo)? \? "" : turnNote\(/.test(serverSrc) &&
-      /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?;/.test(serverSrc) &&
+      // A schedule ask is answered by plan_dates alone, so it also keeps the document gate shut.
+      /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?(?: && !scheduleAsk)?;/.test(serverSrc) &&
       /const playbookBlock = !orchestrating && \(requestedDraft \|\| hasExistingDraft\)/.test(serverSrc) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(serverSrc),
     "and on that turn: no one-mode note, go reminder, redo or playbook, and the stored question is left alone",
+  );
+  // CR-24 first-turn fix (#475 signed-in QA): the schedule ask has to be worked out BEFORE
+  // one mode decides. It used to be computed ~900 lines below, after the offer had already
+  // returned, so a clear "work out when…" was answered with the choice and no dates.
+  const scheduleAt = serverSrc.indexOf("const scheduleAsk = asksForSchedule(message);");
+  check(
+    scheduleAt > -1 &&
+      scheduleAt < serverSrc.indexOf("const decided = nextStep(savedStep") &&
+      /let step: OneModeStep = scheduleAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc),
+    "a 'work out when' ask is worked out before one mode decides, and goes instead of offering the choice",
   );
 }
 
