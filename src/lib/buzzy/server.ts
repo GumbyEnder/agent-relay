@@ -1423,10 +1423,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  // Where things live (cloudSync.ts): every agent knows what stays on this computer and what
-  // comes down from the cloud, and says so (owner, 2026-11-30).
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") +
-    whereThingsLiveNote(isLocalRuntime()) + audioRule + scheduleRule + playbookBlock + resumeRecap;
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82.
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -1618,8 +1615,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     ? [...(req.boardView.items ?? []), ...(req.boardView.offItems ?? [])].find((i) => i.id === req.boardView!.focus!.id)
     : undefined;
   const model3dSection = model3dSkillBlock(needsModel3dSkill({ message, wants3d, history, pointedKind: focusItem?.kind ?? null, expert: req.expert ?? null }));
+  // Where things live (cloudSync.ts): every agent knows what stays on this computer and what
+  // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
+  // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + jobCtxSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidance + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidance + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this
