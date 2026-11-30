@@ -140,8 +140,9 @@ check(/const cloudPress = offerIdOfChoice\(req\.cloudChoice\);/.test(server), "t
 check(!/pushUnits/.test(server), "the conversation never calls pushUnits itself");
 
 // 6. Every agent is told where things live; the page says the server's sentences.
-check(/whereThingsLiveNote\(isLocalRuntime\(\)\)/.test(server) && /const persona = agentParts\.persona[\s\S]{0,200}whereThingsLiveNote\(isLocalRuntime\(\)\)/.test(server),
-  "BeeZilla's persona (shared by every Zilla agent) carries where things live, on every turn");
+check(/const systemPrompt =\s*persona \+ whereThingsLiveNote\(isLocalRuntime\(\)\) \+/.test(server) &&
+  (server.match(/\{ role: "system", content: systemPrompt \}/g) ?? []).length === 1,
+  "every turn's system prompt carries where things live right after the persona (shared by every Zilla agent)");
 check(/words\.staysHere/.test(page) && /words\.comesDown/.test(page) && /words\.question/.test(page) && /words\.yes/.test(page),
   "the Cloud page says the server's own sentences for the rule and the question");
 const nav = read("public/buzzy/nav.js");
