@@ -581,21 +581,44 @@ export function animationNote(run: AnimationRun, opts: { stageWanted: boolean; t
   return lines.join("\n");
 }
 
-const DENIES = /\b(?:can(?:'|no)?t|cannot|can not|unable|not able|don'?t have (?:the )?(?:ability|tool|way))\b[^.!?\n]{0,80}\b(?:animat\w*|gifs?|frames?|image sequences?|motion)\b/i;
-const FAKE = /\{\s*"(?:action|action_input|tool|tool_input|function)"\s*:/;
+/** A picture's card name, as the reply says it: no extension. */
+function shown(title: string): string {
+  return quoted(String(title || "").replace(/\.(?:png|jpe?g|webp|gif)$/i, ""), 80) || "your picture";
+}
 
-/** The reply, or a true sentence in its place when it denies or fakes what was just made. */
-export function repairAnimationReply(reply: string, run: AnimationRun): string | null {
-  if (!run.made.length) return null;
-  const r = String(reply || "").trim();
-  if (r && !DENIES.test(r) && !FAKE.test(r)) return null;
+/**
+ * The reply on a turn that animated something, word for word from what was made. Measured
+ * 2026-11-30 on the real page: with one GIF made and two left, the chat model answered "I've
+ * animated the two expression pictures", describing one that wasn't made; a note it was given
+ * didn't stop it. The model that looked at each picture still speaks here — each line is its
+ * own `say` — but which GIFs exist, what was left and why is never the chat model's to say.
+ */
+export function animationReply(run: AnimationRun, opts: { stageWanted: boolean; twins?: string[] }): string {
   const n = run.made.length;
-  const list = run.made.slice(0, 8).map((m) => `“${quoted(m.title, 80)}”: ${quoted(m.plan.say, 200)}`).join(" ");
-  return (
-    `Here ${n === 1 ? "is your animated GIF" : `are your ${n} animated GIFs`} — ${n === 1 ? "it's" : "they're"} below and in your Library, ` +
-    `with each one's frames saved there too. ${list}` +
-    (run.left.length ? ` Say "keep going" for the other ${run.left.length}.` : "")
-  ).trim();
+  const parts: string[] = [];
+  if (n === 1) {
+    const m = run.made[0]!;
+    parts.push(`Here's your animated GIF of “${shown(m.title)}”: ${quoted(m.plan.say, 200)}${m.staged ? " It's also shown inside the head." : ""} ` +
+      "It's in your Library with its frames as one picture sheet (the image sequence).");
+  } else if (n > 1) {
+    parts.push(`Here are your ${n} animated GIFs. Each is in your Library with its frames as one picture sheet (the image sequence):`);
+    for (const m of run.made.slice(0, 40)) parts.push(`- “${shown(m.title)}”: ${quoted(m.plan.say, 200)}${m.staged ? " (also inside the head)" : ""}`);
+  }
+  const shapesOnly = run.made.filter((m) => m.planNote && m.plan.by === "parts");
+  if (shapesOnly.length && run.looked) {
+    parts.push(`${shapesOnly.length === 1 ? "One" : String(shapesOnly.length)} of them ${shapesOnly.length === 1 ? "was" : "were"} planned from ${shapesOnly.length === 1 ? "its" : "their"} shapes alone: looking at ${shapesOnly.length === 1 ? "it" : "them"} took too long.`);
+  }
+  if (!run.looked && n) parts.push("I planned the motion from the shapes in each picture alone, so nothing was sent anywhere.");
+  for (const t of (opts.twins ?? []).slice(0, 6)) parts.push(`${t} are the same picture, so one GIF covers both.`);
+  if (run.stage) {
+    parts.push(`I left “${shown(run.stage.title)}” as it is: it's the empty head the faces go into.` +
+      (opts.stageWanted ? "" : " Say \"show them inside the head\" to see them there."));
+  }
+  for (const sk of run.skipped.slice(0, 10)) parts.push(`I left “${shown(sk.title)}” as it is: ${quoted(sk.why, 160)}.`);
+  for (const f of run.failed.slice(0, 10)) parts.push(`I couldn't animate “${shown(f.title)}”: ${quoted(f.error, 160)}.`);
+  if (run.left.length) parts.push(`${run.left.length} more ${run.left.length === 1 ? "is" : "are"} waiting: say "keep going" for the next ${run.left.length === 1 ? "one" : "ones"}.`);
+  if (!parts.length) parts.push("I couldn't make any animation from those pictures.");
+  return parts.join("\n");
 }
 
 /** The board step that puts each GIF beside the picture it came from (whiteboard.js `act`). */

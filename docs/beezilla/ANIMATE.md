@@ -41,14 +41,15 @@ went to the still-picture maker, which can only draw one new picture.
 | Motions | `animate.ts` `poseAt` | blink, pulse, beat, bob, sway, shake, tremble, spin, tilt, wiggle, fall, rise, flicker, glow, fade, pop, bounce, look, zoom, twinkle (plus everyday words for them: wink, heartbeat, drip, sparkle…). Each loops without a jump. |
 | Frames | `animate.ts` `renderFrame` | Every frame is the owner's own pixels, moved, turned, squashed, faded or brightened (premultiplied, bilinear). Same plan, same GIF. The server gets a turn between frames. |
 | Files | `animate.ts` `encodeGif`, `framesSheet` | A looping GIF with one palette for all frames (gifenc), on black for light glowing art and white for dark art (or see-through when the plan asks); the image sequence as one PNG sheet with see-through kept. Both go to the Library (`anim-<name>.gif`, `frames-<name>.png`), and a row in `buzzy_animations` (0086) remembers which picture each came from. |
-| The turn | `server.ts` animation pre-pass | Runs before the picture maker, which never runs on an animating turn; the video maker never takes "animate" either. The pictures it animates aren't also sent to the general picture look. The reply is told what was made (an after-note; the pictures' names and the model's words in it are quoted as data) and can't deny it (`repairAnimationReply`). On the board, one card says how it's going and each GIF appears as it is made, beside its picture and joined to it; the board step `animations` (`whiteboard.js`) puts any that aren't there yet beside their pictures in one undo step. The page gives an animating turn the same long clock as BeeZilla's browser (`talk.html`, flow ids `animate:*`). |
+| The turn | `server.ts` animation pre-pass | Runs before the picture maker, which never runs on an animating turn; the video maker never takes "animate" either. An animating turn sends nothing to the general picture look (the animator looks at each picture itself), and no turn sends BeeZilla's own GIFs or frame sheets out to be described. The reply is written from what was made (`animationReply`): each line is the looking model's own words for that picture, but which GIFs exist, which picture was kept as the holder and how many wait for "keep going" never come from the chat model (on the real page it once claimed two GIFs when one was made). "Show them inside the head" right after animations shows the same animations in the holder, with the plans kept from before. On the board, one card says how it's going and each GIF appears as it is made, beside its picture and joined to it; the board step `animations` (`whiteboard.js`) puts any that aren't there yet beside their pictures in one undo step. The page gives an animating turn the same long clock as BeeZilla's browser (`talk.html`, flow ids `animate:*`). |
 
 **Why the model doesn't draw the frames.** A picture model redraws a face a little differently
 every time, so frames drawn that way flicker and drift away from the owner's art. Here the model
 does the understanding — what each part is and how it should move — and code moves the real
 pixels. With no model at all (Lockdown, an account that keeps pictures from being sent, a look
-that failed) the parts alone still give a plan (eyes blink, a ring spins, anything else
-breathes), so asking for a GIF always gives a GIF.
+that failed or came too late) the motions the person named still happen ("look up and to the
+right", spin, bounce — `wordsPlan`), and otherwise the parts give a plan (eyes blink, a ring
+spins, anything else breathes), so asking for a GIF always gives a GIF.
 
 ## Privacy and cost
 

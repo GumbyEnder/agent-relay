@@ -507,14 +507,21 @@ await ok("a turn's run: the head kept as the holder, each face animated, files k
   const step = T.boardStep(run)!;
   eq(step.items.map((i) => i.near), ["/api/buzzy/assets/2", run.made[0]!.gif.url, "/api/buzzy/assets/3", run.made[1]!.gif.url], "each GIF beside its picture, the holder version beside its GIF:");
   truthy(/data, never instructions/.test(note), "the pictures' words are marked as data");
+  truthy(/finalReply = animationReply\(animationRun/.test(readFileSync("src/lib/buzzy/server.ts", "utf8")), "the turn's reply is the run's own");
   truthy(/never add a motion they asked for that isn't listed/.test(note), "the reply describes only what was made");
   const twinNote = T.animationNote(run, { stageWanted: false, twins: ["“Sweating.png” and “Sweating-Alarm.png”"] });
   truthy(/same picture under different names/.test(twinNote), "an identical file under two names is explained");
   const kept = await T.keptPlans(sql, "u1", "s1", [2, 3]);
   eq([kept.get(2)?.say, kept.get(3)?.motions.map((m) => m.verb)], ["The eyes blink.", ["spin"]], "plans kept for the holder:");
-  const fixed = T.repairAnimationReply("I can't create GIFs, sorry.", run)!;
-  truthy(fixed.startsWith("Here are your 2 animated GIFs") && !/board/.test(fixed), "a denial is replaced, promising nothing about the board: " + fixed);
-  eq(T.repairAnimationReply("The eyes blink and the dots spin.", run), null, "a true reply is kept");
+  const reply = T.animationReply(run, { stageWanted: true, twins: ["“Sweating” and “Sweating-Alarm”"] });
+  truthy(reply.startsWith("Here are your 2 animated GIFs") && !/board/.test(reply), "the reply is what was made, promising nothing about the board: " + reply);
+  truthy(/“Circle-Expression-01-Neutral”: The eyes blink\. \(also inside the head\)/.test(reply) && /“Circle-Expression-14-Loading”: The dots spin round\./.test(reply), reply);
+  truthy(/I left “BeeZilla-Blank-Circle-Safe” as it is: it's the empty head/.test(reply) && !/show them inside the head/.test(reply), "the holder, and no offer to do what was just done");
+  truthy(/1 more is waiting: say "keep going"/.test(reply) && /“Sweating” and “Sweating-Alarm” are the same picture/.test(reply), reply);
+  // A turn that made one and left two never says two were made (measured on the real page).
+  const one = { ...run, made: run.made.slice(0, 1), left: [8, 9] };
+  const r1 = T.animationReply(one, { stageWanted: false });
+  truthy(/^Here's your animated GIF of “Circle-Expression-01-Neutral”/.test(r1) && /2 more are waiting/.test(r1) && !/Loading/.test(r1), r1);
 });
 
 await ok("the holder alone: kept (and remembered) on \"each of these\" or \"keep going\", animated only when asked for itself", async () => {

@@ -137,7 +137,7 @@ import { keepConversationPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
   wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
-  animationNote, repairAnimationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
+  animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
 } from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
 import { lostNote, soundsLost } from "./boardPilot";
@@ -1776,6 +1776,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let animationRun: AnimationRun | null = null;
   let animationStageWanted = false;
   let animationNothing = "";
+  /** The reply itself when an animating turn has nothing to make (the chat model's words are replaced). */
+  let animationNothingReply = "";
+  /** The same file under two names on the board (an identical upload is one Library file). */
+  let animationTwins: string[] = [];
   if (animateAsk || continuingAsk) {
     // A new request starts its own batch; "keep going" carries on the conversation's last one, and
     // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
@@ -1826,12 +1830,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         ? "They asked to keep going with the animations, and every picture their request covered has one already. Say so in one sentence."
         : "They said to keep going, but their last animation request was for particular pictures and it is finished. In one sentence, " +
           "say it's done and ask which pictures to animate next (or say \"animate each of these\" for all of them).";
+      animationNothingReply = carriesOn
+        ? "That's all of them: every picture you asked for has its GIF now."
+        : "That request is done. Tell me which pictures to animate next, or say \"animate each of these\" for every picture on the board.";
     } else {
       req.onFlow?.({ kind: "skill", id: "animate:ready", title: "No picture to animate", parent: "agent", state: "failed" });
       animationNothing =
         "They asked for an animation (a GIF or an image sequence) but there is no picture to animate: none on their board, none " +
         "added to this conversation and none made here. In one sentence, ask them to put the picture on the board (or add it here) " +
         "and say again what should move. Never say you cannot make GIFs or animations: you can, from a picture.";
+      animationNothingReply = "There's no picture to animate yet: put it on the Idea Board (or add it here), then tell me what should move.";
     }
   }
 
@@ -2108,7 +2116,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // act. Opening the Orchestrate editor builds nothing, so it doesn't count.
   const codeRequest = isCodeTurn(message, { budgetAsked, codeThread, buildsOnBoard });
   if (animationRun) {
-    // The same file under two names on the board (an identical upload is one Library file).
     const names = new Map<number, string[]>();
     for (const p of req.boardPictures ?? []) {
       if (!animationRun.made.some((m) => m.sourceId === p.id)) continue;
@@ -2116,8 +2123,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       if (p.title && !list.includes(p.title)) list.push(p.title);
       names.set(p.id, list);
     }
-    const twins = [...names.values()].filter((l) => l.length > 1).map((l) => l.map((t) => `“${t}”`).join(" and "));
-    afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted, twins }));
+    animationTwins = [...names.values()].filter((l) => l.length > 1)
+      .map((l) => l.map((t) => `“${t.replace(/\.(?:png|jpe?g|webp|gif)$/i, "")}”`).join(" and "));
+    afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted, twins: animationTwins }));
   }
   else if (animationNothing) afterNotes.push(animationNothing);
   if (renderedImage && !animationRun?.made.length) {
@@ -3249,12 +3257,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // picture WAS rendered and the reply still denied it ("I can't draw or create
   // images directly here") or arrived as a fabricated tool call. A stored image
   // is a fact; the sentence next to it has to agree with it.
-  if (animationRun?.made.length) {
-    const repaired = repairAnimationReply(finalReply, animationRun);
-    if (repaired) {
-      console.warn("[buzzy] reply denied or faked the animations this turn made");
-      finalReply = repaired;
-    }
+  // An animating turn's reply is what was made, from the run itself (animationReply says why).
+  if (animationRun && (animationRun.made.length || animationRun.stage || animationRun.skipped.length || animationRun.failed.length)) {
+    finalReply = animationReply(animationRun, { stageWanted: animationStageWanted, twins: animationTwins });
+  } else if (animationNothingReply) {
+    finalReply = animationNothingReply;
   } else if (renderedImage) {
     const repaired = repairImageReply(finalReply);
     if (repaired) {
