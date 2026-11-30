@@ -218,6 +218,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_asset_tags: "DELETE FROM buzzy_asset_tags WHERE user_id = $1 RETURNING 1",
   // What BeeZilla saw in each picture (0071): it goes with the account, not only the picture.
   buzzy_picture_looks: "DELETE FROM buzzy_picture_looks WHERE user_id = $1 RETURNING 1",
+  // The animations made from their pictures (0086): which picture, which GIF, how it moved.
+  buzzy_animations: "DELETE FROM buzzy_animations WHERE user_id = $1 RETURNING 1",
   // 3D model jobs (0072): who started each and which step continues it.
   buzzy_model3d_jobs: "DELETE FROM buzzy_model3d_jobs WHERE user_id = $1 RETURNING 1",
   // The pictures added to each conversation (0073): ids only, gone with the account.

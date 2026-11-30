@@ -45,6 +45,9 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
 | **look first** | Searching what already exists — the person's earlier work and BeeZilla's archive, then the wider world — before building anything | "research phase" |
+| **animation** | A looping GIF BeeZilla makes from one of the person's pictures by moving the picture's own parts (`docs/beezilla/ANIMATE.md`) | "video" (that is the video maker's) |
+| **image sequence** | An animation's frames, kept as one PNG sheet in the Library beside its GIF | "sprite sheet" in UI copy |
+| **holder** | A picture with an empty screen other pictures go into, like the blank BeeZilla head; kept as it is, never animated with the faces | "template", "frame" |
 
 ## Code Monkey's workshop (coding projects)
 

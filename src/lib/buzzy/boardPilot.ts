@@ -20,7 +20,7 @@ export interface BoardStep {
   do: "board";
   /** The verb: fit, zoomIn, zoomOut, zoom100, focus, enlarge, note, step, agent, end, connect,
    *  disconnect, select, deselect, remove, rename, write, edit, duplicate, move, area,
-   *  sell, recipe, history, keys, undo, redo, find, start, browser, orchestrate. */
+   *  sell, recipe, history, keys, undo, redo, find, start, browser, orchestrate, animations. */
   value: string;
   /** The card(s) it works on, in the person's words ("the beach photo", "everything"). */
   target?: string;
@@ -42,6 +42,8 @@ export interface BoardStep {
   url?: string;
   contentType?: string;
   graph?: unknown;
+  /** animations: each GIF made this turn, put beside the picture it came from (`near`, its Library url). */
+  items?: Array<{ url: string; title: string; contentType: string; near?: string }>;
   say: string;
   ask?: boolean;
 }
