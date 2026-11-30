@@ -104,7 +104,7 @@ everyone signed in.
 
 ## What the agents are told
 
-`whereThingsLiveNote(isLocalRuntime())` is part of the persona on every turn (`server.ts`), so
+`whereThingsLiveNote(isLocalRuntime())` follows the persona at the start of every turn's system prompt (`server.ts`), so
 BeeZilla and every Zilla agent know it. Questions about it get the verified answers sk-058…061.
 
 ## Testing

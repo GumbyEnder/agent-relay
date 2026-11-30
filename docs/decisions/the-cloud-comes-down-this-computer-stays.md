@@ -27,8 +27,8 @@ infrastructure for that."
   the same question with Yes / Not now — the person's press of Yes pushes exactly what the
   question named. A push never overwrites a change in the cloud the computer has not seen
   (`cloud_changed`).
-- **The agents know it and say it.** Every turn, BeeZilla's persona (which every Zilla agent
-  speaks with) carries where things live: on a computer, that what is made there stays there until
+- **The agents know it and say it.** Every turn, the system prompt carries where things live right
+  after BeeZilla's persona (which every Zilla agent speaks with): on a computer, that what is made there stays there until
   the person pushes it, and never to claim something is in the cloud unless it was pushed; on the
   website, that the account comes down to linked computers and that work made in the app may
   still be only on that computer. Four verified answers about BeeZilla (sk-058…061) say the same.
