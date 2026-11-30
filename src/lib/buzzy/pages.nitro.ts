@@ -55,11 +55,12 @@ const opSnippet = (host: string | undefined) =>
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
 const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate"]);
-// This computer and the cloud (cloudSync.ts), reached from the settings gear.
-PAGES.add("cloud");
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
+
+// This computer and the cloud (cloudSync.ts), reached from the settings gear.
+PAGES.add("cloud");
 
 const html = (body: string, status = 200) =>
   new Response(body, {
