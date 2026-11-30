@@ -21,6 +21,7 @@
  */
 
 import { CALCULATE_TOOL } from "./calc";
+import { PLAN_DATES_TOOL } from "./planDates";
 import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
@@ -157,6 +158,20 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     offered: true,
     timeoutMs: 2000,
     maxResultBytes: 2_000,
+    cost: "free",
+    sideEffects: "read-only",
+  },
+  {
+    // CR-24 — "BeeZilla works out when". The model supplies order, duration and
+    // dependencies; planDates.ts is the only thing that turns those into dates.
+    // Read-only and free, no egress, so Lockdown keeps it: nothing leaves BeeZilla
+    // and nothing is written, so it cannot overwrite a due date the owner typed.
+    name: "plan_dates",
+    schema: PLAN_DATES_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 2000,
+    maxResultBytes: 6_000,
     cost: "free",
     sideEffects: "read-only",
   },

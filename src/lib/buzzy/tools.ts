@@ -132,6 +132,19 @@ export const TOOL_REGISTRY: ToolDeclaration[] = [
     verification: "deterministic parser — the model never computes; errors (bad token, division by zero) are explicit",
     failureBehavior: "invalid input returns a named error, never a guessed number (QA-11); missing inputs stay missing",
   },
+  {
+    name: "plan_dates",
+    inputs: "{ start?, steps: [{ id, title, days, dependsOn?, fixed?, kind? }] } — order, working-day durations and dependencies; a date ONLY if the owner gave one",
+    output: "calendar dates computed by the deterministic shaper (weekdays, weekends skipped), plus 'needs your date' for anything that moves money or is a health appointment",
+    sensitivity: "account",
+    costClass: "free",
+    sideEffects: "read-only",
+    permission: "session_user",
+    verification:
+      "pure function (planDates.ts): input validated (1-20 steps, whole working days, known dependencies, no loops); a date the owner typed is echoed verbatim; every date in the result is one the shaper computed",
+    failureBehavior:
+      "a loop, an unknown dependency, a zero duration or a loose date returns a named refusal and NO dates — the model may not fall back to computing dates itself",
+  },
 ];
 
 /** Names the chat loop may execute — anything else is "not available". */
