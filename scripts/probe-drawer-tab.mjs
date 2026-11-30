@@ -106,6 +106,33 @@ function measure() {
   };
 }
 
+// Runs in the page, after measure(): the boxes that are position:fixed, so the page's
+// padding-left does not move them. A minimised feedback pill and an open Hive window are
+// both anchored in viewport coordinates and both used to start at x=8..16 — under the
+// rail. This returns their boxes and the rail's right edge, so the caller can assert the
+// one rule that matters: nothing fixed begins left of the lane.
+function fixedBoxes() {
+  const rail = document.querySelector("#bzAgentsTab");
+  const rr = rail ? rail.getBoundingClientRect() : null;
+  const box = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    const b = el.getBoundingClientRect();
+    if (cs.display === "none" || cs.visibility === "hidden" || b.width === 0 || b.height === 0) return null;
+    return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), t: +b.top.toFixed(1), b: +b.bottom.toFixed(1), w: +b.width.toFixed(1) };
+  };
+  return {
+    rail: rr && rr.width > 0 ? { l: +rr.left.toFixed(1), r: +rr.right.toFixed(1) } : null,
+    lane: parseFloat(getComputedStyle(document.documentElement).paddingLeft) || 0,
+    feedback: box("#bzFeedback"),
+    feedbackFolded: !!document.querySelector("#bzFeedback.min"),
+    hive: box("#bzHive"),
+    innerW: window.innerWidth,
+    scrollW: document.documentElement.scrollWidth,
+  };
+}
+
 const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn(process.env.BZ_PROBE_EMAIL || `drawertab-${Date.now().toString(36)}@test.local`));
 const cname = cookie.split("=")[0];
 const cval = cookie.slice(cname.length + 1);
@@ -146,6 +173,37 @@ try {
       if (sc.hits.length) fail(`${vp.w}x${vp.h} talk at scrollY ${at}: ${sc.hits.map((h) => `"${h.text}" left=${h.left}`).join(", ")}`);
     }
     console.log(`  ok   0 text boxes under the handle at 3 scroll positions`);
+    // Fixed boxes are not moved by the page's lane, so each has to carry it itself.
+    // Feedback is closed on a fresh sign-in, which is why the first gate never saw the
+    // folded pill painting over the bottom of the rail: open it, fold it, measure it.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => document.querySelector("#bzChrome button.bz-ask")?.click());
+    await page.waitForSelector("#bzFeedback.open", { timeout: 5000 });
+    await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-min")?.click());
+    await page.waitForTimeout(200);
+    const fb = await page.evaluate(fixedBoxes);
+    if (!fb.feedback || !fb.feedbackFolded) fail(`${vp.w}x${vp.h} talk: the feedback panel did not open folded (open=${!!fb.feedback} min=${fb.feedbackFolded})`);
+    else if (fb.feedback.l < fb.rail.r) fail(`${vp.w}x${vp.h} talk: the folded feedback pill starts at ${fb.feedback.l}, under the rail (right edge ${fb.rail.r})`);
+    else console.log(`  ok   folded feedback pill starts at ${fb.feedback.l}, clear of the rail (${fb.rail.r})`);
+    if (fb.scrollW !== fb.innerW) fail(`${vp.w}x${vp.h} talk: the feedback pill widens the page (${fb.scrollW} > ${fb.innerW})`);
+    await page.evaluate(() => document.querySelector("#bzFeedback .bz-panel-tools button:last-child")?.click());
+    await page.waitForTimeout(150);
+
+    // The Hive window is position:fixed too. Opened through the strip's public API so the
+    // rail is still the thing it would sit on (the drawer's path lays it over the drawer,
+    // which is a separate question from the lane).
+    await page.evaluate(() => window.BeeZillaAgents.hive());
+    await page.waitForSelector("#bzHive", { timeout: 8000 });
+    await page.waitForTimeout(300);
+    const hv = await page.evaluate(fixedBoxes);
+    if (!hv.hive) fail(`${vp.w}x${vp.h} talk: the Hive window did not open`);
+    else {
+      if (hv.hive.l < hv.rail.r) fail(`${vp.w}x${vp.h} talk: the Hive window starts at ${hv.hive.l}, under the rail (right edge ${hv.rail.r})`);
+      else console.log(`  ok   Hive window starts at ${hv.hive.l}, clear of the rail (${hv.rail.r}), width ${hv.hive.w}`);
+      if (hv.hive.r > hv.innerW + 0.5) fail(`${vp.w}x${vp.h} talk: the Hive window ends at ${hv.hive.r}, past the viewport (${hv.innerW})`);
+      if (hv.scrollW !== hv.innerW) fail(`${vp.w}x${vp.h} talk: the Hive window widens the page (${hv.scrollW} > ${hv.innerW})`);
+    }
+    await page.evaluate(() => document.querySelector("#bzHive .bzh-x")?.click());
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/talk${vp.w}.png` });
     await ctx.close();
   }
