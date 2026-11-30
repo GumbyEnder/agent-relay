@@ -306,7 +306,6 @@
     if (keep) { var again = list.querySelector('[data-agent="' + keep + '"]'); if (again) again.focus({ preventScroll: true }); }
     else if (keepColony) { var c2 = list.querySelector('[data-colony="' + keepColony + '"]'); if (c2) c2.focus({ preventScroll: true }); }
     paintPeek();
-    paintHighlight();
     root.setAttribute("data-bz-agent-count", String(S.agents.length));
   }
   // The strip shows faces only, so each face carries its words as a tooltip; opened, the
@@ -345,7 +344,7 @@
       "aria-expanded": c.open ? "true" : "false",
       "aria-label": "Colony " + colonyName(c) + ", " + colonyWords(c) + (c.open ? ", open" : ", closed"),
     });
-    item.style.setProperty("--c", "#ffd40d");
+    item.style.setProperty("--c", "var(--bz-accent)");
     item.setAttribute("data-tip", "Colony " + colonyName(c) + ": " + colonyWords(c) + ". Press to " + (c.open ? "close" : "open") + " it.");
     var slot = el("span", "bzag-slot");
     var folder = el("span", "bzag-folder");
@@ -577,7 +576,7 @@
       role: "button", tabindex: "0", "data-hive": "1",
       "aria-label": "Hive, your agents talking to each other",
     });
-    item.style.setProperty("--c", "#ffd40d");
+    item.style.setProperty("--c", "var(--bz-accent)");
     item.setAttribute("data-tip", "Hive: watch your agents ask each other for help.");
     var slot = el("span", "bzag-slot");
     var box = el("span", "bzag-hexbox");
@@ -599,7 +598,7 @@
   function hideHiveAbove() {
     if (!scroll) return;
     scroll.style.setProperty("--hive-h", hiveHeight() + "px");
-    scroll.scrollTop = hiveHeight();
+    scroll.scrollTop = Math.min(hiveHeight(), Math.max(0, scroll.scrollHeight - scroll.clientHeight));
     paintPeek();
   }
   // A small "Hive" label at the very top while the Hive is scrolled out of sight.
@@ -693,15 +692,22 @@
     hiveWin.remove();
     hiveWin = null;
     S.hive.open = false;
+    root.classList.remove("bz-hive-panel");
     document.removeEventListener("keydown", onHiveKey, true);
     var row = list && list.querySelector(".bzag-hive");
     if (row) row.focus({ preventScroll: true });
   }
   // The window of chats. Not a modal: the page behind it stays usable, so you can watch the
   // agents work while you carry on. Only its X or Esc closes it, and its corner resizes it.
+  if (window.BeeZillaPanels) {
+    window.BeeZillaPanels.register("hive", closeHive);
+    window.BeeZillaPanels.register("agent", closePanel);
+  }
   function openHive() {
     if (hiveWin) { hiveWin.focus(); return; }
-    hiveWin = el("section", "", { id: "bzHive", role: "dialog", "aria-label": "Hive: your agents talking to each other", tabindex: "-1" });
+    if (window.BeeZillaPanels) window.BeeZillaPanels.open("hive");
+    root.classList.add("bz-hive-panel");
+    hiveWin = el("section", "", { id: "bzHive", role: "dialog", "aria-label": "Hive: your agents talking to each other", tabindex: "-1", "data-bz-resize": "e s se", "data-bz-resize-key": "hive", "data-bz-resize-min": "320 240" });
     var head = el("div", "bzh-top");
     var ico = el("span", "bzag-hexbox"); ico.appendChild(svg(ICON_HIVE));
     head.appendChild(ico);
@@ -720,6 +726,14 @@
     empty.textContent = "Nothing here yet. When one of your agents asks BeeZilla, or BeeZilla asks one of them, to get something done, you can watch it here.";
     hiveWin.appendChild(empty);
     document.body.appendChild(hiveWin);
+    if (window.ResizeObserver) {
+      var observedHive = hiveWin;
+      var hiveSizeObserver = new ResizeObserver(function () {
+        if (!observedHive.isConnected) { hiveSizeObserver.disconnect(); return; }
+        if (!phone.matches) root.style.setProperty("--bz-hive-w", observedHive.getBoundingClientRect().width + "px");
+      });
+      hiveSizeObserver.observe(hiveWin);
+    }
     S.hive.open = true;
     S.hive.atBottom = true;
     feed.addEventListener("scroll", function () { S.hive.atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 24; });
@@ -762,17 +776,40 @@
     return d === 1 ? "yesterday" : d + " days ago";
   }
 
+  var phonePanelSaved = null;
+  var phonePanelProps = ["position", "top", "right", "bottom", "left", "width", "height", "min-width", "max-width", "min-height", "max-height", "z-index"];
+  function fitPhonePanel() {
+    if (!panel) return;
+    if (window.innerWidth <= 700) {
+      if (!phonePanelSaved) {
+        phonePanelSaved = {};
+        phonePanelProps.forEach(function (p) { phonePanelSaved[p] = [panel.style.getPropertyValue(p), panel.style.getPropertyPriority(p)]; });
+      }
+      var values = {position:"fixed", top:"0px", left:"0px", right:"auto", bottom:"auto", width:window.innerWidth + "px", height:window.innerHeight + "px", "min-width":"0px", "max-width":"none", "min-height":"0px", "max-height":"none", "z-index":"950"};
+      phonePanelProps.forEach(function (p) { panel.style.setProperty(p, values[p], "important"); });
+    } else if (phonePanelSaved) {
+      phonePanelProps.forEach(function (p) { var saved = phonePanelSaved[p]; if (saved[0]) panel.style.setProperty(p, saved[0], saved[1]); else panel.style.removeProperty(p); });
+      phonePanelSaved = null;
+    }
+  }
+  window.addEventListener("resize", fitPhonePanel);
   function ensurePanel() {
     if (panel && panel.isConnected) return panel;
-    panel = el("aside", "", { id: "bzAgentPanel", "aria-label": "Folders and history", tabindex: "-1" });
+    panel = el("aside", "", { id: "bzAgentPanel", "aria-label": "Conversations", tabindex: "-1" });
     panel.hidden = true;
     panelHead = el("div", "bzap-head");
     panelBody = el("div", "bzap-body");
-    panelEdge = el("div", "bzap-edge", { role: "separator", "aria-orientation": "vertical", "aria-label": "Make this panel wider or narrower", tabindex: "0" });
+    panel.setAttribute("data-bz-resize", "e");
+    panel.setAttribute("data-bz-resize-anchor", "start");
+    panel.setAttribute("data-bz-resize-key", "agent-panel");
+    panel.setAttribute("data-bz-resize-min", "220 0");
+    panel.setAttribute("data-bz-resize-max", "560 0");
     panel.appendChild(panelHead);
     panel.appendChild(panelBody);
-    panel.appendChild(panelEdge);
     document.body.appendChild(panel);
+    if (window.ResizeObserver) new ResizeObserver(function () {
+      if (!panel.hidden && !phone.matches) root.style.setProperty("--bzap-w", panel.getBoundingClientRect().width + "px");
+    }).observe(panel);
     wirePanel();
     return panel;
   }
@@ -783,6 +820,9 @@
   function openPanel(id) {
     if (!id) return;
     ensurePanel();
+    if (panel.parentNode !== document.body) document.body.appendChild(panel);
+    fitPhonePanel();
+    if (window.BeeZillaPanels) window.BeeZillaPanels.open("agent");
     var same = S.panel.agentId === id && S.panel.data && !S.panel.data.error;
     S.panel.open = true;
     S.panel.agentId = id;
@@ -791,8 +831,6 @@
     S.panel.info = null;
     if (!same) S.panel.data = null;
     root.classList.add("bz-agent-panel");
-    root.style.setProperty("--bzap-w", S.panel.width + "px");
-    clearHighlight();
     renderPanel();
     loadPanel(id);
   }
@@ -800,11 +838,11 @@
     var seq = ++S.panel.seq;
     return api("GET", BRAIN_API + "/agent/" + encodeURIComponent(id)).then(function (res) {
       if (seq !== S.panel.seq || S.panel.agentId !== id) return;
-      S.panel.data = res.ok ? res.body : { error: (res.body && res.body.error) || "These folders couldn't be loaded just now." };
+      S.panel.data = res.ok ? res.body : { error: (res.body && res.body.error) || "These conversations couldn't be loaded just now." };
       if (S.panel.view === "agent") renderPanel();
     }).catch(function () {
       if (seq !== S.panel.seq) return;
-      S.panel.data = { error: "Couldn't reach BeeZilla to load the folders. Try again in a moment." };
+      S.panel.data = { error: "Couldn't reach BeeZilla to load the conversations. Try again in a moment." };
       if (S.panel.view === "agent") renderPanel();
     });
   }
@@ -813,7 +851,6 @@
     S.panel.open = false;
     S.panel.seq++;
     root.classList.remove("bz-agent-panel");
-    clearHighlight();
     if (panel) panel.hidden = true;
     var item = rail && rail.querySelector('[data-agent="' + S.panel.agentId + '"]');
     if (item) item.focus({ preventScroll: true });
@@ -831,19 +868,6 @@
     panelBody.appendChild(sec);
     return sec;
   }
-  function folderButton(f) {
-    var b = el("button", "bzap-folder " + (f.hot ? "is-hot" : "is-grey"), { type: "button", "data-folder": f.path, title: "brain/" + f.path, draggable: "true" });
-    var br = branchFor(f.path);
-    b.style.setProperty("--bc", br.color);
-    b.appendChild(shapeEl(br.shape, br.color, 14));
-    var t = el("span", "bzap-ftext");
-    t.appendChild(words("span", "bzap-fname", f.label));
-    t.appendChild(words("span", "bzap-fpath", ["brain"].concat((f.crumbs || []).slice(0, -1)).join(" › ")));
-    b.appendChild(t);
-    if (f.total) b.appendChild(words("span", "bzap-count", f.total));
-    b.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Folder brain/" + f.path, body: (f.total === 1 ? "1 thing" : (f.total || 0) + " things") + " in it." }));
-    return b;
-  }
   function sessionButton(sess) {
     var b = el("button", "bzap-chat", { type: "button", "data-session": sess.id, draggable: "true" });
     b.appendChild(words("span", "bzap-chat-title", sess.title || "Conversation"));
@@ -859,9 +883,8 @@
     panelHead.textContent = "";
     panelBody.textContent = "";
     panel.style.setProperty("--c", safeColor(a ? a.color : "#ffd40d"));
-    if (S.panel.view === "folder") { renderFolderView(a); return; }
     var name = a ? a.name : "This agent";
-    panel.setAttribute("aria-label", name + ": folders and history");
+    panel.setAttribute("aria-label", name + ": conversations");
     if (a) panelHead.appendChild(avatar(a, 42));
     var ttl = el("div", "bzap-title");
     ttl.appendChild(words("h2", "bzap-name", name));
@@ -869,25 +892,11 @@
     panelHead.appendChild(ttl);
     panelHead.appendChild(panelX());
     var d = S.panel.data;
-    if (!d) { panelBody.appendChild(words("p", "bzap-note", "Loading " + name + "'s folders…")); return; }
+    if (!d) { panelBody.appendChild(words("p", "bzap-note", "Loading " + name + "'s conversations…")); return; }
     if (d.error) { panelBody.appendChild(words("p", "bzap-note", d.error)); return; }
     var bz = isBz(a);
-    var sec = section("Folders", bz ? "Lit: where BeeZilla works most. She can reach every folder." : "Lit: where " + name + " often works. Grey: the rest of your brain.");
-    var folders = Array.isArray(d.folders) ? d.folders : [];
-    var hot = folders.filter(function (f) { return f.hot; });
-    var grey = folders.filter(function (f) { return !f.hot; });
-    var ul = el("ul", "bzap-list", { "aria-label": "Folders " + name + " works in" });
-    hot.forEach(function (f) { var li = el("li"); li.appendChild(folderButton(f)); ul.appendChild(li); });
-    sec.appendChild(ul);
-    if (!hot.length) sec.appendChild(words("p", "bzap-note", "None yet. As you talk to " + name + ", the folders it works in light up here."));
-    if (grey.length) {
-      sec.appendChild(words("p", "bzap-sep", "The rest of your brain"));
-      var ul2 = el("ul", "bzap-list is-grey", { "aria-label": "The rest of your brain" });
-      grey.forEach(function (f) { var li = el("li"); li.appendChild(folderButton(f)); ul2.appendChild(li); });
-      sec.appendChild(ul2);
-    }
     var hist = section("History", bz ? "Your recent conversations with BeeZilla." : "Your recent conversations with " + name + ".");
-    var hs = Array.isArray(d.history) ? d.history : [];
+    var hs = Array.isArray(d.history) ? d.history.slice().sort(function (a, b) { return Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0); }) : [];
     if (!hs.length) hist.appendChild(words("p", "bzap-note", "No conversations yet. Press Talk to " + name + " at the top to start one."));
     else {
       var hl = el("ul", "bzap-list");
@@ -898,141 +907,10 @@
     var all = words("button", "bzap-link", "See all in History");
     all.type = "button";
     all.setAttribute("data-panel-history", "1");
-    var brainBtn = words("button", "bzap-link", "Open the whole brain");
-    brainBtn.type = "button";
-    brainBtn.setAttribute("data-folder", "");
     links.appendChild(all);
-    links.appendChild(brainBtn);
     panelBody.appendChild(links);
   }
-  // A folder's crumbs and label before its info is in: from the agent's list, else from its path.
-  function folderMeta(path) {
-    var f = (S.panel.data && S.panel.data.folders || []).filter(function (x) { return x.path === path; })[0];
-    if (f) return { label: f.label, crumbs: f.crumbs };
-    if (S.panel.info && S.panel.info.folder && S.panel.info.folder.path === path) return { label: S.panel.info.folder.label, crumbs: S.panel.info.crumbs };
-    var parts = path.split("/");
-    return { label: parts[parts.length - 1].replace(/-/g, " "), crumbs: parts.map(function (p) { return p.replace(/-/g, " "); }) };
-  }
-  function renderFolderView(a) {
-    var path = S.panel.folder;
-    var meta = folderMeta(path);
-    var br = branchFor(path);
-    panel.setAttribute("aria-label", "Folder brain/" + path);
-    var back = el("button", "bzap-back", { type: "button", "aria-label": "Back to " + (a ? a.name : "the agent") + "'s folders", "data-panel-back": "1" });
-    back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
-    panelHead.appendChild(back);
-    panelHead.appendChild(shapeEl(br.shape, br.color, 28));
-    var ttl = el("div", "bzap-title");
-    ttl.appendChild(words("h2", "bzap-name", meta.label));
-    ttl.appendChild(words("p", "bzap-job", "brain/" + path));
-    panelHead.appendChild(ttl);
-    panelHead.appendChild(panelX());
-    // The way back up, one step at a time, always to brain.
-    var nav = el("nav", "bzap-crumbs", { "aria-label": "Where this folder is" });
-    var parts = path.split("/");
-    var trail = [""].concat(parts.map(function (_, i) { return parts.slice(0, i + 1).join("/"); }));
-    trail.forEach(function (p, i) {
-      if (i) nav.appendChild(words("span", "bzap-crumb-sep", "›"));
-      var b = el("button", "bzap-crumb" + (p === path ? " is-here" : ""), { type: "button", "data-folder": p });
-      var bb = branchFor(p);
-      b.style.setProperty("--bc", bb.color);
-      b.appendChild(shapeEl(bb.shape, bb.color, 12));
-      b.appendChild(words("span", "", i === 0 ? "brain" : (meta.crumbs && meta.crumbs[i - 1]) || p.split("/").pop()));
-      nav.appendChild(b);
-    });
-    panelBody.appendChild(nav);
-    var info = S.panel.info && S.panel.info.folder && S.panel.info.folder.path === path ? S.panel.info : null;
-    var who = section("Works here", "The bots that work in this folder most. They light up in the strip.");
-    if (!info) who.appendChild(words("p", "bzap-note", "Looking…"));
-    else if (!info.workers.length) who.appendChild(words("p", "bzap-note", "Nobody works here yet."));
-    else {
-      var wl = el("ul", "bzap-list");
-      info.workers.forEach(function (w) {
-        var li = el("li");
-        var b = el("button", "bzap-worker", { type: "button", "data-worker": w.id });
-        b.style.setProperty("--c", safeColor(w.color));
-        var me = byId(w.id) || (w.id === "bzilla" ? S.bzilla : null);
-        b.appendChild(me ? avatar(me, 30) : el("img", "", { src: safeImage(w.image), alt: "" }));
-        var t = el("span", "bzap-ftext");
-        t.appendChild(words("span", "bzap-fname", w.name));
-        t.appendChild(words("span", "bzap-fpath", w.id === "bzilla" ? "your executive assistant" : (w.role ? "helps with " + w.role : "waiting for a job")));
-        b.appendChild(t);
-        li.appendChild(b);
-        wl.appendChild(li);
-      });
-      who.appendChild(wl);
-    }
-    var rec = section("Recent sessions", "Conversations about this folder, newest first.");
-    if (info && info.sessions.length) {
-      var sl = el("ul", "bzap-list");
-      info.sessions.forEach(function (sess) { var li = el("li"); li.appendChild(sessionButton(sess)); sl.appendChild(li); });
-      rec.appendChild(sl);
-    } else if (info) rec.appendChild(words("p", "bzap-note", "No conversations about it yet."));
-    var links = el("div", "bzap-links");
-    var show = words("button", "bzap-link", "Show it in Memory");
-    show.type = "button";
-    show.setAttribute("data-panel-show", path);
-    links.appendChild(show);
-    panelBody.appendChild(links);
-  }
-
-  // Light up the bots that work in the folder in view; the others step back.
-  function highlight(workers) {
-    S.highlight = (workers || []).map(function (w) { return w.id; });
-    paintHighlight();
-  }
-  function paintHighlight() {
-    if (!rail) return;
-    var on = S.highlight;
-    root.classList.toggle("bzag-folder-focus", !!on);
-    Array.prototype.forEach.call(rail.querySelectorAll(".bzag-item[data-agent]"), function (n) {
-      var lit = !!on && on.indexOf(n.getAttribute("data-agent")) >= 0;
-      n.classList.toggle("bzag-works", lit);
-    });
-  }
-  function clearHighlight() { S.highlight = null; paintHighlight(); }
-
-  function fetchFolder(path) {
-    var seq = ++S.folderSeq;
-    return api("GET", BRAIN_API + "/folder?path=" + encodeURIComponent(path)).then(function (res) {
-      if (seq !== S.folderSeq || !res.ok) return;
-      takeFolder(path, res.body);
-    }).catch(function () { /* the folder view stays as it is */ });
-  }
-  function takeFolder(path, info) {
-    if (!info) return;
-    S.panel.info = info;
-    highlight(info.workers || []);
-    if (S.panel.open && S.panel.view === "folder" && S.panel.folder === path) renderPanel();
-  }
-  // A folder chosen: from the panel (opens the Memory tab there too) or from the Memory tab
-  // itself (fromBrain: it is already showing, and it sends the folder's info along).
-  function showFolder(path, info, fromBrain) {
-    var p = String(path || "");
-    if (!p) {
-      if (S.panel.open && S.panel.view === "folder") { S.panel.view = "agent"; S.panel.folder = null; renderPanel(); }
-      clearHighlight();
-      if (!fromBrain) brainShow("");
-      return;
-    }
-    if (S.panel.open) {
-      S.panel.view = "folder";
-      S.panel.folder = p;
-      if (!(S.panel.info && S.panel.info.folder && S.panel.info.folder.path === p)) S.panel.info = null;
-      renderPanel();
-    }
-    if (info) takeFolder(p, info);
-    else fetchFolder(p);
-    if (!fromBrain) brainShow(p);
-  }
-  function backToAgent() {
-    S.panel.view = "agent";
-    S.panel.folder = null;
-    clearHighlight();
-    renderPanel();
-    var first = panelBody && panelBody.querySelector(".bzap-folder");
-    if (first) first.focus({ preventScroll: true });
-  }
+  function showFolder(path) { brainShow(String(path || "")); }
   function brainShow(path) {
     if (window.BeeZillaBrain && window.BeeZillaBrain.show) { window.BeeZillaBrain.show(path); return; }
     loadBrainKit().then(function () { if (window.BeeZillaBrain) window.BeeZillaBrain.show(path); });
@@ -1088,22 +966,14 @@
     // Esc while typing in Talk is Talk's; anywhere else it is the panel's: back one step, then shut.
     if (typing && !mine) return;
     e.preventDefault();
-    if (S.panel.view === "folder") backToAgent();
-    else closePanel();
+    closePanel();
   }
   function wirePanel() {
     panel.addEventListener("click", function (e) {
       var t = e.target;
       if (t.closest("[data-panel-close]")) { closePanel(); return; }
-      if (t.closest("[data-panel-back]")) { backToAgent(); return; }
-      var f = t.closest("[data-folder]");
-      if (f) { showFolder(f.getAttribute("data-folder"), null, false); return; }
-      var show = t.closest("[data-panel-show]");
-      if (show) { brainShow(show.getAttribute("data-panel-show")); return; }
       var chat = t.closest("[data-session]");
       if (chat) { openChat(chat.getAttribute("data-session")); return; }
-      var w = t.closest("[data-worker]");
-      if (w) { var who = w.getAttribute("data-worker"); openAgent(who === "bzilla" ? S.bzilla : byId(who)); return; }
       if (t.closest("[data-panel-history]")) {
         if (window.bzBrowseSelect) window.bzBrowseSelect("history");
         setTimeout(function () {
@@ -1118,35 +988,7 @@
       try { e.dataTransfer.setData("application/x-beezilla-card", n.getAttribute("data-bz-card")); e.dataTransfer.effectAllowed = "copy"; } catch { /* best effort */ }
     });
     document.addEventListener("keydown", onPanelKey, true);
-    // Its right edge: drag it (or the arrow keys on it) for a wider or narrower panel.
-    panelEdge.addEventListener("pointerdown", function (e) {
-      e.preventDefault();
-      panelEdge.setPointerCapture(e.pointerId);
-      panel.classList.add("bzap-sizing");
-      root.classList.remove("bz-agents-anim");
-    });
-    panelEdge.addEventListener("pointermove", function (e) {
-      if (!panel.classList.contains("bzap-sizing")) return;
-      var left = panel.getBoundingClientRect().left;
-      S.panel.width = Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(e.clientX - left)));
-      root.style.setProperty("--bzap-w", S.panel.width + "px");
-    });
-    function endPanelSize(e) {
-      if (!panel.classList.contains("bzap-sizing")) return;
-      panel.classList.remove("bzap-sizing");
-      root.classList.add("bz-agents-anim");
-      try { panelEdge.releasePointerCapture(e.pointerId); } catch { /* already released */ }
-      lsSet(LS_PW, String(S.panel.width));
-    }
-    panelEdge.addEventListener("pointerup", endPanelSize);
-    panelEdge.addEventListener("pointercancel", endPanelSize);
-    panelEdge.addEventListener("keydown", function (e) {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault();
-      S.panel.width = Math.max(PANEL_MIN, Math.min(PANEL_MAX, S.panel.width + (e.key === "ArrowRight" ? 16 : -16)));
-      root.style.setProperty("--bzap-w", S.panel.width + "px");
-      lsSet(LS_PW, String(S.panel.width));
-    });
+
   }
 
   // ── the strip: build, open, size ─────────────────────────────────────────
@@ -1232,7 +1074,7 @@
     setOpen(!S.open);
     lsSet(LS_OPEN, S.open ? "1" : "0");
   }
-  function openDrawer() { root.classList.add("bz-agents-drawer"); syncTitles(); var f = rail && rail.querySelector(".bzag-item"); if (f) f.focus({ preventScroll: true }); }
+  function openDrawer() { if (window.BeeZillaPanels) window.BeeZillaPanels.open("drawer"); root.classList.add("bz-agents-drawer"); syncTitles(); var f = rail && rail.querySelector(".bzag-item"); if (f) f.focus({ preventScroll: true }); }
   function closeDrawer() { root.classList.remove("bz-agents-drawer"); syncTitles(); if (tab && phone.matches) tab.focus({ preventScroll: true }); }
 
   function say(text, ms) {
@@ -1264,7 +1106,9 @@
     if (!a) return;
     if (phone.matches) closeDrawer();
     // Its folders and History, beside the strip (the panel). From a link (?agent=) too.
-    openPanel(isBz(a) ? "bzilla" : a.id);
+    // Switching back to BeeZilla while reading the Hive changes the speaker,
+    // but keeps the ongoing exchange visible instead of opening another panel.
+    if (!(opts && opts.workshop) && !(isBz(a) && hiveWin)) openPanel(isBz(a) ? "bzilla" : a.id);
     var sh = window.BeeZillaShell;
     var moved = sh && sh.go ? Promise.resolve(sh.go(TALK)) : Promise.resolve();
     moved.then(whenTalk).then(function (talk) {
@@ -1329,9 +1173,18 @@
     var agent = a && !isBz(a) ? a : null;
     var brand = document.querySelector(".bz-brandrow .bz-brand") || document.querySelector(".bz-brand");
     var input = document.getElementById("chatInput");
+    var mic = document.getElementById("micBtn");
+    // Leave Pause/Continue to the voice engine; only the idle label names the agent.
+    if (mic && !mic.classList.contains("on") && !mic.classList.contains("paused")) {
+      var micLabel = mic.querySelector(".tb-label");
+      var micName = agent ? agent.name : "BeeZilla";
+      if (micLabel) micLabel.textContent = "Talk to " + micName;
+      mic.setAttribute("aria-label", "Talk to " + micName);
+      mic.title = "Talk to " + micName;
+    }
     if (!agent) {
       root.removeAttribute("data-bz-agent");
-      ["--bzag", "--bzag-hi", "--bzag-lo", "--bzag-glow", "--bzag-glow-strong", "--bzag-ink", "--bzag-text"].forEach(function (k) { root.style.removeProperty(k); });
+      ["--bz-accent", "--bz-accent-ink", "--bzag", "--bzag-hi", "--bzag-hi-ink", "--bzag-lo", "--bzag-glow", "--bzag-glow-strong", "--bzag-ink", "--bzag-text"].forEach(function (k) { root.style.removeProperty(k); });
       if (brand) {
         var s0 = brand.querySelector("strong");
         if (s0 && brand.getAttribute("data-bzag-name")) s0.textContent = brand.getAttribute("data-bzag-name");
@@ -1344,6 +1197,7 @@
         input.setAttribute("aria-label", input.getAttribute("data-bzag-aria") || "What would you like to make?");
         input.removeAttribute("data-bzag-ph"); input.removeAttribute("data-bzag-aria");
       }
+      if (window.BeeZillaShapesRefresh) window.BeeZillaShapesRefresh();
       S.current = "bzilla";
       markCurrent();
       followInPanel();
@@ -1351,14 +1205,18 @@
     }
     var c = safeColor(agent.color);
     root.setAttribute("data-bz-agent", agent.id);
+    root.style.setProperty("--bz-accent", c);
+    root.style.setProperty("--bz-accent-ink", inkFor(c));
     root.style.setProperty("--bzag", c);
     root.style.setProperty("--bzag-hi", mix(c, "#ffffff", 0.28));
+    root.style.setProperty("--bzag-hi-ink", inkFor(mix(c, "#ffffff", 0.28)));
     root.style.setProperty("--bzag-lo", mix(c, "#000000", 0.14));
     var rg = rgb(c);
     root.style.setProperty("--bzag-glow", "rgba(" + rg.join(",") + ",0.45)");
     root.style.setProperty("--bzag-glow-strong", "rgba(" + rg.join(",") + ",0.75)");
     root.style.setProperty("--bzag-ink", inkFor(c));
     root.style.setProperty("--bzag-text", readable(c));
+    if (window.BeeZillaShapesRefresh) window.BeeZillaShapesRefresh();
     if (brand) {
       var strong = brand.querySelector("strong");
       if (strong) {
@@ -1472,7 +1330,7 @@
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-hive")) { openHive(); return; }
       if (item && item.getAttribute("data-colony")) { toggleColony(item.getAttribute("data-colony")); return; }
-      if (item) { var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) openWorkshop(); openAgent(a); return; }
+      if (item) { var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
       if (e.target.closest(".bzag-add")) { add(); return; }
       if (e.target.closest(".bzag-toggle")) { toggle(); return; }
       // The empty part of the strip opens and closes it too ("when you click on it,
@@ -1484,7 +1342,7 @@
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-hive") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHive(); return; }
       if (item && item.getAttribute("data-colony") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleColony(item.getAttribute("data-colony")); return; }
-      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) openWorkshop(); openAgent(a); return; }
+      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         var fs = focusables();
         var i = fs.indexOf(document.activeElement);
@@ -1996,13 +1854,6 @@
     var pw = parseInt(lsGet(LS_PW) || "", 10);
     if (pw >= PANEL_MIN && pw <= PANEL_MAX) S.panel.width = pw;
     loadBrainKit();
-    // The Memory tab chose a folder: light up the bots that work there, and the panel follows.
-    window.addEventListener("bz:brain-folder", function (e) {
-      var d = (e && e.detail) || {};
-      if (d.from !== "brain") return;
-      if (d.closed) { if (!(S.panel.open && S.panel.view === "folder")) clearHighlight(); return; }
-      showFolder(d.path || "", d.info || null, true);
-    });
     // BeeZilla made an agent in a turn (make_agent): the strip reads the list again.
     window.addEventListener("bz:agents", function () {
       load().then(function () { if (S.panel.open) loadPanel(S.panel.agentId); });
@@ -2038,7 +1889,7 @@
     // Who the person is talking to and the folder in view, for the History tab's filter.
     focus: function () {
       var a = S.current && S.current !== "bzilla" ? byId(S.current) : null;
-      return { agent: a ? { id: a.id, name: a.name } : null, folder: S.panel.open && S.panel.view === "folder" ? S.panel.folder : null };
+      return { agent: a ? { id: a.id, name: a.name } : null, folder: null };
     },
   };
 

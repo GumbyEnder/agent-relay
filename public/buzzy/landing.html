@@ -26,7 +26,7 @@
     header .brand { display: flex; align-items: center; gap: 0.6rem; }
     header .brand img { width: 28px; height: 28px; border-radius: 4px; }
     header .brand strong {
-      letter-spacing: 0.06em; font-size: 1.15rem; color: #ffc107;
+      letter-spacing: 0.06em; font-size: 1.15rem; color: var(--bzag-text, var(--bz-accent));
       text-transform: uppercase; font-weight: 800;
     }
     main { flex: 1; display: grid; place-items: center; padding: 2rem 1.5rem; }
@@ -42,10 +42,10 @@
       display: block; width: 100%; padding: 0.8rem 1rem; border-radius: 8px;
       font-size: 1rem; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer;
     }
-    .btn-primary { background: #ffc107; color: #0A0A0A; border: 1px solid #ffc107; }
+    .btn-primary { background: var(--bz-accent); color: var(--bz-accent-ink); border: 1px solid var(--bz-accent); }
     .btn-primary:hover { background: #ffd43b; }
     .btn-secondary { background: transparent; color: #fff; border: 1px solid #3a3a3a; }
-    .btn-secondary:hover { border-color: #ffc107; color: #ffc107; }
+    .btn-secondary:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
     footer {
       padding: 1rem 1.5rem; text-align: center; color: #666;
       font-size: 0.8rem; border-top: 1px solid #222;

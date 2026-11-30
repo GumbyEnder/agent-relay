@@ -119,13 +119,13 @@ await shot("1-strip");
 await page.locator(`#bzAgents .bzag-item[data-agent="${monkey.id}"]`).click();
 await page.waitForFunction(() => document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 10000 }).catch(() => {});
 await page.waitForFunction(() => /Talk to Code Monkey/.test(document.querySelector("#micBtn")?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
-await page.waitForSelector("#bzAgentPanel .bzap-folder", { timeout: 15000 }).catch(() => {});
+
 await page.waitForTimeout(400); // the page slides over (0.16s)
 const pressed = await state();
-check("pressing Code Monkey opens its workshop, over the page",
+check("pressing Code Monkey opens its workshop",
   pressed.workshop && pressed.workshopDisplay === "flex" && pressed.workshopTitle === "Workshop", pressed);
-check("...and still selects it in Talk with its panel (folders, History)",
-  pressed.panelOpen && pressed.panelLeft === 72 && pressed.pad === "372px" && pressed.panelName === "Code Monkey" && pressed.mic === "Talk to Code Monkey" && !!pressed.agentAttr && pressed.path === "/buzzy/talk", pressed);
+check("...and selects it in Talk without opening another panel",
+  !pressed.panelOpen && pressed.mic === "Talk to Code Monkey" && !!pressed.agentAttr && pressed.path === "/buzzy/talk", pressed);
 
 // 3. Its list came from the real route, and a fresh account is told it has no project yet.
 await page.waitForFunction(() => /Nothing being made yet|Could not load/.test(document.querySelector("#bzCodeMonkey .bzcm-body")?.innerText || ""), null, { timeout: 8000 }).catch(() => {});
@@ -140,7 +140,7 @@ await page.keyboard.press("Escape");
 await page.waitForFunction(() => !document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 4000 }).catch(() => {});
 const escaped = await state();
 check("Esc closes the workshop", !escaped.workshop);
-check("Esc does not take the agent panel with it", escaped.panelOpen && escaped.pad === "372px" && escaped.mic === "Talk to Code Monkey", escaped);
+check("Esc leaves Talk selected without an agent panel", !escaped.panelOpen && escaped.mic === "Talk to Code Monkey", escaped);
 await page.evaluate((id) => document.querySelector(`#bzAgents .bzag-item[data-agent="${id}"]`).focus(), monkey.id);
 await page.keyboard.press("Enter");
 await page.waitForFunction(() => document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 4000 }).catch(() => {});

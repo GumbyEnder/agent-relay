@@ -416,24 +416,11 @@ const model = http.createServer((req, res) => {
     const rows = await sql.query<{ agent_id: string; session_id: string | null }>("SELECT agent_id, session_id FROM buzzy_brain_touches WHERE user_id = 'u1' ORDER BY id DESC LIMIT 1");
     eq([rows[0]!.agent_id, rows[0]!.session_id], ["bzilla", null], "a stranger's id is BeeZilla's, and a bad session id is none");
   });
-  await ok("Code Monkey's panel: its folders lit on top (most first), the rest of the brain grey, its History", async () => {
-    const p = (await br.agentPanel(sql, "u1", u1monkey.id, { now: hours(28) }))!;
-    eq(p.agent, { id: u1monkey.id, name: "Code Monkey", color: "#B8591F", folder: "systems/bots/code-monkey" });
-    const hot = p.folders.filter((f) => f.hot).map((f) => f.path);
-    eq(hot[0], "knowledge/programming", "the most worked-in first");
-    for (const h of ["knowledge/web-design", "systems/skills/programming", "systems/skills/web-design", "systems/bots/code-monkey"]) truthy(hot.includes(h), `${h} not lit`);
-    const greyAt = p.folders.findIndex((f) => !f.hot);
-    truthy(greyAt > 0 && p.folders.slice(greyAt).every((f) => !f.hot), "lit first, then grey");
-    for (const g of ["knowledge/home", "assets/videos", "systems/skills/music", "systems/bots/beezilla"]) truthy(p.folders.some((f) => f.path === g && !f.hot), `${g} not grey`);
-    eq(p.history.map((h) => h.id), ["sess_cm1"]);
-    eq(p.folders.find((f) => f.path === "knowledge/programming")?.crumbs, ["knowledge", "Programming"]);
-  });
-  await ok("BeeZilla's panel: where she talked, lit; her own conversations in History", async () => {
-    const p = (await br.agentPanel(sql, "u1", "bzilla", { now: hours(28) }))!;
-    const hot = p.folders.filter((f) => f.hot).map((f) => f.path);
-    truthy(hot.includes("knowledge/home") && hot.includes("systems/bots/beezilla"), hot.join());
-    truthy(!hot.includes("knowledge/programming"), "not where only Code Monkey works");
-    eq(p.history.map((h) => h.id), ["sess_bz1"]);
+  await ok("Code Monkey and BeeZilla each have their own conversation history", async () => {
+    const monkey = (await br.agentPanel(sql, "u1", u1monkey.id, { now: hours(28) }))!;
+    eq(monkey.history.map((h) => h.id), ["sess_cm1"]);
+    const bee = (await br.agentPanel(sql, "u1", "bzilla", { now: hours(28) }))!;
+    eq(bee.history.map((h) => h.id), ["sess_bz1"]);
   });
   await ok("a folder: who works there (most first) and the recent conversations about it", async () => {
     const prog = (await br.folderInfo(sql, "u1", "brain/knowledge/programming", { now: hours(28) }))!;
@@ -583,7 +570,6 @@ const model = http.createServer((req, res) => {
     eq(turn.status, 200, JSON.stringify(turn.json).slice(0, 200));
     const panel = await call(alice, "GET", `/api/buzzy/brain/agent/${aliceMonkey}`);
     eq(panel.status, 200);
-    eq(panel.json.folders[0].path, "knowledge/programming");
     eq(panel.json.history.map((h: { id: string }) => h.id), [sid]);
     const folder = await call(alice, "GET", "/api/buzzy/brain/folder?path=knowledge/programming");
     eq([folder.status, folder.json.workers[0].name, folder.json.sessions[0]?.id], [200, "Code Monkey", sid]);

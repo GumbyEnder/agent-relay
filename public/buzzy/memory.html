@@ -15,7 +15,7 @@
       --line: #2a2a2a;
       --text: #f2f2f2;
       --muted: #9a9a9a;
-      --yellow: #ffc107;
+      --yellow: var(--bz-accent);
     }
     * { box-sizing: border-box; }
     body {
@@ -164,6 +164,13 @@
       .mem-remembered h2 { margin: 0 0 0.35rem; }
       .mem-remembered p.empty { padding: 0.4rem 0; }
     }
+  /* The Memory page is an app workspace beneath the shared chrome. */
+  html.bz-on-memory main { max-width: none; width: 100%; height: var(--memory-height, 70vh); min-height: 260px; padding: 0; margin: 0; display: block; }
+  html.bz-on-memory #content { height: 100%; min-height: 0; }
+  @media (max-width: 699px) {
+    html.bz-on-memory main, html.bz-on-memory #content { height:auto; min-height:0; }
+  }
+  html.bz-on-memory .mem-remembered { max-width: none; margin: 0; padding: 0 18px 20px; }
 </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <link rel="stylesheet" href="/buzzy/brain.css" />
@@ -297,7 +304,9 @@
               '</div>';
             }).join("")
           : '<p class="empty">Nothing yet — say "remember that…" in Talk and it lands here.</p>');
-      box.hidden = false;
+      box.setAttribute("data-count", String(rememberedRows.length));
+      box.hidden = box.dataset.active !== "true";
+      window.dispatchEvent(new CustomEvent("bz:remembered-count"));
       // Edit and Delete are offered here and nowhere else for these facts. The server admits only
       // `remembered:` keys, so the page can never rewrite a profile default or an ask-preference row.
       box.querySelectorAll(".rf-row").forEach(function (row) {
@@ -371,8 +380,28 @@
       function mountIt() {
         if (handle || !window.BeeZillaBrain || !host || !host.isConnected) return;
         var wanted = window.BeeZillaBrain.wanted && window.BeeZillaBrain.wanted();
-        handle = window.BeeZillaBrain.mount(host, { path: wanted || fromHash(), onPath: keep });
+        handle = window.BeeZillaBrain.mount(host, { path: wanted || fromHash(), onPath: keep, fullPage: true, remembered: document.getElementById("remembered") });
       }
+      window.addEventListener("bz:remembered-count", function () { if (handle) handle.updateRemembered(); });
+      // Measure the actual shared chrome, which can grow after navigation or resize.
+      var pageMain = host.parentElement;
+      function fitMemory() {
+        if (!pageMain || !pageMain.isConnected) return;
+        var top = Math.max(0, pageMain.getBoundingClientRect().top);
+        pageMain.style.setProperty("--memory-height", Math.max(260, window.innerHeight - top) + "px");
+      }
+      window.addEventListener("resize", fitMemory);
+      if (window.ResizeObserver) {
+        var observer = new ResizeObserver(fitMemory);
+        var header = document.querySelector("header");
+        if (header) observer.observe(header);
+        requestAnimationFrame(function () {
+          var talkHeader = document.getElementById("bzHead");
+          if (talkHeader) observer.observe(talkHeader);
+          fitMemory();
+        });
+      }
+      requestAnimationFrame(fitMemory);
       if (window.BeeZillaBrain) mountIt();
       else window.addEventListener("bz:brain-ready", mountIt);
       window.addEventListener("hashchange", function () { if (handle && host.isConnected) handle.open(fromHash()); });

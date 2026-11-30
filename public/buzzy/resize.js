@@ -463,7 +463,7 @@
     ".bz-rs-ne{top:0;right:0;cursor:nesw-resize}.bz-rs-sw{bottom:0;left:0;cursor:nesw-resize}",
     ".bz-rs-nw{top:0;left:0;cursor:nwse-resize}.bz-rs-se{bottom:0;right:0;cursor:nwse-resize}",
     // A line lights along the edge you are about to grab.
-    ".bz-rs-n:hover::after,.bz-rs-s:hover::after,.bz-rs-e:hover::after,.bz-rs-w:hover::after{content:'';position:absolute;background:#ffc107;opacity:.85;border-radius:2px}",
+    ".bz-rs-n:hover::after,.bz-rs-s:hover::after,.bz-rs-e:hover::after,.bz-rs-w:hover::after{content:'';position:absolute;background:var(--bz-accent);opacity:.85;border-radius:2px}",
     ".bz-rs-n:hover::after,.bz-rs-s:hover::after{left:0;right:0;height:2px}",
     ".bz-rs-n:hover::after{top:0}.bz-rs-s:hover::after{bottom:0}",
     ".bz-rs-e:hover::after,.bz-rs-w:hover::after{top:0;bottom:0;width:2px}",
@@ -476,8 +476,8 @@
     ".bz-rs-main.bz-rs-sw::before{left:3px;bottom:3px;transform:scaleX(-1)}",
     ".bz-rs-main.bz-rs-nw::before{left:3px;top:3px;transform:scale(-1,-1)}",
     ".bz-rs-main.bz-rs-ne::before{right:3px;top:3px;transform:scaleY(-1)}",
-    ".bz-rs-main:hover::before,.bz-rs-main:focus-visible::before{opacity:1;color:#ffc107}",
-    ".bz-rs-main:focus-visible{outline:2px solid #ffc107;outline-offset:-2px;border-radius:4px}",
+    ".bz-rs-main:hover::before,.bz-rs-main:focus-visible::before{opacity:1;color:var(--bzag-text, var(--bz-accent))}",
+    ".bz-rs-main:focus-visible{outline:2px solid var(--bz-accent);outline-offset:-2px;border-radius:4px}",
     // Dragging: the pointer keeps the resize shape wherever it goes, and nothing is selected.
     "html[data-bz-rs],html[data-bz-rs] *{-webkit-user-select:none!important;user-select:none!important}",
     "html[data-bz-rs=ns],html[data-bz-rs=ns] *{cursor:ns-resize!important}",

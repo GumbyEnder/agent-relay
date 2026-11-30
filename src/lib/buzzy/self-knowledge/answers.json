@@ -58,16 +58,16 @@
   },
   {
     "id": "sk-004",
-    "q": "What does the Do it button do?",
-    "a": "Do it tells BeeZilla to stop asking questions and make the thing now, using what it already knows. Pressing \"Just go for it\" under one of its questions does the same. For work it hands to its agents (a coding project or big research), it still asks one thing first, as a single tap: how much to spend, unless you already said an amount.",
+    "q": "How do I get BeeZilla to just make it instead of asking?",
+    "a": "Just ask for it. There is one Send button, and asking for something to be made makes it now, using what BeeZilla already knows; there is no separate Do it button any more. Pressing \"Just go for it\" under one of its questions does the same. For work it hands to its agents (a coding project or big research), it still asks one thing first, as a single tap: how much to spend, unless you already said an amount.",
     "sources": [
       {
-        "file": "public/buzzy/talk.html",
-        "symbol": "Stop asking — produce it now"
+        "file": "src/lib/buzzy/intent.ts",
+        "symbol": "Only an instruction addressed to BeeZilla starts a new written deliverable."
       },
       {
         "file": "public/buzzy/talk.html",
-        "symbol": "\"Just go for it\" is the Do it button by another name."
+        "symbol": "\"Just go for it\" means: stop asking and produce it now."
       },
       {
         "file": "src/lib/buzzy/oneMode.ts",

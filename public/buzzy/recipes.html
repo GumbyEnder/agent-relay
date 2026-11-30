@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -59,7 +59,7 @@
       flex: 0 0 auto; font-size: 0.72rem; font-weight: 700; letter-spacing: .02em;
       border-radius: 999px; padding: 0.22rem 0.6rem; white-space: nowrap;
       border: 1px solid var(--bz-yellow-dim); color: var(--bz-yellow);
-      background: rgba(255,193,7,0.07);
+      background: color-mix(in srgb, var(--bz-accent) 7%, transparent);
     }
     .price.free { border-color: #2F6F4F; color: #67D99B; background: rgba(103,217,155,0.07); }
 
@@ -106,7 +106,7 @@
     .bz-modal .actions { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1.15rem; }
     .bz-modal button { font: inherit; font-size: 0.85rem; border-radius: 6px; padding: 0.5rem 1rem; cursor: pointer; border: 1px solid #333; }
     .bz-modal .cancel { background: transparent; color: #C9CDD2; }
-    .bz-modal .confirm { background: var(--bz-yellow); color: #111; border-color: var(--bz-yellow); font-weight: 700; }
+    .bz-modal .confirm { background: var(--bz-yellow); color: var(--bz-accent-ink); border-color: var(--bz-yellow); font-weight: 700; }
     .bz-modal .confirm:disabled { opacity: 0.55; cursor: default; }
 
     .tabs { display: flex; gap: 0.4rem; margin: 0 0 1.25rem; flex-wrap: wrap; border-bottom: 1px solid #222; }
@@ -122,7 +122,7 @@
       font-size: 0.7rem; font-weight: 700; color: #8A8A8A;
       background: #1B1B1B; border-radius: 999px; padding: 0.05rem 0.35rem; margin-left: 0.3rem;
     }
-    .tab.active .n { color: #111; background: var(--bz-yellow); }
+    .tab.active .n { color: var(--bz-accent-ink); background: var(--bz-yellow); }
 
     .chip.owned { color: #67D99B; border-color: #2F6F4F; background: rgba(103,217,155,0.08); }
 
@@ -391,7 +391,7 @@
               out.appendChild(h);
               res.j.artifact.sections.forEach(function (sec) {
                 var t = el("div", null, sec.title);
-                t.style.cssText = "font-weight:650;color:#FFC107;margin:0.6rem 0 0.2rem;";
+                t.style.cssText = "font-weight:650;color:var(--bzag-text, var(--bz-accent));margin:0.6rem 0 0.2rem;";
                 out.appendChild(t);
                 var b = el("div", null, sec.body);
                 b.style.cssText = "white-space:pre-wrap;color:#C9CDD2;";
@@ -462,7 +462,7 @@
                   .then(function (j) {
                     if (!j.ok) { stars.appendChild(el("span", null, " " + (j.error || "could not save"))); return; }
                     [].forEach.call(stars.querySelectorAll(".star"), function (el2, idx) {
-                      el2.style.color = idx < n ? "#FFC107" : "#4A4A4A";
+                      el2.style.color = idx < n ? "var(--bz-accent)" : "#4A4A4A";
                     });
                     var note = stars.querySelector(".thanks") || el("span", "thanks", "");
                     note.style.cssText = "margin-left:0.5rem;font-size:0.74rem;color:#67D99B;";
@@ -484,7 +484,7 @@
         if (mine) {
           btn.style.cssText = "background:#2F6F4F;color:#E8F7EE;border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
         }
-        if (!mine) btn.style.cssText = "background:var(--bz-yellow);color:#111;border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
+        if (!mine) btn.style.cssText = "background:var(--bz-yellow);color:var(--bz-accent-ink);border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
         btn.addEventListener("click", function () {
           if (OWNED.has(r.hash)) return useRecipe(r);
           if (r.is_free) return doPurchase(btn, r);

@@ -65,11 +65,20 @@
     return esc(JSON.stringify({ kind: "note", title: String(title || "").slice(0, 120), body: String(text || "").slice(0, 600) }));
   }
 
+  function reservePanelWidth() {
+    // The first open may precede the stylesheet's load. Never measure the
+    // unstyled block, and never let a hidden panel reserve a zero-width column.
+    if (!panel || !panel.classList.contains("is-open") || getComputedStyle(panel).position !== "fixed") return;
+    var width = panel.getBoundingClientRect().width;
+    if (width > 0) document.documentElement.style.setProperty("--bz-workshop-width", width + "px");
+  }
+
   function ensureCss() {
     if (document.querySelector('link[href="/buzzy/code-monkey.css"]')) return;
     var l = document.createElement("link");
     l.rel = "stylesheet";
     l.href = "/buzzy/code-monkey.css";
+    l.addEventListener("load", reservePanelWidth);
     document.head.appendChild(l);
   }
 
@@ -88,20 +97,28 @@
       '<div class="bzcm-head">' +
         '<span class="bzcm-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M8.5 7 4 12l4.5 5M15.5 7 20 12l-4.5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' +
         '<div class="bzcm-titles"><p class="bzcm-kicker">Code Monkey</p><h2 class="bzcm-title">Workshop</h2></div>' +
-        '<button type="button" class="bzcm-all" data-cm-list>All projects</button>' +
+
         '<button type="button" class="bzcm-x" data-cm-close aria-label="Close the workshop">' +
           '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' +
         "</button>" +
       "</div>" +
+      '<div class="bzcm-head-actions"><button type="button" class="bzcm-all" data-cm-sessions>Sessions</button>' +
+      '<button type="button" class="bzcm-all" data-cm-list>All projects</button></div>' +
       '<div class="bzcm-body" aria-live="polite"></div>';
     body = panel.querySelector(".bzcm-body");
     document.body.appendChild(panel);
+    if (window.ResizeObserver) new ResizeObserver(reservePanelWidth).observe(panel);
     panel.addEventListener("click", onClick);
   }
 
+  if (window.BeeZillaPanels) window.BeeZillaPanels.register("workshop", close);
   function open(jobId) {
     build();
+    if (window.BeeZillaPanels) window.BeeZillaPanels.open("workshop");
     panel.classList.add("is-open");
+    // Reserve the measured column in this same turn; the observer handles later resizes.
+    reservePanelWidth();
+    document.documentElement.classList.add("bz-workshop-open");
     current = jobId || null;
     if (current) loadProject(); else loadList();
     startPolling();
@@ -110,6 +127,7 @@
   function close() {
     if (!panel) return;
     panel.classList.remove("is-open");
+    document.documentElement.classList.remove("bz-workshop-open");
     stopPolling();
     if (/^#code/.test(location.hash)) {
       try { history.replaceState(null, "", location.pathname + location.search); } catch (_) { /* ignore */ }
@@ -348,6 +366,12 @@
     var t = e.target.closest ? e.target.closest("button") : null;
     if (!t) return;
     if (t.hasAttribute("data-cm-close")) return close();
+    if (t.hasAttribute("data-cm-sessions")) {
+      var agents = window.BeeZillaAgents;
+      var monkey = agents && agents.list().filter(function (a) { return a.creature === "monkey"; })[0];
+      if (monkey) agents.panel(monkey.id);
+      return;
+    }
     if (t.hasAttribute("data-cm-list")) { current = null; return loadList(); }
     if (t.hasAttribute("data-cm-open")) { current = t.getAttribute("data-cm-open"); return loadProject(); }
     if (t.hasAttribute("data-cm-change")) {

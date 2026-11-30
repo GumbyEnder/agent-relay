@@ -1,3 +1,4 @@
+:root { --bz-accent: #ffc107; --bz-accent-ink: #141414; }
 /* BeeZilla shared header/nav — single source of truth across every /buzzy/ page.
    Linked after each page's inline <style> so it wins ties and the nav never
    drifts in sizing between pages. Uses --bz-* vars with fallbacks so it works
@@ -32,7 +33,7 @@ header .brand {
 header .brand strong {
   letter-spacing: 0.06em;
   font-size: 1.15rem;
-  color: var(--bz-yellow, #ffc107);
+  color: var(--bz-yellow, var(--bz-accent));
   text-transform: uppercase;
   font-weight: 800;
 }
@@ -66,16 +67,16 @@ header nav a {
   background: none;
   border: none;
 }
-header nav a:hover { color: var(--bz-yellow, #ffc107); }
-header nav a.active { color: var(--bz-yellow, #ffc107); font-weight: 600; background: none; border-radius: 0; }
+header nav a:hover { color: var(--bz-yellow, var(--bz-accent)); }
+header nav a.active { color: var(--bz-yellow, var(--bz-accent)); font-weight: 600; background: none; border-radius: 0; }
 header nav .phase {
-  color: var(--bz-yellow, #ffc107);
+  color: var(--bz-yellow, var(--bz-accent));
   font-weight: 600;
   font-size: 0.85rem;
   margin-left: 0.5rem;
 }
 header nav .account-link {
-  color: var(--bz-yellow, #ffc107);
+  color: var(--bz-yellow, var(--bz-accent));
   border: 1px solid #3a3a3a;
   padding: 0.25rem 0.6rem;
   border-radius: 6px;
@@ -96,9 +97,9 @@ header nav .account-link {
   opacity: 0.85;
   cursor: pointer;
 }
-.bz-more-btn:hover, .bz-more-btn[aria-expanded="true"] { color: var(--bz-yellow, #ffc107); opacity: 1; }
-.bz-more-btn.active { color: var(--bz-yellow, #ffc107); font-weight: 600; opacity: 1; }
-.bz-more-btn:focus-visible { outline: 2px solid var(--bz-yellow, #ffc107); outline-offset: 2px; }
+.bz-more-btn:hover, .bz-more-btn[aria-expanded="true"] { color: var(--bz-yellow, var(--bz-accent)); opacity: 1; }
+.bz-more-btn.active { color: var(--bz-yellow, var(--bz-accent)); font-weight: 600; opacity: 1; }
+.bz-more-btn:focus-visible { outline: 2px solid var(--bz-yellow, var(--bz-accent)); outline-offset: 2px; }
 /* Pages style every <button> as a filled yellow control; the nav's More is a link-like text button. */
 header nav .bz-more-btn { background: none !important; border: none !important; box-shadow: none !important; min-height: 0 !important; }
 .bz-more-menu {

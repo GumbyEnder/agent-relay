@@ -14,7 +14,7 @@
   font-size: 14px; line-height: 1.45; text-align: left; margin: 0.4rem 0 2rem; }
 .bzb *, .bzb *::before, .bzb *::after { box-sizing: border-box; }
 .bzb button { all: unset; box-sizing: border-box; cursor: pointer; font: inherit; color: inherit; }
-.bzb button:focus-visible { outline: 2px solid var(--bzag-text, #ffd40d); outline-offset: 2px; border-radius: 6px; }
+.bzb button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; border-radius: 6px; }
 .bzb .bzb-shape { display: inline-flex; flex: 0 0 auto; color: var(--bc, #F472B6); }
 .bzb .bzb-shape svg { display: block; fill: color-mix(in srgb, var(--bc, #F472B6) 28%, transparent); stroke: var(--bc, #F472B6); stroke-width: 2.2; }
 
@@ -31,8 +31,8 @@
 .bzb .bzb-tidy-note { color: var(--bzb-muted); font-size: 12.5px; max-width: 46ch; }
 .bzb .bzb-btn { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; border: 1px solid #3a3a3a; background: #181818;
   font-size: 13px; font-weight: 600; color: #ececec; }
-.bzb .bzb-btn:hover { border-color: var(--bzag, #ffd40d); color: #fff; }
-.bzb .bzb-btn.primary { background: var(--bzag, #ffd40d); border-color: var(--bzag, #ffd40d); color: var(--bzag-ink, #141414); }
+.bzb .bzb-btn:hover { border-color: var(--bzag, var(--bz-accent)); color: #fff; }
+.bzb .bzb-btn.primary { background: var(--bzag, var(--bz-accent)); border-color: var(--bzag, var(--bz-accent)); color: var(--bzag-ink, #141414); }
 .bzb .bzb-btn[disabled], .bzb .bzb-btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 
 /* ── The tree and the folder page, side by side ────────────────────────── */
@@ -109,7 +109,7 @@
 .bzb .bzb-where:hover { color: #fff; }
 .bzb .bzb-acts { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 46%; }
 .bzb .bzb-act { padding: 4px 10px; border-radius: 999px; border: 1px solid #343434; font-size: 12.5px; color: #e9e9e9; background: #181818; }
-.bzb .bzb-act:hover { border-color: var(--bzag, #ffd40d); color: #fff; }
+.bzb .bzb-act:hover { border-color: var(--bzag, var(--bz-accent)); color: #fff; }
 
 /* Dialogs: only Esc or the X closes them (no click outside). */
 .bzb .bzb-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
@@ -123,7 +123,7 @@
 .bzb .bzb-box-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .bzb .bzb-gap { flex: 1 1 auto; }
 .bzb .bzb-select, .bzb .bzb-input { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid #3a3a3a; background: #0e0e0e; color: #f1f1f1; font: inherit; }
-.bzb .bzb-select:focus, .bzb .bzb-input:focus { outline: 2px solid var(--bzag-text, #ffd40d); outline-offset: 1px; }
+.bzb .bzb-select:focus, .bzb .bzb-input:focus { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 1px; }
 
 /* A phone: the tree sits above the folder page and scrolls inside itself. */
 @media (max-width: 700px) {
@@ -151,3 +151,51 @@
   html.bz-on-memory .bzb .bzb-tree { padding: 5px 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .bzb * { transition: none !important; } }
+
+/* Full-page Memory workspace; the embedded explorer keeps its own layout. */
+.bzb.bzb-full { height: 100%; min-height: 0; margin: 0; }
+.bzb-full .bzb-cols { height: 100%; min-height: 0; margin: 0; gap: 0; align-items: stretch; }
+.bzb-full .bzb-shortcuts { position: relative; flex: 0 0 auto; width: 240px; min-width: 180px; max-width: 400px; max-height: none; height: 100%; padding: 10px 8px; overflow-y: auto; overflow-x: hidden; resize: none; border: 0; border-right: 1px solid #282828; border-radius: 0; background: #111; }
+.bzb-full .bzb-right { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.bzb-full .bzb-top { position: sticky; top: 0; z-index: 2; border: 0; border-bottom: 1px solid #282828; border-radius: 0; background: #101010; }
+.bzb-full .bzb-crumb, .bzb-full .bzb-crumb.is-here { border: 0; background: transparent; color: #eee; border-radius: 4px; }
+.bzb-full .bzb-crumb:hover { background: #222; }
+.bzb-full .bzb-main { padding: 12px 18px 24px; }
+.bzb-full .bzb-main[hidden], .bzb-full .mem-remembered[hidden] { display: none !important; }
+.bzb-full .bzb-hero { padding: 4px 0; background: none; border: 0; border-radius: 0; }
+.bzb-full .bzb-hero > .bzb-shape, .bzb-full .bzb-note { display: none; }
+.bzb-full .bzb-addr code { color: #aaa; background: none; border: 0; padding: 0; }
+.bzb-full .bzb-h2 { font-size: 1.1rem; }
+.bzb-full .bzb-subs { display: flex; flex-direction: column; gap: 0; margin-top: 12px; }
+.bzb-full .bzb-sub-folder, .bzb-full .bzb-shortcut { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 2px 8px; border: 0; border-radius: 5px; background: none; color: #ddd; font-weight: 400; }
+.bzb-full .bzb-sub-folder:hover, .bzb-full .bzb-shortcut:hover { background: #252525; }
+.bzb-full .bzb-sub-name, .bzb-full .bzb-shortcut-name { flex: 1 1 auto; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bzb-full .bzb-sub-count, .bzb-full .bzb-shortcut-count { margin-left: auto; flex: 0 0 auto; color: #aaa; font-size: 12px; }
+.bzb-full .bzb-folder-icon { position: relative; display: inline-flex; flex: 0 0 18px; color: #bdbdbd; }
+.bzb-full .bzb-folder-icon .bzb-shape { position: absolute; left: 5px; top: 7px; }
+.bzb-full .bzb-shortcut-heading { padding: 16px 8px 5px; color: #aaa; font-size: 12px; font-weight: 700; }
+.bzb-full .bzb-shortcut-empty { padding: 3px 8px; color: #888; font-size: 12px; }
+.bzb-full .bzb-remembered-link { font-weight: 600; }
+.bzb-full .bzb-phone-back { display: none; }
+.bzb-full .bzb-sort[aria-checked="true"] { border-color: #777; background: #222; }
+.bzb-full .bzb-worker.is-top { border-color: #444; box-shadow: none; }
+.bzb-full .bzb-pin { color: #aaa; }
+@media (max-width: 699px) {
+  .bzb-full .bzb-cols { flex-direction: row; }
+  .bzb-full .bzb-shortcuts { width: 100% !important; min-width: 0; max-width: none !important; height: 100%; padding: 8px; }
+  .bzb-full .bzb-shortcuts .bz-rs { display: none; }
+  .bzb-full .bzb-right { display: none; width: 100%; }
+  .bzb-full.bzb-show-right .bzb-shortcuts { display: none; }
+  .bzb-full.bzb-show-right .bzb-right { display: block; }
+  .bzb-full .bzb-phone-back { display: block; padding: 9px 12px; color: #ddd; }
+}
+
+/* Remembered controls live inside the explorer and need to outrank its reset. */
+.bzb .mem-remembered .rf-btn { display:inline-flex; align-items:center; min-height:34px; padding:.3rem .7rem; border:1px solid #555; background:#1a1a1a; color:#f2f2f2; font-size:.8rem; cursor:pointer; }
+.bzb .mem-remembered .rf-btn:hover { border-color:var(--bzag-text, var(--bz-accent)); }
+@media (max-width:699px) {
+  html.bz-on-memory .bzb.bzb-full, html.bz-on-memory .bzb-full .bzb-cols { height:auto; min-height:0; }
+  html.bz-on-memory .bzb-full .bzb-shortcuts, html.bz-on-memory .bzb-full .bzb-right { height:auto; max-height:none; overflow:visible; }
+}
+
+.bzb .mem-remembered .rf-btn.rf-del:hover { border-color:#e05252; color:#ff9b9b; }

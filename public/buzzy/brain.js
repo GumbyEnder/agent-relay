@@ -55,6 +55,24 @@
   var wanted = null;
   var live = [];
 
+  // Keep the newest copy of each entry, preferring useful work over bot metadata.
+  function selectRecents(entries) {
+    var sorted = entries.slice().sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    var seen = Object.create(null);
+    sorted = sorted.filter(function (r) {
+      // A skill is listed under every use; its @use suffix is not its identity.
+      var key = r.kind === "skill" && r.id ? "skill|" + String(r.id).split("@")[0] :
+        [r.path, String(r.label || "").trim().toLowerCase()].join("|");
+      if (seen[key]) return false;
+      seen[key] = true; return true;
+    });
+    var useful = sorted.filter(function (r) { return r.kind !== "agent-md" && r.kind !== "avatar"; });
+    var metadata = sorted.filter(function (r) { return r.kind === "agent-md" || r.kind === "avatar"; });
+    var chosen = useful.slice(0, 8);
+    if (chosen.length < 8) chosen = chosen.concat(metadata.slice(0, 8 - chosen.length));
+    return chosen.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+  }
+
   function el(tag, cls, attrs) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -107,11 +125,15 @@
   // ── One explorer ─────────────────────────────────────────────────────────
   function mount(host, opts) {
     var M = { host: host, data: null, path: "", sort: "az", open: { "": true, knowledge: true, systems: true, assets: true }, seq: 0, dead: false, dialog: null };
+    var full = !!(opts && opts.fullPage);
+    var remembered = full && opts.remembered;
+    var recentKey = "bz.brain.recent.paths";
     var start = (opts && opts.path) || wanted || "";
     wanted = null;
     var root = el("div", "bzb", { "data-bzb": "1" });
     host.textContent = "";
     host.appendChild(root);
+    if (full) root.classList.add("bzb-full");
     var top = el("div", "bzb-top");
     var crumbs = el("nav", "bzb-crumbs", { "aria-label": "Where you are in your brain" });
     var tools = el("div", "bzb-tools");
@@ -129,8 +151,25 @@
     var treeList = el("ul", "bzb-tree-list", { role: "tree", "aria-label": "Folders" });
     tree.appendChild(treeList);
     var main = el("section", "bzb-main", { "aria-live": "polite" });
-    cols.appendChild(tree); cols.appendChild(main);
-    root.appendChild(top); root.appendChild(cols);
+    if (full) {
+      tree.classList.add("bzb-shortcuts");
+      tree.setAttribute("data-bz-resize", "e");
+      tree.setAttribute("data-bz-resize-key", "memory-shortcuts");
+      tree.setAttribute("data-bz-resize-min", "180 0");
+      tree.setAttribute("data-bz-resize-max", "400 0");
+      tree.setAttribute("data-bz-resize-bound", "none");
+      var right = el("div", "bzb-right");
+      var back = text("button", "bzb-phone-back", "‹ Shortcuts");
+      back.type = "button";
+      back.setAttribute("data-act", "shortcuts-back");
+      right.appendChild(back); right.appendChild(top); right.appendChild(main);
+      if (remembered) right.appendChild(remembered);
+      cols.appendChild(tree); cols.appendChild(right);
+      root.appendChild(cols);
+    } else {
+      cols.appendChild(tree); cols.appendChild(main);
+      root.appendChild(top); root.appendChild(cols);
+    }
     var msg = el("p", "bzb-msg", { role: "status", "aria-live": "polite" });
     msg.hidden = true;
     root.appendChild(msg);
@@ -187,12 +226,71 @@
     }
     function paintTree() {
       treeList.textContent = "";
+      if (full) { paintShortcuts(); return; }
       treeList.appendChild(treeRow("", 1));
       var here = treeList.querySelector(".bzb-row.is-here");
       if (here && here.scrollIntoView && M.revealed !== M.path) {
         M.revealed = M.path;
         try { here.scrollIntoView({ block: "nearest" }); } catch { /* old browsers */ }
       }
+    }
+
+
+    // A quiet folder outline with the branch shape inside it.
+    function folderIcon(path) {
+      var b = branchOf(path), w = el("span", "bzb-folder-icon", {"aria-hidden": "true"});
+      w.style.setProperty("--bc", b.color);
+      w.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M2.5 5.5h7l2 2H21v10.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+      w.appendChild(shape(b.shape, b.color, 9));
+      return w;
+    }
+    function recentPaths() {
+      try { var v = JSON.parse(localStorage.getItem(recentKey) || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+    }
+    function rememberPath(path) {
+      if (!path) return;
+      var r = recentPaths().filter(function (x) { return x.path !== path; });
+      r.unshift({ path: path, at: new Date().toISOString() });
+      try { localStorage.setItem(recentKey, JSON.stringify(r.slice(0, 8))); } catch (_) { /* private mode: recents just aren't remembered */ }
+    }
+    function shortcut(path, label, count, itemId) {
+      var row = el("button", "bzb-shortcut", {type: "button", "data-path": path});
+      if (itemId) row.setAttribute("data-recent-item", itemId);
+      row.appendChild(folderIcon(path));
+      row.appendChild(text("span", "bzb-shortcut-name", label));
+      if (count != null) row.appendChild(text("span", "bzb-shortcut-count", count));
+      return row;
+    }
+    function paintShortcuts() {
+      treeList.removeAttribute("role"); treeList.removeAttribute("aria-label");
+      var rememberedRow = text("button", "bzb-shortcut bzb-remembered-link", "Remembered");
+      rememberedRow.type = "button"; rememberedRow.setAttribute("data-act", "remembered");
+      rememberedRow.appendChild(text("span", "bzb-shortcut-count", remembered ? remembered.getAttribute("data-count") || "0" : "0"));
+      var li = el("li"); li.appendChild(rememberedRow); treeList.appendChild(li);
+      var heading = el("li", "bzb-shortcut-heading"); heading.textContent = "Recents"; treeList.appendChild(heading);
+      var recentGroup = el("li");
+      var recentList = el("ul", "bzb-recents-list", {"aria-label": "Recents"});
+      recentGroup.appendChild(recentList); treeList.appendChild(recentGroup);
+      var recent = recentPaths().filter(function (r) { return r && folder(r.path); }).map(function (r) { return {path:r.path, label:labelOf(r.path), at:r.at || "", kind:"folder"}; });
+      (M.data && M.data.items || []).forEach(function (it) {
+        if (it.at && it.path && folder(it.path)) recent.push({path:it.path, label:it.title, at:it.at, id:it.id, kind:it.kind});
+      });
+      var chosen = selectRecents(recent);
+      chosen.forEach(function (r) {
+        var n = el("li");
+        var row = shortcut(r.path, r.label, null, r.id);
+        var parent = labelOf(r.kind === "folder" ? parentOf(r.path) : r.path);
+        var name = row.querySelector(".bzb-shortcut-name");
+        name.textContent = parent + " · " + r.label;
+        row.title = "brain/" + r.path + (r.kind === "folder" ? "" : " · " + r.label);
+        n.appendChild(row); recentList.appendChild(n);
+      });
+      if (!chosen.length) recentList.appendChild(text("li", "bzb-shortcut-empty", "Nothing recent yet"));
+      var h = text("li", "bzb-shortcut-heading", "Shortcuts"); treeList.appendChild(h);
+      var shortcutGroup = el("li");
+      var shortcutList = el("ul", "bzb-main-shortcuts-list", {"aria-label": "Shortcuts"});
+      shortcutGroup.appendChild(shortcutList); treeList.appendChild(shortcutGroup);
+      childrenOf("").forEach(function (f) { var n = el("li"); n.appendChild(shortcut(f.path, f.label, f.total || 0)); shortcutList.appendChild(n); });
     }
 
     // ── one thing ────────────────────────────────────────────────────────
@@ -261,6 +359,14 @@
       main.textContent = "";
       if (!M.data) { main.appendChild(text("p", "bzb-empty", "Loading your brain…")); return; }
       main.appendChild(hero(M.path));
+      if (full && !M.path) {
+        var rootFolders = el("div", "bzb-subs");
+        childrenOf("").forEach(function (f) {
+          var row = shortcut(f.path, f.label, f.total || 0);
+          row.classList.add("bzb-sub-folder"); rootFolders.appendChild(row);
+        });
+        main.appendChild(rootFolders);
+      }
       if (!M.path) {
         var cards = el("div", "bzb-branches");
         (M.data.branches || []).forEach(function (b) {
@@ -273,7 +379,7 @@
           c.appendChild(text("span", "bzb-branch-blurb", b.blurb));
           cards.appendChild(c);
         });
-        main.appendChild(cards);
+        if (!full) main.appendChild(cards);
         main.appendChild(text("h3", "bzb-h3", "Your memories, newest first"));
         var mem = M.data.items.filter(function (it) { return it.kind === "memory" || it.kind === "conversation"; })
           .sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }).slice(0, 14);
@@ -300,7 +406,7 @@
         subs.forEach(function (f) {
           var b = el("button", "bzb-sub-folder", { type: "button", "data-path": f.path, draggable: "true" });
           b.style.setProperty("--bc", branchOf(f.path).color);
-          b.appendChild(shapeFor(f.path, 16));
+          b.appendChild(full ? folderIcon(f.path) : shapeFor(f.path, 16));
           b.appendChild(text("span", "bzb-sub-name", f.label));
           b.appendChild(text("span", "bzb-sub-count", f.total ? things(f.total) : "empty"));
           b.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Folder brain/" + f.path, body: things(f.total) + " in it." }));
@@ -412,6 +518,13 @@
         while (p && !folder(p)) p = parentOf(p);
       }
       M.path = p;
+      if (full && p) root.classList.add("bzb-show-right");
+      if (full) {
+        M.remembered = false;
+        main.hidden = false;
+        if (remembered) { remembered.hidden = true; remembered.dataset.active = "false"; }
+        if (!quiet && M.data) rememberPath(p);
+      }
       M.lastInfo = null;
       var up = p.split("/");
       for (var i = 1; i <= up.length; i++) M.open[up.slice(0, i).join("/")] = true;
@@ -573,6 +686,15 @@
       if (actBtn) {
         var act = actBtn.getAttribute("data-act");
         if (actBtn.disabled) return;
+        if (act === "shortcuts-back") { root.classList.remove("bzb-show-right"); return; }
+        if (act === "remembered" && full && remembered) {
+          M.remembered = true; main.hidden = true; remembered.hidden = false; remembered.dataset.active = "true";
+          root.classList.add("bzb-show-right");
+          crumbs.textContent = "";
+          var home = text("button", "bzb-crumb", "brain"); home.type = "button"; home.setAttribute("data-path", "");
+          crumbs.appendChild(home); crumbs.appendChild(text("span", "bzb-sep", "›")); crumbs.appendChild(text("span", "bzb-crumb is-here", "Remembered"));
+          return;
+        }
         if (act === "tidy") {
           actBtn.disabled = true;
           api("POST", API + "/tidy").then(function (res) {
@@ -611,7 +733,10 @@
       var s = t.closest && t.closest("[data-sort]");
       if (s) { M.sort = s.getAttribute("data-sort"); paintMain(); var info = M.lastInfo; if (info) paintFolderInfo(info); return; }
       var go = t.closest && t.closest("[data-path]");
-      if (go && root.contains(go)) { open(go.getAttribute("data-path")); var f = root.querySelector('.bzb-row[data-path="' + go.getAttribute("data-path") + '"]'); if (f && go.classList.contains("bzb-row")) f.focus({ preventScroll: true }); }
+      if (go && root.contains(go)) { if (full) root.classList.add("bzb-show-right"); open(go.getAttribute("data-path"));
+        var itemId = go.getAttribute("data-recent-item");
+        if (itemId) { var item = Array.prototype.find.call(main.querySelectorAll("[data-item]"), function (n) { return n.getAttribute("data-item") === itemId; }); if (item && item.scrollIntoView) item.scrollIntoView({block:"nearest"}); }
+        var f = root.querySelector('.bzb-row[data-path="' + go.getAttribute("data-path") + '"]'); if (f && go.classList.contains("bzb-row")) f.focus({ preventScroll: true }); }
     });
     // The tree answers the arrow keys the way a computer's folder tree does.
     tree.addEventListener("keydown", function (e) {
@@ -646,6 +771,7 @@
     var handle = {
       open: function (p) { if (!M.data) { M.path = String(p || ""); return; } open(p); },
       reload: function () { return load(); },
+      updateRemembered: function () { if (full) paintTree(); },
       destroy: function () {
         M.dead = true;
         closeDialog();

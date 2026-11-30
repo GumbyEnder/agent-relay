@@ -126,8 +126,11 @@ check(/const partial = queryValue\(fullPath, "partial"\) === "1";[\s\S]{0,600}if
 // as much as you want, and then continue clicking on it and dictate it"). What is said
 // collects in the box; only the person's own send reaches BeeZilla.
 // "Talk to <who>": BeeZilla unless the person is talking to one of their Zilla agents (talkWho()).
+// Since the one-colour pass (owner, 2026-11-30) the header on every page names the agent the
+// strip has selected too, before this Talk instance restores its own conversation.
 check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();') &&
-  talk.includes('return bzAgent && bzAgent.name ? bzAgent.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
+  talk.includes('var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());') &&
+  talk.includes('return current && current.name ? current.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
 check((talk.match(/(?<!function )sendChatMessage\(\)/g) || []).length === 1 && talk.includes("Promise.resolve(sendChatMessage()).then(after, after);"), "only the person's own send reaches BeeZilla (no voice path sends by itself)");
 check(talk.includes('document.getElementById("chatSend").onclick = sendFromBox;'), "the Send arrow finishes the words still coming, then sends");
 check(talk.includes("function pauseVoice()") && /function pauseVoice\(\) \{\s*dictFinishWindow\(\);/.test(talk), "Pause keeps the words already said");

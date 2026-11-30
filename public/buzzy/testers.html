@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Testers</title>
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     body { font-family: var(--bz-font); color:#E8E8E8; background: var(--bz-black); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }
     header { border-bottom:1px solid #1E1E1E; background:#0C0C0C; }
@@ -16,7 +16,7 @@
     #bzNav { display:flex; gap:.15rem; flex-wrap:wrap; margin-left:auto; }
     #bzNav a { color:#9B9B9B; text-decoration:none; font-size:.8rem; padding:.32rem .55rem; border-radius:5px; }
     #bzNav a:hover { color:#fff; background:#1A1A1A; }
-    #bzNav a[aria-current="page"] { color:#0A0A0A; background:var(--bz-yellow); font-weight:600; }
+    #bzNav a[aria-current="page"] { color:var(--bz-accent-ink); background:var(--bz-yellow); font-weight:600; }
     #bzNav a.account-link { color:var(--bz-yellow); }
     main { max-width:1120px; margin:0 auto; padding:2rem 1.25rem 4rem; }
     h1 { font-size:1.8rem; margin:0 0 .35rem; color:#fff; letter-spacing:-.01em; }
@@ -27,7 +27,7 @@
     input, select { width:100%; background:#0E0E0E; border:1px solid #2C2C2C; border-radius:6px; color:#E8E8E8; font:inherit; font-size:.9rem; padding:.5rem .6rem; }
     input:focus, select:focus { outline:none; border-color:var(--bz-yellow); }
     .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:.75rem; margin-bottom:.9rem; }
-    button { background:var(--bz-yellow); border:0; border-radius:6px; color:#0A0A0A; font:inherit; font-weight:600; font-size:.85rem; padding:.55rem .95rem; cursor:pointer; }
+    button { background:var(--bz-yellow); border:0; border-radius:6px; color:var(--bz-accent-ink); font:inherit; font-weight:600; font-size:.85rem; padding:.55rem .95rem; cursor:pointer; }
     button:disabled { opacity:.55; cursor:default; }
     button.ghost { background:none; border:1px solid #333; color:var(--bz-silver); font-weight:500; }
     .status { font-size:.82rem; color:#9B9B9B; margin-top:.6rem; min-height:1.2em; }

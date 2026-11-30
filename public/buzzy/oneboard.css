@@ -20,7 +20,7 @@
   --ob-card-edge: #2f343c;
   --ob-text: #f2f2f2;
   --ob-muted: #9aa0a8;
-  --ob-yellow: #ffc107;
+  --ob-yellow: var(--bz-accent);
   --ob-skill: #9b8ec4;
   --ob-out: #5baf6b;
   --ob-red: #e07a7a;
@@ -168,8 +168,8 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
    shouldn't be 2"). The live-mic pill beside the gear shows a running session on
    the other pages. */
 html.bz-on-talk #bzMicLive { display: none !important; }
-.bz-pane-head .ob-new { min-height: 0; padding: 0.4rem 0.95rem; border-radius: 999px; border: 1px solid #6b5a1e; background: transparent; color: var(--ob-yellow); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
-.bz-pane-head .ob-new:hover { background: #2a2204; }
+.bz-pane-head .ob-new { min-height: 0; padding: 0.4rem 0.95rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); background: transparent; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.bz-pane-head .ob-new:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
 a.ob-item { text-decoration: none; }
 /* Rows that move to the Idea Board show the grabbing hand, like Inspiration. */
 .ob-item.ob-drag, .rw-item[draggable="true"] { cursor: grab; }
@@ -201,10 +201,10 @@ a.ob-item { text-decoration: none; }
   white-space: nowrap;
 }
 .bz-places > a:hover { color: #f2f2f2; }
-.bz-places > a:focus-visible { outline: 2px solid #ffc107; outline-offset: 2px; border-radius: 4px; }
+.bz-places > a:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; border-radius: 4px; }
 /* The page you are on, in the row: same yellow word and underline as a chosen tab. */
 .bz-places > a.on,
-.bz-tabs > button.here { color: #ffc107; font-weight: 700; }
+.bz-tabs > button.here { color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
 .bz-places > a.on::after,
 .bz-tabs > button.here::after {
   content: "";
@@ -214,7 +214,7 @@ a.ob-item { text-decoration: none; }
   bottom: -1px;
   height: 3px;
   border-radius: 3px;
-  background: #ffc107;
+  background: var(--bz-accent);
 }
 #voiceToggle, #sessionsToggle { display: none !important; }
 
@@ -241,8 +241,8 @@ a.ob-item { text-decoration: none; }
   cursor: pointer;
 }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.talk-icon:hover, .talk-icon[aria-expanded="true"] { color: #ffc107; border-color: #4a3b0a; }
-.talk-icon:focus-visible { outline: 2px solid #ffc107; outline-offset: 2px; }
+.talk-icon:hover, .talk-icon[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: #4a3b0a; }
+.talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 
 /* Search results: pictures look like pictures, music shows its waveform. */
 .bz-results-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -265,7 +265,7 @@ a.ob-item { text-decoration: none; }
   text-decoration: none;
   cursor: pointer;
 }
-.bz-hit-tools button:hover, .bz-hit-tools a:hover { border-color: var(--ob-yellow); color: var(--ob-yellow); }
+.bz-hit-tools button:hover, .bz-hit-tools a:hover { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
 .bz-hit-img .bz-hit-tools { position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity 0.15s; }
 .bz-hit-img:hover .bz-hit-tools, .bz-hit-img:focus-within .bz-hit-tools { opacity: 1; }
 .bz-hit-img .bz-hit-tools button { background: rgba(0, 0, 0, 0.6); border-color: rgba(255, 255, 255, 0.25); color: #fff; }
@@ -296,7 +296,7 @@ a.ob-item { text-decoration: none; }
   font-size: 0.82rem;
   cursor: pointer;
 }
-.ob-item-tools button.ob-go { background: var(--ob-yellow); border-color: var(--ob-yellow); color: #141414; font-weight: 700; }
+.ob-item-tools button.ob-go { background: var(--ob-yellow); border-color: var(--ob-yellow); color: var(--bz-accent-ink); font-weight: 700; }
 .ob-item-tools button:hover { border-color: var(--ob-yellow); }
 .ob-section { margin: 18px 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.07em; color: #8a8a8a; }
 .ob-empty { color: #9a9a9a; font-size: 0.92rem; line-height: 1.5; }
@@ -324,9 +324,9 @@ a.ob-item { text-decoration: none; }
 .ob-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #bdbdbd; }
 .ob-field[hidden] { display: none; }
 .ob-field input, .ob-field select { height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid #333; background: #0d0d0d; color: #fff; font: inherit; }
-.ob-key-msg { margin: 0; min-height: 1.2em; font-size: 0.88rem; color: #ffd54f; }
+.ob-key-msg { margin: 0; min-height: 1.2em; font-size: 0.88rem; color: var(--bzag-text, var(--bz-accent)); }
 .ob-dialog-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.ob-primary { background: var(--ob-yellow); color: #141414; border: 0; border-radius: 999px; padding: 0.6rem 1.2rem; font-weight: 700; cursor: pointer; }
+.ob-primary { background: var(--ob-yellow); color: var(--bz-accent-ink); border: 0; border-radius: 999px; padding: 0.6rem 1.2rem; font-weight: 700; cursor: pointer; }
 .ob-forget { background: transparent; color: #e6e6e6; border: 1px solid #3a3a3a; border-radius: 999px; padding: 0.6rem 1.1rem; cursor: pointer; }
 .ob-forget[hidden] { display: none; }
 
@@ -441,7 +441,7 @@ a.ob-item { text-decoration: none; }
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
 .bz-dropstrip[hidden] { display: none; }
-.bz-ds-ico { flex: 0 0 auto; display: inline-flex; color: var(--ob-yellow); }
+.bz-ds-ico { flex: 0 0 auto; display: inline-flex; color: var(--bzag-text, var(--bz-accent)); }
 .bz-ds-ico svg { width: 28px; height: 28px; display: block; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .bz-ds-text { flex: 1 1 auto; min-width: 0; }
 .bz-dropstrip.bz-ds-over { background: #3a2f05; color: #fff; border-style: solid; }
