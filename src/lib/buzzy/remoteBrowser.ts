@@ -182,6 +182,24 @@ export async function forgetSignIns(userId: string): Promise<boolean> {
   }
 }
 
+/** What the browser service said when it refused (its message, one line, short), for the server log. */
+async function providerWords(res: Response): Promise<string> {
+  try { return (await res.text()).replace(/\s+/g, " ").trim().slice(0, 300); } catch { return ""; }
+}
+
+/**
+ * What the owner is told when the browser service turns a browser down. "Said no" alone left the
+ * reason in the provider's answer, which nobody saw: a key or an empty account is a thing someone
+ * has to fix, not "try again in a moment".
+ */
+export function serviceRefusal(status: number): string {
+  if (status === 401) return "The browser service didn't accept BeeZilla's key (401), so its browser can't open until the key is fixed.";
+  if (status === 402) return "The browser service account has run out of credit (402), so BeeZilla's browser can't open until it's topped up.";
+  if (status === 403) return "The browser service refused BeeZilla's browser (403): its key or plan doesn't allow it.";
+  if (status === 429) return "The browser service has too many browsers open right now (429). Try again in a minute.";
+  return `The browser service said no (${status}). Try again in a moment.`;
+}
+
 async function openHyperbrowser(userId: string): Promise<ProviderHandle> {
   const headers = hbHeaders();
   let profile: string | null = null;
@@ -196,8 +214,10 @@ async function openHyperbrowser(userId: string): Promise<ProviderHandle> {
     useProxy: !!staticIp,
     ...(staticIp ? { staticIpId: staticIp } : {}),
     // Ads and pop-ups in front of a page's own buttons stop a job (seen on a real text-to-speech
-    // site, 2026-11-23: a full-height ad over its Download button): the provider blocks them.
-    ...(blockAds() ? { adblock: true, annoyances: true } : {}),
+    // site, 2026-11-23: a full-height ad over its Download button): the provider blocks them. Its
+    // documentation: "To enable annoyance blocking, adblock and trackers must both be enabled"
+    // (docs.hyperbrowser.ai/sessions/ad-blocking), so all three go together.
+    ...(blockAds() ? { adblock: true, trackers: true, annoyances: true } : {}),
     saveDownloads: true,
     timeoutMinutes: Math.min(720, Math.ceil(sessionSeconds() / 60) + 2),
     ...(withProfile && profile ? { profile: { id: profile, persistChanges: true } } : {}),
@@ -207,14 +227,19 @@ async function openHyperbrowser(userId: string): Promise<ProviderHandle> {
     res = await fetch(`${hbBase()}/session`, { method: "POST", headers, body: JSON.stringify(make(true)), signal: AbortSignal.timeout(30_000) });
     // A profile the provider won't take (gone, or not in this plan) must not stop the browser opening.
     if (!res.ok && profile && res.status >= 400 && res.status < 500) {
-      console.warn("[buzzy/browser] session with a profile refused:", res.status);
+      console.warn("[buzzy/browser] session with a profile refused:", res.status, await providerWords(res));
       profile = null;
       res = await fetch(`${hbBase()}/session`, { method: "POST", headers, body: JSON.stringify(make(false)), signal: AbortSignal.timeout(30_000) });
     }
   } catch {
     throw new BrowserError("start_failed", "BeeZilla couldn't reach the browser service. Try again in a moment.");
   }
-  if (!res.ok) throw new BrowserError("start_failed", `The browser service said no (${res.status}). Try again in a moment.`);
+  if (!res.ok) {
+    // The provider's own words go to the server log, where whoever runs the deployment can act on
+    // them (a key, the account's credit); the owner is told the reason in plain words.
+    console.warn("[buzzy/browser] the browser service refused a session:", res.status, await providerWords(res));
+    throw new BrowserError("start_failed", serviceRefusal(res.status));
+  }
   let j: Record<string, unknown>;
   try { j = (await res.json()) as Record<string, unknown>; } catch { j = {}; }
   const id = String(j.id ?? j.sessionId ?? "");

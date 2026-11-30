@@ -26,7 +26,9 @@ import { readFileSync } from "node:fs";
 import { blanksOf, bodyFor, cleanBrowserSpec, cleanNodeText, cleanRunFiles, cleanStep, cleanTask } from "../src/lib/buzzy/boardNodes";
 import { decodeDataUrl, readZipEntry, safeContentType, safeFileName, sniff, OCTET } from "../src/lib/buzzy/browserFiles";
 import { elementLine, parseDecision, viewText } from "../src/lib/buzzy/browserAgent";
-import { cleanFill, fillFor, personOnly, siteAllowed, siteOf, sitesIn, type PageView } from "../src/lib/buzzy/remoteBrowser";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { BrowserError, cleanFill, fillFor, openBrowserSession, personOnly, serviceRefusal, siteAllowed, siteOf, sitesIn, type PageView } from "../src/lib/buzzy/remoteBrowser";
 import { browserCommand, cleanToolNodes, firstAddressIn, namedIn, runForCard, wantsBrowser } from "../src/lib/buzzy/browserRun";
 import { hideKeys } from "../src/lib/buzzy/boardNodes";
 import { offeredToolNames, policyFor, refusalFor } from "../src/lib/buzzy/toolRegistry";
@@ -229,6 +231,67 @@ section("When a turn gets BeeZilla's browser");
   ok("…a mention or a question does not", !browserCommand("can you go to mureka.ai and make a song?", []) && !browserCommand("i love mureka.ai", []) && !browserCommand("do it", []) && !browserCommand("how did the song on mureka go?", nodes));
   ok("the start of a task is found in its words", firstAddressIn("Go to mureka.ai/create, type the idea") === "https://mureka.ai/create" && firstAddressIn("open https://x.example/a?b=1.") === "https://x.example/a?b=1" && firstAddressIn("make a song") === "");
 
+  // Owner, 2026-11-30: BeeZilla "is not able to use browsers". Only an address typed out with a verb,
+  // or "use YOUR browser", reached it; everyday words, and an address said aloud, did not.
+  const everyday = [
+    "Use the browser to find the cheapest flight to Miami",
+    "use a browser to look up my order",
+    "Open a browser and go to YouTube",
+    "Go to Mureka and make a theme song for our launch",
+    "Go to mureka dot ai and make a theme song for our launch",
+    "Go on Amazon and find me a blender under $50",
+    "Head over to Canva and make a flyer",
+    "Log into my Gmail and check my inbox",
+    "Browse to ttsmp3.com and turn this text into speech",
+    "Bzilla, go to Suno and make me a song",
+    "I want you to go to mureka.ai and make a song",
+    "Open Etsy and find me a gift for my mom",
+    "Go to Amazon and order more paper towels",
+    "Search Expedia for flights to Miami",
+    "Open my Amazon orders",
+    // Second review, 2026-11-30.
+    "Go to Amazon and check my orders",
+    "Search Google Drive for my tax return",
+    "Open Etsy and find a toy for my cat to play with",
+  ];
+  const missed = everyday.filter((a) => !(wantsBrowser(a, []) && browserCommand(a, [])));
+  ok("everyday ways of telling BeeZilla to use its browser all reach it, typed or said aloud", missed.length === 0, missed.join(" | "));
+  const asking = [
+    "Can you use a browser?",
+    "Can you go on the internet and do things for me?",
+    "Fill out the form on typeform dot com for me",
+    "take a screenshot of beezilla.net",
+    "how do I get to Amazon's returns page?",
+    // A bare "open a browser" has no job yet: forcing it would open a metered browser on a made-up one.
+    "Open a browser",
+    // Its browser is on a server: music played there is heard by nobody.
+    "Open YouTube and play some lo-fi",
+    "find me a cheap blender on Amazon",
+    // Buying at a shop can be done in person: the model may offer to order it, never made to.
+    "Go to Costco and buy groceries",
+  ];
+  const wrongWay = asking.filter((a) => !wantsBrowser(a, []) || browserCommand(a, []));
+  ok("…asking about it, or a job not put as an order, is offered the browser without forcing it", wrongWay.length === 0, wrongWay.join(" | "));
+  const talk = [
+    "Make a logo for my YouTube channel",
+    "Create a business plan for my Etsy shop",
+    "I love YouTube",
+    "Open the Amazon box",
+    "I went to YouTube yesterday",
+    "should I open an Etsy shop?",
+    "go to bed",
+    "make a slide about the dot com era",
+    "make a chart of a dot com bubble",
+    // A shop is a building too (review, 2026-11-30).
+    "Go to Amazon warehouse and pick up the package",
+    "Go to my Airbnb and check in",
+    "Go to Costco tomorrow",
+    "visit IKEA this weekend",
+  ];
+  const tooKeen = talk.filter((a) => wantsBrowser(a, []) || browserCommand(a, []));
+  ok("…and talk that only names a site, a shop's building, or a “dot com” that is no address, is not a browser turn", tooKeen.length === 0, tooKeen.join(" | "));
+  ok("…and a Google search stays a web search", !wantsBrowser("Search Google for the best pizza near me", []) && !browserCommand("Search Google for the best pizza near me", []));
+
   ok("the browser tool is offered only on a browser turn", !offeredToolNames({ draftGateOpen: true }).includes("use_browser") && offeredToolNames({ draftGateOpen: false, browser: true }).includes("use_browser"));
   ok("Lockdown withholds it (it acts on websites)", !offeredToolNames({ draftGateOpen: true, browser: true, lockdown: true }).includes("use_browser") && /Lockdown/.test(refusalFor("use_browser", { draftGateOpen: true, browser: true, lockdown: true }) ?? ""));
   ok("withheld, it says why", /browser node/.test(refusalFor("use_browser", { draftGateOpen: true }) ?? ""));
@@ -327,6 +390,66 @@ section("One mode lets a browser job go");
       // expression now names all three gates instead of two.
       /const toolTurnNeeded = explicitDocumentRequest \|\| browserTurn \|\| diagramIntent;/.test(src));
   ok("documents-only never holds a browser job back", offeredToolNames({ draftGateOpen: true, browser: true, documentsOnly: true }).includes("use_browser") && refusalFor("use_browser", { draftGateOpen: true, browser: true, documentsOnly: true }) === null);
+}
+
+// ── When the browser service says no ──────────────────────────────────────
+// A refusal reached the owner as "said no (402). Try again in a moment." and the service's own reason
+// reached no one. A stand-in for the service (no browser needed: it refuses before one exists).
+async function whenTheServiceSaysNo(): Promise<void> {
+  section("When the browser service says no");
+  const calls: { method: string; url: string; body: string }[] = [];
+  const fake = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      calls.push({ method: req.method || "", url: req.url || "", body });
+      res.setHeader("content-type", "application/json");
+      if (req.method === "GET" && (req.url || "").startsWith("/api/profiles")) { res.end(JSON.stringify({ profiles: [], totalCount: 0, page: 1, perPage: 20 })); return; }
+      if (req.method === "POST" && req.url === "/api/profile") { res.end(JSON.stringify({ id: "prof-1", name: "x" })); return; }
+      if (req.method === "POST" && req.url === "/api/session") { res.statusCode = 402; res.end(JSON.stringify({ message: "Insufficient credits" })); return; }
+      res.statusCode = 404;
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((r) => fake.listen(0, "127.0.0.1", () => r()));
+  const keys = ["BZ_HYPERBROWSER_KEY", "BZ_HYPERBROWSER_BASE", "BZ_BROWSER_PROVIDER", "BZ_BROWSER_ADBLOCK", "BZ_BROWSER_KEEP_SIGNINS"] as const;
+  const prev = keys.map((k) => process.env[k]);
+  process.env.BZ_HYPERBROWSER_KEY = "test-key-not-real";
+  process.env.BZ_HYPERBROWSER_BASE = `http://127.0.0.1:${(fake.address() as AddressInfo).port}/api`;
+  process.env.BZ_BROWSER_PROVIDER = "hyperbrowser";
+  delete process.env.BZ_BROWSER_ADBLOCK;
+  delete process.env.BZ_BROWSER_KEEP_SIGNINS;
+  const warned: string[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")); };
+  const tryOpen = () => openBrowserSession("test-user-402").then(() => null, (e: unknown) => e as BrowserError);
+  let first: BrowserError | null = null;
+  let second: BrowserError | null = null;
+  try {
+    first = await tryOpen();
+    second = await tryOpen();
+  } finally {
+    console.warn = warn;
+    fake.close();
+    keys.forEach((k, i) => { if (prev[i] === undefined) delete process.env[k]; else process.env[k] = prev[i]; });
+  }
+  const asked = calls.filter((c) => c.method === "POST" && c.url === "/api/session").map((c) => JSON.parse(c.body || "{}") as Record<string, unknown>);
+  ok("it asks the service to block ads, trackers and pop-ups together (its rule: pop-ups need the other two)",
+    asked.length > 0 && asked.every((b) => b.adblock === true && b.trackers === true && b.annoyances === true), JSON.stringify(asked));
+  ok("…with the person's sign-ins first, then without them when that is refused", asked.length >= 2 && !!asked[0]!.profile && !asked[1]!.profile, JSON.stringify(asked));
+  ok("an account out of credit is said in plain words, not “try again”",
+    first instanceof BrowserError && first.code === "start_failed" && /run out of credit/.test(first.message) && !/try again/i.test(first.message), String(first?.message));
+  ok("the service's own words go to the server log", warned.some((w) => /refused a session: 402 .*Insufficient credits/.test(w)), warned.join(" | "));
+  ok("a refused browser doesn't leave the next try stuck as “already opening”", second instanceof BrowserError && /run out of credit/.test(second.message), String(second?.message));
+  ok("a refused key, a plan that doesn't allow it, and too many browsers each say so",
+    /key/.test(serviceRefusal(401)) && /plan/.test(serviceRefusal(403)) && /too many browsers/.test(serviceRefusal(429)) && /said no \(500\)/.test(serviceRefusal(500)));
+}
+
+try {
+  await whenTheServiceSaysNo();
+} catch (e) {
+  fail++;
+  console.log(`  FAIL the browser-service check threw — ${(e as Error).message}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
