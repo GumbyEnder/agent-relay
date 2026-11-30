@@ -189,6 +189,39 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/cite-guard-server.log; fi
           exit "$probe_rc"
 
+      # The phone drawer handle. Its lane is `padding-left` on <html>, so it moves the page
+      # and nothing that is position:fixed — the minimised feedback pill and the Hive window
+      # both still started inside the rail, and feedback is CLOSED on a fresh sign-in, which
+      # is why the text sweep alone never saw it. This one opens the pill and the Hive and
+      # measures them, and it failed on the previous head (pill 16, Hive 8, rail right 34).
+      - name: Probe — the drawer handle covers nothing, and nothing fixed starts under it (#464)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8254 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8254 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8254 \
+            BETTER_AUTH_SECRET=ci-drawer-tab-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/drawer-tab-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8254/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-drawer-tab.mjs http://127.0.0.1:8254
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/drawer-tab-server.log; fi
+          exit "$probe_rc"
+
       # Fourth of the same shape: the Hive is where one of the person's agents asks BeeZilla,
       # and where BeeZilla asks one of them by name. The probe was already in scripts/ and
       # wired to nothing — the trap the three probes above exist to close. stand-in-model.mjs

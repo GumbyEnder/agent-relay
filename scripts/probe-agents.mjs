@@ -275,7 +275,10 @@ const ph = await page.evaluate(() => ({
   stripX: Math.round(document.querySelector("#bzAgents").getBoundingClientRect().right),
   over: document.documentElement.scrollWidth - innerWidth,
 }));
-check("on a phone the page keeps its width and a small tab opens the drawer", ph.pad === "0px" && ph.tab && ph.stripX <= 0 && ph.over <= 1, ph);
+// The handle IS the collapsed strip's rail: the page is inset by its lane (40px) and no
+// text may sit under the rail. "pad === 0" was the old rule, and it is why the floating
+// handle covered the first glyph of a Places label ("Sketch" read "ketch").
+check("on a phone the page is inset past the rail and the rail opens the drawer", ph.pad === "40px" && ph.tab && ph.stripX <= 0 && ph.over <= 1, ph);
 await page.click("#bzAgentsTab");
 await page.waitForTimeout(400);
 await shot("8-phone-drawer");
