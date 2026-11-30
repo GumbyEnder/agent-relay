@@ -156,6 +156,107 @@ export interface FullCompletion {
   finishReason: string | null;
 }
 
+// ── A system message after the person's ──────────────────────────────────────
+// Some providers refuse a system message anywhere but first: local Qwen through Ollama
+// ("System message must be at the beginning."), Mistral ("Expected last role User or
+// Tool (or Assistant with prefix True) for serving but got system"). A person's own AI
+// key (withLlmOverride) can point at any of them. BeeZilla says its last word AFTER the
+// person's message on purpose (server.ts `afterNotes`: production models obeyed a note
+// only there, measured 2026-11-17), so on such a model every turn that carried one
+// failed whole (docs/beezilla/CODE-MONKEY.md, "Not done yet", 2026-11-25).
+//
+// When a provider refuses it, the same request goes once more with each late system
+// message folded onto the person's message before it, in their voice (the shape
+// pilot.ts ORCHESTRATE_USER_LINE already uses), and that endpoint and model are sent the
+// folded shape from then on, in this process. A model that takes the late note is sent
+// exactly what it was sent before.
+
+const LATE_SYSTEM_REFUSAL =
+  /system message[s]? (?:must|should|can only|may only) (?:be|appear|come) (?:at the (?:beginning|start)|first)|expected last role\b.{0,80}\bbut got system|system (?:role|messages?) (?:is|are) only (?:allowed|supported|permitted) (?:at|as) the (?:beginning|start|first)/i;
+
+/** True when a provider's error says it refuses a system message after the first message. */
+export function refusesLateSystem(errorText: string): boolean {
+  return LATE_SYSTEM_REFUSAL.test(errorText);
+}
+
+/** True when a system message comes after any other message. */
+export function hasLateSystem(messages: ReadonlyArray<{ role: string }>): boolean {
+  let pastFirst = false;
+  for (const m of messages) {
+    if (m.role !== "system") pastFirst = true;
+    else if (pastFirst) return true;
+  }
+  return false;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  return content == null ? "" : String(content);
+}
+
+function withNote(content: unknown, note: string): unknown {
+  if (Array.isArray(content)) return [...content, { type: "text", text: note }];
+  const own = textOf(content);
+  return own ? own + "\n\n" + note : note;
+}
+
+/**
+ * The same messages with every late system message folded onto the nearest person's
+ * message before it (or, with none before it, sent as a person's message). Leading
+ * system messages and every other message stay as they are; the input is not changed.
+ */
+export function foldLateSystem<T extends { role: string; content: unknown }>(messages: ReadonlyArray<T>): T[] {
+  const out: T[] = [];
+  let pastFirst = false;
+  for (const m of messages) {
+    if (m.role !== "system" || !pastFirst) {
+      if (m.role !== "system") pastFirst = true;
+      out.push({ ...m });
+      continue;
+    }
+    const note = textOf(m.content);
+    if (!note.trim()) continue;
+    let i = out.length - 1;
+    while (i >= 0 && out[i]!.role !== "user") i--;
+    if (i < 0) { out.push({ ...m, role: "user" }); continue; }
+    out[i] = { ...out[i]!, content: withNote(out[i]!.content, note) } as T;
+  }
+  return out;
+}
+
+/** Endpoints and models that refused a late system message (this process only). */
+const foldsLateSystem = new Set<string>();
+
+/** Test seam: forget which endpoints refused. Never called from runtime code. */
+export function __resetLateSystemForTests(): void {
+  foldsLateSystem.clear();
+}
+
+async function sendLateSystemSafely<T extends { role: string; content: unknown }, R>(
+  ep: { url: string; model: string },
+  messages: ReadonlyArray<T>,
+  send: (messages: T[]) => Promise<R>,
+): Promise<R> {
+  if (!hasLateSystem(messages)) return send([...messages]);
+  const key = ep.url + " " + ep.model;
+  if (foldsLateSystem.has(key)) return send(foldLateSystem(messages));
+  try {
+    return await send([...messages]);
+  } catch (err) {
+    if (!(err instanceof Error) || !refusesLateSystem(err.message)) throw err;
+    if (foldsLateSystem.size >= 256) foldsLateSystem.clear();
+    foldsLateSystem.add(key);
+    console.warn(`[buzzy/llm] ${ep.model} refuses a system message after the person's; sending it inside their message`);
+    return send(foldLateSystem(messages));
+  }
+}
+
 /**
  * Call the chat completions endpoint, returning everything the wire offers:
  * assistant text, tool calls, token usage, and latency.
@@ -174,40 +275,47 @@ export async function chatCompletionFull(
 ): Promise<FullCompletion> {
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
   // (an absolute path would REPLACE the base path and drop "/v1").
-  const model = endpoint(opts?.model).model;
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    temperature: opts?.temperature ?? 0.7,
-    // Reasoning/thinking models (glm, qwen-thinking, kimi) burn output budget
-    // on chain-of-thought before emitting the answer. 512 tokens often left
-    // content null (answer never reached), which made the old reasoning-tail
-    // fallback surface raw thinking. Give the answer room to appear.
-    max_tokens: opts?.maxTokens ?? 2048,
-    stream: false,
-  };
-  if (opts?.tools?.length) {
-    body.tools = opts.tools;
-    if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
-  }
-
-  // One retry on an empty/failed completion — glm occasionally returns an
-  // empty first choice; a single immediate retry usually recovers (dogfood #10004).
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) {
-      body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
+  const ep = endpoint(opts?.model);
+  const model = ep.model;
+  // A provider that refuses a system message after the person's gets it inside their
+  // message instead (sendLateSystemSafely, above).
+  return sendLateSystemSafely(ep, messages, async (sent) => {
+    const body: Record<string, unknown> = {
+      model,
+      messages: sent,
+      temperature: opts?.temperature ?? 0.7,
+      // Reasoning/thinking models (glm, qwen-thinking, kimi) burn output budget
+      // on chain-of-thought before emitting the answer. 512 tokens often left
+      // content null (answer never reached), which made the old reasoning-tail
+      // fallback surface raw thinking. Give the answer room to appear.
+      max_tokens: opts?.maxTokens ?? 2048,
+      stream: false,
+    };
+    if (opts?.tools?.length) {
+      body.tools = opts.tools;
+      if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
     }
-    try {
-      return await postCompletionFull(body);
-    } catch (err) {
-      lastError = err;
-      if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
-        throw err; // auth/permission errors won't fix themselves — fail fast
+
+    // One retry on an empty/failed completion — glm occasionally returns an
+    // empty first choice; a single immediate retry usually recovers (dogfood #10004).
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
+      }
+      try {
+        return await postCompletionFull(body);
+      } catch (err) {
+        lastError = err;
+        if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
+          throw err; // auth/permission errors won't fix themselves — fail fast
+        }
+        // A refused late system message fails the same way every time: no second try.
+        if (err instanceof Error && refusesLateSystem(err.message)) throw err;
       }
     }
-  }
-  throw lastError instanceof Error ? lastError : new Error("LLM call failed");
+    throw lastError instanceof Error ? lastError : new Error("LLM call failed");
+  });
 }
 
 /**
@@ -226,22 +334,27 @@ export async function chatCompletionStream(
   const ep = endpoint(opts?.model);
   const model = ep.model;
   const started = Date.now();
-  const res = await fetch(ep.url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.key}` },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: opts?.temperature ?? 0.7,
-      max_tokens: opts?.maxTokens ?? 2048,
-      stream: true,
-    }),
+  // A refusal comes back before any words, so resending it folded never repeats a word.
+  const res = await sendLateSystemSafely(ep, messages, async (sent) => {
+    const r = await fetch(ep.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.key}` },
+      body: JSON.stringify({
+        model,
+        messages: sent,
+        temperature: opts?.temperature ?? 0.7,
+        max_tokens: opts?.maxTokens ?? 2048,
+        stream: true,
+      }),
+    });
+    if (!r.ok || !r.body) {
+      const text = r.ok ? "no body" : await r.text();
+      throw new Error(`LLM request failed (${r.status}): ${text.slice(0, 500)}`);
+    }
+    return r;
   });
-  if (!res.ok || !res.body) {
-    const text = res.ok ? "no body" : await res.text();
-    throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 500)}`);
-  }
 
+  if (!res.body) throw new Error("LLM request failed: no body");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
