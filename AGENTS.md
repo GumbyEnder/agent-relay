@@ -84,8 +84,8 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | BeeZilla capability layers, the tool registry, gates | `docs/BEEZILLA-CAPABILITIES.md` |
 | Screen rules and the design philosophy | `docs/BEEZILLA-SCREEN-RULES.md` |
 | Life first, the friction rule, owner's harness decisions | `docs/beezilla/PRINCIPLES.md` |
-| Code Monkey's workshop (coding projects) | `docs/beezilla/CODE-MONKEY.md` |
 | This computer and the cloud (what comes down, what is pushed) | `docs/beezilla/CLOUD-SYNC.md` |
+| Code Monkey's workshop (coding projects) | `docs/beezilla/CODE-MONKEY.md` |
 | Local signed-in testing, probes, CI hooks | `docs/beezilla/LOCAL-TESTING.md` |
 | Words | `docs/beezilla/GLOSSARY.md` |
 | Decisions | `docs/decisions/README.md` |
