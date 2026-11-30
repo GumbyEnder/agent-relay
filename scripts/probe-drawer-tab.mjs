@@ -138,7 +138,15 @@ const cname = cookie.split("=")[0];
 const cval = cookie.slice(cname.length + 1);
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+// System Chrome if there is one (local runs), otherwise Playwright's own browser (CI runs
+// `playwright install chromium` and has no /usr/bin/google-chrome). Pinning the system path
+// unconditionally made this probe exit 2 on a runner, so the gate could never be wired.
+const chromePath = process.env.CHROME_PATH || (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : "");
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--no-sandbox"],
+  ...(chromePath ? { executablePath: chromePath } : {}),
+});
 let failures = 0;
 const fail = (msg) => { failures += 1; console.error(`  FAIL ${msg}`); };
 
