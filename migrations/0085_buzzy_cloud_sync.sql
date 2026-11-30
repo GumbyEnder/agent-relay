@@ -70,9 +70,29 @@ ALTER TABLE buzzy_chat_pictures ADD COLUMN IF NOT EXISTS sync_at TIMESTAMPTZ NOT
 ALTER TABLE buzzy_asset_tags ADD COLUMN IF NOT EXISTS sync_at TIMESTAMPTZ NOT NULL DEFAULT now();
 ALTER TABLE buzzy_picture_looks ADD COLUMN IF NOT EXISTS sync_at TIMESTAMPTZ NOT NULL DEFAULT now();
 ALTER TABLE buzzy_document_versions ADD COLUMN IF NOT EXISTS sync_at TIMESTAMPTZ NOT NULL DEFAULT now();
--- The two that grow large: a computer's cursor reads them in sync_at order every minute.
-CREATE INDEX IF NOT EXISTS buzzy_chat_messages_user_sync_idx ON buzzy_chat_messages (user_id, sync_at);
-CREATE INDEX IF NOT EXISTS buzzy_assets_user_sync_idx ON buzzy_assets (user_id, sync_at);
+-- A change to one of these rows (new search words for a file, a new look at a picture) is a new
+-- arrival too, so every UPDATE moves sync_at, whichever code path made it.
+-- (No (user_id, sync_at) index here: building one on the live message and file tables would hold
+-- their writes for the length of the build. The pull reads one person's rows; add the indexes
+-- CONCURRENTLY, outside a migration, when those tables grow — docs/beezilla/CLOUD-SYNC.md.)
+CREATE OR REPLACE FUNCTION buzzy_sync_at_touch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.sync_at := now();
+  RETURN NEW;
+END
+$$;
+DROP TRIGGER IF EXISTS buzzy_chat_messages_sync_at ON buzzy_chat_messages;
+CREATE TRIGGER buzzy_chat_messages_sync_at BEFORE UPDATE ON buzzy_chat_messages FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
+DROP TRIGGER IF EXISTS buzzy_assets_sync_at ON buzzy_assets;
+CREATE TRIGGER buzzy_assets_sync_at BEFORE UPDATE ON buzzy_assets FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
+DROP TRIGGER IF EXISTS buzzy_chat_pictures_sync_at ON buzzy_chat_pictures;
+CREATE TRIGGER buzzy_chat_pictures_sync_at BEFORE UPDATE ON buzzy_chat_pictures FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
+DROP TRIGGER IF EXISTS buzzy_asset_tags_sync_at ON buzzy_asset_tags;
+CREATE TRIGGER buzzy_asset_tags_sync_at BEFORE UPDATE ON buzzy_asset_tags FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
+DROP TRIGGER IF EXISTS buzzy_picture_looks_sync_at ON buzzy_picture_looks;
+CREATE TRIGGER buzzy_picture_looks_sync_at BEFORE UPDATE ON buzzy_picture_looks FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
+DROP TRIGGER IF EXISTS buzzy_document_versions_sync_at ON buzzy_document_versions;
+CREATE TRIGGER buzzy_document_versions_sync_at BEFORE UPDATE ON buzzy_document_versions FOR EACH ROW EXECUTE FUNCTION buzzy_sync_at_touch();
 
 CREATE TABLE IF NOT EXISTS buzzy_sync_devices (
   id           TEXT PRIMARY KEY,

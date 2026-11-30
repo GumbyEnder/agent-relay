@@ -39,13 +39,25 @@ The cloud address is `BZ_SYNC_CLOUD_URL`, else the desktop's `BZ_CLOUD_URL`, els
 
 For each kind in `SYNC_KINDS`, in order (what a row points at comes first), the app asks
 `GET /pull?kind&s&k` with its key and gets the person's rows changed since its cursor
-(`(stamp, key)`, exact to the microsecond), at most 200 rows or about 4 MB a page. Each round
-looks a minute back, so a row the cloud was still writing when the last round read is seen.
+(`(stamp, key)`, exact to the microsecond), at most 200 rows or about 4 MB a page.
+
+A stamp is when the row's transaction *started*, so a page never hands out anything at or after
+the start of the oldest transaction still open on the database (`pg_stat_activity`): those rows
+come next time, and a cursor can never pass a row that was still being written. Each round also
+looks a minute back. The six append-only tables carry `sync_at`, moved by a trigger on every
+UPDATE (new search words for a file come down too).
+
+A row that cannot be applied yet (its conversation has not come down, a file failed) stops the
+round there and is tried again next round; after three rounds it is left out and the Cloud page
+says so. Something removed here is left out on purpose and never comes back.
 `buzzy_sync_map` pairs each row's key here with its key in the cloud:
 
 - New in the cloud → written here (files fetched by `GET /file/:id`, checked against their sha256).
-- Changed in the cloud, not changed here since it last came down (`local_hash`) → written here.
-  A board is saved through `saveWhiteboard(…, "cloud")`, so it gets its own History entry.
+- Changed in the cloud, not changed here since it last came down (`local_hash`) → written here,
+  by a statement that writes only if the row is still exactly what was read (an edit made here
+  a moment before is never written over; it becomes "changed in both places" instead). A board is
+  saved through `saveWhiteboard(…, "cloud")` (its own History entry, refused if the board moved),
+  an orchestration through `saveOrchestrationGraph(…, { expectVersion })`.
 - Changed in both places → this computer's stays; the cloud's waits in `cloud_row`
   (`state = 'both_changed'`) until the person picks on the Cloud page.
 - Deleted here (in the map, gone from the table) → never brought back.
@@ -63,9 +75,19 @@ without `confirm: true`, and only two callers exist (the guard test enforces bot
 
 - the Cloud page's Push button, after its question (`POST /api/buzzy/sync/push`);
 - `acceptOffer()`, when the person presses **Yes, push it to the cloud** under BeeZilla's offer in
-  a conversation. The offer (`buzzy_sync_offers`) names exactly what goes, is claimed once, and
-  expires after an hour. BeeZilla's offer is written by the harness (`server.ts`), never by the
-  model, and the press arrives as the request's own `choice` (`cloud-push:off_…`).
+  a conversation. The offer (`buzzy_sync_offers`) records what each thing looked like when it was
+  asked about (`printOf`: for a conversation, its messages, board and name); if anything changed
+  since (a message written after the question), nothing goes and the question is asked again.
+  It is claimed once and expires after an hour. BeeZilla's offer is written by the harness
+  (`server.ts`), never by the model, and the press arrives as the request's own `choice`
+  (`cloud-push:off_…`). The turns about pushing are stored with `model = 'cloud-sync'` and do not,
+  on their own, count as something new to push. Asked for one file or document, BeeZilla says
+  where that is done (the Cloud page) instead of offering the conversation.
+
+Rows go up in batches of 500, in order; a batch that fails stops the push and says what is left.
+On the website one statement checks and writes each row (`INSERT … ON CONFLICT DO UPDATE … WHERE`
+the stamp is still the one the computer saw), so a change made on the website a moment before is
+never written over.
 
 What a push takes: a conversation (with its messages made here, its board, its pictures, the files
 they name, and its agent if that agent was never in the cloud), a file (with its search words and
@@ -97,3 +119,8 @@ BeeZilla and every Zilla agent know it. Questions about it get the verified answ
 - Pushing what BeeZilla remembers, the business profile, templates, contacts and the brain (they
   come down, but cannot be pushed yet).
 - A live nudge from the cloud (the app asks every minute instead).
+- `(user_id, sync_at)` indexes on `buzzy_chat_messages` and `buzzy_assets`: build them
+  `CONCURRENTLY`, outside a migration, when those tables grow (a migration's plain `CREATE INDEX`
+  would hold their writes for the length of the build, so 0085 does not).
+- Changes that do not move `updated_at` (a conversation's one-line summary) come down with the
+  next change that does.

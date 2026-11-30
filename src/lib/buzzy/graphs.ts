@@ -181,6 +181,12 @@ export async function saveOrchestrationGraph(
   userId: string,
   raw: unknown,
   sqlIn?: Sql,
+  /**
+   * Replace only the version this caller read (cloudSync.ts: a change that comes down or is
+   * pushed never writes over an edit made a moment before). Throws { code: "changed" } when the
+   * graph is at another version now.
+   */
+  opts?: { expectVersion?: number },
 ): Promise<{ id: string; version: number; spec: OrchSpec }> {
   const checked = validateOrchestration(raw);
   if (!checked.ok) {
@@ -198,6 +204,7 @@ export async function saveOrchestrationGraph(
          SET title = ${spec.name}, description = ${spec.description ?? null},
              spec = ${JSON.stringify(spec)}::jsonb, version = version + 1, updated_at = now()
        WHERE id = ${id} AND user_id = ${userId}
+         AND (${opts?.expectVersion ?? null}::int IS NULL OR version = ${opts?.expectVersion ?? null}::int)
       RETURNING version
     ), rev AS (
       INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
@@ -207,6 +214,10 @@ export async function saveOrchestrationGraph(
     SELECT revision FROM rev
   `;
   let version = Number(bumped[0]?.revision ?? 0);
+  if (!version && opts?.expectVersion !== undefined) {
+    // Asked to replace one version and it is not there any more: someone saved since.
+    throw Object.assign(new Error("The orchestration changed since it was read."), { code: "changed" });
+  }
   if (!version) {
     const made = await sql<{ revision: number }>`
       WITH g AS (

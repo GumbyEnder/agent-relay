@@ -77,8 +77,8 @@ check(
   `pushUnits is called only by the Push route and acceptOffer (found: ${callers.join(", ") || "none"})`,
 );
 check([...local.matchAll(/\bpushUnits\s*\(/g)].filter((m) => !inComment(local, m.index)).length === 2, "cloudSyncLocal.ts: the definition and one call (acceptOffer)");
-check(/export async function acceptOffer[\s\S]*?pushUnits\(sql, userId, jsonOf\(got\[0\]!\.items\), \{ confirm: true \}, deps\)/.test(local),
-  "acceptOffer pushes exactly the items its own offer named, after claiming the offer once");
+check(/export async function acceptOffer[\s\S]*?if \(\(await printOf\(sql, userId, u\)\) !== u\.print\) \{[\s\S]*?return \{ text: `It changed since I asked, so nothing was pushed yet\.[\s\S]*?pushUnits\(sql, userId, units\.map\(\(u\) => \(\{ kind: u\.kind, id: u\.id \}\)\), \{ confirm: true \}, deps\)/.test(local),
+  "acceptOffer pushes exactly the things its own offer named, only if none changed since the question");
 check(/UPDATE buzzy_sync_offers SET used_at = now\(\)\s*WHERE id = \$\{offerId\} AND user_id = \$\{userId\} AND used_at IS NULL/.test(local),
   "an offer is claimed once, by its own person, before anything is pushed");
 check((nitro.match(/\bpushUnits\s*\(/g) ?? []).length === 1 && /which === "push" && method === "POST"[\s\S]{0,400}pushUnits\(sql, user\.id, b\.items, \{ confirm: b\.confirm/.test(nitro),
@@ -129,7 +129,7 @@ const chat = read("src/lib/buzzy/chat.nitro.ts");
 const server = read("src/lib/buzzy/server.ts");
 check(/const cloudChoice: string \| null =\s*typeof body\.choice === "string" && \/\^cloud-push\(\?::off_\[a-f0-9\]\{24\}\|-no\)\$\/\.test\(body\.choice\) \? body\.choice : null;/.test(chat),
   "the chat takes cloudChoice only from the request's own choice (a button press)");
-check((server.match(/acceptOffer\(/g) ?? []).length === 1 && /else if \(cloudPress\) replyText = await acceptOffer\(sql, userId, cloudPress\);/.test(server),
+check((server.match(/acceptOffer\(/g) ?? []).length === 1 && /else if \(cloudPress\) \{[^}]*const done = await acceptOffer\(sql, userId, cloudPress\);/.test(server),
   "a conversation pushes only when the request carries the press of Yes for an offer");
 check(/const cloudPress = offerIdOfChoice\(req\.cloudChoice\);/.test(server), "the offer pressed comes from the request, not from the model");
 check(!/pushUnits/.test(server), "the conversation never calls pushUnits itself");

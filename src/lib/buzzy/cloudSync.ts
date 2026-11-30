@@ -470,6 +470,19 @@ export function asksToPush(message: string): boolean {
   return PUSH_TO_CLOUD.test(m);
 }
 
+/**
+ * Asked in a conversation to push one particular thing that is not the conversation ("push my
+ * document to the cloud"): BeeZilla says where that is done instead of offering the conversation.
+ */
+export function asksToPushSomethingElse(message: string): boolean {
+  const m = String(message || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!asksToPush(m)) return false;
+  if (/\b(conversation|chat|board|idea board|session|everything|all of (it|them|my)|all my)\b/.test(m)) return false;
+  return /\b(documents?|docs?|files?|pictures?|photos?|images?|songs?|tracks?|videos?|3d models?|agents?|zillas?|colon(y|ies)|orchestrations?|recipes?)\b/.test(m);
+}
+export const PUSH_ONE_THING =
+  "From a conversation I can push this conversation (with its Idea Board and the files in it), or everything that is only on this computer. To push one file, document, agent or orchestration on its own, open the settings gear, choose Cloud, and press Push to the cloud next to it. Nothing goes until you do.";
+
 /** "Push everything" rather than this conversation. */
 export function asksToPushEverything(message: string): boolean {
   return /\b(everything|all of (it|them|my)|all my|all the things|all my work|whole (computer|app))\b/i.test(String(message || ""));
