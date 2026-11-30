@@ -704,9 +704,23 @@ export function budgetNote(o: { agentWork?: boolean; budget?: number | null } = 
  */
 export function turnNote(
   how: GoHow,
-  opts: { spoken?: boolean; interview?: Interview; budget?: number | null; agentWork?: boolean } = {},
+  opts: {
+    spoken?: boolean;
+    interview?: Interview;
+    budget?: number | null;
+    agentWork?: boolean;
+    /**
+     * Does this turn actually make or change something for them? A plain answer
+     * (a fact, a definition, a question about the product) has nothing to assume,
+     * and asking for the list anyway made the model invent one: signed-in QA of
+     * 8074514 asked "What is Colony?" and the reply ended with
+     * "What I assumed for you:" and two bullets. `false` leaves the rule out.
+     */
+    assumptions?: boolean;
+  } = {},
 ): string {
-  const assume = opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
+  const assume =
+    opts.assumptions === false ? "" : opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
   const money = budgetNote(opts);
   const qa = opts.interview
     ? "\n\nTHE REQUEST, in their words as typed" +
@@ -750,6 +764,11 @@ export function turnNote(
 
 // ── 3. Reading the reply: assumptions and the ticket ───────────────────
 
+/** Where the assumptions heading starts in a reply, if it has one. A heading is a
+ *  line of its own ending in a colon — "I assumed the plan was fine" is prose. */
+const ASSUMPTIONS_HEAD =
+  /(?:^|\n)[ \t]*(?:\*\*)?(?:what i assumed(?: for you)?|assumptions(?: i made)?)[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*(?:\n|$)/i;
+
 /** The assumptions listed under the heading (or "Assumptions:"), in order. */
 export function parseAssumptions(reply: string): string[] {
   const text = String(reply || "");
@@ -768,6 +787,19 @@ export function parseAssumptions(reply: string): string[] {
     if (out.length >= 8) break;
   }
   return out;
+}
+
+/**
+ * Drop a trailing "What I assumed for you:" list. A turn that only answered a
+ * question decided nothing for them, so the list is invented; the prompt no
+ * longer asks for one on those turns (#452 QA), and this removes one the model
+ * wrote anyway. The heading is the last thing in a reply by design.
+ */
+export function stripAssumptions(reply: string): string {
+  const text = String(reply || "");
+  const head = ASSUMPTIONS_HEAD.exec(text);
+  if (!head) return text;
+  return text.slice(0, head.index).trimEnd();
 }
 
 /** A ticket's lines: who it is for, the why, their idea (kept apart from the why: a

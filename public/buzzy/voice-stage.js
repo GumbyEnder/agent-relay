@@ -214,7 +214,11 @@
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
   micBtn.addEventListener("click", function () { asked = true; }, true);
+  // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
+  // tab, so another tab opening Talk or History used to swap this tab's board under a
+  // reply still on its way. The shared id stays for pages without Talk's own.
   function boardId() {
+    if (typeof window.bzTabSession === "function") return window.bzTabSession() || "talk";
     try { return localStorage.getItem("bz_session_id") || "talk"; } catch (_) { return "talk"; }
   }
   function hasConversation() { return !!(thread && thread.querySelector(".bubble.me")); }
@@ -363,9 +367,22 @@
     if (d) return "out:doc:" + decodeURIComponent(d[1]);
     return "out:url:" + url;
   }
+  // New conversation while a turn was answering: its steps are no longer on this board,
+  // so the face stops showing them as work in progress.
+  window.__bzClearRunning = function () { running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
     running = {};
     if (!data) { paintFace(); return; }
+    // An agent asked BeeZilla, or she asked one: the Hive window (agents.js), if it is open,
+    // reads what was said without waiting for its next look.
+    if ((data.tools || []).some(function (t) { return t && /^ask_(bzilla|agent)$/.test(t.name); })) {
+      try { window.dispatchEvent(new CustomEvent("bz:hive")); } catch (_) { /* old browsers */ }
+    }
+    // BeeZilla made a new agent (make_agent, orchestrate.ts): the strip reads the list again so it
+    // shows up at once, and the Hive has a line about it.
+    if ((data.tools || []).some(function (t) { return t && t.name === "make_agent"; })) {
+      try { window.dispatchEvent(new CustomEvent("bz:agents")); window.dispatchEvent(new CustomEvent("bz:hive")); } catch (_) { /* old browsers */ }
+    }
     var outs = [];
     (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });
     [data.audio, data.image].forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.type }); });

@@ -388,6 +388,10 @@
       "#bzFeedback .bz-panel-tools{display:flex;align-items:center;gap:.35rem}",
       "#bzFeedback.min{max-height:60px;top:auto;bottom:1rem;width:auto;min-width:220px}",
       "#bzFeedback.min .bz-panel-body{display:none}",
+      // Short desktop Sketch windows need the document to scroll past the shared
+      // header and page controls, while keeping a drawable canvas in the page flow.
+      // The shell rewrites the page body height to body > #bzPage, so override it here.
+      "@media (min-width:641px) and (max-height:700px){html:has(body > #bzPage #board) .bz-head{position:static}html:has(body > #bzPage #board) body > #bzPage{height:auto;min-height:100vh;overflow:visible}}",
       "#bzFeedback .bz-fb-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:.55rem;padding:0 .1rem .2rem}",
       "#bzFeedback .bz-fb-label{font-size:.8rem;color:#c9c9c9}",
       "#bzFeedback .bz-fb-text{width:100%;box-sizing:border-box;background:#0b0b0b;color:#f2f2f2;border:1px solid #333;border-radius:10px;padding:.6rem .7rem;font:inherit;font-size:.9rem;resize:vertical;min-height:96px;flex:1 1 auto}",
@@ -509,6 +513,46 @@
       "html.bz-has-head .bz-brandrow .bz-brand img{width:44px;height:44px;border-radius:10px;object-fit:contain}",
       "html.bz-has-head .bz-brandrow .bz-brand strong{font-size:1.1rem;font-weight:800;letter-spacing:.01em}",
       "html.bz-has-head #bzMicLive{display:none!important}",
+      // A phone on Orchestrate: the website's bar is ~515px tall at 360px wide (the
+      // composer 183 + search 68 + the places row 224) and CR-14 pins it. Pinned, it
+      // left 142px of an 800px screen for the editor — the toolbar began at y=658 and
+      // could never be scrolled clear of it, and the fixed gear (44px at 16/16) sat on
+      // its second button row, so "Import" read "Imp" (buzzygrok, 2026-11-26). On this
+      // page, on a phone, the bar scrolls away and Orchestrate pins its own toolbar
+      // under the face row instead. Desktop keeps the pinned bar: there the editor
+      // starts at y=406. The class is boot()'s (section() === "orchestrate"); a page
+      // cannot reach this element with its own CSS — HEAD_AREA rewrites page rules.
+      //
+      // Library is the same 515 / 477 / 440px bar (measured at 360 / 390 / 430), and
+      // pinned it held a document list to the 146px strip under it for the whole visit
+      // (buzzygrok, 2026-11-26). There is no workspace under this one to keep clear, so
+      // the list scrolls and the bar goes with it — it comes back on a scroll up.
+      //
+      // Sketch is the third: the canvas is the page, and 515px of bar above it left a
+      // 34px strip of canvas at 360 (measured on a local production build, CR-15). The
+      // bar scrolls away there too; the canvas page then starts right under the face row.
+      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head{position:static}}",
+      // ── Sketch on a phone: the page is exactly the screen under the face row ─────
+      // nav.js moves a page's `body` layout onto its #bzPage, and Sketch's `body` says
+      // height:100vh — so #bzPage is a full 100vh block that starts BELOW the pinned
+      // face row: the page's own 100% viewport ran off the bottom of the screen and its
+      // canvas (flex:1) was measured against a box taller than what the person sees.
+      // The rewrite lands as `body > #bzPage` (0,1,1), which outranks a page's own
+      // `#bzPage` rule (0,1,0) — so the correction has to live here, after both.
+      // The page is at least the visible strip (100svh minus the face row), so its own
+      // 100% viewport is the one the person is looking at, and #work's 46svh floor on a
+      // phone keeps the canvas from collapsing.
+      //
+      // It is min-height, not height, and deliberately NOT a second scroller. Measured
+      // at 360x800 on this build: with height + overflow-y:auto, a flick on the 147px
+      // strip of page that is on screen moved the page (scrollTop 0 → 360) and never the
+      // document (scrollY stayed 0) — `overscroll-behavior:contain` then stopped it, and
+      // the 515px site bar could only be moved by flicking the bar itself. A phone's
+      // thumb lives at the bottom of the screen, so that is a trap, not a scroll. With
+      // min-height the document is the only scroller, one flick puts the canvas where the
+      // person is, and the final view is identical: work at y=261..629 under the 138px
+      // face row, both variants.
+      "@media (max-width:640px){html.bz-on-sketch #bzPage{height:auto;min-height:calc(100svh - var(--bz-chrome-h,0px))}}",
       // Tooltips you can read, beside the thing, never under the pointer (bzTips below).
       "#bzTip{position:fixed;left:0;top:0;z-index:2147483600;box-sizing:border-box;max-width:min(340px,calc(100vw - 24px));padding:9px 13px;border-radius:10px;border:1px solid #3a3a3a;background:#1b1b1b;color:#f4f4f4;font:500 15px/1.4 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;letter-spacing:normal;text-transform:none;text-align:left;white-space:normal;box-shadow:0 12px 32px rgba(0,0,0,.55);pointer-events:none}",
       "#bzTip[hidden]{display:none}",
@@ -1306,6 +1350,16 @@
     }
   }
 
+  // Code Monkey's workshop opens from any page (a Talk card, the agents strip, or
+  // a #code link), so its script rides along with the chrome like companies.js.
+  function loadCodeMonkey() {
+    if (window.BeeZillaCodeMonkey) return;
+    if (document.querySelector('script[src="/buzzy/code-monkey.js"]')) return;
+    var s = document.createElement("script");
+    s.src = "/buzzy/code-monkey.js";
+    document.head.appendChild(s);
+  }
+
   function loadCompanies() {
     if (window.BZCompanies) return;
     if (document.querySelector('script[src="/buzzy/companies.js"]')) return;
@@ -1363,6 +1417,26 @@
     // Talk keeps its places along the bottom (owner: "put the top menu below everything
     // else"), so the link row hides there; every other page keeps it.
     document.documentElement.classList.toggle("bz-on-talk", section() === "talk");
+    // A canvas workspace on a phone: the website's bar above it is ~515px tall at
+    // 360px wide (composer + search + the places row), and CR-14 pins it. On
+    // Orchestrate that pinned bar left 142px of an 800px screen for the editor and
+    // the fixed settings gear landed on its toolbar (buzzygrok, 2026-11-26), so this
+    // class lets the bar scroll away at phone widths. The page's own CSS may not do
+    // it: page rules are rewritten to exclude the head (HEAD_AREA). Desktop keeps
+    // the pinned bar — there the editor starts at y=406 and needs nothing.
+    document.documentElement.classList.toggle("bz-on-orchestrate", section() === "orchestrate");
+    // Library is a document list, not a workspace: on a phone the same pinned bar left
+    // 146px of an 800px screen for rows, forever, and rows that had already been read
+    // still filled it. There is nothing under it that needs the bar clear of it, so it
+    // unpins too and scrolls away with the list. Measured on a local production build
+    // at 360x800 with a real session: pinned, the list could never rise above y=654;
+    // unpinned, a 600px scroll puts the head at y=-462 and hands the list 662px.
+    document.documentElement.classList.toggle("bz-on-library", section() === "library");
+    // Sketch on a phone is a drawing surface, not a page with a canvas somewhere down
+    // it: the bar above it scrolls away and #bzPage becomes exactly the screen under the
+    // face row (see the bz-on-sketch rules in style() above). Desktop keeps the pinned
+    // bar and the 406px offset it has always had — CR-15 is phone-only.
+    document.documentElement.classList.toggle("bz-on-sketch", section() === "sketch");
     // The website's header (#bzHead: Talk to BeeZilla, the search, the row of places)
     // is on every page that has it, so the old link row up here hides there too.
     document.documentElement.classList.toggle("bz-has-head", !!document.getElementById("bzHead"));
@@ -1481,6 +1555,7 @@
 
     loadCompanies();
     loadResize();
+    loadCodeMonkey();
     companyControl(chrome);
     accountControl(chrome);
     menuPlanLine();
@@ -1980,7 +2055,9 @@
     setInterval(function () { paint(); }, 1500);
   }
 
-  window.BeeZillaChrome = { boot: boot, section: section, syncBleed: applyBleed };
+  // `links` is the one place list, published so the places row can be built from
+  // the same array the nav row is built from. Two lists is how rows drift.
+  window.BeeZillaChrome = { boot: boot, section: section, syncBleed: applyBleed, links: LINKS };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
@@ -2030,6 +2107,56 @@
     return /^\/buzzy(\/talk)?$/.test(String(key || "").replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, ""));
   }
 
+  // ── The row of places is LINKS, not a second hand-written list ───────────
+  // #bzPlaces used to carry its own seven anchors while nav.js carried the same
+  // places in LINKS. Two lists, one order to keep — so they drift. The row is
+  // built here from LINKS, but only the entries that belong in this row: the
+  // extras (`more: true`) plus Download.
+  //
+  // NOT talk, library, memory, experts or recipes. Those five are the main places
+  // and they already have a home in #bzTabs — Talk is the talk bar, the other four
+  // are its tabs. Adding them here would put eleven links beside the six tabs and
+  // crowd the phone row (the gear already overlaps the place labels there). The
+  // row is the same seven Talk ships: Sketch, Orchestrate, Music studio, What
+  // BeeZilla can do, Download, Honey, Publish.
+  //
+  // Download is included by id, not by a `more` flag: #350 put it in the row on
+  // purpose (a person who wants the installer should not open "More" to find it),
+  // so LINKS does not mark it `more: true`. The flag alone is not the rule.
+  function buildPlacesRow() {
+    var row = document.getElementById("bzPlaces");
+    if (!row) return;
+    var list = row.querySelector("nav.bz-places");
+    if (!list) {
+      list = document.createElement("nav");
+      list.className = "bz-places";
+      list.setAttribute("aria-label", "Places");
+      row.appendChild(list);
+    }
+    // LINKS lives in the chrome IIFE above; read it through the one export rather
+    // than re-declaring a second list here.
+    var links = (window.BeeZillaChrome && window.BeeZillaChrome.links) || [];
+    var wanted = links.filter(function (l) { return l.more === true || l.id === "download"; });
+    Array.prototype.forEach.call(list.querySelectorAll("a[data-place]"), function (a) {
+      var id = a.getAttribute("data-place");
+      var keep = wanted.some(function (l) { return l.id === id; });
+      if (!keep) list.removeChild(a);
+    });
+    wanted.forEach(function (l) {
+      var a = list.querySelector('a[data-place="' + l.id + '"]');
+      if (!a) {
+        a = document.createElement("a");
+        a.setAttribute("data-place", l.id);
+      }
+      a.textContent = l.label;
+      a.href = l.href;
+      // Append in LINKS order: reusing an anchor that is already in the row keeps
+      // its old position, so the row would still be whatever the markup shipped.
+      list.appendChild(a);
+    });
+  }
+  window.bzBuildPlacesRow = buildPlacesRow;
+
   // ── Who lights the places row, and when ──────────────────────────────────
   // #bzPlaces belongs to Talk's header, which this shell paints onto every other
   // page — so its "you are here" state must be painted by the thing that paints
@@ -2040,6 +2167,7 @@
   // mapping and one answer. On Talk the open TAB is Talk's own state (the pane you
   // have open), which browse.js owns; this only clears the row off Talk.
   function paintPlacesRow() {
+    buildPlacesRow();
     var row = document.getElementById("bzPlaces");
     if (!row) return;
     var chrome = window.BeeZillaChrome;
@@ -2319,6 +2447,9 @@
         // So do the chrome's header and the website's header (#bzHead): they stay
         // above every page, in that order. The Feedback panel and the tooltip too.
         if (k.id === "bzHead" || k.id === "bzFeedback" || k.id === "bzTip" || k.id === "bzHeadSoon") return;
+        // The Zilla agents (agents.js): the strip down the left, its phone tab, its dialog, the
+        // Hive window and the panel of an agent's folders and History.
+        if (k.id === "bzAgents" || k.id === "bzAgentsTab" || k.id === "bzAgentsModal" || k.id === "bzHive" || k.id === "bzAgentPanel") return;
         if (k.tagName === "HEADER" && k.querySelector("#bzChrome, #bzNav")) return;
         // Scripts stay where they ran; moving them changes nothing but the markup.
         if (k.tagName === "SCRIPT") return;
@@ -2543,7 +2674,7 @@
   // Left on <body>: the shell's own nodes, the chrome (its header, the settings dock,
   // the Feedback panel), BeeZilla's step-by-step card (pilot.js styles itself and
   // follows its own "go" steps across pages), and tags that draw nothing.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzTip"];
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzHive", "bzAgentPanel"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {
@@ -2566,6 +2697,9 @@
   function handTalk(params) {
     var job = params && params.get ? params.get("job") : null;
     if (job && window.BeeZillaTalk && window.BeeZillaTalk.openJob) window.BeeZillaTalk.openJob(job);
+    // /buzzy/talk?agent=<id>: Talk as one of the person's Zilla agents (agents.js).
+    var agent = params && params.get ? params.get("agent") : null;
+    if (agent && window.BeeZillaAgents && window.BeeZillaAgents.open) window.BeeZillaAgents.open(agent);
   }
 
   function go(href, opts) {
@@ -2760,6 +2894,9 @@
       // Talk opened directly: its header is in its own markup; copy its sheets for it.
       ensurePageWrapper();
       buildHeadCss(firstSheets);
+      // Build the row now: on a soft navigation finish() paints it, but a direct
+      // load of Talk never goes through finish().
+      paintPlacesRow();
     } else {
       // Another page opened directly: its sheets keep out of the header, then the
       // header is fetched.
@@ -2903,3 +3040,23 @@
   window.BeeZillaTips = { hide: hide };
 })();
 
+/**
+ * The Zilla agents (agents.js + agents.css): a strip of helpers down the left of every
+ * page that has the website's header, opened into a sidebar with names and jobs. It is
+ * loaded here, once, so the pages that already carry this file get it without a change.
+ * It checks for itself that the page wants it and that someone is signed in.
+ */
+(function () {
+  "use strict";
+  if (window.BeeZillaAgents || document.getElementById("bzAgentsJs")) return;
+  var css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = "/buzzy/agents.css";
+  css.id = "bzAgentsCss";
+  (document.head || document.documentElement).appendChild(css);
+  var js = document.createElement("script");
+  js.id = "bzAgentsJs";
+  js.src = "/buzzy/agents.js";
+  js.defer = true;
+  (document.head || document.documentElement).appendChild(js);
+})();

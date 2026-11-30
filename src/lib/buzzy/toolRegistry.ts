@@ -14,27 +14,52 @@
  *   - A declared-but-not-offered tool returns a plain-language refusal naming
  *     why, so the reply can say "not yet, because …" instead of "can't".
  *   - Adding a tool means adding ONE entry here plus its executor branch.
+ *   - The Hive's two tools (ask_bzilla, ask_agent: one agent asking another, hive.ts) are
+ *     never in the always-on list. They have their own gate, "hive", and are offered only
+ *     when the turn says so (ToolContext.hive): an agent's turn is offered the first, a
+ *     BeeZilla turn that is about one of the person's agents the second.
  */
 
 import { CALCULATE_TOOL } from "./calc";
+import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
+import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
 import { WEB_SEARCH_TOOL } from "./search";
 import { READ_WEB_PAGE_TOOL } from "./webpage";
 import { GENERATE_MUSIC_TOOL } from "./music";
 import { GENERATE_VIDEO_TOOL } from "./video";
+import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
+import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./hive";
+import { MAKE_AGENT_TOOL } from "./orchestrate";
 
 /**
  * always: every tool turn. draft: once the brief is complete or the owner asked for the file.
  * browser: a turn whose board has a browser node (the globe), or whose message asks BeeZilla to
  * do something on a website — never an ordinary chat turn (a tool list turns streaming off).
+ * code: a turn that asks for software to be made or changed (Code Monkey's workshop).
+ * diagram: the draft gate AND an explicit ask for a diagram/flow/map on this turn. It shares
+ * the deliverable gate but is narrower: a sketch is never drawn for a turn that did not ask
+ * for one, so an ordinary conversational turn can never reach it.
+ * paper: only while a paper is on the job — the confirmed-lines check (CR-21) and the
+ * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
+ * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
+ * hive: offered only on a turn whose ToolContext.hive says so (the Hive's two delegation tools).
+ * Neither is egress: a delegation IS the turn's own model call (one completion, no tools), and
+ * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
+ * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
  */
-export type ToolGate = "always" | "draft" | "browser";
+export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code";
 export type ToolCost = "free" | "metered";
-/** acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it). */
-export type ToolSideEffect = "read-only" | "render-to-memory" | "acts-on-websites";
+/**
+ * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
+ * starts-work: hands a job to agents (Code Monkey's board); it can be stopped, so it is a two-way door.
+ * writes-account: writes the owner's own account (the Talk board) — nothing outbound, no money, no plan.
+ * writes-own-rows: it changes only the person's own rows (make_agent: a new agent and a Hive line).
+ */
+export type ToolSideEffect = "read-only" | "render-to-memory" | "acts-on-websites" | "writes-account" | "writes-own-rows" | "starts-work";
 
 export interface ToolPolicy {
   name: string;
@@ -55,6 +80,18 @@ export interface ToolPolicy {
    * Lockdown privacy mode withholds every such tool.
    */
   egress?: boolean;
+  /** For a `hive` tool: the flag in ToolContext.hive that offers it. */
+  hiveFlag?: keyof HiveFlags;
+}
+
+/** Which of the Hive's two tools a turn is offered (hive.ts decides; see hiveOffer). */
+export interface HiveFlags {
+  /** An agent's turn may ask BeeZilla. */
+  askBzilla?: boolean;
+  /** BeeZilla's turn may ask one of the person's agents. */
+  askAgent?: boolean;
+  /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
+  makeAgent?: boolean;
 }
 
 export const TOOL_POLICIES: ToolPolicy[] = [
@@ -122,6 +159,35 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 2_000,
     cost: "free",
     sideEffects: "read-only",
+  },
+  {
+    // CR-21: the owner's confirmed lines, read back with the place each came from.
+    // Read-only and free, no egress; offered only while a paper is on the job.
+    name: "check_paper",
+    schema: CHECK_PAPER_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
+  },
+  {
+    // CR-22: the tap, from a Talk turn. The owner asked for the tickets on the
+    // board ("put those on the board"); the tool calls inboundWriteCards, which
+    // writes job.data.board and nothing else. Same gate as check_paper: on the
+    // table only while a paper is on the job, and the paper is chosen by the
+    // harness (newest on this job, this account), never by the model.
+    name: "write_paper_cards",
+    schema: WRITE_PAPER_CARDS_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 6000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "writes-account",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
   },
   // ── Superseded: kept executable, never offered ───────────────────────
   {
@@ -202,6 +268,22 @@ export const TOOL_POLICIES: ToolPolicy[] = [
       "the deliverable is not ready yet — the brief still needs the four decisions, or the owner must ask for the draft.",
   },
   {
+    // A diagram the owner can change, drawn on their own board (drawBoard.ts). It costs
+    // nothing and leaves BeeZilla nothing to publish, but it WRITES over the project's
+    // board — so it is offered only when the owner asked for a diagram on this turn
+    // (never on a conversational turn) and only once the deliverable gate is open.
+    name: "draw_board",
+    schema: DRAW_BOARD_TOOL,
+    gate: "diagram",
+    offered: true,
+    timeoutMs: 20_000,
+    maxResultBytes: 4_000,
+    cost: "free",
+    sideEffects: "render-to-memory",
+    withheldReason:
+      "a sketch is offered only when the owner asks for a diagram, flow, funnel, map or sketch on a project.",
+  },
+  {
     name: "render_presentation",
     schema: RENDER_PRESENTATION_TOOL,
     gate: "draft",
@@ -223,6 +305,75 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     sideEffects: "render-to-memory",
     withheldReason: "the deliverable is not ready yet — same gate as the document.",
   },
+  // ── The Hive: one agent asking another (hive.ts) ─────────────────────
+  // Owner, 2026-11-21: agents "talking to each other to get things done". Each call is ONE
+  // model completion with no tools (so depth is one, nothing can chain) and writes the
+  // question and its answer to the Hive log. It spends model tokens, but it is NOT egress:
+  // it is the turn's own model call, and Lockdown already says messages still reach the AI
+  // provider — so Lockdown leaves it on. They write only to the person's own log.
+  // (The flags below are the product decision; these comments must keep saying the same thing.)
+  {
+    name: "ask_bzilla",
+    schema: ASK_BZILLA_TOOL,
+    gate: "hive",
+    hiveFlag: "askBzilla",
+    offered: true,
+    timeoutMs: 45_000,
+    maxResultBytes: 4_000,
+    cost: "metered",
+    sideEffects: "read-only",
+    egress: false,
+    withheldReason:
+      "only one of the person's agents that has a job can ask BeeZilla for help, and this conversation is not with one (it is BeeZilla's own, or an agent that has no job yet).",
+  },
+  {
+    name: "ask_agent",
+    schema: ASK_AGENT_TOOL,
+    gate: "hive",
+    hiveFlag: "askAgent",
+    offered: true,
+    timeoutMs: 45_000,
+    maxResultBytes: 4_000,
+    cost: "metered",
+    sideEffects: "read-only",
+    egress: false,
+    withheldReason:
+      "only BeeZilla herself can ask one of the person's agents, and only when what the person said is about one of them (it names one, or is about its job), which this message is not.",
+  },
+  // ── BeeZilla the orchestrator: she makes new agents (orchestrate.ts) ──
+  // Owner, 2026-11-23: "Bzilla is an orchestrator agent that can create new sub-agents itself,
+  // not only the human." Same gate as the Hive's: offered only on BeeZilla's own written turn
+  // when the message asks for a new agent. It writes only the person's own rows (an agent, and
+  // a line in their Hive); no model call and nothing leaves BeeZilla, so Lockdown leaves it on.
+  {
+    name: "make_agent",
+    schema: MAKE_AGENT_TOOL,
+    gate: "hive",
+    hiveFlag: "makeAgent",
+    offered: true,
+    timeoutMs: 10_000,
+    maxResultBytes: 2_000,
+    cost: "free",
+    sideEffects: "writes-own-rows",
+    egress: false,
+    withheldReason:
+      "only BeeZilla herself can make a new agent, and only when the person asks her for one, which this message does not.",
+  },
+  {
+    // Code Monkey's workshop (codeMonkey.server.ts): turns a coding request into
+    // slices that agents build on a board, with proof. Egress: the agents that
+    // build it talk to their own model providers, so Lockdown withholds it.
+    name: "start_code_project",
+    egress: true,
+    schema: START_CODE_PROJECT_TOOL,
+    gate: "code",
+    offered: true,
+    timeoutMs: 20_000,
+    maxResultBytes: 4_000,
+    cost: "metered",
+    sideEffects: "starts-work",
+    withheldReason: "this turn isn't asking for software to be made or changed.",
+  },
 ];
 
 export interface ToolContext {
@@ -230,6 +381,8 @@ export interface ToolContext {
   draftGateOpen: boolean;
   /** The owner chose Lockdown: nothing that leaves BeeZilla is offered. */
   lockdown?: boolean;
+  /** This turn asks for software to be made or changed (codeMonkey.isCodeTurn). */
+  codeRequest?: boolean;
   /**
    * The gate is open only because one mode decided to just do the work (oneMode.ts),
    * not because anyone asked for a file: the document makers are offered, the
@@ -239,13 +392,28 @@ export interface ToolContext {
   documentsOnly?: boolean;
   /** The board has a browser node, or the owner asked for something to be done on a website. */
   browser?: boolean;
+  /**
+   * The owner explicitly asked for a diagram / flow / map / sketch on this turn
+   * (intent.ts `isDiagramRequest`). Without it the sketch tool never appears — a
+   * conversational turn has no diagram in it, so it is never offered one.
+   */
+  diagram?: boolean;
+  /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
+  paper?: boolean;
+  /** The Hive's tools this turn is offered. Absent or false: none, which is every ordinary turn. */
+  hive?: HiveFlags;
 }
 
 function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
   if (p.gate === "always") return true;
+  if (p.gate === "code") return ctx.codeRequest === true;
   if (p.gate === "browser") return !!ctx.browser;
+  if (p.gate === "diagram") return ctx.draftGateOpen && !!ctx.diagram;
+  if (p.gate === "paper") return !!ctx.paper;
+  if (p.gate === "hive") return Boolean(p.hiveFlag && ctx.hive?.[p.hiveFlag]);
   return ctx.draftGateOpen;
 }
+
 function allowed(p: ToolPolicy, ctx: ToolContext): boolean {
   return (
     p.offered &&
@@ -258,6 +426,15 @@ function allowed(p: ToolPolicy, ctx: ToolContext): boolean {
 /** The schemas the model is allowed to see on this turn. */
 export function offeredTools(ctx: ToolContext): unknown[] {
   return TOOL_POLICIES.filter((p) => allowed(p, ctx)).map((p) => p.schema);
+}
+
+/**
+ * Only the Hive's tools this turn is offered, for a turn that is not offered the others (no
+ * draft gate, no document asked for): the schemas of ask_bzilla and ask_agent, whichever
+ * ctx.hive allows, and [] when it allows neither.
+ */
+export function offeredHiveTools(ctx: ToolContext): unknown[] {
+  return TOOL_POLICIES.filter((p) => p.gate === "hive" && allowed(p, ctx)).map((p) => p.schema);
 }
 
 export function offeredToolNames(ctx: ToolContext): string[] {
@@ -281,11 +458,25 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
   }
+  if (policy.gate === "hive" && !allowed(policy, ctx)) {
+    return `${name} is not available in this conversation — ${policy.withheldReason ?? "this conversation is not one that may ask."}`;
+  }
+  if (policy.gate === "code" && !ctx.codeRequest) {
+    return `${name} is not available on this turn — ${policy.withheldReason}`;
+  }
   if (policy.gate === "draft" && !ctx.draftGateOpen) {
     return `${name} is not available yet — ${policy.withheldReason ?? "the brief is not complete."}`;
   }
+  if (policy.gate === "diagram") {
+    if (!ctx.draftGateOpen) return `${name} is not available yet — ${policy.withheldReason ?? "the brief is not complete."}`;
+    if (!ctx.diagram) return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked for a diagram."}`;
+    return null;
+  }
   if (policy.gate === "browser" && !ctx.browser) {
     return `${name} is not offered in this turn — ${policy.withheldReason ?? "there is no browser job."}`;
+  }
+  if (policy.gate === "paper" && !ctx.paper) {
+    return `${name} is not offered in this turn — ${policy.withheldReason ?? "there is no paper on this job."}`;
   }
   if (ctx.documentsOnly && policy.gate === "draft" && policy.egress) {
     return `${name} runs when the owner asks for it — this turn only writes documents.`;

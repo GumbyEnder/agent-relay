@@ -16,7 +16,8 @@
  *
  * Board behaviour follows Miro's defaults, so it works the way people already expect:
  *   - Pan: drag with the Hand tool (H), hold Space and drag, middle-drag, or scroll /
- *     two-finger swipe. Zoom: pinch, or Ctrl/⌘ + scroll, at the cursor; − / + and
+ *     two-finger swipe once the board has been pressed (until then a scroll moves the
+ *     page past the board). Zoom: pinch, or Ctrl/⌘ + scroll, at the cursor; − / + and
  *     "Fit" (Shift+1) sit bottom-right with the zoom level.
  *   - Select (V): click a card, Shift-click to add, drag on empty board for a box
  *     selection. Ctrl/⌘+A all, Esc none, Delete removes, Ctrl/⌘+D duplicates,
@@ -433,7 +434,7 @@
     var t = String(c.contentType || "").toLowerCase();
     if (k === "photo" || k === "image" || /^image\//.test(t) || /\.(png|jpe?g|gif|webp|svg|avif)$/.test(name)) return "image";
     if (k === "audio" || k === "track" || /^audio\//.test(t) || /\.(mp3|wav|m4a|ogg|flac)$/.test(name)) return "track";
-    if (k === "3d" || k === "model" || /gltf|glb/.test(t) || /\.(glb|gltf|obj|usdz)$/.test(name)) return "model";
+    if (k === "3d" || k === "model" || /gltf|glb|fbx/.test(t) || /\.(glb|gltf|obj|usdz|fbx)$/.test(name)) return "model";
     if (k === "video" || /^video\//.test(t) || /\.(mp4|mov|webm)$/.test(name)) return "video";
     if (/\.(xlsx?|csv)$/.test(name) || /sheet|csv/.test(t) || k === "sheet") return "sheet";
     if (/\.(pptx?|key)$/.test(name) || /presentation/.test(t) || k === "slides") return "slides";
@@ -529,6 +530,8 @@
   // screen's, and a line's drawing flag is only for this page).
   function linkOut(l) {
     var o = { id: l.id, from: l.from, to: l.to };
+    // A line the person drew (or asked for) themself, as opposed to one BeeZilla drew as it worked.
+    if (l.user) o.user = true;
     if (l.fc) o.fc = l.fc;
     if (l.tc) o.tc = l.tc;
     if (l.label) o.label = l.label;
@@ -693,6 +696,7 @@
       if (pairs[k]) return;
       pairs[k] = 1;
       var l = { id: uid(), from: a, to: b };
+      if (l0.user) l.user = true;     // who drew it goes along (the line order reads it)
       if (l0.fc) l.fc = l0.fc;
       if (l0.tc) l.tc = l0.tc;
       if (l0.label) l.label = l0.label;
@@ -790,6 +794,7 @@
     doc.sync.rev = rev;
     doc.sync.dirty = false;
     doc.sync.base = null;
+    delete doc.sync.fresh;
     ours(doc);
     e.cleanCopy = copy(content);
     if (changed) applyTo(e, doc, content);
@@ -843,6 +848,9 @@
     var doc = docOf(e);
     if (!doc || !doc.sync.dirty || e.off) return Promise.resolve();
     if (foreign(doc)) { e.off = true; setStatus(e, "local"); return Promise.resolve(); }
+    // Emptied for a new conversation (reset): the account gets what was on it, then the
+    // blank board, before anything put on it since.
+    if (doc.sync.fresh) return startFresh(e).then(function (ok) { if (ok) return pushNow(e, round); });
     if (doc.sync.rev == null && !hasContent(doc)) {
       // Never in the account, and nothing on it now: there is nothing to send.
       doc.sync.dirty = false;
@@ -875,6 +883,9 @@
         return;
       }
       if (res.status === 409 && j.board) {
+        // Emptied for a new conversation while this save was out (reset): the account's
+        // copy is dealt with next (startFresh), never merged into the new board.
+        if (now.sync.fresh) return;
         return mergeWith(e, j.board).then(function (again) {
           if (!again) { settled(e); return; }
           if (round < 3) return pushNow(e, round + 1);
@@ -926,6 +937,9 @@
       settled(e);
       return;
     }
+    // Emptied for a new conversation and not saved so yet: that goes first (pushNow),
+    // and nothing the account still has from before comes back on top of it.
+    if (doc.sync.fresh) return pushNow(e, 0);
     if (!board) {
       if (doc.sync.rev != null && !doc.sync.dirty) {
         // The account no longer has it (it moved on into its conversation): follow.
@@ -964,6 +978,7 @@
       if (!doc.sync.dirty) { doc.sync.dirty = true; doc.sync.base = doc.sync.rev == null ? null : copy(contentOf(doc)); }
       ours(doc);
       applyTo(e, doc, merged);
+      if (!writtenDown(e, doc)) return pushNow(e, 0);   // kept set aside until this board is written down
     }
     try { localStorage.removeItem(key); } catch (_) { /* best effort */ }
     return pushNow(e, 0);
@@ -1053,20 +1068,225 @@
     return Promise.all([push(se), de.live ? push(de) : syncBoard(de)]);
   }
 
-  // A fresh visit starts on a blank board (owner, 2026-11-20: "It should open to a blank
-  // page each time"). The board in front of a new conversation is emptied, here and in
-  // the account, after the account's copy has been read, so nothing from another
-  // computer comes back on top of it. Its earlier versions stay in History.
+  // ── A blank board: every fresh visit, and New conversation ────────────────
+  // Owner, 2026-11-20: "It should open to a blank page each time"; testers, 2026-11-24:
+  // New conversation has to give a clean board. The board in front of a new conversation
+  // is emptied at once — whatever is put on it from then on is the new conversation's,
+  // and stays — and nothing that was on it is lost: the account keeps it in the board's
+  // History. A copy the account hadn't got yet (not sent, or offline) is kept on this
+  // computer ("bz.board.<id>~left") and sent there first; then the account's copy is
+  // emptied, which always starts a new History entry (whiteboards.ts recordVersion), so
+  // the drawing stays there to go back to and nothing from before comes back on top.
+  function leftKey(id) { return keyFor(id) + "~left"; }   // never an account's code: those are hex
+  function listAt(key) {
+    try {
+      var v = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(v) ? v.filter(function (d) { return d && Array.isArray(d.cards) && d.sync; }) : [];
+    } catch (_) { return []; }
+  }
+  function leftsOf(id) { return listAt(leftKey(id)); }
+  // One kept copy leaves the list (it is in History now, or back on the board).
+  function dropLeft(id, d) {
+    var q = leftsOf(id), sig = canon(contentOf(d)), who = d.sync.who || "";
+    for (var i = 0; i < q.length; i++) {
+      if ((q[i].sync.who || "") === who && canon(contentOf(q[i])) === sig) {
+        q.splice(i, 1);
+        try { if (q.length) save(leftKey(id), q); else localStorage.removeItem(leftKey(id)); } catch (_) { /* best effort */ }
+        return;
+      }
+    }
+  }
+  // Is this copy of the board what this browser has written down for it?
+  function writtenDown(e, doc) { return canon(contentOf(load(keyFor(e.id)) || blank())) === canon(contentOf(doc)); }
   function reset(id) {
     var e = engine(id || SCRATCH);
+    var doc = docOf(e);
+    // Another account's copy (someone else was signed in on this computer): reading the
+    // account sets it aside for them (settleWith); this account's own is emptied after.
+    if (doc && foreign(doc)) {
+      return pull(e).then(function () { var d = docOf(e); if (d && !foreign(d)) return reset(e.id); });
+    }
+    if (e.off) return Promise.resolve();
+    doc = doc || blank();
+    var had = hasContent(doc);
+    if (had) {
+      // The account hasn't got this copy yet: kept here, with any kept before, until it
+      // has (startFresh). If this browser can't keep it, the board stays as it is.
+      if (doc.sync.dirty) {
+        var queue = leftsOf(e.id);
+        queue.push(copy(doc));
+        if (!save(leftKey(e.id), queue)) return Promise.resolve();
+      }
+      editDoc(doc, function (d) { d.cards = []; d.links = []; });
+    }
+    doc.sync.fresh = true;
+    if (!doc.sync.dirty) { doc.sync.dirty = true; doc.sync.base = doc.sync.rev == null ? null : copy(contentOf(doc)); }
+    if (e.live && e.live.state === doc) { if (had) e.live.apply({ cards: [], links: [] }); else e.live.write(); }
+    else save(keyFor(e.id), doc);
+    return push(e);
+  }
+  // One save of a whole board as it is (a copy being kept, or the blank board), for the
+  // account `owner` names: { rev } once saved; { conflict: board } when another computer
+  // saved since; { refused: true } when the account won't keep it as it is (too big, or
+  // not a board); null when it can't be saved now (signed out, or someone else is
+  // signed in now).
+  function putWhole(e, rev, body, owner) {
+    var send = { state: body, baseRev: rev };
+    if (owner) send.owner = owner;
+    return request("PUT", API + encodeURIComponent(e.id), send).then(function (res) {
+      var j = res.json || {};
+      if (owner && j.who && j.who !== owner) return null;    // answered for someone else: not about this copy
+      if (res.status === 200 && j.ok) return { rev: j.rev };
+      if (res.status === 409 && j.board) return { conflict: j.board };
+      if (res.status === 401) { setStatus(e, "signedout"); return null; }
+      if (res.status === 403 && j.code === "other_account") return null;
+      if (res.status === 404 && j.code === "not_your_conversation") { e.off = true; setStatus(e, "local"); return null; }
+      if (res.status === 413 || res.status === 400) return { refused: true };
+      throw new Error("status " + res.status);
+    });
+  }
+  // The board was emptied for a new conversation (reset). The account first closes the
+  // History entry of what it still has (a blank save always starts a new entry, so the
+  // newest drawing is never overwritten); then each copy it hadn't got goes in as an entry
+  // of its own, oldest first, each followed by the blank board. Every save names the
+  // account (owner), so a copy never lands in an account that signed in meanwhile; a copy
+  // last saved to another account waits here for that one. When another computer saves
+  // in between, its entry is closed first, so its save keeps its own place. A copy the
+  // account won't keep (too big) goes back on the board, whose save then says why — never
+  // thrown away. Resolves true once done; false when it can't be done now (no connection
+  // is tried again later).
+  function startFresh(e) {
+    var queued = leftsOf(e.id);
+    return request("GET", API + encodeURIComponent(e.id)).then(function (res) {
+      if (res.status === 401) { setStatus(e, "signedout"); return false; }
+      if (res.status !== 200 || !res.json || !res.json.ok) throw new Error("status " + res.status);
+      var board = res.json.board || null;
+      var owner = whoNow;
+      var current = board ? contentOf(board.state) : { cards: [], links: [] };
+      var doc0 = docOf(e) || blank();
+      var blankBody = { v: 2, cards: [], links: [], view: doc0.view || { x: 0, y: 0, z: 1 } };
+      // This account's copy that was set aside while someone else was signed in here: kept
+      // in History too, so it never comes back on top of the new board (bringBack).
+      var asideKey = owner ? keyFor(e.id) + "~" + owner : "";
+      var aside = asideKey ? load(asideKey) : null;
+      var todo = [], others = [], refused = [];
+      if (aside && hasContent(aside)) todo.push(aside);
+      queued.forEach(function (d) { if (d.sync.who && owner && d.sync.who !== owner) others.push(d); else todo.push(d); });
+      // A copy that is already the account's latest needs no save of its own: it leaves the
+      // list once the blank save has closed its History entry.
+      var already = [];
+      while (todo.length && canon(contentOf(todo[0])) === canon(current)) already.push(todo.shift());
+      // A kept copy is done with: off the list (the set-aside one only if its slot still
+      // holds that very copy — someone else's newer draft may have taken it meanwhile).
+      function retire(d) {
+        if (d === aside) {
+          var still = load(asideKey);
+          if (still && canon(contentOf(still)) === canon(contentOf(aside))) { try { localStorage.removeItem(asideKey); } catch (_) { /* best effort */ } }
+        } else dropLeft(e.id, d);
+      }
+      // { again: true }: other saves kept winning — tried again later (retryLater).
+      function blankAt(at, round) {
+        return putWhole(e, at.rev, blankBody, owner).then(function (r) {
+          if (r && r.conflict) return (round || 0) < 3 ? blankAt({ rev: r.conflict.rev }, (round || 0) + 1) : { again: true };
+          return r && typeof r.rev === "number" ? r : null;
+        });
+      }
+      function keepOne(at, d, round) {
+        return putWhole(e, at.rev, forAccount(d), owner).then(function (r) {
+          if (!r) return null;
+          if (r.refused) { refused.push(d); return at; }
+          if (r.conflict) {
+            if ((round || 0) >= 3) return { again: true };
+            var next = { rev: r.conflict.rev };
+            var closing = hasContent(contentOf(r.conflict.state)) ? blankAt(next) : Promise.resolve(next);
+            return closing.then(function (b) { return !b || b.again ? b : keepOne(b, d, (round || 0) + 1); });
+          }
+          return blankAt(r).then(function (b) {
+            // In History now: off the list at once, so a later retry never keeps it twice.
+            if (b && !b.again) retire(d);
+            return b;
+          });
+        });
+      }
+      var chain = Promise.resolve({ rev: board ? board.rev : null });
+      if (hasContent(current)) {
+        chain = chain.then(function (at) {
+          return blankAt(at).then(function (b) { if (b && !b.again) already.forEach(retire); return b; });
+        });
+      }
+      todo.forEach(function (d) {
+        chain = chain.then(function (at) { return at && !at.again ? keepOne(at, d, 0) : at; });
+      });
+      return chain.then(function (at) {
+        if (!at) return false;
+        if (at.again) { retryLater(e); return false; }
+        var doc = docOf(e);
+        if (!doc) return false;
+        if (refused.length) {
+          var back = { cards: doc.cards, links: doc.links };
+          refused.forEach(function (d) { back = graft(back, contentOf(d)); });
+          if (e.live && e.live.state === doc) e.live.apply(back);
+          else { doc.cards = back.cards; doc.links = back.links; }
+          e.stuck = null;                 // its save is tried again, and says why it can't be kept
+        }
+        doc.sync.rev = at.rev;
+        doc.sync.base = at.rev == null ? null : { cards: [], links: [] };
+        ours(doc);
+        e.cleanCopy = { cards: [], links: [] };
+        // Copies of this account's still waiting: kept by a New conversation pressed
+        // meanwhile (the ones dealt with here already left the list) — they go next.
+        var waiting = leftsOf(e.id).filter(function (d) {
+          if (d.sync.who && owner && d.sync.who !== owner) return false;
+          return !refused.some(function (r) { return canon(contentOf(r)) === canon(contentOf(d)); });
+        });
+        if (waiting.length) { doc.sync.fresh = true; doc.sync.dirty = true; }    // pushNow goes round again
+        else { delete doc.sync.fresh; doc.sync.dirty = hasContent(doc); }
+        keep(e, doc);
+        // Not written down (this browser's storage is full): nothing more is dropped, and it
+        // is tried again later, never at once.
+        if (!writtenDown(e, doc)) { retryLater(e); return false; }
+        // A copy brought back onto the board leaves the list now that the board holds it.
+        refused.forEach(retire);
+        wentWell(e);
+        setStatus(e, doc.sync.dirty ? "saving" : "saved");
+        return true;
+      });
+    }).catch(function () { couldNotReach(e); return false; });
+  }
+
+  // What the end of a step changes on its card: the same as flow() on the board on screen.
+  function endFields(c, step) {
+    var f = { state: step.state === "failed" ? "failed" : "" };
+    if (step.title && !c.user) f.title = String(step.title).slice(0, 140);   // a title they gave it stays
+    if (step.url) f.url = String(step.url);
+    if (step.contentType) f.contentType = String(step.contentType);
+    if (step.thumb) f.thumb = String(step.thumb);
+    if (step.detail != null && !c.user && (step.kind === "agent" || !c.body)) f.body = String(step.detail).slice(0, 4000);
+    if (step.state === "failed") f.err = String(step.detail || c.err || "");
+    if (step.kind === "output" && step.url) f.kind = kindOf({ title: f.title || c.title, url: f.url, contentType: f.contentType || c.contentType });
+    return f;
+  }
+  // A turn that finished after the person moved to another conversation (or a 3D model or
+  // video of it that finished later): its board is not the one on screen, so the steps
+  // whose end is known ("done", "failed") are finished on that board, here and in the
+  // account. A step with no known end is left as it is: it may still be working.
+  function settle(id, steps) {
+    var e = engine(id || SCRATCH);
+    var last = {}, ends = {}, any = false;
+    (steps || []).forEach(function (st) { if (st && st.id) last[String(st.id)] = st; });
+    Object.keys(last).forEach(function (k) {
+      if (last[k].state === "done" || last[k].state === "failed") { ends[k] = last[k]; any = true; }
+    });
+    if (!any) return Promise.resolve();
     return pull(e).then(function () {
       return enqueue(e, function () {
         var doc = docOf(e);
         if (!doc || e.off || foreign(doc)) return;
-        if (!editDoc(doc, function (d) { d.cards = []; d.links = []; })) return;
-        if (e.live && e.live.state === doc) e.live.apply({ cards: [], links: [] });
-        else save(keyFor(e.id), doc);
-        return pushNow(e, 0);
+        // Card by card (patchCard): on screen again (reopened from History) that is the
+        // board's own settleCard, so the person's undo stays as it was.
+        (doc.cards || []).forEach(function (c) {
+          if (c && c.flow && c.state === "running" && ends[c.flow]) patchCard(e.id, c.id, endFields(c, ends[c.flow]));
+        });
       });
     });
   }
@@ -1260,8 +1480,17 @@
   //    (see "Connections" below), in full, under the step it feeds. Pictures among
   //    them are named once more on a first line the server reads and removes before
   //    the model sees anything ("[[board-pictures: 12,40]]"): it draws from them.
+  //  - The order the work flows in (testers, 2026-11-24: "it should understand the
+  //    sequence of how they're connected"): with lines on the board, everything above
+  //    follows the lines — a card comes after every card with a line into it, left to
+  //    right where nothing says otherwise — and "How the cards are joined" spells each
+  //    chain out (A → B → C). With no lines nothing changes.
+  //  - Every picture on the board, joined or not, is named on a line the server also
+  //    takes off ("[[board-seen: 12:Ark Titan concept; 40:helicopter]]"): BeeZilla looks
+  //    at those pictures (vision.ts), so it knows what is in them, not only their names.
   function compile(cards, links) {
-    var order = (cards || []).filter(Boolean).slice().sort(byPlace);
+    var order = flowOrder((cards || []).filter(Boolean), links);
+    areaMembersOf = function (area) { return areaMembers(area, order).sort(byPlace); };
     var feeds = feedsOf(order, links);
     // The person's own notes that feed a step are written out under that step instead.
     var fed = {};
@@ -1296,6 +1525,14 @@
         });
       });
     }
+    // An orchestration (start, decisions, approvals…) is spelled out by flowText below,
+    // card by card with where its lines go; any other board with lines gets its chains.
+    var joined = flowText(order, links).length ? [] : flowLines(order, links);
+    if (joined.length) {
+      if (lines.length) lines.push("");
+      lines.push("How the cards are joined — the order the work flows in, along the lines (from → to). Follow this order:");
+      Array.prototype.push.apply(lines, joined);
+    }
     var also = [];
     order.forEach(function (c) {
       if (mine.indexOf(c) >= 0 || listed[c.id]) return;
@@ -1323,8 +1560,139 @@
       lines.push("The orchestration on the board, in order — the plan they had laid out here; follow it when they ask you to run it or do this work (each card, then where its lines go):");
       Array.prototype.push.apply(lines, flow);
     }
-    var text = lines.join("\n").slice(0, feeds.length || flow.length ? BOARD_TEXT_MAX : 4000);
-    return pictures.length ? "[[board-pictures: " + pictures.join(",") + "]]\n" + text : text;
+    var seen = seenLine(order, pictures);
+    var head = (pictures.length ? "[[board-pictures: " + pictures.join(",") + "]]\n" : "") + (seen ? seen + "\n" : "");
+    // The picture lines count toward the cap: the server keeps 8,200 characters in all.
+    var long = feeds.length || flow.length || joined.length;
+    var text = lines.join("\n").slice(0, (long ? BOARD_TEXT_MAX : 4000) - (long ? head.length : 0));
+    return head + text;
+  }
+  // The cards in the order the work flows: a card comes after every card with a line
+  // into it; among cards free to go next, the one further left (then higher) goes first.
+  // With no lines this is exactly board order (left to right). A loop of lines can't be
+  // ordered: what is left of it follows in board order.
+  function flowOrder(cards, links) {
+    var list = cards.slice().sort(byPlace);
+    var byId = {}, indeg = {}, out = {};
+    list.forEach(function (c) { byId[c.id] = c; indeg[c.id] = 0; out[c.id] = []; });
+    var any = false;
+    (links || []).forEach(function (l) {
+      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to]) return;
+      out[l.from].push(l.to);
+      indeg[l.to]++;
+      any = true;
+    });
+    if (!any) return list;
+    var ready = list.filter(function (c) { return !indeg[c.id]; });
+    var done = {}, result = [];
+    while (ready.length) {
+      ready.sort(byPlace);
+      var c = ready.shift();
+      if (done[c.id]) continue;
+      done[c.id] = true;
+      result.push(c);
+      out[c.id].forEach(function (to) { if (--indeg[to] === 0 && !done[to]) ready.push(byId[to]); });
+    }
+    list.forEach(function (c) { if (!done[c.id]) result.push(c); });
+    return result;
+  }
+  // "1) Picture “Ark Titan concept” → Skill “Analyse it” → Skill “Make it 3D”": each
+  // chain of lines once, in flow order. A card with two lines out (or two in) starts
+  // a new chain, so a fork or a join reads as it is drawn.
+  function flowLines(order, links) {
+    var rank = {}, byId = {};
+    order.forEach(function (c, i) { rank[c.id] = i; byId[c.id] = c; });
+    var outs = {}, ins = {};
+    var edges = [];
+    (links || []).forEach(function (l) {
+      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to]) return;
+      // Who it serves is read first, as who BeeZilla works for: never a link in the flow.
+      if (kindOf(byId[l.from]) === "person" || kindOf(byId[l.to]) === "person") return;
+      // BeeZilla's own progress lines (a step to what it made) are a record of a past turn,
+      // not the person's order of work. A line they drew themself always counts, even
+      // between two of BeeZilla's cards; one with none of their cards at either end and not
+      // drawn by them is BeeZilla's.
+      if (!l.user && byId[l.from].flow && byId[l.to].flow && !byId[l.from].user && !byId[l.to].user) return;
+      if (edges.some(function (e) { return e.from === l.from && e.to === l.to; })) return;
+      edges.push({ from: l.from, to: l.to });
+      (outs[l.from] = outs[l.from] || []).push(l.to);
+      ins[l.to] = (ins[l.to] || 0) + 1;
+    });
+    if (!edges.length) return [];
+    edges.sort(function (a, b) { return rank[a.from] - rank[b.from] || rank[a.to] - rank[b.to]; });
+    var used = {};
+    var key = function (a, b) { return a + "\u0000" + b; };
+    var chains = [];
+    edges.forEach(function (e) {
+      if (used[key(e.from, e.to)]) return;
+      used[key(e.from, e.to)] = true;
+      var chain = [e.from, e.to];
+      var at = e.to;
+      while ((outs[at] || []).length === 1 && (ins[at] || 0) === 1 && chain.length < 12) {
+        var nxt = outs[at][0];
+        if (used[key(at, nxt)] || chain.indexOf(nxt) >= 0) break;
+        used[key(at, nxt)] = true;
+        chain.push(nxt);
+        at = nxt;
+      }
+      chains.push(chain);
+    });
+    // A single line from a thing straight into one of BeeZilla's steps is already written
+    // out under that step ("Connected to BeeZilla's steps"): only chains that say more —
+    // step to step, or longer — are spelled out here.
+    chains = chains.filter(function (ch) { return !(ch.length === 2 && !isStep(byId[ch[0]]) && isStep(byId[ch[1]])); });
+    var lines = [];
+    for (var i = 0; i < chains.length && i < 24; i++) {
+      lines.push((i + 1) + ") " + chains[i].map(function (id) { return flowName(byId[id]); }).join(" → "));
+    }
+    if (chains.length > 24) lines.push("… and " + (chains.length - 24) + " more lines");
+    return lines;
+  }
+  function flowName(c) {
+    if (!c) return "a card";
+    if (String(c.kind || "") === "chat") return "the conversation";
+    var k = kindOf(c);
+    var title = String(c.title || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    var label = k === "file" && /^https?:\/\//i.test(String(c.url || "")) ? "Link" : (KIND_LABEL[k] || "Card");
+    if (k === "note" && !title) title = String(c.body || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (k === "area") return groupName(c);
+    return label + (title && !MADE_NAME.test(title) ? " “" + title + "”" : (MADE_NAME.test(title) ? " made here" : ""));
+  }
+  // An area in a chain is the cards inside it (an area is never a thing of its own):
+  // "the group of 3 cards: Note “Palette”, Picture “beach.jpg”, Link “Ideas”".
+  var areaMembersOf = null;   // set while compile runs
+  function groupName(area) {
+    var inside = areaMembersOf ? areaMembersOf(area).filter(function (m) { return kindOf(m) !== "area"; }) : [];
+    if (!inside.length) return "an empty group";
+    var names = inside.slice(0, 3).map(flowName).join(", ");
+    return "the group of " + inside.length + (inside.length === 1 ? " card: " : " cards: ") + names + (inside.length > 3 ? ", …" : "");
+  }
+  // Every picture of theirs on the board, the joined ones first: "[[board-seen: 12:Ark
+  // Titan concept; 40:helicopter]]". Names are the board's own words, made safe for the
+  // line (no brackets, colons or semicolons); a made picture goes by "made here", never
+  // by its file name. At most eight.
+  function seenLine(order, connected) {
+    var ids = [], names = {};
+    var add = function (id, c) {
+      if (ids.indexOf(id) >= 0 || ids.length >= 8) return;
+      ids.push(id);
+      // eslint-disable-next-line no-control-regex
+      var t = c ? String(c.title || "").replace(/[\u0000-\u001f[\]{}<>:;]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      names[id] = !t || MADE_NAME.test(t) ? "made here" : t;
+    };
+    var byAsset = {};
+    order.forEach(function (c) {
+      if (kindOf(c) !== "image") return;
+      var m = ASSET_URL.exec(String(c.url || ""));
+      if (m && !byAsset[m[1]]) byAsset[m[1]] = c;
+    });
+    connected.forEach(function (id) { add(id, byAsset[id]); });
+    order.forEach(function (c) {
+      if (kindOf(c) !== "image") return;
+      var m = ASSET_URL.exec(String(c.url || ""));
+      if (m) add(m[1], c);
+    });
+    return ids.length ? "[[board-seen: " + ids.map(function (id) { return id + ":" + names[id]; }).join("; ") + "]]" : "";
   }
   var BOARD_TEXT_MAX = 7800;
   // The flow part of compile(): only on a board that has orchestration cards, so a
@@ -1547,6 +1915,18 @@
     function restore(json) {
       closeNodes();                 // its window holds the card that is about to be replaced
       var s = JSON.parse(json);
+      // A step of BeeZilla's shows where it is now: undoing or redoing the person's own
+      // change never puts a finished one back to "Working" (nor drops its file), nor
+      // marks one that is working again as finished.
+      var steps = {};
+      state.cards.forEach(function (c) { if (c && c.flow) steps[c.id] = c; });
+      (s.cards || []).forEach(function (c) {
+        var now = c && c.flow ? steps[c.id] : null;
+        if (!now || now.flow !== c.flow) return;
+        ["state", "url", "err", "kind", "contentType", "thumb"].forEach(function (k) {
+          if (Object.prototype.hasOwnProperty.call(now, k)) c[k] = now[k]; else delete c[k];
+        });
+      });
       state.cards = s.cards; state.links = s.links;
       rebuild();
       persist();
@@ -1872,7 +2252,7 @@
     keyList.hidden = true;
     keyList.setAttribute("role", "dialog");
     keyList.setAttribute("aria-label", "Keyboard shortcuts");
-    [["V", "Select"], ["H or Space", "Move the board"], ["Scroll", "Move the board"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
+    [["V", "Select"], ["H or Space", "Move the board"], ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
      ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"], ["N / A / P / K / E / D", "Note / core identity / who it serves / skill / end result / drawing"], ["Drag on empty board", "Select an area"],
      ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
      ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"], ["B", "Browser: BeeZilla does a job in its own browser (or drag the globe in)"], ["M", "More nodes: API use, Browser use"]]
@@ -2377,7 +2757,7 @@
       top.appendChild(icon("note", "wb-cico"));
       top.appendChild(el("span", "wb-ckind", "Conversation"));
       top.appendChild(el("span", "wb-chat-grip", "Drag here to move"));
-      top.title = "Your conversation with BeeZilla. Drag this bar to move it; scroll inside to read back.";
+      top.title = "Your conversation with BeeZilla. Drag this bar to move it; press the board, then scroll inside to read back.";
       n.appendChild(top);
       var holder = el("div", "wb-chat-body");
       holder.appendChild(side);
@@ -2400,11 +2780,13 @@
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
       n.textContent = "";
       var k = kindOf(c);
-      n.className = "wb-card wb-k-" + k + " wb-r-" + roleOf(k) + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "");
+      var reg = c.region === "red" || c.region === "blue" ? c.region : "";      // a note from a painted area (model-paint.js)
+      n.className = "wb-card wb-k-" + k + " wb-r-" + roleOf(k) + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "") + (reg ? " wb-reg-" + reg : "");
       var top = el("div", "wb-ctop");
       top.appendChild(icon(NODE_KINDS[k] ? k : k === "track" ? "play" : k === "model" ? "cube" : k === "image" ? "image" : k === "video" ? "video" :
         k === "memory" ? "memory" : (k === "agent" || k === "skill" || k === "note" || k === "person") ? k : "doc", "wb-cico"));
       top.appendChild(el("span", "wb-ckind", KIND_LABEL[k] || "File"));
+      if (reg) { var dot = el("span", "wb-regdot"); dot.title = (reg === "red" ? "Red" : "Blue") + " brush"; dot.setAttribute("aria-hidden", "true"); top.appendChild(dot); }
       if (c.state === "running") top.appendChild(el("span", "wb-badge wb-badge-run", "Working"));
       else if (c.state === "failed") top.appendChild(el("span", "wb-badge wb-badge-fail", "Didn't work"));
       n.appendChild(top);
@@ -2439,6 +2821,17 @@
           dl.href = c.url; dl.download = c.title || "model.glb";
           dl.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           m.appendChild(dl);
+          // Paint the parts to change on the model itself; only those change (model-paint.js).
+          // Offered for a .glb or .gltf, which the card's own file details say (an asset number says
+          // nothing about the format: the Library also holds .obj and .usdz files the painter cannot open).
+          if (paintableModel(c)) {
+            var pb = el("button", "wb-open wb-paint3d", "Paint changes");
+            pb.type = "button";
+            pb.title = "Open the model, paint the parts you want changed (red, blue) and say how — only those parts change";
+            pb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+            pb.addEventListener("click", function (e) { e.stopPropagation(); openPainter(c); });
+            m.appendChild(pb);
+          }
         }
         n.appendChild(m);
       } else if (k === "video") {
@@ -2600,6 +2993,77 @@
       var r = canvas.getBoundingClientRect();
       return toWorld(r.left + Math.max(140, r.width * 0.35), r.top + Math.max(80, r.height * 0.3));
     }
+    // ── Paint changes on a 3D model (testers, 2026-11-24) ─────────────────────
+    // The painter is loaded the first time it is needed. What it makes goes back on the
+    // board: the changed model beside the original (kept), a note per painted colour with what
+    // was asked (carrying that brush's colour), a picture of each painted area, and the lines
+    // between them: original → note → changed model, and picture → note.
+    var painterOpen = false;
+    // A board that was put away (the page switched to another conversation) takes no more cards: what the painter
+    // makes then would land in a copy nobody sees and nothing would save it.
+    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). The changed model is in your Library. Open that conversation again and press Paint changes on the model; your paint is still here.";
+    function openPainter(c) {
+      if (painterOpen) return;
+      painterOpen = true;
+      var current = c;           // what the next change starts from: every change makes a new model card
+      var opener = document.activeElement;
+      say("Opening the model…");
+      import("/buzzy/model-paint.js").then(function (mod) {
+        return mod.open({
+          url: c.url,
+          title: c.title || "3D model",
+          // Said before any work is done, so nothing is made that has nowhere to go.
+          canPlace: function (cards) {
+            if (gone || !root.isConnected) return GONE_SAYS;
+            var room = MAX_CARDS - state.cards.length;
+            return room >= cards ? "" : "The board needs room for " + cards + " more cards to put the changes on it and has " + Math.max(0, room) + ". Remove a few cards, then press the button again.";
+          },
+          place: function (res) {
+            if (gone || !root.isConnected) return GONE_SAYS;      // said in words by the painter, which keeps the paint
+            var made = placePainted(current, res);
+            if (made) current = made;
+            return !!made;
+          },
+          onClose: function () {
+            painterOpen = false;
+            // Back to where the person was: the button they pressed, or the card it was on.
+            var back = opener && opener.isConnected ? opener : nodes[current.id] || nodes[c.id];
+            if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* best effort */ } }
+          },
+        });
+      }).catch(function (e) { painterOpen = false; say("The model could not be opened: " + (e && e.message ? e.message : e)); });
+    }
+    /** The changed model, its notes and pictures, and the lines between them; null (nothing added) when there is no room. */
+    function placePainted(from, res) {
+      var alive = !!cardById(from.id);      // the original may have been taken off the board while the painter was open
+      var src = cardById(from.id) || from;
+      var done = res.done || [];
+      var cards = 1 + done.length * 2;
+      if (MAX_CARDS - state.cards.length < cards) { say("The board is full — remove a few cards first."); return null; }
+      snapshot();
+      // A free band to the right of the original: a picture and its note per colour, the changed model after them.
+      var spot = freeSpot(src.x + 340, src.y, 860, Math.max(1, done.length) * 320);
+      var made = addCard({ kind: "model", title: String(from.title || "3D model").replace(/\s*\(changed\)$/i, "") + " (changed)", url: res.saved.url, contentType: "model/gltf-binary" },
+        { x: spot.x + 560, y: spot.y, exact: true }, true);
+      if (!made) return null;
+      done.forEach(function (d, i) {
+        var y = spot.y + i * 320;
+        var pic = d.pictureUrl ? addCard({ kind: "image", title: "The " + d.region.name.toLowerCase() + " area", url: d.pictureUrl, contentType: "image/png" }, { x: spot.x, y: y, exact: true }, true) : null;
+        // A record of what was asked, not an instruction for the next turns: it is not the person's own card (user), so the
+        // board is told of it as "also on the board", and editing it by hand makes it theirs.
+        var note = addCard({ kind: "note", title: d.region.name + " area", body: d.words, region: d.region.key }, { x: spot.x + 290, y: y, exact: true }, true);
+        if (!note) return;
+        if (alive) link(src.id, note.id);
+        link(note.id, made.id);
+        if (pic) link(pic.id, note.id, null, null, false, "painted");
+      });
+      drawLinks();
+      persist();
+      reveal(made);
+      say("The changed model is on the board, next to the original.");
+      return made;
+    }
+
     function addCard(card, at, noUndo) {
       if (state.cards.length >= MAX_CARDS) { say("The board is full — remove a few cards first."); return null; }
       if (!noUndo) snapshot();
@@ -2618,6 +3082,7 @@
       if (card.flow) c.flow = String(card.flow);
       if (card.state) c.state = card.state;
       if (card.user) c.user = true;
+      if (card.region === "red" || card.region === "blue") c.region = card.region;     // the brush a note came from
       if (card.taskId) c.taskId = String(card.taskId);
       if (card.thumb) c.thumb = String(card.thumb);
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
@@ -2764,7 +3229,8 @@
             var to = cardById(toId);
             var th = target.closest(".wb-handle");
             snapshot();
-            link(c.id, toId, corner, th ? th.getAttribute("data-corner") : nearestCorner(to, toWorld(ev.clientX, ev.clientY)));
+            var drawn = link(c.id, toId, corner, th ? th.getAttribute("data-corner") : nearestCorner(to, toWorld(ev.clientX, ev.clientY)));
+            if (drawn) drawn.user = true;
             persist();
           };
           follow(n, e.pointerId, move, up, function () { if (preview) { preview.remove(); preview = null; } }).held = { id: c.id, how: "joining it to another card" };
@@ -3107,7 +3573,8 @@
           var dup = state.links.some(function (l) { return (l.from === c.id && l.to === to.id) || (l.from === to.id && l.to === c.id); });
           if (dup) { say("These two are already connected."); return; }
           snapshot();
-          link(c.id, to.id, null, null, true);
+          var joined = link(c.id, to.id, null, null, true);
+          if (joined) joined.user = true;
           persist();
           if (isStep(to)) say("Connected. BeeZilla uses it for " + stepName(to) + " from your next message.", 4200);
           return;
@@ -3119,7 +3586,8 @@
         snapshot();
         var made = addCard({ kind: "skill", title: "New step", user: true, exact: true }, { x: Math.round(p.x + 6), y: Math.round(p.y - 34) }, true);
         if (!made) return;
-        link(c.id, made.id, null, null, true);
+        var toNew = link(c.id, made.id, null, null, true);
+        if (toNew) toNew.user = true;
         persist();
         select(made.id, false);
         openEditor(made);
@@ -3569,6 +4037,60 @@
       steer();
       zoomAtPointer(e.clientX, e.clientY, view.z * zoomFactor(e.deltaY, e.deltaMode));
     }, { passive: false });
+    // ── The wheel is the page's until the board is pressed ───────────────
+    // Owner, 2026-11-28: "when I scroll down, I want to scroll down past the board, not
+    // on the board, unless I click the board itself." The board sits in the header of
+    // every page with the page under it, so a scroll (a mouse wheel, a two-finger swipe)
+    // over a board nobody has pressed scrolls the page past it: over the cards, the
+    // conversation card and a long note alike. Pressing the board (anywhere but the Talk
+    // bar, which belongs to every page) gives it the wheel: a scroll then moves the board
+    // and scrolls inside the conversation, as before. Pressing anywhere off the board
+    // gives the wheel back to the page; folding the board away does too. A pinch or
+    // Ctrl/⌘ + scroll zooms the board either way (above): it is never a scroll.
+    var wheelHere = false;
+    function holdWheel(on) {
+      if (wheelHere === on) return;
+      wheelHere = on;
+      root.classList.toggle("wb-wheel", on);
+    }
+    root.addEventListener("pointerdown", function (e) {
+      if (dock.contains(e.target)) return;
+      holdWheel(true);
+    }, true);
+    function pressedOffBoard(e) {
+      if (!root.contains(e.target)) holdWheel(false);
+    }
+    document.addEventListener("pointerdown", pressedOffBoard, true);
+    // What scrolls the page under the board: the nearest box above it that can scroll,
+    // else the page itself.
+    function pageScroller() {
+      for (var p = root.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        var oy = getComputedStyle(p).overflowY;
+        if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) return p;
+      }
+      return document.scrollingElement || document.documentElement;
+    }
+    // Would this part of the board scroll itself (the conversation, a long note)?
+    function scrollsItself(n) {
+      for (; n && n !== root; n = n.parentElement) {
+        if (n.nodeType !== 1) continue;
+        var s = getComputedStyle(n);
+        if ((s.overflowY === "auto" || s.overflowY === "scroll") && n.scrollHeight > n.clientHeight) return true;
+        if ((s.overflowX === "auto" || s.overflowX === "scroll") && n.scrollWidth > n.clientWidth) return true;
+      }
+      return false;
+    }
+    root.addEventListener("wheel", function (e) {
+      if (wheelHere || e.ctrlKey || e.metaKey) return;
+      // Not the board's: its pan and the conversation's own scrolling never see it.
+      e.stopPropagation();
+      // Where nothing on the board would scroll, the browser scrolls the page as it
+      // always does. Over a part that would scroll itself, the page is scrolled here.
+      if (!scrollsItself(e.target)) return;
+      e.preventDefault();
+      var k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+      pageScroller().scrollBy(e.deltaX * k, e.deltaY * k);
+    }, { capture: true, passive: false });
     // Safari pinches with gesture events of its own, and zooms the page unless told not to.
     root.addEventListener("gesturestart", function (e) {
       e.preventDefault();
@@ -5228,7 +5750,8 @@
           }
           if (state.links.some(function (l) { return (l.from === c.id && l.to === t.id) || (l.from === t.id && l.to === c.id); })) return ok("They're already joined.");
           snapshot();
-          link(c.id, t.id, null, null, true);
+          var asked = link(c.id, t.id, null, null, true);
+          if (asked) asked.user = true;     // they asked for this line: it is theirs
           persist();
           return ok("Joined " + nameOf(c) + " to " + nameOf(t) + (isStep(t) ? ": BeeZilla uses it there from your next message." : "."));
         // Selecting, changing, removing
@@ -5568,6 +6091,7 @@
         document.removeEventListener("dragstart", dragStarted);
         document.removeEventListener("dragend", dragFinished);
         document.removeEventListener("drop", dragFinished);
+        document.removeEventListener("pointerdown", pressedOffBoard, true);
         document.removeEventListener("visibilitychange", onVisibility);
         window.removeEventListener("pagehide", leaving);
         window.removeEventListener("pointerup", pointerDone, true);
@@ -5628,6 +6152,21 @@
   }
   function dropView() { frozen = null; onset = null; }
 
+  // A model the painter can open and save: a .glb, or a .gltf (a .gltf that keeps its data in other files says so when it
+  // opens). Said by the card's own file details, never by an asset number: the Library also holds .fbx (a 3D job's quad-mesh
+  // copy lands on the board as a model card too), .obj, .usdz and the like, which the painter cannot read. A declared model
+  // type that is not glTF, or a name or address ending in another model format, settles it as "no", whatever else the card says.
+  var OTHER_MODEL_TYPE = /\b(?:fbx|obj|stl|usdz?|dae|ply|3mf|3ds|blend|step|stp)\b/;
+  var OTHER_MODEL_FILE = /\.(?:fbx|obj|stl|usdz?|dae|ply|3mf|3ds|blend|step|stp)$/;
+  function paintableModel(c) {
+    var type = String(c.contentType || "").toLowerCase().split(";")[0].trim();
+    var name = String(c.title || "").toLowerCase().trim();
+    var url = String(c.url || "").split(/[?#]/)[0].toLowerCase();
+    if ((/^model\//.test(type) || OTHER_MODEL_TYPE.test(type)) && !/gltf/.test(type)) return false;
+    if (OTHER_MODEL_FILE.test(name) || OTHER_MODEL_FILE.test(url)) return false;
+    return /gltf/.test(type) || /\.(?:glb|gltf)$/.test(name) || /\.(?:glb|gltf)$/.test(url);
+  }
+
   window.BeeZillaWhiteboard = {
     mount: mount,
     /** The board as the owner sees it now (viewOf), on screen or folded away. */
@@ -5641,6 +6180,8 @@
     /** The board open on the page, or null: BeeZilla's steps run on it (board.act). */
     current: function () { return mountedBoard && mountedBoard.isOpen() ? mountedBoard : null; },
     kindOf: kindOf,
+    /** Whether the 3D painter can open a model card: a glTF one, never an FBX or OBJ (scripts/test-model-paint.mjs). */
+    paintableModel: paintableModel,
     /** Nodes from "More" (API use, Browser use): read, worded and shown by board-nodes.js too. */
     node: { parse: nodeOf, line: nodeLine, body: nodeBody, hasContent: nodeHasContent, step: stepText, squash: squash, shortUrl: shortUrl },
     /** The person's edits on a board that is not on screen (folded away). */
@@ -5665,6 +6206,8 @@
     sweep: sweep,
     /** Empty a board that isn't on screen, here and in the account (a fresh visit's "talk"). */
     reset: reset,
+    /** Finish the steps of a turn whose board is no longer on screen (New conversation mid-answer). */
+    settle: settle,
     merge: merge3,
     graft: graft,
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */

@@ -517,6 +517,8 @@
   // ── Tabs: Inspiration · Library · Memory · Experts ─────────────────────
   var current = null;
   var mounted = null;
+  // History shows everything again once, after "Show everything" (the next look filters again).
+  var historyAll = false;
 
   function parkRecent() {
     // Recent work belongs to Library; elsewhere it waits, hidden, in Talk's own page
@@ -531,12 +533,17 @@
     return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
   }
 
+  var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
         pane.innerHTML = '<p class="bz-pane-text">Inspiration is off while privacy is set to Lockdown. ' +
-          "Your own work is still under Library.</p>";
+          "Your own work is still under Library.</p>" + '<div class="bz-open-boards"></div>';
+        // Changes already sent to you can still be answered in Lockdown.
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         return;
       }
       if (window.BeeZillaInspiration && window.BeeZillaInspiration.mount) {
@@ -545,10 +552,15 @@
         var KINDS = [["all", "All"], ["photo", "Pictures"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
         var want = store("bz.insp.kind") || "all";
         if (!KINDS.some(function (k) { return k[0] === want; })) want = "all";
-        pane.innerHTML = '<div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
+        // Open boards first (changes sent to you, opportunities, shared boards), then the
+        // wall's own kind buttons right above the wall they filter.
+        pane.innerHTML = '<div class="bz-open-boards"></div><div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
           KINDS.map(function (k) {
             return '<button type="button" role="radio" data-kind="' + k[0] + '" aria-checked="' + (k[0] === want) + '">' + k[1] + "</button>";
           }).join("") + '</div><div class="bz-insp-wall"></div>';
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         mounted = window.BeeZillaInspiration.mount(pane.querySelector(".bz-insp-wall"), {
           onPrompt: function (t) { if (window.bzPrompt) window.bzPrompt(t); },
         });
@@ -583,6 +595,23 @@
       });
       getJSON("/api/buzzy/sessions").then(function (j) {
         var sessions = (j && Array.isArray(j.sessions)) ? j.sessions : [];
+        // Talking to one of your agents: its conversations first, the rest one press away (owner,
+        // 2026-11-23: "If you click a bot, it'll give you a list of recent sessions related to
+        // that bot under history").
+        var focus = window.BeeZillaAgents && window.BeeZillaAgents.focus ? window.BeeZillaAgents.focus() : null;
+        var who = focus && focus.agent;
+        if (who && !historyAll) {
+          var theirs = sessions.filter(function (c) { return c.agentId === who.id; });
+          var chip = document.createElement("div");
+          chip.className = "ob-filter";
+          chip.innerHTML = '<span>Conversations with <b></b></span><button type="button" data-all="1">Show everything</button>';
+          chip.querySelector("b").textContent = who.name;
+          listEl.parentNode.insertBefore(chip, listEl);
+          chip.querySelector("[data-all]").addEventListener("click", function () { historyAll = true; select("history"); });
+          sessions = theirs;
+          if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty"></p>'; listEl.querySelector(".ob-empty").textContent = "No conversations with " + who.name + " yet. Press Talk to " + who.name + " at the top to start one."; return; }
+        }
+        historyAll = false;
         if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty">Nothing yet. Talk to BeeZilla and your conversations collect here.</p>'; return; }
         listEl.innerHTML = sessions.slice(0, 60).map(function (c, i) {
           var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
@@ -597,8 +626,10 @@
           if (!b) return;
           var c = sessions[Number(b.getAttribute("data-open"))];
           if (c && window.bzOpenSession) {
+            // Talk moves the board along once the conversation has loaded (openSession):
+            // switching it here first drew a reply still on its way in the one being left
+            // onto the board of the one being opened.
             window.bzOpenSession(c);
-            try { localStorage.setItem("bz_session_id", c.id); } catch (_) { /* best effort */ }
             try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
           }
         });
@@ -651,8 +682,18 @@
       if (recent) { recent.classList.remove("bz-parked"); pane.appendChild(recent); }
     },
     memory: function () {
-      pane.innerHTML = '<div class="bz-pane-head"><h2>Memory</h2>' + link("/buzzy/memory", "Open Memory") + "</div>" +
-        '<p class="bz-pane-text">What BeeZilla has learned about you and your work — facts you confirmed, decisions per job — and what you asked it to remember. You can correct or delete any of it there.</p>';
+      // The brain (brain.js): the whole tree, from brain at the core down, A to Z (owner,
+      // 2026-11-23). A folder chosen in an agent's panel opens here, at that folder.
+      pane.innerHTML = '<div class="bz-pane-head"><h2>Memory</h2>' + link("/buzzy/memory", "Open as a full page") + "</div>" +
+        '<div class="bz-brain-mount"><p class="bz-pane-text">Loading your brain…</p></div>';
+      var host = pane.querySelector(".bz-brain-mount");
+      var mountBrain = function () {
+        if (!host.isConnected || current !== "memory") return;
+        var B = window.BeeZillaBrain;
+        mounted = B.mount(host, { path: B.wanted ? B.wanted() : null });
+      };
+      if (window.BeeZillaBrain && window.BeeZillaBrain.mount) mountBrain();
+      else window.addEventListener("bz:brain-ready", function once() { window.removeEventListener("bz:brain-ready", once); mountBrain(); });
     },
     experts: function () {
       var ex = window.BZ_EXPERTS || [];
@@ -716,6 +757,8 @@
     if (!TABS[name]) name = "inspiration";
     if (mounted && mounted.destroy) { try { mounted.destroy(); } catch (_) { /* nothing to do */ } }
     mounted = null;
+    if (mountedBoards && mountedBoards.destroy) { try { mountedBoards.destroy(); } catch (_) { /* nothing to do */ } }
+    mountedBoards = null;
     parkRecent();
     pane.innerHTML = "";
     current = name;

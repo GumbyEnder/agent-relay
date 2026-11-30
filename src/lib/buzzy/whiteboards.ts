@@ -66,6 +66,8 @@ const CARD_FIELDS: Record<string, Field> = {
   flow: { kind: "text", max: 160 },
   state: { kind: "text", max: 16 },
   user: { kind: "flag" },
+  // The brush a note came from ("red" | "blue"; the 3D painter, model-paint.js): its card wears that colour.
+  region: { kind: "text", max: 8 },
   taskId: { kind: "text", max: 160 },
   err: { kind: "text", max: 400 },
   // An orchestration card (start, decision, approval, loop…; orchestration.ts
@@ -96,6 +98,8 @@ export interface WhiteboardLink {
   tc?: string;
   /** What a line says in a flow ("yes", "approved", "again"). */
   label?: string;
+  /** Drawn by the person (or asked for by them), not by BeeZilla as it worked. */
+  user?: true;
   /** From the Orchestrate editor: the line's ports and condition (orchestration.ts specToBoard). */
   fp?: string;
   tp?: string;
@@ -223,6 +227,7 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
     const to = text(l.to, 40);
     if (!from || !to || from === to || !ids.has(from) || !ids.has(to)) return;
     const link: WhiteboardLink = { id: text(l.id, 40) || `l${i}`, from, to };
+    if (l.user === true) link.user = true;
     if (CORNERS.has(String(l.fc))) link.fc = String(l.fc);
     if (CORNERS.has(String(l.tc))) link.tc = String(l.tc);
     // What a line says in a flow: "yes", "no", "approved", "again"… (a few words).
@@ -438,8 +443,10 @@ export function whoOf(userId: string): string {
  * session and reads the body; `rest` is the path after /api/buzzy/whiteboards/).
  *
  *   GET  <id>                          the board, or null when the account has none
- *   PUT  <id>                          { state, baseRev } → { rev } (409 + the account's
- *                                      copy when another computer saved since baseRev)
+ *   PUT  <id>                          { state, baseRev, owner? } → { rev } (409 + the
+ *                                      account's copy when another computer saved since
+ *                                      baseRev; 403 other_account when `owner` names
+ *                                      another account)
  *   GET  <id>/versions                 the history, newest first
  *   POST <id>/versions/<vid>/restore   go back to that entry → { board }
  *
@@ -474,6 +481,12 @@ async function answer(
     if (method !== "PUT") return reply(405, { ok: false, error: "Use GET or PUT.", code: "method_not_allowed" });
     if (!(await ownsBoard(sql, userId, boardId))) return notYours();
     const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    // A save can name the account it is for (`owner`, a whoOf code): a copy kept on a
+    // shared computer is then never saved into, or judged for, whoever is signed in now.
+    // Checked first, so no other answer (too big, say) is taken as being about that copy.
+    if (typeof b.owner === "string" && b.owner && b.owner !== whoOf(userId)) {
+      return reply(403, { ok: false, error: "This copy belongs to another account.", code: "other_account" });
+    }
     const checked = cleanWhiteboard(b.state);
     if (!checked.ok) return reply(checked.status, { ok: false, error: checked.error, code: checked.code });
     const baseRev = b.baseRev === undefined || b.baseRev === null ? null : Number(b.baseRev);

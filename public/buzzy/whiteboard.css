@@ -96,6 +96,9 @@
 .wb-canvas.wb-hand { cursor: grab; }
 .wb-canvas.wb-panning { cursor: grabbing; }
 .wb-canvas.wb-placing { cursor: crosshair; }
+/* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
+   a scroll now moves the board, not the page. */
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.35), inset 0 0 90px rgba(0, 0, 0, 0.28); }
 .wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px rgba(255, 193, 7, 0.55); }
 .wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px rgba(255, 193, 7, 0.18); }
 .wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; will-change: transform; }
@@ -405,6 +408,15 @@
 @media (prefers-reduced-motion: reduce) { .wb-cube.wb-spin { animation: none; } }
 .wb-progress { font-size: 0.82rem; color: #d8c36a; }
 .wb-open { color: var(--ob-yellow); font-size: 0.85rem; font-weight: 600; }
+/* "Paint changes" on a 3D model card: a button that reads as one (model-paint.js). */
+.wb-paint3d { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--ob-yellow); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.wb-paint3d:hover, .wb-paint3d:focus-visible { background: var(--ob-yellow); color: #111; }
+/* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
+.wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
+.wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
+.wb-regdot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.wb-reg-red .wb-regdot { background: #ff4d4d; }
+.wb-reg-blue .wb-regdot { background: #4d8dff; }
 .wb-video { width: 100%; margin-top: 8px; border-radius: 10px; background: #000; }
 
 /* The bar over a selection, and the editor beside a card. */

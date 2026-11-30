@@ -73,6 +73,7 @@ import {
   parseTicket,
   questionOptions,
   questionText,
+  stripAssumptions,
   turnNote,
   wantsQuestionsFirst,
   type OneModeState,
@@ -634,6 +635,16 @@ check(askFirst(ASK, "go", { stakes: "critical", irreversible: true }) === "offer
 }
 const serverSrc = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/server.ts"), "utf8");
 check(/withTheirWords\(cleanReply, theirRequest\)/.test(serverSrc), "the server points the ticket back to their words");
+// #452 QA: the bubble must never carry "CITE:" (an internal marker the model copied),
+// and a turn that decided nothing gets no invented assumptions list.
+check(
+  /stripCitationMarkers\(cleanReply\)/.test(serverSrc) && /nameTheSource\(cleanReply, webCitation\)/.test(serverSrc),
+  "the reply never carries the internal CITE marker, and names the page it read",
+);
+check(
+  /assumptions: turnMakesSomething/.test(serverSrc) && /stripAssumptions\(cleanReply\)/.test(serverSrc),
+  "assumptions are asked for only when the turn makes something, and an invented list is stripped",
+);
 check(/from your words: \$\{quoteTheirWords\(theirRequest, 300\)\}/.test(serverSrc) && /for your request \$\{quoteTheirWords\(theirRequest, 160\)\}/.test(serverSrc), "stored summaries point back to their words");
 check(/if \(!val \|\| slotValues\[slotId\]/.test(serverSrc), "the ticket never overwrites a brief line they gave");
 check(/note: WAITING_NOTE/.test(serverSrc), "waiting turns carry the note");
@@ -710,6 +721,17 @@ check(turnNote("skipped").includes(ASSUMPTIONS_HEADING) && !/Leave the list out/
 check(/For: .*\nOutcome: .*\nDone when: /s.test(turnNote("ticket")), "the ticket: who, outcome, done when");
 check(/no confirmation question/.test(turnNote("ticket")), "the ticket goes straight to work");
 check(!turnNote("fresh", { spoken: true }).includes(ASSUMPTIONS_HEADING), "spoken turns name assumptions in a sentence, not a list");
+// #452 QA: "What is Colony?" is a plain answer, and the reply ended with an invented
+// "What I assumed for you:" list. A turn that makes nothing is not asked for one.
+check(!turnNote("fresh", { assumptions: false }).includes(ASSUMPTIONS_HEADING), "a plain answer is not asked to list assumptions");
+check(!/assum/i.test(turnNote("fresh", { assumptions: false })), "and nothing else in that note mentions them");
+check(turnNote("fresh", { assumptions: true }).includes(ASSUMPTIONS_HEADING), "a turn that makes something still is");
+{
+  const invented = "A colony is a group of Zilla agents working on one purpose.\n\n" + `${ASSUMPTIONS_HEADING}\n- You want the product meaning\n- Two Zillas`;
+  check(stripAssumptions(invented) === "A colony is a group of Zilla agents working on one purpose.", "an invented list is cut, the answer stays");
+  check(stripAssumptions("I assumed the plan was fine. Here is the answer.") === "I assumed the plan was fine. Here is the answer.", "prose is not a heading");
+  check(stripAssumptions("No list here.") === "No list here.", "nothing to cut, nothing changes");
+}
 
 // The server and page no longer carry the old modes.
 const root = resolve(import.meta.dirname, "..");
@@ -783,6 +805,10 @@ check(parseQuestion('{"question":"What is the deadline","suggested":"Before the 
     "Do deep research on the meal-kit market",
     "Research every grant my bakery could get",
     "Compare 30 CRM tools for me",
+    // Naming Code Monkey in an order is code work; so is asking it to do code.
+    "Code Monkey, fix the login bug on my site",
+    "Ask Code Monkey to fix the bug on our site",
+    "Ask Code Monkey if it can build me a website",
   ]) check(handsToAgents(m), `goes to agents: "${m}"`);
   for (const m of [
     "Write me a short poem about rain",
@@ -799,6 +825,9 @@ check(parseQuestion('{"question":"What is the deadline","suggested":"Before the 
     "research the best stroller for city walks",
     "look up the current USPS stamp price",
     "Find all my receipts from March",
+    // A question for Code Monkey (the Hive's ask_agent) is answered in the turn: its name is not an order.
+    "Please ask Code Monkey what is on its list today",
+    "Ask Code Monkey which bugs are left",
   ]) check(!handsToAgents(m), `done inside a reply: "${m}"`);
 
   // An amount in their words, and only a limit counts (a price inside the thing is not one).

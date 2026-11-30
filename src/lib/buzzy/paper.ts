@@ -91,7 +91,7 @@ function cleanLine(raw: string): string {
   return raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function isInstruction(line: string): boolean {
+export function isInstruction(line: string): boolean {
   return INSTRUCTION.test(line);
 }
 
@@ -544,7 +544,7 @@ function packBody(read: PaperRead, text: string): string {
   return `BZMETA\t${meta}\n${text}`;
 }
 
-function unpackBody(body: string): { sentence: string; question: string | null; gaps: string[]; reply: string; text: string } {
+export function unpackBody(body: string): { sentence: string; question: string | null; gaps: string[]; reply: string; text: string } {
   const nl = body.indexOf("\n");
   const first = nl === -1 ? body : body.slice(0, nl);
   const rest = nl === -1 ? "" : body.slice(nl + 1);
@@ -830,6 +830,33 @@ export async function latestPaper(
       );
   if (!rows.length) return null;
   return loadPaper(sql, userId, rows[0].id);
+}
+
+/**
+ * The paper panel's one question: "which sheet is THIS conversation working from?"
+ *
+ * A paper belongs to a job. A landing with no job in it has no sheet, so it gets
+ * no paper — whatever the company's newest paper happens to be. CR-14 shrank the
+ * old answer to "the newest paper whose job is still open", and that was still
+ * wrong on shane@veanox.com: job_283b80118dc746fb has said "Draft ready" since
+ * 2026-10-15 because nothing in the product ever writes a terminal status for a
+ * job that was left mid-draft, so "open" could not tell "work in hand" from
+ * "abandoned six weeks ago", and a blank Talk page kept showing a tax letter
+ * labelled On "Draft Demand Letter — Dog Attack by Neighbor (Revised)".
+ *
+ * Named job → that job's paper, open or finished (you asked for that job).
+ * No job → null, and the caller does not even query. latestPaper's no-jobId rule
+ * stays for the money check, which legitimately asks "the paper in hand on this
+ * company".
+ */
+export async function paperForConversation(
+  sql: Sql,
+  userId: string,
+  companyId: string,
+  jobId?: string | null,
+): Promise<PaperPayload | null> {
+  if (!jobId) return null;
+  return latestPaper(sql, userId, companyId, jobId);
 }
 
 /**
