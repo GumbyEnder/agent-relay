@@ -27,6 +27,11 @@ This skill watches those four things on a live build and writes down the numbers
   `write_paper_cards`): the obligation and question cards onto that job's Talk board.
 - **CR-23 = clause quoting** (additive on the same GET): exact stored spans the server
   picked for four questions, plus `clauseFindings`, `prose`, `ignoredLines`.
+- **CR-25 = the quote check** (`GET /api/buzzy/papers/:id/quote-check`): the other side's
+  quote, read once, owner-scoped — the one-sided or vague clauses quoted with their line,
+  one plain sentence on why each matters, and the one thing to ask for. Read-only, no
+  legal opinion, no price opinion, no rewrite, and every note ends in the product's own
+  "not legal advice" sentence.
 
 `CR-21-CODE-MONKEY-GET-READONLY-2026-11-28.md` in the vault is a **different surface with
 the same label**. Never cite it here. This skill's CR-21 is the inbound check.
@@ -93,6 +98,7 @@ browser's own cookie and the same three routes.
 | `POST /api/buzzy/papers/:id/lines` | `{lineId:"pf_…", action:"confirm"\|"edit"\|"drop", value?}` | `{ok:true, paper}` — each line stays `proposed` until confirmed |
 | `GET /api/buzzy/papers/:id/check` | — | `{ok:true, check}` (shape below) |
 | `POST /api/buzzy/papers/:id/check/cards` | — | `{ok:true, paperId, jobId, wrote, kept, createdBoard, cards, board}` |
+| `GET /api/buzzy/papers/:id/quote-check` | — | `{ok:true, check}` — CR-25: `paperId, jobId, filename, place, total, findings[] (risk,label,quote,why,ask), clean, note{title,sentences,text}, notLegalAdvice, ignoredLines` |
 | `GET /api/buzzy/jobs/:id` | — | the job; read `data.board` |
 
 `check` carries: `paperId`, `jobId`, `kind`, `filename`, `place`, `confirmed` (a count),

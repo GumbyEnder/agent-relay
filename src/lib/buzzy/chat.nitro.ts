@@ -115,6 +115,7 @@ import { checkMoney, type MoneyBriefLine, type MoneyFact } from "./money";
 import { checkPromise } from "./promise";
 import { cleanFilename, deletePaper, latestPaper, paperForConversation, savePaper, updatePaperLine } from "./paper";
 import { inboundCheck, inboundWriteCards } from "./inboundCheck";
+import { readQuoteCheck } from "./quoteCheck";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
@@ -6129,6 +6130,30 @@ export default defineEventHandler(async (event) => {
       // no_confirmed_fact is a 200 on purpose: the paper is theirs and the answer
       // is the sentence ("nothing is confirmed yet"), not a failed request. The
       // body still says ok:false so no caller reads it as a report.
+      setResponseStatus(event, checked.status);
+      return { ok: false, error: checked.error, code: checked.code };
+    }
+    return { ok: true, check: checked.check };
+  }
+
+  // ── GET /api/buzzy/papers/:id/quote-check — CR-25, the other side's page ──
+  // The quote the person pasted or uploaded for this job, read ONCE, owner-scoped.
+  // The answer is one short note: the one-sided or vague clauses quoted from the
+  // page with their line, one plain sentence on why each matters, and the one
+  // thing to ask for. No legal opinion, no price opinion, no rewrite, and no
+  // write: calling it twice leaves the account byte-identical. A paper with no
+  // readable words is a 200 with ok:false (code no_text), not a crash and not a
+  // note that pretends to have read it.
+  const paperQuoteCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/quote-check$/);
+  if (method === "GET" && paperQuoteCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const checked = await readQuoteCheck(sql, user.id, paperQuoteCheck[1]);
+    if (!checked.ok) {
       setResponseStatus(event, checked.status);
       return { ok: false, error: checked.error, code: checked.code };
     }
