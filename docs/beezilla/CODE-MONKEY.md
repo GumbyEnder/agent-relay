@@ -133,6 +133,17 @@ Then `startCodeProject` (`codeMonkey.server.ts`) creates a BeeZilla job (templat
 a Dev Boards board, a builder agent and a reviewer agent, and one mission per slice. Talk
 shows a card under the reply that opens the workshop.
 
+Code Monkey's guide reaches the model as a note after the person's message (server.ts
+`afterNotes`, the place production models obey, measured 2026-11-17). A provider that
+refuses a system message there (local Qwen: "System message must be at the beginning.";
+Mistral; some people's own AI keys) used to fail the whole turn, as with BeeZilla's other
+notes there. It is now sent the same request once more with the notes folded into the
+person's message, the way `ORCHESTRATE_USER_LINE` already goes, and that endpoint, model
+and key get the folded shape from then on — on the typed, streamed and spoken lanes alike
+(`sendLateSystemSafely` / `foldLateSystem` in `src/lib/buzzy/llm.ts`, used by `voice.ts`
+too; `scripts/test-late-system.ts`). A model that takes the note is sent exactly what it
+was sent before.
+
 ## The review policy (`reviewPolicy`)
 
 Every step: independent review by another company's model first.
@@ -265,9 +276,3 @@ The code-monkey suites are named explicitly in `test:ci` (no `posttest:buzzy-job
   doesn't reach the workshop yet; turns answered through the text model do (a spoken Work
   turn with an open draft gate is one). Found in review on 2026-11-25; it was so from the
   start.
-- Code Monkey's guide reaches the model as a note after the person's message (server.ts
-  `afterNotes`, the place production models obey, measured 2026-11-17). A model that
-  refuses a system message there (local Qwen: "system message must be at the beginning";
-  some people's own AI keys) fails the whole turn, as with BeeZilla's other notes there.
-  Folding those notes into the person's message for such models (as ORCHESTRATE_USER_LINE
-  does) would fix all of them at once.
