@@ -35,7 +35,7 @@ const eq = (a: unknown, b: unknown, msg = "") => {
 // words (strict500-* with a 500, as some servers answer a template error); bad-key gives
 // an unrelated 400; every other model answers.
 type Msg = { role: string; content: unknown };
-type Seen = { path: string; auth: string; model: string; stream: boolean; roles: string[]; messages: Msg[] };
+type Seen = { path: string; auth: string; model: string; stream: boolean; roles: string[]; messages: Msg[]; tools: unknown; toolChoice: unknown; modalities: unknown };
 const seen: Seen[] = [];
 const REPLY = "plain answer";
 const late = (ms: Msg[]) => { let past = false; for (const m of ms) { if (m.role !== "system") past = true; else if (past) return true; } return false; };
@@ -43,14 +43,19 @@ const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
-    let parsed: { model?: string; stream?: boolean; messages?: Msg[] } = {};
+    let parsed: { model?: string; stream?: boolean; messages?: Msg[]; tools?: unknown; tool_choice?: unknown; modalities?: unknown } = {};
     try { parsed = JSON.parse(body || "{}"); } catch { /* not JSON */ }
     const model = String(parsed.model || "");
     const messages = parsed.messages ?? [];
-    seen.push({ path: String(req.url), auth: String(req.headers.authorization || ""), model, stream: !!parsed.stream, roles: messages.map((m) => m.role), messages });
+    seen.push({ path: String(req.url), auth: String(req.headers.authorization || ""), model, stream: !!parsed.stream, roles: messages.map((m) => m.role), messages, tools: parsed.tools ?? null, toolChoice: parsed.tool_choice ?? null, modalities: parsed.modalities ?? null });
     if (model === "bad-key") {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Invalid API key provided." } }));
+      return;
+    }
+    if (model.startsWith("gateway-") && late(messages)) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ request: { echo: "y".repeat(800) }, error: { message: "System message must be at the beginning." } }));
       return;
     }
     if ((model.startsWith("strict-") || model.startsWith("strict500-")) && late(messages)) {
@@ -87,9 +92,9 @@ const server = http.createServer((req, res) => {
   const since = (n: number) => seen.slice(n);
 
   console.log("\nA. The pure parts");
-  await ok("a system message after another message is late; leading ones are not", () => {
+  await ok("a system message anywhere but first is late (the refusing templates check the first message only)", () => {
     eq(llm.hasLateSystem([{ role: "system" }, { role: "user" }]), false, "system, user");
-    eq(llm.hasLateSystem([{ role: "system" }, { role: "system" }, { role: "user" }]), false, "two leading");
+    eq(llm.hasLateSystem([{ role: "system" }, { role: "system" }, { role: "user" }]), true, "a second system message before the person's");
     eq(llm.hasLateSystem([{ role: "system" }, { role: "user" }, { role: "system" }]), true, "system after the person");
     eq(llm.hasLateSystem([{ role: "user" }, { role: "system" }]), true, "no leading system");
     eq(llm.hasLateSystem([]), false, "empty");
@@ -120,10 +125,33 @@ const server = http.createServer((req, res) => {
     eq(out[1]!.content, "U\n\nN");
     eq((out[2] as unknown as { tool_calls: unknown[] }).tool_calls.length, 1, "the tool call is kept");
   });
-  await ok("with no person's message before it, the note is sent as one", () => {
-    const out = llm.foldLateSystem([{ role: "system", content: "S" }, { role: "assistant", content: "A" }, { role: "system", content: "N" }]);
-    eq(out.map((m) => m.role), ["system", "assistant", "user"]);
-    eq(out[2]!.content, "N");
+  await ok("a summarised history: its marker folds onto the earlier message, this turn's note onto this one", () => {
+    // context.ts compactHistory puts a system marker in the middle of the history.
+    const out = llm.foldLateSystem([
+      { role: "system", content: "S" },
+      { role: "user", content: "old ask" },
+      { role: "system", content: "[Earlier conversation summarized]" },
+      { role: "assistant", content: "old answer" },
+      { role: "user", content: "new ask" },
+      { role: "system", content: "N" },
+    ]);
+    eq(out.map((m) => m.role), ["system", "user", "assistant", "user"]);
+    eq(out[1]!.content, "old ask\n\n[Earlier conversation summarized]");
+    eq(out[3]!.content, "new ask\n\nN");
+  });
+  await ok("with no person's message before it, the note joins the first system message", () => {
+    const out = llm.foldLateSystem([{ role: "system", content: "S" }, { role: "system", content: "N" }, { role: "user", content: "U" }]);
+    eq(out.map((m) => m.role), ["system", "user"]);
+    eq(out[0]!.content, "S\n\nN");
+    const out2 = llm.foldLateSystem([{ role: "system", content: "S" }, { role: "assistant", content: "A" }, { role: "system", content: "N" }]);
+    eq(out2.map((m) => m.role), ["system", "assistant"]);
+    eq(out2[0]!.content, "S\n\nN");
+  });
+  await ok("with neither, it is sent as a person's message", () => {
+    const out = llm.foldLateSystem([{ role: "assistant", content: "A" }, { role: "system", content: "N" }]);
+    eq(out.map((m) => m.role), ["assistant", "user"]);
+    eq(out[1]!.content, "N");
+    eq(llm.hasLateSystem(out), false, "nothing late is left");
   });
   await ok("a message with pictures keeps them and gets the note as one more text part", () => {
     const out = llm.foldLateSystem([
@@ -139,6 +167,9 @@ const server = http.createServer((req, res) => {
       "LLM request failed (500): System message must be at the beginning.",
       "LLM request failed (400): Expected last role User or Tool (or Assistant with prefix True) for serving but got system",
       "LLM request failed (400): system messages are only allowed at the beginning of the conversation",
+      "LLM request failed (400): Conversation roles must alternate user/assistant/user/assistant/...",
+      "Voice request failed (400): System message must be at the beginning.",
+      "LLM request failed (400): Expected last role User or Tool\n(or Assistant with prefix True) for serving but got system",
     ]) eq(llm.refusesLateSystem(t), true, t);
     for (const t of [
       'LLM request failed (401): {"error":{"message":"Invalid API key provided."}}',
@@ -147,6 +178,12 @@ const server = http.createServer((req, res) => {
       "LLM request failed (429): rate limit reached",
       "LLM returned no content in first choice",
     ]) eq(llm.refusesLateSystem(t), false, t);
+  });
+
+  await ok("the refusal is found after the first 500 characters of the provider's answer too", () => {
+    const e = llm.requestFailed("LLM", 400, '{"echo":"' + "x".repeat(700) + '","error":"System message must be at the beginning."}');
+    eq(llm.refusesLateSystem(e.message), false, "the message alone is cut at 500");
+    eq(llm.refusesLateSystem(llm.providerWords(e)), true, "the kept body has it");
   });
 
   console.log("\nB. A provider that refuses a late system message");
@@ -178,10 +215,45 @@ const server = http.createServer((req, res) => {
     eq(calls.length, 2, "requests");
     truthy(calls.every((c) => c.stream), "both streamed");
     eq(calls[1]!.roles, ["system", "user"]);
+    eq(calls[1]!.messages[1]!.content, "draw me a house\n\n" + NOTE, "the note reached the streamed model");
   });
   await ok("a server that says it with a 500 is not asked a third time", async () => {
     const n = seen.length;
     eq((await llm.chatCompletionFull(turn(), { model: "strict500-qwen" })).content, REPLY);
+    eq(since(n).length, 2, "requests");
+  });
+  await ok("…nor on the streamed lane", async () => {
+    const n = seen.length;
+    let words = "";
+    await llm.chatCompletionStream(turn(), { model: "strict500-stream" }, (d) => { words += d; });
+    eq(words, REPLY);
+    eq(since(n).length, 2, "requests");
+  });
+  await ok("a tool turn keeps its tools and its tool choice on the folded resend", async () => {
+    const n = seen.length;
+    const tools = [{ type: "function", function: { name: "render_document", parameters: { type: "object", properties: {} } } }];
+    eq((await llm.chatCompletionFull(turn(), { model: "strict-tools", tools, toolChoice: "auto" })).content, REPLY);
+    const calls = since(n);
+    eq(calls.length, 2, "requests");
+    eq(calls[1]!.roles, ["system", "user"]);
+    eq(calls[1]!.tools, tools, "tools");
+    eq(calls[1]!.toolChoice, "auto", "tool choice");
+  });
+  await ok("the spoken lane (voice.ts) answers too, once, with the note inside the person's message", async () => {
+    const voice = await import("../src/lib/buzzy/voice");
+    const n = seen.length;
+    let words = "";
+    const said = await voice.voiceCompletion(turn() as Array<{ role: string; content: string }>, { model: "strict-voice" }, { onText: (d) => { words += d; } });
+    eq(words, REPLY, "words on the page");
+    eq(said.text, REPLY, "the reply");
+    const calls = since(n);
+    eq(calls.length, 2, "requests");
+    truthy(calls.every((c) => Array.isArray(c.modalities)), "both asked for audio");
+    eq(calls[1]!.roles, ["system", "user"]);
+  });
+  await ok("a gateway that puts the reason after an 800-character echo is understood too", async () => {
+    const n = seen.length;
+    eq((await llm.chatCompletionFull(turn(), { model: "gateway-qwen" })).content, REPLY);
     eq(since(n).length, 2, "requests");
   });
   await ok("a turn with no late note goes once, unchanged, even to a strict model", async () => {
@@ -226,10 +298,14 @@ const server = http.createServer((req, res) => {
   });
   await ok("the deployment's own endpoint with the same model name is not affected by their refusal", async () => {
     const n = seen.length;
-    // "open-model" accepted above; the strict override's folding is keyed by their endpoint.
-    await llm.chatCompletionFull(turn(), { model: "strict-their-model" }).catch(() => undefined);
+    // The override's folding is keyed by THEIR endpoint: the deployment's own endpoint, same
+    // model name, is first sent the turn as it is, and learns for itself.
+    eq((await llm.chatCompletionFull(turn(), { model: "strict-their-model" })).content, REPLY);
     const calls = since(n);
-    eq(calls[0]!.roles, ["system", "user", "system"], "the deployment's endpoint is first sent the turn as it is");
+    eq(calls.length, 2, "requests");
+    truthy(calls.every((c) => c.path === "/v1/chat/completions" && c.auth === "Bearer deployment-key"), "the deployment's endpoint and key");
+    eq(calls[0]!.roles, ["system", "user", "system"], "first sent as it is");
+    eq(calls[1]!.roles, ["system", "user"], "then folded");
   });
 
   server.close();

@@ -12,6 +12,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -171,22 +172,42 @@ export interface FullCompletion {
 // folded shape from then on, in this process. A model that takes the late note is sent
 // exactly what it was sent before.
 
+// Consulted only when the request has a late system message, so a match on wording that
+// can have another cause ("roles must alternate", from Hugging Face chat templates) costs
+// at most one folded resend, whose own error then comes back unchanged.
 const LATE_SYSTEM_REFUSAL =
-  /system message[s]? (?:must|should|can only|may only) (?:be|appear|come) (?:at the (?:beginning|start)|first)|expected last role\b.{0,80}\bbut got system|system (?:role|messages?) (?:is|are) only (?:allowed|supported|permitted) (?:at|as) the (?:beginning|start|first)/i;
+  /system message[s]? (?:must|should|can only|may only) (?:be|appear|come) (?:at the (?:beginning|start)|first)|expected last role\b[\s\S]{0,160}\bbut got system|system (?:role|messages?) (?:is|are) only (?:allowed|supported|permitted) (?:at|as) the (?:beginning|start|first)|conversation roles must alternate/i;
 
 /** True when a provider's error says it refuses a system message after the first message. */
 export function refusesLateSystem(errorText: string): boolean {
   return LATE_SYSTEM_REFUSAL.test(errorText);
 }
 
-/** True when a system message comes after any other message. */
+/**
+ * The provider's words on a failed request: the error's message and, when the lane kept it,
+ * more of the body than the message shows (a gateway can put the reason after an echo of
+ * the request).
+ */
+export function providerWords(err: unknown): string {
+  if (!(err instanceof Error)) return "";
+  const body = (err as Error & { body?: unknown }).body;
+  return typeof body === "string" ? err.message + "\n" + body : err.message;
+}
+
+/** An Error for a refused request that keeps up to 4,000 characters of the provider's body. */
+export function requestFailed(lane: string, status: number, text: string, shown = 500): Error {
+  const e = new Error(`${lane} request failed (${status}): ${text.slice(0, shown)}`) as Error & { body?: string };
+  e.body = text.slice(0, 4000);
+  return e;
+}
+
+/**
+ * True when a system message comes anywhere but first. The templates that refuse check the
+ * very first message only (Qwen: `message.role == "system" and not loop.first`), so a
+ * second system message before the person's is late too.
+ */
 export function hasLateSystem(messages: ReadonlyArray<{ role: string }>): boolean {
-  let pastFirst = false;
-  for (const m of messages) {
-    if (m.role !== "system") pastFirst = true;
-    else if (pastFirst) return true;
-  }
-  return false;
+  return messages.some((m, i) => i > 0 && m.role === "system");
 }
 
 function textOf(content: unknown): string {
@@ -197,7 +218,7 @@ function textOf(content: unknown): string {
       .filter(Boolean)
       .join("\n");
   }
-  return content == null ? "" : String(content);
+  return "";
 }
 
 function withNote(content: unknown, note: string): unknown {
@@ -207,30 +228,27 @@ function withNote(content: unknown, note: string): unknown {
 }
 
 /**
- * The same messages with every late system message folded onto the nearest person's
- * message before it (or, with none before it, sent as a person's message). Leading
- * system messages and every other message stay as they are; the input is not changed.
+ * The same messages with every system message but the first folded away: onto the nearest
+ * person's message before it, or, with none before it, onto the first system message (or
+ * sent as a person's message when there is none). Every other message stays where it is,
+ * pictures and tool calls included; an empty note is dropped; the input is not changed.
  */
 export function foldLateSystem<T extends { role: string; content: unknown }>(messages: ReadonlyArray<T>): T[] {
   const out: T[] = [];
-  let pastFirst = false;
-  for (const m of messages) {
-    if (m.role !== "system" || !pastFirst) {
-      if (m.role !== "system") pastFirst = true;
-      out.push({ ...m });
-      continue;
-    }
+  messages.forEach((m, index) => {
+    if (index === 0 || m.role !== "system") { out.push({ ...m }); return; }
     const note = textOf(m.content);
-    if (!note.trim()) continue;
+    if (!note.trim()) return;
     let i = out.length - 1;
     while (i >= 0 && out[i]!.role !== "user") i--;
-    if (i < 0) { out.push({ ...m, role: "user" }); continue; }
+    if (i < 0 && out[0] && out[0].role === "system") i = 0;
+    if (i < 0) { out.push({ ...m, role: "user" }); return; }
     out[i] = { ...out[i]!, content: withNote(out[i]!.content, note) } as T;
-  }
+  });
   return out;
 }
 
-/** Endpoints and models that refused a late system message (this process only). */
+/** Endpoints, models and keys that refused a late system message (this process only). */
 const foldsLateSystem = new Set<string>();
 
 /** Test seam: forget which endpoints refused. Never called from runtime code. */
@@ -238,22 +256,34 @@ export function __resetLateSystemForTests(): void {
   foldsLateSystem.clear();
 }
 
-async function sendLateSystemSafely<T extends { role: string; content: unknown }, R>(
-  ep: { url: string; model: string },
+/**
+ * Send `messages` with `send`; when the provider refuses a late system message, send them
+ * once more folded, and fold at once for that endpoint, model and key from then on. The
+ * key is remembered only as a short hash, so one person's provider never decides another
+ * person's (a router can serve one model id from several upstreams). `send` must throw,
+ * with the provider's words, before it hands anything on, so a refused request has shown
+ * the person nothing. Used by the text lanes here and by the spoken lane (voice.ts).
+ */
+export async function sendLateSystemSafely<T extends { role: string; content: unknown }, R>(
+  ep: { url: string; model: string; key?: string },
   messages: ReadonlyArray<T>,
   send: (messages: T[]) => Promise<R>,
 ): Promise<R> {
   if (!hasLateSystem(messages)) return send([...messages]);
-  const key = ep.url + " " + ep.model;
-  if (foldsLateSystem.has(key)) return send(foldLateSystem(messages));
+  const who = createHash("sha256").update(ep.key || "").digest("hex").slice(0, 12);
+  const remembered = ep.url + " " + ep.model + " " + who;
+  if (foldsLateSystem.has(remembered)) return send(foldLateSystem(messages));
   try {
     return await send([...messages]);
   } catch (err) {
-    if (!(err instanceof Error) || !refusesLateSystem(err.message)) throw err;
-    if (foldsLateSystem.size >= 256) foldsLateSystem.clear();
-    foldsLateSystem.add(key);
+    if (!refusesLateSystem(providerWords(err))) throw err;
+    const folded = foldLateSystem(messages);
+    if (hasLateSystem(folded)) throw err; // a shape folding can't fix: neither remembered nor resent
+    // At most 256 remembered: the oldest is forgotten first (a Set keeps insertion order).
+    if (foldsLateSystem.size >= 256) foldsLateSystem.delete(foldsLateSystem.values().next().value as string);
+    foldsLateSystem.add(remembered);
     console.warn(`[buzzy/llm] ${ep.model} refuses a system message after the person's; sending it inside their message`);
-    return send(foldLateSystem(messages));
+    return send(folded);
   }
 }
 
@@ -311,7 +341,7 @@ export async function chatCompletionFull(
           throw err; // auth/permission errors won't fix themselves — fail fast
         }
         // A refused late system message fails the same way every time: no second try.
-        if (err instanceof Error && refusesLateSystem(err.message)) throw err;
+        if (refusesLateSystem(providerWords(err))) throw err;
       }
     }
     throw lastError instanceof Error ? lastError : new Error("LLM call failed");
@@ -349,12 +379,13 @@ export async function chatCompletionStream(
     });
     if (!r.ok || !r.body) {
       const text = r.ok ? "no body" : await r.text();
-      throw new Error(`LLM request failed (${r.status}): ${text.slice(0, 500)}`);
+      throw requestFailed("LLM", r.status, text);
     }
     return r;
   });
 
-  if (!res.body) throw new Error("LLM request failed: no body");
+  // send() above already threw when there was no body; this only tells TypeScript.
+  if (!res.body) throw new Error(`LLM request failed (${res.status}): no body`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -410,7 +441,7 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 500)}`);
+    throw requestFailed("LLM", res.status, text);
   }
 
   const json = (await res.json()) as {

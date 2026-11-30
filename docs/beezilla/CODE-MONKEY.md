@@ -138,10 +138,11 @@ Code Monkey's guide reaches the model as a note after the person's message (serv
 refuses a system message there (local Qwen: "System message must be at the beginning.";
 Mistral; some people's own AI keys) used to fail the whole turn, as with BeeZilla's other
 notes there. It is now sent the same request once more with the notes folded into the
-person's message, the way `ORCHESTRATE_USER_LINE` already goes, and that endpoint and
-model get the folded shape from then on (`foldLateSystem` in `src/lib/buzzy/llm.ts`;
-`scripts/test-late-system.ts`). A model that takes the note is sent exactly what it was
-sent before.
+person's message, the way `ORCHESTRATE_USER_LINE` already goes, and that endpoint, model
+and key get the folded shape from then on — on the typed, streamed and spoken lanes alike
+(`sendLateSystemSafely` / `foldLateSystem` in `src/lib/buzzy/llm.ts`, used by `voice.ts`
+too; `scripts/test-late-system.ts`). A model that takes the note is sent exactly what it
+was sent before.
 
 ## The review policy (`reviewPolicy`)
 
