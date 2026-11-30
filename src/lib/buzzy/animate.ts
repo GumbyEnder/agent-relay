@@ -22,7 +22,7 @@
  * This file is pure: bytes in, bytes out. Asking the model and storing the files is
  * animateTurn.ts.
  */
-import { deflate } from "node:zlib";
+import * as zlib from "node:zlib";
 import { promisify } from "node:util";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
@@ -1317,7 +1317,9 @@ export async function framesSheet(frames: Raster[]): Promise<{ png: Uint8Array; 
   return { png: await encodePng(rgba, W, H), cols, rows };
 }
 
-const deflateAsync = promisify(deflate);
+const deflateAsync = promisify(zlib.deflate);
+/** Node's own CRC-32 (22.2+, native and fast), else the table below. */
+const nativeCrc = (zlib as unknown as { crc32?: (data: Uint8Array, value?: number) => number }).crc32;
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -1328,6 +1330,7 @@ const CRC_TABLE = (() => {
   return t;
 })();
 function crc32(parts: Uint8Array[]): number {
+  if (nativeCrc) return parts.reduce((v, b) => nativeCrc(b, v), 0) >>> 0;
   let c = 0xffffffff;
   for (const b of parts) for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]!) & 255]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
@@ -1345,11 +1348,14 @@ function chunk(type: string, data: Uint8Array): Buffer {
 export async function encodePng(rgba: Uint8Array, w: number, h: number): Promise<Uint8Array> {
   const stride = w * 4;
   const raw = Buffer.alloc((stride + 1) * h);
+  let sinceYield = 0;
   for (let y = 0; y < h; y++) {
     const o = y * (stride + 1), row = y * stride;
     raw[o] = 1;
     for (let x = 0; x < stride; x++) raw[o + 1 + x] = (rgba[row + x]! - (x >= 4 ? rgba[row + x - 4]! : 0)) & 255;
-    if (y % 128 === 127) await new Promise<void>((r) => setImmediate(r));
+    // A turn for the server's other work about every megabyte, however wide the picture.
+    sinceYield += stride;
+    if (sinceYield >= 1 << 20) { sinceYield = 0; await new Promise<void>((r) => setImmediate(r)); }
   }
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(w, 0);
