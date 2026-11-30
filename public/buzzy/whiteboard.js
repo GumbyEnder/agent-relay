@@ -2495,6 +2495,10 @@
       top.appendChild(el("span", "wb-hist-count", v.cards === 1 ? "1 card" : v.cards + " cards"));
       li.appendChild(top);
       if (v.titles && v.titles.length) li.appendChild(el("span", "wb-hist-titles", v.titles.join(" · ")));
+      // Where an entry came from when it was not saved here (cloudSync.ts): down from the cloud
+      // in the BeeZilla app, or pushed up from a computer on the website.
+      if (v.reason === "cloud") li.appendChild(el("span", "wb-hist-tag", "From the cloud"));
+      if (v.reason === "pushed") li.appendChild(el("span", "wb-hist-tag", "Pushed from a computer"));
       if (newest && v.rev === state.sync.rev && !state.sync.dirty) {
         li.appendChild(el("span", "wb-hist-now", "What you see now"));
         return li;

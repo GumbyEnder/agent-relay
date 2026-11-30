@@ -1,0 +1,1277 @@
+/**
+ * The computer's half of "the cloud comes down; this computer stays here" (cloudSync.ts).
+ *
+ * Runs only in the BeeZilla app on a person's computer (BZ_RUNTIME=local):
+ *   - LINK: startLink asks the cloud for a code, the person says yes on the website, and
+ *     checkLink collects the key (sealed at rest with userKeys.sealSecret).
+ *   - DOWN, BY ITSELF: pullNow brings down every kind in SYNC_KINDS, in order, about once a
+ *     minute (ensureCloudPuller). Nothing here is deleted or written over by it: a row the
+ *     person changed here since it last came down keeps this computer's version, and the
+ *     cloud's waits in buzzy_sync_map.cloud_row until they pick one (resolveConflict).
+ *   - UP, ONLY WHEN CHOSEN: pushUnits is the one function that sends anything of the person's
+ *     to the cloud. It refuses without `confirm: true`, and is called only by the Push route
+ *     (after the Cloud page's question) and by acceptOffer (the person's own press of Yes
+ *     under BeeZilla's offer). scripts/test-cloud-sync-guard.mjs keeps it that way.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { hostname } from "node:os";
+import { getSql, type Sql } from "@/lib/db";
+import { openSecret, sealSecret } from "./userKeys";
+import { cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
+import { saveOrchestrationGraph } from "./graphs";
+import { ORCH_SCHEMA } from "./orchestration";
+import { plainLine } from "./cloudSyncCloud";
+import { CODE_MONKEY, CREATURES, defaultName } from "./agents";
+import {
+  COMES_DOWN, KIND, NEVER_OVERWRITTEN, PUSH_CHOICE_PREFIX, PUSH_DECLINE, PUSH_NO, PUSH_QUESTION, PUSH_YES, STAYS_HERE,
+  STARTER_SQL, SYNC_KINDS, boardHash, cloudUrl, filesComingDown, filesGoingUp, filesNamed, isLocalRuntime, isoOf, jsonOf,
+  keyOf, keyValues, rewriteFiles, rowHash, stableJson, type PushUnitKind, type Row, type SyncKind,
+} from "./cloudSync";
+
+type Fetch = typeof fetch;
+export interface Deps {
+  /** The network (tests hand in a fake that answers as the cloud would). */
+  fetch?: Fetch;
+  /** Where the cloud is (default: cloudUrl()). */
+  cloud?: string | null;
+}
+export type Refusal = { ok: false; status: number; code: string; error: string };
+const refuse = (status: number, code: string, error: string): Refusal => ({ ok: false, status, code, error });
+
+/** How far back each round looks again, for a row the cloud wrote while the last round read. */
+const OVERLAP_MS = 60_000;
+/** A round stops here and the next goes on (a first round can have a lot of files to fetch). */
+const ROUND_MS = 50_000;
+const CALL_MS = 30_000;
+const FILE_CALL_MS = 120_000;
+
+const NOT_LINKED = "This computer isn't linked to a BeeZilla account yet. Link it on the Cloud page.";
+
+// ── Talking to the cloud ───────────────────────────────────────────────────
+
+interface LinkRow {
+  user_id: string;
+  cloud_url: string;
+  device_id: string | null;
+  token_sealed: string | null;
+  cloud_email: string | null;
+  cloud_account: string | null;
+  pending_code_sealed: string | null;
+  pending_user_code: string | null;
+  pending_verify_url: string | null;
+  pending_expires_at: unknown;
+  linked_at: unknown;
+  cursors: unknown;
+  last_pull_at: unknown;
+  last_pull_ok: boolean | null;
+  last_pull_note: string;
+  brought_down: number;
+}
+
+async function readLink(sql: Sql, userId: string): Promise<LinkRow | null> {
+  const rows = await sql<LinkRow>`SELECT * FROM buzzy_sync_link WHERE user_id = ${userId} LIMIT 1`;
+  return rows[0] ?? null;
+}
+
+async function call(
+  deps: Deps,
+  base: string,
+  path: string,
+  o: { method?: string; key?: string | null; json?: unknown; bytes?: Uint8Array; headers?: Record<string, string>; ms?: number; raw?: boolean },
+): Promise<{ status: number; body: any; bytes?: Uint8Array; headers?: Headers }> {
+  const doFetch = deps.fetch ?? fetch;
+  const headers: Record<string, string> = { ...(o.headers ?? {}) };
+  if (o.key) headers.authorization = `Bearer ${o.key}`;
+  let body: BodyInit | undefined;
+  if (o.json !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(o.json); }
+  if (o.bytes) { headers["content-type"] = "application/octet-stream"; body = o.bytes as unknown as BodyInit; }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), o.ms ?? CALL_MS);
+  try {
+    const res = await doFetch(base + path, { method: o.method ?? (body ? "POST" : "GET"), headers, body, signal: ctl.signal, redirect: "error" });
+    if (o.raw && res.ok) return { status: res.status, body: null, bytes: new Uint8Array(await res.arrayBuffer()), headers: res.headers };
+    const parsed = await res.json().catch(() => ({}));
+    return { status: res.status, body: parsed, headers: res.headers };
+  } catch (e) {
+    return { status: 0, body: { ok: false, error: (e as Error)?.name === "AbortError" ? "The cloud took too long to answer." : "The cloud couldn't be reached." } };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function linkKey(link: LinkRow | null): string | null {
+  return link?.token_sealed ? openSecret(link.token_sealed) : null;
+}
+
+/** The cloud said this computer's key is no longer good (unlinked on the website). */
+async function forgetKey(sql: Sql, userId: string, note: string): Promise<void> {
+  await sql`
+    UPDATE buzzy_sync_link SET token_sealed = NULL, device_id = NULL, last_pull_ok = false, last_pull_note = ${note}, updated_at = now()
+    WHERE user_id = ${userId}`;
+}
+
+// ── Linking ────────────────────────────────────────────────────────────────
+
+/** This computer's name, as the website lists it ("Sam's MacBook"). */
+function computerName(raw?: unknown): string {
+  const given = plainLine(raw).slice(0, 80);
+  if (given) return given;
+  try { return hostname().replace(/\.local$/i, "").slice(0, 80) || "This computer"; } catch { return "This computer"; }
+}
+
+export async function startLink(sql: Sql, userId: string, deps: Deps = {}, name?: unknown) {
+  if (!isLocalRuntime() && !deps.cloud) return refuse(409, "not_local", "This is the cloud itself: link a computer from the BeeZilla app on it.");
+  const base = deps.cloud !== undefined ? deps.cloud : cloudUrl();
+  if (!base) return refuse(500, "no_cloud", "This computer doesn't know where BeeZilla's cloud is (BZ_SYNC_CLOUD_URL).");
+  const link = await readLink(sql, userId);
+  if (linkKey(link)) return refuse(409, "already_linked", `This computer is already linked${link?.cloud_email ? " to " + link.cloud_email : ""}.`);
+  const r = await call(deps, base, "/api/buzzy/sync/device/start", { json: { name: computerName(name) } });
+  if (r.status !== 200 || !r.body?.ok) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached.");
+  const { deviceCode, userCode, verifyUrl, expiresIn } = r.body as { deviceCode: string; userCode: string; verifyUrl: string; expiresIn: number };
+  await sql`
+    INSERT INTO buzzy_sync_link (user_id, cloud_url, pending_code_sealed, pending_user_code, pending_verify_url, pending_expires_at)
+    VALUES (${userId}, ${base}, ${sealSecret(deviceCode)}, ${userCode}, ${verifyUrl}, now() + ${Number(expiresIn) || 600}::int * interval '1 second')
+    ON CONFLICT (user_id) DO UPDATE SET cloud_url = EXCLUDED.cloud_url, pending_code_sealed = EXCLUDED.pending_code_sealed,
+      pending_user_code = EXCLUDED.pending_user_code, pending_verify_url = EXCLUDED.pending_verify_url,
+      pending_expires_at = EXCLUDED.pending_expires_at, updated_at = now()`;
+  return { ok: true as const, userCode, verifyUrl, expiresIn };
+}
+
+/** Did the person say yes on the website? Collects the key once they have. */
+export async function checkLink(sql: Sql, userId: string, deps: Deps = {}) {
+  const link = await readLink(sql, userId);
+  if (linkKey(link)) return { ok: true as const, linked: true, email: link!.cloud_email };
+  const deviceCode = link?.pending_code_sealed ? openSecret(link.pending_code_sealed) : null;
+  if (!link || !deviceCode) return { ok: true as const, linked: false, waiting: false };
+  const r = await call(deps, link.cloud_url, "/api/buzzy/sync/device/key", { json: { deviceCode } });
+  if (r.status === 428) return { ok: true as const, linked: false, waiting: true };
+  if (r.status !== 200 || !r.body?.ok) {
+    if (r.status === 0) return { ok: true as const, linked: false, waiting: true, note: r.body?.error };
+    await sql`UPDATE buzzy_sync_link SET pending_code_sealed = NULL, pending_user_code = NULL, pending_verify_url = NULL, updated_at = now() WHERE user_id = ${userId}`;
+    return { ok: true as const, linked: false, waiting: false, note: r.body?.error || "Linking didn't finish. Try again." };
+  }
+  const { key, deviceId, email, account } = r.body as { key: string; deviceId: string; email: string | null; account: string };
+  // Linked to a different account than before: what this computer knew about the old one's
+  // rows means nothing for the new one, so it starts again (nothing here is removed).
+  if (link.cloud_account && account && link.cloud_account !== account) {
+    await sql`DELETE FROM buzzy_sync_map WHERE user_id = ${userId}`;
+    await sql`UPDATE buzzy_sync_link SET cursors = '{}'::jsonb WHERE user_id = ${userId}`;
+  }
+  await sql`
+    UPDATE buzzy_sync_link SET token_sealed = ${sealSecret(key)}, device_id = ${deviceId}, cloud_email = ${email},
+      cloud_account = ${account ?? null}, linked_at = now(), pending_code_sealed = NULL, pending_user_code = NULL,
+      pending_verify_url = NULL, pending_expires_at = NULL, last_pull_note = '', updated_at = now()
+    WHERE user_id = ${userId}`;
+  return { ok: true as const, linked: true, email };
+}
+
+/** Unlink this computer. Everything on it stays on it; nothing more comes down. */
+export async function unlink(sql: Sql, userId: string, deps: Deps = {}) {
+  const link = await readLink(sql, userId);
+  const key = linkKey(link);
+  if (link && key) await call(deps, link.cloud_url, "/api/buzzy/sync/device/unlink", { method: "POST", key, json: {} });
+  await sql`
+    UPDATE buzzy_sync_link SET token_sealed = NULL, device_id = NULL, pending_code_sealed = NULL, pending_user_code = NULL,
+      pending_verify_url = NULL, last_pull_note = 'Unlinked.', updated_at = now()
+    WHERE user_id = ${userId}`;
+  return { ok: true as const };
+}
+
+// ── Pairing rows across the two sides ──────────────────────────────────────
+
+interface MapRow { kind: string; local_key: string; cloud_key: string; origin: "cloud" | "here"; cloud_stamp: string | null; local_hash: string | null; state: "same" | "both_changed"; cloud_row: unknown }
+
+async function mapByCloud(sql: Sql, userId: string, kind: string, cloudKey: string): Promise<MapRow | null> {
+  const rows = await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId} AND kind = ${kind} AND cloud_key = ${cloudKey} LIMIT 1`;
+  return rows[0] ?? null;
+}
+async function mapByLocal(sql: Sql, userId: string, kind: string, localKey: string): Promise<MapRow | null> {
+  const rows = await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId} AND kind = ${kind} AND local_key = ${localKey} LIMIT 1`;
+  return rows[0] ?? null;
+}
+async function saveMap(
+  sql: Sql, userId: string, kind: string, localKey: string, cloudKey: string,
+  o: { origin: "cloud" | "here"; stamp: string | null; hash: string | null; state?: "same" | "both_changed"; cloudRow?: unknown },
+): Promise<void> {
+  const cloudRow = o.cloudRow === undefined ? null : JSON.stringify(o.cloudRow);
+  await sql`
+    INSERT INTO buzzy_sync_map (user_id, kind, local_key, cloud_key, origin, cloud_stamp, local_hash, state, cloud_row, synced_at)
+    VALUES (${userId}, ${kind}, ${localKey}, ${cloudKey}, ${o.origin}, ${o.stamp}, ${o.hash}, ${o.state ?? "same"}, ${cloudRow}::jsonb, now())
+    ON CONFLICT (user_id, kind, local_key) DO UPDATE SET cloud_key = EXCLUDED.cloud_key, cloud_stamp = EXCLUDED.cloud_stamp,
+      local_hash = EXCLUDED.local_hash, state = EXCLUDED.state, cloud_row = EXCLUDED.cloud_row, synced_at = now()`;
+}
+/** The cloud changed something that was changed here too: keep its copy beside this one. */
+async function keepCloudCopy(sql: Sql, userId: string, kind: string, localKey: string, cloudKey: string, stamp: string, row: unknown, prior: MapRow | null, hash: string | null) {
+  await saveMap(sql, userId, kind, localKey, cloudKey, {
+    origin: prior?.origin ?? "cloud", stamp, hash: prior?.local_hash ?? hash, state: "both_changed", cloudRow: row,
+  });
+}
+
+// ── Starter agents: the same helpers on both sides, paired, never doubled ──
+
+/** A starter agent as BeeZilla hands it out (agents.ts ensureSeeded), before anyone changed it. */
+function starterAsGiven(starter: string): Row | null {
+  if (starter === "code-monkey") {
+    return { creature: CODE_MONKEY.creature, look: "", name: CODE_MONKEY.name, color: CODE_MONKEY.color, size: CODE_MONKEY.size,
+      role: CODE_MONKEY.role, instructions: "", face: "", colony_id: null, domains: CODE_MONKEY.domains };
+  }
+  if (starter === "bunny") {
+    return { creature: "bunny", look: "", name: defaultName("bunny", ""), color: CREATURES.find((c) => c.id === "bunny")?.color ?? "",
+      size: "m", role: "", instructions: "", face: "", colony_id: null, domains: [] };
+  }
+  return null;
+}
+/** Still exactly as it was given: nobody made it theirs yet. */
+export function untouchedStarter(starter: unknown, row: Row): boolean {
+  const given = typeof starter === "string" ? starterAsGiven(starter) : null;
+  return !!given && rowHash(KIND.agent!, row) === rowHash(KIND.agent!, given);
+}
+async function starterHere(sql: Sql, userId: string, starter: string): Promise<Row | null> {
+  const rows = await sql.query<Row>(`SELECT t.* FROM buzzy_agents t WHERE t.user_id = $1 AND (${STARTER_SQL}) = $2 LIMIT 1`, [userId, starter]);
+  return rows[0] ?? null;
+}
+
+/** Keys of a kind that differ between the two sides (a paired starter agent), both ways. */
+interface Ids { down: Map<string, string>; up: Map<string, string> }
+async function pairedIds(sql: Sql, userId: string, kind: string): Promise<Ids> {
+  const rows = await sql<{ local_key: string; cloud_key: string }>`
+    SELECT local_key, cloud_key FROM buzzy_sync_map WHERE user_id = ${userId} AND kind = ${kind} AND local_key <> cloud_key`;
+  const ids: Ids = { down: new Map(), up: new Map() };
+  for (const r of rows) {
+    const l = keyValues(r.local_key)[0];
+    const c = keyValues(r.cloud_key)[0];
+    if (l && c) { ids.down.set(c, l); ids.up.set(l, c); }
+  }
+  return ids;
+}
+
+/** Files: the cloud's number → this computer's, for every file in both places. */
+async function fileNumbers(sql: Sql, userId: string): Promise<{ down: Map<number, number>; up: Map<number, number> }> {
+  const rows = await sql<{ local_key: string; cloud_key: string }>`
+    SELECT local_key, cloud_key FROM buzzy_sync_map WHERE user_id = ${userId} AND kind = 'file'`;
+  const down = new Map<number, number>();
+  const up = new Map<number, number>();
+  for (const r of rows) {
+    const l = Number(keyValues(r.local_key)[0]);
+    const c = Number(keyValues(r.cloud_key)[0]);
+    if (l && c) { down.set(c, l); up.set(l, c); }
+  }
+  return { down, up };
+}
+
+// ── Reading and writing a row here ─────────────────────────────────────────
+
+function ownHere(k: SyncKind, param: number): string {
+  return k.owned ? `t.user_id = $${param}` : k.owner!.replace("$1", `$${param}`);
+}
+
+async function readHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[]): Promise<Row | null> {
+  const where = k.key.map((c, i) => `t.${c}::text = $${i + 1}`).join(" AND ");
+  // Not `k.where`: that says what comes down; a row here is here whatever it says.
+  const rows = await sql.query<Row>(
+    `SELECT t.* FROM ${k.table} t WHERE ${where} AND ${ownHere(k, k.key.length + 1)} LIMIT 1`,
+    [...key, userId],
+  );
+  return rows[0] ?? null;
+}
+
+function param(k: SyncKind, col: string, v: unknown, i: number): { sql: string; value: unknown } {
+  if (k.json?.includes(col)) return { sql: `$${i}::jsonb`, value: v === undefined ? null : JSON.stringify(jsonOf(v) ?? null) };
+  if (k.times?.includes(col)) return { sql: `$${i}::timestamptz`, value: isoOf(v) };
+  return { sql: `$${i}`, value: v === undefined ? null : v };
+}
+
+/** A new row here, as it came down. False when the key is taken by someone else's row here. */
+async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row): Promise<boolean> {
+  const cols: string[] = [];
+  const marks: string[] = [];
+  const params: unknown[] = [];
+  const add = (col: string, v: unknown) => {
+    const p = param(k, col, v, params.length + 1);
+    cols.push(col); marks.push(p.sql); params.push(p.value);
+  };
+  if (k.owned) add("user_id", userId);
+  k.key.forEach((c, i) => add(c, key[i]));
+  for (const c of k.columns) if (values[c] !== undefined && values[c] !== null || !ALWAYS_SET.has(c)) add(c, values[c]);
+  const made = await sql.query(
+    `INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks.join(", ")}) ON CONFLICT (${k.pk.join(", ")}) DO NOTHING RETURNING 1`,
+    params,
+  );
+  return made.length > 0;
+}
+const ALWAYS_SET = new Set(["created_at", "updated_at", "added_at", "placed_at"]);
+
+/** The cloud's version of a row, over the one here (only ever when it was not changed here). */
+async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | null)[], values: Row): Promise<void> {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  for (const c of k.columns) {
+    if (values[c] === undefined) continue;
+    const p = param(k, c, values[c], params.length + 1);
+    params.push(p.value);
+    sets.push(k.latest?.includes(c) ? `${c} = GREATEST(t.${c}, ${p.sql})` : `${c} = ${p.sql}`);
+  }
+  if (!sets.length) return;
+  const where = k.key.map((c, i) => `t.${c}::text = $${params.length + i + 1}`).join(" AND ");
+  params.push(...key, userId);
+  await sql.query(`UPDATE ${k.table} t SET ${sets.join(", ")} WHERE ${where} AND ${ownHere(k, params.length)}`, params);
+}
+
+// ── Coming down ────────────────────────────────────────────────────────────
+
+type Outcome = "added" | "updated" | "same" | "conflict" | "skipped" | "removed_here" | "wait";
+
+interface Round {
+  sql: Sql;
+  userId: string;
+  deps: Deps;
+  base: string;
+  key: string;
+  files: { down: Map<number, number>; up: Map<number, number> };
+  /** Agents whose key differs here (paired starters). */
+  agents: Ids;
+  count: Record<Outcome, number>;
+}
+
+const swapDown = (round: Round) => (text: string) => filesComingDown(text, (c) => round.files.down.get(c) ?? null);
+
+/** The row's values as they will be kept here: files renamed to this computer's numbers. */
+function valuesHere(round: Round, k: SyncKind, row: Row): Row {
+  const out: Row = {};
+  const swap = swapDown(round);
+  for (const c of k.columns) {
+    let v = row[c];
+    if (k.json?.includes(c)) v = rewriteFiles(jsonOf(v), swap);
+    else if (typeof v === "string") v = swap(v);
+    if (k.refs?.[c] === "agent" && typeof v === "string") v = round.agents.down.get(v) ?? v;
+    out[c] = v;
+  }
+  return out;
+}
+
+async function applyRow(round: Round, k: SyncKind, row: Row): Promise<Outcome> {
+  if (k.kind === "file") return applyFile(round, row);
+  if (k.kind === "board") return applyBoard(round, row);
+  if (k.kind === "orchestration") return applyOrchestration(round, row);
+  if (k.kind === "memory") return applyMemory(round, row);
+  if (k.kind === "message") return applyMessage(round, row);
+  return applyGeneric(round, k, row);
+}
+
+async function conversationHere(round: Round, sessionId: unknown): Promise<boolean> {
+  if (typeof sessionId !== "string" || !sessionId) return true;
+  const rows = await round.sql`SELECT 1 FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${round.userId} LIMIT 1`;
+  return rows.length > 0;
+}
+
+async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const cloudKeyVals = k.key.map((c) => (row[c] === null || row[c] === undefined ? null : String(row[c])));
+  const localKeyVals = [...cloudKeyVals];
+  for (const c of k.fileKey ?? []) {
+    const i = k.key.indexOf(c);
+    const local = round.files.down.get(Number(cloudKeyVals[i]));
+    if (!local) return "skipped"; // its file never came down (too big, or gone)
+    localKeyVals[i] = String(local);
+  }
+  if (k.kind === "chat_picture" && !(await conversationHere(round, row.session_id))) return "skipped";
+  const cloudKey = keyOf(cloudKeyVals);
+  const localKey = keyOf(localKeyVals);
+  const stamp = String(row._stamp);
+  const values = valuesHere(round, k, row);
+  const map = await mapByCloud(sql, userId, k.kind, cloudKey);
+  if (map && map.cloud_stamp === stamp) return "same";
+  if (k.kind === "agent" && !map && typeof row._starter === "string") {
+    const paired = await pairStarter(round, row._starter, cloudKeyVals[0]!, cloudKey, stamp, values);
+    if (paired) return paired;
+  }
+  const here = await readHere(sql, userId, k, keyValues(map?.local_key ?? localKey));
+  if (map) {
+    if (!here) { await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "removed_here"; }
+    if (k.appendOnly) { await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "same"; }
+    if (map.state === "both_changed" || rowHash(k, here) !== map.local_hash) {
+      await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
+      return "conflict";
+    }
+    await updateHere(sql, userId, k, keyValues(map.local_key), values);
+    const after = await readHere(sql, userId, k, keyValues(map.local_key));
+    await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
+    return "updated";
+  }
+  if (here && k.kind === "brain_place" && here.placed_by === "auto") {
+    // Where the person filed it themselves (in the cloud) beats where the tidy put it here.
+    await updateHere(sql, userId, k, localKeyVals, values);
+    const after = await readHere(sql, userId, k, localKeyVals);
+    await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+    return "updated";
+  }
+  if (here) {
+    // Here already by the same key (a folder of the same name), never paired: the same, or both changed.
+    const same = rowHash(k, here) === rowHash(k, values);
+    await saveMap(sql, userId, k.kind, localKey, cloudKey, {
+      origin: "cloud", stamp, hash: rowHash(k, here), ...(same ? {} : { state: "both_changed" as const, cloudRow: values }),
+    });
+    return same ? "same" : "conflict";
+  }
+  if (!(await insertHere(sql, userId, k, localKeyVals, values))) return "skipped";
+  const after = await readHere(sql, userId, k, localKeyVals);
+  await saveMap(sql, userId, k.kind, localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+  return "added";
+}
+
+/**
+ * The cloud's Code Monkey (or bunny) meets this computer's: the same helper, given once on each
+ * side with its own id. They are paired rather than doubled. Untouched here: the cloud's version
+ * is taken. Untouched in the cloud: this computer's stays (and counts as changed here). Changed
+ * on both: the person picks, like anything else. Never given here: the cloud's comes down, with
+ * the marker that stops this computer giving a second one. Null: not a starter to pair.
+ */
+async function pairStarter(round: Round, starter: string, cloudId: string, cloudKey: string, stamp: string, values: Row): Promise<Outcome | null> {
+  const { sql, userId } = round;
+  const k = KIND.agent!;
+  const mine = await starterHere(sql, userId, starter);
+  if (!mine) {
+    // Never given here: the cloud's comes down as itself, and its marker with it, so this
+    // computer knows it has its starter and never gives a second one.
+    if (starter === "code-monkey") await sql`INSERT INTO buzzy_agent_starters (user_id, starter, agent_id) VALUES (${userId}, 'code-monkey', ${cloudId}) ON CONFLICT DO NOTHING`;
+    if (starter === "bunny") await sql`INSERT INTO buzzy_agent_seed (user_id, agent_id) VALUES (${userId}, ${cloudId}) ON CONFLICT DO NOTHING`;
+    return null;
+  }
+  const localId = String(mine.id);
+  if (await mapByLocal(sql, userId, "agent", keyOf([localId]))) return null;
+  const remember = () => { if (localId !== cloudId) { round.agents.down.set(cloudId, localId); round.agents.up.set(localId, cloudId); } };
+  const localKey = keyOf([localId]);
+  const mineHash = rowHash(k, mine);
+  if (mineHash === rowHash(k, values)) {
+    await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: mineHash });
+    remember();
+    return "same";
+  }
+  if (untouchedStarter(starter, mine)) {
+    const { created_at: _keep, ...rest } = values; // this computer's own seeding time stays
+    await updateHere(sql, userId, k, [localId], rest);
+    const after = await readHere(sql, userId, k, [localId]);
+    await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: after ? rowHash(k, after) : null });
+    remember();
+    return "updated";
+  }
+  if (untouchedStarter(starter, values)) {
+    await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: rowHash(k, values) });
+    remember();
+    return "same";
+  }
+  await saveMap(sql, userId, "agent", localKey, cloudKey, { origin: "cloud", stamp, hash: rowHash(k, values), state: "both_changed", cloudRow: values });
+  remember();
+  return "conflict";
+}
+
+async function applyMessage(round: Round, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const cloudKey = keyOf([row.id]);
+  if (await mapByCloud(sql, userId, "message", cloudKey)) return "same";
+  // A conversation removed here (or never let in) doesn't get its messages back.
+  if (!(await conversationHere(round, row.session_id))) return "skipped";
+  const content = swapDown(round)(String(row.content ?? ""));
+  const made = await sql<{ id: number }>`
+    INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model, created_at)
+    VALUES (${userId}, ${(row.job_id as string) ?? null}, ${(row.session_id as string) ?? null}, ${String(row.role)}, ${content},
+            ${(row.model as string) ?? null}, COALESCE(${isoOf(row.created_at)}::timestamptz, now()))
+    RETURNING id`;
+  await saveMap(sql, userId, "message", keyOf([made[0]!.id]), cloudKey, { origin: "cloud", stamp: String(row._stamp), hash: null });
+  return "added";
+}
+
+async function applyMemory(round: Round, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const k = KIND.memory!;
+  const cloudKey = keyOf([row.id]);
+  const stamp = String(row._stamp);
+  const map = await mapByCloud(sql, userId, "memory", cloudKey);
+  if (map && map.cloud_stamp === stamp) return "same";
+  const here = map
+    ? (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(keyValues(map.local_key)[0])} AND user_id = ${userId} LIMIT 1`)[0] ?? null
+    : (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE user_id = ${userId} AND job_id IS NULL AND key = ${String(row.key)} ORDER BY id DESC LIMIT 1`)[0] ?? null;
+  const values = valuesHere(round, k, row);
+  if (map) {
+    if (!here) { await saveMap(sql, userId, "memory", map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "removed_here"; }
+    if (map.state === "both_changed" || rowHash(k, here) !== map.local_hash) {
+      await keepCloudCopy(sql, userId, "memory", map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
+      return "conflict";
+    }
+    await sql`UPDATE buzzy_user_memory SET value = ${String(values.value ?? "")}, updated_at = GREATEST(updated_at, ${isoOf(values.updated_at)}::timestamptz) WHERE id = ${Number(here.id)}`;
+    const after = (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(here.id)}`)[0];
+    await saveMap(sql, userId, "memory", map.local_key, cloudKey, { origin: map.origin, stamp, hash: after ? rowHash(k, after) : null });
+    return "updated";
+  }
+  if (here) {
+    const same = rowHash(k, here) === rowHash(k, values);
+    await saveMap(sql, userId, "memory", keyOf([here.id]), cloudKey, {
+      origin: "cloud", stamp, hash: rowHash(k, here), ...(same ? {} : { state: "both_changed" as const, cloudRow: values }),
+    });
+    return same ? "same" : "conflict";
+  }
+  const made = await sql<Row>`
+    INSERT INTO buzzy_user_memory (user_id, job_id, key, value, created_at, updated_at)
+    VALUES (${userId}, NULL, ${String(values.key)}, ${String(values.value ?? "")},
+            COALESCE(${isoOf(values.created_at)}::timestamptz, now()), COALESCE(${isoOf(values.updated_at)}::timestamptz, now()))
+    RETURNING *`;
+  await saveMap(sql, userId, "memory", keyOf([made[0]!.id]), cloudKey, { origin: "cloud", stamp, hash: rowHash(k, made[0]!) });
+  return "added";
+}
+
+/**
+ * Bring one file's bytes down and keep them here (once per account: by their sha256).
+ * "gone": the cloud has no such file any more. "retry": try again next round.
+ */
+async function fetchFile(round: { sql: Sql; userId: string; deps: Deps; base: string; key: string }, cloudId: number, known?: Row): Promise<number | "gone" | "retry"> {
+  const r = await call(round.deps, round.base, `/api/buzzy/sync/file/${cloudId}`, { key: round.key, raw: true, ms: FILE_CALL_MS });
+  if (r.status === 404) return "gone";
+  if (r.status !== 200 || !r.bytes) return "retry";
+  const bytes = r.bytes;
+  const sum = createHash("sha256").update(bytes).digest("hex");
+  const want = String(known?.sha256 ?? r.headers?.get("x-bz-sha256") ?? "");
+  if (want && want !== sum) return "retry";
+  let name = String(known?.filename ?? "");
+  if (!name) { try { name = decodeURIComponent(r.headers?.get("x-bz-filename") ?? ""); } catch { name = ""; } }
+  name = name || "file";
+  const type = String(known?.content_type ?? r.headers?.get("content-type") ?? "") || null;
+  const made = await round.sql<{ id: number }>`
+    INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body, job_id, session_id, created_at)
+    VALUES (${round.userId}, ${sum}, ${name}, ${String(known?.rel_path ?? name)}, ${type}, ${bytes.byteLength}, ${bytes},
+            ${(known?.job_id as string) ?? null}, ${(known?.session_id as string) ?? null},
+            COALESCE(${isoOf(known?.created_at)}::timestamptz, now()))
+    ON CONFLICT (user_id, sha256) DO NOTHING RETURNING id`;
+  const had = made.length ? made : await round.sql<{ id: number }>`SELECT id FROM buzzy_assets WHERE user_id = ${round.userId} AND sha256 = ${sum} LIMIT 1`;
+  return had[0] ? Number(had[0].id) : "retry";
+}
+
+async function applyFile(round: Round, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const cloudId = Number(row.id);
+  if (round.files.down.has(cloudId)) return "same";
+  const cloudKey = keyOf([cloudId]);
+  const had = await sql<{ id: number }>`SELECT id FROM buzzy_assets WHERE user_id = ${userId} AND sha256 = ${String(row.sha256)} LIMIT 1`;
+  const added = !had[0];
+  const got = had[0] ? Number(had[0].id) : await fetchFile(round, cloudId, row);
+  if (got === "gone") return "skipped";
+  // The next round tries again; nothing after it in this kind moves on until it is here.
+  if (got === "retry") return "wait";
+  const localId = got;
+  await saveMap(sql, userId, "file", keyOf([localId]), cloudKey, { origin: "cloud", stamp: String(row._stamp), hash: null });
+  round.files.down.set(cloudId, localId);
+  round.files.up.set(localId, cloudId);
+  return added ? "added" : "same";
+}
+
+async function applyBoard(round: Round, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const sessionId = String(row.session_id ?? "");
+  const cloudKey = keyOf([sessionId]);
+  const stamp = String(row._stamp);
+  const map = await mapByCloud(sql, userId, "board", cloudKey);
+  if (map && map.cloud_stamp === stamp) return "same";
+  if (!(await ownsBoard(sql, userId, sessionId)) || sessionId === "talk") return "skipped";
+  const clean = cleanWhiteboard(rewriteFiles(jsonOf(row.state), swapDown(round)));
+  if (!clean.ok) return "skipped";
+  const here = await getWhiteboard(sql, userId, sessionId);
+  const copy = { state: clean.state };
+  if (map) {
+    if (!here) { await saveMap(sql, userId, "board", map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "removed_here"; }
+    if (map.state === "both_changed" || boardHash(here.state) !== map.local_hash) {
+      await keepCloudCopy(sql, userId, "board", map.local_key, cloudKey, stamp, copy, map, boardHash(here.state));
+      return "conflict";
+    }
+    // An entry of its own in History ("From the cloud"): the board as it was stays to go back to.
+    const saved = await saveWhiteboard(sql, userId, sessionId, clean, here.rev, "cloud");
+    if (!saved.ok) {
+      await keepCloudCopy(sql, userId, "board", map.local_key, cloudKey, stamp, copy, map, boardHash(saved.board.state));
+      return "conflict";
+    }
+    await saveMap(sql, userId, "board", map.local_key, cloudKey, { origin: map.origin, stamp, hash: boardHash(clean.state) });
+    return "updated";
+  }
+  if (here) {
+    const same = boardHash(here.state) === boardHash(clean.state);
+    await saveMap(sql, userId, "board", cloudKey, cloudKey, {
+      origin: "cloud", stamp, hash: boardHash(here.state), ...(same ? {} : { state: "both_changed" as const, cloudRow: copy }),
+    });
+    return same ? "same" : "conflict";
+  }
+  const saved = await saveWhiteboard(sql, userId, sessionId, clean, null, "cloud");
+  if (!saved.ok) {
+    await saveMap(sql, userId, "board", cloudKey, cloudKey, { origin: "cloud", stamp, hash: boardHash(saved.board.state), state: "both_changed", cloudRow: copy });
+    return "conflict";
+  }
+  await saveMap(sql, userId, "board", cloudKey, cloudKey, { origin: "cloud", stamp, hash: boardHash(clean.state) });
+  return "added";
+}
+
+function specHash(spec: unknown): string {
+  return createHash("sha256").update(stableJson(jsonOf(spec))).digest("hex").slice(0, 32);
+}
+
+async function applyOrchestration(round: Round, row: Row): Promise<Outcome> {
+  const { sql, userId } = round;
+  const id = String(row.id ?? "");
+  const cloudKey = keyOf([id]);
+  const stamp = String(row._stamp);
+  const map = await mapByCloud(sql, userId, "orchestration", cloudKey);
+  if (map && map.cloud_stamp === stamp) return "same";
+  const spec = jsonOf(row.spec) as Record<string, unknown> | null;
+  if (!spec || spec.schema !== ORCH_SCHEMA) return "skipped"; // an older kind of graph: not an orchestration
+  const owner = (await sql<{ user_id: string; spec: unknown }>`SELECT user_id, spec FROM buzzy_graphs WHERE id = ${id} LIMIT 1`)[0];
+  if (owner && owner.user_id !== userId) return "skipped";
+  const save = async () => {
+    try {
+      const saved = await saveOrchestrationGraph(userId, { ...spec, id }, sql);
+      return specHash(saved.spec);
+    } catch {
+      return null;
+    }
+  };
+  if (map) {
+    if (!owner) { await saveMap(sql, userId, "orchestration", map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "removed_here"; }
+    if (map.state === "both_changed" || specHash(owner.spec) !== map.local_hash) {
+      await keepCloudCopy(sql, userId, "orchestration", map.local_key, cloudKey, stamp, { spec }, map, specHash(owner.spec));
+      return "conflict";
+    }
+    const hash = await save();
+    if (!hash) return "skipped";
+    await saveMap(sql, userId, "orchestration", map.local_key, cloudKey, { origin: map.origin, stamp, hash });
+    return "updated";
+  }
+  if (owner) {
+    const same = specHash(owner.spec) === specHash(spec);
+    await saveMap(sql, userId, "orchestration", cloudKey, cloudKey, {
+      origin: "cloud", stamp, hash: specHash(owner.spec), ...(same ? {} : { state: "both_changed" as const, cloudRow: { spec } }),
+    });
+    return same ? "same" : "conflict";
+  }
+  const hash = await save();
+  if (!hash) return "skipped";
+  await saveMap(sql, userId, "orchestration", cloudKey, cloudKey, { origin: "cloud", stamp, hash });
+  return "added";
+}
+
+interface Cursor { s: string; k: string }
+const later = (a: Cursor, b: Cursor) => (a.s > b.s || (a.s === b.s && a.k > b.k) ? a : b);
+
+/**
+ * One thing at a time per person: a round coming down, a push going up, a pick between two
+ * versions. A push that finished while a round was reading would otherwise see its own rows come
+ * back before it paired them, and keep them twice.
+ */
+const locks = new Map<string, Promise<unknown>>();
+async function oneAtATime<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const before = locks.get(userId) ?? Promise.resolve();
+  const run = before.catch(() => {}).then(fn);
+  const settled = run.catch(() => {});
+  locks.set(userId, settled);
+  try { return await run; } finally { if (locks.get(userId) === settled) locks.delete(userId); }
+}
+
+/**
+ * Bring everything new down. One round per person at a time; a round that runs long stops and
+ * the next one goes on from where it got to.
+ */
+export async function pullNow(sql: Sql, userId: string, deps: Deps = {}) {
+  return oneAtATime(userId, () => pullRound(sql, userId, deps));
+}
+
+async function pullRound(sql: Sql, userId: string, deps: Deps) {
+  const link = await readLink(sql, userId);
+  const key = linkKey(link);
+  if (!link || !key) return refuse(409, "not_linked", NOT_LINKED);
+  const cursors = ((jsonOf(link.cursors) ?? {}) as Record<string, Cursor>);
+  const round: Round = {
+    sql, userId, deps, base: link.cloud_url, key, files: await fileNumbers(sql, userId), agents: await pairedIds(sql, userId, "agent"),
+    count: { added: 0, updated: 0, same: 0, conflict: 0, skipped: 0, removed_here: 0, wait: 0 },
+  };
+  const started = Date.now();
+  let note = "";
+  let ok = true;
+  kinds: for (const k of SYNC_KINDS) {
+    const kept = cursors[k.kind] ?? { s: "", k: "" };
+    // Look a minute back: a row the cloud was still writing when the last round read is seen now.
+    let at: Cursor = kept.s ? { s: new Date(Date.parse(kept.s.replace(/(\.\d{3})\d+/, "$1")) - OVERLAP_MS).toISOString(), k: "" } : kept;
+    let high = kept;
+    for (;;) {
+      const q = `/api/buzzy/sync/pull?kind=${encodeURIComponent(k.kind)}&s=${encodeURIComponent(at.s)}&k=${encodeURIComponent(at.k)}`;
+      const r = await call(deps, link.cloud_url, q, { key });
+      if (r.status === 401) {
+        await forgetKey(sql, userId, "This computer was unlinked on the website. Link it again to bring things down.");
+        return refuse(401, "unlinked", "This computer was unlinked on the website.");
+      }
+      if (r.status !== 200 || !r.body?.ok) { ok = false; note = r.body?.error || "The cloud couldn't be reached."; break kinds; }
+      const rows = (r.body.rows ?? []) as Row[];
+      let stoppedAt: Cursor | null = null;
+      for (const row of rows) {
+        const got = await applyRow(round, k, row).catch((e) => {
+          console.warn(`[cloud-sync] ${k.kind} could not come down:`, (e as Error)?.message ?? e);
+          return "skipped" as Outcome;
+        });
+        round.count[got]++;
+        if (got === "wait") { stoppedAt = { s: String(row._stamp), k: String(row._k) }; break; }
+        high = later({ s: String(row._stamp), k: String(row._k) }, high);
+      }
+      // As far as it got: a row that has to wait (a file still on its way) holds its kind there.
+      cursors[k.kind] = high;
+      await sql`UPDATE buzzy_sync_link SET cursors = ${JSON.stringify(cursors)}::jsonb, updated_at = now() WHERE user_id = ${userId}`;
+      if (stoppedAt) { note = "Some files are still on their way down."; break; }
+      if (!r.body.more || !rows.length) break;
+      at = r.body.next as Cursor;
+      if (Date.now() - started > ROUND_MS) { note = "More is still coming down."; break kinds; }
+    }
+  }
+  const brought = round.count.added + round.count.updated;
+  await sql`
+    UPDATE buzzy_sync_link SET last_pull_at = now(), last_pull_ok = ${ok}, last_pull_note = ${note},
+      brought_down = brought_down + ${brought}, updated_at = now()
+    WHERE user_id = ${userId}`;
+  return { ok: true as const, ...round.count, note };
+}
+
+// ── What is only here ──────────────────────────────────────────────────────
+
+export interface HereUnit {
+  kind: PushUnitKind;
+  id: string;
+  name: string;
+  /** made_here: never left this computer. changed_here: in the cloud too, changed here since. */
+  state: "made_here" | "changed_here";
+  detail: string;
+}
+
+const localKeySql = (col: string) => `'["' || ${col}::text || '"]'`;
+
+/** Everything the person could push: what was made here, and what changed here since it came down. */
+export async function onlyHere(sql: Sql, userId: string): Promise<HereUnit[]> {
+  const out: HereUnit[] = [];
+  const maps = await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`;
+  const mapped = new Map<string, MapRow>(maps.map((m) => [m.kind + " " + m.local_key, m]));
+  const mapOf = (kind: string, id: unknown) => mapped.get(kind + " " + keyOf([id]));
+
+  // Conversations with something in them: their messages made here, their board.
+  const convs = await sql.query<Row & { fresh: number; cards: number | null }>(
+    `SELECT s.*, (SELECT count(*) FROM buzzy_chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id
+                    AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = s.user_id AND x.kind = 'message' AND x.local_key = ${localKeySql("m.id")})) AS fresh,
+            (SELECT w.card_count FROM buzzy_whiteboards w WHERE w.user_id = s.user_id AND w.session_id = s.id) AS cards
+     FROM buzzy_sessions s WHERE s.user_id = $1 ORDER BY s.updated_at DESC LIMIT 500`,
+    [userId],
+  );
+  for (const c of convs) {
+    const m = mapOf("conversation", c.id);
+    const fresh = Number(c.fresh) || 0;
+    let boardChanged = false;
+    if (c.cards !== null && c.cards !== undefined) {
+      const bm = mapOf("board", c.id);
+      if (!bm) boardChanged = Number(c.cards) > 0;
+      else {
+        const b = await getWhiteboard(sql, userId, String(c.id));
+        boardChanged = !!b && boardHash(b.state) !== bm.local_hash;
+      }
+    }
+    const rowChanged = !!m && rowHash(KIND.conversation!, c) !== m.local_hash;
+    if (!m && !fresh && !boardChanged) continue; // an empty conversation: nothing to push
+    if (m && !fresh && !boardChanged && !rowChanged) continue;
+    const bits = [fresh ? `${fresh} message${fresh === 1 ? "" : "s"}` : "", boardChanged ? "its Idea Board" : "", rowChanged ? "its name" : ""].filter(Boolean);
+    out.push({
+      kind: "conversation", id: String(c.id), name: String(c.title || "Conversation"), state: m ? "changed_here" : "made_here",
+      detail: (m ? "Changed here: " : "Made here: ") + (bits.join(", ") || "the conversation"),
+    });
+  }
+
+  const files = await sql.query<Row>(
+    `SELECT a.id, a.filename, a.bytes, a.session_id FROM buzzy_assets a WHERE a.user_id = $1
+       AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = a.user_id AND x.kind = 'file' AND x.local_key = ${localKeySql("a.id")})
+     ORDER BY a.created_at DESC LIMIT 500`,
+    [userId],
+  );
+  for (const f of files) {
+    out.push({ kind: "file", id: String(f.id), name: String(f.filename), state: "made_here", detail: `Made here: ${Math.max(1, Math.round(Number(f.bytes) / 1024))} KB` });
+  }
+
+  const docs = await sql<Row>`SELECT * FROM buzzy_documents WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 500`;
+  const versions = docs.length
+    ? await sql<{ doc_id: string; version: number }>`
+        SELECT v.doc_id, v.version FROM buzzy_document_versions v
+        WHERE v.doc_id IN (SELECT d.id FROM buzzy_documents d WHERE d.user_id = ${userId})`
+    : [];
+  for (const d of docs) {
+    const m = mapOf("document", d.id);
+    const changed = m && rowHash(KIND.document!, d) !== m.local_hash;
+    const fresh = versions.filter((v) => v.doc_id === d.id && !mapped.has("document_version " + keyOf([v.doc_id, v.version]))).length;
+    if (m && !changed && !fresh) continue;
+    out.push({
+      kind: "document", id: String(d.id), name: String(d.title || "Document"), state: m ? "changed_here" : "made_here",
+      detail: (m ? "Changed here" : "Made here") + (fresh ? `: ${fresh} version${fresh === 1 ? "" : "s"}` : ""),
+    });
+  }
+
+  const agents = await sql.query<Row>(
+    `SELECT t.*, ${STARTER_SQL} AS _starter FROM buzzy_agents t WHERE t.user_id = $1 ORDER BY t.pos ASC, t.created_at ASC LIMIT 500`,
+    [userId],
+  );
+  for (const a of agents) {
+    const m = mapOf("agent", a.id);
+    if (m && rowHash(KIND.agent!, a) === m.local_hash) continue;
+    // Code Monkey and the bunny as BeeZilla gave them are not something the person made.
+    if (!m && untouchedStarter(a._starter, a)) continue;
+    out.push({ kind: "agent", id: String(a.id), name: String(a.name || "Agent"), state: m ? "changed_here" : "made_here", detail: m ? "Changed here" : "Made here" });
+  }
+
+  const graphs = await sql<Row>`SELECT id, title, spec FROM buzzy_graphs WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 500`;
+  for (const g of graphs) {
+    const spec = jsonOf(g.spec) as Record<string, unknown> | null;
+    if (!spec || spec.schema !== ORCH_SCHEMA) continue;
+    const m = mapOf("orchestration", g.id);
+    if (m && specHash(g.spec) === m.local_hash) continue;
+    out.push({ kind: "orchestration", id: String(g.id), name: String(g.title || "Orchestration"), state: m ? "changed_here" : "made_here", detail: m ? "Changed here" : "Made here" });
+  }
+  return out;
+}
+
+// ── Changed in both places ─────────────────────────────────────────────────
+
+export async function bothChanged(sql: Sql, userId: string) {
+  const rows = await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId} AND state = 'both_changed' ORDER BY synced_at DESC LIMIT 200`;
+  const out: Array<{ kind: string; key: string; noun: string; name: string }> = [];
+  for (const m of rows) {
+    const k = KIND[m.kind];
+    if (!k) continue;
+    let name = "";
+    try {
+      if (m.kind === "board") name = String((await readHere(sql, userId, KIND.conversation!, keyValues(m.local_key)))?.title ?? "");
+      else if (m.kind === "memory") name = String((await sql<Row>`SELECT key FROM buzzy_user_memory WHERE id = ${Number(keyValues(m.local_key)[0])}`)[0]?.key ?? "");
+      else {
+        const r = await readHere(sql, userId, k, keyValues(m.local_key));
+        name = String(r?.title ?? r?.name ?? r?.label ?? r?.path ?? r?.item ?? "");
+      }
+    } catch { /* a name is a nicety */ }
+    out.push({ kind: m.kind, key: m.local_key, noun: k.noun, name: name || k.noun });
+  }
+  return out;
+}
+
+/** The person picks: keep this computer's version, or take the cloud's. */
+export async function resolveConflict(sql: Sql, userId: string, kindRaw: unknown, keyRaw: unknown, keep: unknown) {
+  return oneAtATime(userId, () => pick(sql, userId, kindRaw, keyRaw, keep));
+}
+
+async function pick(sql: Sql, userId: string, kindRaw: unknown, keyRaw: unknown, keep: unknown) {
+  const k = KIND[String(kindRaw ?? "")];
+  const localKey = String(keyRaw ?? "");
+  if (!k) return refuse(400, "unknown_kind", "No such kind of thing.");
+  if (keep !== "here" && keep !== "cloud") return refuse(400, "keep_which", "Say which to keep: this computer's or the cloud's.");
+  const m = await mapByLocal(sql, userId, k.kind, localKey);
+  if (!m || m.state !== "both_changed") return refuse(404, "not_waiting", "Nothing is waiting to be picked there.");
+  if (keep === "here") {
+    // This computer's stays; it counts as changed here, so it can be pushed when they want.
+    await saveMap(sql, userId, k.kind, m.local_key, m.cloud_key, { origin: m.origin, stamp: m.cloud_stamp, hash: m.local_hash });
+    return { ok: true as const, kept: "here" };
+  }
+  const copy = jsonOf(m.cloud_row) as Row;
+  const key = keyValues(m.local_key);
+  let hash: string | null = null;
+  if (k.kind === "board") {
+    const clean = cleanWhiteboard((copy as { state?: unknown }).state);
+    if (!clean.ok) return refuse(422, "bad_copy", "The cloud's copy can't be used.");
+    const here = await getWhiteboard(sql, userId, key[0]!);
+    // An entry of its own ("From the cloud"): this computer's board stays in its History.
+    const saved = await saveWhiteboard(sql, userId, key[0]!, clean, here ? here.rev : null, "cloud");
+    if (!saved.ok) return refuse(409, "busy", "The board changed just now. Try again.");
+    hash = boardHash(clean.state);
+  } else if (k.kind === "orchestration") {
+    try {
+      const saved = await saveOrchestrationGraph(userId, { ...((copy as { spec?: object }).spec ?? {}), id: key[0] }, sql);
+      hash = specHash(saved.spec);
+    } catch {
+      return refuse(422, "bad_copy", "The cloud's copy can't be used.");
+    }
+  } else if (k.kind === "memory") {
+    await sql`UPDATE buzzy_user_memory SET value = ${String(copy.value ?? "")}, updated_at = now() WHERE id = ${Number(key[0])} AND user_id = ${userId}`;
+    const after = (await sql<Row>`SELECT * FROM buzzy_user_memory WHERE id = ${Number(key[0])}`)[0];
+    hash = after ? rowHash(k, after) : null;
+  } else {
+    await updateHere(sql, userId, k, key, copy);
+    const after = await readHere(sql, userId, k, key);
+    hash = after ? rowHash(k, after) : null;
+  }
+  await saveMap(sql, userId, k.kind, m.local_key, m.cloud_key, { origin: m.origin, stamp: m.cloud_stamp, hash });
+  return { ok: true as const, kept: "cloud" };
+}
+
+// ── Up, only when the person chose it ──────────────────────────────────────
+
+interface Outgoing {
+  kind: string;
+  local: string;
+  key: (string | null)[];
+  /** The key is this computer's (never in the cloud yet): its file numbers still need the cloud's. */
+  keyHere?: boolean;
+  values: Row;
+  base: string | null;
+  hash: string | null;
+}
+
+async function assetRow(sql: Sql, userId: string, id: number) {
+  return (await sql<Row>`SELECT id, sha256, filename, rel_path, content_type, bytes, body, job_id, session_id FROM buzzy_assets WHERE id = ${id} AND user_id = ${userId} LIMIT 1`)[0] ?? null;
+}
+
+/** The rows one thing takes with it, in the order the cloud needs them. */
+async function rowsOf(sql: Sql, userId: string, unit: { kind: string; id: string }, files: Set<number>, maps: Map<string, MapRow>): Promise<Outgoing[] | null> {
+  const out: Outgoing[] = [];
+  const mapOf = (kind: string, key: string) => maps.get(kind + " " + key);
+  const add = (k: SyncKind, row: Row, hash: string, extra?: { key?: (string | null)[] }) => {
+    const local = keyOf(k.key.map((c) => row[c]));
+    const m = mapOf(k.kind, local);
+    if (m && m.local_hash === hash && m.state === "same") return; // already the same in the cloud
+    const values: Row = {};
+    for (const c of k.columns) values[c] = k.json?.includes(c) ? jsonOf(row[c]) : row[c];
+    // A row naming another by a key that differs in the cloud (a paired starter agent).
+    for (const [c, refKind] of Object.entries(k.refs ?? {})) {
+      const v = values[c];
+      const paired = typeof v === "string" ? mapOf(refKind, keyOf([v])) : undefined;
+      if (paired) values[c] = keyValues(paired.cloud_key)[0] ?? v;
+    }
+    filesNamed(values, files);
+    out.push({
+      kind: k.kind, local, values, base: m?.cloud_stamp ?? null, hash,
+      key: extra?.key ?? (m ? keyValues(m.cloud_key) : k.key.map((c) => (row[c] == null ? null : String(row[c])))),
+      keyHere: !m && !extra?.key,
+    });
+  };
+
+  if (unit.kind === "agent" || unit.kind === "conversation") {
+    let agentId = unit.kind === "agent" ? unit.id : null;
+    if (unit.kind === "conversation") {
+      const s = await readHere(sql, userId, KIND.conversation!, [unit.id]);
+      agentId = (s?.agent_id as string) ?? null;
+    }
+    if (agentId) {
+      const a = await readHere(sql, userId, KIND.agent!, [agentId]);
+      if (a) {
+        if (a.colony_id) {
+          const col = await readHere(sql, userId, KIND.colony!, [String(a.colony_id)]);
+          if (col) add(KIND.colony!, col, rowHash(KIND.colony!, col));
+        }
+        // A conversation with one of their agents takes the agent along only when it was never in the cloud.
+        if (unit.kind === "agent" || !mapOf("agent", keyOf([agentId]))) add(KIND.agent!, a, rowHash(KIND.agent!, a));
+      } else if (unit.kind === "agent") return null;
+    }
+  }
+
+  if (unit.kind === "conversation") {
+    const s = await readHere(sql, userId, KIND.conversation!, [unit.id]);
+    if (!s) return null;
+    add(KIND.conversation!, s, rowHash(KIND.conversation!, s));
+    const kept = await sql<{ id: number }>`SELECT id FROM buzzy_assets WHERE user_id = ${userId} AND session_id = ${unit.id}`;
+    for (const f of kept) files.add(Number(f.id));
+    const msgs = await sql<Row>`
+      SELECT * FROM buzzy_chat_messages m WHERE m.user_id = ${userId} AND m.session_id = ${unit.id}
+        AND NOT EXISTS (SELECT 1 FROM buzzy_sync_map x WHERE x.user_id = ${userId} AND x.kind = 'message'
+                        AND x.local_key = ('["' || m.id::text || '"]'))
+      ORDER BY m.created_at ASC, m.id ASC`;
+    for (const m of msgs) {
+      const values: Row = { job_id: m.job_id, session_id: m.session_id, role: m.role, content: m.content, model: m.model, created_at: m.created_at };
+      filesNamed(values, files);
+      out.push({ kind: "message", local: keyOf([m.id]), key: [null], values, base: null, hash: null });
+    }
+    const board = await getWhiteboard(sql, userId, unit.id);
+    if (board) {
+      const bm = mapOf("board", keyOf([unit.id]));
+      const hash = boardHash(board.state);
+      if (!bm || bm.local_hash !== hash || bm.state !== "same") {
+        const values: Row = { state: board.state };
+        filesNamed(values, files);
+        out.push({ kind: "board", local: keyOf([unit.id]), key: [unit.id], values, base: bm?.cloud_stamp ?? null, hash });
+      }
+    }
+    const pics = await sql<Row>`SELECT * FROM buzzy_chat_pictures WHERE user_id = ${userId} AND session_id = ${unit.id}`;
+    for (const p of pics) { files.add(Number(p.asset_id)); add(KIND.chat_picture!, p, rowHash(KIND.chat_picture!, p)); }
+  }
+
+  if (unit.kind === "file") {
+    const id = Number(unit.id);
+    if (!(await assetRow(sql, userId, id))) return null;
+    files.add(id);
+    const words = (await sql<Row>`SELECT * FROM buzzy_asset_tags WHERE asset_id = ${id} AND user_id = ${userId}`)[0];
+    if (words) add(KIND.file_words!, words, rowHash(KIND.file_words!, words));
+    const look = (await sql<Row>`SELECT * FROM buzzy_picture_looks WHERE asset_id = ${id} AND user_id = ${userId}`)[0];
+    if (look) add(KIND.picture_look!, look, rowHash(KIND.picture_look!, look));
+  }
+
+  if (unit.kind === "document") {
+    const d = await readHere(sql, userId, KIND.document!, [unit.id]);
+    if (!d) return null;
+    add(KIND.document!, d, rowHash(KIND.document!, d));
+    const versions = await sql<Row>`SELECT * FROM buzzy_document_versions WHERE doc_id = ${unit.id} ORDER BY version ASC`;
+    for (const v of versions) add(KIND.document_version!, v, rowHash(KIND.document_version!, v));
+  }
+
+  if (unit.kind === "orchestration") {
+    const g = (await sql<Row>`SELECT * FROM buzzy_graphs WHERE id = ${unit.id} AND user_id = ${userId} LIMIT 1`)[0];
+    const spec = jsonOf(g?.spec) as Record<string, unknown> | null;
+    if (!g || !spec || spec.schema !== ORCH_SCHEMA) return null;
+    const hash = specHash(g.spec);
+    const m = mapOf("orchestration", keyOf([unit.id]));
+    if (!m || m.local_hash !== hash || m.state !== "same") {
+      out.push({ kind: "orchestration", local: keyOf([unit.id]), key: [unit.id], values: { title: g.title, description: g.description, spec }, base: m?.cloud_stamp ?? null, hash });
+    }
+  }
+  return out;
+}
+
+export interface PushOutcome {
+  ok: true;
+  pushed: number;
+  files: number;
+  refused: Array<{ kind: string; name: string; code: string; error: string }>;
+  said: string;
+}
+
+/**
+ * Push what the person chose to the cloud. THE ONLY WAY anything of theirs leaves this computer
+ * for their cloud account, and only with `confirm: true` (the yes to "Push this to the cloud?").
+ * Callers: the Push route in cloudSync.nitro.ts and acceptOffer below; nothing else may call it
+ * (scripts/test-cloud-sync-guard.mjs).
+ */
+export async function pushUnits(
+  sql: Sql,
+  userId: string,
+  unitsRaw: unknown,
+  o: { confirm: unknown; force?: unknown },
+  deps: Deps = {},
+): Promise<PushOutcome | Refusal> {
+  if (o.confirm !== true) {
+    return refuse(400, "confirm_required", `${PUSH_QUESTION} Nothing goes to the cloud without your yes.`);
+  }
+  return oneAtATime(userId, () => pushAfterYes(sql, userId, unitsRaw, o.force === true, deps));
+}
+
+/** pushUnits' work, after the yes, with nothing else running for this person. Only pushUnits calls it. */
+async function pushAfterYes(sql: Sql, userId: string, unitsRaw: unknown, force: boolean, deps: Deps): Promise<PushOutcome | Refusal> {
+  const units = (Array.isArray(unitsRaw) ? unitsRaw : [])
+    .map((u) => ({ kind: String((u as { kind?: unknown })?.kind ?? ""), id: String((u as { id?: unknown })?.id ?? "") }))
+    .filter((u) => (["conversation", "file", "document", "agent", "orchestration"] as string[]).includes(u.kind) && /^[A-Za-z0-9_.:-]{1,120}$/.test(u.id))
+    .slice(0, 200);
+  if (!units.length) return refuse(400, "nothing_chosen", "Choose what to push.");
+  const link = await readLink(sql, userId);
+  const key = linkKey(link);
+  if (!link || !key) return refuse(409, "not_linked", NOT_LINKED);
+
+  const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
+  const files = new Set<number>();
+  const rows: Outgoing[] = [];
+  const names = new Map<string, string>();
+  for (const u of units) {
+    const got = await rowsOf(sql, userId, u, files, maps);
+    if (got) rows.push(...got);
+  }
+  for (const r of rows) {
+    const v = r.values;
+    names.set(r.kind + " " + r.local, String(v.title ?? v.name ?? v.filename ?? r.kind));
+  }
+
+  // Files first: the rows name them by the cloud's numbers.
+  const { up } = await fileNumbers(sql, userId);
+  const refused: PushOutcome["refused"] = [];
+  let sentFiles = 0;
+  for (const id of files) {
+    if (up.has(id)) continue;
+    const a = await assetRow(sql, userId, id);
+    if (!a) continue; // a file named in a message but no longer here
+    const r = await call(deps, link.cloud_url, "/api/buzzy/sync/file", {
+      method: "PUT", key, bytes: new Uint8Array(a.body as Uint8Array), ms: FILE_CALL_MS,
+      headers: {
+        "x-bz-sha256": String(a.sha256), "x-bz-filename": encodeURIComponent(String(a.filename)),
+        "x-bz-rel-path": encodeURIComponent(String(a.rel_path ?? a.filename)), "x-bz-content-type": String(a.content_type ?? ""),
+        "x-bz-session-id": String(a.session_id ?? ""), "x-bz-job-id": String(a.job_id ?? ""),
+      },
+    });
+    if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
+    if (r.status !== 200 || !r.body?.ok) { refused.push({ kind: "file", name: String(a.filename), code: r.body?.code || "failed", error: r.body?.error || "It couldn't be sent." }); continue; }
+    const cloudId = Number(r.body.id);
+    up.set(id, cloudId);
+    await saveMap(sql, userId, "file", keyOf([id]), keyOf([cloudId]), { origin: "here", stamp: null, hash: null });
+    sentFiles++;
+  }
+
+  // Then the rows, with every file named by its cloud number. A row that names a file that could
+  // not go still goes, with that address pointing at no file (never at another file that has this
+  // computer's number in the cloud), and stays "changed here" so the next push sends it again.
+  const swapUp = (text: string) => filesGoingUp(text, (l) => up.get(l) ?? null, "/api/buzzy/assets/0");
+  const partial = rows.map((r) => [...filesNamed(r.values)].some((id) => !up.has(id)));
+  const outgoing = rows.map((r) => {
+    let key = r.key;
+    const k = KIND[r.kind]!;
+    if (k.fileKey && r.keyHere) key = key.map((v, i) => (k.fileKey!.includes(k.key[i]!) ? String(up.get(Number(v)) ?? v) : v));
+    return { kind: r.kind, key, local: r.local, values: rewriteFiles(r.values, swapUp) as Row, base: r.base };
+  });
+  let pushed = 0;
+  if (outgoing.length) {
+    const r = await call(deps, link.cloud_url, "/api/buzzy/sync/push", { key, json: { rows: outgoing, force }, ms: 120_000 });
+    if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
+    if (r.status !== 200 || !Array.isArray(r.body?.results)) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached. Nothing was pushed.");
+    const results = r.body.results as Array<{ local: string; ok: boolean; key?: (string | null)[]; stamp?: string; code?: string; error?: string }>;
+    for (let i = 0; i < results.length; i++) {
+      const res = results[i]!;
+      const sent = rows[i]!;
+      if (!res.ok) {
+        refused.push({ kind: sent.kind, name: names.get(sent.kind + " " + sent.local) ?? sent.kind, code: res.code || "refused", error: res.error || "The cloud said no." });
+        continue;
+      }
+      pushed++;
+      const prior = maps.get(sent.kind + " " + sent.local);
+      await saveMap(sql, userId, sent.kind, sent.local, keyOf(res.key ?? sent.key), {
+        origin: prior?.origin ?? "here", stamp: res.stamp ?? null, hash: partial[i] ? null : sent.hash,
+      });
+    }
+  }
+  const total = pushed + sentFiles;
+  // Say it by name ("My secret novel"), not as a count of rows.
+  const named = await unitNames(sql, userId, units);
+  const list = named.length > 3 ? `${named.slice(0, 3).join(", ")} and ${named.length - 3} more` : named.join(" and ");
+  const said = total
+    ? `Pushed to the cloud: ${list || "what you chose"}. ${named.length > 1 ? "They are" : "It is"} in your BeeZilla account now, as well as on this computer.`
+    : refused.length ? "Nothing was pushed." : "That is already the same in the cloud.";
+  return {
+    ok: true, pushed, files: sentFiles, refused,
+    said: said + (refused.length ? ` ${refused.length} could not go: ${refused.slice(0, 3).map((x) => `${x.name} (${x.error})`).join("; ")}.` : ""),
+  };
+}
+
+/** What the person calls each chosen thing, quoted: its title, file name or agent's name. */
+async function unitNames(sql: Sql, userId: string, units: Array<{ kind: string; id: string }>): Promise<string[]> {
+  const out: string[] = [];
+  for (const u of units.slice(0, 50)) {
+    const q =
+      u.kind === "conversation" ? sql<{ n: string }>`SELECT title AS n FROM buzzy_sessions WHERE id = ${u.id} AND user_id = ${userId}`
+        : u.kind === "file" && /^\d{1,15}$/.test(u.id) ? sql<{ n: string }>`SELECT filename AS n FROM buzzy_assets WHERE id = ${Number(u.id)} AND user_id = ${userId}`
+          : u.kind === "document" ? sql<{ n: string }>`SELECT title AS n FROM buzzy_documents WHERE id = ${u.id} AND user_id = ${userId}`
+            : u.kind === "agent" ? sql<{ n: string }>`SELECT name AS n FROM buzzy_agents WHERE id = ${u.id} AND user_id = ${userId}`
+              : u.kind === "orchestration" ? sql<{ n: string }>`SELECT title AS n FROM buzzy_graphs WHERE id = ${u.id} AND user_id = ${userId}`
+                : null;
+    const n = q ? (await q)[0]?.n : null;
+    if (n) out.push(`“${n}”`);
+  }
+  return out;
+}
+
+// ── Asking in a conversation ───────────────────────────────────────────────
+
+export interface Offer { text: string; options?: Array<{ label: string; send: string; value: `cloud-push:${string}` | "cloud-push-no" }> }
+
+/**
+ * The person asked BeeZilla to push something. BeeZilla only asks: what would go, and Yes or
+ * Not now. Nothing goes until they press Yes (acceptOffer).
+ */
+export async function offerPush(sql: Sql, userId: string, o: { sessionId: string | null; everything: boolean }, deps: Deps = {}): Promise<Offer> {
+  const link = await readLink(sql, userId);
+  const key = linkKey(link);
+  if (!link || !key) return { text: `${STAYS_HERE} ${NOT_LINKED}` };
+  const all = await onlyHere(sql, userId);
+  const chosen = o.everything ? all : all.filter((u) => u.kind === "conversation" && u.id === o.sessionId);
+  if (!chosen.length) {
+    return { text: o.everything || !o.sessionId ? "Everything on this computer is already in the cloud too." : "This conversation is already the same in the cloud: nothing in it is only on this computer." };
+  }
+  const id = "off_" + randomBytes(12).toString("hex");
+  const items = chosen.map((u) => ({ kind: u.kind, id: u.id }));
+  const listed = chosen.slice(0, 6).map((u) => {
+    const what = u.detail.replace(/^(Made|Changed) here:?\s*/, "");
+    return `“${u.name}” (the ${u.kind}${what ? `: ${what}` : ""})`;
+  }).join("; ");
+  const more = chosen.length > 6 ? ` and ${chosen.length - 6} more` : "";
+  const summary = `${listed}${more}`;
+  await sql`INSERT INTO buzzy_sync_offers (id, user_id, items, summary) VALUES (${id}, ${userId}, ${JSON.stringify(items)}::jsonb, ${summary})`;
+  // In Open, a board in the cloud is shared with everyone signed in: say so before the yes.
+  const st = await call(deps, link.cloud_url, "/api/buzzy/sync/device/status", { key, ms: 5000 });
+  const open = st.body?.mode === "open" ? " Your account in the cloud is on Open, so a board you push is shared with everyone signed in to BeeZilla." : "";
+  return {
+    text: `${PUSH_QUESTION} ${summary} would go to your BeeZilla account${link?.cloud_email ? ` (${link.cloud_email})` : ""}. Until you say yes, it stays on this computer only.${open}`,
+    options: [
+      { label: PUSH_YES, send: PUSH_YES, value: `${PUSH_CHOICE_PREFIX}${id}` as `cloud-push:${string}` },
+      { label: PUSH_NO, send: PUSH_NO, value: PUSH_DECLINE },
+    ],
+  };
+}
+
+/** The person pressed Yes under BeeZilla's offer: push exactly what it named, once. */
+export async function acceptOffer(sql: Sql, userId: string, offerId: string, deps: Deps = {}): Promise<string> {
+  const got = await sql<{ items: unknown }>`
+    UPDATE buzzy_sync_offers SET used_at = now()
+    WHERE id = ${offerId} AND user_id = ${userId} AND used_at IS NULL AND created_at > now() - interval '1 hour'
+    RETURNING items`;
+  if (!got.length) return "That question has expired, so nothing was pushed. Ask me again if you still want it in the cloud.";
+  const r = await pushUnits(sql, userId, jsonOf(got[0]!.items), { confirm: true }, deps);
+  return r.ok ? r.said : r.error;
+}
+
+// ── Showing it ─────────────────────────────────────────────────────────────
+
+export async function linkStatus(sql: Sql, userId: string) {
+  const link = await readLink(sql, userId);
+  const linked = !!linkKey(link);
+  const waiting = await onlyHere(sql, userId).catch(() => [] as HereUnit[]);
+  const conflicts = await bothChanged(sql, userId).catch(() => []);
+  const pending = !linked && link?.pending_user_code && link.pending_expires_at && Date.parse(String(isoOf(link.pending_expires_at))) > Date.now()
+    ? { userCode: link.pending_user_code, verifyUrl: link.pending_verify_url, expiresAt: isoOf(link.pending_expires_at) }
+    : null;
+  return {
+    ok: true as const,
+    local: true,
+    linked,
+    email: linked ? link?.cloud_email ?? null : null,
+    cloud: link?.cloud_url ?? cloudUrl(),
+    linkedAt: linked ? isoOf(link?.linked_at) : null,
+    lastPullAt: isoOf(link?.last_pull_at),
+    lastPullOk: link?.last_pull_ok ?? null,
+    note: link?.last_pull_note ?? "",
+    broughtDown: Number(link?.brought_down ?? 0),
+    pending,
+    onlyHere: waiting,
+    bothChanged: conflicts,
+    words: { staysHere: STAYS_HERE, comesDown: COMES_DOWN, neverOverwritten: NEVER_OVERWRITTEN, question: PUSH_QUESTION, yes: PUSH_YES, no: PUSH_NO },
+  };
+}
+
+/** A file named by its cloud number that has not come down yet: bring it now, then show it. */
+export async function cloudFileHere(sql: Sql, userId: string, cloudIdRaw: unknown, deps: Deps = {}): Promise<{ ok: true; localId: number } | Refusal> {
+  const cloudId = Number(cloudIdRaw);
+  if (!Number.isSafeInteger(cloudId) || cloudId <= 0) return refuse(404, "not_found", "No such file.");
+  const m = await mapByCloud(sql, userId, "file", keyOf([cloudId]));
+  if (m) return { ok: true, localId: Number(keyValues(m.local_key)[0]) };
+  const link = await readLink(sql, userId);
+  const key = linkKey(link);
+  if (!link || !key) return refuse(409, "not_linked", NOT_LINKED);
+  const localId = await fetchFile({ sql, userId, deps, base: link.cloud_url, key }, cloudId);
+  if (localId === "gone") return refuse(404, "not_found", "That file isn't in your cloud account any more.");
+  if (localId === "retry") return refuse(502, "cloud_unreachable", "The cloud can't be reached just now. Try again in a moment.");
+  await saveMap(sql, userId, "file", keyOf([localId]), keyOf([cloudId]), { origin: "cloud", stamp: null, hash: null });
+  return { ok: true, localId };
+}
+
+// ── By itself, about once a minute ─────────────────────────────────────────
+
+let timer: ReturnType<typeof setInterval> | null = null;
+
+/** Start bringing things down in the background (the app only; a no-op on the website). */
+export function ensureCloudPuller(): void {
+  if (timer || !isLocalRuntime()) return;
+  const every = Math.max(15, Number(process.env.BZ_SYNC_EVERY_SECONDS) || 60) * 1000;
+  const tick = async () => {
+    const sql = await getSql();
+    const links = await sql<{ user_id: string; linked: boolean }>`
+      SELECT user_id, token_sealed IS NOT NULL AS linked FROM buzzy_sync_link
+      WHERE token_sealed IS NOT NULL OR pending_code_sealed IS NOT NULL`;
+    for (const l of links) {
+      if (l.linked) await pullNow(sql, l.user_id);
+      else await checkLink(sql, l.user_id);
+    }
+  };
+  const run = () => void tick().catch((e) => console.warn("[cloud-sync] round failed:", (e as Error)?.message ?? e));
+  timer = setInterval(run, every);
+  (timer as { unref?: () => void }).unref?.();
+  const first = setTimeout(run, 3000);
+  (first as { unref?: () => void }).unref?.();
+}

@@ -1883,6 +1883,10 @@ export default defineEventHandler(async (event) => {
     // old page's `mode: "work"` means nothing any more and is ignored.
     const choice: "ask" | "go" | "accept" | "amount" | null =
       body.choice === "ask" || body.choice === "go" || body.choice === "accept" || body.choice === "amount" ? body.choice : null;
+    // Yes / Not now under "Push this to the cloud?" in the BeeZilla app (cloudSync.ts): the
+    // person's press, the only thing that lets a conversation push anything to the cloud.
+    const cloudChoice: string | null =
+      typeof body.choice === "string" && /^cloud-push(?::off_[a-f0-9]{24}|-no)$/.test(body.choice) ? body.choice : null;
     // The person's own process from the whiteboard (edited agent.md, skills, output,
     // or a recipe they ran). Their instructions; chatLoop caps and appends them.
     const boardInstructions = typeof body.boardInstructions === "string"
@@ -2074,6 +2078,7 @@ export default defineEventHandler(async (event) => {
         jobContext,
         execute,
         choice,
+        cloudChoice,
         privacy,
         companyName: company?.name ?? null,
         companyFacts: company?.facts ?? [],

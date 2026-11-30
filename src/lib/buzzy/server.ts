@@ -134,6 +134,8 @@ import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { VIDEO_RECIPES, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import type { VideoTopicInput } from "./video";
 import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./browserRun";
+import { ALREADY_THE_CLOUD, PUSH_DECLINE, asksToPush, asksToPushEverything, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
+import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
@@ -341,6 +343,12 @@ export interface ChatRequest {
    *  questions, "go" to just go, "accept" to take the suggested answer, "amount" for
    *  a tapped budget (the amount itself is in the message). */
   choice?: "ask" | "go" | "accept" | "amount" | null;
+  /**
+   * The button pressed under BeeZilla's "Push this to the cloud?" (cloudSync.ts): Yes carries
+   * the offer it answers ("cloud-push:off_…"), Not now "cloud-push-no". Only a press sends one,
+   * so only the person's own press can push anything from the BeeZilla app to the cloud.
+   */
+  cloudChoice?: string | null;
   /**
    * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
@@ -626,6 +634,49 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const ctxLimit = conversationWindowFor();
   const historyBudget = Math.max(8000, Math.floor(ctxLimit * CONTEXT_COMPACT_AT));
   const { messages: history, compacted, droppedCount } = compactHistory(rawHistory, historyBudget, 6);
+
+  // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
+  // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
+  // to be pushed to the cloud". Asking to push gets the question with Yes / Not now, written here
+  // (no model reply needed); only the press of Yes, which this request carries as cloudChoice,
+  // pushes, and it pushes exactly what the question named.
+  const cloudPress = offerIdOfChoice(req.cloudChoice);
+  const cloudNo = req.cloudChoice === PUSH_DECLINE;
+  const local = isLocalRuntime();
+  if ((local && (cloudPress || cloudNo)) || asksToPush(message)) {
+    let replyText: string;
+    let cloudQuestion: ChatResponse["choice"] | undefined;
+    if (!local) replyText = ALREADY_THE_CLOUD;
+    else if (cloudPress) replyText = await acceptOffer(sql, userId, cloudPress);
+    else if (cloudNo) replyText = "Okay. It stays on this computer only; nothing was pushed.";
+    else {
+      const offer = await offerPush(sql, userId, { sessionId, everything: asksToPushEverything(message) });
+      replyText = offer.text;
+      if (offer.options) cloudQuestion = { kind: "question", options: offer.options };
+    }
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+      VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
+    `;
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'cloud-sync', ${req.attemptId ?? null})
+    `;
+    if (sessionId) await touchSession(sql, sessionId, userId);
+    req.onText?.(replyText);
+    if (surface === "voice") req.speech?.onText?.(replyText);
+    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    return {
+      ok: true,
+      reply: replyText,
+      context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+      ...(cloudQuestion ? { choice: cloudQuestion } : {}),
+      timings: {
+        extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
+        model: "cloud-sync", surface, lane: spoke ? "audio" : "text",
+      },
+    };
+  }
 
   // ── Session resume recap (mobile/async: the conversation follows the owner)
   let resumeRecap = "";
@@ -1244,7 +1295,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + playbookBlock + resumeRecap;
+  // Where things live (cloudSync.ts): every agent knows what stays on this computer and what
+  // comes down from the cloud, and says so (owner, 2026-11-30).
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") +
+    whereThingsLiveNote(isLocalRuntime()) + audioRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82.
   const todayISO = new Date().toISOString().slice(0, 10);

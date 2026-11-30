@@ -1257,5 +1257,98 @@
       "desktop"
     ],
     "limits": "In Lockdown no picture is sent out to be looked at: only what BeeZilla already saw is used. A picture over 8 MB is not looked at."
+  },
+  {
+    "id": "sk-058",
+    "q": "Does what I make in the BeeZilla app on my computer go to the cloud?",
+    "a": "No, not by itself. What you make in the BeeZilla app on your computer stays on that computer. It goes to your BeeZilla account in the cloud only when you choose to push it: ask BeeZilla to push it and press Yes, or use Push to the cloud on the Cloud page (in the settings gear). Nothing goes up without your yes.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "It goes to your BeeZilla account in the cloud only when you choose Push to the cloud."
+      },
+      {
+        "file": "src/lib/buzzy/cloudSyncLocal.ts",
+        "symbol": "Nothing goes to the cloud without your yes."
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Push to the cloud"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Pushing needs the computer to be linked to your BeeZilla account first."
+  },
+  {
+    "id": "sk-059",
+    "q": "Will what I make on the website show up in the BeeZilla app on my computer?",
+    "a": "Yes. Once your computer is linked to your BeeZilla account, everything in the account comes down to it by itself, about once a minute while BeeZilla is open: conversations and their messages, Idea Board boxes and lines, files, documents, agents, orchestrations and what BeeZilla remembers. Nothing on your computer is deleted or written over by what comes down.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "comes down to this computer by itself, about once a minute while BeeZilla is open"
+      },
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "Nothing on this computer is deleted or written over by what comes down"
+      },
+      {
+        "file": "src/lib/buzzy/cloudSyncLocal.ts",
+        "symbol": "export function ensureCloudPuller"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Something deleted on the website is not deleted on your computer, and something you deleted on your computer does not come back."
+  },
+  {
+    "id": "sk-060",
+    "q": "How do I link my computer to my BeeZilla account?",
+    "a": "In the BeeZilla app, open the settings gear, choose Cloud, and press Link this computer. It shows a code: on the website, signed in, open the same Cloud page, enter the code and press Yes, link it. From then on your account comes down to the computer by itself. You can unlink a computer from either side; what is already on it stays there.",
+    "sources": [
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Link this computer"
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Yes, link it"
+      },
+      {
+        "file": "public/buzzy/nav.js",
+        "symbol": "Your computers, and what goes up or comes down"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-061",
+    "q": "What happens if I change the same thing on my computer and on the website?",
+    "a": "Neither version is lost. Your computer keeps its own version and the cloud's waits beside it: on the Cloud page, under Changed in both places, choose Keep this computer's or Take the cloud's. For an Idea Board, the version you did not keep stays in its History, marked From the cloud.",
+    "sources": [
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Changed in both places"
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Take the cloud's"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "From the cloud"
+      }
+    ],
+    "surfaces": [
+      "desktop"
+    ]
   }
 ]

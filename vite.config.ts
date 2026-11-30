@@ -571,6 +571,17 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/openBoards.nitro.ts",
               },
               {
+                // The cloud comes down to a linked computer by itself; what is made on the
+                // computer goes up only when the person pushes it (cloudSync.ts, owner
+                // 2026-11-30). Before the wildcard.
+                route: "/api/buzzy/sync",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/sync/**",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },

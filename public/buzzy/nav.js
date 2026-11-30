@@ -1818,6 +1818,12 @@
       '<div class="bzs-h" role="heading" aria-level="3">Honey Drops</div>',
       '<div class="bzs-row"><span class="bzs-honey"></span><a class="bzs-link" href="/buzzy/wallet">Open wallet</a></div>',
       "</div>",
+      // The cloud comes down to a linked computer by itself; what is made on the computer
+      // goes up only when the person pushes it (cloudSync.ts). Linking and pushing live here.
+      '<div class="bzs-sec" data-bzs="cloud">',
+      '<div class="bzs-h" role="heading" aria-level="3">Cloud</div>',
+      '<div class="bzs-row"><span class="bzs-muted">Your computers, and what goes up or comes down</span><a class="bzs-link" href="/buzzy/cloud">Open</a></div>',
+      "</div>",
     ].join("");
     dock.appendChild(panel);
     document.body.appendChild(dock);
@@ -1896,6 +1902,7 @@
       sec("account").hidden = !on;
       sec("plan").hidden = !on;
       sec("honey").hidden = !on;
+      sec("cloud").hidden = !on;
     }
     function paintAccount(name, email) {
       q(".bzs-name").textContent = name || "";

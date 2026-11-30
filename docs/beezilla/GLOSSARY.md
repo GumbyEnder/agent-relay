@@ -38,6 +38,11 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
+| **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |
+| **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
+| **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |
+| **Push to the cloud** | What the person chooses, item by item and with a yes, to put something made on the computer into their cloud account | "upload", "sync", "backup" in UI copy |
+| **link a computer** | Connect the BeeZilla app on a computer to an account: a code shown on the computer, a yes on the website | "pair", "register a device" |
 | **opportunities** | In Advocate: boards people share in Open that match your own work, with why | "recommendations", "matches" |
 | **Zilla agents** | The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey | "bots" in UI copy |
 | **colony** | Zillas dragged together into a named, purposeful group | "team", "folder" |

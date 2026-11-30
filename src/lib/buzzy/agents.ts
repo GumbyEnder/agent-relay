@@ -858,14 +858,17 @@ async function ensureCodeMonkey(sql: Sql, userId: string): Promise<boolean> {
       SELECT count(*)::int AS n FROM buzzy_agent_starters WHERE user_id = ${userId} AND starter = ${CODE_MONKEY.starter}
     `;
     if (Number(done[0]?.n ?? 0) > 0) return false;
+    // The marker names the agent it gave (0085), so the website's Code Monkey and the app's are
+    // known to be the same helper when the cloud comes down (cloudSync.ts STARTER_SQL).
+    const id = newId();
     const made = await sql<{ id: string }>`
       WITH marker AS (
-        INSERT INTO buzzy_agent_starters (user_id, starter) VALUES (${userId}, ${CODE_MONKEY.starter})
+        INSERT INTO buzzy_agent_starters (user_id, starter, agent_id) VALUES (${userId}, ${CODE_MONKEY.starter}, ${id})
         ON CONFLICT (user_id, starter) DO NOTHING
         RETURNING user_id
       )
       INSERT INTO buzzy_agents (id, user_id, creature, look, name, color, size, role, instructions, face, pos, domains)
-      SELECT ${newId()}::text, marker.user_id, ${CODE_MONKEY.creature}::text, ''::text, ${CODE_MONKEY.name}::text,
+      SELECT ${id}::text, marker.user_id, ${CODE_MONKEY.creature}::text, ''::text, ${CODE_MONKEY.name}::text,
              ${CODE_MONKEY.color}::text, ${CODE_MONKEY.size}::text, ${CODE_MONKEY.role}::text, ''::text, ''::text,
              LEAST(
                COALESCE((SELECT MIN(pos) FROM buzzy_agents WHERE user_id = ${userId}), 0),
@@ -893,14 +896,15 @@ export async function ensureSeeded(sql: Sql, userId: string): Promise<boolean> {
   const done = await sql<{ user_id: string }>`SELECT user_id FROM buzzy_agent_seed WHERE user_id = ${userId}`;
   if (done.length) { await ensureCodeMonkey(sql, userId); return false; }
   const bunny = creatureOf("bunny")!;
+  const id = newId(); // named by its marker too (0085), like Code Monkey's
   const made = await sql<{ id: string }>`
     WITH marker AS (
-      INSERT INTO buzzy_agent_seed (user_id) VALUES (${userId})
+      INSERT INTO buzzy_agent_seed (user_id, agent_id) VALUES (${userId}, ${id})
       ON CONFLICT (user_id) DO NOTHING
       RETURNING user_id
     )
     INSERT INTO buzzy_agents (id, user_id, creature, look, name, color, size, role, instructions, face, pos)
-    SELECT ${newId()}::text, marker.user_id, 'bunny'::text, ''::text, ${defaultName("bunny", "")}::text,
+    SELECT ${id}::text, marker.user_id, 'bunny'::text, ''::text, ${defaultName("bunny", "")}::text,
            ${bunny.color}::text, 'm'::text, ''::text, ''::text, ''::text, 0
     FROM marker
     RETURNING id
