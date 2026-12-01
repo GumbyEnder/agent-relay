@@ -132,6 +132,24 @@ function isSameOriginBrowser(req: Request): boolean {
   return false;
 }
 
+/**
+ * Public origin for a URL the server hands back (connect snippet, OpenAPI
+ * `servers`). `new URL(req.url).origin` is `http://…` behind Railway's TLS
+ * terminator, so an agent was told to call http://app.devboards.ai. Build it
+ * from the forwarded proto + host, the same way auth/server.ts requestOrigin()
+ * builds redirects. Local http stays http; a missing header falls back to the
+ * request's own origin.
+ */
+function requestPublicOrigin(req: Request, url: URL): string {
+  const proto =
+    (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]!.trim() ||
+    url.protocol.replace(":", "");
+  const host = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host)
+    .split(",")[0]!
+    .trim();
+  return host ? `${proto}://${host}` : url.origin;
+}
+
 function presentedKey(req: Request): string {
   const auth = req.headers.get("authorization") ?? "";
   if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
@@ -916,7 +934,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
 
     // GET /openapi.json — machine-readable contract (API-6)
     if (parts.length === 1 && parts[0] === "openapi.json" && req.method === "GET") {
-      return json(openApiSpec(url.origin));
+      return json(openApiSpec(requestPublicOrigin(req, url)));
     }
 
     // GET /health
@@ -1408,13 +1426,13 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /agents — fleet scoped to boards the operator can see (boardIds filtered)
     if (parts.length === 1 && parts[0] === "agents" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
-      let allowedProjectIds: string[] | null = null;
-      if (ctx.authRequired && ctx.user) {
-        allowedProjectIds = await resolveReadableProjectIds(ctx, {
-          adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
-        });
-      }
-      const agents = await boardOps.listFleetAgents(allowedProjectIds);
+      // Same rule as /boards: no session means a key, and a key sees only its
+      // boards. Signed out is 401, never the whole fleet (QA of #495/#496).
+      const allowed = await resolvePollAllowedProjectIds(req, machineAuth, {
+        adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
+      });
+      if (allowed instanceof Response) return allowed;
+      const agents = await boardOps.listFleetAgents(allowed);
       return json({ ok: true, agents });
     }
 
@@ -1885,6 +1903,14 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       const includeArchived =
         url.searchParams.get("archived") === "1" ||
         url.searchParams.get("include_archived") === "1";
+      // A caller with no session must present a key (agent or server-wide), not
+      // merely be a same-origin page. Without this an unsigned GET carrying
+      // sec-fetch-site: same-origin fell through to the admin list and returned
+      // every board on the server (found in QA of #495/#496, 2026-12-01).
+      const keyed = machineAuth.type === "ark" || machineAuth.type === "global";
+      if (ctx.authRequired && !ctx.user && !keyed) {
+        return err(401, "Sign in required", "signed_out");
+      }
       // #222: the first time an account looks at its boards, it has one — with
       // three jobs on it. Idempotent by project id, so every later visit costs one
       // indexed read. Never for an admin: they open other people's boards.
@@ -1928,7 +1954,11 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       if (project.ownerUserId !== ctx.user.id && ctx.role !== "admin") {
         return err(403, "This board belongs to someone else", "forbidden");
       }
-      return json({ ok: true, boardId, snippet: connectSnippet(url.origin, boardId) });
+      return json({
+        ok: true,
+        boardId,
+        snippet: connectSnippet(requestPublicOrigin(req, url), boardId),
+      });
     }
     if (
       parts.length === 1 &&
