@@ -450,20 +450,26 @@
   // clicking the strip then puts it there without dragging at all.
   var ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>';
   var strip = document.createElement("div");
-  strip.className = "bz-dropstrip";
+  // `bz-talk-own`: on <body>, not inside #bzHead. #bzHead is `isolation: isolate` and
+  // is painted under the page (#bzPage follows it), so a strip mounted in it vanished
+  // under the options list and a drop aimed at the strip landed on the page instead.
+  // At root level its z-index is its own; the class is what carries Talk's styles
+  // onto every page (nav.js scopes them to #bzHead and .bz-talk-own) and what keeps
+  // the shell from adopting it into #bzPage.
+  strip.className = "bz-dropstrip bz-talk-own";
   strip.hidden = true;
   strip.setAttribute("role", "status");
   strip.setAttribute("aria-live", "polite");
   strip.innerHTML = '<span class="bz-ds-ico">' + ARROW_UP + '</span><span class="bz-ds-text"></span>' +
     '<button type="button" class="bz-ds-go" hidden>Show it</button>';
-  ($("bzHead") || document.body).appendChild(strip);
+  document.body.appendChild(strip);
   var stripText = strip.querySelector(".bz-ds-text");
   var stripGo = strip.querySelector(".bz-ds-go");
   var pendingCard = null, stripTimer = 0, dragOn = false;
   function showStrip(mode, text) {
     clearTimeout(stripTimer);
     strip.hidden = false;
-    strip.className = "bz-dropstrip bz-ds-" + mode;
+    strip.className = "bz-dropstrip bz-talk-own bz-ds-" + mode;
     stripText.textContent = text;
     stripGo.hidden = true;
   }
