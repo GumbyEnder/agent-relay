@@ -374,7 +374,7 @@
       const fields = {};
       FIELDS.forEach((f) => {
         const el = document.getElementById("f_" + f.id);
-        if (el && el.value.trim()) fields[f.id] = el.value.trim();
+        if (el) fields[f.id] = el.value.trim();
       });
       const status = document.getElementById("saveStatus");
       status.className = "status";
