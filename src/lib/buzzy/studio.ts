@@ -213,9 +213,15 @@ export async function savePlan(userId: string, jobId: string, plan: Partial<Musi
 export async function registerChatTrack(
   userId: string,
   jobId: string,
-  opts: { brief: string; seconds: number; assetId: number; bytes: number },
+  opts: { brief: string; seconds: number; assetId: number; bytes: number; sessionId?: string | null },
 ): Promise<void> {
   const sql = await getSql();
+  // Name the project the file belongs to, so the Library and Studio agree on it. An older
+  // schema in a local runtime may lack these columns: the link is an improvement, not a gate.
+  try {
+    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${opts.sessionId ?? null}
+      WHERE user_id = ${userId} AND id = ${opts.assetId}`;
+  } catch (_) { /* see above */ }
   const existing = await getStudio(userId, jobId);
   const plan: MusicPlan = {
     ...(existing?.plan ?? EMPTY_PLAN),

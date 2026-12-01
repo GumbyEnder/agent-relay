@@ -75,6 +75,7 @@ import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph
 import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
+import { recordPolledVideoState } from "./videoPoll";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
@@ -1124,12 +1125,15 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, job.code === "not_configured" ? 503 : job.retryable ? 503 : 502);
       return { ok: false, error: job.error, code: job.code, retryable: Boolean(job.retryable) };
     }
-    await noteVideoState(kitJobId, job.state, job.message ?? null).catch(() => {});
+    const state = await recordPolledVideoState(noteVideoState, kitJobId, job);
+    if (job.state === "done" && state === "failed") {
+      return { ok: true, jobId: kitJobId, state: "failed", message: "The render finished but produced no video file. Nothing was charged." };
+    }
 
     if (job.state === "failed") {
       return { ok: true, jobId: kitJobId, state: "failed", message: job.message || "The render failed. Nothing was charged." };
     }
-    if (job.state !== "done" || !job.files?.video) {
+    if (job.state !== "done") {
       return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message };
     }
 
@@ -1138,11 +1142,10 @@ export default defineEventHandler(async (event) => {
     // a reload) stores nothing twice. `files` is an object keyed by role
     // ({video, thumbnail, post}) — the kit names each file after the recipe, so
     // the role is the only key that is stable across all five.
-    const pick = { video: job.files.video, thumb: job.files.thumbnail, postText: job.files.post };
-    if (!pick.video) {
-      await noteVideoState(kitJobId, "failed", "the kit finished without an mp4").catch(() => {});
+    if (!job.files?.video) {
       return { ok: true, jobId: kitJobId, state: "failed", message: "The render finished but produced no video file. Nothing was charged." };
     }
+    const pick = { video: job.files.video, thumb: job.files.thumbnail, postText: job.files.post };
     const stem = `video-${kitJobId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24)}`;
     const got = await fetchVideoFile(kitJobId, pick.video);
     if (!got.ok) {

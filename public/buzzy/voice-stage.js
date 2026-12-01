@@ -727,8 +727,8 @@
     });
     forget.addEventListener("click", function () {
       fetch("/api/buzzy/ai-key", { method: "DELETE", credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function () { paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
         .catch(function () { msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     sel.focus();
