@@ -144,6 +144,16 @@ export const agentApi = {
         updatedAt?: number;
       }>;
     }>("GET", "/boards"),
+  /**
+   * #225: the commands that put an agent on a board, from the one place that
+   * writes them (server `connectSnippet`). Same-origin session; the server
+   * refuses a board the caller does not own.
+   */
+  connect: (projectId: string) =>
+    req<{ ok: true; boardId: string; snippet: string }>(
+      "GET",
+      `/connect?board=${encodeURIComponent(projectId)}`,
+    ),
   createProject: (input: { name: string; slug?: string; description?: string }) =>
     req<{
       ok: true;

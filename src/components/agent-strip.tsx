@@ -83,7 +83,11 @@ export function AgentStrip({
 
       <div className="flex items-center gap-1.5">
         {ordered.length === 0 && (
-          <span className="px-2 text-[11px] text-fg-subtle">No agents yet — open roster to register</span>
+          <span className="px-2 text-[11px] text-fg-subtle">
+            {boardScoped
+              ? "No agents yet — add one below"
+              : "No agents yet — open roster to register"}
+          </span>
         )}
         {ordered.map((a) => {
           const onBoard = boardScoped && agentOnBoard(a, selectedProjectId);
