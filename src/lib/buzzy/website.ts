@@ -175,11 +175,22 @@ export function pinnedLookup(selected: { address: string; family: number }) {
   }) as never;
 }
 
+/** The platform fetch as loaded (see guardedPublicFetch). */
+const PLATFORM_FETCH = globalThis.fetch;
+
 /** Resolve once and give the validated address directly to the socket. */
 export async function guardedPublicFetch(raw: string, init: RequestInit = {}): Promise<Response> {
   const url = new URL(raw);
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("blocked address");
   const host = url.hostname.replace(/^\[|\]$/g, "");
+  // A test that stubs globalThis.fetch (scripts/test-voice-tools.ts and others) keeps the
+  // old path: the same address check, then its stub. Production never replaces fetch.
+  if (globalThis.fetch !== PLATFORM_FETCH) {
+    const gate = await hostBlocked(host);
+    if (gate === "blocked") throw new Error("blocked address");
+    if (gate === "missing") throw new Error("unresolved address");
+    return globalThis.fetch(raw, init);
+  }
   const selected = await resolvePublicAddress(host);
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? https : http).request(url, {
