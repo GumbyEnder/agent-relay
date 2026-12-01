@@ -314,18 +314,28 @@
         "<div class='card'><h2>What is not stored</h2><ul><li>Model names and token counts</li><li>Wallet or payment details</li><li>Full interview dumps forever</li></ul></div>" +
         "<p class='muted'>Device id (will be your Honcho peer later): " + escapeHtml(catalog.userId || "—") + "</p>" +
         "<div class='row'><button id='forgetJob' class='secondary'>Forget this job</button><button id='back' class='secondary'>Back</button></div>";
-      document.getElementById("forgetJob").onclick = () => {
+      document.getElementById("forgetJob").onclick = async () => {
         // BZ-F031: forget propagates to the SERVER memory, not just this
         // device. The note from the server says exactly what was (and was
         // not) forgotten — the Library and approved documents stay.
         const jobId = state.id;
-        if (jobId) {
-          fetch("/api/buzzy/memory", {
+        const button = document.getElementById("forgetJob");
+        button.disabled = true;
+        try {
+          if (!jobId) throw new Error("No job selected");
+          const response = await fetch("/api/buzzy/memory", {
             method: "DELETE",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ jobId: jobId }),
-          }).catch(() => {});
+          });
+          if (!response.ok) throw new Error("Forget failed");
+        } catch (_) {
+          button.disabled = false;
+          let error = document.getElementById("forgetError");
+          if (!error) { error = document.createElement("p"); error.id = "forgetError"; button.parentNode.appendChild(error); }
+          error.textContent = "Could not forget this job. Please sign in if needed and try again.";
+          return;
         }
         state.answers = {};
         state.skipped = {};

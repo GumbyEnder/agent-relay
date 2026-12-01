@@ -1,0 +1,16 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const source = readFileSync("public/buzzy/talk.html", "utf8");
+assert.ok(source.includes('if (chatSendInFlight) return;'), 'if (chatSendInFlight) return;');
+assert.ok(source.includes('chatSendInFlight = true;'), 'chatSendInFlight = true;');
+assert.ok(source.includes('chatSendInFlight = false;'), 'chatSendInFlight = false;');
+console.log("PASS send-guard");
+import vm from 'node:vm';
+let resolveSession, requests=0;
+const input={value:'hello'};
+const context={document:{getElementById:()=>input}, chatEpoch:0, chatState:{sessionId:null}, bzTakeView:()=>null, readThisBody:()=>null, ensureChatSession:()=>{requests++;return new Promise(r=>{resolveSession=r;});}};
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('    var chatSendInFlight = false;'),source.indexOf('    // ── Plan handed over from Orchestrate')),context);
+const a=context.sendChatMessage(), b=context.sendChatMessage();
+assert.equal(requests,1); context.chatEpoch++; resolveSession(); await Promise.all([a,b]);
+assert.equal(input.value,'hello');

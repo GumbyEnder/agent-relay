@@ -230,6 +230,7 @@
     }
 
     function send(said, extra) {
+      if (sendBtn.disabled) return;
       var text = (typeof said === "string" ? said : input.value || "").trim();
       if (!text) return;
       if (typeof said !== "string") input.value = "";

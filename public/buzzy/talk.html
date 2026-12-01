@@ -1804,7 +1804,8 @@
       </div>
     </div>
 
-    <div id="chatError" class="chat-error hidden"></div>
+    <div id="chatAnnouncement" aria-live="polite" aria-atomic="true" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+    <div id="chatError" class="chat-error hidden" role="alert"></div>
     <!-- Browse half (owner's references zMWSgG0 / qVxl1TJ): building happens
          above, finding and inspiration below. browse.js wires it; a search
          replaces the tab content until ✕ or Escape. -->
@@ -2541,6 +2542,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // one on screen. Kept in this tab on purpose: bz_session_id is shared by every tab,
     // and another tab opening Talk clears it without this tab moving anywhere.
     let chatEpoch = 0;
+    function advanceChatEpoch() {
+      chatEpoch++;
+      if (window.__bzStopThinkingClock) window.__bzStopThinkingClock();
+      if (window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
+      var oldThinking = document.getElementById("thinkingIndicator");
+      if (oldThinking && oldThinking.parentNode) oldThinking.parentNode.removeChild(oldThinking);
+      var oldStream = document.querySelector(".bubble.streaming");
+      if (oldStream && oldStream.parentNode) oldStream.parentNode.removeChild(oldStream);
+    }
     let chatState = {
       jobId: null,
       // Every visit opens on a blank page (owner, 2026-11-20: "I guess it opened my most
@@ -3374,6 +3384,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    function announceChatReply(reply) {
+      document.getElementById("chatAnnouncement").textContent = reply || "";
+    }
+
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -3981,21 +3995,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function saveSlotEdit(slotId, newValue) {
-      setBriefEditWidth(false);
       if (!newValue) {
+        setBriefEditWidth(false);
         renderSlotChecklist();
         return;
       }
-      // Update locally
-      chatState.slots[slotId] = newValue;
-      renderSlotChecklist();
+      // Keep the editor and its text until the server confirms the save.
+      const editState = chatState;
+      const editEpoch = chatEpoch;
       // Post through existing chat endpoint so model knows
       const label = SLOT_LABELS[slotId];
       const editMsg = newValue === "skipped"
         ? "Update: " + label + " was skipped."
         : "Update: " + label + " is now \"" + newValue + "\".";
-      chatState.messages.push({ role: "user", content: editMsg });
-      renderChatMessages();
       // Disable input briefly while posting
       document.getElementById("chatInput").disabled = true;
       document.getElementById("chatSend").disabled = true;
@@ -4010,14 +4022,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           message: editMsg,
           model: selectedModel(),
         }),
-      }).then(function (r) { return r.json(); }).then(function (data) {
-        if (data.ok && data.slots) {
-          Object.assign(chatState.slots, data.slots);
-          renderSlotChecklist();
-        }
-      }).catch(function () {}).finally(function () {
-        document.getElementById("chatInput").disabled = false;
-        document.getElementById("chatSend").disabled = false;
+      }).then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok || !data.ok) {
+            var err = new Error("save failed");
+            err.signedOut = r.status === 401 || data.code === "signed_out";
+            throw err;
+          }
+          return data;
+        });
+      }).then(function (data) {
+        if (chatState !== editState || chatEpoch !== editEpoch) return;
+        setBriefEditWidth(false);
+        document.getElementById("chatError").classList.add("hidden");
+        chatState.slots[slotId] = newValue;
+        if (data.slots) Object.assign(chatState.slots, data.slots);
+        chatState.messages.push({ role: "user", content: editMsg });
+        renderSlotChecklist();
+        renderChatMessages();
+      }).catch(function (err) {
+        if (chatState !== editState || chatEpoch !== editEpoch) return;
+        var error = document.getElementById("chatError");
+        error.classList.remove("hidden");
+        error.textContent = err && err.signedOut
+          ? "Your decision was not saved. Sign in again, then try saving it."
+          : "Your decision was not saved. Please try again.";
+      }).finally(function () {
+        if (chatState !== editState || chatEpoch !== editEpoch) return;
+        document.getElementById("chatInput").disabled = !!chatState._signedOut;
+        document.getElementById("chatSend").disabled = !!chatState._signedOut;
       });
     }
 
@@ -4853,6 +4886,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * why the first words of a turn went missing (QA walk, e76f235). One stream,
      * opened when listening starts, released only when listening stops.
      */
+    var pendingMic = null;
+    var micEpoch = 0;
     function ensureMic() {
       var md = navigator.mediaDevices;
       if (!md || !md.getUserMedia) return null;
@@ -4861,8 +4896,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (live.length) { preRollStart(); probeStart(); return Promise.resolve(voice.micStream); }
         voice.micStream = null;
       }
-      return md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
-        .then(function (s) { voice.micStream = s; voice.aec = aecSettings(s); preRollStart(); probeStart(); return s; });
+      if (pendingMic) return pendingMic;
+      var epoch = micEpoch;
+      var request = md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+        .then(function (s) {
+          if (epoch !== micEpoch || !voice.mic) { s.getTracks().forEach(function (t) { t.stop(); }); return null; }
+          voice.micStream = s; voice.aec = aecSettings(s); preRollStart(); probeStart(); return s;
+        }).finally(function () { if (pendingMic === request) pendingMic = null; });
+      pendingMic = request;
+      return request;
     }
 
     // What the browser actually APPLIED, not what we asked for. Chrome silently
@@ -5323,6 +5365,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function releaseMic() {
+      micEpoch++;
+      pendingMic = null;
       bargeDisarm();
       preRollStop();
       probeStop();
@@ -5449,7 +5493,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       ensureMic()
         .then(function (stream) {
-          if (!stream) throw new Error("no mic");
+          if (!stream) return;
           if (!voice.mic) { releaseMic(); return; }
           var AC = window.AudioContext || window.webkitAudioContext;
           // A closed context cannot be reused; a suspended one just needs nudging.
@@ -6218,7 +6262,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // before this it passed only the id, so opening the same job from
           // Talk and from the Library gave two different greetings.
           if (!ctx && provided) ctx = bzJobCtx(provided);
-          chatEpoch++;
+          advanceChatEpoch();
           chatState.sessionId = null;
           try { localStorage.removeItem("bz_session_id"); } catch (_) {}
           chatState.jobId = id;
@@ -6441,7 +6485,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).then(function (res) {
         if (!res.ok || !res.body) {
           return res.json().catch(function () { return { error: "Voice turn failed." }; })
-            .then(function (j) { throw new Error((j && j.error) || "Voice turn failed."); });
+            .then(function (j) { var err = new Error((j && j.error) || "Voice turn failed."); err.status = res.status; err.code = j && j.code; throw err; });
         }
         var reader = res.body.getReader();
         var dec = new TextDecoder();
@@ -6463,7 +6507,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // BeeZilla's browser is doing a job, or the animator is making GIFs: minutes, not seconds.
           if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^(?:browser|animate):/.test(String(payload.id || "")))) turnClock.stretch();
           if (ev === "stage") {
-            if (window.__bzStage) window.__bzStage(payload);
+            if (current() && window.__bzStage) window.__bzStage(payload);
           } else if (ev === "text") {
             if (!current()) { if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble); return; }
             if (metrics.ttftMs == null) metrics.ttftMs = Math.round(performance.now() - sendStarted);
@@ -6475,7 +6519,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "stage") {
-            if (window.__bzStage) window.__bzStage(payload);
+            if (current() && window.__bzStage) window.__bzStage(payload);
           } else if (ev === "tool") {
             // Name the work instead of leaving a bare clock: "running
             // read_web_page" explains a 30-second silence; dots do not.
@@ -6535,6 +6579,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           });
         }
         return pump();
+      }).finally(function () {
+        turnClock.done();
+        if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
 
@@ -6563,6 +6610,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!res.ok || !res.body || ctype.indexOf("text/event-stream") === -1) {
           return res.json().catch(function () { return { error: "The turn failed." }; })
             .then(function (j) {
+              if (!res.ok) {
+                var err = new Error((j && j.error) || "The turn failed.");
+                err.status = res.status;
+                err.code = j && j.code;
+                throw err;
+              }
               if (j && j.error) throw new Error(j.error);
               return j;
             });
@@ -6587,12 +6640,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // BeeZilla's browser is doing a job, or the animator is making GIFs: minutes, not seconds.
           if ((ev === "tool" && payload && payload.name === "use_browser") || (ev === "flow" && payload && /^(?:browser|animate):/.test(String(payload.id || "")))) turnClock.stretch();
           if (ev === "stage") {
+            if (!current()) return;
             // The server names the work and how long it should take ("Composing
             // 15s of audio"). This frame was silently dropped on the typed lane,
             // so a 25-second music turn showed only dots and a bare clock — the
             // owner could not tell "working" from "hung".
             if (window.__bzStage) window.__bzStage(payload);
           } else if (ev === "tool") {
+            if (!current()) return;
             if (window.__bzStage) {
               window.__bzStage(payload.state === "running"
                 ? { label: "Working — " + String(payload.name || "a tool").replace(/_/g, " ") + "…" }
@@ -6640,6 +6695,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           });
         }
         return pump();
+      }).finally(function () {
+        turnClock.done();
+        if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
 
@@ -7207,7 +7265,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goBackToRecent() {
-      chatEpoch++;
+      advanceChatEpoch();
       chatState.sessionId = null;
       try { localStorage.removeItem("bz_session_id"); } catch (_) {}
       try { localStorage.removeItem("bz_session_id"); } catch (_) {}
@@ -7245,7 +7303,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       if (window.__bzClearRunning) window.__bzClearRunning();
       // A turn still answering now finishes out of sight, in its own conversation (send).
-      chatEpoch++;
+      advanceChatEpoch();
       chatState.sessionId = null;
       // The board follows bz_session_id (voice-stage.js): without this, New conversation
       // kept the old conversation's board on screen until the next message.
@@ -7643,13 +7701,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    var pendingChatSession = null;
+    var pendingChatSessionEpoch = null;
     function ensureChatSession() {
       if (chatState.sessionId) return Promise.resolve(chatState.sessionId);
+      var sessionEpoch = chatEpoch;
+      if (pendingChatSession && pendingChatSessionEpoch === sessionEpoch) return pendingChatSession;
       var coId = activeCompanyId();
       // `fresh`: a new conversation, never the last one the server touched in the past
       // 12 hours. The page only lands here without a conversation on a fresh visit,
       // after New conversation, or after a company switch — each one a new start.
-      return fetch(SESSIONS_BASE, {
+      var request = fetch(SESSIONS_BASE, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -7659,17 +7721,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return r.ok ? r.json() : null;
       }).then(function (data) {
         var s = data && data.session;
-        if (s && s.id) {
+        if (s && s.id && chatEpoch === sessionEpoch && !chatState.sessionId) {
           chatState.sessionId = s.id;
           try { localStorage.setItem("bz_session_id", s.id); } catch (_) {}
           if (s.companyId) chatState.boundCompanyId = s.companyId;
           if (bzAgent && window.BeeZillaAgents) window.BeeZillaAgents.noteSession(bzAgent.id, s.id);
         }
-        return chatState.sessionId;
+        return chatEpoch === sessionEpoch ? chatState.sessionId : null;
       }).catch(function (e) {
         if (e && e.message === "signed_out") throw e;
-        return chatState.sessionId;
-      });
+        return null;
+      }).finally(function () { if (pendingChatSession === request) pendingChatSession = null; });
+      pendingChatSessionEpoch = sessionEpoch;
+      pendingChatSession = request;
+      return request;
     }
 
     // The first words said to a Zilla agent that has no job yet. POST /identity saves the
@@ -7686,6 +7751,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       input.disabled = true;
       send.disabled = true;
       var reply = "";
+      announceChatReply("");
       try {
         var r = await fetch("/api/buzzy/agents/" + encodeURIComponent(agent.id) + "/identity", {
           method: "POST",
@@ -7710,6 +7776,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       chatState.messages.push({ role: "assistant", content: reply });
       renderChatMessages();
+      announceChatReply(reply);
       var out = !!chatState._signedOut;
       input.disabled = out;
       send.disabled = out;
@@ -7720,10 +7787,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // than any phrasing the regexes have to guess at, so it sets execute: true and
     // the server skips the interview and plan-then-confirm entirely.
     var pendingExecute = false;
+    var chatSendInFlight = false;
     async function sendChatMessage() {
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
       if (!text) return;
+      if (chatSendInFlight) return;
+      chatSendInFlight = true;
+      const turnEpoch = chatEpoch;
+      try {
       // What they are looking at on the Idea Board: taken first, before sending changes
       // the board (the conversation card appears, a new conversation's board takes over):
       // as they started speaking, or now as they send (whiteboard.js takeView).
@@ -7752,8 +7824,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // another company) is pressed used to finish in whatever was on screen: its board
       // steps were drawn on the new blank board and its reply joined the new
       // conversation. Now it finishes where it was asked; the server keeps it there.
+      if (chatEpoch !== turnEpoch) return;
+      if (!chatState.sessionId) {
+        // The new conversation could not be started: say so, and keep the words in the box.
+        var startError = document.getElementById("chatError");
+        startError.textContent = "Couldn't start a new conversation. Check your connection and try again — your message is still in the box.";
+        startError.classList.remove("hidden");
+        return;
+      }
       const turnSession = chatState.sessionId;
-      const turnEpoch = chatEpoch;
       // Still the conversation on screen in this tab? (Never bz_session_id: every tab
       // shares it, so another tab opening Talk would hide this tab's reply.)
       const turnIsCurrent = function () { return chatEpoch === turnEpoch && chatState.sessionId === turnSession; };
@@ -7775,6 +7854,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       setChatMascot("08-thinking");
 
       // Add user message
+      announceChatReply("");
       chatState.messages.push({ role: "user", content: text });
       renderChatMessages();
 
@@ -7956,6 +8036,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             resp = await postOnce(); // bounded: exactly one retry, same attemptId
           }
           data = await resp.json();
+          if (!resp.ok) {
+            var responseError = new Error((data && data.error) || "The turn failed.");
+            responseError.status = resp.status;
+            responseError.code = data && data.code;
+            throw responseError;
+          }
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         }
 
@@ -7992,8 +8078,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             renderSlotChecklist();
           }
           paintContext(data.context);
-          document.getElementById("chatError").textContent = data.error || "Something went wrong.";
           document.getElementById("chatError").classList.remove("hidden");
+          document.getElementById("chatError").textContent = data.error || "Something went wrong.";
           chatState.messages.push({
             role: "assistant",
             content: "Sorry about that — I couldn't process your message. Please try again.",
@@ -8027,6 +8113,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           choice: data.choice || null,
         };
         chatState.messages.push(replyMsg);
+        announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
 
         // Update slots if present
@@ -8099,13 +8186,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!metrics.spoken && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) maybeSpeak(data);
 
       } catch (err) {
+        if (!turnIsCurrent()) return;
         setChatMascot("18-unimpressed");
+        if (!input.value) input.value = text;
+        if (err && (err.status === 401 || err.code === "signed_out")) chatState._signedOut = true;
+        // Shown before its words change, so the alert region announces them.
+        document.getElementById("chatError").classList.remove("hidden");
         document.getElementById("chatError").textContent =
+          err && (err.status === 401 || err.code === "signed_out") ? "Please sign in again to continue. Your message is in the box." :
+          err && (err.status === 402 || err.status === 429) ? "Your Honey Drops or usage allowance is unavailable. Check your plan and try again." :
           err && err.name === "TimeoutError"
             ? "BeeZilla took too long on that one. Try again — or pick a faster agent."
             : "Couldn't reach the server. Check your connection and try again.";
-        document.getElementById("chatError").classList.remove("hidden");
+        var errorBox = document.getElementById("chatError");
+        if (err && (err.status === 401 || err.code === "signed_out" || err.status === 402 || err.status === 429)) {
+          var action = document.createElement("a");
+          action.href = (err.status === 401 || err.code === "signed_out") ? "/buzzy/landing" : "/buzzy/wallet";
+          action.textContent = (err.status === 401 || err.code === "signed_out") ? " Sign in" : " View Honey Drops";
+          errorBox.appendChild(action);
+        }
+        errorBox.classList.remove("hidden");
       } finally {
+        clearInterval(elapsedTimer);
+        if (thinkingEl.parentNode) thinkingEl.parentNode.removeChild(thinkingEl);
+        if (myTurn === voice.turnSeq && window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
         // A turn that was interrupted keeps draining its SSE stream, so it can
         // land here AFTER the next turn has already started. Only the newest
         // turn owns the shared state; a stale finally that cleared it re-armed
@@ -8127,6 +8231,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           }
         }
       }
+      } finally { chatSendInFlight = false; }
     }
 
     // ── Plan handed over from Orchestrate ──────────────────────────
@@ -8639,7 +8744,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Moved on while it was loading (another conversation opened, New conversation, a
         // new message): what was asked for is no longer wanted.
         if (mine !== openSeq || chatEpoch !== ep || (stillWanted && !stillWanted())) return;
-        if (s.id !== chatState.sessionId) chatEpoch++;
+        if (s.id !== chatState.sessionId) advanceChatEpoch();
         chatState.sessionId = s.id;
         syncAgentFor(typeof data.agentId === "string" ? data.agentId : null);
         chatState.pendingPictureIds = [];
@@ -8740,12 +8845,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }),
       }).then(function (r) {
         if (r.status === 401) { window.location.href = "/buzzy/landing"; throw new Error("signed_out"); }
-        return r.json();
+        return r.json().then(function (data) {
+          if (!r.ok || !data || !data.session || typeof data.session.id !== "string" || !data.session.id.trim()) {
+            var err = new Error("new session failed");
+            err.detail = data && typeof data.error === "string" ? data.error : "";
+            throw err;
+          }
+          return data;
+        });
       }).then(function (data) {
         const s = data.session;
         // The board follows the conversation (voice-stage.js reads bz_session_id).
         try { if (s && s.id) localStorage.setItem("bz_session_id", s.id); else localStorage.removeItem("bz_session_id"); } catch (_) {}
-        chatEpoch++;
+        advanceChatEpoch();
         chatState = {
           jobId: null,
           sessionId: s ? s.id : null,
@@ -8775,9 +8887,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return s;
       }).catch(function (e) {
         if (e && e.message === "signed_out") return null;
-        document.getElementById("chatError").textContent =
-          "Couldn't start a new chat. Try again in a moment.";
-        document.getElementById("chatError").classList.remove("hidden");
+        var error = document.getElementById("chatError");
+        error.classList.remove("hidden");
+        error.textContent = "Couldn't start a new chat. " +
+          (e && e.detail ? e.detail + " " : "") + "Try again in a moment.";
         return null;
       });
     }
@@ -8860,7 +8973,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         chatState.sessionId = null;
         chatState.jobId = null;
         chatState.jobContext = null;
-        chatEpoch++;
+        advanceChatEpoch();
         // A different company cannot keep the old company's job in the address.
         bzJobUrl();
         chatState.slots = {};
