@@ -478,15 +478,21 @@ const PAST_FORMS = new Set<string>([
   "sent", "wrote", "made", "told", "got", "took", "ran", "built", "found", "paid", "bought", "gave", "did", "went", "came", "chose", "sold",
 ]);
 const STEP_VERB = /\b(?:first(?:ly)?|then|next|after that|finally|lastly)\s*,?\s+(?:you\s+|we\s+|it\s+|i\s+|and\s+)?([a-z]+)/g;
+// Spelled the same in the past ("first you read my email, then read my reply, then sent it"):
+// past only beside a step that is plainly past (review, OpenAI gpt-6.1-terra).
+const SAME_IN_PAST = new Set(["read", "put", "set", "cut", "let", "hit", "quit", "split", "spread", "cast", "broadcast"]);
 function narrated(t: string): boolean {
   if ((t.match(NARRATED) ?? []).length >= 2) return true;
-  let past = 0;
-  for (const m of t.matchAll(STEP_VERB)) if (PAST_FORMS.has(m[1]!)) past++;
-  return past >= 2;
+  let past = 0, either = 0;
+  for (const m of t.matchAll(STEP_VERB)) {
+    if (PAST_FORMS.has(m[1]!)) past++;
+    else if (SAME_IN_PAST.has(m[1]!)) either++;
+  }
+  return past >= 2 || (past >= 1 && past + either >= 2);
 }
 // A lesson or a back-and-forth with the person, not work to hand off ("…tell me what is wrong, and
 // then I will try again").
-const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain (?:it |this |that )?(?:to me|why|how|what i|what's wrong|my mistakes?)|quiz me|test me|correct me|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
+const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain (?:it |this |that )?(?:to me|why|how|what i|what's wrong|my mistakes?)|explain\b[^.,;!?]{1,40}?\bto me|quiz me|test me|correct me|my (?:answers?|guess|attempt)|(?:another|the next|a new) (?:question|problem|exercise)|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
 /** Steps in order are a flow with a hand-off, the person's check or a schedule — or three steps of work that isn't a lesson. */
 function orderedWork(t: string): boolean {
   if (narrated(t) || BACK_AND_FORTH.test(t)) return false;

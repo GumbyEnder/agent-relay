@@ -153,6 +153,9 @@ console.log("Any bot builds it");
     "every monday i pulled the numbers and then i emailed them",
     // Third review round.
     "First you checked my email, then sent a reply, then filed it.",
+    // Fourth review round.
+    "First you read my email, then read my reply, then sent it.",
+    "First you check my answer, then explain the error to me, then send me another question.",
   ];
   for (const words of notFlows) check(`not a flow: ${words}`, !isBuild(words) && !isBuild(words, "Code Monkey"));
   // The name only counts at the front, as the one spoken to.
@@ -168,6 +171,8 @@ console.log("Any bot builds it");
   check("\"a flow where it is writing a draft and making a summary\" (writing, making)", isBuild("A flow where it is writing a draft and making a summary"));
   check("\"first you research my leads, then you write personalized pitches, and then you revise them\" (three steps of work)",
     isBuild("First you research my leads, then you write personalized pitches, and then you revise them"));
+  check("\"first you read my inbox, then sort it, then send me a summary\" (read as a step to do)",
+    isBuild("First you read my inbox, then sort it, then send me a summary"));
   check("\"first you research my leads, then explain their needs, and then write personalized pitches\" (explain is work here)",
     isBuild("First you research my leads, then explain their needs, and then write personalized pitches."));
   check("…but a lesson is still a lesson (\"…then you tell me what is wrong, and then I will try again\")",
