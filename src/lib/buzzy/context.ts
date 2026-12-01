@@ -33,15 +33,13 @@ export function compactHistory(
   budgetTokens: number,
   keepLast = 6,
 ): CompactionResult {
-  if (history.length <= keepLast + 1) {
-    return { messages: history, compacted: false, droppedCount: 0 };
-  }
   const estimate = estimateTokens(history);
   if (estimate <= budgetTokens) {
     return { messages: history, compacted: false, droppedCount: 0 };
   }
   const keepFirst = history[0];
-  const keptLast = history.slice(-keepLast);
+  const keepCount = Math.max(0, Math.min(keepLast, history.length - 1));
+  const keptLast = keepCount ? history.slice(-keepCount) : [];
   const droppedCount = history.length - 1 - keptLast.length;
   const marker = {
     role: "system",
@@ -50,7 +48,22 @@ export function compactHistory(
       `Decisions captured in the working box above are retained. If a needed detail is missing, ` +
       `ask the owner rather than guessing.]`,
   };
-  return { messages: [keepFirst, marker, ...keptLast], compacted: true, droppedCount };
+  const preferred = [keepFirst, marker, ...keptLast];
+  if (estimateTokens(preferred) <= budgetTokens) {
+    return { messages: preferred, compacted: true, droppedCount };
+  }
+  // Even the first or most recent turns can exceed the window on their own.
+  // Keep the newest text within the budget and explicitly mark the omission.
+  const maxChars = Math.max(0, Math.floor(budgetTokens * 4));
+  const notice = "[Earlier conversation summarized out or truncated to fit the window.]".slice(0, maxChars);
+  let remaining = maxChars - notice.length;
+  const recent: Array<{ role: string; content: string }> = [];
+  for (let i = history.length - 1; i >= 0 && remaining > 0; i--) {
+    const content = history[i].content.slice(-remaining);
+    recent.unshift({ ...history[i], content });
+    remaining -= content.length;
+  }
+  return { messages: [{ role: "system", content: notice }, ...recent], compacted: true, droppedCount: history.length - recent.length };
 }
 
 /**

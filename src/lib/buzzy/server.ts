@@ -75,6 +75,8 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
+import { followUpTools, echoRetryMessages, pendingToolError } from "./chatToolFollowup";
+import { claimsAudio } from "./audioClaim";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
@@ -2542,8 +2544,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // the earlier rounds' results. Files its jobs downloaded may be handed on by the next one.
     let carried: Array<{ role: string; content: string }> = [];
     const turnFiles: string[] = [];
+    let lastFollowUpMessages = messages;
     for (let iteration = 0; iteration < toolMax && reply.toolCalls.length > 0; iteration++) {
-      const followUpMessages: Array<{ role: string; content: string }> = [...messages, ...(browserTurn ? carried : [])];
+      const followUpMessages: Array<{ role: string; content: string }> = [...messages, ...carried];
       followUpMessages.push({ role: "assistant", content: reply.content || "" });
       for (const tc of reply.toolCalls) {
         // A declared-but-withheld tool gets a REASON, never the dead phrase
@@ -3139,8 +3142,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // browser turn BeeZilla's browser stays on hand after a result, up to toolMax rounds — and only
       // it: a website's words are in the conversation now, so nothing that reads or searches the web
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
-      if (browserTurn) carried = followUpMessages.slice(messages.length);
-      const laterTools = browserTurn ? (loopTools as Array<{ function?: { name?: string } }>).filter((t) => t?.function?.name === "use_browser") : [];
+      carried = followUpMessages.slice(messages.length);
+      lastFollowUpMessages = followUpMessages;
+      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name));
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
     }
     // ── Guard: a tool name is not an answer ────────────────────────────
@@ -3154,16 +3158,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
       reply = await chatCompletionFull(
-        [
-          ...messages,
-          { role: "assistant", content: reply.content },
-          {
-            role: "user",
-            content:
-              "That was a tool artifact, not an answer. Reply to the person now, in your own words, " +
-              "using what the tools returned. No tool names, no bare URLs, no JSON.",
-          },
-        ],
+        echoRetryMessages(lastFollowUpMessages, reply.content),
         { model: routedModel, maxTokens: 1200 },
       );
       if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
@@ -3201,8 +3196,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         { model: routedModel, maxTokens: 4096 },
       );
     }
-    // Limit-trip rule: if we exited on iterations with tool calls still pending,
-    // reply.content holds the model's last text — surface it as-is below. Never silent.
+    const limitError = pendingToolError(reply.toolCalls, reply.content);
+    if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
   } catch (err) {
     console.error("[buzzy/chat] LLM request failed:", err instanceof Error ? err.message : err);
     return {
@@ -3296,17 +3291,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Sentence-level, because the claim rarely uses the verb we expect: "The track
   // is in your Library." has no create/save verb at all, yet it is the exact
   // sentence a user saw while the Library held no audio.
-  const AUDIO_NOUN = /\b(track|song|audio|mp3|music|beat|instrumental|pad|loop|melody|score|jingle|soundscape|soundtrack|composition|remix|stem)\b/i;
-  // Progress is a delivery claim too. "I'm generating the music now. Once it's
-  // done, I'll share the file." was said three times in a row while nothing was
-  // generating, and the owner sat waiting — the same lie in a friendlier tense.
-  const AUDIO_DELIVERY =
-    /\b(library|saved|ready|generated|created|made|rendered|attached|downloading|player|generating|composing|rendering|producing|working on|in progress|almost|shortly|on its way|coming up)\b/i;
-  const AUDIO_DENIAL = /\b(can'?t|cannot|unable|not configured|no music tool|did not|didn'?t|won'?t|no audio)\b/i;
-  const claimsAudio = (text: string): boolean =>
-    text
-      .split(/(?<=[.!?])\s+/)
-      .some((sentence) => AUDIO_NOUN.test(sentence) && AUDIO_DELIVERY.test(sentence) && !AUDIO_DENIAL.test(sentence));
   let finalReply = guardedReply;
   const DENIES_AUDIO_RE =
     /\b(can(?:no|')t|cannot|unable to|not able to)\b[^.\n]{0,40}\b(save|create|generate|make|produce|render)\b[^.\n]{0,30}\b(audio|music|song|track|mp3)\b/i;

@@ -55,6 +55,7 @@
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { jobAccess } from "./jobAccess";
+import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
@@ -1927,11 +1928,12 @@ export default defineEventHandler(async (event) => {
 
     let body: Record<string, unknown> = {};
     try {
-      const parsed = await event.req.json();
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
+      body = await readChatBody(event.req);
+    } catch (err) {
+      if (err instanceof ChatBodyTooLarge) {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "This message is too large. Please shorten it and try again.", code: "message_too_large" };
       }
-    } catch {
       /* empty body → bad_request from chatLoop */
     }
 
