@@ -71,6 +71,7 @@ import {
   stateFromColumn,
   slicesToRelease,
   authorizedByWords,
+  doorFor,
   providerOf,
   reviewIsIndependent,
   PROOF_WORDS,
@@ -304,7 +305,12 @@ export async function startCodeProject(sql: Sql, userId: string, input: StartInp
   const reviewerProvider = providerOf(REVIEW_HARNESS(), process.env.BZ_CODE_REVIEW_PROVIDER);
   const now = new Date().toISOString();
   // Only the owner's own words can authorize a point of no return — never the card the model wrote.
-  const authorizedFor = (s: Slice) => (s.door === "one-way" ? authorizedByWords(ownerWords, s.doorKind) : null);
+  const authorizedFor = (s: Slice) => {
+    if (s.door !== "one-way") return null;
+    const kinds = doorFor(s).kinds ?? (s.doorKind ? [s.doorKind] : []);
+    const approvals = kinds.map((kind) => authorizedByWords(ownerWords, kind));
+    return kinds.length && approvals.every(Boolean) ? approvals.join(" ") : null;
+  };
   const publishWords = slices.map((s) => (s.doorKind === "publish" ? authorizedFor(s) : null)).find(Boolean) ?? null;
 
   const jobId = `job_${shortId()}`;
@@ -412,8 +418,13 @@ async function reviewVerdict(reviewMissionId: string | undefined): Promise<"pass
 /** Is this one-way step's point of no return already authorized — by the owner's words or the project's launch policy? */
 function authorizedNow(link: CodeMonkeyLink, s: LinkedSlice): boolean {
   if (s.door !== "one-way") return false;
-  if (s.authorizedBy) return true;
-  return s.doorKind === "publish" && link.launch?.authorized === true;
+  const kinds = doorFor(s).kinds ?? (s.doorKind ? [s.doorKind] : []);
+  const words = link.source?.words ?? s.authorizedBy ?? "";
+  return kinds.length > 0 && kinds.every((kind) => {
+    if (authorizedByWords(words, kind)) return true;
+    return kind === "publish" && link.launch?.authorized === true &&
+      (link.launch.source !== "your words" || !!authorizedByWords(link.launch.evidence, "publish"));
+  });
 }
 
 async function goAhead(s: LinkedSlice, note: string): Promise<boolean> {
@@ -553,7 +564,7 @@ export async function advanceCodeProject(sql: Sql, userId: string, jobId: string
       changed = true;
     }
 
-    if (s.door === "one-way" && authorizedNow(link, s)) {
+    if (s.door === "one-way" && s.reviewed === "pass" && authorizedNow(link, s)) {
       if (!mayStartWork) {
         heldForBudget = true;
         continue;
@@ -626,7 +637,7 @@ async function projectView(
     const review = s.reviewMissionId ? await mission(s.reviewMissionId) : null;
     let state = stateFromColumn(column);
     const reviewSettled = s.reviewed === "pass" || s.reviewed === "not-available";
-    const ownerTurn = column === "review" && !s.goAhead && policy.ownerLooks && reviewSettled && !authorizedNow(link, s);
+    const ownerTurn = column === "review" && !s.goAhead && policy.ownerLooks && reviewSettled && (s.reviewed === "not-available" || !authorizedNow(link, s));
     if (call || ownerTurn) state = "needs-you";
     views.push({
       key: s.key,
@@ -676,7 +687,7 @@ export type OwnerAction =
 
 /** The things a person can do in the workshop. Everything else moves on its own. */
 export async function ownerActs(sql: Sql, userId: string, jobId: string, action: OwnerAction, ownerName = "owner"): Promise<{ ok: boolean; error?: string }> {
-  const link = await loadLink(sql, userId, jobId);
+  let link = await loadLink(sql, userId, jobId);
   if (!link) return { ok: false, error: "not_found" };
   if (action.kind === "add-budget") {
     // Only the owner raises the ceiling, one tap at a time; nothing else can.
@@ -694,13 +705,30 @@ export async function ownerActs(sql: Sql, userId: string, jobId: string, action:
     const r = await boardOps.reply(action.callId, text, ownerName);
     return { ok: r.ok };
   }
-  const s = link.slices.find((x) => x.key === action.sliceKey);
+  let s = link.slices.find((x) => x.key === action.sliceKey);
   if (!s) return { ok: false, error: "not_found" };
-  const m = await mission(s.missionId);
+  let m = await mission(s.missionId);
   if (!m || m.column !== "review") return { ok: false, error: "not_waiting_for_you" };
   // A go-ahead or a redo starts paid work: not past the owner's own ceiling. (Accepting
   // finished work is free and always allowed.)
   const startsWork = action.kind === "not-yet" || s.door === "one-way";
+  if (startsWork) {
+    // Count newly delivered work before making the budget decision.
+    link = await loadLink(sql, userId, jobId);
+    if (!link) return { ok: false, error: "not_found" };
+    s = link.slices.find((x) => x.key === action.sliceKey);
+    if (!s) return { ok: false, error: "not_found" };
+    m = await mission(s.missionId);
+    if (!m || m.column !== "review") return { ok: false, error: "not_waiting_for_you" };
+    const spend = link.spend ?? emptySpend();
+    for (const slice of link.slices) {
+      const builder = await mission(slice.missionId);
+      if (builder && (builder.column === "review" || builder.column === "done")) countDelivery(spend, builder.id, builder.delivery, builder.usage);
+      const reviewer = slice.reviewMissionId ? await mission(slice.reviewMissionId) : null;
+      if (reviewer && (reviewer.column === "review" || reviewer.column === "done")) countDelivery(spend, reviewer.id, reviewer.delivery, reviewer.usage);
+    }
+    link.spend = spend;
+  }
   const ceiling = budgetView(link.budget, link.spend);
   if (startsWork && ceiling && ceiling.verdict !== "allow") return { ok: false, error: "budget_used_up" };
   if (action.kind === "looks-right" && s.door === "one-way" && s.reviewed !== "pass" && s.reviewed !== "not-available") return { ok: false, error: "not_waiting_for_you" };

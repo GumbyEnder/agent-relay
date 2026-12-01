@@ -238,10 +238,10 @@ const ONE_WAY_SIGNALS: [RegExp, string, DoorKind][] = [
 ];
 
 /** Code decides the door from the slice's own words; the model's hint can only add caution. */
-export function doorFor(slice: Pick<SliceInput, "title" | "shows" | "doneWhen" | "oneWayHint">): { door: Door; why: string; kind?: DoorKind } {
+export function doorFor(slice: Pick<SliceInput, "title" | "shows" | "doneWhen" | "oneWayHint">): { door: Door; why: string; kind?: DoorKind; kinds?: DoorKind[] } {
   const text = [slice.title, slice.shows, ...(slice.doneWhen || []).map((c) => c.text)].join(" \n ");
   const hits = ONE_WAY_SIGNALS.filter(([re]) => re.test(text));
-  if (hits.length) return { door: "one-way", why: [...new Set(hits.map((h) => h[1]))].join("; "), kind: hits[0][2] };
+  if (hits.length) return { door: "one-way", why: [...new Set(hits.map((h) => h[1]))].join("; "), kind: hits[0][2], kinds: [...new Set(hits.map((h) => h[2]))] };
   if (slice.oneWayHint) return { door: "one-way", why: "Code Monkey flagged it as hard to undo", kind: "flagged" };
   return { door: "two-way", why: "" };
 }
@@ -271,7 +271,10 @@ export function authorizedByWords(words: string, kind: DoorKind | undefined): st
   for (const e of t.slice(0, m.index).matchAll(/[.!?](\s|$)/g)) from = (e.index ?? 0) + 1;
   const after = /[.!?](\s|$)/.exec(t.slice(m.index + m[0].length));
   const end = after ? m.index + m[0].length + (after.index ?? 0) + 1 : t.length;
-  return t.slice(from, end).trim().slice(0, 240);
+  const sentence = t.slice(from, end).trim();
+  // Ambiguous, conditional, quoted, or negated language is not a go-ahead.
+  if (/[?"“”‘’]/.test(sentence) || /(?:^|\s)'[^']+'(?:\s|[.,!?]|$)/.test(sentence) || /\b(?:not|never|no|neither|nor|cannot|can't|don't|dont|won't|wont|shouldn't|mustn't|until|unless|if|without|avoid|stop|wait|ask|permission|approve|approval|maybe|perhaps|possibly|might|could|consider)\b/i.test(sentence)) return null;
+  return sentence.slice(0, 240);
 }
 
 // ── Who reviews: a different company than the one that built it ───────
