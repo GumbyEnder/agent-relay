@@ -55,7 +55,6 @@
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { jobAccess } from "./jobAccess";
-import { assetResponsePolicy } from "./assetPolicy";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
@@ -94,6 +93,7 @@ import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getS
 import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
+import { assetResponsePolicy } from "./assetPolicy";
 import { getProfile, saveProfile, reuseDefaults, PROFILE_FIELDS } from "./profile";
 import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
