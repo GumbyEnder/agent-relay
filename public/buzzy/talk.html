@@ -6073,6 +6073,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.paused = false;
       saveListenPref(false);
       stopListening();
+      // Audio still arriving for this reply is dropped, not played after Stop.
+      voice.cutTurn = voice.turnSeq;
       stopSpeaking();
       // The switch is ONE state: ending voice also ends spoken replies.
       if (voice.replies) { voice.replies = false; saveVoicePref(false); }
