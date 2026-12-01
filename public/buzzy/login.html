@@ -223,17 +223,20 @@
       }
       function currentEmail() { return (email.value || "").trim().toLowerCase(); }
       function validEmail(addr) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr); }
+      function safeNext(next) {
+        if (!next || next.charAt(0) !== "/" || next.charAt(1) === "/" || next.charAt(1) === "\\") return false;
+        try { return new URL(next, window.location.origin).origin === window.location.origin; }
+        catch (e) { return false; }
+      }
       function destination() {
         var next = params.get("next");
-        // Only same-origin paths; a login page must never be an open redirect.
-        if (next && next.charAt(0) === "/" && next.charAt(1) !== "/") return next;
-        return "/buzzy/talk";
+        return safeNext(next) ? next : "/buzzy/talk";
       }
       function enter() { window.location.replace(destination()); }
       function afterLinkURL() {
         var next = params.get("next");
         var url = "/buzzy/login?step=password";
-        if (next && next.charAt(0) === "/" && next.charAt(1) !== "/") url += "&next=" + encodeURIComponent(next);
+        if (safeNext(next)) url += "&next=" + encodeURIComponent(next);
         return url;
       }
 

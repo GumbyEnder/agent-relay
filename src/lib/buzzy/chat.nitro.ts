@@ -5199,10 +5199,18 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 409);
       return { error: "You already own this account.", code: "already_owner" };
     }
-    await sql`
+    const activated = await sql`
       UPDATE buzzy_team_members SET member_user_id = ${user.id}, status = 'active', accepted_at = now()
-      WHERE id = ${inv.member_id}
+      WHERE id = ${inv.member_id} AND status = 'invited'
+        AND EXISTS (SELECT 1 FROM buzzy_team_invites i
+          WHERE i.token = ${token} AND i.member_id = buzzy_team_members.id
+            AND i.used_at IS NULL AND i.expires_at > now())
+      RETURNING id
     `;
+    if (!activated.length) {
+      setResponseStatus(event, 409);
+      return { error: "That invitation is no longer available — ask for a new one.", code: "invite_unavailable" };
+    }
     await sql`UPDATE buzzy_team_invites SET used_at = now() WHERE token = ${token}`;
     return {
       ok: true,
@@ -5226,9 +5234,15 @@ export default defineEventHandler(async (event) => {
       return { error: deny, code: "role_denied", role: acting.role };
     }
     const rows = await sql`
-      UPDATE buzzy_team_members SET status = 'revoked', member_user_id = NULL
-      WHERE id = ${teamMember[1]} AND owner_user_id = ${acting.accountId}
-      RETURNING id, email, role
+      WITH revoked AS (
+        UPDATE buzzy_team_members SET status = 'revoked', member_user_id = NULL
+        WHERE id = ${teamMember[1]} AND owner_user_id = ${acting.accountId}
+        RETURNING id, email, role
+      ), revoked_delegations AS (
+        UPDATE buzzy_delegations SET revoked_at = now()
+        WHERE member_id IN (SELECT id FROM revoked) AND revoked_at IS NULL
+      )
+      SELECT id, email, role FROM revoked
     `;
     if (!rows.length) {
       setResponseStatus(event, 404);
