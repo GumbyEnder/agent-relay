@@ -128,8 +128,23 @@ function rowMissionUsage(raw: unknown): Mission["usage"] {
         : u.pricing_source != null
           ? String(u.pricing_source)
           : undefined,
-    raw: u,
+    // The stored blob is the agent's self-reported usage envelope. Individual
+    // missions carry up to ~90 KB of raw provider/tool chains, and the board
+    // snapshot returns every mission — 136 missions of raw was 11 MB of a
+    // 12.6 MB /api/agent/admin response. Keep the envelope only when it is
+    // small; the typed fields above are what every surface reads.
+    raw: rawUsageWithinBudget(u),
   };
+}
+
+/** Raw usage envelope, but only when it is small enough to ship per-mission. */
+const RAW_USAGE_BUDGET = 2048;
+function rawUsageWithinBudget(u: Record<string, unknown>): Record<string, unknown> | undefined {
+  try {
+    return JSON.stringify(u).length <= RAW_USAGE_BUDGET ? u : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rowMission(r: Record<string, unknown>): Mission {

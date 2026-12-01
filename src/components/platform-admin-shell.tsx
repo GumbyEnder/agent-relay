@@ -243,9 +243,11 @@ export function PlatformAdminShell() {
         <div className="flex items-center gap-2">
           <a
             href={appUrl}
-            className="hidden text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline sm:inline"
+            title="The operator app is a separate surface with its own sign-in — this admin session does not carry over"
+            className="hidden items-baseline gap-1 text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline sm:inline-flex"
           >
             Open operator app
+            <span className="text-[10px] text-fg-subtle">(separate sign-in)</span>
           </a>
           <UserButton />
         </div>
@@ -751,40 +753,65 @@ export function PlatformAdminShell() {
                           )}
                         </td>
                         <td className="px-2 py-2">
-                          <div className="flex flex-wrap gap-1">
-                            {((a.keys as Array<Record<string, unknown>>) ?? [])
-                              .slice(0, 2)
-                              .map((k) => (
-                                <Button
-                                  key={String(k.id)}
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-7 text-[10px]"
-                                  title={`Revoke ${k.keyPrefix}…`}
-                                  onClick={() => {
-                                    if (
-                                      !window.confirm(
-                                        `Revoke key ${String(k.keyPrefix)}…${String(k.keySuffix)}?`,
-                                      )
-                                    ) {
-                                      return;
-                                    }
-                                    void (async () => {
-                                      try {
-                                        await agentApi.revokeApiKey(String(k.id));
-                                        toast.message("Key revoked");
-                                        await loadAgents();
-                                      } catch (e) {
-                                        toast.error(
-                                          e instanceof Error ? e.message : "Revoke failed",
-                                        );
-                                      }
-                                    })();
-                                  }}
-                                >
-                                  Revoke key
-                                </Button>
-                              ))}
+                          <div className="flex flex-wrap items-center gap-1">
+                            {(() => {
+                              // One button per key, labelled by its prefix: two keys
+                              // used to render two identical "Revoke key" buttons, so
+                              // an operator could not tell which key they were about
+                              // to revoke (and a third key was silently hidden).
+                              const keys =
+                                (a.keys as Array<Record<string, unknown>>) ?? [];
+                              const shown = keys.slice(0, 2);
+                              return (
+                                <>
+                                  {shown.map((k) => {
+                                    const prefix = String(k.keyPrefix ?? "");
+                                    const suffix = String(k.keySuffix ?? "");
+                                    return (
+                                      <Button
+                                        key={String(k.id)}
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-7 font-mono text-[10px]"
+                                        title={`Revoke key ${prefix}…${suffix}`}
+                                        onClick={() => {
+                                          if (
+                                            !window.confirm(
+                                              `Revoke key ${prefix}…${suffix}?`,
+                                            )
+                                          ) {
+                                            return;
+                                          }
+                                          void (async () => {
+                                            try {
+                                              await agentApi.revokeApiKey(String(k.id));
+                                              toast.message("Key revoked");
+                                              await loadAgents();
+                                            } catch (e) {
+                                              toast.error(
+                                                e instanceof Error
+                                                  ? e.message
+                                                  : "Revoke failed",
+                                              );
+                                            }
+                                          })();
+                                        }}
+                                      >
+                                        {`Revoke ${prefix.slice(0, 6)}…`}
+                                      </Button>
+                                    );
+                                  })}
+                                  {keys.length > shown.length && (
+                                    <span
+                                      className="self-center text-[10px] text-fg-subtle"
+                                      title={`${keys.length - shown.length} more key(s) not shown`}
+                                    >
+                                      +{keys.length - shown.length}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                         </td>
                       </tr>
