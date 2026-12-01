@@ -44,6 +44,7 @@ import {
 import { canManageBoardKeys, parseEmailList, type OperatorCapability } from "./auth/roles";
 import { policyFromEnv, staleSummary } from "./stale-heartbeat";
 import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
+import { connectSnippet, ensureWelcomeBoard } from "./welcomeBoard.server";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
@@ -1862,6 +1863,19 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       const includeArchived =
         url.searchParams.get("archived") === "1" ||
         url.searchParams.get("include_archived") === "1";
+      // #222: the first time an account looks at its boards, it has one — with
+      // three jobs on it. Idempotent by project id, so every later visit costs one
+      // indexed read. Never for an admin: they open other people's boards.
+      if (ctx.authRequired && ctx.user && ctx.role !== "admin") {
+        try {
+          // The session carries an id and an email, not a name: naming the board after
+          // an email local part would be a guess about a person, so it is "My board".
+          await ensureWelcomeBoard(ctx.user.id);
+        } catch (e) {
+          // A seed that fails must not take the board list down with it.
+          console.error("[welcome-board] could not seed:", (e as Error).message);
+        }
+      }
       const boards =
         ctx.authRequired && ctx.user
           ? await boardOps.listProjects({
@@ -1877,6 +1891,22 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
           ? boards
           : boards.filter((b) => agentScope.includes(b.id));
       return json({ ok: true, boards: scoped, projects: scoped });
+    }
+
+    // GET /connect?board=<id> — the three commands that put an agent on that board.
+    // The empty state renders these same strings from this one place, so a page
+    // cannot drift from the protocol the API documents.
+    if (parts.length === 1 && parts[0] === "connect" && req.method === "GET") {
+      const ctx = await loadOperatorContext(req);
+      if (!ctx.user) return err(401, "Sign in required", "signed_out");
+      const boardId = (url.searchParams.get("board") ?? url.searchParams.get("project_id") ?? "").trim();
+      if (!boardId) return err(400, "board is required", "bad_request");
+      const project = await boardOps.getProject(boardId);
+      if (!project) return err(404, "board not found", "not_found");
+      if (project.ownerUserId !== ctx.user.id && ctx.role !== "admin") {
+        return err(403, "This board belongs to someone else", "forbidden");
+      }
+      return json({ ok: true, boardId, snippet: connectSnippet(url.origin, boardId) });
     }
     if (
       parts.length === 1 &&
