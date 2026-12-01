@@ -45,6 +45,7 @@ import { canManageBoardKeys, parseEmailList, type OperatorCapability } from "./a
 import { policyFromEnv, staleSummary } from "./stale-heartbeat";
 import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
 import { connectSnippet, ensureWelcomeBoard } from "./welcomeBoard.server";
+import { checkArtifacts, evidenceNote } from "./deliveryEvidence";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
@@ -649,6 +650,33 @@ function projectRef(
 function strArr(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   return v.filter((x): x is string => typeof x === "string");
+}
+
+/**
+ * Deliver, then record what the artifacts did (#223).
+ *
+ * The check runs after the delivery has already been accepted, so a broken link
+ * can never fail someone's work; it writes a mission comment only when something
+ * was actually wrong. A failure to check is logged and swallowed — evidence is a
+ * courtesy to the person reading the board, not a dependency of delivering.
+ */
+async function deliverWithEvidence(
+  missionId: string,
+  agent: string,
+  summary: string,
+  artifacts: string[],
+  usage: import("./types").MissionUsage | null,
+) {
+  const result = await boardOps.deliver(missionId, agent, summary, artifacts, usage);
+  if ((result as { ok?: boolean }).ok !== false && artifacts.length) {
+    try {
+      const note = evidenceNote(await checkArtifacts(artifacts));
+      if (note) await boardOps.comment(missionId, agent, note);
+    } catch (e) {
+      console.error("[delivery-evidence] could not record:", (e as Error).message);
+    }
+  }
+  return result;
 }
 
 function parseUsage(raw: unknown): import("./types").MissionUsage | null {
@@ -1371,13 +1399,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         if (!summary.trim()) return err(400, "summary is required", "bad_request");
         const usage = parseUsage(body.usage ?? body.usage_report);
         return fromEngine(
-          await boardOps.deliver(
-            id,
-            agent,
-            summary,
-            strArr(body.artifacts) ?? [],
-            usage,
-          ),
+          await deliverWithEvidence(id, agent, summary, strArr(body.artifacts) ?? [], usage),
         );
       }
       return err(404, `Unknown verb: ${verb}`);
@@ -3024,13 +3046,7 @@ async function handleAction(
     if (!summary.trim()) return err(400, "summary is required", "bad_request");
     const usage = parseUsage(body.usage ?? body.usage_report);
     return fromEngine(
-      await boardOps.deliver(
-        missionId!,
-        agent!,
-        summary,
-        strArr(body.artifacts) ?? [],
-        usage,
-      ),
+      await deliverWithEvidence(missionId!, agent!, summary, strArr(body.artifacts) ?? [], usage),
     );
   }
 
