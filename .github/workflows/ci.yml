@@ -257,6 +257,38 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/code-monkey-strip-server.log; fi
           exit "$probe_rc"
 
+      # The drop strip is Talk's own and rides on <body> above every page; the page wrapper
+      # (nav.js ensurePageWrapper) must leave it there on a full Talk load, not pull it into
+      # #bzPage, where a soft navigation stashes it with the page. The old bug was a strip
+      # inside #bzPage at chrome-h + 14, and it came back once because nothing ran this probe.
+      - name: Probe — the drop strip stays on <body> on a full Talk load, and Talk's shell survives
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8256 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8256 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8256 \
+            BETTER_AUTH_SECRET=ci-soft-nav-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/soft-nav-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8256/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-soft-nav.mjs http://127.0.0.1:8256
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/soft-nav-server.log; fi
+          exit "$probe_rc"
+
       # Fourth of the same shape: the Hive is where one of the person's agents asks BeeZilla,
       # and where BeeZilla asks one of them by name. The probe was already in scripts/ and
       # wired to nothing — the trap the three probes above exist to close. stand-in-model.mjs

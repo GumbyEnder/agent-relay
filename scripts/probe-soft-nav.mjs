@@ -84,6 +84,21 @@ const sketchState = () => page.evaluate(() => ({
     .filter((n) => !n.closest("#bzPage, #bzPageCache") && !n.closest(".bz-talk-own")).length,
 }));
 
+// A full load of Talk runs nav.js's page wrapper with the drop strip already on <body>.
+// The strip is Talk's own and sits above the page: it must stay a child of <body>, not
+// be pulled into #bzPage (where a soft navigation stashes it with the page).
+await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
+await page.waitForFunction(() => window.BeeZillaShell && document.getElementById("bzChrome"));
+await page.waitForFunction(() => document.querySelector(".bz-dropstrip"));
+const talkStrip = await page.evaluate(() => {
+  const s = document.querySelector(".bz-dropstrip");
+  return {
+    own: s.classList.contains("bz-talk-own"),
+    parent: s.parentElement ? (s.parentElement.id || s.parentElement.tagName) : null,
+    inPage: Boolean(s.closest("#bzPage, #bzPageCache")),
+  };
+});
+
 await page.goto(`${ORIGIN}/buzzy/sketch`, { waitUntil: "load" });
 await page.waitForFunction(() => window.BeeZillaShell && document.getElementById("bzChrome"));
 await hop("/buzzy/talk");
@@ -97,8 +112,9 @@ const fbOnLibrary = await feedbackOpens();
 await context.close();
 if (!process.env.BZ_PROBE_CDP) await browser.close();
 
-const result = { origin: ORIGIN, sketch, feedback: { sketch: fbOnSketch, talk: fbOnTalk, library: fbOnLibrary }, pageErrors: errors };
+const result = { origin: ORIGIN, talkStrip, sketch, feedback: { sketch: fbOnSketch, talk: fbOnTalk, library: fbOnLibrary }, pageErrors: errors };
 console.log(JSON.stringify(result, null, 2));
-const pass = sketch.board >= 200 && sketch.talkStrays === 0 && fbOnSketch && fbOnTalk && fbOnLibrary;
+const pass = talkStrip.own && talkStrip.parent === "BODY" && !talkStrip.inPage &&
+  sketch.board >= 200 && sketch.talkStrays === 0 && fbOnSketch && fbOnTalk && fbOnLibrary;
 console.log("VERDICT:", pass ? "PASS" : "FAIL");
 process.exit(pass ? 0 : 1);
