@@ -86,6 +86,7 @@
     "test:first-agent": "npx tsx scripts/test-first-agent.ts",
     "test:evidence": "npx tsx scripts/test-delivery-evidence.ts",
     "test:operator-digest": "npx tsx scripts/test-operator-digest.ts",
+    "probe:digest-switch": "node scripts/probe-digest-switch.mjs",
     "test:talk-box": "node scripts/test-talk-box.mjs",
     "tui": "npm --prefix apps/tui run dev",
     "tui:status": "npm --prefix apps/tui run status",

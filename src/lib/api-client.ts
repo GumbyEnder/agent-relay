@@ -106,6 +106,12 @@ export const agentApi = {
       "/me/prefs",
       patch,
     ),
+  // #224 operator mail. The answer is the SERVER's stored value, not the one we
+  // sent, so a switch bound to `saved.enabled` never lies after a reload.
+  getDigestPrefs: () =>
+    req<{ ok: true; enabled: boolean; week: string }>("GET", "/ops/digest/prefs"),
+  setDigestPrefs: (enabled: boolean) =>
+    req<{ ok: true; enabled: boolean }>("POST", "/ops/digest/prefs", { enabled }),
 
   board: (projectId?: string | null) => {
     // null / "all" / "*" → every board the operator can access
