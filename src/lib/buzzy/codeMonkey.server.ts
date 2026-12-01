@@ -703,6 +703,7 @@ export async function ownerActs(sql: Sql, userId: string, jobId: string, action:
   const startsWork = action.kind === "not-yet" || s.door === "one-way";
   const ceiling = budgetView(link.budget, link.spend);
   if (startsWork && ceiling && ceiling.verdict !== "allow") return { ok: false, error: "budget_used_up" };
+  if (action.kind === "looks-right" && s.door === "one-way" && s.reviewed !== "pass" && s.reviewed !== "not-available") return { ok: false, error: "not_waiting_for_you" };
   if (action.kind === "looks-right") {
     if (s.door === "one-way") {
       // Approving a one-way step is the go-ahead for the part it held back. Approving

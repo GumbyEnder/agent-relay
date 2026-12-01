@@ -12,16 +12,22 @@ export interface DueJob {
   company_id: string | null;
   name: string;
   prompt: string;
+  cadence: string;
 }
 
 /** Jobs due to run now. */
 export async function dueScheduledJobs(sql: any, limit = 5): Promise<DueJob[]> {
   return (await sql`
-    SELECT id, user_id, company_id, name, prompt
-    FROM buzzy_scheduled_jobs
-    WHERE enabled = true AND next_run_at <= now()
-    ORDER BY next_run_at ASC
-    LIMIT ${limit}
+    UPDATE buzzy_scheduled_jobs AS job
+    SET next_run_at = now() + interval '30 minutes', updated_at = now()
+    WHERE job.id IN (
+      SELECT id FROM buzzy_scheduled_jobs
+      WHERE enabled = true AND next_run_at <= now()
+      ORDER BY next_run_at ASC
+      LIMIT ${limit}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING job.id, job.user_id, job.company_id, job.name, job.prompt, job.cadence
   `) as DueJob[];
 }
 

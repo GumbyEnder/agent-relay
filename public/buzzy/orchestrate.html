@@ -409,7 +409,7 @@
   function scheduleSave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
-      try { localStorage.setItem("bz_orch_spec", canonicalSpec(spec)); } catch (e) {}
+      try { localStorage.setItem(graphId ? "bz_orch_spec:" + graphId : "bz_orch_spec", JSON.stringify({ graphId: graphId, baseVersion: graphVersion, spec: JSON.parse(canonicalSpec(spec)) })); } catch (e) {}
     }, 400);
   }
 
@@ -1011,6 +1011,8 @@
       return;
     }
     $("#btnSave").disabled = true;
+    var savedCanon = canonicalSpec(spec);
+    var priorGraphId = graphId;
     try {
       var res = await fetch("/api/buzzy/graphs", {
         method: "POST", credentials: "same-origin",
@@ -1026,7 +1028,15 @@
       graphId = j.id;
       graphVersion = j.version;
       syncDeleteBtn();
-      if (j.spec) spec = j.spec;
+      var editedDuringSave = canonicalSpec(spec) !== savedCanon;
+      if (!editedDuringSave && j.spec) spec = j.spec;
+      if (!editedDuringSave) {
+        clearTimeout(saveTimer);
+        try {
+          localStorage.removeItem(priorGraphId ? "bz_orch_spec:" + priorGraphId : "bz_orch_spec");
+          localStorage.removeItem("bz_orch_spec:" + graphId);
+        } catch (e) {}
+      } else scheduleSave();
       lastCanon = canonicalSpec(spec);
       try { window.history.replaceState(null, "", "/buzzy/orchestrate?graph=" + encodeURIComponent(graphId)); } catch (e) {}
       verNote("saved · v" + graphVersion);
@@ -1057,21 +1067,28 @@
       sel.onchange = function () { openRevision(Number(sel.value)); };
     } catch (e) { /* offline: the working copy is still in localStorage */ }
   }
-  async function openGraph(id) {
+  async function openGraph(id, draft) {
     try {
       var res = await fetch("/api/buzzy/graphs/" + encodeURIComponent(id), { credentials: "same-origin" });
       var j = await res.json().catch(function () { return {}; });
       if (!res.ok || !j.ok || !j.graph || !j.graph.spec) {
         statusEl.textContent = res.status === 401 ? "sign in to open" : "not found";
         statusEl.className = "bad";
+        // Boot set graphId from the address before asking; a flow that is not this
+        // account's must not stay the one a later save writes to.
+        if (graphId === id && res.status !== 401) { graphId = ""; graphVersion = 0; syncDeleteBtn(); }
         return false;
       }
-      spec = j.graph.spec;
+      var recover = draft && draft.graphId === id && draft.baseVersion === j.graph.version && draft.spec && Array.isArray(draft.spec.nodes) && Array.isArray(draft.spec.edges);
+      var stale = draft && !recover;
+      spec = recover ? draft.spec : j.graph.spec;
       graphId = j.graph.id;
       graphVersion = j.graph.version;
       syncDeleteBtn();
       history = []; redo = []; selected = [];
       commit(false); fit();
+      if (!recover) clearTimeout(saveTimer);
+      if (stale) { statusEl.textContent = "Unsaved edits from an older version were not restored"; statusEl.className = "bad"; }
       verNote("v" + graphVersion);
       loadVersions();
       return true;
@@ -1128,6 +1145,7 @@
         statusEl.className = "bad";
         return;
       }
+      try { localStorage.removeItem("bz_orch_spec:" + graphId); } catch (e) {}
       graphId = ""; graphVersion = 0;
       $("#verSel").style.display = "none"; verNote("");
       try { window.history.replaceState(null, "", "/buzzy/orchestrate"); } catch (e) {}
@@ -1248,18 +1266,29 @@
   window.addEventListener("resize", function () { draw(); });
 
   // ── boot ────────────────────────────────────────────────────────────
-  var booted = null;
-  try { var raw = localStorage.getItem("bz_orch_spec"); if (raw) booted = JSON.parse(raw); } catch (e) {}
-  if (booted) { var v = validate(booted); if (v.ok) spec = v.spec; }
-  if (!spec) spec = starter();
   var params = new URLSearchParams(location.search);
   var wantGraph = params.get("graph") || params.get("job") || "";
+  var booted = null;
+  try {
+    var raw = localStorage.getItem(wantGraph ? "bz_orch_spec:" + wantGraph : "bz_orch_spec");
+    if (!raw && wantGraph) {
+      var oldRaw = localStorage.getItem("bz_orch_spec");
+      var oldDraft = oldRaw && JSON.parse(oldRaw);
+      if (oldDraft && (oldDraft.graphId === wantGraph || oldDraft.id === wantGraph)) raw = oldRaw;
+    }
+    if (raw) booted = JSON.parse(raw);
+  } catch (e) {}
+  var bootSpec = booted && (booted.spec || booted);
+  if (bootSpec && Array.isArray(bootSpec.nodes) && Array.isArray(bootSpec.edges)) { var v = validate(bootSpec); spec = v.ok ? v.spec : bootSpec; }
+  if (!spec) spec = starter();
+  if (wantGraph) graphId = wantGraph;
   window.BZ_ORCH_DEBUG = { get spec() { return spec; }, toWorld: toWorld, commit: commit, fit: fit, view: function () { return view; }, drag: function () { return drag; }, save: saveToAccount, open: openGraph, graphId: function () { return graphId; } };
   commit(false);
+  if (wantGraph) clearTimeout(saveTimer);
   fit();
   paintInspector();
   syncDeleteBtn();
-  if (!takeFromBoard() && wantGraph) openGraph(wantGraph);
+  if (!takeFromBoard() && wantGraph) openGraph(wantGraph, booted);
 
   // Recover from an old working copy that no longer validates: keep it visible rather
   // than silently replacing a person's drawing.

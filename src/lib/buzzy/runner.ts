@@ -136,6 +136,12 @@ export async function resumeRun(userId: string, runId: string): Promise<{ status
   if (run.status === "done") return { status: "done", resumedAt: -1 };
   if (run.status !== "awaiting_approval") throw new Error(`That run is ${run.status}, nothing to resume.`);
 
+  const claimed = await sql<{ id: string }>`
+    UPDATE buzzy_graph_runs SET status = 'running'
+    WHERE id = ${runId} AND user_id = ${userId} AND status = 'awaiting_approval' RETURNING id
+  `;
+  if (!claimed.length) throw new Error("That run is already being resumed.");
+
   // The gate that stopped us gets its approval recorded, and the walk continues
   // PAST it. Without this the run re-enters the same gate and waits forever.
   const done = await sql<{ node_key: string }>`
@@ -157,7 +163,6 @@ export async function resumeRun(userId: string, runId: string): Promise<{ status
     }
   }
 
-  await sql`UPDATE buzzy_graph_runs SET status = 'running' WHERE id = ${runId}`;
   const outcome = await executeFrom(userId, runId, run.spec, nextIdx < 0 ? run.spec.order.length : nextIdx);
   return { status: outcome.status, resumedAt: nextIdx };
 }
@@ -176,8 +181,9 @@ async function executeFrom(
   // Replay: any node that already succeeded contributes its stored output, so a
   // resumed run does not re-bill work it already did.
   const prior = await sql<{ node_key: string; output: unknown }>`
-    SELECT node_key, output FROM buzzy_graph_node_results
-    WHERE run_id = ${runId} AND status = 'done' AND attempt = 1
+    SELECT DISTINCT ON (node_key) node_key, output FROM buzzy_graph_node_results
+    WHERE run_id = ${runId} AND status = 'done'
+    ORDER BY node_key, attempt DESC
   `;
   for (const r of prior) {
     const text = (r.output as { text?: string } | null)?.text;
