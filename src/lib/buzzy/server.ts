@@ -3693,13 +3693,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const artJobId = jobId || sessionId || `job_${Date.now()}`;
     const artTitle = message.slice(0, 80);
     try {
-      await sql`
+      const savedJob = await sql`
         INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
         VALUES (${artJobId}, ${userId}, null, ${artTitle}, 'Deliverable ready', null,
           ${JSON.stringify({ image: renderedImage, slots: slotValues, approved: false })}::jsonb, now())
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title, status = 'Deliverable ready',
-          data = buzzy_jobs.data || EXCLUDED.data, updated_at = now()`;
+          data = buzzy_jobs.data || EXCLUDED.data, updated_at = now()
+        WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id`;
+      if (!savedJob.length) throw new Error("Job not saved");
       // buzzy_assets has no url column (0048): id, filename, rel_path. Matching on a
       // url column silently updated nothing, so the project showed no deliverables.
       const assetId = Number((renderedImage.url.match(/\/(\d+)$/) || [])[1] || 0);
@@ -3721,6 +3723,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         }
       }
     } catch (e) {
+      if (e instanceof Error && e.message === "Job not saved") throw e;
       console.error("art project record failed", (e as Error).message);
     }
   }
@@ -3742,14 +3745,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const projectData: Record<string, unknown> = { audio: renderedAudio, slots: slotValues, approved: false };
     if (renderedImage) projectData.image = renderedImage;
     try {
-      await sql`
+      const savedJob = await sql`
         INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
         VALUES (${audioJobId}, ${userId}, null, ${audioTitle}, ${audioStatus}, null,
           ${JSON.stringify(projectData)}::jsonb, now())
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title, status = EXCLUDED.status,
           data = buzzy_jobs.data || EXCLUDED.data, updated_at = now()
+        WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
       `;
+      if (!savedJob.length) throw new Error("Job not saved");
       for (const deliverable of [renderedAudio, renderedImage].filter(Boolean) as Array<{ url?: string }>) {
         const assetId = Number(String(deliverable.url || "").split("/").pop());
         if (Number.isFinite(assetId) && assetId > 0) {
@@ -3762,6 +3767,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
       response.jobId = audioJobId;
     } catch (err) {
+      if (err instanceof Error && err.message === "Job not saved") throw err;
       console.warn("[buzzy/audio-project] link failed:", err instanceof Error ? err.message : err);
     }
   }
@@ -3822,7 +3828,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // session still records a pointer to its latest item below — a pointer, not
     // identity.
     const recordId = jobId || `job_${Date.now().toString(36)}`;
-    response.jobId = recordId;
     if (previousDraft) response.previousDraft = previousDraft;
     // Title source order matters. The renderer derives its title from THIS
     // conversation; a slot may have been contaminated by an older job (the gate
@@ -3843,7 +3848,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             : slotValues.challenge && slotValues.challenge !== "skipped"
               ? slotValues.challenge
               : message;
-    await sql`
+    const savedJob = await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (
         ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
@@ -3864,7 +3869,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                      THEN EXCLUDED.data - 'artifact'
                      ELSE EXCLUDED.data END),
         updated_at = now()
+      WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
     `;
+    if (!savedJob.length) throw new Error("Job not saved");
+    response.jobId = recordId;
     // Link the conversation to the work it produced. Without this, a file made
     // from a plain conversation was reachable from the Library but the chat had
     // no pointer back to its own work item.
