@@ -11,7 +11,7 @@ import vm from 'node:vm';
 let timers = new Map(), next = 0, calls = 0, flags = [], statuses = [];
 const context = vm.createContext({
   jobId: 'job', boardState: 'ready', rasterPending: false, pendingSave: false,
-  saveTimer: null, saving: false, saveAgain: false, dirty: false, editVersion: 0, retryCount: 0,
+  saveTimer: null, saving: false, saveAgain: false, dirty: false, editVersion: 0, retryCount: 0, manualSave: false,
   retryDelays: [2000, 5000, 15000, 30000, 60000], MAX_BOARD_BYTES: 8*1024*1024,
   blockedBytes: 0, limitNote: '', statusEl: {}, document: {getElementById: () => ({})},
   boardJson: () => ({strokes:['latest']}), bodyBytes: s => s.length,
@@ -32,5 +32,5 @@ for (let i=0;i<8;i++) await Promise.resolve();
 assert.equal(calls, 2);
 assert.equal(vm.runInContext('dirty', context), false);
 assert.equal(flags.at(-1), true);
-assert.equal(statuses.at(-1), 'Board saved.');
+assert.ok(!statuses.includes('Board saved.'), 'an autosave stays quiet on the status line');
 console.log('failed save retries latest board and clears dirty only after success');
