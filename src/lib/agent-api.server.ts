@@ -43,6 +43,7 @@ import {
 } from "./auth/verify.server";
 import { canManageBoardKeys, parseEmailList, type OperatorCapability } from "./auth/roles";
 import { policyFromEnv, staleSummary } from "./stale-heartbeat";
+import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
@@ -843,6 +844,28 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     const auth = await authenticateMachine(req);
     if (auth instanceof Response) return auth;
     machineAuth = auth;
+
+    // #221 — count the request before doing the work it asks for.
+    //
+    // Placed here, after the key is resolved and before the body is read: a
+    // caller over its allowance should not get to stream a megabyte at us first.
+    // Only keyed callers are charged (see ingestQuota.server.ts): a browser
+    // session is already gated by a human login, and an open dev deployment has
+    // no key to charge.
+    const quotaKey =
+      machineAuth.type === "ark"
+        ? machineAuth.keyId
+        : machineAuth.type === "global"
+          ? "global"
+          : null;
+    const verdict = await chargeRequest(await getSql(), {
+      keyId: quotaKey,
+      // Writes charge the per-key ingest counter; reads charge only the global one.
+      write: req.method !== "GET" && req.method !== "HEAD",
+    });
+    if (!verdict.ok) {
+      return quotaResponse(verdict, corsHeaders(req.headers.get("origin")));
+    }
   }
 
   try {
@@ -1008,11 +1031,19 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /me — human session + role (agents ignore; no agent key required for same-origin)
     if (parts.length === 1 && parts[0] === "me" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
+      // #221: a caller can see the allowances its own key is spending. The state
+      // comes from the same counters the gate charges, so a client can back off
+      // on its own instead of discovering the ceiling as a 429.
+      const quota = await readQuota(
+        await getSql(),
+        machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
+      );
       return json({
         ok: true,
         authRequired: ctx.authRequired,
         user: ctx.user,
         role: ctx.role,
+        quota,
         capabilities: {
           read: checkOperatorCapability(ctx, "read").ok,
           write_board: checkOperatorCapability(ctx, "write_board").ok,
