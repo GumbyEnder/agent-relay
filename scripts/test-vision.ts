@@ -264,15 +264,27 @@ ok("two turns on the same board share one look at a new picture", async () => {
   truthy("note" in a && "note" in b && a.note === "A red bike." && b.why === "pointed", JSON.stringify([a, b]));
 });
 
+// Which picture is slow is decided by what is IN the request, never by which call it is.
+// The old form delayed "the third call" (`net.calls.length === 3`), which is a race: the
+// three looks start together, so under a loaded runner the delayed call is not reliably the
+// one the assertion is about — CI saw "one late, got 0" on an unrelated PR (#497).
+const SLOW_BODY = Buffer.from("89504e470d0a1a0b", "hex");
+const isSlowPicture = (b: any) => String(b?.messages?.[0]?.content?.[1]?.image_url?.url ?? "").includes(SLOW_BODY.toString("base64"));
+
 ok("several at once, inside a time budget: what is late is counted, not waited for", async () => {
-  const db = fakeSql([1, 2, 3].map((id) => ({ id, user: "u1", type: "image/png", body: PNG })));
-  const net = fakeFetch((b) => {
-    const isSlow = /data:image\/png/.test(b.messages[0].content[1].image_url.url) && net.calls.length === 3;
-    return { ...says("seen"), delayMs: isSlow ? 400 : 5 };
-  });
-  const r = await V.lookAtPictures(db.sql, "u1", [{ id: 1, why: "connected" }, { id: 2, why: "connected" }, { id: 3, why: "connected" }], { budgetMs: 150, fetchImpl: net.f });
+  const db = fakeSql([
+    { id: 1, user: "u1", type: "image/png", body: PNG },
+    { id: 2, user: "u1", type: "image/png", body: PNG },
+    { id: 3, user: "u1", type: "image/png", body: SLOW_BODY },
+  ]);
+  // One picture takes five seconds — longer than any budget here by more than an order of
+  // magnitude — so no amount of scheduling jitter can make it look "in time".
+  const net = fakeFetch((b) => ({ ...says("seen"), delayMs: isSlowPicture(b) ? 5000 : 5 }));
+  const r = await V.lookAtPictures(db.sql, "u1", [{ id: 1, why: "connected" }, { id: 2, why: "connected" }, { id: 3, why: "connected" }], { budgetMs: 300, fetchImpl: net.f });
   eq(r.looks.length + r.late, 3, "every picture is either seen or counted late:");
-  truthy(r.late === 1, `one late, got ${r.late}`);
+  eq(r.late, 1, "exactly one late:");
+  // The point of the budget: the slow picture is the one left out, not whichever finished last.
+  eq(r.looks.map((l) => l.id).sort(), [1, 2], "the slow picture is the one left out:");
 });
 
 console.log("\nA picture put on the board");
@@ -308,7 +320,9 @@ ok("a picture already looked at costs no wait: its kept description comes back a
   const net = fakeFetch(() => ({ ...says("never asked"), delayMs: 5000 }));
   const t0 = Date.now();
   const r = await turnLooks(db.sql, "w3", [{ id: 23, why: "on the board" }], false, net);
-  truthy(Date.now() - t0 < 300, `waited ${Date.now() - t0} ms`);
+  // No network call at all (checked below), so a wrong answer here costs the 5 s reply. The
+  // bound only has to sit far from both: milliseconds to pass, five seconds to fail (#497).
+  truthy(Date.now() - t0 < 2000, `waited ${Date.now() - t0} ms`);
   eq([r.looks.length, net.calls.length], [1, 0], "kept, nothing sent:");
 });
 
@@ -320,7 +334,10 @@ ok("an earlier picture never holds up a turn about something else, even beside a
   const t0 = Date.now();
   const r = await turnLooks(db.sql, "w4", [{ id: 31, why: "on the board" }, { id: 32, why: "in the conversation" }], false, net);
   const took = Date.now() - t0;
-  truthy(took < 1100, `waited ${took} ms for an earlier picture`);
+  // The verdict is the shape below: a turn that waited would come back with 32 in `looks` and
+  // `late` 0. Wall clock only catches a gratuitous stall, so the bound is 2 s, not 1.1 s —
+  // a loaded runner must not be able to fail this on its own (#497).
+  truthy(took < 2000, `waited ${took} ms for an earlier picture`);
   eq([r.looks.map((l) => l.id), r.late], [[31], 1], "the board picture seen, the earlier one late:");
 });
 
@@ -336,7 +353,10 @@ ok("a board picture whose look keeps failing slows one reply, not every reply (r
   const t0 = Date.now();
   const again = await turnLooks(db.sql, "w5", [{ id: 41, why: "on the board" }], false, net);
   const took = Date.now() - t0;
-  truthy(took < 1000, `the next unrelated turn waited ${took} ms`);
+  // Waiting here would mean the reader ran (1.2 s) and then the fallback (1.2 s) and the look
+  // came back as a failure, so `again.late === 1` below is the real verdict. The bound just has
+  // to be loose enough that load alone cannot fail it (#497).
+  truthy(took < 2000, `the next unrelated turn waited ${took} ms`);
   eq(again.late, 1, "still tried, in the background:");
   // A turn about the picture still waits for it.
   truthy(V.waitsForLook("w5", { id: 41, why: "on the board" }, { aboutAPicture: true }), "about it: waited");
@@ -472,7 +492,7 @@ ok("which pictures are kept is one read for all of them, an earlier one included
   truthy(!db.log.slice(before).some((q) => /SELECT 1 AS one/.test(q)), "never one per picture");
   const t0 = Date.now();
   await V.lookAtPictures(stalledCheck(db), "w15", picks, { budgetMs: 25, waitFor: () => true, fetchImpl: net.f });
-  truthy(Date.now() - t0 < 200, `a 25 ms budget took ${Date.now() - t0} ms`);
+  truthy(Date.now() - t0 < 2000, `a 25 ms budget took ${Date.now() - t0} ms`);
 });
 
 ok("on the real database the one read finds the kept ones, so they come back first (PGlite)", async () => {
