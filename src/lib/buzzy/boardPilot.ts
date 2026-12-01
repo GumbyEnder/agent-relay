@@ -420,10 +420,27 @@ export function boardStep(clause: string): BoardStep | null {
 // them up one by one. A question about orchestrations ("what's an orchestration?")
 // stays chat, and "a starting board / template" stays the simple starting boards.
 const FLOW_NOUN =
-  "(?:orchestrations?|work ?flows?|flow ?charts?|flows?|pipelines?|automations?|process(?:es)?|agent teams?|teams? of (?:ai )?agents|" +
+  "(?:orchestrations?|work ?flows?|flow ?charts?|flows?|pipelines?|automations?|process(?:es)?|routines?|agent teams?|teams? of (?:ai )?agents|" +
   "multi-?agent (?:systems?|teams?|flows?|workflows?|setups?)|(?:ai )?agents? (?:flows?|workflows?|pipelines?|teams?|setups?)|sequences? of (?:steps|agents))";
 const MAKE_VERB =
   "(?:make|build|create|design|set up|setup|put together|lay out|layout|map out|draw|sketch(?: out)?|plan(?: out)?|wire up|give me|draft|generate|construct|assemble|whip up|spin up|come up with)";
+// Things a step does, for the flows people describe instead of naming ("every Monday pull my
+// sales numbers, summarize them and email them to me after I approve").
+const ACTION =
+  "(?:check|pull|get|grab|gather|collect|fetch|look (?:at|through|for|up)|read|scan|go through|summari[sz]e|sum up|write|" +
+  "draft|send|e-?mail|text|message|post|publish|make|create|build|run|update|back ?up|save|remind|tell|notify|ask|review|" +
+  "research|find|search|download|upload|share|schedule|book|call|clean|sort|tag|file|move|copy|translate|transcribe|" +
+  "compile|report|track|monitor|watch|record|log|plan|prepare|generate|turn|convert|resize|edit|proofread|approve|alert|" +
+  "ping|forward|reply|respond|answer|archive|delete|organi[sz]e|list|count|compare|analy[sz]e|calculate|order|pay|invoice|" +
+  "bill|test|deploy|release|ship|merge|label|rate|score|grade|pick|choose|transfer|sync|import|export|publish)";
+// When it runs: "every Monday", "each morning at 8", "whenever a new lead comes in, …".
+const WHEN_LEAD =
+  "(?:every|each|once (?:a|every)) (?:single )?(?:other )?(?:day|morning|afternoon|evening|night|week|weekday|weekend|month|hour|" +
+  "monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?(?: (?:at|around|before|after|by) [a-z0-9:. ]{1,12}?)?";
+const TRIGGER_LEAD =
+  "(?:whenever|every time|each time|as soon as|when|once|if) (?:a |an |new |someone |somebody |anyone |a customer |a client |i get |i receive |there'?s |there is )[^,]{2,80}?";
+// The person approving or checking a step: "after I approve", "then I check it".
+const OWNER_STEP = "i (?:approve|review|check|look (?:at|over)|ok|okay|sign off|say (?:go|yes))";
 // Asking for a new one: "orchestrate …", "an orchestration for …", "build me a workflow …".
 const MAKE_RULES: RegExp[] = [
   // "orchestrate a weekly newsletter…", "orchestrate this"
@@ -432,6 +449,17 @@ const MAKE_RULES: RegExp[] = [
   /^(?:an? |the |my |our )?orchestration (?:for|to|that|of|about|where|which|so|when)\b/,
   // "build me a workflow that…", "set up an automation for…", "make a content pipeline"
   new RegExp(`^${MAKE_VERB}(?: me| us)?(?: an?| the| my| our| another| one)?(?: (?!of\\b|for\\b|with\\b)[a-z0-9'-]+){0,2}? ${FLOW_NOUN}\\b`),
+  // The thing, said with what it does (owner, 2026-12-01: spoken to any bot): "a flow where it
+  // checks my inbox every morning…", "an automated pipeline for my podcast: …".
+  new RegExp(`^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple|small|little|new|quick|daily|weekly|nightly|monthly|morning|evening|full|whole|ai)\\s+){0,2}${FLOW_NOUN} (?:for|to|that|where|which|so|when|with|in which)\\b`),
+  // A system that runs on its own: "set up a system that every night backs up my notes and…".
+  new RegExp(`^${MAKE_VERB}(?: me| us)?(?: an?| the| my| our)? (?:[a-z-]+ )?(?:system|setup|set-up) (?:that|to|which|where|so)\\b.{0,200}?\\b(?:every|each|whenever|daily|weekly|nightly|monthly|then|after)\\b`),
+  // Steps on a schedule or a trigger, at least two of them: "every monday pull my sales numbers,
+  // summarize them and email them to me after i approve", "whenever a new lead comes in, research
+  // them, then write an intro".
+  new RegExp(`^(?:${WHEN_LEAD}|${TRIGGER_LEAD})[, ]+(?:(?:you|please|go|have it|let it|it should|you should|can you|could you)\\s+)?${ACTION}\\b.{2,}?(?:\\bthen\\b|\\band\\b|\\bafter\\b|,).{0,80}?\\b(?:${ACTION}|${OWNER_STEP})\\b`),
+  // Steps in order: "first you research the topic, then you write a draft, then i check it…".
+  new RegExp(`^(?:(?:so|basically|ok|okay|alright|well|like)\\s*,?\\s+)*first(?:ly)?,?\\s+(?:you\\s+|we\\s+|it\\s+)?${ACTION}\\b.{2,}?\\bthen\\b.{2,}?\\b(?:then|after that|finally|next|lastly|and then|at the end)\\b`),
 ];
 // Changing the one on the board. Only when the board has one (the server knows from the
 // board it is sent), so "make the song repeat" or "add a review after the intro" with

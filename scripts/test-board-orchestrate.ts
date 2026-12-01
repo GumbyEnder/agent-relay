@@ -9,6 +9,7 @@
  * board ⇄ spec bridge (boardToSpec / specToBoard) against the CR-3 validator. No model
  * and no server: the streamed answer is played from a fixed text.
  */
+import { readFileSync } from "node:fs";
 import { planAppActions } from "../src/lib/buzzy/pilot";
 import { orchestrateStep } from "../src/lib/buzzy/boardPilot";
 import { newBuildState, parseBuildLine, runBoardBuild, readBuildRequest, buildMessages, BUILD_LIMITS, BuildCancelled, type BuildOp } from "../src/lib/buzzy/boardOrchestrator";
@@ -94,6 +95,68 @@ check("a starting board stays a starting board", planAppActions("set up a starte
 check("adding a plain step stays the step command", planAppActions("add a step called Research")?.[0]?.value === "step");
 check("open it in Orchestrate", planAppActions("open it in orchestrate")?.[0]?.value === "openOrchestrate");
 check("orchestrateStep refuses a question", orchestrateStep("can orchestration help me") === null);
+
+// ── 1b. Any bot, spoken to by name or not; flows described in everyday words ─────
+// Owner, 2026-12-01: "work until orchestration should be spoken to any of these bots, and they
+// just create the orchestration that you have in mind." Before this, "Hey Code Monkey, build an
+// orchestration…" stayed chat (only BeeZilla's own name was dropped from the front), and a flow
+// described as its steps ("every monday pull my sales numbers, summarize them and email them to
+// me after i approve") was never built.
+console.log("Any bot builds it");
+{
+  const isBuild = (words: string, agentName: string | null = null) => {
+    const plan = planAppActions(words, null, { agentName });
+    return !!plan && plan.length === 1 && plan[0]!.value === "orchestrate";
+  };
+  const toBots: Array<[string, string | null]> = [
+    ["Hey Code Monkey, build an orchestration for onboarding new clients", "Code Monkey"],
+    ["code monkey can you orchestrate my release: run the tests, if they pass ask me, then deploy", "Code Monkey"],
+    ["Bunnyzilla build me a workflow for my bakery orders", "Bunnyzilla"],
+    ["Bunny, make me a routine: each morning look at my calendar and to-dos and send me a plan for the day", "Bunnyzilla"],
+    ["hey bunny make me a routine for my mornings", null],
+    ["Penny, orchestrate my invoices: collect them, check the totals, I approve, then pay", "Penny"],
+    ["okay penny so can you set up an automation for my receipts", "Penny"],
+    // In BeeZilla's own conversation, said to another bot by name: still built.
+    ["Hey Code Monkey, build an orchestration for my launch", null],
+  ];
+  for (const [words, agent] of toBots) check(`said to ${agent ?? "a bot"}: ${words}`, isBuild(words, agent));
+  const described = [
+    "every monday pull my sales numbers summarize them and email them to me after i approve",
+    "um so i want a flow where it checks my inbox every morning and texts me anything urgent",
+    "I want an automated pipeline for my podcast: transcribe, write show notes, make clips, I review, publish",
+    "so basically first you research the topic then you write a draft then i check it and then you post it",
+    "set up a system that every night backs up my notes and tells me if anything failed",
+    "whenever a new client signs up, send them a welcome email and then book a kickoff call",
+    "each morning at 8 check the weather and text me what to wear",
+    "a weekly automation that posts my blog to linkedin",
+  ];
+  for (const words of described) check(`described, not named: ${words}`, isBuild(words) && isBuild(words, "Code Monkey"));
+  const notFlows = [
+    "every day i go to the gym and then i work",
+    "every monday is hard",
+    "every morning the sun rises and birds sing",
+    "when a dog barks it is loud",
+    "first of all, thanks for the help",
+    "the process of photosynthesis",
+    "make me an agent that helps with my to-do list",
+    "hey code monkey, build me a website for my bakery",
+    "make me a picture of a bunny",
+    "bunny ears are cute and fluffy",
+    "monkey see monkey do",
+    "what is a routine?",
+  ];
+  for (const words of notFlows) check(`not a flow: ${words}`, !isBuild(words) && !isBuild(words, "Code Monkey"));
+  // The name only counts at the front, as the one spoken to.
+  check("a name in the middle isn't dropped", !isBuild("tell code monkey that i built a workflow yesterday"));
+  // The turn tells the matcher who it is with; the board and the steps card name that bot.
+  const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  check("the turn passes its agent's name to the build check", /asksToOrchestrate\(message, \{ boardHasFlow: flowOnBoard, agentName: req\.agent\?\.name \?\? null \}\)/.test(server));
+  check("…and to the on-page actions", /boardHasFlow: flowOnBoard,\s*agentName: req\.agent\?\.name \?\? null,/.test(server));
+  const wb = readFileSync("public/buzzy/whiteboard.js", "utf8");
+  check("the board says which bot is looking at it", /showBuild\(who \+ " is looking at the board…"\)/.test(wb) && /function builderName\(\)/.test(wb));
+  const pj = readFileSync("public/buzzy/pilot.js", "utf8");
+  check("the steps card says which bot is doing it", /this\.title = el\("span", "bz-pilot-title", who \+ " is doing this"\)/.test(pj));
+}
 
 // ── 2. The line language ──────────────────────────────────────────────────
 console.log("BeeZilla's answer, line by line");

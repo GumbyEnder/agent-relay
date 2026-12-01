@@ -169,9 +169,13 @@
     this.stopped = false;
     this.card = el("section", "bz-pilot");
     this.card.setAttribute("role", "region");
-    this.card.setAttribute("aria-label", "BeeZilla is doing this");
+    // The bot you're talking to does it: BeeZilla, or the agent this conversation is with.
+    var A = window.BeeZillaAgents;
+    var agent = A && A.current ? A.current() : null;
+    var who = agent && agent.name ? String(agent.name) : "BeeZilla";
+    this.card.setAttribute("aria-label", who + " is doing this");
     var head = el("div", "bz-pilot-head");
-    this.title = el("span", "bz-pilot-title", "BeeZilla is doing this");
+    this.title = el("span", "bz-pilot-title", who + " is doing this");
     var min = el("button", "bz-pilot-min", "–");
     min.type = "button";
     min.setAttribute("aria-label", "Minimise");

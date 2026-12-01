@@ -13,6 +13,14 @@ Owner, 2026-11-24:
 - *"Open it in Orchestrate"* (or the selection bar's **Open in Orchestrate**) opens the flow in the Orchestrate editor: validator, Mermaid, JSON, YAML, run sheet, Save, versions. The editor's **Put on the Idea Board** does the reverse, card by card.
 - **Ctrl/⌘+Z** takes back a whole build in one step (and ends a build still going). Folding the board away ends it too; another command while it builds ("zoom out") doesn't.
 
+### Any bot, said any way (owner, 2026-12-01)
+
+> "You should also work until orchestration should be spoken to any of these bots, and they just create the orchestration that you have in mind."
+
+- Every bot builds it — BeeZilla, Code Monkey, Bunnyzilla, an agent the person made — typed or spoken (a spoken turn arrives as its words, without commas or capitals). The turn passes the agent's name (`PlanContext.agentName`), and `pilot.ts` `leadFor` drops a name said first along with the greetings: "Hey Code Monkey, …", "Bunnyzilla build me …", "Penny, orchestrate …". Default names (any "…zilla", "Code Monkey", "BeeZilla") always count; a bare creature word ("bunny", "monkey") only with a greeting or a comma, so "bunny ears are cute" stays chat.
+- A flow can be described instead of named (`boardPilot.ts` MAKE_RULES): the thing with what it does ("a flow where it checks my inbox every morning…", "an automated pipeline for my podcast: …"), steps on a schedule or a trigger — at least two, or one and the person's own check ("every monday pull my sales numbers, summarize them and email them to me after i approve", "whenever a new client signs up, send them a welcome email and then book a kickoff call") — steps in order ("first you research the topic, then you write a draft, then I check it…"), and a system that runs on its own ("set up a system that every night backs up my notes and…"). Statements stay chat ("every day I go to the gym and then I work"), so do "make me an agent that…" (a new agent), "build me a website" (Code Monkey's workshop) and the things to make listed above.
+- The board's bar and the steps card name the bot doing it ("Code Monkey is looking at the board…").
+
 ## The cards
 
 A flow on the board uses the CR-3 node types (`src/lib/buzzy/orchestration.ts`). The board's own kinds stay what they were: a **skill** is an agent step and an **end result** (a document card with no file) is the end. The rest are new card kinds with their own edge colour, the same colour as in the Orchestrate editor:
@@ -57,6 +65,7 @@ Cards BeeZilla builds are not marked as the person's own (`user`): the board tex
 ## Testing
 
 - `npx tsx scripts/test-board-orchestrate.ts` (in `test:ci` through `posttest:wallet`): the words that start a build, the line language, a streamed build, the board map, placement, board ⇄ spec against the CR-3 validator, and what the account keeps.
+- `node scripts/probe-any-bot-orchestrate.mjs <origin>` (same environment as the next one): a fresh conversation with each of BeeZilla, Code Monkey, Bunny (given a job) and a new agent ("Penny"), each asked for a flow in everyday words, and a spoken turn (the voice lane, the words as a transcript has them); checks the build starts, the bar and the steps card name that bot, at least three cards go up, and nothing breaks. 2026-12-01 with a local 27B model: 29/29, six or seven cards a build, 64–84 s each.
 - `node scripts/probe-board-orchestrate.mjs <origin>` drives a real browser: build, change, open in Orchestrate, put back. It needs a server with a chat model. Locally, any OpenAI-style endpoint works; with Ollama's thinking models put a small proxy in front that adds `"reasoning_effort": "none"` and start the server with `BZ_CHAT_BASE_URL=http://127.0.0.1:<proxy>/v1 BZ_CHAT_KEY=local-test BZ_CHAT_MODEL=<model> BZ_EXTRACT_MODEL=<model>`.
 
 Not verified: how fast and how well the deployment's own chat model does it (tested with a local 27B model, about 3–4 s a card after the model loads).
