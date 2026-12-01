@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+const s = readFileSync('public/buzzy/sketch.html', 'utf8');
+const m = s.match(/function imageSizeForOpen\(width, height\) \{[\s\S]*?\n    \}/);
+assert.ok(m, 'shared scale helper exists');
+const f = vm.runInNewContext('(' + m[0] + ')');
+assert.deepEqual(Array.from(f(8000, 2000)), [4096, 1024]);
+assert.deepEqual(Array.from(f(2000, 8000)), [1024, 4096]);
+assert.deepEqual(Array.from(f(100, 50)), [100, 50]);
+console.log('image proportions passed');

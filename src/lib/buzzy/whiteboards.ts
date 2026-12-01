@@ -219,6 +219,15 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
   const cards: WhiteboardCard[] = [];
   const ids = new Set<string>();
   for (const c of s.cards) {
+    if (c && typeof c === "object" && !Array.isArray(c)) {
+      const rawCard = c as Record<string, unknown>;
+      for (const key of ["drawing", "node"] as const) {
+        const value = rawCard[key];
+        if (value != null && String(value).length > (key === "drawing" ? 150_000 : NODE_TEXT_MAX)) {
+          return { ok: false, status: 413, code: "card_content_too_large", error: key === "drawing" ? "A drawing is too big to save. Remove some marks and try again." : "A node is too big to save. Shorten its contents and try again." };
+        }
+      }
+    }
     const card = cleanCard(c);
     if (!card || ids.has(String(card.id))) continue;
     ids.add(String(card.id));

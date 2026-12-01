@@ -560,6 +560,7 @@
     }
 
     var alive = setInterval(function () { if (!ctx.alive(c)) win.close(); }, 2000);
+    win.flush = function () { saveSoon.flush(); };
     win.close = function () {
       clearInterval(alive);
       saveSoon.flush();
@@ -1485,7 +1486,8 @@
       }
       if (st.es) { st.es.close(); st.es = null; }
     }
-    function onHide() { release(); }
+    win.flush = function () { saveTask.flush(); saveName.flush(); };
+    function onHide() { win.flush(); release(); }
     window.addEventListener("pagehide", onHide);
     win.close = function () {
       clearInterval(alive);
@@ -1559,6 +1561,7 @@
     open: open,
     closeAll: closeAll,
     isOpen: function () { return !!current; },
+    flush: function () { if (current && current.flush) current.flush(); },
     info: browserInfo,
     // whiteboard.js uses these when it writes what a played job did into the words
     // BeeZilla is told; both are no-ops on text with nothing secret in it.
