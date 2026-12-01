@@ -1194,7 +1194,7 @@
 
     // ── autosave ──────────────────────────────────────────────────────
     var saveTimer = null, saving = false, saveAgain = false;
-    var dirty = false, editVersion = 0, retryCount = 0;
+    var dirty = false, editVersion = 0, retryCount = 0, manualSave = false;
     var retryDelays = [2000, 5000, 15000, 30000, 60000];
     // A board is posted whole on every autosave, so its size is not a detail. Measured
     // 2026-11-23: the route accepted a 48 MB board and stored it (50 MB up on every
@@ -1339,17 +1339,24 @@
         if (sentVersion === editVersion && !saveAgain) {
           dirty = false; retryCount = 0; clearTimeout(saveTimer);
           setSaved(true);
-          setStatus("Board saved.");
         }
         // A note that the board was still over the limit (Remove background) is not true any
         // more once a save of it is accepted: say so instead of leaving the old instruction up.
+        var tookBack = false;
         if (limitNote) {
-          if (statusEl.textContent === limitNote) setStatus("Saved: the board is within the 8 MB save limit now.");
+          if (statusEl.textContent === limitNote) { setStatus("Saved: the board is within the 8 MB save limit now."); tookBack = true; }
           limitNote = "";
+        }
+        // The Save button said "Saving board…": say when it landed. Autosaves stay quiet, so
+        // they never cover another message on the status line.
+        if (manualSave && sentVersion === editVersion && !saveAgain) {
+          manualSave = false;
+          if (!tookBack) setStatus("Board saved.");
         }
       })
         .catch(function () {
           dirty = true; setSaved(false);
+          if (manualSave) setStatus("Not saved yet — BeeZilla keeps trying.");
           var flag = document.getElementById("savedFlag");
           if (flag) flag.textContent = "Not saved — retrying";
           clearTimeout(saveTimer);
@@ -3405,6 +3412,7 @@
     document.getElementById("save").addEventListener("click", function () {
       if (!jobId) { setStatus("This board is not attached to a project yet — Create once and it will be."); return; }
       clearTimeout(saveTimer);
+      manualSave = true;
       setStatus("Saving board…");
       flushSave();
     });
