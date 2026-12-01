@@ -860,22 +860,20 @@
   /** Log out. The header's account menu and the settings panel both end here. */
   function signOut(e) {
     if (e) e.preventDefault();
-    writeIdentityCache(null); // next page must not paint the name we just dropped
-    // The account menu's plan line caches its last answer under bz_plan; the Honey
-    // Drops chip that used to sit in the header cached under bz_honey. A signed-out
-    // page must paint neither, so a sign-out drops both.
-    try {
-      window.localStorage.removeItem("bz_plan");
-      window.localStorage.removeItem("bz_honey");
-    } catch (err) { /* private mode: nothing was stored */ }
     fetch("/api/auth/sign-out", {
       method: "POST", credentials: "same-origin",
       headers: { "content-type": "application/json" }, body: "{}",
-    }).then(function () {
-      // Sign-out is the one place a hard load is correct: the session is gone,
-      // so the engine in this document MUST die with it. Everything else in
-      // /buzzy/* navigates through the shell (BZ-16).
+    }).then(function (response) {
+      // 401: the session had already ended, which is what signing out asks for.
+      if (!response.ok && response.status !== 401) throw new Error("Sign out failed");
+      writeIdentityCache(null);
+      try {
+        window.localStorage.removeItem("bz_plan");
+        window.localStorage.removeItem("bz_honey");
+      } catch (err) { /* private mode: nothing was stored */ }
       window.location.href = "/buzzy/";
+    }).catch(function () {
+      window.alert("Could not log out. Please try again.");
     });
   }
 
