@@ -173,10 +173,10 @@
   function aboutHtml() {
     return '<details class="bzcm-about"' + (aboutShut() ? "" : " open") + "><summary>What is the workshop?</summary><dl>" +
       "<dt>All projects</dt><dd>What Code Monkey is building for you: apps, sites and tools. Each one is split into small steps " +
-      "you can try, and an AI from another company checks every step.</dd>" +
+      "you can try, checked by an AI from another company when one is set up (the project says when it isn't).</dd>" +
       "<dt>Sessions</dt><dd>Your conversations with Code Monkey. You ask for things there; the project here follows.</dd>" +
-      "<dt>BeeZilla or Code Monkey?</dt><dd>BeeZilla makes things on the spot, on your Idea Board. Code Monkey writes software, " +
-      "which takes longer and needs testing, so its work waits here.</dd></dl></details>";
+      "<dt>BeeZilla or Code Monkey?</dt><dd>BeeZilla's work shows on your Idea Board: writing, pictures, plans and flows. " +
+      "Code Monkey writes software, so it keeps each project and its steps here.</dd></dl></details>";
   }
 
   function signedOut() {
