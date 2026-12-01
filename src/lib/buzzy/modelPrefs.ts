@@ -15,7 +15,7 @@
  */
 
 import type { Sql } from "@/lib/db";
-import { readOperatorPrefsRow } from "@/lib/operator-prefs.server";
+import { readOperatorPrefsRow, writeOperatorPrefsPatch } from "@/lib/operator-prefs.server";
 import type { ModelPreference } from "./modelPolicy";
 
 
@@ -139,4 +139,28 @@ export function validateModelPrefsPatch(
   }
 
   return { ok: true, clean };
+}
+
+/**
+ * Validate and persist a patch, then return what the account now reads back.
+ *
+ * The read-back is the answer, not the patch: the same function that decides a
+ * turn's model (`readModelPrefs`) is what the caller is handed, so the panel
+ * cannot show a preference the chat loop would ignore. Clearing a control writes
+ * `null`, which the prefs writer treats as "delete the key" — the control then
+ * reports itself as a default, which is what it actually is.
+ */
+export async function writeModelPrefs(
+  sql: Sql,
+  userId: string,
+  patch: Record<string, unknown>,
+): Promise<{ ok: true; prefs: ModelPrefs } | { ok: false; error: string }> {
+  const checked = validateModelPrefsPatch(patch);
+  if (!checked.ok) return checked;
+  if (Object.keys(checked.clean).length === 0) {
+    return { ok: false, error: "No known setting in the request" };
+  }
+
+  await writeOperatorPrefsPatch(sql, userId, checked.clean);
+  return { ok: true, prefs: await readModelPrefs(sql, userId) };
 }
