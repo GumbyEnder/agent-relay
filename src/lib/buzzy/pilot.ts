@@ -257,9 +257,16 @@ export function planAppActions(message: string, current?: PrivacyMode | null, ct
     : plan;
 }
 function planInLowerCase(message: string, current?: PrivacyMode | null, ctx?: PlanContext): AppAction[] | null {
+  // The words as they are first: an agent whose name is also a word ("Add", "Open") must not
+  // eat the command ("add a step"). Then without the agent's name said first ("Penny, orchestrate…").
+  // (Review, OpenAI gpt-6.1-terra.)
+  const plain = planWithLead(message, leadFor(null), current, ctx);
+  if (plain || !ctx?.agentName) return plain;
+  return planWithLead(message, leadFor(ctx.agentName), current, ctx);
+}
+function planWithLead(message: string, LEAD: RegExp, current?: PrivacyMode | null, ctx?: PlanContext): AppAction[] | null {
   const m = normal(message);
   if (!m) return null;
-  const LEAD = leadFor(ctx?.agentName);
   // "When you get to the song step, go to … and download the song": a job for BeeZilla's own
   // browser, joined to that step. The whole sentence is the job, however long, so it comes first.
   // (It starts "when/once/at … step", which no orchestration request below does.)
@@ -320,7 +327,9 @@ export function setsUpBrowserJob(message: string): boolean {
 export function asksToOrchestrate(message: string, ctx?: PlanContext): boolean {
   const m = normal(message);
   if (!m || m.length > ORCH_MAX_LENGTH) return false;
-  if (orchestrateStep(m.replace(leadFor(ctx?.agentName), "").replace(TAIL, ""), { boardHasFlow: ctx?.boardHasFlow })) return true;
+  for (const lead of ctx?.agentName ? [leadFor(null), leadFor(ctx.agentName)] : [leadFor(null)]) {
+    if (orchestrateStep(m.replace(lead, "").replace(TAIL, ""), { boardHasFlow: ctx?.boardHasFlow })) return true;
+  }
   const plan = planAppActions(message, null, ctx);
   return !!plan && plan.some((s) => s.do === "board" && s.value === "openOrchestrate");
 }

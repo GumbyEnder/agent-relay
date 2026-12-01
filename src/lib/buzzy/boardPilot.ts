@@ -441,6 +441,24 @@ const TRIGGER_LEAD =
   "(?:whenever|every time|each time|as soon as|when|once|if) (?:a |an |new |someone |somebody |anyone |a customer |a client |i get |i receive |there'?s |there is )[^,]{2,80}?";
 // The person approving or checking a step: "after I approve", "then I check it".
 const OWNER_STEP = "i (?:approve|review|check|look (?:at|over)|ok|okay|sign off|say (?:go|yes))";
+// A step that hands something on or does something in the world (not "tell me what's wrong").
+const DELIVER =
+  "(?:post|publish|send|e-?mail|text|message|share|upload|deploy|release|ship|pay|order|book|forward|file|save|store|archive|" +
+  "notify|alert|ping|schedule|invoice|bill|back ?up|sync|export)";
+// An action word in any form ("check", "checks", "checked", "checking").
+const ACTED = `${ACTION}(?:s|es|ed|ing)?\\b`;
+const SCHEDULED = /\b(?:every|each|daily|weekly|nightly|monthly|hourly|whenever|every time|each time|as soon as)\b/;
+// Flow words that only mean a flow when the words around them describe one ("a routine for my
+// back pain would help" is chat; "a routine where you check my calendar every morning" is a flow).
+const SOFT_NOUN = /^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple|small|little|new|quick|daily|weekly|nightly|monthly|morning|evening|full|whole|ai)\s+){0,2}(?:flows?|process(?:es)?|routines?) /;
+/** The words hand work on: a schedule or a trigger, the person's own check, or a hand-off. */
+function handsOn(t: string): boolean {
+  return SCHEDULED.test(t) || new RegExp(`\\b${OWNER_STEP}\\b|\\b${DELIVER}(?:s|es|ed|ing)?\\b`).test(t);
+}
+/** The words describe a flow's working: what handsOn says, or two actions. */
+function describesWork(t: string): boolean {
+  return handsOn(t) || (t.match(new RegExp(`\\b${ACTED}`, "g")) ?? []).length >= 2;
+}
 // Asking for a new one: "orchestrate …", "an orchestration for …", "build me a workflow …".
 const MAKE_RULES: RegExp[] = [
   // "orchestrate a weekly newsletter…", "orchestrate this"
@@ -457,10 +475,13 @@ const MAKE_RULES: RegExp[] = [
   // Steps on a schedule or a trigger, at least two of them: "every monday pull my sales numbers,
   // summarize them and email them to me after i approve", "whenever a new lead comes in, research
   // them, then write an intro".
-  new RegExp(`^(?:${WHEN_LEAD}|${TRIGGER_LEAD})[, ]+(?:(?:you|please|go|have it|let it|it should|you should|can you|could you)\\s+)?${ACTION}\\b.{2,}?(?:\\bthen\\b|\\band\\b|\\bafter\\b|,).{0,80}?\\b(?:${ACTION}|${OWNER_STEP})\\b`),
+  new RegExp(`^(?:${WHEN_LEAD}|${TRIGGER_LEAD})[, ]+(?:(?:you|please|go|have it|let it|it should|you should|can you|could you)\\s+)?${ACTED}.{2,}?(?:\\bthen\\b|\\band\\b|\\bafter\\b|,).{0,80}?\\b(?:${ACTED}|${OWNER_STEP}\\b)`),
   // Steps in order: "first you research the topic, then you write a draft, then i check it…".
-  new RegExp(`^(?:(?:so|basically|ok|okay|alright|well|like)\\s*,?\\s+)*first(?:ly)?,?\\s+(?:you\\s+|we\\s+|it\\s+)?${ACTION}\\b.{2,}?\\bthen\\b.{2,}?\\b(?:then|after that|finally|next|lastly|and then|at the end)\\b`),
+  new RegExp(`^(?:(?:so|basically|ok|okay|alright|well|like)\\s*,?\\s+)*first(?:ly)?,?\\s+(?:you\\s+|we\\s+|it\\s+)?${ACTED}.{2,}?\\bthen\\b.{2,}?\\b(?:then|after that|finally|next|lastly|and then|at the end)\\b`),
 ];
+// Steps in order are a flow only with the person's own check, a hand-off or a schedule in them:
+// "first you check my answer, then you tell me what's wrong, then I try again" is a lesson.
+const ORDERED = MAKE_RULES[MAKE_RULES.length - 1]!;
 // Changing the one on the board. Only when the board has one (the server knows from the
 // board it is sent), so "make the song repeat" or "add a review after the intro" with
 // no flow on the board stay what they were.
@@ -495,7 +516,9 @@ export function orchestrateStep(body: string, opts: { boardHasFlow?: boolean } =
   if (!t || STARTER_WORDS.test(t) || CODE.test(t)) return null;
   // A question is not a request ("what is an orchestration?", "how do I build a workflow?").
   if (/^(?:what|why|how|who|when|where|which|is|are|does|do|did|can orchestration|should)\b/.test(t) || /\?$/.test(t)) return null;
-  const making = MAKE_RULES.some((re) => re.test(t)) && !DELIVERABLE.test(t);
+  const making = MAKE_RULES.some((re) => re.test(t) && (re !== ORDERED || handsOn(t))) && !DELIVERABLE.test(t) &&
+    // "a flow / a process / a routine for …" said on its own needs its work described.
+    (!SOFT_NOUN.test(t) || describesWork(t) || MAKE_RULES.slice(0, 3).some((re) => re.test(t)));
   const changing = !making && !!opts.boardHasFlow && !MEDIA.test(t) && CHANGE_RULES.some((re) => re.test(t));
   if (!making && !changing) return null;
   return { do: "board", value: "orchestrate", query: t, say: "Build it on the Idea Board, piece by piece" };

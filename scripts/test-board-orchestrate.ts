@@ -144,10 +144,21 @@ console.log("Any bot builds it");
     "bunny ears are cute and fluffy",
     "monkey see monkey do",
     "what is a routine?",
+    // Found in review (OpenAI gpt-6.1-terra): chat that looked like a flow.
+    "a routine for my back pain would help",
+    "First you check my answer, then you tell me what is wrong, and then I will try again",
+    "a process for applying to college is confusing",
   ];
   for (const words of notFlows) check(`not a flow: ${words}`, !isBuild(words) && !isBuild(words, "Code Monkey"));
   // The name only counts at the front, as the one spoken to.
   check("a name in the middle isn't dropped", !isBuild("tell code monkey that i built a workflow yesterday"));
+  // An agent whose name is also a word doesn't eat the command (review): "Add a step" with an agent called Add.
+  check("an agent called Add: \"add a step called Research\" is still the step command",
+    planAppActions("add a step called Research", null, { agentName: "Add" })?.[0]?.value === "step");
+  check("…and \"Add, orchestrate my invoices\" still builds", isBuild("Add, orchestrate my invoices: collect them, I approve, then pay", "Add"));
+  check("a spoken name with no comma still counts (\"penny orchestrate my invoices…\")", isBuild("penny orchestrate my invoices collect them i approve then pay", "Penny"));
+  // Described flows in their own words (inflected verbs).
+  check("\"a flow where it checks my inbox and texts me\" (no schedule, two actions)", isBuild("a flow where it checks my inbox and texts me the urgent ones"));
   // The turn tells the matcher who it is with; the board and the steps card name that bot.
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   check("the turn passes its agent's name to the build check", /asksToOrchestrate\(message, \{ boardHasFlow: flowOnBoard, agentName: req\.agent\?\.name \?\? null \}\)/.test(server));
