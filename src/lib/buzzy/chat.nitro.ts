@@ -55,7 +55,6 @@
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { jobAccess } from "./jobAccess";
-import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
@@ -68,6 +67,7 @@ import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } f
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
+import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
