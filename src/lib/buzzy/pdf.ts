@@ -15,16 +15,17 @@ const LEADING = 14.4;
 const LINES_PER_PAGE = Math.floor((PAGE_H - 2 * MARGIN) / LEADING);
 const MAX_CHARS = 88; // rough Helvetica 12pt line width on A4 with margins
 
+const WIN_ANSI: Record<string, number> = Object.fromEntries(
+  Object.entries({ "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "…": 0x85, "†": 0x86, "‡": 0x87, "ˆ": 0x88, "‰": 0x89, "Š": 0x8a, "‹": 0x8b, "Œ": 0x8c, "Ž": 0x8e, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "˜": 0x98, "™": 0x99, "š": 0x9a, "›": 0x9b, "œ": 0x9c, "ž": 0x9e, "Ÿ": 0x9f })
+);
+
 function escapePdfText(s: string): string {
-  // Latin-1 safe: replace characters outside WinAnsi with their closest mark.
-  return s
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, "?")
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+  return Array.from(s, (ch) => {
+    const code = ch.codePointAt(0)!;
+    const byte = WIN_ANSI[ch] ?? ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff) ? code : 0x3f);
+    const value = String.fromCharCode(byte);
+    return value === "\\" || value === "(" || value === ")" ? "\\" + value : value;
+  }).join("");
 }
 
 function wrapLine(line: string): string[] {

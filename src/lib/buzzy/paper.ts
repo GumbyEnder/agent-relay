@@ -180,20 +180,26 @@ export function textFromPdf(bytes: Uint8Array): string {
   const parts: string[] = [];
   const re = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(raw))) {
+  let remaining = 4 * 1024 * 1024;
+  let stopped = false;
+  while (remaining > 0 && (m = re.exec(raw))) {
     const head = raw.slice(Math.max(0, m.index - 400), m.index);
     let data: Buffer = Buffer.from(m[1], "latin1");
     if (/FlateDecode/.test(head)) {
       try {
-        data = inflateSync(data);
+        data = inflateSync(data, { maxOutputLength: Math.min(1024 * 1024, remaining) });
       } catch {
-        continue;
+        stopped = true;
+        break;
       }
     }
+    if (data.length > remaining) { stopped = true; break; }
+    remaining -= data.length;
     parts.push(pdfLiterals(data.toString("latin1")));
   }
   const joined = parts.join("\n").trim();
   if (joined) return joined.replace(/[ \t]{2,}/g, " ");
+  if (stopped) return "";
   return pdfLiterals(raw).replace(/[ \t]{2,}/g, " ").trim();
 }
 

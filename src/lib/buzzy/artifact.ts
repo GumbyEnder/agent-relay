@@ -40,7 +40,7 @@ export interface RenderResult {
 }
 
 /** Deterministic validation — not an LLM judgment call. */
-function validateDocumentContent(raw: unknown): { ok: true; content: DocumentContent } | { ok: false; error: string } {
+function validateDocumentContent(raw: unknown, whole = false): { ok: true; content: DocumentContent } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "content is not an object" };
   }
@@ -51,8 +51,9 @@ function validateDocumentContent(raw: unknown): { ok: true; content: DocumentCon
   if (!Array.isArray(obj.sections) || obj.sections.length === 0) {
     return { ok: false, error: "sections must be a non-empty array" };
   }
+  if (!whole && obj.sections.length > 25) return { ok: false, error: "sections must contain at most 25 entries" };
   const sections: DocSection[] = [];
-  for (const s of obj.sections.slice(0, 25)) {
+  for (const s of obj.sections) {
     if (!s || typeof s !== "object") return { ok: false, error: "section is not an object" };
     const so = s as Record<string, unknown>;
     if (typeof so.heading !== "string" || !so.heading.trim()) {
@@ -64,8 +65,8 @@ function validateDocumentContent(raw: unknown): { ok: true; content: DocumentCon
       return { ok: false, error: "section.paragraphs must be a non-empty array of strings" };
     }
     sections.push({
-      heading: so.heading.trim().slice(0, 200),
-      paragraphs: (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)),
+      heading: whole ? so.heading.trim() : so.heading.trim().slice(0, 200),
+      paragraphs: whole ? (paras as string[]).map((p) => p.trim()) : (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)),
     });
   }
   return { ok: true, content: { title: obj.title.trim().slice(0, 200), sections } };
@@ -113,8 +114,8 @@ export function documentToMarkdown(
   return { ok: true, title, markdown: parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
 }
 
-export async function renderDocument(raw: unknown): Promise<RenderResult> {
-  const v = validateDocumentContent(raw);
+export async function renderDocument(raw: unknown, options?: { whole?: boolean }): Promise<RenderResult> {
+  const v = validateDocumentContent(raw, options?.whole === true);
   if (!v.ok) return { ok: false, error: v.error };
 
   const { title, sections } = v.content;

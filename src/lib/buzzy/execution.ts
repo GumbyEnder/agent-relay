@@ -21,7 +21,7 @@ import type { Sql } from "@/lib/db";
 // so the boundary check can see it as an allowlisted dependency instead of an
 // escape — see scripts/check-buzzy-boundary.mjs.
 import { boardOps } from "@/lib/board-server";
-import { documentIdForJob } from "./documents";
+import { acceptedDocumentForExecution } from "./documents";
 
 export interface ExecutionLink {
   projectId: string;
@@ -59,19 +59,13 @@ export async function ensureExecutionBoard(
 
   // ── Durable approval audit BEFORE any work item (policy gate) ────────
   const approved = (data as Record<string, unknown>).approved === true;
-  const docId = documentIdForJob(jobId);
-  const drows = await sql<{ accepted_version: number | null }>`
-    SELECT accepted_version FROM buzzy_documents WHERE id = ${docId} AND user_id = ${userId} LIMIT 1
-  `;
-  const acceptedVersion = drows[0]?.accepted_version ?? null;
-  if (!approved || acceptedVersion == null) {
+  const accepted = await acceptedDocumentForExecution(sql, userId, jobId);
+  if (!approved || !accepted) {
     return { ok: false, code: "approval_required" };
   }
-
+  const acceptedVersion = accepted.acceptedVersion;
   const title = (jrows[0].title || jobId).slice(0, 80);
-  const draft = typeof (data as Record<string, unknown>).draft === "string"
-    ? String((data as Record<string, unknown>).draft)
-    : "";
+  const draft = accepted.content;
 
   // ── Board + agent + first ticket ──────────────────────────────────────
   const project = await boardOps.createProject({
