@@ -1259,7 +1259,16 @@
       panel.classList.remove("min");
       btn.setAttribute("aria-expanded", "false");
     }
-    window.BeeZillaPanels.register("feedback", shut);
+    // Another side panel opening folds an open Feedback panel to its pill; it never shuts
+    // it, and a pill already folded is left alone (the drawer hides it with CSS while it is
+    // open, scripts/probe-drawer-tab.mjs, and it must come back afterwards).
+    function fold() {
+      if (!panel.classList.contains("open") || panel.classList.contains("min")) return;
+      panel.classList.add("min");
+      min.textContent = "\u25A1";
+      btn.setAttribute("aria-expanded", "false");
+    }
+    window.BeeZillaPanels.register("feedback", fold);
 
     btn.addEventListener("click", function () {
       if (panel.classList.contains("open") && !panel.classList.contains("min")) shut();
