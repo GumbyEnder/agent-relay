@@ -6441,10 +6441,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).then(function (res) {
         if (!res.ok || !res.body) {
           return res.json().catch(function () { return { error: "Voice turn failed." }; })
-            .then(function (j) {
-              if (res.status === 413) { turnClock.done(); return { ok: false, error: (j && j.error) || "This message is too large. Please shorten it and try again." }; }
-              throw new Error((j && j.error) || "Voice turn failed.");
-            });
+            .then(function (j) { throw new Error((j && j.error) || "Voice turn failed."); });
         }
         var reader = res.body.getReader();
         var dec = new TextDecoder();
@@ -6566,7 +6563,6 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!res.ok || !res.body || ctype.indexOf("text/event-stream") === -1) {
           return res.json().catch(function () { return { error: "The turn failed." }; })
             .then(function (j) {
-              if (res.status === 413) { turnClock.done(); return { ok: false, error: (j && j.error) || "This message is too large. Please shorten it and try again." }; }
               if (j && j.error) throw new Error(j.error);
               return j;
             });
