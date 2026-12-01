@@ -435,7 +435,7 @@ const ACTION_WORDS = [
   "archive", "delete", "list", "count", "compare", "calculate", "order", "pay", "invoice", "bill", "test", "deploy", "release",
   "ship", "merge", "label", "rate", "score", "grade", "pick", "choose", "transfer", "sync", "import", "export", "revise",
   "rewrite", "polish", "outline", "design", "fix", "improve", "refine", "format", "summarize", "summarise", "organize",
-  "organise", "analyze", "analyse", "email",
+  "organise", "analyze", "analyse", "email", "explain", "describe", "personalize", "personalise",
 ];
 const ACTION_PHRASES = ["look (?:at|through|for|up)", "go through", "sum up", "e-mail", "back ?up", "clean up"];
 /** Every everyday form of a word: check/checks/checked/checking, write/writing, plan/planning. */
@@ -469,15 +469,24 @@ const SOFT_NOUN = /^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple
 function handsOn(t: string): boolean {
   return SCHEDULED.test(t) || new RegExp(`\\b${OWNER_STEP}\\b|\\b${DELIVER}(?:s|es|ed|ing)?\\b`).test(t);
 }
-// Told as something that happened ("first you checked my answer, then you texted me…"): a story,
-// not a request (review, OpenAI gpt-6.1-terra).
-const NARRATED = /\b(?:you|i|we|it|they|he|she)\s+(?:\w+ed|did|went|wrote|made|sent|told|got|took|gave|ran|built|found|read|saw|said|was|were)\b/g;
+// Told as something that happened ("first you checked my answer, then you texted me…", "first
+// you checked my email, then sent a reply, then filed it"): a story, not a request (review,
+// OpenAI gpt-6.1-terra). Two steps told in the past — with or without their "you" — make one.
+const NARRATED = /\b(?:you|i|we|it|they|he|she)\s+(?:\w+ed|did|went|wrote|made|sent|told|got|took|gave|ran|built|found|saw|said|was|were)\b/g;
+const PAST_FORMS = new Set<string>([
+  ...ACTION_WORDS.flatMap((w) => formsOf(w).filter((f) => /(?:ed|ied)$/.test(f) || (w.endsWith("e") && f === w + "d"))),
+  "sent", "wrote", "made", "told", "got", "took", "ran", "built", "found", "paid", "bought", "gave", "did", "went", "came", "chose", "sold",
+]);
+const STEP_VERB = /\b(?:first(?:ly)?|then|next|after that|finally|lastly)\s*,?\s+(?:you\s+|we\s+|it\s+|i\s+|and\s+)?([a-z]+)/g;
 function narrated(t: string): boolean {
-  return (t.match(NARRATED) ?? []).length >= 2;
+  if ((t.match(NARRATED) ?? []).length >= 2) return true;
+  let past = 0;
+  for (const m of t.matchAll(STEP_VERB)) if (PAST_FORMS.has(m[1]!)) past++;
+  return past >= 2;
 }
 // A lesson or a back-and-forth with the person, not work to hand off ("…tell me what is wrong, and
 // then I will try again").
-const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain|quiz me|test me|correct me|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
+const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain (?:it |this |that )?(?:to me|why|how|what i|what's wrong|my mistakes?)|quiz me|test me|correct me|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
 /** Steps in order are a flow with a hand-off, the person's check or a schedule — or three steps of work that isn't a lesson. */
 function orderedWork(t: string): boolean {
   if (narrated(t) || BACK_AND_FORTH.test(t)) return false;

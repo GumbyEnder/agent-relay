@@ -151,6 +151,8 @@ console.log("Any bot builds it");
     // Second review round: a story told in the past is not a request.
     "First you checked my answer, then you texted me feedback, and then I tried again",
     "every monday i pulled the numbers and then i emailed them",
+    // Third review round.
+    "First you checked my email, then sent a reply, then filed it.",
   ];
   for (const words of notFlows) check(`not a flow: ${words}`, !isBuild(words) && !isBuild(words, "Code Monkey"));
   // The name only counts at the front, as the one spoken to.
@@ -166,6 +168,8 @@ console.log("Any bot builds it");
   check("\"a flow where it is writing a draft and making a summary\" (writing, making)", isBuild("A flow where it is writing a draft and making a summary"));
   check("\"first you research my leads, then you write personalized pitches, and then you revise them\" (three steps of work)",
     isBuild("First you research my leads, then you write personalized pitches, and then you revise them"));
+  check("\"first you research my leads, then explain their needs, and then write personalized pitches\" (explain is work here)",
+    isBuild("First you research my leads, then explain their needs, and then write personalized pitches."));
   check("…but a lesson is still a lesson (\"…then you tell me what is wrong, and then I will try again\")",
     !isBuild("First you check my answer, then you tell me what is wrong, and then I will try again"));
   // The turn tells the matcher who it is with; the board and the steps card name that bot.
