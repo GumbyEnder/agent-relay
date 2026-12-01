@@ -417,9 +417,13 @@ a.ob-item { text-decoration: none; }
    Owner, 2026-11-20: "Everything on this website has got to be movable to the
    whiteboard." Shown at the top of the window while something is dragged, and when
    an Inspiration card is pressed. */
+/* Below the pinned chrome, never under it. The strip is mounted on <body>
+   (voice-stage.js) so its z-index is its own; it starts at the chrome head's
+   *measured* height (--bz-chrome-h, set by nav.js) rather than 14px, so it never
+   covers the face/name row and the whole bar is a drop target. */
 .bz-dropstrip {
   position: fixed;
-  top: 14px;
+  top: calc(var(--bz-chrome-h, 0px) + 14px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 2000;

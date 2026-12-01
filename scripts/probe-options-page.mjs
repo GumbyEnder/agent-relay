@@ -412,7 +412,20 @@ try {
   };
   // A box to press in, or null when the element is not there.
   const boxOf = async (sel) => ((await optCard.locator(sel).count()) ? optCard.locator(sel).first().boundingBox() : null);
-  await optCard.scrollIntoViewIfNeeded();
+  // The pinned header is tall and sticky: scrollIntoViewIfNeeded leaves the card pinned UNDER it,
+  // so a press there lands on the header, no drag starts and no text selects. Centre the card in
+  // what the header leaves you — the press must reach the card, as it does for a person.
+  const centerCard = async () => {
+    await optCard.evaluate((el) => {
+      const head = document.getElementById("bzHead");
+      const bottom = head ? head.getBoundingClientRect().bottom : 0;
+      const r = el.getBoundingClientRect();
+      const free = window.innerHeight - bottom;
+      window.scrollBy(0, r.top - (bottom + Math.max(8, (free - r.height) / 2)));
+    });
+    await settle(200);
+  };
+  await centerCard();
   const hb = await boxOf(".ao-grab");
   const notesBefore = await optionNotes();
   check("dragging the handle brings up the header's strip to say where to drop it", await dragToStrip(hb && { x: hb.x + hb.width / 2, y: hb.y + 20 }), hb ? "the drop strip did not show" : "there is no handle");
@@ -423,14 +436,14 @@ try {
   // and turned the link into the option's note without it).
   const href = await optCard.locator(".ao-open").evaluate((a) => a.href);
   const cardsBefore = new Set((await boardCards()).map((c) => c.key));
-  await optCard.scrollIntoViewIfNeeded();
+  await centerCard();
   const lb = await boxOf(".ao-open");
   const linkDragged = await dragToStrip(lb && { x: lb.x + lb.width / 2, y: lb.y + lb.height / 2 });
   const linked = (await boardCards()).filter((c) => !cardsBefore.has(c.key) && c.url === href);
   const notesAfterLink = await optionNotes();
   check("the Open link still drags as a link: a new card with its address lands on the board, not the option's note", linkDragged && linked.length >= 1 && linked.every((c) => c.kind !== "note") && notesAfterLink === notesAfter, `drag started=${linkDragged}; new cards with ${href}: ${JSON.stringify(linked)}; option notes ${notesAfter} → ${notesAfterLink}`);
   // The words can be selected with the mouse (a card that drags as a whole starts a drag instead)…
-  await optCard.scrollIntoViewIfNeeded();
+  await centerCard();
   const wb = await boxOf(".ao-what");
   if (wb) {
     await page.mouse.move(wb.x + 3, wb.y + 9);
