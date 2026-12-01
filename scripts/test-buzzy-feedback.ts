@@ -197,14 +197,33 @@ function wav(seconds: number, rate = 16000): Uint8Array {
 }
 
 // ── ref shape ────────────────────────────────────────────────────────────
+// 6 chars over a 32-char alphabet is 32^6 ≈ 1.07e9 values. 500 draws from
+// that space collide by the birthday bound with probability ≈ 500·499 /
+// (2·32^6) ≈ 1 in 8,600 — a real draw, not a bug, so asserting "all 500
+// distinct" flaked CI into needless re-runs. Draw with replacement instead:
+// still demand 500 reachable distinct refs (a stuck generator or a shrunken
+// alphabet fails that), and tolerate at most 3 collisions, which is ~1e-11
+// of the true birthday rate yet still catches a biased tail (~30 repeats
+// over the same 500 if the alphabet ever shrank to 4 chars).
 {
+  const shape = /^BZ-FB-[A-HJ-NP-Z2-9]{6}$/;
   const refs = new Set<string>();
-  for (let i = 0; i < 500; i += 1) {
+  const badShape: string[] = [];
+  let draws = 0;
+  let collisions = 0;
+  while (refs.size < 500 && draws < 2000) {
     const r = makeRef();
-    ok(`ref shape ${r}`, /^BZ-FB-[A-HJ-NP-Z2-9]{6}$/.test(r), r);
-    if (refs.has(r)) ok("ref unique in 500 draws", false, r);
-    refs.add(r);
+    draws += 1;
+    if (!shape.test(r)) badShape.push(r);
+    if (refs.has(r)) {
+      collisions += 1;
+    } else {
+      refs.add(r);
+    }
   }
+  ok("ref shape BZ-FB-<6 of A-HJ-NP-Z2-9>", badShape.length === 0, badShape.slice(0, 3));
+  ok("500 distinct refs reachable", refs.size === 500, `${refs.size} distinct in ${draws} draws`);
+  ok("ref collisions at birthday rate", collisions <= 3, `${collisions} collisions in ${draws} draws`);
 }
 
 if (failed) {
