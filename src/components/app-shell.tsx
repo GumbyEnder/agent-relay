@@ -35,6 +35,7 @@ import { MissionPanel } from "@/components/mission-panel";
 import { NewMissionDialog } from "@/components/new-mission-dialog";
 import { ProtocolPanel } from "@/components/protocol-panel";
 import { HelpPanel } from "@/components/help-panel";
+import { FirstAgentWizard } from "@/components/first-agent-wizard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { filteredMissions, useBoard } from "@/lib/store";
@@ -137,7 +138,7 @@ export function AppShell({
   const [newBoardName, setNewBoardName] = useState("");
   const [newBoardBusy, setNewBoardBusy] = useState(false);
   const [newMissionColumn, setNewMissionColumn] = useState<MissionColumn>("inbox");
-  const { role, can } = useOperatorMe();
+  const { me, role, can } = useOperatorMe();
   // The triage tab exists only for an admin; the API refuses everyone else.
   const viewTabs = VIEWS.filter((v) => v.id !== "feedback" || role === "admin");
 
@@ -378,6 +379,22 @@ export function AppShell({
   }, []);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
+  // #225: the one place a brand-new board owner can create their first agent
+  // and receive its key without an operator. Board owner or admin only — the
+  // server's `requireManageKeysOnBoard` refuses everyone else, so the card is
+  // hidden rather than shown-then-403'd.
+  const firstAgentBoard =
+    selectedProject &&
+    !isAllBoardsScope(selectedProjectId) &&
+    can("write_board") &&
+    (role === "admin" || selectedProject.ownerUserId === me?.user?.id)
+      ? selectedProject
+      : null;
+  const agentsOnFirstAgentBoard = firstAgentBoard
+    ? agents.filter(
+        (a) => !a.isDemo && (a.boardIds ?? []).includes(firstAgentBoard.id),
+      ).length
+    : 0;
   const staleRunning = useMemo(
     () => listStaleMissions(missions, Date.now()),
     // recompute when missions or tick changes via refresh
@@ -884,6 +901,14 @@ export function AppShell({
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {mainView === "board" && firstAgentBoard ? (
+            <FirstAgentWizard
+              key={firstAgentBoard.id}
+              projectId={firstAgentBoard.id}
+              boardName={firstAgentBoard.name}
+              connectedAgents={agentsOnFirstAgentBoard}
+            />
+          ) : null}
           {mainView === "board" && (
             <div className="flex min-h-0 flex-1">
               <main className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden scrollbar-thin">

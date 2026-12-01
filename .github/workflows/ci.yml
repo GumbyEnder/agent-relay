@@ -412,6 +412,37 @@ jobs:
           fi
           exit "$probe_rc"
 
+      # #225 — self-serve first agent. The unit suite pins the server rule and the
+      # wiring; this drives the page a board owner actually sees, signed in, on
+      # the built server. Same shape as the probes above: the server only this
+      # step can talk to, a magic link the server itself issued, real Chromium.
+      - name: Probe — a board owner adds the first agent and gets its key (#225)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8258 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8258 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8258 \
+            BETTER_AUTH_SECRET=ci-first-agent-secret \
+            node .output/server/index.mjs > /tmp/first-agent-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8258/api/agent/me; then break; fi
+            sleep 2
+          done
+          set +e
+          node scripts/probe-first-agent.mjs http://127.0.0.1:8258 .data/outbound-mail.jsonl
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/first-agent-server.log; fi
+          exit "$probe_rc"
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

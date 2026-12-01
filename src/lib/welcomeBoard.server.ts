@@ -236,7 +236,7 @@ export async function ensureWelcomeBoard(
 export function connectSnippet(origin: string, projectId: string): string {
   const base = origin.replace(/\/+$/, "");
   return [
-    `# 1. Get this board's key: open the board, Agents → Issue key.`,
+    `# 1. Get this board's key: the board's Add agent card, or Agents → Issue key.`,
     `export ARK="ark_..."`,
     ``,
     `# 2. Register the agent on the board`,
