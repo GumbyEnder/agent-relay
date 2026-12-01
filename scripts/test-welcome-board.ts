@@ -94,6 +94,45 @@ const mineRow = await boardRow(mine.id);
 check(mineRow!.name === "Carpentry", "its name is unchanged, not overwritten with the welcome name");
 check((await missionsIn(mine.id)).length === 0, "and no demo missions were pushed onto a real board");
 
+// ── two accounts must never share a board id ─────────────────────────────
+// The first version kept 16 alphanumerics of the user id, so these pairs —
+// which differ only in punctuation — produced the same board.
+check(
+  welcomeBoardId("7d444840-9dc0-11d1-b245-5ffdce74fad2") !==
+    welcomeBoardId("7d4448409dc011d1b2455ffdce74fad2"),
+  "a UUID and its hyphen-stripped twin are not the same board",
+);
+check(
+  welcomeBoardId("a.b@example.com") !== welcomeBoardId("ab@example.com"),
+  "two addresses that differ only in punctuation are not the same board",
+);
+check(welcomeBoardId(fresh) === welcomeBoardId(fresh), "the id is still stable across calls");
+check(
+  /^board_welcome_[A-Za-z0-9_-]+$/.test(welcomeBoardId("nasty/id with spaces:and@stuff")),
+  "an id that is not url-safe is hashed, not stripped into a shorter one",
+);
+
+// ── an id already held by another account is never reused ────────────────
+// Simulates the legacy collision: the deterministic id already exists and
+// belongs to a different account. The seed must not read `on conflict do
+// nothing` as success and write its three missions onto that board.
+const victim = `user_legacy_${Date.now()}`;
+const squatter = `user_squatter_${Date.now()}`;
+const heldId = welcomeBoardId(victim);
+await sql`
+  insert into ar_projects (id, name, slug, description, owner_user_id, created_at, updated_at)
+  values (${heldId}, ${"Squatter's board"}, ${`squatter-${Date.now()}`}, ${""}, ${squatter}, now(), now())
+`;
+const healed = await ensureWelcomeBoard(victim);
+check(healed.created === true, "an account whose id is held still gets a board");
+check(healed.projectId !== heldId, "but not the id another account already holds");
+const own = await boardRow(healed.projectId);
+check(own !== null && own.owner_user_id === victim, "the board it gets is owned by the account");
+check(own!.name === "My board", "and named for the visit, not the squatter's name");
+check((await missionsIn(heldId)).length === 0, "no welcome missions were written onto the held board");
+check((await boardRow(heldId))!.name === "Squatter's board", "the held board is unmodified");
+check((await missionsIn(healed.projectId)).length === 3, "its own board still has the three missions");
+
 // ── the connect snippet ───────────────────────────────────────────────────
 const snippet = connectSnippet("https://devboards.example", first.projectId);
 check(snippet.includes(first.projectId), "the snippet names the real board id, not a placeholder board");
