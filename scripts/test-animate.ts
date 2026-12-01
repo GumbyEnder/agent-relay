@@ -566,6 +566,129 @@ await ok("Lockdown or no model: nothing is sent, and the shapes alone still anim
   truthy(/nothing was sent anywhere/.test(T.animationNote(run, { stageWanted: false })), "the reply says so");
 });
 
+// ── Talking, the icon's size, and remaking one (owner, 2026-12-01) ─────
+// "we need to have it so that we can build the Zilla icon with all of its animation in Zilla
+// itself." Asked to remake the talking face so its mouth opens and closes, BeeZilla had no
+// motion for a mouth and answered "it is a GIF already"; an icon also has to be icon-sized.
+
+/** Two round eyes and a wide mouth under them, like the owner's Happy-Smile face. */
+function smiley(): Uint8Array {
+  const p = canvas(200, 200);
+  disc(p, 60, 80, 12, WHITE); disc(p, 140, 80, 12, WHITE);
+  rect(p, 60, 130, 140, 140, WHITE);
+  return png(p);
+}
+
+await ok("a talking mouth: `talk` (or speak, chatter, lip-sync, mouth) opens the mouth downwards from its top edge", () => {
+  const prep = analysed(smiley(), 200);
+  const mouth = A.mouthPart(prep.analysis);
+  truthy(mouth !== null, "no mouth found");
+  const mp = prep.analysis.parts.find((q) => q.n === mouth)!;
+  truthy(mp.cy > 120 && mp.x1 - mp.x0 > 60, "the mouth is the wide part under the eyes: " + JSON.stringify(mp));
+  for (const w of ["talk", "speak", "chatter", "lip-sync", "mouth"]) eq(A.parsePlan(`${w} ${mouth}`, prep.analysis.parts.length).motions[0]?.verb, "talk", `${w}:`);
+  const plan = A.parsePlan(`frames 16\ntalk ${mouth} times 2`, prep.analysis.parts.length);
+  const at = (f: { d: Float32Array }, x: number, y: number) => f.d[(y * 200 + x) * 4 + 3]!;
+  const under = (f: { d: Float32Array }) => { let n = 0; for (let y = 142; y < 180; y++) for (let x = 60; x < 140; x++) n += at(f, x, y); return n; };
+  const frames = Array.from({ length: 16 }, (_, i) => A.renderFrame(prep, plan, i));
+  near(under(frames[0]!), 0, 1, "closed at the start of the loop:");
+  const most = Math.max(...frames.map(under));
+  truthy(most > 80 * 4, "it opens: the mouth reaches below where it was (" + most.toFixed(0) + ")");
+  for (const f of frames) {
+    near(at(f, 100, 131), 1, 0.05, "its top edge stays put:");
+    truthy(at(f, 100, 126) < 0.05, "it never grows upwards");
+    near(at(f, 60, 80), 1, 0.05, "the eyes stay where they are:");
+  }
+  const opens = frames.map((f) => under(f) > 40).map((o) => (o ? 1 : 0)).join("");
+  truthy(/1+0+1+/.test(opens), "two syllables a loop: open, shut, open — " + opens);
+});
+
+await ok("\"times <n>\" is how many times, even after part numbers (\"talk 3 times 4\", \"fall 3 4 times 2\")", () => {
+  const one = A.parsePlan("talk 3 times 4", 5).motions[0]!;
+  eq([one.targets, one.times], [[3], 4], "talk 3 times 4:");
+  const two = A.parsePlan("fall 3 4 times 2 stagger", 5).motions[0]!;
+  eq([two.targets, two.times, two.stagger], [[3, 4], 2, true], "fall 3 4 times 2:");
+  const three = A.parsePlan("blink 1 2 3 times", 5).motions[0]!;
+  eq([three.targets, three.times], [[1, 2], 3], "blink 1 2 3 times:");
+});
+
+await ok("talking words name the mouth; a mood called \"talking\" isn't a request to talk", () => {
+  const prep = analysed(smiley(), 200);
+  const mouth = A.mouthPart(prep.analysis);
+  for (const m of ["make it talk", "the mouth opens and closes as if speaking", "make the face lip-sync", "like it is talking"]) {
+    const got = A.wordsPlan(m, prep.analysis).find((x) => x.verb === "talk");
+    truthy(got && Array.isArray(got.targets) && got.targets[0] === mouth, m + " → " + JSON.stringify(got));
+  }
+  for (const m of ["happy smile for talking", "make seven GIFs: the talking mood", "animate the single one"]) {
+    truthy(!A.wordsPlan(m, prep.analysis).some((x) => x.verb === "talk"), m);
+  }
+  truthy(/talking mouth/.test(A.planPrompt("x", "1. ...")) && /`talk`/.test(A.planPrompt("x", "1. ...")), "the planner is told it can make a mouth talk");
+});
+
+await ok("an icon-sized, see-through GIF when asked (\"at 128 pixels\", \"for the app icon\", \"see-through background\")", async () => {
+  eq([A.askedSide("animate these at 128 pixels"), A.askedSide("make it 96px"), A.askedSide("64 x 64 please"), A.askedSide("for the app icon"), A.askedSide("icon size")], [128, 96, 64, 128, 128]);
+  eq([A.askedSide("animate each of these"), A.askedSide("make 7 gifs"), A.askedSide("at 5 pixels")], [null, null, null]);
+  eq(A.askedSide("at 4000 pixels"), 1024, "never past 1024:");
+  truthy(A.wantsClearBackground("on a see-through background") && A.wantsClearBackground("with a transparent background") && A.wantsClearBackground("no background"), "see-through");
+  truthy(!A.wantsClearBackground("background music") && !A.wantsClearBackground("make the background darker"), "other backgrounds");
+  const out = await A.animatePicture(eyes(), { message: "animate this at 96 pixels on a see-through background", planner: null, stage: { bytes: head() } });
+  if (!out.ok) throw new Error(out.error);
+  const g = A.gifInfo(out.result.gif), st = A.gifInfo(out.result.staged!);
+  eq([g.width, g.height, g.loops, g.frames], [96, 96, true, 24], "the GIF:");
+  eq([st.width, st.height, st.loops], [96, 96, true], "in the holder:");
+  const sheet = PNG.sync.read(Buffer.from(out.result.sheet));
+  truthy(sheet.width % 200 === 0, "the frames sheet keeps full size to work from: " + sheet.width);
+  // A shrunk frame is the average of what it covers (a half-covered pixel is half solid).
+  const f = { w: 4, h: 2, d: new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]) };
+  const half = A.shrink(f, 2);
+  eq([half.w, half.h], [2, 1]);
+  near(half.d[3]!, 1, 1e-6, "left half solid:"); near(half.d[7]!, 0, 1e-6, "right half clear:");
+  const big = await A.animatePicture(eyes(), { message: "animate this", planner: null });
+  if (!big.ok) throw new Error(big.error);
+  eq(A.gifInfo(big.result.gif).width, 200, "no size asked: the size it is:");
+});
+
+await ok("remaking a GIF BeeZilla made animates its still again with the new words (in the holder too); a still and its GIF are one picture (PGlite)", async () => {
+  const pg = new PGlite();
+  await pg.exec(readFileSync(join(process.cwd(), "migrations", "0048_buzzy_assets.sql"), "utf8"));
+  await pg.exec("ALTER TABLE buzzy_assets ADD COLUMN IF NOT EXISTS session_id TEXT; ALTER TABLE buzzy_assets ADD COLUMN IF NOT EXISTS job_id TEXT;");
+  await pg.exec(readFileSync(join(process.cwd(), "migrations", "0086_buzzy_animations.sql"), "utf8"));
+  const pics: Array<[number, string, Uint8Array]> = [[1, "BeeZilla-Blank-Circle-Safe.png", head()], [2, "Circle-Expression-15-Happy-Smile.png", smiley()]];
+  for (const [n, name, body] of pics) {
+    await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, 'u5', $2, $3, $3, 'image/png', $4, $5)", [n, "src" + n, name, body.byteLength, body]);
+  }
+  await pg.exec("SELECT setval(pg_get_serial_sequence('buzzy_assets', 'id'), 10)");
+  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+    let text = "";
+    strings.forEach((part, i) => { text += part + (i < values.length ? "$" + (i + 1) : ""); });
+    return pg.query(text, values).then((r) => r.rows);
+  }) as unknown as Parameters<typeof T.runAnimations>[0];
+  const board = pics.map(([n, t]) => ({ id: n, title: t }));
+  const first = await T.runAnimations(sql, "u5", board, {
+    message: "Animate each of these into a GIF, inside the blank head", sessionId: "s5", canLook: true, stageWanted: true, board, batch: "b5", pick: "all on the board",
+    planner: async () => ({ ok: true, text: "see a smiling face\nsay The face bobs.\nbob all 3%" }),
+  });
+  const made = first.made[0]!;
+  truthy(made && made.staged, "a GIF and one in the head");
+  // "Remake the talking GIF so the mouth opens and closes": the GIF in the head was named.
+  const plans: string[] = [];
+  const again = await T.runAnimations(sql, "u5", [{ id: made.staged!.id, title: made.staged!.name }], {
+    message: "remake the talking GIF so the smiling mouth opens and closes as if speaking", sessionId: "s5", canLook: true, stageWanted: false,
+    board: [...board, { id: made.gif.id, title: made.gif.name }, { id: made.staged!.id, title: made.staged!.name }], batch: "b6", pick: "named",
+    planner: async (_u, p) => { plans.push(p); return { ok: true, text: "see a smiling face\nsay The mouth opens and closes as it talks.\ntalk 3 times 4" }; },
+  });
+  eq([again.failed.length, again.made.length, again.made[0]?.sourceId], [0, 1, 2], "the still was animated again, nothing refused:");
+  truthy(again.made[0]!.staged, "shown in the head again, as the one remade was");
+  eq(again.inHolder, true, "the reply knows it is in the head:");
+  eq(again.made[0]!.plan.motions.map((m) => m.verb), ["talk"], "with the new words' motion:");
+  truthy(/opens and closes as if speaking/.test(plans[0] ?? ""), "the planner got the new words");
+  truthy(!/GIF already/.test(T.animationReply(again, { stageWanted: Boolean(again.inHolder) })), "no \"it is a GIF already\"");
+  // Named together (the still and its own GIF): one picture, animated once.
+  const both = await T.resolveMadeHere(sql, "u5", [{ id: 2, title: "Circle-Expression-15-Happy-Smile.png" }, { id: made.gif.id, title: made.gif.name }]);
+  eq([both.picks.map((p) => p.id), both.picks[0]!.title, both.inHolder], [[2], "Circle-Expression-15-Happy-Smile.png", false]);
+  const other = await T.resolveMadeHere(sql, "someone else", [{ id: made.gif.id, title: made.gif.name }]);
+  eq(other.picks.map((p) => p.id), [made.gif.id], "only their own animations are looked up:");
+});
+
 // ── The page and the turn keep their side of it ──────────────────────
 await ok("the page gives an animating turn time, and puts the GIFs on the board beside their pictures", () => {
   const talk = readFileSync("public/buzzy/talk.html", "utf8");
@@ -582,6 +705,23 @@ await ok("the page gives an animating turn time, and puts the GIFs on the board 
   truthy(/const animateAsk = wantsAnimation\(message\) \|\| stageOnlyAsk;/.test(server), "\"show them inside the head\" after animations is the animator's, not the picture maker's");
   truthy(/if \(animateAsk \|\| continuingAsk \|\| ownOutputs\.has\(lookPicks\[i\]!\.id\)\) lookPicks\.splice\(i, 1\);/.test(server), "no general looks on an animating turn, nor at BeeZilla's own GIFs");
   truthy(/buzzy_animations: "DELETE FROM buzzy_animations WHERE user_id = \$1 RETURNING 1"/.test(readFileSync("src/lib/buzzy/portability.ts", "utf8")), "gone with the account");
+});
+
+await ok("BeeZilla's own animated icon is the face at the top left: seven looping 128 px GIFs, one per mood, still for less motion", () => {
+  const dir = "public/buzzy/brand/zilla-icon";
+  const moods = ["idle", "listening", "thinking", "working", "talking", "done", "trouble"];
+  for (const mood of moods) {
+    const info = A.gifInfo(new Uint8Array(readFileSync(join(dir, mood + ".gif"))));
+    truthy(info.ok && info.loops && info.frames > 1 && info.width === 128 && info.height === 128, `${mood}: ${JSON.stringify(info)}`);
+  }
+  truthy(/made by BeeZilla itself/.test(readFileSync(join(dir, "README.md"), "utf8")), "the README says where they came from");
+  const stage = readFileSync("public/buzzy/voice-stage.js", "utf8");
+  const faces = /var FACES = \{([\s\S]*?)\};/.exec(stage)?.[1] ?? "";
+  for (const mood of [...moods, "happy"]) truthy(new RegExp(`\\b${mood}: "(${moods.join("|")})"`).test(faces), `voice-stage maps ${mood} to one of them: ${faces}`);
+  truthy(/function faceUrl\(name\) \{ return "\/buzzy\/brand\/zilla-icon\/" \+ name \+ "\.gif"; \}/.test(stage), "faceUrl points at them");
+  const nav = readFileSync("public/buzzy/nav.js", "utf8");
+  truthy(/faceSrc\(a\.querySelector\("img"\), FACE_DIR \+ "idle\.gif"\)/.test(nav), "every page starts with the idle face");
+  truthy(/prefers-reduced-motion: reduce/.test(nav) && /toDataURL\("image\/png"\)/.test(nav), "less motion: the first frame, still");
 });
 
 // The owner's own 25 faces, when they are here (not in the repo): every one makes a looping GIF.

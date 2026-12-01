@@ -2188,7 +2188,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     animationTwins = [...names.values()].filter((l) => l.length > 1)
       .map((l) => l.map((t) => `“${t.replace(/\.(?:png|jpe?g|webp|gif)$/i, "")}”`).join(" and "));
-    afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted, twins: animationTwins }));
+    afterNotes.push(animationNote(animationRun, { stageWanted: animationStageWanted || Boolean(animationRun.inHolder), twins: animationTwins }));
   }
   else if (animationNothing) afterNotes.push(animationNothing);
   if (renderedImage && !animationRun?.made.length) {
@@ -3370,7 +3370,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // is a fact; the sentence next to it has to agree with it.
   // An animating turn's reply is what was made, from the run itself (animationReply says why).
   if (animationRun && (animationRun.made.length || animationRun.stage || animationRun.skipped.length || animationRun.failed.length)) {
-    finalReply = animationReply(animationRun, { stageWanted: animationStageWanted, twins: animationTwins });
+    finalReply = animationReply(animationRun, { stageWanted: animationStageWanted || Boolean(animationRun.inHolder), twins: animationTwins });
   } else if (animationNothingReply) {
     finalReply = animationNothingReply;
   } else if (renderedImage) {

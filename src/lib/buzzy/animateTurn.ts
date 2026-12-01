@@ -283,6 +283,44 @@ export interface AnimationRun {
   left: number[];
   /** Planned by the model (true) or by the shapes alone (false: Lockdown, no model). */
   looked: boolean;
+  /** Shown inside the holder too: asked for, or a GIF made in the holder was the one remade. */
+  inHolder?: boolean;
+}
+
+/**
+ * A GIF (or frames sheet) BeeZilla made stands for the still it was made from, so "remake the
+ * talking GIF so the mouth opens and closes" animates that still again with the new words
+ * (owner, 2026-12-01: the Zilla icon must be buildable in BeeZilla itself; asked to remake its
+ * talking face, BeeZilla answered "it is a GIF already"). One made inside the holder is shown
+ * in the holder again. A still and its own GIF named together are one picture.
+ */
+export async function resolveMadeHere(
+  sql: Sql,
+  userId: string,
+  picks: Array<{ id: number; title: string }>,
+): Promise<{ picks: Array<{ id: number; title: string }>; inHolder: boolean }> {
+  const out: Array<{ id: number; title: string }> = [];
+  const seen = new Set<number>();
+  let inHolder = false;
+  for (const p of picks) {
+    let row: { source_asset_id: number | string | null; staged: boolean; filename: string | null } | undefined;
+    try {
+      row = (await sql<{ source_asset_id: number | string | null; staged: boolean; filename: string | null }>`
+        SELECT a.source_asset_id, (a.staged_asset_id = ${p.id}) AS staged, s.filename
+        FROM buzzy_animations a LEFT JOIN buzzy_assets s ON s.id = a.source_asset_id AND s.user_id = a.user_id
+        WHERE a.user_id = ${userId} AND a.source_asset_id IS NOT NULL
+          AND (a.gif_asset_id = ${p.id} OR a.staged_asset_id = ${p.id} OR a.frames_asset_id = ${p.id})
+        ORDER BY a.id DESC LIMIT 1`)[0];
+    } catch (_) { row = undefined; }
+    const id = row?.source_asset_id != null ? Number(row.source_asset_id) : p.id;
+    if (row?.source_asset_id != null && row.staged) inHolder = true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id === p.id ? p : { id, title: row?.filename || p.title });
+  }
+  // The still named on its own wins its title back (the board's card title, not the file's).
+  for (const o of out) { const same = picks.find((p) => p.id === o.id); if (same) o.title = same.title; }
+  return { picks: out, inHolder };
 }
 
 /** The turn's flow cards (server.ts FlowStep): what the animator is doing, picture by picture. */
@@ -418,7 +456,11 @@ export async function runAnimations(
   const now = opts.now ?? Date.now;
   const started = now();
   const budget = opts.budgetMs ?? animateBudgetMs();
-  const run: AnimationRun = { made: [], stage: null, skipped: [], failed: [], left: [...(opts.left ?? [])], looked: false };
+  const run: AnimationRun = { made: [], stage: null, skipped: [], failed: [], left: [...(opts.left ?? [])], looked: false, inHolder: opts.stageWanted };
+  const resolved = await resolveMadeHere(sql, userId, picks);
+  picks = resolved.picks;
+  const stageWanted = opts.stageWanted || resolved.inHolder;
+  run.inHolder = stageWanted;
   type Row = { body: Uint8Array; content_type: string | null; filename: string };
   const load = async (id: number): Promise<Row | null> => {
     const r = await sql<Row>`
@@ -446,7 +488,7 @@ export async function runAnimations(
     const h = holders[0]!;
     stage = { id: h.id, title: h.title, px: h.px! };
     run.stage = { id: h.id, title: h.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
-  } else if (!holders.length && opts.stageWanted && animatable.length) {
+  } else if (!holders.length && stageWanted && animatable.length) {
     // Not among the picked ones: one on the board.
     for (const b of boardOrder(opts.board)) {
       if (picks.some((p) => p.id === b.id)) continue;
@@ -466,7 +508,7 @@ export async function runAnimations(
   for (const r of read) if (!r.px) run.failed.push({ id: r.id, title: r.title, error: r.error ?? "it could not be read" });
   const planner = opts.canLook ? (opts.planner ?? (animatorConfigured() ? modelPlanner(animateLookMs()) : null)) : null;
   run.looked = Boolean(planner);
-  const stagePx = opts.stageWanted && stage ? stage.px : null;
+  const stagePx = stageWanted && stage ? stage.px : null;
   // On the board: one card says how the animating is going; each GIF appears as it is made,
   // beside the picture it came from and joined to it (or under the progress card when the
   // picture isn't on the board).

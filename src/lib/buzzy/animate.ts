@@ -568,7 +568,7 @@ export function describeParts(a: Analysis): string {
 
 export const VERBS = [
   "blink", "pulse", "beat", "bob", "sway", "shake", "tremble", "spin", "tilt", "wiggle",
-  "fall", "rise", "flicker", "glow", "fade", "pop", "bounce", "look", "zoom", "twinkle",
+  "fall", "rise", "flicker", "glow", "fade", "pop", "bounce", "look", "zoom", "twinkle", "talk",
 ] as const;
 export type Verb = (typeof VERBS)[number];
 
@@ -579,6 +579,9 @@ const ALIASES: Record<string, Verb> = {
   burn: "flicker", flame: "flicker", flash: "glow", light: "glow", shine: "glow", jitter: "tremble", shiver: "tremble",
   vibrate: "tremble", quiver: "tremble", quake: "shake", jump: "bounce", hop: "bounce", glance: "look", peek: "look",
   sweat: "fall", blinks: "blink", pulses: "pulse", spins: "spin", bobs: "bob", shakes: "shake",
+  // A mouth that opens and closes (owner's icon, 2026-12-01: the talking face must look like it speaks).
+  talks: "talk", speak: "talk", speaks: "talk", chatter: "talk", yap: "talk", lipsync: "talk", "lip-sync": "talk",
+  mouth: "talk", sing: "talk", sings: "talk",
 };
 
 export type Direction = "up" | "down" | "left" | "right" | "up-left" | "up-right" | "down-left" | "down-right";
@@ -711,8 +714,9 @@ function parseMotion(verb: Verb, rest: string, partCount: number, dropped: strin
     if (b - a >= 0.05) { motion.from = a; motion.to = b; }
     s = s.replace(when[0], " ");
   }
-  // How many times: "times 3", "3 times", "x3", "twice".
-  const times = /\btimes\s+(\d{1,2})\b|\b(\d{1,2})\s*(?:times|x)\b|\bx\s*(\d{1,2})\b/.exec(s);
+  // How many times: "times 3", "3 times", "x3", "twice". "times <n>" is read first: in
+  // "talk 3 times 4" the 3 is the part and the 4 is how many times (the plan language's order).
+  const times = /\btimes\s+(\d{1,2})\b/.exec(s) ?? /\b(\d{1,2})\s*(?:times|x)\b|\bx\s*(\d{1,2})\b/.exec(s);
   if (times) { motion.times = clampNum(Number(times[1] ?? times[2] ?? times[3]), 1, 12); s = s.replace(times[0], " "); }
   else if (/\btwice\b/.test(s)) { motion.times = 2; s = s.replace(/\btwice\b/, " "); }
   else if (/\bthrice\b/.test(s)) { motion.times = 3; s = s.replace(/\bthrice\b/, " "); }
@@ -748,6 +752,27 @@ function parseMotion(verb: Verb, rest: string, partCount: number, dropped: strin
   return motion;
 }
 
+/** Talking words: "make it talk", "as if speaking", "the mouth opens and closes", "lip-sync". */
+export const TALK_WORDS =
+  /\b(?:(?:make|have|let) (?:it|them|him|her|the (?:face|mouth|bot|robot|smile)) (?:talk|speak|chatter|sing)|(?:it|they|he|she) (?:talks|speaks|sings)|lip[- ]?sync\w*|mouth (?:opens?|opening|moves?|moving)|(?:opens?|opening) and (?:closes?|closing)|(?:as if|like) (?:it(?:'s| is) |they(?:'re| are) )?(?:speaking|talking|singing|saying something))\b/;
+
+/**
+ * The mouth: with a pair of eyes, the widest part below them; without, the lowest part that
+ * is wider than tall (a line or a curve). Null when nothing looks like one.
+ */
+export function mouthPart(a: Analysis): number | null {
+  const eyes = a.pair ? new Set<number>(a.pair) : new Set<number>();
+  const eyeY = a.pair ? Math.max(...a.parts.filter((p) => eyes.has(p.n)).map((p) => p.cy)) : -Infinity;
+  const below = a.parts.filter((p) => !eyes.has(p.n) && p.cy > eyeY + (a.pair ? 0.03 * a.h : 0));
+  const wide = below.filter((p) => p.x1 - p.x0 >= (p.y1 - p.y0) * 0.9);
+  const pool = a.pair ? below : wide;
+  if (!pool.length) return null;
+  const best = a.pair
+    ? pool.slice().sort((x, y) => (y.x1 - y.x0) - (x.x1 - x.x0))[0]!
+    : pool.slice().sort((x, y) => y.cy - x.cy)[0]!;
+  return best.n;
+}
+
 /**
  * Motions the person named in their own words ("make it look up and to the right", "make them
  * spin"), for when no model plans the picture (Lockdown, a look that failed or came too late):
@@ -768,6 +793,7 @@ export function wordsPlan(message: string, a: Analysis): Motion[] {
     const h = /left/.test(w) ? "left" : /right/.test(w) ? "right" : "";
     out.push(m("look", a.pair ? eyes : "all", { dir: (v && h ? `${v}-${h}` : v || h) as Direction, amount: 0.06 }));
   }
+  if (TALK_WORDS.test(t)) { const mouth = mouthPart(a); out.push(m("talk", mouth ? [mouth] : "all", mouth ? {} : { amount: 0.06 })); }
   if (/\bwink/.test(t) && a.pair) out.push(m("blink", [a.pair[1]]));
   else if (/\bblink/.test(t)) out.push(m("blink", eyes));
   if (/\b(?:spin|spinning|rotat\w*|turn(?:s|ing)? (?:a)?round|whirl)/.test(t)) out.push(m("spin", "all"));
@@ -831,8 +857,8 @@ interface Pose {
   rot: number;                 // radians
   alpha: number;
   bright: number;
-  /** Where scaling and turning happen around: the middle, or the bottom (flames, a hop). */
-  anchor: "middle" | "bottom";
+  /** Where scaling and turning happen around: the middle, the bottom (flames, a hop) or the top (a mouth opening). */
+  anchor: "middle" | "bottom" | "top";
 }
 
 const REST: Pose = { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, alpha: 1, bright: 1, anchor: "middle" };
@@ -956,6 +982,17 @@ export function poseAt(m: Motion, t: number, k: number, n: number, i: number): P
       p.bright = 1 + 1.2 * (a ?? 0.18) * s;
       break;
     }
+    case "talk": {
+      // A mouth that opens and closes like speech: a few syllables a loop, not all the same
+      // size, hanging from its top edge (the lips' corners stay, the mouth opens downwards).
+      // Closed at both ends of its time, so the loop never jumps.
+      const syllables = Math.max(1, Math.round(m.times ?? 4));
+      const open = Math.abs(Math.sin(Math.PI * u * syllables)) * (0.55 + 0.45 * Math.sin(Math.PI * u * (syllables + 1) * 0.5) ** 2);
+      p.sy = 1 + (a ?? 0.7) * open;
+      p.sx = 1 - 0.08 * open;
+      p.anchor = "top";
+      break;
+    }
   }
   return p;
 }
@@ -966,6 +1003,7 @@ function combine(into: Pose, p: Pose): void {
   into.rot += p.rot;
   into.alpha *= p.alpha; into.bright *= p.bright;
   if (p.anchor === "bottom") into.anchor = "bottom";
+  else if (p.anchor === "top" && into.anchor === "middle") into.anchor = "top";
 }
 
 /** 2×3 affine: [a c e; b d f] maps (x, y) to (a x + c y + e, b x + d y + f). */
@@ -1114,17 +1152,20 @@ export function renderFrame(p: Prepared, plan: Plan, i: number): Raster {
   const whole: Pose = { ...REST };
   for (const m of plan.motions) if (m.targets === "all") combine(whole, poseAt(m, t, 0, 1, i));
   const a = p.analysis;
-  const wholeM = poseMatrix(whole, a.mx, whole.anchor === "bottom" ? Math.max(...p.layers.map((L) => L.bottom)) : a.my, w, h);
+  const wholeM = poseMatrix(whole, a.mx,
+    whole.anchor === "bottom" ? Math.max(...p.layers.map((L) => L.bottom))
+      : whole.anchor === "top" ? Math.min(...p.layers.map((L) => L.y0))
+        : a.my, w, h);
   // Each part's own movement, around its own middle (or the group's, "together").
   const own = new Map<number, Pose>();
   const anchorOf = new Map<number, [number, number]>();
   for (const m of plan.motions) {
     if (m.targets === "all") continue;
     const list = m.targets;
-    let gx = 0, gy = 0, gb = 0;
+    let gx = 0, gy = 0, gb = 0, gt = Infinity;
     if (m.together) {
       const ps = p.layers.filter((L) => list.includes(L.part));
-      for (const L of ps) { gx += L.cx; gy += L.cy; gb = Math.max(gb, L.bottom); }
+      for (const L of ps) { gx += L.cx; gy += L.cy; gb = Math.max(gb, L.bottom); gt = Math.min(gt, L.y0); }
       gx /= Math.max(1, ps.length); gy /= Math.max(1, ps.length);
     }
     list.forEach((n, k) => {
@@ -1132,7 +1173,7 @@ export function renderFrame(p: Prepared, plan: Plan, i: number): Raster {
       const was = own.get(n) ?? { ...REST };
       combine(was, pose);
       own.set(n, was);
-      if (m.together) anchorOf.set(n, [gx, pose.anchor === "bottom" ? gb : gy]);
+      if (m.together) anchorOf.set(n, [gx, pose.anchor === "bottom" ? gb : pose.anchor === "top" ? gt : gy]);
     });
   }
   // Big things first, so small things (tears, sparkles) stay on top.
@@ -1142,7 +1183,7 @@ export function renderFrame(p: Prepared, plan: Plan, i: number): Raster {
     let m: Affine = wholeM;
     let alpha = whole.alpha, bright = whole.bright;
     if (pose) {
-      const anchor = anchorOf.get(L.part) ?? [L.cx, pose.anchor === "bottom" ? L.bottom : L.cy];
+      const anchor = anchorOf.get(L.part) ?? [L.cx, pose.anchor === "bottom" ? L.bottom : pose.anchor === "top" ? L.y0 : L.cy];
       m = mul(wholeM, poseMatrix(pose, anchor[0], anchor[1], w, h));
       alpha *= pose.alpha; bright *= pose.bright;
     }
@@ -1487,7 +1528,8 @@ export function planPrompt(message: string, partsText: string, opts: { holderNea
     "The picture is shown with a yellow number beside each separate part. The parts, in words:\n" + partsText + "\n\n" +
     "Plan a short looping animation that suits what this picture shows — for example: eyes blink, hearts beat, " +
     "tears or sweat drops fall, a spinner spins, fire flickers, a light bulb glows, stars twinkle, a nervous face " +
-    "trembles, an angry face shakes, a dizzy spiral spins, a tongue wiggles, a thinking face looks up. Pick motions " +
+    "trembles, an angry face shakes, a dizzy spiral spins, a tongue wiggles, a thinking face looks up, a talking mouth " +
+    "opens and closes (`talk` on the mouth's part). Pick motions " +
     "that make sense for each part; usually 1 to 4 motion lines.\n" +
     (opts.holderNearby
       ? "If this picture is an empty holder that other pictures go into (for example a blank robot head with an empty " +
@@ -1503,7 +1545,7 @@ export function planPrompt(message: string, partsText: string, opts: { holderNea
     "background black   (or white: what it is meant to be shown on; glowing light art goes on black)\n" +
     "<motion> <what moves> [amount] [at <start>%-<end>%] [times <n>] [stagger] [together]\n\n" +
     "Motions: " + VERBS.join(", ") + ". `look` takes a direction (up, down, left, right, up-left, up-right…); " +
-    "`spin` can say `backwards`.\n" +
+    "`spin` can say `backwards`. `talk` opens and closes a mouth, from its top edge down (`talk 3 times 4`: four syllables a loop).\n" +
     "What moves: `all` (the whole picture), or part numbers (`1 2`). Parts listed together move as one around " +
     "their shared middle only with `together` (a ring of dots that turns: `spin 1-8 together`).\n" +
     "Amounts are optional: a percentage of the picture's size (`bob all 3%`), or degrees for turning (`tilt 3 12°`). " +
@@ -1585,20 +1627,86 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   if (!plan) plan = fallbackPlan(a, opts.message);
   if (!plan.say) plan.say = fallbackPlan(a, opts.message).say;
   const frames = await renderFrames(prepared, plan);
-  const bg = gifBackground(plan, a);
-  const gif = await encodeGif(frames, plan.fps, bg);
+  // The size and background they asked for ("at 128 pixels on a see-through background"): the
+  // GIFs only; the frames sheet keeps every frame at full size, to work from.
+  const side = askedSide(opts.message);
+  const clear = wantsClearBackground(opts.message);
+  const sized = (fs: Raster[]) => (side ? fs.map((f) => shrink(f, side)) : fs);
+  const bg = clear ? "clear" : gifBackground(plan, a);
+  const gif = await encodeGif(sized(frames), plan.fps, bg);
   const sheet = (await framesSheet(frames)).png;
   let staged: Uint8Array | undefined;
   if (opts.stage) {
     const stage = toRaster(opts.stage, STAGE_SIDE);
     const screen = findScreen(stage);
-    if (screen) staged = await encodeGif(onScreen(frames, stage, screen), plan.fps, bg === "clear" ? { r: 0, g: 0, b: 0 } : bg);
+    if (screen) staged = await encodeGif(sized(onScreen(frames, stage, screen)), plan.fps, clear ? "clear" : bg === "clear" ? { r: 0, g: 0, b: 0 } : bg);
   }
   return {
     ok: true,
     result: { plan, gif, sheet, frames: frames.length, w: prepared.w, h: prepared.h, ...(staged ? { staged } : {}) },
     ...(planError ? { planError } : {}),
   };
+}
+
+// ── The size and background the person asked for ─────────────────────
+
+/**
+ * The GIFs' size, when the words give one: "at 128 pixels", "128px", "128 x 128", or an icon
+ * ("icon size", "for the app icon": 128). The longest side; never bigger than they are made.
+ * (Owner, 2026-12-01: BeeZilla builds its own icon's animations, so it must make them icon-sized.)
+ */
+export function askedSide(message: string): number | null {
+  const t = String(message || "").toLowerCase();
+  const n = /\b(\d{2,4})\s*(?:px|pixels?)\b/.exec(t) ?? /\b(\d{2,4})\s*(?:x|×|by)\s*(\d{2,4})\b/.exec(t);
+  if (n) {
+    const v = Math.max(Number(n[1]), Number(n[2] ?? 0));
+    return v >= 16 ? clampNum(v, 32, 1024) : null;
+  }
+  if (/\b(?:icon|favicon|emoji)[- ]?(?:size|sized)\b|\b(?:for|as) (?:an? |the |my |our |its )?(?:app |site |website |header |tab )?(?:icon|favicon)s?\b/.test(t)) return 128;
+  return null;
+}
+
+/** "On a see-through background", "transparent background", "no background". */
+export function wantsClearBackground(message: string): boolean {
+  return /\b(?:see-?through|transparent|clear|no)\s+(?:background|backdrop)s?\b|\b(?:background|backdrop)s?\s+(?:see-?through|transparent|clear)\b/i.test(String(message || ""));
+}
+
+/**
+ * A frame made smaller, its longest side `side`: each new pixel is the average of the pixels it
+ * covers (premultiplied, so see-through edges stay clean). Bigger than it is: left as it is.
+ */
+export function shrink(f: Raster, side: number): Raster {
+  const s = side / Math.max(f.w, f.h);
+  if (!(s < 1)) return f;
+  const nw = Math.max(1, Math.round(f.w * s)), nh = Math.max(1, Math.round(f.h * s));
+  const taps = (n: number, nn: number) => {
+    const out: Array<Array<[number, number]>> = [];
+    const step = n / nn;
+    for (let o = 0; o < nn; o++) {
+      const a = o * step, b = a + step, list: Array<[number, number]> = [];
+      for (let i = Math.floor(a); i < Math.min(n, Math.ceil(b)); i++) {
+        const w = Math.min(b, i + 1) - Math.max(a, i);
+        if (w > 1e-6) list.push([i, w / step]);
+      }
+      out.push(list);
+    }
+    return out;
+  };
+  const tx = taps(f.w, nw), ty = taps(f.h, nh);
+  // Across first (each row), then down.
+  const mid = new Float32Array(nw * f.h * 4);
+  for (let y = 0; y < f.h; y++) for (let x = 0; x < nw; x++) {
+    let r = 0, g = 0, b = 0, al = 0;
+    for (const [i, w] of tx[x]!) { const k = (y * f.w + i) * 4; r += f.d[k]! * w; g += f.d[k + 1]! * w; b += f.d[k + 2]! * w; al += f.d[k + 3]! * w; }
+    const o = (y * nw + x) * 4; mid[o] = r; mid[o + 1] = g; mid[o + 2] = b; mid[o + 3] = al;
+  }
+  const d = new Float32Array(nw * nh * 4);
+  for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+    let r = 0, g = 0, b = 0, al = 0;
+    for (const [j, w] of ty[y]!) { const k = (j * nw + x) * 4; r += mid[k]! * w; g += mid[k + 1]! * w; b += mid[k + 2]! * w; al += mid[k + 3]! * w; }
+    const o = (y * nw + x) * 4; d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al;
+  }
+  return { w: nw, h: nh, d };
 }
 
 // ── Reading a GIF back (tests, and the checks the driver makes) ───────
