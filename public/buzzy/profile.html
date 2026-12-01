@@ -90,6 +90,15 @@
     .status { margin-top: 0.8rem; font-size: 0.88rem; }
     .status.ok { color: var(--bz-status-green); }
     .status.err { color: var(--bz-status-red); }
+    /* Model controls: the four rows read as one list, not four labels. */
+    .mp-row { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid #222; }
+    .mp-row:first-of-type { border-top: 0; padding-top: 0; }
+    .mp-label { color: #E8E8E8; font-weight: 600; font-size: 0.9rem; }
+    .mp-opt { display: flex; gap: 0.55rem; align-items: flex-start; margin: 0.5rem 0; color: #E8E8E8; font-weight: 400; font-size: 0.88rem; }
+    /* The page's `input, textarea { width: 100% }` is for text fields; a radio or
+       a checkbox in a flex row would stretch and push its own label away. */
+    .mp-opt input { width: auto; flex: 0 0 auto; margin: 0.18rem 0 0; }
+    .mp-opt .hint { display: block; color: #777; font-weight: 400; font-size: 0.8rem; margin-top: 0.1rem; }
   </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -157,12 +166,141 @@
 
     let FIELDS = [];
     let PROFILE = { fields: {}, hasProfile: false };
+    // The seven model controls (#124–#130): loaded from /api/buzzy/model-prefs,
+    // which answers with exactly what the next chat turn will read. Null until
+    // the first load, so the card renders as a short "could not load" line
+    // rather than pretending settings exist.
+    let MODEL = null;
 
     function fmtWhen(iso) {
       if (!iso) return "";
       const d = new Date(iso);
       if (isNaN(d.getTime())) return "";
       return d.toLocaleString();
+    }
+
+    // ── Model controls (#124–#130) ─────────────────────────────────────────
+    // Labels come from the route, not from here: the server that decides a
+    // turn's model owns the wording, so the panel cannot offer a choice the
+    // policy does not understand.
+    function escapeAttr(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function money(cents) {
+      const n = typeof cents === "number" && isFinite(cents) ? cents : 0;
+      return "$" + (n / 100).toFixed(2);
+    }
+
+    function modelControls() {
+      const p = (MODEL && MODEL.prefs) || {};
+      return (MODEL.controls || []).map(function (c) {
+        const hint = "<span class='hint'>" + escapeHtml(c.hint || "") + "</span>";
+        if (c.kind === "choice") {
+          const opts = (c.options || []).map(function (o) {
+            return "<label class='mp-opt'><input type='radio' name='mp_" + escapeAttr(c.key) + "' value='" + escapeAttr(o.value) + "'" +
+              (p.preference === o.value ? " checked" : "") + " />" +
+              "<span>" + escapeHtml(o.label) + "<span class='hint'>" + escapeHtml(o.hint || "") + "</span></span></label>";
+          }).join("");
+          const origin = p.preferenceSource === "default"
+            ? "Using the default — nothing saved yet."
+            : "Saved.";
+          return "<div class='mp-row'><div class='mp-label'>" + escapeHtml(c.label) + "</div>" + hint + opts +
+            "<div class='origin'>" + escapeHtml(origin) + "</div></div>";
+        }
+        if (c.kind === "toggle") {
+          return "<div class='mp-row'><label class='mp-opt'><input type='checkbox' id='mp_" + escapeAttr(c.key) + "'" +
+            (p.localOnly ? " checked" : "") + " /><span>" + escapeHtml(c.label) + hint + "</span></label></div>";
+        }
+        if (c.kind === "money") {
+          const spent = "Spent this month: " + money(p.spentCents) +
+            (p.budgetCapCents ? " of " + money(p.budgetCapCents) : " — no cap set");
+          return "<div class='mp-row'><label>" + escapeHtml(c.label) + hint +
+            "<input id='mp_" + escapeAttr(c.key) + "' type='number' min='0' step='0.01' placeholder='no cap' value='" +
+            (p.budgetCapCents ? (p.budgetCapCents / 100).toFixed(2) : "") + "' /></label>" +
+            "<div class='origin'>" + escapeHtml(spent) + "</div></div>";
+        }
+        return "<div class='mp-row'><label>" + escapeHtml(c.label) + hint +
+          "<input id='mp_" + escapeAttr(c.key) + "' value='" + escapeAttr(p.provider || "") +
+          "' placeholder='let BeeZilla choose' /></label></div>";
+      }).join("");
+    }
+
+    function modelCard() {
+      if (!MODEL) {
+        return "<div class='card'><h2>How BeeZilla answers</h2>" +
+          "<p class='muted'>Could not load your answer settings just now. Reload the page to try again.</p></div>";
+      }
+      const degraded = MODEL.prefs && MODEL.prefs.degradation
+        ? "<div class='origin'>" + escapeHtml(MODEL.prefs.degradation) + "</div>"
+        : "";
+      return "<div class='card'><h2>How BeeZilla answers</h2>" +
+        "<p class='muted'>These apply to every conversation and every job. They are limits, not suggestions — a model that cannot honour one is not used.</p>" +
+        degraded + modelControls() +
+        "<div class='row'><button id='saveModel'>Save answer settings</button>" +
+        "<button id='resetModel' class='secondary'>Use the defaults</button></div>" +
+        "<div class='status' id='modelStatus'></div></div>";
+    }
+
+    function collectModelPatch() {
+      const patch = {};
+      const pref = document.querySelector("input[name='mp_modelPreference']:checked");
+      patch.modelPreference = pref ? pref.value : null;
+      const local = document.getElementById("mp_localOnly");
+      patch.localOnly = !!(local && local.checked);
+      const prov = document.getElementById("mp_provider");
+      const provider = prov ? prov.value.trim() : "";
+      patch.provider = provider || null;
+      const capEl = document.getElementById("mp_budgetCapCents");
+      const raw = capEl ? capEl.value.trim() : "";
+      if (!raw) {
+        patch.budgetCapCents = null;
+      } else {
+        const dollars = Number(raw);
+        if (!isFinite(dollars) || dollars < 0) throw new Error("Enter a dollar amount of 0 or more, or leave it empty.");
+        patch.budgetCapCents = Math.round(dollars * 100);
+      }
+      return patch;
+    }
+
+    function modelStatus(text, cls) {
+      const el = document.getElementById("modelStatus");
+      if (!el) return;
+      el.className = "status" + (cls ? " " + cls : "");
+      el.textContent = text;
+    }
+
+    async function saveModelSettings(reset) {
+      const patch = reset
+        ? { modelPreference: null, provider: null, localOnly: false, budgetCapCents: null }
+        : collectModelPatch();
+      modelStatus("Saving…", "");
+      try {
+        const r = await fetch("/api/buzzy/model-prefs", {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prefs: patch }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || "Save failed");
+        MODEL.prefs = data.prefs;
+        MODEL.controls = data.controls || MODEL.controls;
+        render();
+        modelStatus(reset ? "Back to the defaults." : "Saved — the next reply uses this.", "ok");
+      } catch (e) {
+        modelStatus(e.message || "Save failed", "err");
+      }
+    }
+
+    async function loadModelPrefs() {
+      const r = await fetch("/api/buzzy/model-prefs", { credentials: "same-origin" });
+      if (!r.ok) throw new Error("Could not load your answer settings");
+      const data = await r.json();
+      if (!data.ok) throw new Error(data.error || "Could not load your answer settings");
+      MODEL = { prefs: data.prefs || {}, controls: data.controls || [] };
     }
 
     function render() {
@@ -210,12 +348,18 @@
         "<input id='reuseJobId' placeholder='e.g. job_abc123' /></label>" +
         "<div class='row'><button id='reuse' class='secondary'>Copy selected into job</button></div>" +
         "<div class='status' id='reuseStatus'></div></div>" +
+        modelCard() +
         "<p class='muted'>BeeZilla never guesses tax jurisdiction, licenses, or customer consent from an address or a chat hint. Those are only ever added by you, explicitly.</p>"
       );
 
       document.getElementById("save").onclick = saveProfile;
       document.getElementById("skip").onclick = () => { if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/"); };
       document.getElementById("reuse").onclick = reuseIntoJob;
+      // The model card is absent when its load failed; bind only when present.
+      const saveModel = document.getElementById("saveModel");
+      if (saveModel) saveModel.onclick = function () { saveModelSettings(false); };
+      const resetModel = document.getElementById("resetModel");
+      if (resetModel) resetModel.onclick = function () { saveModelSettings(true); };
     }
 
     async function loadProfile() {
@@ -302,7 +446,13 @@
         .catch(function () {});
     })();
 
-    loadProfile()
+    // Two loads, two lifetimes: the profile failing must not hide the model
+    // controls, and neither may stop the page rendering. A null MODEL renders
+    // the card's own honest "could not load" line.
+    Promise.all([
+      loadProfile(),
+      loadModelPrefs().catch(function () { MODEL = null; }),
+    ])
       .then(render)
       .catch(function (e) {
         $("<h1>About your business</h1><p class='muted'>" + escapeHtml(e.message) + "</p><p>Please sign in to set up your business profile.</p><div class='row'><a href='/buzzy/landing'><button>Sign in</button></a></div>");

@@ -94,6 +94,8 @@ import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
 import { getProfile, saveProfile, reuseDefaults, PROFILE_FIELDS } from "./profile";
 import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
+import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
+import { MODEL_POLICY_VERSION } from "./modelPolicy";
 import {
   checkQuota,
   describeEntitlement,
@@ -3214,6 +3216,93 @@ export default defineEventHandler(async (event) => {
     }
     const out = await getPrivacyModeReply(sql, user.id);
     return out.body;
+  }
+
+  // ── /api/buzzy/model-prefs — the seven model controls, per account ────
+  // GET → the account's effective controls, plus the option list this build
+  //   understands. PATCH { modelPreference?, provider?, localOnly?,
+  //   budgetCapCents? } → validated, saved, and answered with the read-back.
+  //
+  // The controls existed only in the server policy (modelPolicy read them every
+  // turn) and in the console's /api/agent/me/prefs, which speaks agent keys. A
+  // person on beezilla.net had no way to set any of them, so the seven promises
+  // in #124–#130 were unkeepable despite the machinery being live. This route is
+  // the consumer half, on the human session, and it returns exactly what
+  // `readModelPrefs` will give the next turn — a panel cannot show a preference
+  // the chat loop would ignore.
+  //
+  // The option labels live here, next to the values, so a renamed control is one
+  // edit rather than a page and a server that drift apart.
+  if (path === "/api/buzzy/model-prefs" && (method === "GET" || method === "PATCH" || method === "PUT")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+
+    const controls = [
+      {
+        key: "modelPreference",
+        // The card is already titled "How BeeZilla answers"; this row asks the
+        // narrower question so the page does not say the same thing twice.
+        label: "Answer style",
+        kind: "choice",
+        options: [
+          { value: "value", label: "Best value", hint: "the default — good answers without the top price" },
+          { value: "thorough", label: "Best quality", hint: "the strongest model it can reach, slower and dearer" },
+          { value: "faster", label: "Fastest", hint: "the quickest reply it can get" },
+          { value: "cheapest", label: "Lowest cost", hint: "the cheapest model that can still do the job" },
+        ],
+      },
+      {
+        key: "localOnly",
+        label: "Private — stay on this machine",
+        kind: "toggle",
+        hint: "only models that run here; nothing leaves your computer",
+      },
+      {
+        key: "provider",
+        label: "Preferred provider",
+        kind: "text",
+        hint: "leave empty to let BeeZilla choose; a name it does not have is ignored, never guessed into",
+      },
+      {
+        key: "budgetCapCents",
+        label: "Ask me before I spend more than",
+        kind: "money",
+        hint: "per calendar month, in dollars; empty means no cap",
+      },
+    ];
+
+    if (method === "GET") {
+      return {
+        ok: true,
+        policyVersion: MODEL_POLICY_VERSION,
+        prefs: await readModelPrefs(sql, user.id),
+        controls,
+      };
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch { /* answered below */ }
+
+    const patch =
+      body.prefs && typeof body.prefs === "object" && !Array.isArray(body.prefs)
+        ? (body.prefs as Record<string, unknown>)
+        : body;
+
+    const saved = await writeModelPrefs(sql, user.id, patch);
+    if (!saved.ok) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: saved.error, code: "invalid_preference" };
+    }
+    return { ok: true, policyVersion: MODEL_POLICY_VERSION, prefs: saved.prefs, controls };
   }
 
   // ── GET /api/buzzy/profile — account-scoped business profile + defaults ──
