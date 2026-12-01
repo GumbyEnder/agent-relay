@@ -47,6 +47,15 @@ import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
 import { connectSnippet, ensureWelcomeBoard } from "./welcomeBoard.server";
 import { checkArtifacts, evidenceNote } from "./deliveryEvidence";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
+import {
+  escalationPush,
+  isoWeekKey,
+  operatorDigestEnabled,
+  operatorMailFrom,
+  operatorMailIsLive,
+  runWeeklyDigest,
+} from "./operator-digest.server";
+import { writeOperatorPrefsPatch } from "./operator-prefs.server";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
 import { canAccessBoardByOwner } from "./board-tenancy";
@@ -115,6 +124,41 @@ function err(status: number, error: string, code?: string): Response {
 function fromEngine<T>(result: EngineResult<T>): Response {
   if (!result.ok) return err(result.status, result.error, result.code);
   return json({ ok: true, ...result.data });
+}
+
+/**
+ * #224 — tell the board owner that an agent escalated.
+ *
+ * Called after the escalate write has committed, on both escalate surfaces
+ * (`POST /missions/:id/escalate` and `/v1 {action:"escalate"}`). Deliberately
+ * not awaited: the mailer is bounded at 8s and must never sit in front of the
+ * agent's 200, and a mail failure must never fail the escalation itself.
+ */
+function pushEscalationMail(
+  result: EngineResult<{
+    call: { id: string; urgency?: string };
+    mission: { id: string; projectId: string; title: string };
+  }>,
+  question: string,
+  agent: string,
+): void {
+  if (!result.ok) return;
+  const { call, mission } = result.data;
+  void (async () => {
+    try {
+      await escalationPush(await getSql(), {
+        projectId: mission.projectId,
+        missionId: mission.id,
+        missionTitle: mission.title,
+        callId: call.id,
+        question,
+        agentName: agent,
+        urgency: call.urgency,
+      });
+    } catch (e) {
+      console.error("[escalation] push failed:", e instanceof Error ? e.message : e);
+    }
+  })();
 }
 
 function isSameOriginBrowser(req: Request): boolean {
@@ -878,6 +922,77 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
   const parts = rest.split("/").filter(Boolean);
   // parts e.g. ["missions", "msn_x", "claim"]
 
+  // ── operator mail (#224): weekly digest + escalation push ────────────────
+  //
+  // Two different doors on purpose:
+  //   · the weekly RUN is ops-only (`x-bz-ops-key` = BZ_OPS_KEY, 404 when unset)
+  //     because it drives the mailer and must not be reachable from a browser
+  //     session or an agent key;
+  //   · the PREF is the operator's own switch, so it needs their session and
+  //     only ever writes their own row.
+  if (parts[0] === "ops" && parts[1] === "digest") {
+    if (parts[2] === "run") {
+      if (req.method !== "POST") return err(405, "POST required", "method_not_allowed");
+      const want = (process.env.BZ_OPS_KEY || "").trim();
+      const got = (req.headers.get("x-bz-ops-key") || "").trim();
+      // Refuse, and refuse indistinguishably from a missing route: an unset key
+      // is a closed door, not an open one.
+      if (!want || got !== want) return err(404, "Not found");
+      let live = false;
+      try {
+        const raw = await req.text();
+        if (raw.trim()) {
+          const parsed = JSON.parse(raw) as { live?: unknown };
+          live = parsed.live === true;
+        }
+      } catch {
+        return err(400, "body must be JSON", "bad_request");
+      }
+      const sql = await getSql();
+      const result = await runWeeklyDigest(sql, { live });
+      return json({
+        ok: true,
+        ...result,
+        // Say plainly which of the two reasons a run did not send.
+        liveFlag: live,
+        sendEnabled: operatorMailIsLive(),
+        from: operatorMailFrom(),
+      });
+    }
+
+    if (parts[2] === "prefs") {
+      const ctx = await loadOperatorContext(req);
+      if (ctx.authRequired && !ctx.user) return err(401, "Sign in required", "signed_out");
+      const userId = ctx.user?.id ?? "dev-user";
+      const sql = await getSql();
+      if (req.method === "GET") {
+        return json({
+          ok: true,
+          enabled: await operatorDigestEnabled(sql, userId),
+          week: isoWeekKey(new Date()),
+        });
+      }
+      if (req.method === "POST") {
+        let body: Record<string, unknown> = {};
+        try {
+          const raw = await req.text();
+          if (raw.trim()) body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return err(400, "body must be JSON", "bad_request");
+        }
+        if (typeof body.enabled !== "boolean") {
+          return err(400, "enabled must be true or false", "bad_request");
+        }
+        await writeOperatorPrefsPatch(sql, userId, { operatorDigest: body.enabled });
+        // Read back: the answer is the stored value, not the one we sent.
+        return json({ ok: true, enabled: await operatorDigestEnabled(sql, userId) });
+      }
+      return err(405, "GET or POST", "method_not_allowed");
+    }
+
+    return err(404, "Not found");
+  }
+
   // Public docs surfaces (no agent key) — client agents can fetch the guide/skill cold.
   const publicDoc =
     (parts[0] === "health" && parts.length === 1) ||
@@ -1410,7 +1525,9 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       if (verb === "escalate") {
         const question = str(body.question);
         if (!question) return err(400, "question is required", "bad_request");
-        return fromEngine(await boardOps.escalate(id, agent, question));
+        const escalated = await boardOps.escalate(id, agent, question);
+        pushEscalationMail(escalated, question, agent);
+        return fromEngine(escalated);
       }
       if (verb === "deliver") {
         const summary = str(body.summary) ?? str(body.delivery) ?? "";
@@ -3069,7 +3186,9 @@ async function handleAction(
   if (action === "escalate") {
     const question = str(body.question);
     if (!question) return err(400, "question is required", "bad_request");
-    return fromEngine(await boardOps.escalate(missionId!, agent, question));
+    const escalated = await boardOps.escalate(missionId!, agent, question);
+    pushEscalationMail(escalated, question, agent);
+    return fromEngine(escalated);
   }
   if (action === "deliver") {
     const summary = str(body.summary) ?? str(body.delivery) ?? "";
