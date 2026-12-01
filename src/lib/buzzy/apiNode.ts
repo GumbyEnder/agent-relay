@@ -219,6 +219,25 @@ function pretty(type: string, text: string): string {
 }
 
 const SHOWN_HEADERS = ["content-type", "content-length", "date", "server", "retry-after", "location", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-remaining"];
+export function redactApiSecrets(text: string, secrets: Iterable<string>): string {
+  for (const secret of secrets) {
+    if (!secret) continue;
+    for (const form of [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]) {
+      // Shorter than six characters is not a key, and would blank ordinary words.
+      if (form.length >= 6) text = text.split(form).join("••••");
+    }
+  }
+  return text;
+}
+export function displayedResponseHeaders(headers: Record<string, string | string[] | undefined>, redact: (value: string) => string): [string, string][] {
+  const shown: [string, string][] = [];
+  for (const name of SHOWN_HEADERS) {
+    const value = headers[name];
+    if (value) shown.push([name, tidy(redact(Array.isArray(value) ? value.join(", ") : value), 160)]);
+  }
+  return shown;
+}
+
 
 export async function callApi(input: ApiCallInput, options: { allowPrivate?: boolean; timeoutMs?: number } = {}): Promise<ApiCallResult> {
   const started = Date.now();
@@ -318,22 +337,11 @@ export async function callApi(input: ApiCallInput, options: { allowPrivate?: boo
       const text = isText ? raw.body.toString("utf8") : "";
       // A service may echo a key back in any form: as it was, URL-encoded, or JSON-escaped
       // ("a/b" is "a\/b" in some answers). Taken out after the answer is made readable too.
-      const forms = new Set<string>();
-      for (const s of secrets) {
-        if (!s) continue;
-        forms.add(s);
-        forms.add(encodeURIComponent(s));
-        forms.add(JSON.stringify(s).slice(1, -1));
-      }
-      const redact = (t: string) => { for (const f of forms) if (f.length >= 6 && t.includes(f)) t = t.split(f).join("••••"); return t; };
+      const redact = (t: string) => redactApiSecrets(t, secrets);
       let preview = isText ? redact(pretty(type, redact(text))) : `(${raw.body.length.toLocaleString("en-US")} bytes of ${type || "data"} — not text, so not shown)`;
       let cut = raw.truncated;
       if (preview.length > API_PREVIEW_CHARS) { preview = preview.slice(0, API_PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, ""); cut = true; }
-      const shown: [string, string][] = [];
-      for (const name of SHOWN_HEADERS) {
-        const v = raw.headers[name];
-        if (v) shown.push([name, tidy(Array.isArray(v) ? v.join(", ") : v, 160)]);
-      }
+      const shown = displayedResponseHeaders(raw.headers, redact);
       // The address shown back never carries a key's value.
       const finalUrl = new URL(current.toString());
       for (const k of keyed) if (k.where === "query") withQueryKey(finalUrl, k.name, "");
@@ -342,14 +350,14 @@ export async function callApi(input: ApiCallInput, options: { allowPrivate?: boo
         reached: true,
         at,
         status: raw.status,
-        statusText: tidy(raw.statusText, 60),
+        statusText: tidy(redact(raw.statusText), 60),
         ms: Date.now() - started,
-        type,
+        type: redact(type),
         bytes: raw.body.length,
         preview,
         truncated: cut,
         headers: shown,
-        finalUrl: finalUrl.toString(),
+        finalUrl: redact(finalUrl.toString()),
         redirects,
       };
     }
