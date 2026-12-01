@@ -45,6 +45,23 @@ POST /api/agent/ops/digest/prefs      (operator session)
   → { ok, enabled }                   # read back from the store
 ```
 
+### The control a person actually clicks
+
+The account panel (the identity chip in the console header -> "Open account")
+carries a switch, **Emails about my boards**, whose caption names both mails. It
+reads `GET /ops/digest/prefs` on mount and binds the switch to the value the
+server **read back**, so a reload shows the stored pref rather than React state.
+The panel copy is "A weekly digest and an email when an agent escalates."
+
+Proven signed-in, in a browser, against a production build:
+
+```
+BZ_PROBE_OPS_KEY=<local key> node scripts/probe-digest-switch.mjs http://127.0.0.1:8340
+  -> 15 checks: switch present, ON by default, API agrees, off persists across a
+     reload, a dry run reports this owner as "owner opted out" and sends nothing,
+     and turning it back on persists too.
+```
+
 ## Running it weekly
 
 The run is idempotent, so the trigger is an external cron — the same pattern the

@@ -56,6 +56,9 @@ export function UserProfilePanel() {
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [accountTheme, setAccountTheme] = useState<string | null>(null);
+  // #224: null means "not read yet", so the switch is never drawn as a guess.
+  const [digestEnabled, setDigestEnabled] = useState<boolean | null>(null);
+  const [digestBusy, setDigestBusy] = useState(false);
 
   const reloadBoards = useCallback(async () => {
     setLoadingBoards(true);
@@ -77,6 +80,30 @@ export function UserProfilePanel() {
       .then((r) => setAccountTheme(r.theme))
       .catch(() => setAccountTheme(null));
   }, []);
+
+  // The digest switch reads the server on mount: a stored pref, not a local
+  // default that would look "on" to someone who turned it off on another machine.
+  useEffect(() => {
+    void agentApi
+      .getDigestPrefs()
+      .then((r) => setDigestEnabled(r.enabled))
+      .catch(() => setDigestEnabled(null));
+  }, []);
+
+  async function onToggleDigest() {
+    if (digestEnabled === null) return;
+    const next = !digestEnabled;
+    setDigestBusy(true);
+    try {
+      const saved = await agentApi.setDigestPrefs(next);
+      setDigestEnabled(saved.enabled);
+      toast.success(saved.enabled ? "Emails about my boards: on" : "Emails about my boards: off");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save that setting");
+    } finally {
+      setDigestBusy(false);
+    }
+  }
 
   const active = useMemo(
     () => boards.filter((b) => !b.archivedAt),
@@ -226,6 +253,45 @@ export function UserProfilePanel() {
               Sign out
             </Button>
           )}
+        </section>
+
+        <section className="rounded-[var(--radius-md)] border border-border bg-bg-subtle/30 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-xs font-medium text-fg">Emails about my boards</h3>
+              <p className="mt-0.5 text-[11px] text-fg-muted">
+                A weekly digest and an email when an agent escalates.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={digestEnabled === true}
+              aria-label="Emails about my boards"
+              title="A weekly digest and an email when an agent escalates"
+              disabled={digestEnabled === null || digestBusy}
+              onClick={() => void onToggleDigest()}
+              className={cn(
+                "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors",
+                digestEnabled === true ? "bg-accent" : "bg-border",
+                (digestEnabled === null || digestBusy) && "opacity-60",
+              )}
+            >
+              <span
+                className="inline-block h-4 w-4 rounded-full bg-bg-elevated shadow-[var(--shadow-border)] transition-transform"
+                style={{
+                  transform: `translateX(${digestEnabled === true ? 18 : 2}px)`,
+                }}
+              />
+            </button>
+          </div>
+          <p className="mt-2 text-[11px] text-fg-subtle">
+            {digestEnabled === null
+              ? "Checking what the server has stored…"
+              : digestEnabled
+                ? "On — the server has this stored."
+                : "Off — no weekly digest and no escalation email."}
+          </p>
         </section>
 
         {authEnabled && !user?.isDevFallback && (
