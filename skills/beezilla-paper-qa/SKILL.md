@@ -32,6 +32,12 @@ This skill watches those four things on a live build and writes down the numbers
   one plain sentence on why each matters, and the one thing to ask for. Read-only, no
   legal opinion, no price opinion, no rewrite, and every note ends in the product's own
   "not legal advice" sentence.
+- **CR-26 = the revision check** (`GET /api/buzzy/papers/:id/changes`, tool
+  `compare_paper_versions`): the page asked for against the version just before it on the
+  same job. The unit is the sentence (a PDF re-wrap is not a change), each change is an
+  exact stored sentence with its version and line, material classes first, at most 12.
+  Read-only, no verdict, no arithmetic, no rewrite; a page with no earlier version is a
+  `200 no_previous`, never a diff against nothing.
 
 `CR-21-CODE-MONKEY-GET-READONLY-2026-11-28.md` in the vault is a **different surface with
 the same label**. Never cite it here. This skill's CR-21 is the inbound check.
@@ -99,6 +105,7 @@ browser's own cookie and the same three routes.
 | `GET /api/buzzy/papers/:id/check` | — | `{ok:true, check}` (shape below) |
 | `POST /api/buzzy/papers/:id/check/cards` | — | `{ok:true, paperId, jobId, wrote, kept, createdBoard, cards, board}` |
 | `GET /api/buzzy/papers/:id/quote-check` | — | `{ok:true, check}` — CR-25: `paperId, jobId, filename, place, total, findings[] (risk,label,quote,why,ask), clean, note{title,sentences,text}, notLegalAdvice, ignoredLines` |
+| `GET /api/buzzy/papers/:id/changes` | — | `{ok:true, change}` — CR-26: `paperId, jobId, filename, current/previous{paperId,filename,place,createdAt,sentences}, changes[] (side,klass,material,text,place,line,offset,truncated,why), counts{removed,added,material,total,shown}, ignoredLines{current,previous}, note{title,sentences,text}, boundary` |
 | `GET /api/buzzy/jobs/:id` | — | the job; read `data.board` |
 
 `check` carries: `paperId`, `jobId`, `kind`, `filename`, `place`, `confirmed` (a count),

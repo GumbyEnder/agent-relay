@@ -117,6 +117,7 @@ import { checkPromise } from "./promise";
 import { cleanFilename, deletePaper, latestPaper, paperForConversation, savePaper, updatePaperLine } from "./paper";
 import { inboundCheck, inboundWriteCards } from "./inboundCheck";
 import { readQuoteCheck } from "./quoteCheck";
+import { readPaperChanges } from "./paperChanges";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
@@ -6329,6 +6330,31 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: checked.error, code: checked.code };
     }
     return { ok: true, check: checked.check };
+  }
+
+  // ── GET /api/buzzy/papers/:id/changes — CR-26, the revision check ─────────
+  // The page asked for, compared with the version just before it on the same
+  // job. The unit is the sentence: a PDF re-wrap changes line breaks but not
+  // sentences, so this reports what the page actually changed, not how it was
+  // typeset. Each change is an exact stored sentence (a page.slice at its
+  // offset), material changes first, at most twelve. It gives no verdict, does
+  // no arithmetic and writes nothing — two GETs leave the account byte-identical.
+  // A page with no earlier version is a 200 with ok:false (code no_previous): it
+  // never diffs against nothing.
+  const paperChanges = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/changes$/);
+  if (method === "GET" && paperChanges) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const compared = await readPaperChanges(sql, user.id, paperChanges[1]);
+    if (!compared.ok) {
+      setResponseStatus(event, compared.status);
+      return { ok: false, error: compared.error, code: compared.code };
+    }
+    return { ok: true, change: compared.change };
   }
 
   // ── POST /api/buzzy/papers/:id/check/cards — the tap (CR-21) ──────────

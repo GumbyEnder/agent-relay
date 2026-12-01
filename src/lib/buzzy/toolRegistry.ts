@@ -25,6 +25,7 @@
 import { CALCULATE_TOOL } from "./calc";
 import { PLAN_DATES_TOOL } from "./planDates";
 import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
+import { COMPARE_PAPER_VERSIONS_TOOL } from "./paperChanges";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
@@ -182,6 +183,20 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     // Read-only and free, no egress; offered only while a paper is on the job.
     name: "check_paper",
     schema: CHECK_PAPER_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
+  },
+  {
+    // CR-26: what changed between this job's newest paper and the version before
+    // it. Same gate as check_paper (a paper on the job), read-only and free, with
+    // no egress and no model call — it only reads two stored bodies.
+    name: "compare_paper_versions",
+    schema: COMPARE_PAPER_VERSIONS_TOOL,
     gate: "paper",
     offered: true,
     timeoutMs: 4000,
