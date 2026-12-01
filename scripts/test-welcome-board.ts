@@ -142,6 +142,36 @@ check(/\/claim/.test(snippet) && /\/deliver/.test(snippet), "and it ends in clai
 check(!/ark_[A-Za-z0-9]{8,}/.test(snippet), "no real key in the snippet — only the ark_... placeholder");
 check(snippet.includes("https://devboards.example/api/agent"), "the origin is the caller's, so the copy works on any deployment");
 
+// ── the origin the route actually returns ────────────────────────────────
+// Railway terminates TLS at the proxy, so `new URL(req.url).origin` is
+// `http://app.devboards.ai` on real traffic and the snippet told every agent to
+// call http. The route must build the origin from x-forwarded-proto/host.
+const { handleAgentApiRequest } = await import("../src/lib/agent-api.server");
+const connectRes = await handleAgentApiRequest(
+  new Request(
+    `http://app.devboards.ai/api/agent/connect?board=${encodeURIComponent(first.projectId)}`,
+    { headers: { "x-forwarded-proto": "https", "x-forwarded-host": "app.devboards.ai" } },
+  ),
+);
+const connectBody = (await connectRes.json()) as { ok?: boolean; boardId?: string; snippet?: string };
+check(connectRes.status === 200 && typeof connectBody.snippet === "string", "GET /connect answers the caller");
+check(connectBody.boardId === first.projectId, "and names the real board id");
+check(!/http:\/\//.test(connectBody.snippet!), "no http:// URL is ever handed to an agent");
+check(
+  connectBody.snippet!.includes("https://app.devboards.ai/api/agent"),
+  "the origin is the forwarded https one, not the proxy's http",
+);
+const openapiRes = await handleAgentApiRequest(
+  new Request("http://app.devboards.ai/api/agent/openapi.json", {
+    headers: { "x-forwarded-proto": "https", "x-forwarded-host": "app.devboards.ai" },
+  }),
+);
+const openapiBody = (await openapiRes.json()) as { servers?: Array<{ url?: string }> };
+check(
+  openapiBody.servers?.[0]?.url === "https://app.devboards.ai",
+  "openapi servers[0] is https too",
+);
+
 // ── wiring: the list seeds, the route serves the snippet ─────────────────
 const source = readFileSync(new URL("../src/lib/agent-api.server.ts", import.meta.url), "utf8");
 check(/await ensureWelcomeBoard\(ctx\.user\.id\);/.test(source), "GET /boards seeds the welcome board for a signed-in person");
