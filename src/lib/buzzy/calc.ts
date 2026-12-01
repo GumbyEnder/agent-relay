@@ -22,6 +22,10 @@ export function calculate(expression: string): CalcResult {
     return { ok: false, error: "I can only calculate numbers and + - * / % ( ) — no letters or formulas." };
   }
 
+  const checked = (value: number): number => {
+    if (Math.abs(value) > Number.MAX_SAFE_INTEGER) throw new Error("precision limit exceeded");
+    return value;
+  };
   let pos = 0;
   const peek = () => expr[pos];
   const skipWs = () => { while (expr[pos] === " ") pos++; };
@@ -30,8 +34,8 @@ export function calculate(expression: string): CalcResult {
     let value = parseTerm();
     for (;;) {
       skipWs();
-      if (peek() === "+") { pos++; value += parseTerm(); }
-      else if (peek() === "-") { pos++; value -= parseTerm(); }
+      if (peek() === "+") { pos++; value = checked(value + parseTerm()); }
+      else if (peek() === "-") { pos++; value = checked(value - parseTerm()); }
       else return value;
     }
   }
@@ -39,13 +43,13 @@ export function calculate(expression: string): CalcResult {
     let value = parseFactor();
     for (;;) {
       skipWs();
-      if (peek() === "*") { pos++; value *= parseFactor(); }
+      if (peek() === "*") { pos++; value = checked(value * parseFactor()); }
       else if (peek() === "/") {
         pos++;
         const d = parseFactor();
         if (d === 0) throw new Error("division by zero");
-        value /= d;
-      } else if (peek() === "%") { pos++; value %= parseFactor(); }
+        value = checked(value / d);
+      } else if (peek() === "%") { pos++; value = checked(value % parseFactor()); }
       else return value;
     }
   }
@@ -65,6 +69,7 @@ export function calculate(expression: string): CalcResult {
     if (!m) throw new Error(`unexpected character at position ${pos + 1}`);
     const num = Number(m[0]);
     if (!Number.isFinite(num)) throw new Error(`bad number "${m[0]}"`);
+    checked(num);
     pos += m[0].length;
     return num;
   }
@@ -74,8 +79,8 @@ export function calculate(expression: string): CalcResult {
     skipWs();
     if (pos < expr.length) throw new Error(`leftover input at position ${pos + 1}`);
     if (!Number.isFinite(value)) throw new Error("result is not a finite number");
-    const rounded = Math.round(value * 1e6) / 1e6;
-    return { ok: true, value: rounded, expression: expr, steps: `${expr} = ${rounded}` };
+    const cleaned = Number.isInteger(value) ? value : Number(value.toPrecision(15));
+    return { ok: true, value: cleaned, expression: expr, steps: `${expr} = ${cleaned}` };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

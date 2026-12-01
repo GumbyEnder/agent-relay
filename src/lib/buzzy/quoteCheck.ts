@@ -86,8 +86,8 @@ export const QUOTE_PROBES: readonly QuoteProbeSpec[] = Object.freeze([
     risk: "deposit",
     label: "A deposit is asked for",
     re: /\bdeposit\b/i,
-    // A refund term or a stated percentage is not the vague case this check names.
-    answered: /\brefund|returnable|non-?refundable|\b\d{1,3}\s?%/i,
+    // Only a refund or return term answers this concern.
+    answered: /\brefund|returnable|non-?refundable/i,
     money: true,
     why: "Money is due before the work starts, and this line says nothing about getting it back.",
     ask: "Ask whether the deposit is refundable, and exactly when it is returned.",
