@@ -1587,6 +1587,66 @@ export default defineEventHandler(async (event) => {
     return new Uint8Array(row.body);
   }
 
+  // ── DELETE /api/buzzy/assets/:id — remove one stored file from this account ──
+  // Bytes are content-addressed per (user_id, sha256) (0048), so a delete can only
+  // ever reach the caller's own row: another account's id is indistinguishable
+  // from a missing one and must stay that way (404, no 403, no hint it exists).
+  // What a delete must not do is leave a surface holding a broken pointer: the
+  // tags row cascades (0060 FK), graph thumbnails are nulled here so a board
+  // renders its default instead of an <img> that 404s. Music-edit history keeps
+  // its rows — the instruction still happened; only the version link goes.
+  if (method === "DELETE" && /^\/api\/buzzy\/assets\/\d+$/.test(path)) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const id = Number(path.split("/").pop());
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such file on this account.", code: "not_found" };
+    }
+    const sql = await getSql();
+    // Count the tags before the row goes: the FK cascade removes them with it, and
+    // afterwards there is nothing left to count.
+    const tagRows = await sql<{ tags: string }>`
+      SELECT COUNT(*)::text AS tags FROM buzzy_asset_tags
+      WHERE asset_id = ${id} AND user_id = ${user.id}
+    `;
+    const removed = await sql<{ id: number; filename: string; bytes: number }>`
+      DELETE FROM buzzy_assets WHERE id = ${id} AND user_id = ${user.id}
+      RETURNING id, filename, bytes
+    `;
+    if (!removed.length) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such file on this account.", code: "not_found" };
+    }
+    const row = removed[0]!;
+    // thumb_asset_id is TEXT (0063) while the asset id is BIGINT: compare as text.
+    const graphThumbs = await sql`
+      UPDATE buzzy_graphs SET thumb_asset_id = NULL
+      WHERE user_id = ${user.id} AND thumb_asset_id = ${String(id)}
+      RETURNING 1
+    `;
+    const revisionThumbs = await sql`
+      UPDATE buzzy_graph_revisions SET thumb_asset_id = NULL
+      WHERE user_id = ${user.id} AND thumb_asset_id = ${String(id)}
+      RETURNING 1
+    `;
+    return {
+      ok: true,
+      id: row.id,
+      filename: row.filename,
+      bytes: row.bytes,
+      deleted: {
+        asset: 1,
+        tags: Number(tagRows[0]?.tags ?? 0),
+        thumbnails: graphThumbs.length + revisionThumbs.length,
+      },
+      note: "The file is gone. Cards and links that pointed at it will no longer open it. This does not reach encrypted backups, which age out on their own schedule.",
+    };
+  }
+
   // ── GET /api/buzzy/pricing — what a model costs and who is on the frontier ──
   if (method === "GET" && path === "/api/buzzy/pricing") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));

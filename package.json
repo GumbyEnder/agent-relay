@@ -55,6 +55,7 @@
     "test:mail-log": "npx tsx scripts/test-mail-log.ts",
     "test:buzzy-resume": "node scripts/test-buzzy-resume.mjs",
     "test:library-finished": "node scripts/test-library-finished.mjs",
+    "test:assets-delete": "node scripts/test-asset-delete.mjs",
     "test:board-nodes": "npx tsx scripts/test-board-nodes.ts",
     "test:browser-globe": "npx tsx scripts/test-browser-globe.ts",
     "test:job-url": "node scripts/probe-cr14c-job-url.mjs",
