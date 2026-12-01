@@ -1043,7 +1043,39 @@ interface Layer {
   cx: number; cy: number; bottom: number;
 }
 
-function cutLayers(src: Raster, a: Analysis): Layer[] {
+/**
+ * The plain background's own pixels: the ones of its colour, not in any part, that reach the
+ * picture's edge. A detail of the same colour inside the drawing (white eyes on a character on
+ * white) is not reached, so it stays (review, OpenAI gpt-6.1-terra).
+ */
+export function backgroundMask(src: Raster, a: Analysis): Uint8Array | null {
+  if (a.bg.kind !== "solid") return null;
+  const { w, h } = a;
+  const bg = a.bg;
+  const like = (i: number) => {
+    if (a.owner[i]) return false;
+    const k = i * 4, al = src.d[k + 3]!;
+    if (al < 0.5) return false;
+    return Math.max(Math.abs(src.d[k]! / al - bg.r), Math.abs(src.d[k + 1]! / al - bg.g), Math.abs(src.d[k + 2]! / al - bg.b)) < 0.1;
+  };
+  const mask = new Uint8Array(w * h);
+  const stack: number[] = [];
+  for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+  while (stack.length) {
+    const i = stack.pop()!;
+    if (mask[i] || !like(i)) continue;
+    mask[i] = 1;
+    const x = i % w;
+    if (x > 0) stack.push(i - 1);
+    if (x < w - 1) stack.push(i + 1);
+    if (i >= w) stack.push(i - w);
+    if (i < w * (h - 1)) stack.push(i + w);
+  }
+  return mask;
+}
+
+function cutLayers(src: Raster, a: Analysis, opts: { clear?: boolean } = {}): Layer[] {
   const { w, h } = a;
   const layers: Layer[] = [];
   const box = new Map<number, [number, number, number, number]>();
@@ -1056,15 +1088,31 @@ function cutLayers(src: Raster, a: Analysis): Layer[] {
     else { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
   }
   // The rest: everything no part owns. A solid background is filled in where parts were,
-  // so a part that moves leaves background behind, not a hole.
+  // so a part that moves leaves background behind, not a hole. Asked to be see-through, the
+  // background that reaches the edge is left out instead (soft where it meets the drawing),
+  // and a moving part leaves see-through behind.
   const rest = new Float32Array(w * h * 4);
   const solid = a.bg.kind === "solid" ? a.bg : null;
+  const out = opts.clear ? backgroundMask(src, a) : null;
   for (let i = 0; i < w * h; i++) {
     const k = i * 4;
-    if (!a.owner[i]) { rest[k] = src.d[k]!; rest[k + 1] = src.d[k + 1]!; rest[k + 2] = src.d[k + 2]!; rest[k + 3] = src.d[k + 3]!; }
-    else if (solid) { rest[k] = solid.r; rest[k + 1] = solid.g; rest[k + 2] = solid.b; rest[k + 3] = 1; }
+    if (!a.owner[i]) {
+      if (out && out[i]) continue;
+      let keep = 1;
+      if (out && solid) {
+        const x = i % w;
+        const edge = (x > 0 && out[i - 1]) || (x < w - 1 && out[i + 1]) || (i >= w && out[i - w]) || (i < w * (h - 1) && out[i + w]);
+        if (edge) {
+          const al = src.d[k + 3]! || 1;
+          const dist = Math.max(Math.abs(src.d[k]! / al - solid.r), Math.abs(src.d[k + 1]! / al - solid.g), Math.abs(src.d[k + 2]! / al - solid.b));
+          keep = clampNum((dist - 0.05) / 0.12, 0, 1);
+        }
+      }
+      rest[k] = src.d[k]! * keep; rest[k + 1] = src.d[k + 1]! * keep; rest[k + 2] = src.d[k + 2]! * keep; rest[k + 3] = src.d[k + 3]! * keep;
+    }
+    else if (solid && !out) { rest[k] = solid.r; rest[k + 1] = solid.g; rest[k + 2] = solid.b; rest[k + 3] = 1; }
   }
-  if (a.bg.kind !== "clear") layers.push({ part: 0, x0: 0, y0: 0, r: { w, h, d: rest }, clamp: true, cx: w / 2, cy: h / 2, bottom: h });
+  if (a.bg.kind !== "clear") layers.push({ part: 0, x0: 0, y0: 0, r: { w, h, d: rest }, clamp: !out, cx: w / 2, cy: h / 2, bottom: h });
   else {
     // See-through: only the box that holds anything still is kept (often nothing at all).
     let rx0 = w, ry0 = h, rx1 = -1, ry1 = -1;
@@ -1138,9 +1186,9 @@ export interface Prepared {
   layers: Layer[];
 }
 
-export function prepare(src: Raster): Prepared {
+export function prepare(src: Raster, opts: { clear?: boolean } = {}): Prepared {
   const analysis = analyze(src);
-  return { w: src.w, h: src.h, analysis, layers: cutLayers(src, analysis) };
+  return { w: src.w, h: src.h, analysis, layers: cutLayers(src, analysis, { clear: Boolean(opts.clear) && analysis.bg.kind === "solid" }) };
 }
 
 /** Frame i of the loop: premultiplied, see-through where nothing is drawn. */
@@ -1604,7 +1652,8 @@ export type AnimateOutcome = { ok: true; result: Animated; planError?: string } 
 /** Plan (with the model when given one), render and encode one decoded picture. */
 export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<AnimateOutcome> {
   const src = toRaster(px, opts.side ?? ANIMATION_SIDE);
-  const prepared = prepare(src);
+  // See-through asked for: a plain background that reaches the edge is left out (cutLayers).
+  const prepared = prepare(src, { clear: wantsClearBackground(opts.message) });
   const a = prepared.analysis;
   let plan: Plan | null = null;
   let planError: string | undefined;
@@ -1632,11 +1681,10 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   // The size and background they asked for ("at 128 pixels on a see-through background"): the
   // GIFs only; the frames sheet keeps every frame at full size, to work from.
   const side = askedSide(opts.message);
-  // See-through: a plain background is taken out; a photo's can't be, and the reply says so.
+  // See-through: a plain background was left out above; a photo's can't be, and the reply says so.
   const busy = wantsClearBackground(opts.message) && a.bg.kind === "busy";
   const clear = wantsClearBackground(opts.message) && !busy;
-  const plain = a.bg.kind === "solid" ? a.bg : null;
-  const seen = clear && plain ? frames.map((f) => keyOut(f, plain)) : frames;
+  const seen = frames;
   const sized = (fs: Raster[]) => (side ? fs.map((f) => shrink(f, side)) : fs);
   const bg = clear ? "clear" : gifBackground(plan, a);
   const gif = await encodeGif(sized(seen), plan.fps, bg);
@@ -1678,24 +1726,6 @@ export function askedSide(message: string): number | null {
 /** "On a see-through background", "transparent background", "no background". */
 export function wantsClearBackground(message: string): boolean {
   return /\b(?:see-?through|transparent|clear|no)\s+(?:background|backdrop)s?\b|\b(?:background|backdrop)s?\s+(?:see-?through|transparent|clear)\b/i.test(String(message || ""));
-}
-
-/**
- * A plain background taken out, for a see-through GIF: pixels the background's colour become
- * clear, and the ones near it (soft edges) partly clear. Premultiplied in, premultiplied out.
- * (Review, OpenAI gpt-6.1-terra: asked for see-through, a picture on a plain colour stayed opaque.)
- */
-export function keyOut(f: Raster, bg: { r: number; g: number; b: number }): Raster {
-  const d = new Float32Array(f.d.length);
-  for (let i = 0; i < f.w * f.h; i++) {
-    const k = i * 4, a = f.d[k + 3]!;
-    if (a <= 0) continue;
-    const r = f.d[k]! / a, g = f.d[k + 1]! / a, b = f.d[k + 2]! / a;
-    const dist = Math.max(Math.abs(r - bg.r), Math.abs(g - bg.g), Math.abs(b - bg.b));
-    const keep = clampNum((dist - 0.05) / 0.12, 0, 1);
-    d[k] = f.d[k]! * keep; d[k + 1] = f.d[k + 1]! * keep; d[k + 2] = f.d[k + 2]! * keep; d[k + 3] = a * keep;
-  }
-  return { w: f.w, h: f.h, d };
 }
 
 /**

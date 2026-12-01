@@ -1461,7 +1461,8 @@
         still = c.toDataURL("image/png");
       } catch (_) { /* can't draw it: the picture as it is */ }
       stillFaces[url] = still;
-      if (img.getAttribute("data-bz-face") === url) img.src = still;
+      // Still asked for less motion, and still this face (the setting can change while it loads).
+      if (img.getAttribute("data-bz-face") === url && lessMotion.matches) img.src = still;
     };
     pic.src = url;
   }

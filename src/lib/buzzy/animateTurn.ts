@@ -287,6 +287,8 @@ export interface AnimationRun {
   looked: boolean;
   /** Shown inside the holder too: asked for, or a GIF made in the holder was the one remade. */
   inHolder?: boolean;
+  /** Things the reply must say that are neither made nor refused ("I didn't know which head…"). */
+  notes?: string[];
 }
 
 /**
@@ -300,11 +302,22 @@ export async function resolveMadeHere(
   sql: Sql,
   userId: string,
   picks: Array<{ id: number; title: string }>,
-): Promise<{ picks: Array<{ id: number; title: string }>; inHolder: boolean; holder: number | null }> {
+): Promise<{
+  picks: Array<{ id: number; title: string }>;
+  inHolder: boolean;
+  /** The first remembered head (older callers). */
+  holder: number | null;
+  /** Each remade picture's own head, by the still's id (two remakes can come from two heads). */
+  holderOf: Map<number, number>;
+  /** Remade from inside a head that wasn't remembered (made before heads were kept). */
+  holderUnknown: boolean;
+}> {
   const out: Array<{ id: number; title: string }> = [];
   const seen = new Set<number>();
   let inHolder = false;
   let holder: number | null = null;
+  let holderUnknown = false;
+  const holderOf = new Map<number, number>();
   type Row = { source_asset_id: number | string | null; staged: boolean; filename: string | null; holder: string | null };
   for (const p of picks) {
     let row: Row | undefined;
@@ -319,9 +332,12 @@ export async function resolveMadeHere(
     const id = row?.source_asset_id != null ? Number(row.source_asset_id) : p.id;
     if (row?.source_asset_id != null && row.staged) {
       inHolder = true;
-      // The head it was made in (kept with the animation since 2026-12-01; older ones search the board).
+      // The head it was made in (kept with the animation since 2026-12-01).
       const h = Number(row.holder);
-      if (holder === null && Number.isFinite(h) && h > 0) holder = h;
+      if (Number.isFinite(h) && h > 0) {
+        if (holder === null) holder = h;
+        if (!holderOf.has(id)) holderOf.set(id, h);
+      } else holderUnknown = true;
     }
     if (seen.has(id)) continue;
     seen.add(id);
@@ -329,7 +345,7 @@ export async function resolveMadeHere(
   }
   // The still named on its own wins its title back (the board's card title, not the file's).
   for (const o of out) { const same = picks.find((p) => p.id === o.id); if (same) o.title = same.title; }
-  return { picks: out, inHolder, holder };
+  return { picks: out, inHolder, holder, holderOf, holderUnknown };
 }
 
 /** The turn's flow cards (server.ts FlowStep): what the animator is doing, picture by picture. */
@@ -497,20 +513,30 @@ export async function runAnimations(
     const h = holders[0]!;
     stage = { id: h.id, title: h.title, px: h.px! };
     run.stage = { id: h.id, title: h.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
-  } else if (!holders.length && stageWanted && animatable.length && resolved.holder !== null) {
-    // Remaking one made inside a head: that same head, from their Library, wherever the board is
-    // now (review, OpenAI gpt-6.1-terra: the first head on the board could be another one).
-    let row: Row | null = null;
-    try { row = await load(resolved.holder); } catch (_) { row = null; }
-    const px = row?.body ? decodePicture(new Uint8Array(row.body)) : null;
-    if (px && !("error" in px) && findScreen(toRaster(px, 200))) {
-      stage = { id: resolved.holder, title: row!.filename, px };
-      run.stage = { id: resolved.holder, title: stage.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
-    } else {
-      run.skipped.push({ id: resolved.holder, title: row?.filename || "the head", why: "the head it was shown in isn't in your Library any more, so the new one isn't shown inside it" });
+  }
+  // Remaking ones made inside a head: each in that same head, from their Library, wherever the
+  // board is now (review, OpenAI gpt-6.1-terra: the first head on the board could be another one,
+  // and two remakes can come from two heads). A head that's gone is said, never swapped.
+  const ownHeads = new Map<number, { id: number; title: string; px: Pixels } | null>();
+  if (!holders.length && stageWanted && animatable.length) {
+    for (const h of new Set(resolved.holderOf.values())) {
+      let row: Row | null = null;
+      try { row = await load(h); } catch (_) { row = null; }
+      const px = row?.body ? decodePicture(new Uint8Array(row.body)) : null;
+      if (px && !("error" in px) && findScreen(toRaster(px, 200))) {
+        ownHeads.set(h, { id: h, title: row!.filename, px });
+        if (!stage) {
+          stage = ownHeads.get(h)!;
+          run.stage = { id: h, title: stage.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
+        }
+      } else {
+        ownHeads.set(h, null);
+        run.skipped.push({ id: h, title: row?.filename || "the head", why: "the head it was shown in isn't in your Library any more, so the new one isn't shown inside it" });
+      }
     }
   }
-  if (!stage && !holders.length && stageWanted && animatable.length && resolved.holder === null) {
+  const remembered = resolved.holderOf.size > 0;
+  if (!stage && !holders.length && stageWanted && animatable.length && (!remembered || resolved.holderUnknown)) {
     // Not among the picked ones: one on the board.
     for (const b of boardOrder(opts.board)) {
       if (picks.some((p) => p.id === b.id)) continue;
@@ -521,6 +547,10 @@ export async function runAnimations(
       if ("error" in px || !findScreen(toRaster(px, 200))) continue;
       stage = { id: b.id, title: b.title || row.filename, px };
       run.stage = { id: b.id, title: stage.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
+      // Remade from a head nobody remembered (made before heads were kept): say which one is used.
+      if (resolved.holderUnknown) {
+        (run.notes ??= []).push(`I didn't know which head the one you asked me to remake was shown in before, so I used “${b.title || row.filename}”.`);
+      }
       break;
     }
   }
@@ -558,7 +588,9 @@ export async function runAnimations(
       const r = work[i]!;
       if (now() - started > budget) { run.left.push(r.id); continue; }
       try {
-        const out = await animatePixels(r.px!, { message: opts.message, planner, holderNearby: Boolean(stage), stage: stagePx, reuse: opts.reuse?.get(r.id) ?? null });
+        const ownId = resolved.holderOf.get(r.id);
+        const head = ownId !== undefined ? (stageWanted ? ownHeads.get(ownId) ?? null : null) : stagePx && stage ? stage : null;
+        const out = await animatePixels(r.px!, { message: opts.message, planner, holderNearby: Boolean(stage), stage: head ? head.px : null, reuse: opts.reuse?.get(r.id) ?? null });
         if (!out.ok) {
           if (out.error === "stage" || out.error === "skip") {
             const why = out.plan?.why || (out.error === "stage" ? "it is the holder the others go into" : "it isn't one of the things to animate");
@@ -572,12 +604,12 @@ export async function runAnimations(
         const base = stem(r.title);
         const gif = await keep(sql, userId, opts.sessionId, res.gif, `anim-${base}.gif`, "image/gif");
         const frames = await keep(sql, userId, opts.sessionId, res.sheet, `frames-${base}.png`, "image/png");
-        const staged = res.staged ? await keep(sql, userId, opts.sessionId, res.staged, `anim-${base}-in-${stem(stage?.title ?? "holder")}.gif`, "image/gif") : undefined;
+        const staged = res.staged ? await keep(sql, userId, opts.sessionId, res.staged, `anim-${base}-in-${stem(head?.title ?? "holder")}.gif`, "image/gif") : undefined;
         try {
           await sql`
             INSERT INTO buzzy_animations (user_id, session_id, source_asset_id, gif_asset_id, frames_asset_id, staged_asset_id, plan, model)
             VALUES (${userId}, ${opts.sessionId}, ${r.id}, ${gif.id}, ${frames.id}, ${staged?.id ?? null},
-              ${JSON.stringify({ see: res.plan.see, say: res.plan.say, frames: res.plan.frames, fps: res.plan.fps, motions: res.plan.motions, by: res.plan.by, background: res.plan.background ?? null, batch: opts.batch ?? "", pick: opts.pick ?? "", ...(staged && stage ? { holder: stage.id } : {}) })}::jsonb,
+              ${JSON.stringify({ see: res.plan.see, say: res.plan.say, frames: res.plan.frames, fps: res.plan.fps, motions: res.plan.motions, by: res.plan.by, background: res.plan.background ?? null, batch: opts.batch ?? "", pick: opts.pick ?? "", ...(staged && head ? { holder: head.id } : {}) })}::jsonb,
               ${res.plan.by === "model" ? animateModel() : ""})`;
         } catch (_) { /* the files are kept either way; "keep going" just won't know this one */ }
         run.made.push({
@@ -680,6 +712,7 @@ export function animationReply(run: AnimationRun, opts: { stageWanted: boolean; 
       (opts.stageWanted ? "" : " Say \"show them inside the head\" to see them there."));
   }
   for (const sk of run.skipped.slice(0, 10)) parts.push(`I left “${shown(sk.title)}” as it is: ${quoted(sk.why, 160)}.`);
+  for (const n of (run.notes ?? []).slice(0, 4)) parts.push(n);
   for (const f of run.failed.slice(0, 10)) parts.push(`I couldn't animate “${shown(f.title)}”: ${quoted(f.error, 160)}.`);
   if (run.left.length) parts.push(`${run.left.length} more ${run.left.length === 1 ? "is" : "are"} waiting: say "keep going" for the next ${run.left.length === 1 ? "one" : "ones"}.`);
   if (!parts.length) parts.push("I couldn't make any animation from those pictures.");

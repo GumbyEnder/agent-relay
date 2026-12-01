@@ -707,16 +707,22 @@ await ok("the page gives an animating turn time, and puts the GIFs on the board 
   truthy(/buzzy_animations: "DELETE FROM buzzy_animations WHERE user_id = \$1 RETURNING 1"/.test(readFileSync("src/lib/buzzy/portability.ts", "utf8")), "gone with the account");
 });
 
-await ok("see-through really clears a plain background; a photo's background can't be, and the reply says so (review fixes)", async () => {
-  // Two white eyes on a plain dark-blue picture.
-  const p = canvas(200, 200, [20, 30, 90, 255]);
-  rect(p, 40, 80, 80, 120, WHITE); rect(p, 120, 80, 160, 120, WHITE);
-  const prep = analysed(png(p), 200);
+await ok("see-through clears the plain background that reaches the edge, never the drawing's own details of that colour; a photo's can't be, and the reply says so (review fixes)", async () => {
+  // A blue character with two white eyes, on plain white: the eyes are white like the background.
+  const p = canvas(200, 200, [255, 255, 255, 255]);
+  disc(p, 100, 110, 70, [40, 80, 200, 255]);
+  disc(p, 75, 95, 12, [255, 255, 255, 255]); disc(p, 125, 95, 12, [255, 255, 255, 255]);
+  const px = A.decodePicture(png(p));
+  if ("error" in px) throw new Error(px.error);
+  const prep = A.prepare(A.toRaster(px, 200), { clear: true });
   eq(prep.analysis.bg.kind, "solid", "a plain background:");
-  const frame = A.renderFrame(prep, A.parsePlan("frames 8\nblink 1 2", 2), 0);
-  const keyed = A.keyOut(frame, prep.analysis.bg as { r: number; g: number; b: number });
-  near(keyed.d[(5 * 200 + 5) * 4 + 3]!, 0, 1e-3, "the background is clear:");
-  near(keyed.d[(100 * 200 + 60) * 4 + 3]!, 1, 1e-3, "an eye is solid:");
+  const frame = A.renderFrame(prep, A.parsePlan("frames 8\npulse all 2%", Math.max(1, prep.analysis.parts.length)), 0);
+  const at = (x: number, y: number) => frame.d[(y * 200 + x) * 4 + 3]!;
+  near(at(5, 5), 0, 1e-3, "the background is clear:");
+  truthy(at(100, 160) > 0.95, "the body is solid: " + at(100, 160));
+  truthy(at(75, 95) > 0.95 && at(125, 95) > 0.95, "the white eyes inside stay: " + [at(75, 95), at(125, 95)]);
+  const normal = A.renderFrame(analysed(png(p), 200), A.parsePlan("frames 8\npulse all 2%", Math.max(1, prep.analysis.parts.length)), 0);
+  near(normal.d[(5 * 200 + 5) * 4 + 3]!, 1, 1e-3, "not asked: the background stays:");
   const out = await A.animatePicture(png(p), { message: "animate it on a see-through background", planner: null });
   if (!out.ok) throw new Error(out.error);
   truthy(!out.result.note, "nothing to say for a plain background");
@@ -768,6 +774,35 @@ await ok("a remake made in a head uses that same head from the Library, wherever
   truthy(/isn't in your Library any more/.test(T.animationReply(gone, { stageWanted: true })), T.animationReply(gone, { stageWanted: true }));
 });
 
+await ok("two remakes from two different heads each go back in their own head; one whose head wasn't remembered says which it used (review fixes, PGlite)", async () => {
+  const pg = new PGlite();
+  await pg.exec(readFileSync(join(process.cwd(), "migrations", "0048_buzzy_assets.sql"), "utf8"));
+  await pg.exec("ALTER TABLE buzzy_assets ADD COLUMN IF NOT EXISTS session_id TEXT; ALTER TABLE buzzy_assets ADD COLUMN IF NOT EXISTS job_id TEXT;");
+  await pg.exec(readFileSync(join(process.cwd(), "migrations", "0086_buzzy_animations.sql"), "utf8"));
+  const pics: Array<[number, string, Uint8Array]> = [[1, "Head-One.png", head()], [2, "Smile.png", smiley()], [3, "Head-Two.png", head(400)], [4, "Eyes.png", eyes()]];
+  for (const [n, name, body] of pics) {
+    await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, 'u7', $2, $3, $3, 'image/png', $4, $5)", [n, "src" + n, name, body.byteLength, body]);
+  }
+  await pg.exec("SELECT setval(pg_get_serial_sequence('buzzy_assets', 'id'), 10)");
+  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+    let text = "";
+    strings.forEach((part, i) => { text += part + (i < values.length ? "$" + (i + 1) : ""); });
+    return pg.query(text, values).then((r) => r.rows);
+  }) as unknown as Parameters<typeof T.runAnimations>[0];
+  const plan = async () => ({ ok: true as const, text: "see a face\nsay It bobs.\nbob all 3%" });
+  const a = await T.runAnimations(sql, "u7", [{ id: 1, title: "Head-One.png" }, { id: 2, title: "Smile.png" }], { message: "animate inside the head", sessionId: "s7", canLook: true, stageWanted: true, board: [], batch: "c1", pick: "all on the board", planner: plan });
+  const b = await T.runAnimations(sql, "u7", [{ id: 3, title: "Head-Two.png" }, { id: 4, title: "Eyes.png" }], { message: "animate inside the head", sessionId: "s7", canLook: true, stageWanted: true, board: [], batch: "c2", pick: "all on the board", planner: plan });
+  const sa = a.made[0]!.staged!, sb = b.made[0]!.staged!;
+  truthy(/in-Head-One/.test(sa.name) && /in-Head-Two/.test(sb.name), sa.name + " " + sb.name);
+  const both = await T.runAnimations(sql, "u7", [{ id: sa.id, title: sa.name }, { id: sb.id, title: sb.name }], { message: "remake these so they look up", sessionId: "s7", canLook: true, stageWanted: false, board: [], batch: "c3", pick: "named", planner: plan });
+  const names = both.made.map((m) => [m.sourceId, m.staged?.name ?? ""]);
+  truthy(names.length === 2 && names.some(([id, n]) => id === 2 && /in-Head-One/.test(String(n))) && names.some(([id, n]) => id === 4 && /in-Head-Two/.test(String(n))), JSON.stringify(names));
+  // One made before heads were kept (no holder in its plan): the head on the board, said.
+  await pg.query("UPDATE buzzy_animations SET plan = plan - 'holder' WHERE staged_asset_id = $1", [sa.id]);
+  const old = await T.runAnimations(sql, "u7", [{ id: sa.id, title: sa.name }], { message: "remake it", sessionId: "s7", canLook: true, stageWanted: false, board: [{ id: 3, title: "Head-Two.png", x: 0, y: 0 }], batch: "c4", pick: "named", planner: plan });
+  truthy(old.made[0]?.staged && /didn't know which head/.test(T.animationReply(old, { stageWanted: true })), T.animationReply(old, { stageWanted: true }));
+});
+
 await ok("BeeZilla's own animated icon is the face at the top left: seven looping 128 px GIFs, one per mood, still for less motion", () => {
   const dir = "public/buzzy/brand/zilla-icon";
   const moods = ["idle", "listening", "thinking", "working", "talking", "done", "trouble"];
@@ -783,6 +818,7 @@ await ok("BeeZilla's own animated icon is the face at the top left: seven loopin
   const nav = readFileSync("public/buzzy/nav.js", "utf8");
   truthy(/faceSrc\(a\.querySelector\("img"\), FACE_DIR \+ "idle\.gif"\)/.test(nav), "every page starts with the idle face");
   truthy(/prefers-reduced-motion: reduce/.test(nav) && /toDataURL\("image\/png"\)/.test(nav), "less motion: the first frame, still");
+  truthy(/img\.getAttribute\("data-bz-face"\) === url && lessMotion\.matches\) img\.src = still;/.test(nav), "a still that finishes loading after motion is turned back on isn't shown (review fix)");
   truthy(/lessMotion\.addEventListener\("change", refaceAll\)/.test(nav), "turned on or off while the page is open, the face follows at once (review fix)");
 });
 
