@@ -6,6 +6,9 @@
 
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import * as http from "node:http";
+import * as https from "node:https";
+import { Readable } from "node:stream";
 
 export const WEBSITE_SOURCE = "from the website";
 
@@ -151,6 +154,50 @@ export async function hostBlocked(host: string): Promise<"blocked" | "missing" |
   } catch {
     return "missing";
   }
+}
+
+export async function resolvePublicAddress(host: string, resolve = lookup): Promise<{ address: string; family: number }> {
+  const bare = host.replace(/^\[|\]$/g, "");
+  const addresses = isIP(bare) ? [{ address: bare, family: isIP(bare) }] : await resolve(bare, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((row) => !isIP(row.address) || isPrivateIp(row.address))) throw new Error("blocked address");
+  return addresses[0]!;
+}
+
+/**
+ * The socket's DNS lookup, answering only with the address already checked. Node asks with
+ * { all: true } when it races IPv4 and IPv6 (autoSelectFamily) and then wants a list back;
+ * otherwise one address and its family.
+ */
+export function pinnedLookup(selected: { address: string; family: number }) {
+  return ((_hostname: string, options: { all?: boolean } | undefined, callback: (err: Error | null, address: unknown, family?: number) => void) => {
+    if (options && options.all) callback(null, [{ address: selected.address, family: selected.family }]);
+    else callback(null, selected.address, selected.family);
+  }) as never;
+}
+
+/** Resolve once and give the validated address directly to the socket. */
+export async function guardedPublicFetch(raw: string, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(raw);
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("blocked address");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const selected = await resolvePublicAddress(host);
+  return new Promise((resolve, reject) => {
+    const request = (url.protocol === "https:" ? https : http).request(url, {
+      method: init.method || "GET", headers: init.headers as Record<string, string>, agent: false,
+      lookup: pinnedLookup(selected),
+      signal: init.signal ?? undefined,
+    }, (response) => {
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(response.headers)) {
+        if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+      }
+      const noBody = response.statusCode === 204 || response.statusCode === 205 || response.statusCode === 304;
+      if (noBody) response.resume();
+      resolve(new Response(noBody ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>, { status: response.statusCode, statusText: response.statusMessage, headers }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
 }
 
 function clean(s: string, max: number): string {
@@ -397,18 +444,9 @@ export async function readPublicWebsite(raw: unknown): Promise<WebsiteRead> {
     } catch {
       return { ok: false, error: "Paste the website, like yourbusiness.com.", code: "bad_url" };
     }
-    const gate = await hostBlocked(host);
-    if (gate === "blocked") {
-      return {
-        ok: false,
-        error: "BeeZilla only reads a public website, not a private address.",
-        code: "blocked",
-      };
-    }
-    if (gate === "missing") return { ok: false, error: UNREAD, code: "unread" };
     let res: Response;
     try {
-      res = await fetch(current, {
+      res = await guardedPublicFetch(current, {
         method: "GET",
         redirect: "manual",
         headers: {
@@ -417,7 +455,8 @@ export async function readPublicWebsite(raw: unknown): Promise<WebsiteRead> {
         },
         signal: AbortSignal.timeout(8000),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === "blocked address") return { ok: false, error: "BeeZilla only reads a public website, not a private address.", code: "blocked" };
       return { ok: false, error: UNREAD, code: "unread" };
     }
     if (res.status >= 300 && res.status < 400) {

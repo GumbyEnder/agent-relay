@@ -1022,7 +1022,7 @@ export interface PageView {
  * account are the person's to press (docs/TOOL-AND-BROWSER-PLAN.md D4). The job stops there and
  * says so; the person can press it themselves in the window.
  */
-export const MONEY_WORDS = /\b(?:pay|payment|paying|buy|buying|purchase|checkout|check out|place (?:my |your |the )?order|order now|subscribe|subscription|upgrade|start (?:my |your |a |the )?(?:free )?trial|add (?:a )?(?:card|payment(?: method)?)|billing|donate|top ?up|add funds|confirm (?:and pay|purchase|payment)|complete (?:purchase|payment|order)|book now|reserve now|go premium|get (?:pro|premium|plus))\b/i;
+export const MONEY_WORDS = /\b(?:pay|payment|paying|buy|buying|purchase|checkout|check out|place (?:my |your |the )?order|confirm (?:my |your |the )?order|order now|subscribe|subscription|upgrade|start (?:my |your |a |the )?(?:free )?trial|add (?:a )?(?:card|payment(?: method)?)|billing|donate|top ?up|add funds|confirm (?:and pay|purchase|payment)|complete (?:purchase|payment|order)|book now|reserve now|go premium|get (?:pro|premium|plus))\b/i;
 export const ACCOUNT_WORDS = /\b(?:delete (?:my |your |the )?account|close (?:my |your |the )?account|deactivate|cancel (?:my |your |the )?(?:subscription|plan|membership))\b/i;
 /**
  * The other doors: a press that puts the person's words out in the world where they cannot be
@@ -1030,7 +1030,7 @@ export const ACCOUNT_WORDS = /\b(?:delete (?:my |your |the )?account|close (?:my
  * person presses it (docs/TOOL-AND-BROWSER-PLAN.md D4). This is one line on purpose: if the
  * owner decides his own "post it" is the approval, this arm is what he lifts.
  */
-export const DOOR_WORDS = /\b(?:post|publish|send|submit)\b/i;
+export const DOOR_WORDS = /\b(?:post|publish|send|submit|share)\b/i;
 export function personOnly(name: string | undefined): string | null {
   const n = plain(name ?? "", 60);
   if (!n) return null;
@@ -1289,7 +1289,7 @@ export class BrowserSession {
     const requestId = String(p?.requestId ?? "");
     if (!requestId) return;
     let refuse = false;
-    try { refuse = await mustRefuse(String(p.request?.url ?? "")); } catch { refuse = false; }
+    try { refuse = await mustRefuse(String(p.request?.url ?? "")); } catch { refuse = true; }
     try {
       if (refuse) {
         await this.cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, this.sid);
