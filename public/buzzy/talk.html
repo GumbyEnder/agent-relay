@@ -8195,6 +8195,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         document.getElementById("chatError").textContent =
           err && (err.status === 401 || err.code === "signed_out") ? "Please sign in again to continue. Your message is in the box." :
           err && (err.status === 402 || err.status === 429) ? "Your Honey Drops or usage allowance is unavailable. Check your plan and try again." :
+          err && err.status === 413 ? (err.message || "This message is too large. Please shorten it and try again.") :
           err && err.name === "TimeoutError"
             ? "BeeZilla took too long on that one. Try again — or pick a faster agent."
             : "Couldn't reach the server. Check your connection and try again.";
