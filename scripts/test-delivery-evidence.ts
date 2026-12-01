@@ -11,7 +11,11 @@
  *   · all-good deliveries write no comment (no noise on a healthy board);
  *   · a file path is skipped rather than judged;
  *   · 403/405 counts as "there but refusing", which is a different fact from 404;
- *   · a timeout says "no answer in 2 s", not "missing".
+ *   · a timeout says "no answer in 2 s", not "missing";
+ *   · a link that points at loopback, a private range, link-local (169.254.169.254)
+ *     or a name that resolves there is refused **before any request**, including
+ *     when it is reached through a redirect — and it is recorded as "not checked",
+ *     never as "missing".
  *
  * Run: `npx tsx scripts/test-delivery-evidence.ts` (wired into `test:ci`).
  */
@@ -20,7 +24,13 @@ import { readFileSync } from "node:fs";
 import { handleAgentApiRequest } from "../src/lib/agent-api.server";
 import { ensureBoardReady, boardOps } from "../src/lib/board-server";
 import { getSql } from "../src/lib/db";
-import { checkArtifacts, evidenceNote, probeArtifact, withEstimatedSource } from "../src/lib/deliveryEvidence";
+import {
+  checkArtifacts,
+  evidenceNote,
+  probeArtifact,
+  withEstimatedSource,
+  type ProbeOptions,
+} from "../src/lib/deliveryEvidence";
 
 let passed = 0;
 function check(ok: boolean, what: string) {
@@ -92,6 +102,75 @@ const local = await probeArtifact("artifacts/report.pdf");
 check(local.reachable === null, "a file path is not judged");
 check((await probeArtifact("https://ok.example/a.pdf")).status === 200, "the probe keeps the status it saw");
 
+// ── a private address is refused before any request ─────────────────────
+// The artifact URL comes from an agent. Any of these used to be fetched and its
+// status written into a mission comment.
+const stubResolve = async (host: string) =>
+  /internal|private|corp\.example/.test(host) ? ["127.0.0.1"] : ["93.184.216.34"];
+const probe = (u: string, extra: ProbeOptions = {}) =>
+  probeArtifact(u, { resolve: stubResolve, ...extra });
+
+const touched: string[] = [];
+const watching = (async (input: RequestInfo | URL) => {
+  touched.push(String(input));
+  return new Response(null, { status: 200 });
+}) as typeof fetch;
+
+const blockedTargets = [
+  "http://169.254.169.254/latest/meta-data/",
+  "http://127.0.0.1:8090/admin",
+  "http://localhost:3000/report.pdf",
+  "http://10.1.2.3/report.pdf",
+  "https://172.16.5.4/report.pdf",
+  "http://192.168.1.10/report.pdf",
+  "http://100.64.0.1/report.pdf",
+  "http://[::1]/report.pdf",
+  "http://[fe80::1]/report.pdf",
+  "http://[fc00::1]/report.pdf",
+  "http://2130706433/report.pdf", // decimal 127.0.0.1
+  "http://0x7f.1/report.pdf", // hex 127.0.0.1
+  "http://[::ffff:127.0.0.1]/report.pdf", // IPv4-mapped loopback
+  "https://internal.example/report.pdf", // a name that resolves to loopback
+  "https://metadata.google.internal/computeMetadata/v1/",
+];
+let allRefusedQuietly = true;
+for (const target of blockedTargets) {
+  const c = await probe(target, { fetchImpl: watching });
+  check(c.blocked === true, `refused without a request: ${target}`);
+  allRefusedQuietly = allRefusedQuietly && c.reachable === null && c.status === null;
+}
+check(allRefusedQuietly, "a refused link is 'not checked', never 'missing'");
+check(touched.length === 0, `no socket was opened for any of the ${blockedTargets.length} blocked targets`);
+check((await probe("https://ok.example/a.pdf", { fetchImpl: watching })).reachable === true, "a public address is still probed");
+check(touched.length === 1, "and that one did make a request");
+
+// A redirect is checked hop by hop, so it cannot be used to reach inward.
+const hops: string[] = [];
+const redirectFetch = (async (input: RequestInfo | URL) => {
+  const url = String(input);
+  hops.push(url);
+  if (url.includes("/inward")) {
+    return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+  }
+  if (url.includes("/offsite")) {
+    return new Response(null, { status: 301, headers: { location: "https://cdn.example/report.pdf" } });
+  }
+  return new Response(null, { status: 200 });
+}) as typeof fetch;
+const bounced = await probe("https://docs.example/inward", { fetchImpl: redirectFetch });
+check(bounced.blocked === true, "a redirect onto a metadata address is refused");
+check(!hops.some((u) => u.includes("169.254")), "and the metadata address is never requested");
+const followed = await probe("https://docs.example/offsite", { fetchImpl: redirectFetch });
+check(followed.reachable === true && followed.status === 200, "a redirect to another public host is followed");
+check(hops.some((u) => u.includes("cdn.example")), "and that second hop was requested");
+
+const refusedNote = evidenceNote(
+  await checkArtifacts(["http://169.254.169.254/latest/meta-data/"], { resolve: stubResolve, fetchImpl: watching }),
+);
+check(refusedNote !== null, "a delivery whose only link is private still records a line");
+check(/169\.254\.169\.254/.test(refusedNote!) && /not checked/i.test(refusedNote!), "naming the link and saying it was not checked");
+check(!/1 link checked/.test(refusedNote!), "without claiming it was checked");
+
 // ── the comment text ────────────────────────────────────────────────────
 const allGood = await checkArtifacts(["https://ok.example/a.pdf"]);
 check(evidenceNote(allGood) === null, "a healthy delivery writes no comment");
@@ -149,6 +228,31 @@ const cleanDelivered = await call(`/api/agent/missions/${clean.id}/deliver`, {
 });
 check(cleanDelivered.status < 400, "a clean delivery is accepted");
 check((await commented(clean.id)).length === 0, "and writes no evidence comment");
+
+// A delivery whose only artifact points inward: accepted, recorded as not checked,
+// and the server never made the request.
+const inwardCreated = await boardOps.createMission({
+  title: "Deliver an internal link",
+  objective: "produce the file",
+  projectId: "proj_default",
+  column: "ready",
+});
+const inward = (inwardCreated as any).data.mission as { id: string };
+await call(`/api/agent/missions/${inward.id}/claim`, { method: "POST", body: { agent: "forge" } });
+const fetchedUrls: string[] = [];
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  fetchedUrls.push(String(input));
+  return new Response(null, { status: 200 });
+}) as typeof fetch;
+const inwardDelivered = await call(`/api/agent/missions/${inward.id}/deliver`, {
+  method: "POST",
+  body: { agent: "forge", summary: "Report attached.", artifacts: ["http://169.254.169.254/latest/meta-data/iam/"] },
+});
+check(inwardDelivered.status < 400, "a delivery with an internal link is still accepted");
+check(!fetchedUrls.some((u) => u.includes("169.254")), "and the server never requested the metadata address");
+const inwardNotes = await commented(inward.id);
+check(inwardNotes.length === 1 && /not checked/i.test(inwardNotes[0]), "the comment says it was not checked");
+check(!/not there|is missing|answered/.test(inwardNotes[0]), "and never claims it is missing");
 
 // ── estimated usage names its source ────────────────────────────────────
 const estimated = withEstimatedSource({ tokensIn: 1200, tokensOut: 400, model: "x" }, 0.0123);
