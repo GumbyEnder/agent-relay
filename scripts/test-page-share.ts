@@ -211,7 +211,7 @@ await ok("sharing again keeps the address and refreshes the copy; unticking says
   assert.ok(!/noindex/.test(page.html));
   const h = publicHeaders(page.status, page.searchBlocked);
   assert.equal(h["x-robots-tag"], "index, follow");
-  assert.equal(h["cache-control"], "public, max-age=60");
+  assert.equal(h["cache-control"], "private, no-store");
   // and the tick can go back on
   const back = await route("u1", "POST", "", { board: "sess_a1", confirm: true, searchBlocked: true });
   assert.equal((back.body.share as { searchBlocked: boolean }).searchBlocked, true);

@@ -162,6 +162,26 @@ export default defineEventHandler(async (event) => {
     return json(200, { ok: true, image: { id: String(stored.id), url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: parsed[1] } });
   }
 
+  // Lockdown: nothing leaves BeeZilla, and these actions send prompts or pictures to the picture maker.
+  // The account's SAVED mode decides (a page that was never told, or a second device, must not
+  // get past it), and a mode that cannot be read is not "Open": like the other things that
+  // leave BeeZilla (boardNodes.nitro.ts), this refuses until it can be. Local edits (a colour,
+  // glass, a finish, removing a part) never come here, so they keep working in Lockdown.
+  let privacy: string | null = null;
+  try {
+    const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
+    privacy = pm[0]?.mode ?? "";
+  } catch { privacy = null; }
+  if (privacy === null) {
+    return json(503, { error: "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.", code: "privacy_unknown" });
+  }
+  if (privacy === "lockdown") {
+    return json(403, {
+      error: "Lockdown is on, so the picture maker is off. The privacy control on the Talk bar switches Lockdown off.",
+      code: "lockdown",
+    });
+  }
+
   // Region edit. "Make the coat red" on a finished picture used to mean re-rolling
   // the whole image and hoping the rest survived. A mask turns it into a change to
   // one part of the picture the owner actually chose, and the reference is the
@@ -195,25 +215,6 @@ export default defineEventHandler(async (event) => {
   const repaint3dCheck = action === "repaint3d_check";
   const repaint3d = action === "repaint3d" || repaint3dCheck;
   if (repaint3d) {
-    // Lockdown: nothing leaves BeeZilla, and this sends the model's texture to the picture maker.
-    // The account's SAVED mode decides (a page that was never told, or a second device, must not
-    // get past it), and a mode that cannot be read is not "Open": like the other things that
-    // leave BeeZilla (boardNodes.nitro.ts), this refuses until it can be. Local edits (a colour,
-    // glass, a finish, removing a part) never come here, so they keep working in Lockdown.
-    let privacy: string | null = null;
-    try {
-      const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-      privacy = pm[0]?.mode ?? "";
-    } catch { privacy = null; }
-    if (privacy === null) {
-      return json(503, { error: "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.", code: "privacy_unknown" });
-    }
-    if (privacy === "lockdown") {
-      return json(403, {
-        error: "Lockdown is on, and nothing leaves BeeZilla in that mode, so the picture maker can't repaint this. A colour, glass, a shiny or matte finish and removing a part still work. The privacy control on the Talk bar switches Lockdown off.",
-        code: "lockdown",
-      });
-    }
     if (repaint3dCheck) {
       // Before the painter's FIRST paid call: if the allowance cannot cover them all, the first would spend it and the
       // second would be refused, and no changed model would come of it. Asking spends nothing.

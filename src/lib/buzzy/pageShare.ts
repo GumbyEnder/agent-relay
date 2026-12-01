@@ -412,11 +412,12 @@ function gonePage(status: 404 | 410): string {
 /** What anyone with the link gets. No sign-in; the token is the only key. */
 export async function readPublicPage(sql: Sql, token: string): Promise<PublicRead> {
   if (!TOKEN_RE.test(token)) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  const rows = await sql<{ snapshot: unknown; search_blocked: boolean; revoked_at: unknown }>`
-    SELECT snapshot, search_blocked, revoked_at FROM buzzy_page_shares WHERE token = ${token} LIMIT 1`;
+  const rows = await sql<{ snapshot: unknown; search_blocked: boolean; revoked_at: unknown; mode: string | null }>`
+    SELECT s.snapshot, s.search_blocked, s.revoked_at, p.mode FROM buzzy_page_shares s
+    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = ${token} LIMIT 1`;
   const r = rows[0];
   if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  if (r.revoked_at) return { status: 410, searchBlocked: true, html: gonePage(410) };
+  if (r.revoked_at || r.mode !== "open") return { status: 410, searchBlocked: true, html: gonePage(410) };
   const snap = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
   if (!snap || snap.v !== 1 || !Array.isArray(snap.cards) || !Array.isArray(snap.messages)) {
     return { status: 410, searchBlocked: true, html: gonePage(410) };
@@ -431,7 +432,7 @@ export function publicHeaders(status: number, searchBlocked: boolean): Record<st
   return {
     "content-type": "text/html; charset=utf-8",
     "x-robots-tag": blocked ? "noindex, nofollow, noarchive, nosnippet" : "index, follow",
-    "cache-control": blocked ? "private, no-store" : "public, max-age=60",
+    "cache-control": "private, no-store",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",

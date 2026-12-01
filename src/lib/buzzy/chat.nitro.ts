@@ -4650,6 +4650,11 @@ export default defineEventHandler(async (event) => {
         acceptedVersion: doc.accepted_version,
       };
     }
+    const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
+    if (modes[0]?.mode === "lockdown") {
+      setResponseStatus(event, 403);
+      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes on the Talk bar if you want to share this document." };
+    }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.
     const active = await sql`
@@ -4684,7 +4689,7 @@ export default defineEventHandler(async (event) => {
       SELECT s.id, s.doc_id, s.version, s.expires_at, s.revoked_at, s.created_at, d.title
       FROM buzzy_share_links s JOIN buzzy_documents d ON d.id = s.doc_id
       WHERE s.user_id = ${user.id}
-      ORDER BY s.created_at DESC LIMIT 100
+      ORDER BY s.created_at DESC
     `;
     return { shares: rows };
   }

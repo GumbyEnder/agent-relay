@@ -391,6 +391,8 @@
     linkBox.appendChild(qr);
     linkBox.appendChild(expiry);
     linkBox.appendChild(offBtn);
+    var activeLinks = make("div", "sh-active-links");
+    publicPanel.appendChild(activeLinks);
     publicPanel.appendChild(createBtn);
     publicPanel.appendChild(pubStatus);
     publicPanel.appendChild(linkBox);
@@ -500,6 +502,7 @@
 
     function shareFailure(res) {
       var code = res.data && typeof res.data.code === "string" ? res.data.code : "";
+      if (code === "privacy_lockdown") return res.data.error;
       if (code === "not_accepted_version") {
         return "Only an accepted version can be shared. Review and accept it first.";
       }
@@ -545,6 +548,7 @@
         link = { id: String(share.id), absolute: absolute(page), expiresAt: share.expiresAt || null };
         say(pubStatus, "");
         showLink();
+        loadPublicLinks();
       });
     });
 
@@ -560,6 +564,7 @@
         if (!current()) return;
         if (res.ok && res.data && res.data.ok) {
           hideLink();
+          loadPublicLinks();
           say(pubStatus, "The link is off.");
         } else {
           say(pubStatus, failure("Couldn't turn the link off: ", res));
@@ -649,23 +654,47 @@
 
     session = { token: token, close: close, minimise: minimise, restore: restore };
 
-    // A public link that is already on has to be said up front — "Nothing is
-    // shared" would be false. The list carries no tokens, so the link itself
-    // appears only when the owner asks for it (creating returns the existing
-    // link for the same accepted version, never a second one).
-    if (docId) {
+    // List every active version without creating a new link.
+    function loadPublicLinks() {
+      if (!docId) return;
       api("GET", "/api/buzzy/shares").then(function (res) {
-        if (!current() || link || !res.ok || !res.data || !Array.isArray(res.data.shares)) return;
+        if (!current()) return;
+        if (!res.ok || !res.data || !Array.isArray(res.data.shares)) {
+          say(pubStatus, failure("Couldn't load existing links: ", res));
+          return;
+        }
+        clear(activeLinks);
         var now = Date.now();
         var on = res.data.shares.filter(function (s) {
           return s && s.doc_id === docId && !s.revoked_at && new Date(s.expires_at).getTime() > now;
-        })[0];
-        if (!on) return;
-        say(hint, "A public link to this document is on. " + expiryText(on.expires_at) +
-          " Choose Public to see it or turn it off.");
-        hint.classList.add("sh-hint-on");
+        });
+        hint.classList.toggle("sh-hint-on", on.length > 0);
+        say(hint, on.length ? "Public links to this document are on. Choose Public to turn them off." : "Nothing is shared until you choose one.");
+        on.forEach(function (item) {
+          var row = make("div", "sh-active-link");
+          row.appendChild(make("span", null, "Version " + item.version + " — " + expiryText(item.expires_at)));
+          var button = make("button", "sh-btn sh-btn-danger", "Turn link off");
+          button.type = "button";
+          button.addEventListener("click", function () {
+            button.disabled = true;
+            api("DELETE", "/api/buzzy/shares/" + encodeURIComponent(item.id)).then(function (result) {
+              if (!current()) return;
+              if (result.ok && result.data && result.data.ok) {
+                if (link && link.id === String(item.id)) hideLink();
+                say(pubStatus, "The link is off.");
+                loadPublicLinks();
+              } else {
+                button.disabled = false;
+                say(pubStatus, failure("Couldn't turn the link off: ", result));
+              }
+            });
+          });
+          row.appendChild(button);
+          activeLinks.appendChild(row);
+        });
       });
     }
+    loadPublicLinks();
 
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
