@@ -54,6 +54,7 @@
 
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
+import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
@@ -2027,6 +2028,38 @@ export default defineEventHandler(async (event) => {
       else if (!privacy && (accountMode === "advocate" || accountMode === "open")) privacy = accountMode;
     } catch { /* no table yet: the request's own value stands */ }
 
+    // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
+    // A cancelled or paused job takes no new turns — no further model calls
+    // happen against it until the owner deliberately resumes. Plain-language
+    // consequences, never a silent no-op.
+    if (jobId) {
+      const access = await jobAccess(sql, jobId, userId);
+      if (access === "foreign") {
+        setResponseStatus(event, 404);
+        return { error: "Job not found", code: "not_found" };
+      }
+      const st = access === "own" ? await sql<{ status: string | null }>`
+        SELECT status FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1
+      ` : [];
+      const status = st[0]?.status ?? null;
+      if (status === "Cancelled") {
+        setResponseStatus(event, 409);
+        return {
+          ok: false,
+          error: "This job is cancelled — nothing more will run on it. Start a new job if you want to pick the idea up again.",
+          code: "job_cancelled",
+        };
+      }
+      if (status === "Paused") {
+        setResponseStatus(event, 409);
+        return {
+          ok: false,
+          error: "This job is paused — no work (and no spend) is happening. Resume it when you're ready and we'll pick up where we stopped.",
+          code: "job_paused",
+        };
+      }
+    }
+
     // ── Plan + quota, before any provider call ───────────────────────────────
     // The web app calls the provider from OUR server, not through /api/inference,
     // so a session turn is metered and refused here. Without this a free account
@@ -2049,33 +2082,6 @@ export default defineEventHandler(async (event) => {
     }
     // A turn is charged when it runs: the provider cost is incurred by starting it.
     await recordUsage({ userId, scope: "inference", units: 1, ms: 0, status: "ok", model: modelId ?? null });
-
-    // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
-    // A cancelled or paused job takes no new turns — no further model calls
-    // happen against it until the owner deliberately resumes. Plain-language
-    // consequences, never a silent no-op.
-    if (jobId) {
-      const st = await sql<{ status: string | null }>`
-        SELECT status FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1
-      `;
-      const status = st[0]?.status ?? null;
-      if (status === "Cancelled") {
-        setResponseStatus(event, 409);
-        return {
-          ok: false,
-          error: "This job is cancelled — nothing more will run on it. Start a new job if you want to pick the idea up again.",
-          code: "job_cancelled",
-        };
-      }
-      if (status === "Paused") {
-        setResponseStatus(event, 409);
-        return {
-          ok: false,
-          error: "This job is paused — no work (and no spend) is happening. Resume it when you're ready and we'll pick up where we stopped.",
-          code: "job_paused",
-        };
-      }
-    }
 
     // ── BZ-F024: attempt reconciliation (QA-09/10) ─────────────────────
     // A retried send with the same attemptId returns the STORED reply —
@@ -4324,6 +4330,7 @@ export default defineEventHandler(async (event) => {
           )
           ON CONFLICT (id) DO UPDATE SET
             value = EXCLUDED.value, updated_at = now()
+          WHERE buzzy_company_facts.user_id = EXCLUDED.user_id AND buzzy_company_facts.company_id = EXCLUDED.company_id
         `;
       }
     }

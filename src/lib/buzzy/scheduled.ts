@@ -44,7 +44,7 @@ export async function saveScheduledDraft(
   draftText: string,
 ): Promise<string> {
   const draftId = `sched_${job.id.slice(-8)}_${Date.now().toString(36)}`;
-  await sql`
+  const saved = await sql`
     INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
     VALUES (
       ${draftId}, ${job.user_id}, null,
@@ -62,6 +62,8 @@ export async function saveScheduledDraft(
     )
     ON CONFLICT (id) DO UPDATE SET
       data = EXCLUDED.data, updated_at = now()
+    WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
   `;
+  if (!saved.length) throw new Error("Job not saved");
   return draftId;
 }
