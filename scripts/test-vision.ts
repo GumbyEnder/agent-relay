@@ -264,15 +264,27 @@ ok("two turns on the same board share one look at a new picture", async () => {
   truthy("note" in a && "note" in b && a.note === "A red bike." && b.why === "pointed", JSON.stringify([a, b]));
 });
 
+// Which picture is slow is decided by what is IN the request, never by which call it is.
+// The old form delayed "the third call" (`net.calls.length === 3`), which is a race: the
+// three looks start together, so under a loaded runner the delayed call is not reliably the
+// one the assertion is about — CI saw "one late, got 0" on an unrelated PR (#497).
+const SLOW_BODY = Buffer.from("89504e470d0a1a0b", "hex");
+const isSlowPicture = (b: any) => String(b?.messages?.[0]?.content?.[1]?.image_url?.url ?? "").includes(SLOW_BODY.toString("base64"));
+
 ok("several at once, inside a time budget: what is late is counted, not waited for", async () => {
-  const db = fakeSql([1, 2, 3].map((id) => ({ id, user: "u1", type: "image/png", body: PNG })));
-  const net = fakeFetch((b) => {
-    const isSlow = /data:image\/png/.test(b.messages[0].content[1].image_url.url) && net.calls.length === 3;
-    return { ...says("seen"), delayMs: isSlow ? 400 : 5 };
-  });
-  const r = await V.lookAtPictures(db.sql, "u1", [{ id: 1, why: "connected" }, { id: 2, why: "connected" }, { id: 3, why: "connected" }], { budgetMs: 150, fetchImpl: net.f });
+  const db = fakeSql([
+    { id: 1, user: "u1", type: "image/png", body: PNG },
+    { id: 2, user: "u1", type: "image/png", body: PNG },
+    { id: 3, user: "u1", type: "image/png", body: SLOW_BODY },
+  ]);
+  // One picture takes five seconds — longer than any budget here by more than an order of
+  // magnitude — so no amount of scheduling jitter can make it look "in time".
+  const net = fakeFetch((b) => ({ ...says("seen"), delayMs: isSlowPicture(b) ? 5000 : 5 }));
+  const r = await V.lookAtPictures(db.sql, "u1", [{ id: 1, why: "connected" }, { id: 2, why: "connected" }, { id: 3, why: "connected" }], { budgetMs: 300, fetchImpl: net.f });
   eq(r.looks.length + r.late, 3, "every picture is either seen or counted late:");
-  truthy(r.late === 1, `one late, got ${r.late}`);
+  eq(r.late, 1, "exactly one late:");
+  // The point of the budget: the slow picture is the one left out, not whichever finished last.
+  eq(r.looks.map((l) => l.id).sort(), [1, 2], "the slow picture is the one left out:");
 });
 
 console.log("\nA picture put on the board");
