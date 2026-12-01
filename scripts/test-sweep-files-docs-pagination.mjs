@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const page=readFileSync('public/buzzy/library.html','utf8');
-const match=page.match(/async function fwFetchAll\([\s\S]*?\n    }/);
+const match=page.match(/async function fwFetchAll\([\s\S]*?\n {4}}/);
 assert.ok(match,'Library must fetch every page');
 const source=match[0];
 const sandbox={}; vm.createContext(sandbox); vm.runInContext(source,sandbox);
