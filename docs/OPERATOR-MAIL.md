@@ -53,14 +53,27 @@ reads `GET /ops/digest/prefs` on mount and binds the switch to the value the
 server **read back**, so a reload shows the stored pref rather than React state.
 The panel copy is "A weekly digest and an email when an agent escalates."
 
+The switch defaults to ON for an account the server has no pref row for, and it
+only records consent: it never sends anything by itself. While
+`OPERATOR_MAIL_LIVE` is off, ON means "you would get it", not "you got it" — a
+run still goes out as `transport: "dry"`.
+
+A read that fails retries once, then says "Couldn't read what the server has
+stored." with a **Try again** button, rather than sitting on "Checking…".
+
 Proven signed-in, in a browser, against a production build:
 
 ```
 BZ_PROBE_OPS_KEY=<local key> node scripts/probe-digest-switch.mjs http://127.0.0.1:8340
-  -> 15 checks: switch present, ON by default, API agrees, off persists across a
+  -> 16 checks: switch present, ON by default, API agrees, off persists across a
      reload, a dry run reports this owner as "owner opted out" and sends nothing,
      and turning it back on persists too.
 ```
+
+The probe is wired into CI (`.github/workflows/ci.yml`, the built-server probe
+block) so it runs on every pull request; without `BZ_PROBE_OPS_KEY` the dry-run
+leg degrades to one failing check instead of four passing ones, which is why the
+step sets the key on both the server and the probe.
 
 ## Running it weekly
 

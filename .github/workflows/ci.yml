@@ -443,6 +443,46 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/first-agent-server.log; fi
           exit "$probe_rc"
 
+      # #508 — the operator digest opt-out switch. The unit suite pins the server
+      # rule; this drives the account panel a person actually opens, signed in, on
+      # the built server: ON by default, the API agrees, off survives a reload
+      # (read back from the store, not React state), and a dry run reports this
+      # owner as "owner opted out" and mails nothing. Same shape as #225 above.
+      # The dry-run leg is the reason for the keys: the server gets BZ_OPS_KEY
+      # (the run door is 404 without it) and the probe gets BZ_PROBE_OPS_KEY.
+      # Wired here on purpose — the probe already lived in scripts/ unwired once,
+      # which is the trap this whole block exists to close.
+      - name: Probe — the digest switch persists and a dry run honours it (#508)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8259 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8259 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8259 \
+            BETTER_AUTH_SECRET=ci-digest-switch-secret \
+            BZ_OPS_KEY=ci-digest-switch-ops-key \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/digest-switch-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8259/api/agent/me; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_PROBE_OPS_KEY=ci-digest-switch-ops-key \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node scripts/probe-digest-switch.mjs http://127.0.0.1:8259
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/digest-switch-server.log; fi
+          exit "$probe_rc"
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

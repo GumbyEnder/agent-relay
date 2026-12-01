@@ -59,6 +59,10 @@ export function UserProfilePanel() {
   // #224: null means "not read yet", so the switch is never drawn as a guess.
   const [digestEnabled, setDigestEnabled] = useState<boolean | null>(null);
   const [digestBusy, setDigestBusy] = useState(false);
+  // A failed read is its own state. Folding it back into null would leave the
+  // panel saying "Checking…" for as long as it stays open, which reads like a
+  // slow server rather than an answer that never came.
+  const [digestReadFailed, setDigestReadFailed] = useState(false);
 
   const reloadBoards = useCallback(async () => {
     setLoadingBoards(true);
@@ -83,12 +87,26 @@ export function UserProfilePanel() {
 
   // The digest switch reads the server on mount: a stored pref, not a local
   // default that would look "on" to someone who turned it off on another machine.
-  useEffect(() => {
-    void agentApi
-      .getDigestPrefs()
-      .then((r) => setDigestEnabled(r.enabled))
-      .catch(() => setDigestEnabled(null));
+  // One silent retry, then say so — a single blip must not leave the switch
+  // looking like it is still thinking.
+  const loadDigestPrefs = useCallback(async (): Promise<void> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await agentApi.getDigestPrefs();
+        setDigestEnabled(r.enabled);
+        setDigestReadFailed(false);
+        return;
+      } catch {
+        if (attempt === 0) await new Promise((res) => setTimeout(res, 700));
+      }
+    }
+    setDigestEnabled(null);
+    setDigestReadFailed(true);
   }, []);
+
+  useEffect(() => {
+    void loadDigestPrefs();
+  }, [loadDigestPrefs]);
 
   async function onToggleDigest() {
     if (digestEnabled === null) return;
@@ -266,7 +284,7 @@ export function UserProfilePanel() {
             <button
               type="button"
               role="switch"
-              aria-checked={digestEnabled === true}
+              aria-checked={digestEnabled === null ? undefined : digestEnabled}
               aria-label="Emails about my boards"
               title="A weekly digest and an email when an agent escalates"
               disabled={digestEnabled === null || digestBusy}
@@ -286,12 +304,26 @@ export function UserProfilePanel() {
             </button>
           </div>
           <p className="mt-2 text-[11px] text-fg-subtle">
-            {digestEnabled === null
-              ? "Checking what the server has stored…"
-              : digestEnabled
-                ? "On — the server has this stored."
-                : "Off — no weekly digest and no escalation email."}
+            {digestReadFailed
+              ? "Couldn't read what the server has stored."
+              : digestEnabled === null
+                ? "Checking what the server has stored…"
+                : digestEnabled
+                  ? "On — the server has this stored."
+                  : "Off — no weekly digest and no escalation email."}
           </p>
+          {digestReadFailed && (
+            <button
+              type="button"
+              onClick={() => {
+                setDigestReadFailed(false);
+                void loadDigestPrefs();
+              }}
+              className="mt-1 text-[11px] font-medium text-accent hover:underline"
+            >
+              Try again
+            </button>
+          )}
         </section>
 
         {authEnabled && !user?.isDevFallback && (
