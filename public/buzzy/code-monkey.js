@@ -102,13 +102,17 @@
           '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' +
         "</button>" +
       "</div>" +
-      '<div class="bzcm-head-actions"><button type="button" class="bzcm-all" data-cm-sessions>Sessions</button>' +
-      '<button type="button" class="bzcm-all" data-cm-list>All projects</button></div>' +
+      '<div class="bzcm-head-actions"><button type="button" class="bzcm-all" data-cm-sessions title="Your conversations with Code Monkey">Sessions</button>' +
+      '<button type="button" class="bzcm-all" data-cm-list title="Everything Code Monkey is building for you">All projects</button></div>' +
       '<div class="bzcm-body" aria-live="polite"></div>';
     body = panel.querySelector(".bzcm-body");
     document.body.appendChild(panel);
     if (window.ResizeObserver) new ResizeObserver(reservePanelWidth).observe(panel);
     panel.addEventListener("click", onClick);
+    panel.addEventListener("toggle", function (e) {
+      if (!e.target.classList || !e.target.classList.contains("bzcm-about")) return;
+      try { localStorage.setItem(ABOUT_KEY, e.target.open ? "0" : "1"); } catch (_) { /* private mode */ }
+    }, true);
   }
 
   if (window.BeeZillaPanels) window.BeeZillaPanels.register("workshop", close);
@@ -160,6 +164,21 @@
     }).finally(function () { busy = false; });
   }
 
+  // What the workshop is, in a few words, above the list (owner, 2026-12-01: "Why don't you
+  // put something that makes sense to you in Code Monkey of what a session workshop is? I don't
+  // really understand the Code Monkey workshop area, or how that's different than the Zilla
+  // one"). Open until it is closed once; that choice is remembered on this device.
+  var ABOUT_KEY = "bz_cm_about_shut";
+  function aboutShut() { try { return localStorage.getItem(ABOUT_KEY) === "1"; } catch (_) { return false; } }
+  function aboutHtml() {
+    return '<details class="bzcm-about"' + (aboutShut() ? "" : " open") + "><summary>What is the workshop?</summary><dl>" +
+      "<dt>All projects</dt><dd>What Code Monkey is building for you: apps, sites and tools. Each one is split into small steps " +
+      "you can try, and an AI from another company checks every step.</dd>" +
+      "<dt>Sessions</dt><dd>Your conversations with Code Monkey. You ask for things there; the project here follows.</dd>" +
+      "<dt>BeeZilla or Code Monkey?</dt><dd>BeeZilla makes things on the spot, on your Idea Board. Code Monkey writes software, " +
+      "which takes longer and needs testing, so its work waits here.</dd></dl></details>";
+  }
+
   function signedOut() {
     body.innerHTML = '<p class="bzcm-empty">Sign in to see what Code Monkey is making for you.</p>';
   }
@@ -170,12 +189,12 @@
       if (r.status === 401) return signedOut();
       var list = (r.j && r.j.projects) || [];
       if (!list.length) {
-        body.innerHTML = '<div class="bzcm-empty"><p><b>Nothing being made yet.</b></p>' +
+        body.innerHTML = aboutHtml() + '<div class="bzcm-empty"><p><b>Nothing being made yet.</b></p>' +
           "<p>Tell Code Monkey in Talk what you'd like made, who it's for and why — and how much it may spend " +
           "(“up to $5”), or it will ask. It looks at what you already have before building anything new.</p></div>";
         return;
       }
-      body.innerHTML = '<ul class="bzcm-list">' + list.map(function (p) {
+      body.innerHTML = aboutHtml() + '<ul class="bzcm-list">' + list.map(function (p) {
         return '<li><button type="button" class="bzcm-proj" data-cm-open="' + esc(p.jobId) + '" draggable="true" data-bz-card="' +
           cardAttr(p.making, "Code Monkey project · " + p.status) + '">' +
           '<span class="bzcm-proj-name">' + esc(p.making || "Untitled project") + "</span>" +

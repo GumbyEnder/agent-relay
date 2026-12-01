@@ -2218,7 +2218,15 @@
     marquee.hidden = true;
     canvas.appendChild(marquee);
     var hint = el("div", "wb-hint");
-    hint.appendChild(el("strong", null, "Talk to BeeZilla, and its work appears here."));
+    // Who its work comes from: the agent this conversation is with, or BeeZilla. agents.js keeps
+    // the name in [data-bz-who] current when the person switches.
+    var hintHead = el("strong", null, "Talk to ");
+    var curAgent = window.BeeZillaAgents && window.BeeZillaAgents.current ? window.BeeZillaAgents.current() : null;
+    var hintWho = el("span", null, curAgent && curAgent.name ? curAgent.name : "BeeZilla");
+    hintWho.setAttribute("data-bz-who", "");
+    hintHead.appendChild(hintWho);
+    hintHead.appendChild(document.createTextNode(", and its work appears here."));
+    hint.appendChild(hintHead);
     hint.appendChild(el("span", null, "Or drag files, pictures and Inspiration cards in. Use the tools on the left to draw your own process."));
     canvas.appendChild(hint);
     // Zoomed or moved so far that no card is in sight: one press brings them all back.

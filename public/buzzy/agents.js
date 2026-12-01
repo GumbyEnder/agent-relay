@@ -778,6 +778,13 @@
       hist.appendChild(hl);
     }
     var links = el("div", "bzap-links");
+    // Code Monkey's sessions are where you ask; what they build is in its workshop, one press back.
+    if (isCodeMonkey(a)) {
+      var shop = words("button", "bzap-link", "Open the workshop (what it's building)");
+      shop.type = "button";
+      shop.setAttribute("data-panel-workshop", "1");
+      links.appendChild(shop);
+    }
     var all = words("button", "bzap-link", "See all in History");
     all.type = "button";
     all.setAttribute("data-panel-history", "1");
@@ -848,6 +855,7 @@
       if (t.closest("[data-panel-close]")) { closePanel(); return; }
       var chat = t.closest("[data-session]");
       if (chat) { openChat(chat.getAttribute("data-session")); return; }
+      if (t.closest("[data-panel-workshop]")) { openWorkshop(); return; }
       if (t.closest("[data-panel-history]")) {
         if (window.bzBrowseSelect) window.bzBrowseSelect("history");
         setTimeout(function () {
@@ -1045,8 +1053,11 @@
       var micName = agent ? agent.name : "BeeZilla";
       if (micLabel) micLabel.textContent = "Talk to " + micName;
       mic.setAttribute("aria-label", "Talk to " + micName);
-      mic.title = "Talk to " + micName;
+      mic.title = "Talk to " + micName + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
     }
+    // The Idea Board's empty hint says who its work comes from (whiteboard.js).
+    var whoName = agent ? agent.name : "BeeZilla";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-bz-who]"), function (n) { n.textContent = whoName; });
     if (!agent) {
       root.removeAttribute("data-bz-agent");
       ["--bz-accent", "--bz-accent-ink", "--bzag", "--bzag-hi", "--bzag-hi-ink", "--bzag-lo", "--bzag-glow", "--bzag-glow-strong", "--bzag-ink", "--bzag-text"].forEach(function (k) { root.style.removeProperty(k); });

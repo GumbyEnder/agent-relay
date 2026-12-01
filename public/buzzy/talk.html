@@ -4327,6 +4327,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         m.setAttribute("aria-label", voice.mic
           ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
           : voice.paused ? "Continue talking to " + talkWho() : "Talk to " + talkWho());
+        // The hover words name whoever you are talking to, in every state (an agent's too).
+        m.title = voice.mic
+          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          : voice.paused ? "Continue talking to " + talkWho()
+          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
       }
       var s = document.getElementById("voiceStatus");
       if (s) {
