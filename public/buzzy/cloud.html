@@ -295,7 +295,10 @@
   $("unlinkHere").addEventListener("click", function () {
     ask("Unlink this computer?", "Nothing more comes down from your BeeZilla account. Everything already on this computer stays here.", "", "Yes, unlink it").then(function (yes) {
       if (!yes) return;
-      call("POST", "unlink", { confirm: true }).then(load);
+      call("POST", "unlink", { confirm: true }).then(function (r) {
+        if (!r.ok || r.httpStatus >= 400) { say($("linkNote"), r.error || "Unlinking is not finished. Please try again.", "bad"); return; }
+        load();
+      });
     });
   });
 

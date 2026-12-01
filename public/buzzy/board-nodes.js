@@ -1281,7 +1281,10 @@
     }
     function onStop() {
       if (st.phase !== "live") return;
-      post(base() + "/stop", {}).then(function () { say("Stopping… The browser is yours when it does."); });
+      post(base() + "/stop", {}).then(function (j) {
+        if (!j || !j.ok || j.httpStatus >= 400) { say((j && j.error) || "The browser could not be stopped. Try again."); return; }
+        say("Stopping… The browser is yours when it does.");
+      }).catch(function () { say("Could not reach BeeZilla to stop the browser. Try again."); });
     }
     function onRecord() {
       if (st.phase === "live") {
@@ -1364,16 +1367,17 @@
       sending = true;
       var batch = queue.splice(0, 40);
       post(base() + "/input", { events: batch }).then(function (j) {
-        if (j && j.ok === false && j.code === "slow_down") {
+        if (j && j.ok === false && (j.code === "slow_down" || j.code === "privacy_unknown")) {
+          if (j.code === "privacy_unknown") say(j.error || "The privacy setting could not be read. Input will retry.");
           // The browser is behind: the same events go again a moment later, in the same order.
           queue.unshift.apply(queue, batch);
           setTimeout(function () { sending = false; flush(); }, 250);
           return;
         }
         sending = false;
-        if (j && j.ok === false && j.code === "gone") return;
+        if (!j || !j.ok || j.httpStatus >= 400) { queue.length = 0; say((j && j.error) || "Browser input was refused. Please try again."); return; }
         flush();
-      }).catch(function () { sending = false; });
+      }).catch(function () { sending = false; queue.length = 0; say("Browser input couldn't be confirmed. Please try again."); });
     }
     function point(e) {
       var r = canvas.getBoundingClientRect();
