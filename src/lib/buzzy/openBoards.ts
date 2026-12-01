@@ -643,20 +643,25 @@ async function sendBack(sql: Sql, userId: string, buildId: string, body: unknown
 }
 
 async function listBuilds(sql: Sql, userId: string): Promise<Reply> {
-  const rows = await sql<BuildRow & { owner_name: string | null; title: string | null }>`
-    SELECT b.*, u.name AS owner_name, s.title
+  const rows = await sql<{ id: string; board_id: string; source_title: string; created_at: unknown;
+    owner_name: string | null; title: string | null; sharing: boolean;
+    change_id: string | null; change_status: string | null; change_summary: string | null; change_updated_at: unknown }>`
+    SELECT b.id, b.board_id, b.source_title, b.created_at, u.name AS owner_name, s.title,
+      COALESCE(p.mode = 'open' AND p.open_since IS NOT NULL, false) AS sharing,
+      c.id AS change_id, c.status AS change_status, c.summary AS change_summary, c.updated_at AS change_updated_at
     FROM buzzy_board_builds b
     LEFT JOIN "user" u ON u.id = b.source_user_id
     JOIN buzzy_sessions s ON s.id = b.board_id AND s.user_id = b.user_id
+    LEFT JOIN buzzy_privacy_mode p ON p.user_id = b.source_user_id
+    LEFT JOIN LATERAL (
+      SELECT id, status, summary, updated_at FROM buzzy_board_changes
+      WHERE build_id = b.id AND status <> 'replaced' ORDER BY updated_at DESC LIMIT 1
+    ) c ON true
     WHERE b.user_id = ${userId}
     ORDER BY b.created_at DESC
     LIMIT 100`;
   const out = [];
   for (const r of rows) {
-    const owner = await readMode(sql, r.source_user_id);
-    const last = await sql<{ id: string; status: string; summary: string; updated_at: unknown }>`
-      SELECT id, status, summary, updated_at FROM buzzy_board_changes
-      WHERE build_id = ${r.id} AND status <> 'replaced' ORDER BY updated_at DESC LIMIT 1`;
     out.push({
       id: r.id,
       board: r.board_id,
@@ -664,9 +669,9 @@ async function listBuilds(sql: Sql, userId: string): Promise<Reply> {
       sourceTitle: r.source_title,
       owner: shownName(r.owner_name),
       createdAt: iso(r.created_at),
-      canSend: owner.sharing,
-      why: owner.sharing ? "" : "Its owner stopped sharing, so changes can't be sent to them now.",
-      lastSent: last[0] ? { id: last[0].id, status: last[0].status, summary: last[0].summary, at: iso(last[0].updated_at) } : null,
+      canSend: r.sharing,
+      why: r.sharing ? "" : "Its owner stopped sharing, so changes can't be sent to them now.",
+      lastSent: r.change_id ? { id: r.change_id, status: r.change_status, summary: r.change_summary, at: iso(r.change_updated_at) } : null,
     });
   }
   return reply(200, { ok: true, builds: out });
