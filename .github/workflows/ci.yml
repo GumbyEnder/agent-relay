@@ -289,6 +289,40 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/soft-nav-server.log; fi
           exit "$probe_rc"
 
+      # The settings gear must never land on a Places label (owner QA, 24 Nov 2026).
+      # The report came back as a "standing bug" twice after the fix, so the answer is
+      # a command: two rules hold the line — the <=760px `.bz-tabrow{padding-right:50px}`
+      # reserve, and the <=640px head cap of `100svh - chrome - 84px`. Remove either and
+      # this probe fails (verified: dropping the reserve gives a rect overlap at 360 and
+      # a -24.9px right-edge gap on six pages).
+      - name: Probe — the settings gear never lands on a Places label (#491 follow-up)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8257 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8257 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8257 \
+            BETTER_AUTH_SECRET=ci-gear-places-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/gear-places-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8257/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-gear-places.mjs http://127.0.0.1:8257
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/gear-places-server.log; fi
+          exit "$probe_rc"
+
       # Fourth of the same shape: the Hive is where one of the person's agents asks BeeZilla,
       # and where BeeZilla asks one of them by name. The probe was already in scripts/ and
       # wired to nothing — the trap the three probes above exist to close. stand-in-model.mjs
