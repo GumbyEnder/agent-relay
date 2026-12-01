@@ -1465,6 +1465,16 @@
     };
     pic.src = url;
   }
+  // Turned on or off while a page is open: every face on the page follows at once.
+  if (lessMotion) {
+    var refaceAll = function () {
+      Array.prototype.forEach.call(document.querySelectorAll("img[data-bz-face]"), function (img) {
+        faceSrc(img, img.getAttribute("data-bz-face"));
+      });
+    };
+    if (lessMotion.addEventListener) lessMotion.addEventListener("change", refaceAll);
+    else if (lessMotion.addListener) lessMotion.addListener(refaceAll);
+  }
   window.BeeZillaFace = { dir: FACE_DIR, set: faceSrc };
 
   function findBrand(_header) {

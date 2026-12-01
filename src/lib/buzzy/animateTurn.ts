@@ -271,6 +271,8 @@ export interface MadeAnimation {
   plan: Plan;
   /** Why the shapes alone planned it, when the model didn't. */
   planNote?: string;
+  /** Something asked for that couldn't be done ("its background is a photo, so it couldn't be made see-through"). */
+  note?: string;
 }
 
 export interface AnimationRun {
@@ -298,29 +300,36 @@ export async function resolveMadeHere(
   sql: Sql,
   userId: string,
   picks: Array<{ id: number; title: string }>,
-): Promise<{ picks: Array<{ id: number; title: string }>; inHolder: boolean }> {
+): Promise<{ picks: Array<{ id: number; title: string }>; inHolder: boolean; holder: number | null }> {
   const out: Array<{ id: number; title: string }> = [];
   const seen = new Set<number>();
   let inHolder = false;
+  let holder: number | null = null;
+  type Row = { source_asset_id: number | string | null; staged: boolean; filename: string | null; holder: string | null };
   for (const p of picks) {
-    let row: { source_asset_id: number | string | null; staged: boolean; filename: string | null } | undefined;
+    let row: Row | undefined;
     try {
-      row = (await sql<{ source_asset_id: number | string | null; staged: boolean; filename: string | null }>`
-        SELECT a.source_asset_id, (a.staged_asset_id = ${p.id}) AS staged, s.filename
+      row = (await sql<Row>`
+        SELECT a.source_asset_id, (a.staged_asset_id = ${p.id}) AS staged, s.filename, a.plan->>'holder' AS holder
         FROM buzzy_animations a LEFT JOIN buzzy_assets s ON s.id = a.source_asset_id AND s.user_id = a.user_id
         WHERE a.user_id = ${userId} AND a.source_asset_id IS NOT NULL
           AND (a.gif_asset_id = ${p.id} OR a.staged_asset_id = ${p.id} OR a.frames_asset_id = ${p.id})
         ORDER BY a.id DESC LIMIT 1`)[0];
     } catch (_) { row = undefined; }
     const id = row?.source_asset_id != null ? Number(row.source_asset_id) : p.id;
-    if (row?.source_asset_id != null && row.staged) inHolder = true;
+    if (row?.source_asset_id != null && row.staged) {
+      inHolder = true;
+      // The head it was made in (kept with the animation since 2026-12-01; older ones search the board).
+      const h = Number(row.holder);
+      if (holder === null && Number.isFinite(h) && h > 0) holder = h;
+    }
     if (seen.has(id)) continue;
     seen.add(id);
     out.push(id === p.id ? p : { id, title: row?.filename || p.title });
   }
   // The still named on its own wins its title back (the board's card title, not the file's).
   for (const o of out) { const same = picks.find((p) => p.id === o.id); if (same) o.title = same.title; }
-  return { picks: out, inHolder };
+  return { picks: out, inHolder, holder };
 }
 
 /** The turn's flow cards (server.ts FlowStep): what the animator is doing, picture by picture. */
@@ -488,7 +497,20 @@ export async function runAnimations(
     const h = holders[0]!;
     stage = { id: h.id, title: h.title, px: h.px! };
     run.stage = { id: h.id, title: h.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
-  } else if (!holders.length && stageWanted && animatable.length) {
+  } else if (!holders.length && stageWanted && animatable.length && resolved.holder !== null) {
+    // Remaking one made inside a head: that same head, from their Library, wherever the board is
+    // now (review, OpenAI gpt-6.1-terra: the first head on the board could be another one).
+    let row: Row | null = null;
+    try { row = await load(resolved.holder); } catch (_) { row = null; }
+    const px = row?.body ? decodePicture(new Uint8Array(row.body)) : null;
+    if (px && !("error" in px) && findScreen(toRaster(px, 200))) {
+      stage = { id: resolved.holder, title: row!.filename, px };
+      run.stage = { id: resolved.holder, title: stage.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
+    } else {
+      run.skipped.push({ id: resolved.holder, title: row?.filename || "the head", why: "the head it was shown in isn't in your Library any more, so the new one isn't shown inside it" });
+    }
+  }
+  if (!stage && !holders.length && stageWanted && animatable.length && resolved.holder === null) {
     // Not among the picked ones: one on the board.
     for (const b of boardOrder(opts.board)) {
       if (picks.some((p) => p.id === b.id)) continue;
@@ -555,12 +577,13 @@ export async function runAnimations(
           await sql`
             INSERT INTO buzzy_animations (user_id, session_id, source_asset_id, gif_asset_id, frames_asset_id, staged_asset_id, plan, model)
             VALUES (${userId}, ${opts.sessionId}, ${r.id}, ${gif.id}, ${frames.id}, ${staged?.id ?? null},
-              ${JSON.stringify({ see: res.plan.see, say: res.plan.say, frames: res.plan.frames, fps: res.plan.fps, motions: res.plan.motions, by: res.plan.by, background: res.plan.background ?? null, batch: opts.batch ?? "", pick: opts.pick ?? "" })}::jsonb,
+              ${JSON.stringify({ see: res.plan.see, say: res.plan.say, frames: res.plan.frames, fps: res.plan.fps, motions: res.plan.motions, by: res.plan.by, background: res.plan.background ?? null, batch: opts.batch ?? "", pick: opts.pick ?? "", ...(staged && stage ? { holder: stage.id } : {}) })}::jsonb,
               ${res.plan.by === "model" ? animateModel() : ""})`;
         } catch (_) { /* the files are kept either way; "keep going" just won't know this one */ }
         run.made.push({
           sourceId: r.id, title: r.title, gif, frames, ...(staged ? { staged } : {}), frameCount: res.frames, plan: res.plan,
           ...(out.planError ? { planNote: out.planError } : !planner ? { planNote: "planned from the shapes alone" } : {}),
+          ...(res.note ? { note: res.note } : {}),
         });
         finished++;
         opts.onFlow?.({ kind: "output", id: `out:${gif.id}`, title: gif.name, parent: cardOf.get(r.id) ?? "animate:ready", state: "done", detail: res.plan.say.slice(0, 200), url: gif.url, contentType: "image/gif" });
@@ -641,10 +664,10 @@ export function animationReply(run: AnimationRun, opts: { stageWanted: boolean; 
   if (n === 1) {
     const m = run.made[0]!;
     parts.push(`Here's your animated GIF of “${shown(m.title)}”: ${quoted(m.plan.say, 200)}${m.staged ? " It's also shown inside the head." : ""} ` +
-      "It's in your Library with its frames as one picture sheet (the image sequence).");
+      "It's in your Library with its frames as one picture sheet (the image sequence)." + (m.note ? ` (${quoted(m.note, 160)}.)` : ""));
   } else if (n > 1) {
     parts.push(`Here are your ${n} animated GIFs. Each is in your Library with its frames as one picture sheet (the image sequence):`);
-    for (const m of run.made.slice(0, 40)) parts.push(`- “${shown(m.title)}”: ${quoted(m.plan.say, 200)}${m.staged ? " (also inside the head)" : ""}`);
+    for (const m of run.made.slice(0, 40)) parts.push(`- “${shown(m.title)}”: ${quoted(m.plan.say, 200)}${m.staged ? " (also inside the head)" : ""}${m.note ? ` (${quoted(m.note, 160)})` : ""}`);
   }
   const shapesOnly = run.made.filter((m) => m.planNote && m.plan.by === "parts");
   if (shapesOnly.length && run.looked) {

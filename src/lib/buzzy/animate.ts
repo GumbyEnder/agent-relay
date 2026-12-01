@@ -1566,6 +1566,8 @@ export interface Animated {
   h: number;
   /** The same animation on the holder's screen, when one was given. */
   staged?: Uint8Array;
+  /** Something asked for that couldn't be done, in the person's words (a photo's background can't be see-through). */
+  note?: string;
 }
 
 export type Planner = (pictureDataUrl: string, prompt: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
@@ -1630,20 +1632,27 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   // The size and background they asked for ("at 128 pixels on a see-through background"): the
   // GIFs only; the frames sheet keeps every frame at full size, to work from.
   const side = askedSide(opts.message);
-  const clear = wantsClearBackground(opts.message);
+  // See-through: a plain background is taken out; a photo's can't be, and the reply says so.
+  const busy = wantsClearBackground(opts.message) && a.bg.kind === "busy";
+  const clear = wantsClearBackground(opts.message) && !busy;
+  const plain = a.bg.kind === "solid" ? a.bg : null;
+  const seen = clear && plain ? frames.map((f) => keyOut(f, plain)) : frames;
   const sized = (fs: Raster[]) => (side ? fs.map((f) => shrink(f, side)) : fs);
   const bg = clear ? "clear" : gifBackground(plan, a);
-  const gif = await encodeGif(sized(frames), plan.fps, bg);
+  const gif = await encodeGif(sized(seen), plan.fps, bg);
   const sheet = (await framesSheet(frames)).png;
   let staged: Uint8Array | undefined;
   if (opts.stage) {
     const stage = toRaster(opts.stage, STAGE_SIDE);
     const screen = findScreen(stage);
-    if (screen) staged = await encodeGif(sized(onScreen(frames, stage, screen)), plan.fps, clear ? "clear" : bg === "clear" ? { r: 0, g: 0, b: 0 } : bg);
+    if (screen) staged = await encodeGif(sized(onScreen(seen, stage, screen)), plan.fps, clear ? "clear" : bg === "clear" ? { r: 0, g: 0, b: 0 } : bg);
   }
   return {
     ok: true,
-    result: { plan, gif, sheet, frames: frames.length, w: prepared.w, h: prepared.h, ...(staged ? { staged } : {}) },
+    result: {
+      plan, gif, sheet, frames: frames.length, w: prepared.w, h: prepared.h, ...(staged ? { staged } : {}),
+      ...(busy ? { note: "its background is a photo, so it couldn't be made see-through" } : {}),
+    },
     ...(planError ? { planError } : {}),
   };
 }
@@ -1669,6 +1678,24 @@ export function askedSide(message: string): number | null {
 /** "On a see-through background", "transparent background", "no background". */
 export function wantsClearBackground(message: string): boolean {
   return /\b(?:see-?through|transparent|clear|no)\s+(?:background|backdrop)s?\b|\b(?:background|backdrop)s?\s+(?:see-?through|transparent|clear)\b/i.test(String(message || ""));
+}
+
+/**
+ * A plain background taken out, for a see-through GIF: pixels the background's colour become
+ * clear, and the ones near it (soft edges) partly clear. Premultiplied in, premultiplied out.
+ * (Review, OpenAI gpt-6.1-terra: asked for see-through, a picture on a plain colour stayed opaque.)
+ */
+export function keyOut(f: Raster, bg: { r: number; g: number; b: number }): Raster {
+  const d = new Float32Array(f.d.length);
+  for (let i = 0; i < f.w * f.h; i++) {
+    const k = i * 4, a = f.d[k + 3]!;
+    if (a <= 0) continue;
+    const r = f.d[k]! / a, g = f.d[k + 1]! / a, b = f.d[k + 2]! / a;
+    const dist = Math.max(Math.abs(r - bg.r), Math.abs(g - bg.g), Math.abs(b - bg.b));
+    const keep = clampNum((dist - 0.05) / 0.12, 0, 1);
+    d[k] = f.d[k]! * keep; d[k + 1] = f.d[k + 1]! * keep; d[k + 2] = f.d[k + 2]! * keep; d[k + 3] = a * keep;
+  }
+  return { w: f.w, h: f.h, d };
 }
 
 /**
