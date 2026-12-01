@@ -2513,6 +2513,11 @@
         // The Zilla agents (agents.js): the strip down the left, its phone tab, its dialog and
         // the panel of an agent's sessions.
         if (k.id === "bzAgents" || k.id === "bzAgentsTab" || k.id === "bzAgentsModal" || k.id === "bzAgentPanel") return;
+        // Talk's own nodes that live on <body> (.bz-talk-own: the drop strip, page-share's
+        // back button) sit above the page and must stay there. adoptStrays() already skips
+        // them; this one did not, so a full Talk load pulled the strip into #bzPage and it
+        // was stashed with the page. Same class, same exemption.
+        if (k.classList && k.classList.contains("bz-talk-own")) return;
         if (k.tagName === "HEADER" && k.querySelector("#bzChrome, #bzNav")) return;
         // Scripts stay where they ran; moving them changes nothing but the markup.
         if (k.tagName === "SCRIPT") return;
