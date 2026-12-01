@@ -547,12 +547,13 @@ export async function runAnimations(
       if ("error" in px || !findScreen(toRaster(px, 200))) continue;
       stage = { id: b.id, title: b.title || row.filename, px };
       run.stage = { id: b.id, title: stage.title, why: "it is an empty holder (a head with a blank screen) that the faces go into" };
-      // Remade from a head nobody remembered (made before heads were kept): say which one is used.
-      if (resolved.holderUnknown) {
-        (run.notes ??= []).push(`I didn't know which head the one you asked me to remake was shown in before, so I used “${b.title || row.filename}”.`);
-      }
       break;
     }
+  }
+  // Remade from a head nobody remembered (made before heads were kept): say which one is used,
+  // whichever way it was found (review, OpenAI gpt-6.1-terra).
+  if (resolved.holderUnknown && stage && stageWanted) {
+    (run.notes ??= []).push(`I didn't know which head the one you asked me to remake was shown in before, so I used “${stage.title}”.`);
   }
   const work = holders.length && keepHolders ? animatable : read.filter((r) => r.px);
   // Remember the holders kept as they are, so "keep going" doesn't come back to them.
@@ -589,7 +590,9 @@ export async function runAnimations(
       if (now() - started > budget) { run.left.push(r.id); continue; }
       try {
         const ownId = resolved.holderOf.get(r.id);
-        const head = ownId !== undefined ? (stageWanted ? ownHeads.get(ownId) ?? null : null) : stagePx && stage ? stage : null;
+        // Its own remembered head; gone, none (said above). Not looked up because a head was picked
+        // with it: that picked head.
+        const head = ownId !== undefined && ownHeads.has(ownId) ? (stageWanted ? ownHeads.get(ownId) ?? null : null) : stagePx && stage ? stage : null;
         const out = await animatePixels(r.px!, { message: opts.message, planner, holderNearby: Boolean(stage), stage: head ? head.px : null, reuse: opts.reuse?.get(r.id) ?? null });
         if (!out.ok) {
           if (out.error === "stage" || out.error === "skip") {

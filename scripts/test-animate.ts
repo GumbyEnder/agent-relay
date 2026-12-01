@@ -797,6 +797,9 @@ await ok("two remakes from two different heads each go back in their own head; o
   const both = await T.runAnimations(sql, "u7", [{ id: sa.id, title: sa.name }, { id: sb.id, title: sb.name }], { message: "remake these so they look up", sessionId: "s7", canLook: true, stageWanted: false, board: [], batch: "c3", pick: "named", planner: plan });
   const names = both.made.map((m) => [m.sourceId, m.staged?.name ?? ""]);
   truthy(names.length === 2 && names.some(([id, n]) => id === 2 && /in-Head-One/.test(String(n))) && names.some(([id, n]) => id === 4 && /in-Head-Two/.test(String(n))), JSON.stringify(names));
+  // A head picked together with the remake: that head (review: it made no head version at all).
+  const picked = await T.runAnimations(sql, "u7", [{ id: sa.id, title: sa.name }, { id: 3, title: "Head-Two.png" }], { message: "remake it in this head", sessionId: "s7", canLook: true, stageWanted: true, board: [], batch: "c5", pick: "named", planner: plan });
+  truthy(picked.made.length === 1 && /in-Head-Two/.test(picked.made[0]!.staged?.name ?? ""), JSON.stringify(picked.made.map((m) => m.staged?.name)));
   // One made before heads were kept (no holder in its plan): the head on the board, said.
   await pg.query("UPDATE buzzy_animations SET plan = plan - 'holder' WHERE staged_asset_id = $1", [sa.id]);
   const old = await T.runAnimations(sql, "u7", [{ id: sa.id, title: sa.name }], { message: "remake it", sessionId: "s7", canLook: true, stageWanted: false, board: [{ id: 3, title: "Head-Two.png", x: 0, y: 0 }], batch: "c4", pick: "named", planner: plan });

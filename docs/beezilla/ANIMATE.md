@@ -94,6 +94,13 @@ spins, anything else breathes), so asking for a GIF always gives a GIF.
   an edit of the last plan.
 - A GIF's see-through is one bit (on or off per pixel), so a see-through GIF suits the dark
   background it was made for.
+- See-through leaves out the plain background that reaches the picture's edge: a drawing's own
+  part of that colour that also touches the edge (a white shirt reaching the bottom of a white
+  picture) goes with it, and a photo with a plain border loses the border. A detail of the
+  background's colour inside the drawing (white eyes) stays, but stays still if the part around
+  it moves.
+- Two GIFs made from the same still in two different heads, remade together, come back as one
+  (in the first one's head).
 
 ## Tests
 
