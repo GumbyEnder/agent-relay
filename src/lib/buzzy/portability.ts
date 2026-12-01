@@ -166,14 +166,33 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
   return { filename: `beezilla-export-${stamp}.zip`, bytes };
 }
 
-/** Tables holding owner data, in deletion order (children first is unnecessary —
- *  no FKs between them — but listed for the audit trail). Statements are
+/** Tables holding owner data, in deletion order, with FK children before parents.
+ *  Statements are
  *  explicit (no dynamic identifiers) so they run identically on prod Postgres
  *  and the embedded PGLite dialect, where sql(table) parametrizes instead of
  *  quoting an identifier. buzzy_action_authority is a global constant table
  *  with no user data and is intentionally absent. */
 export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_chat_messages: "DELETE FROM buzzy_chat_messages WHERE user_id = $1 RETURNING 1",
+  buzzy_assets: "DELETE FROM buzzy_assets WHERE user_id = $1 RETURNING 1",
+  buzzy_turn_log: "DELETE FROM buzzy_turn_log WHERE user_id = $1 RETURNING 1",
+  buzzy_voice_metrics: "DELETE FROM buzzy_voice_metrics WHERE user_id = $1 RETURNING 1",
+  buzzy_tool_calls: "DELETE FROM buzzy_tool_calls WHERE user_id = $1 RETURNING 1",
+  buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
+  buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
+  buzzy_graph_revisions: "DELETE FROM buzzy_graph_revisions WHERE user_id = $1 RETURNING 1",
+  buzzy_graph_runs: "DELETE FROM buzzy_graph_runs WHERE user_id = $1 RETURNING 1",
+  buzzy_graphs: "DELETE FROM buzzy_graphs WHERE user_id = $1 RETURNING 1",
+  // Membership in another person's space must end too; invites and delegations
+  // cascade with the membership. Other people's remaining account data is theirs.
+  buzzy_delegations: "DELETE FROM buzzy_delegations WHERE owner_user_id = $1 RETURNING 1",
+  buzzy_team_members: "DELETE FROM buzzy_team_members WHERE owner_user_id = $1 OR member_user_id = $1 RETURNING 1",
+  bz_usage: "DELETE FROM bz_usage WHERE user_id = $1 RETURNING 1",
+  bz_entitlements: "DELETE FROM bz_entitlements WHERE user_id = $1 RETURNING 1",
+  // Keep the shared Honey Drops money ledger and purchases: they are the
+  // accounting record for transactions and refunds involving other people.
+  // Recipe entitlements belong to the console's purchase system, not BeeZilla;
+  // the boundary prohibits touching them from this module.
   buzzy_user_memory: "DELETE FROM buzzy_user_memory WHERE user_id = $1 RETURNING 1",
   buzzy_jobs: "DELETE FROM buzzy_jobs WHERE user_id = $1 RETURNING 1",
   // BZ-F015: versions go first (FK child of documents; cascade also covers it,
