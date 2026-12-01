@@ -426,13 +426,29 @@ const MAKE_VERB =
   "(?:make|build|create|design|set up|setup|put together|lay out|layout|map out|draw|sketch(?: out)?|plan(?: out)?|wire up|give me|draft|generate|construct|assemble|whip up|spin up|come up with)";
 // Things a step does, for the flows people describe instead of naming ("every Monday pull my
 // sales numbers, summarize them and email them to me after I approve").
-const ACTION =
-  "(?:check|pull|get|grab|gather|collect|fetch|look (?:at|through|for|up)|read|scan|go through|summari[sz]e|sum up|write|" +
-  "draft|send|e-?mail|text|message|post|publish|make|create|build|run|update|back ?up|save|remind|tell|notify|ask|review|" +
-  "research|find|search|download|upload|share|schedule|book|call|clean|sort|tag|file|move|copy|translate|transcribe|" +
-  "compile|report|track|monitor|watch|record|log|plan|prepare|generate|turn|convert|resize|edit|proofread|approve|alert|" +
-  "ping|forward|reply|respond|answer|archive|delete|organi[sz]e|list|count|compare|analy[sz]e|calculate|order|pay|invoice|" +
-  "bill|test|deploy|release|ship|merge|label|rate|score|grade|pick|choose|transfer|sync|import|export|publish)";
+const ACTION_WORDS = [
+  "check", "pull", "get", "grab", "gather", "collect", "fetch", "read", "scan", "write", "draft", "send", "text", "message",
+  "post", "publish", "make", "create", "build", "run", "update", "save", "remind", "tell", "notify", "ask", "review", "research",
+  "find", "search", "download", "upload", "share", "schedule", "book", "call", "clean", "sort", "tag", "file", "move", "copy",
+  "translate", "transcribe", "compile", "report", "track", "monitor", "watch", "record", "log", "plan", "prepare", "generate",
+  "turn", "convert", "resize", "edit", "proofread", "approve", "alert", "ping", "forward", "reply", "respond", "answer",
+  "archive", "delete", "list", "count", "compare", "calculate", "order", "pay", "invoice", "bill", "test", "deploy", "release",
+  "ship", "merge", "label", "rate", "score", "grade", "pick", "choose", "transfer", "sync", "import", "export", "revise",
+  "rewrite", "polish", "outline", "design", "fix", "improve", "refine", "format", "summarize", "summarise", "organize",
+  "organise", "analyze", "analyse", "email",
+];
+const ACTION_PHRASES = ["look (?:at|through|for|up)", "go through", "sum up", "e-mail", "back ?up", "clean up"];
+/** Every everyday form of a word: check/checks/checked/checking, write/writing, plan/planning. */
+function formsOf(w: string): string[] {
+  const out = [w, w + "s", w + "es", w + "ed", w + "ing"];
+  if (w.endsWith("e")) out.push(w + "d", w.slice(0, -1) + "ing");
+  if (w.endsWith("y") && !/[aeiou]y$/.test(w)) out.push(w.slice(0, -1) + "ies", w.slice(0, -1) + "ied");
+  // One syllable ending consonant-vowel-consonant doubles: plan → planning, ship → shipped.
+  if (/^[^aeiou]*[aeiou][bdfgklmnprtv]$/.test(w)) out.push(w + w.slice(-1) + "ing", w + w.slice(-1) + "ed");
+  return out;
+}
+// An action word in any form ("check", "checks", "checked", "checking", "writing", "planning").
+const ACTED = `(?:${[...new Set(ACTION_WORDS.flatMap(formsOf))].join("|")}|${ACTION_PHRASES.join("|")})\\b`;
 // When it runs: "every Monday", "each morning at 8", "whenever a new lead comes in, …".
 const WHEN_LEAD =
   "(?:every|each|once (?:a|every)) (?:single )?(?:other )?(?:day|morning|afternoon|evening|night|week|weekday|weekend|month|hour|" +
@@ -445,8 +461,6 @@ const OWNER_STEP = "i (?:approve|review|check|look (?:at|over)|ok|okay|sign off|
 const DELIVER =
   "(?:post|publish|send|e-?mail|text|message|share|upload|deploy|release|ship|pay|order|book|forward|file|save|store|archive|" +
   "notify|alert|ping|schedule|invoice|bill|back ?up|sync|export)";
-// An action word in any form ("check", "checks", "checked", "checking").
-const ACTED = `${ACTION}(?:s|es|ed|ing)?\\b`;
 const SCHEDULED = /\b(?:every|each|daily|weekly|nightly|monthly|hourly|whenever|every time|each time|as soon as)\b/;
 // Flow words that only mean a flow when the words around them describe one ("a routine for my
 // back pain would help" is chat; "a routine where you check my calendar every morning" is a flow).
@@ -454,6 +468,20 @@ const SOFT_NOUN = /^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple
 /** The words hand work on: a schedule or a trigger, the person's own check, or a hand-off. */
 function handsOn(t: string): boolean {
   return SCHEDULED.test(t) || new RegExp(`\\b${OWNER_STEP}\\b|\\b${DELIVER}(?:s|es|ed|ing)?\\b`).test(t);
+}
+// Told as something that happened ("first you checked my answer, then you texted me…"): a story,
+// not a request (review, OpenAI gpt-6.1-terra).
+const NARRATED = /\b(?:you|i|we|it|they|he|she)\s+(?:\w+ed|did|went|wrote|made|sent|told|got|took|gave|ran|built|found|read|saw|said|was|were)\b/g;
+function narrated(t: string): boolean {
+  return (t.match(NARRATED) ?? []).length >= 2;
+}
+// A lesson or a back-and-forth with the person, not work to hand off ("…tell me what is wrong, and
+// then I will try again").
+const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain|quiz me|test me|correct me|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
+/** Steps in order are a flow with a hand-off, the person's check or a schedule — or three steps of work that isn't a lesson. */
+function orderedWork(t: string): boolean {
+  if (narrated(t) || BACK_AND_FORTH.test(t)) return false;
+  return handsOn(t) || (t.match(new RegExp(`\\b${ACTED}`, "g")) ?? []).length >= 3;
 }
 /** The words describe a flow's working: what handsOn says, or two actions. */
 function describesWork(t: string): boolean {
@@ -482,6 +510,7 @@ const MAKE_RULES: RegExp[] = [
 // Steps in order are a flow only with the person's own check, a hand-off or a schedule in them:
 // "first you check my answer, then you tell me what's wrong, then I try again" is a lesson.
 const ORDERED = MAKE_RULES[MAKE_RULES.length - 1]!;
+const SCHEDULED_STEPS = MAKE_RULES[MAKE_RULES.length - 2]!;
 // Changing the one on the board. Only when the board has one (the server knows from the
 // board it is sent), so "make the song repeat" or "add a review after the intro" with
 // no flow on the board stay what they were.
@@ -516,7 +545,7 @@ export function orchestrateStep(body: string, opts: { boardHasFlow?: boolean } =
   if (!t || STARTER_WORDS.test(t) || CODE.test(t)) return null;
   // A question is not a request ("what is an orchestration?", "how do I build a workflow?").
   if (/^(?:what|why|how|who|when|where|which|is|are|does|do|did|can orchestration|should)\b/.test(t) || /\?$/.test(t)) return null;
-  const making = MAKE_RULES.some((re) => re.test(t) && (re !== ORDERED || handsOn(t))) && !DELIVERABLE.test(t) &&
+  const making = MAKE_RULES.some((re) => re.test(t) && (re !== ORDERED || orderedWork(t)) && (re !== SCHEDULED_STEPS || !narrated(t))) && !DELIVERABLE.test(t) &&
     // "a flow / a process / a routine for …" said on its own needs its work described.
     (!SOFT_NOUN.test(t) || describesWork(t) || MAKE_RULES.slice(0, 3).some((re) => re.test(t)));
   const changing = !making && !!opts.boardHasFlow && !MEDIA.test(t) && CHANGE_RULES.some((re) => re.test(t));
