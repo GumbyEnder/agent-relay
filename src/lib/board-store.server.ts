@@ -1399,8 +1399,8 @@ export const durableBoard = {
       );
       const missionCounts = (await sql`
         select project_id, count(*)::int as n,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready
         from ar_missions
         group by project_id
       `) as Array<Record<string, unknown>>;
@@ -1788,10 +1788,10 @@ export const durableBoard = {
           p.owner_user_id as owner_id,
           count(distinct p.id)::int as boards,
           count(m.id)::int as missions,
-          count(*) filter (where m.column = 'done')::int as done,
-          count(*) filter (where m.column = 'running')::int as running,
-          count(*) filter (where m.column = 'ready')::int as ready,
-          count(*) filter (where m.column = 'needs_human')::int as needs_human,
+          count(*) filter (where m.column_id = 'done')::int as done,
+          count(*) filter (where m.column_id = 'running')::int as running,
+          count(*) filter (where m.column_id = 'ready')::int as ready,
+          count(*) filter (where m.column_id = 'needs_human')::int as needs_human,
           max(m.updated_at) as last_mission_at
         from ar_projects p
         left join ar_missions m
@@ -1846,10 +1846,10 @@ export const durableBoard = {
       const totals = (await sql`
         select
           count(*)::int as missions,
-          count(*) filter (where column = 'done')::int as done,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready,
-          count(*) filter (where column = 'needs_human')::int as needs_human
+          count(*) filter (where column_id = 'done')::int as done,
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready,
+          count(*) filter (where column_id = 'needs_human')::int as needs_human
         from ar_missions
         where updated_at >= ${sinceTs}
       `) as Array<Record<string, unknown>>;
