@@ -398,7 +398,7 @@ async function resolveAgentWriteProject(
       if (!allowed && !keyBoardOk) {
         return err(
           403,
-          "This agent has no access to that board. Ask an operator to grant board access or issue a key on that board.",
+          "This agent has no access to that board. Ask the board's owner (or an admin) to grant board access or issue a key on that board.",
           "board_forbidden",
         );
       }
