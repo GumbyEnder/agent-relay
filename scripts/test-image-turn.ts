@@ -165,7 +165,8 @@ try {
 
 console.log("the server names the art time separately:");
 expect("artMs is declared", /let artMs = 0;/.test(server), true);
-expect("artMs is subtracted from extractMs", /Date\.now\(\) - extractStarted - artMs/.test(server), true);
+expect("artMs is credited to the draw, not to extraction",
+  /overlapMs: artMs/.test(server) && /deferredExtractMs\(extractMs, extractOwnMs \|\| null, artMs\)/.test(server), true);
 expect("artMs is in the timings", /timings: \{\s*extractMs,\s*artMs,/.test(server), true);
 expect("a failed draw names the real error", /artRefusal && \(deniesImageCapability/.test(server), true);
 

@@ -18,6 +18,7 @@
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER } from "./llm";
 import { selectModel } from "./modelPolicy";
+import { creditedExtractMs, deferredExtractMs } from "./turnTimings";
 import { readModelPrefs } from "./modelPrefs";
 import {
   renderDocument,
@@ -889,13 +890,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // TEXT turns await it (the brief must be right in the same render), but on
   // a fast model rather than the reply model.
   const extractStarted = Date.now();
+  // #540: the extract's own elapsed time, recorded when ITS promise settles —
+  // never inferred from the turn clock. The turn clock runs from here through the
+  // reply completion and the tool loop, so `Date.now() - extractStarted` reported
+  // the reply's cost as slot extraction (measured: 21,325 ms "extract" against
+  // llmMs 20,608 on a typed turn, and 30,697 against 12,583 on a tool turn).
+  // 0 means "still running" — report only the head start we actually spent waiting.
+  let extractOwnMs = 0;
   // Owner's own turns, newest last. Bounded so the extractor stays a small task.
   const ownerTurns = history
     .filter((h) => h.role === "user" && typeof h.content === "string")
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns);
+  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns).then((found) => {
+    // #540: stamp the extract's own elapsed time the moment it settles, so a
+    // caller that measures later cannot bill the reply to it.
+    extractOwnMs = Math.max(0, Date.now() - extractStarted);
+    return found;
+  });
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     for (const [slotId, val] of Object.entries(found)) {
@@ -918,9 +931,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       newlyExtracted = firstPass;
       await mergeExtracted(newlyExtracted);
     }
-    // The art pre-pass runs inside this clock (a 20s draw used to be reported
-    // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    // #540: report the extract's own time if it settled, else only the head
+    // start we actually spent waiting for it — never the reply that follows.
+    extractMs = creditedExtractMs({
+      headStartWaitedMs: Date.now() - extractStarted,
+      settledAtMs: extractOwnMs || null,
+      overlapMs: artMs,
+    });
   }
 
   // ── A fact they asked to remember (CR-18) ──────────────────────────
@@ -3221,9 +3238,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else {
       void extractPromise.then(mergeExtracted).catch(() => {});
     }
-    // The art pre-pass runs inside this clock (a 20s draw used to be reported
-    // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    // #540: do NOT re-measure the turn clock here — it has run through the reply
+    // and the tool loop by now, which is how this line turned a 12.6 s reply into
+    // "30.7 s of slot extraction". Keep the head-start value and, if the extract
+    // settled, raise it to the extract's own elapsed time.
+    extractMs = deferredExtractMs(extractMs, extractOwnMs || null, artMs);
   }
 
   // ── Does THIS turn deliver something? ──────────────────────────────
