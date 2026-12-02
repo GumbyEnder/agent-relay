@@ -48,6 +48,13 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
+  {
+    // Electron's preload runs in the sandboxed renderer ahead of any module loader
+    // that could do ESM: `require` is the only import form it can use. Everything else
+    // under desktop/ is linted as normal.
+    files: ["desktop/**/*.cjs"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
   // Disable rules that conflict with Prettier formatting.
   prettier,
 );
