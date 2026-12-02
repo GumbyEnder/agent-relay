@@ -1395,7 +1395,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // ── Viewer for a saved document (made in a conversation) ──
         const d = fwItems.find((x) => x.docId === docsOpenServerDoc);
         if (!d) { docsOpenServerDoc = null; return goDocs(); }
-        const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?format=";
+        const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
         const fname = slugify(d.title);
         app.innerHTML =
           "<div class=\"docs-back\"><button type=\"button\" id=\"docsBackFinished\" class=\"secondary\">← Library</button></div>" +
@@ -1601,6 +1601,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           status: String(d.status || ""),
           when: fwWhen(d.updated_at || d.created_at),
           content: String(d.content || ""),
+          version: d.current_version,
         });
       });
       ((assetsBody && assetsBody.items) || []).forEach((a) => {
@@ -1621,7 +1622,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
       });
       const kept = companyJobs
-        ? items.filter((i) => (i.jobId && companyJobs.has(i.jobId)) || fwFocused(i))
+        ? items.filter((i) => !i.jobId || (i.jobId && companyJobs.has(i.jobId)) || fwFocused(i))
         : items;
       // The linked conversation first, then finished before drafts, newest first.
       kept.sort((x, y) =>
@@ -1687,6 +1688,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (focus && !fwScrolled && focus.scrollIntoView) { fwScrolled = true; focus.scrollIntoView({ block: "nearest" }); }
     }
 
+    async function fwFetchAll(get, url, key, pageSize) {
+      const items = [];
+      let offset = 0;
+      for (;;) {
+        const page = await get(url + (url.includes("?") ? "&" : "?") + "offset=" + offset);
+        const batch = page && page[key];
+        if (!Array.isArray(batch)) throw new Error("Invalid Library response");
+        items.push(...batch);
+        if (batch.length < pageSize) return { [key]: items };
+        offset += batch.length;
+      }
+    }
+
     function loadFinishedWork(co) {
       if (!document.getElementById("finishedWork")) return;
       const get = (url) => fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
@@ -1698,8 +1712,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             .catch(() => null)
         : Promise.resolve(null);
       Promise.all([
-        settle(get("/api/buzzy/assets?limit=300&order=newest")),
-        settle(get("/api/buzzy/documents")),
+        settle(fwFetchAll(get, "/api/buzzy/assets?limit=300&order=newest", "items", 300)),
+        settle(fwFetchAll(get, "/api/buzzy/documents", "documents", 200)),
         companyJobs,
       ]).then((r) => {
         const host = document.getElementById("finishedWork");

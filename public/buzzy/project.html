@@ -131,10 +131,10 @@
         srcBox.innerHTML = sources.length
           ? sources.map(function (s) {
               var label = String(s.label || s.kind || "input");
-              var where = s.url ? '<a href="' + s.url + '">open</a>' : "";
+              var where = typeof s.url === "string" && /^(?:https?:\/\/|\/(?!\/))/i.test(s.url) ? '<a href="' + esc(s.url) + '">open</a>' : "";
               var size = s.bytes ? " · " + Math.max(1, Math.round(s.bytes / 1024)) + " KB" : "";
               return '<div class="dl"><span class="dl-kind">' + (s.kind === "board" ? "board" : s.kind === "reference" ? "reference" : s.kind === "brief" ? "brief" : "input") +
-                '</span><span class="dl-name">' + label + '</span><span class="dl-sub">' + size + " " + where + "</span></div>";
+                '</span><span class="dl-name">' + esc(label) + '</span><span class="dl-sub">' + size + " " + where + "</span></div>";
             }).join("")
           : '<p class="empty-note">No inputs recorded yet — draw on the sketch board or fill in the brief and they appear here.</p>';
 

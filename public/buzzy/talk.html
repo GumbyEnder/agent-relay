@@ -6909,23 +6909,34 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var body = draftBodyEl();
       var text = body ? body.value : "";
       if (!text.trim()) return;
-      chatState.approvedText = text;
-      chatState.draftText = text;
+      chatState.approvedText = null;
       chatState.outwardConfirmed = false;
-      // Persist the approval so the job leaves "needs your input" and the
-      // Library holds the approved draft (not just the LLM's first pass).
-      if (chatState.jobId) {
-        fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
-          method: "PATCH",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "Approved", approved: true, draft: text }),
-        }).catch(function () { /* offline or signed out */ });
-      }
-      var onote = document.getElementById("outwardNote");
-      if (onote) onote.textContent = "";
       var note = document.getElementById("draftSendNote");
-      if (note) note.textContent = "Version " + chatState.draftVersion + " is approved. Sending still needs the confirm below.";
+      if (!chatState.jobId) {
+        if (note) note.textContent = "Could not approve: this draft is not saved to a conversation.";
+        paintDraftGate();
+        return;
+      }
+      fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
+        method: "PATCH", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "Approved", approved: true, draft: text }),
+      }).then(async function (response) {
+        if (!response.ok) {
+          var failure = await response.json().catch(function () { return {}; });
+          throw new Error(failure.error || "Approval could not be saved.");
+        }
+        if (!draftBodyEl() || draftBodyEl().value !== text) return;
+        chatState.approvedText = text;
+        chatState.draftText = text;
+        var onote = document.getElementById("outwardNote");
+        if (onote) onote.textContent = "";
+        if (note) note.textContent = "Version " + chatState.draftVersion + " is approved. Sending still needs the confirm below.";
+        paintDraftGate();
+      }).catch(function (error) {
+        if (note) note.textContent = error.message || "Approval could not be saved.";
+        paintDraftGate();
+      });
       paintDraftGate();
     }
 

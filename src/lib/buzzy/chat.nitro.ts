@@ -94,6 +94,7 @@ import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getS
 import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
+import { assetResponsePolicy } from "./assetPolicy";
 import { getProfile, saveProfile, reuseDefaults, PROFILE_FIELDS } from "./profile";
 import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
@@ -125,7 +126,7 @@ import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, ty
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
 import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
-import { setDocumentAcceptance, materializeDraft, summarizeChanges } from "./documents";
+import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
 import { renderDocument } from "./artifact";
@@ -1584,11 +1585,14 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: "No such file on this account.", code: "not_found" };
     }
     const row = rows[0]!;
+    const policy = assetResponsePolicy(row.content_type || "application/octet-stream");
     setResponseHeader(event, "content-type", row.content_type || "application/octet-stream");
+    setResponseHeader(event, "x-content-type-options", "nosniff");
+    if (policy.sandbox) setResponseHeader(event, "content-security-policy", "sandbox");
     // A name with letters beyond plain ASCII (a song called “Don’t Stop”) can't go in a header as it
     // is: an ASCII stand-in, and the real name encoded (RFC 6266).
     const asciiName = row.filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
-    setResponseHeader(event, "content-disposition", `inline; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
+    setResponseHeader(event, "content-disposition", `${policy.disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
     return new Uint8Array(row.body);
   }
 
@@ -4238,6 +4242,19 @@ export default defineEventHandler(async (event) => {
     if (hasDueDate) dataPatch.due_date = body.dueDate;
     let executionInfo: { projectId: string; created: boolean } | null = null;
     const sql = await getSql();
+    // A stale approval (the text approved is no longer the current version) is refused
+    // BEFORE anything is written: the job must not take an approval its document refuses.
+    if (hasApproved && body.approved === true && typeof body.draft === "string") {
+      const stale = await staleApproval(sql, user.id, id, body.draft);
+      if (stale) {
+        setResponseStatus(event, 409);
+        return {
+          error: "That draft changed since you opened it — review the latest version, then approve.",
+          code: "stale_version",
+          currentVersion: stale.currentVersion,
+        };
+      }
+    }
     const rows = await sql`
       UPDATE buzzy_jobs SET
         title = COALESCE(${title}, title),
@@ -4354,6 +4371,8 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const jobFilter = queryValue(fullPath, "jobId");
     const statusFilter = queryValue(fullPath, "status");
+    const offsetRaw = Number(queryValue(fullPath, "offset") ?? "0");
+    const offset = Number.isSafeInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0;
     const rows = await sql`
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
@@ -4363,7 +4382,7 @@ export default defineEventHandler(async (event) => {
       WHERE d.user_id = ${user.id}
         AND (${jobFilter}::text IS NULL OR d.job_id = ${jobFilter})
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
-      ORDER BY d.updated_at DESC LIMIT 200
+      ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
     return { documents: rows };
   }
@@ -4437,22 +4456,25 @@ export default defineEventHandler(async (event) => {
         // useful error, never a silent empty file (QA-11).
         const sections: Array<{ heading: string; paragraphs: string[] }> = [];
         let current: { heading: string; paragraphs: string[] } = { heading: title, paragraphs: [] };
+        let hasHeading = false;
         for (const raw of text.split("\n")) {
           const h = raw.match(/^#{1,3}\s+(.*)$/);
-          if (h) {
-            if (current.paragraphs.length || sections.length === 0) sections.push(current);
-            current = { heading: h[1].slice(0, 120), paragraphs: [] };
+          if (h && h[1].trim()) {
+            if (current.paragraphs.length || hasHeading) sections.push(current);
+            current = { heading: h[1], paragraphs: [] };
+            hasHeading = true;
           } else if (raw.trim()) {
-            current.paragraphs.push(raw.trim().slice(0, 2000));
+            current.paragraphs.push(raw.trim());
           }
         }
         sections.push(current);
-        const shaped = sections.filter((s) => s.paragraphs.length).slice(0, 25);
+        const shaped = sections.filter((s) => s.paragraphs.length || hasHeading)
+          .map((s) => s.paragraphs.length ? s : { ...s, paragraphs: [s.heading] });
         if (!shaped.length) {
           setResponseStatus(event, 422);
           return { error: "That version has no readable text to put in a Word file — download the Markdown instead.", code: "empty_document" };
         }
-        const rendered = await renderDocument({ title, sections: shaped });
+        const rendered = await renderDocument({ title, sections: shaped }, { whole: true });
         if (!rendered.ok || !rendered.bytes) {
           setResponseStatus(event, 422);
           return { error: rendered.error ?? "The Word render failed — the Markdown download still works.", code: "render_failed" };
@@ -4905,6 +4927,10 @@ export default defineEventHandler(async (event) => {
         return { error: decision.reason, code: "role_denied", role: acting.role, via: decision.via };
       }
     }
+    if (action === "accept" && (!Number.isInteger(body.version) || Number(body.version) < 1)) {
+      setResponseStatus(event, 400);
+      return { error: "Choose the version you reviewed before accepting.", code: "version_required" };
+    }
     const version = typeof body.version === "number" ? body.version : (doc.accepted_version ?? doc.current_version);
     // Decisions bind to a version that must exist (and, to accept, the current
     // one — a stale accept is refused, never silently applied).
@@ -4923,23 +4949,45 @@ export default defineEventHandler(async (event) => {
         currentVersion: doc.current_version,
       };
     }
-    await sql`
-      INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
-      VALUES (${doc.id}, ${acting.accountId}, ${version}, ${action}, ${role}, ${note})
-    `;
+    if (action === "accept") {
+      // One statement locks and compares the current version before recording
+      // the decision, so a concurrent revision cannot approve unseen work.
+      const reviewedVersion = version;
+      const draft = typeof body.draft === "string" ? body.draft : null;
+      const accepted = await sql`
+        WITH matched AS (
+          UPDATE buzzy_documents d
+          SET status = CASE WHEN ${role} = 'internal' THEN 'accepted' ELSE d.status END,
+              accepted_version = CASE WHEN ${role} = 'internal' THEN ${reviewedVersion} ELSE d.accepted_version END,
+              updated_at = CASE WHEN ${role} = 'internal' THEN now() ELSE d.updated_at END
+          WHERE d.id = ${doc.id} AND d.user_id = ${acting.accountId}
+            AND d.current_version = ${reviewedVersion}
+            AND (${draft}::text IS NULL OR EXISTS (
+              SELECT 1 FROM buzzy_document_versions v WHERE v.doc_id = d.id
+                AND v.version = ${reviewedVersion} AND v.content = ${draft}))
+          RETURNING d.id
+        ), version_update AS (
+          UPDATE buzzy_document_versions v SET accepted_at = now(), accepted_by = ${user.id}
+          WHERE ${role} = 'internal' AND v.doc_id IN (SELECT id FROM matched)
+            AND v.version = ${reviewedVersion} RETURNING v.doc_id
+        )
+        INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
+        SELECT id, ${acting.accountId}, ${reviewedVersion}, ${action}, ${role}, ${note} FROM matched
+        RETURNING doc_id
+      `;
+      if (!accepted.length) {
+        setResponseStatus(event, 409);
+        return { error: "That version changed — review the current one before accepting.", code: "stale_version" };
+      }
+    } else {
+      await sql`
+        INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
+        VALUES (${doc.id}, ${acting.accountId}, ${version}, ${action}, ${role}, ${note})
+      `;
+    }
     await recordTelemetry(sql, { userId: user.id, jobId: String(doc.job_id ?? doc.id), docId: String(doc.id),
       event: action === "accept" ? "human_accepted" : action === "request_changes" ? "reopened" : "needs_you_answered",
       props: { action, role, version } });
-    if (action === "accept" && role === "internal") {
-      // Internal acceptance moves the document lifecycle (customer acceptance
-      // is a distinct record and never flips the internal state by itself).
-      try {
-        await setDocumentAcceptance(sql, user.id, String(doc.job_id ?? doc.id), true,
-          typeof body.draft === "string" ? body.draft : null);
-      } catch (derr) {
-        console.error("[buzzy/documents] acceptance sync failed:", derr instanceof Error ? derr.message : derr);
-      }
-    }
     if (action === "request_changes") {
       await recordJobEvent(sql, String(doc.job_id ?? doc.id), user.id, "correction_requested",
         JSON.stringify({ version, bound: "one revision", note: note.slice(0, 200) }));
