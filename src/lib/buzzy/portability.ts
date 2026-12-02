@@ -195,6 +195,10 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
+  // 0048: the content-addressed blob shelf — uploaded files' BYTES live here, so
+  // leaving it out of the account deletion is not a tidy-up gap, it is uploaded
+  // material surviving a deletion request. Caught by the BZ-P01 storage map (#166).
+  buzzy_assets: "DELETE FROM buzzy_assets WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",
   buzzy_document_decisions: "DELETE FROM buzzy_document_decisions WHERE user_id = $1 RETURNING 1",
   buzzy_templates: "DELETE FROM buzzy_templates WHERE user_id = $1 RETURNING 1",
