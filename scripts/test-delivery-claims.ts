@@ -117,6 +117,26 @@ console.log("the shapes #554 measured are claims, and no partial claim survives:
   expect("a future promise is not a claim", claimsDelivery("Your report will be saved once you approve it."), false);
 }
 
+console.log("a Honey balance is not a delivery claim (#564):");
+{
+  // The guard's shelf phrase said "in/to your|the (library|drops)". "Drops" is the
+  // Honey wallet, so every ordinary balance sentence was rewritten into the Library
+  // disclaimer — the answer to "how much Honey do I have?" was "I did not actually
+  // produce anything that turn." The shelf is the Library; the wallet is not a shelf.
+  const wallet = [
+    "You have 20 Honey left in your Drops.",
+    "There is enough Honey in your Drops to run this.",
+    "Check the balance in your Drops.",
+  ];
+  for (const row of wallet) {
+    expect(`${JSON.stringify(row)} is not a claim`, claimsDelivery(row), false);
+    expect(`${JSON.stringify(row)} is left unchanged by the guard`, guard(row), row);
+  }
+  // Widening the shape must not cost the real shelf phrase it was doing work for.
+  expect("'in your Library' is still a claim", claimsDelivery("The track is in your Library."), true);
+  expect("'saved to your Library' is still a claim", claimsDelivery("I've saved the deck to your Library."), true);
+}
+
 console.log("a reply that was nothing but the claim still gets the true line:");
 {
   const out = guard("I've saved the updated document to your Library.");

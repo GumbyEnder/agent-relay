@@ -52,13 +52,17 @@ const COPULA = "(?:['’]s|['’]re|is|are|was|were|has been|have been)";
 const DELIVERED_VERB = "(?:saved|generated|created|exported|written|uploaded)";
 const DELIVERED_READY =
   "(?:ready\\s+(?:for\\s+your\\s+approval|for\\s+you|now|to\\s+(?:download|open|share|send|review|use|read))|ready(?=\\s*[.!?,;:]|\\s*$))";
-const DELIVERED_WHERE = "(?:in|to)\\s+(?:your|the)\\s+(?:library|drops)";
+// Library only. "Drops" is the Honey wallet, and a balance sentence is the most
+// ordinary thing BeeZilla says about it ("You have 20 Honey left in your Drops"),
+// not a claim that this turn wrote a file. #564: including it made the guard
+// answer a wallet question with the Library disclaimer.
+const DELIVERED_WHERE = "(?:in|to)\\s+(?:your|the)\\s+library";
 const DELIVERED = `(?:${DELIVERED_VERB}\\b|${DELIVERED_READY}|${DELIVERED_WHERE})`;
 
 const CLAIM_SHAPES = [
   // "<subject> is/'s/has been (saved|ready|in your Library)" — the #554 shape.
   `\\b${SUBJECT}\\s*${COPULA}\\s+${DELIVERED}`,
-  // "…in your Library", "saved to your Drops" — pointing at the shelf.
+  // "…in your Library" — pointing at the shelf. (The Honey wallet is not a shelf.)
   `\\b${DELIVERED_WHERE}`,
   // "saved it", "saved the file" — the verb without a subject.
   "\\bsaved\\s+(?:it|that|this|them|the\\s+(?:file|document|track|song|report|draft))\\b",
