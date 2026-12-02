@@ -28,6 +28,8 @@ import {
   documentToMarkdown,
 } from "./artifact";
 import { playbookGuidance, playbookChecks } from "./playbooks";
+import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
+import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
 import {
@@ -245,8 +247,18 @@ function stripSlotMarkers(text: string): string {
 // Decisions Made box is filled by a dedicated extraction call that returns
 // JSON. Decoupled from the reply turn; a failed parse degrades to nothing
 // rather than inventing facts.
-function extractSystemPrompt(existing?: Record<string, string>): string {
+function extractSystemPrompt(
+  existing?: Record<string, string>,
+  extra?: Array<{ id: string; prompt: string }>,
+): string {
   const base = `Extract these four facts from the conversation, using the user's own words. Respond with ONLY a JSON object (no prose, no markdown fences):\n"challenge"    = the core problem (what's wrong),\n"difficulties" = what makes it hard or risky,\n"who_involved" = who is affected,\n"end_goal"     = the outcome they want.\nUse null for any fact the conversation does not state. Never invent a value, a business, or an amount. Earlier turns count: if the user already answered something three messages ago, extract it now rather than leaving it blank.`;
+  // A configured journey (the overdue reminder) captures its own discovery
+  // answers as structured data, so they survive the start instead of living
+  // only in the transcript. Only the owner's words may fill these.
+  const extraBlock = extra?.length
+    ? `\n\nAlso extract these, only if the user's own words state them. Use null when the conversation does not say:\n` +
+      extra.map((q) => `"${q.id}" = ${q.prompt}`).join("\n")
+    : "";
   const already =
     existing && Object.keys(existing).length
       ? `\n\nThese are already captured. Return null for any of them UNLESS this message corrects one or makes it clearly more specific. Never overwrite a captured decision with a vaguer restatement of the same idea:\n` +
@@ -254,10 +266,14 @@ function extractSystemPrompt(existing?: Record<string, string>): string {
           .map(([k, v]) => `- ${k}: ${v}`)
           .join("\n")
       : "";
+  const shape = extra?.length
+    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}}`
+    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null}`;
   return (
     base +
+    extraBlock +
     already +
-    '\n\nThe example is empty on purpose. Do not copy it into the answer: {"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null}'
+    `\n\nDo not copy an example into the answer: ${shape}`
   );
 }
 
@@ -277,12 +293,14 @@ async function extractDecisions(
    *  the extractor, so the scripted question asked for it again — the exact
    *  "ignored what I already said" complaint. */
   transcript?: string,
+  /** A configured journey's own discovery questions (the reminder's five). */
+  extra?: Array<{ id: string; prompt: string }>,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
     : userMessage.slice(0, 3000);
   const messages = [
-    { role: "system", content: extractSystemPrompt(existing) },
+    { role: "system", content: extractSystemPrompt(existing, extra) },
     { role: "user", content: body },
   ];
   const candidates = [EXTRACT_MODEL, model].filter(
@@ -290,8 +308,8 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: 200 });
-      return parseExtracted(raw, userMessage);
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200 });
+      return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
       // than blocking or inventing facts.
@@ -300,15 +318,15 @@ async function extractDecisions(
   return {};
 }
 
-function parseExtracted(raw: string, userMessage: string): Record<string, string> {
+function parseExtracted(raw: string, userMessage: string, extraIds: string[] = []): Record<string, string> {
   try {
     const cleaned = raw.replace(/```json|```/g, "").trim();
     const obj = JSON.parse(cleaned) as Record<string, unknown>;
     const out: Record<string, string> = {};
-    for (const id of STATEMENT_IDS) {
+    for (const id of [...STATEMENT_IDS, ...extraIds]) {
       const v = obj[id];
       if (typeof v === "string" && v.trim() && v.trim() !== "null") {
-        const text = v.trim().slice(0, 200);
+        const text = v.trim().slice(0, 300);
         if (mentionsInventedAmount(text, userMessage)) continue;
         out[id] = text;
       }
@@ -778,18 +796,44 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The work item's own title. A follow-up turn must not rename the folder to
   // whatever the latest chat message happened to be.
   let previousTitle: string | null = null;
+  // BZ-J01 (#199): is this the overdue-payment reminder journey? The starter and
+  // the recipe both write their id into buzzy_jobs.data, so the turn can carry
+  // the reminder's own five questions and its persisted answers — and never the
+  // invoice playbook's tax / due-date / late-fee interview.
+  let reminderJob = false;
+  const jobDiscovery: Record<string, string> = {};
+  const jobStatements: Record<string, string> = {};
+  const discoveryValues: Record<string, string> = {};
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
   // #238 behaviour, where a new matter revised the previous one.
   const draftLookupId = jobId || null;
   if (draftLookupId) {
-    const jrows = await sql`SELECT data->>'draft' AS draft, title FROM buzzy_jobs WHERE id = ${draftLookupId} AND user_id = ${userId}`;
+    const jrows = await sql`SELECT data->>'draft' AS draft, title, data FROM buzzy_jobs WHERE id = ${draftLookupId} AND user_id = ${userId}`;
     const prev = jrows[0] && jrows[0].draft ? String(jrows[0].draft).trim() : null;
     hasExistingDraft = !!prev;
     if (prev) previousDraft = prev;
     const t = jrows[0] && typeof jrows[0].title === "string" ? jrows[0].title.trim() : "";
     if (t) previousTitle = t;
+    let data: Record<string, unknown> = {};
+    try {
+      const rawData = jrows[0]?.data;
+      if (rawData && typeof rawData === "object") data = rawData as Record<string, unknown>;
+      else if (typeof rawData === "string") data = JSON.parse(rawData) as Record<string, unknown>;
+    } catch { /* a malformed row is not a reason to fail the turn */ }
+    reminderJob = data.starter === "overdue-reminder" || data.recipe === "overdue-reminder";
+    if (reminderJob) {
+      const collect = (value: unknown, into: Record<string, string>) => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return;
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof v === "string" && v.trim()) into[k] = v.trim();
+        }
+      };
+      collect(data.discovery, jobDiscovery);
+      collect(data.statements, jobStatements);
+      Object.assign(discoveryValues, jobDiscovery);
+    }
   }
   // Hydrate the project for a turn that names one. The component on a project page
   // passes jobId and nothing else, so "what is this project?" was answered with "I
@@ -907,15 +951,65 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns);
+  /**
+   * BZ-J01 (#199): keep the reminder's five discovery answers and the four
+   * universal statements on the work item itself. A turn that is still asking
+   * questions never reaches the draft upsert, so without this write the answers
+   * lived only in the transcript and were lost at the start.
+   */
+  const persistReminderData = async () => {
+    if (!reminderJob || !jobId) return;
+    try {
+      const statements: Record<string, string> = {};
+      for (const id of STATEMENT_IDS) {
+        const v = slotValues[id];
+        if (v && v !== "skipped") statements[id] = v;
+      }
+      const discovery: Record<string, string> = {};
+      for (const q of OVERDUE_REMINDER_DISCOVERY) {
+        if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
+      }
+      await sql`
+        UPDATE buzzy_jobs
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
+            updated_at = now()
+        WHERE id = ${jobId} AND user_id = ${userId}
+      `;
+    } catch (err) {
+      // Persisting discovery is an improvement to the work item, never a gate.
+      console.warn("[buzzy/reminder] discovery persist failed:", err instanceof Error ? err.message : err);
+    }
+  };
+  // Start the item with the statements already captured in earlier turns.
+  if (reminderJob && Object.keys(jobStatements).length) {
+    for (const [id, v] of Object.entries(jobStatements)) {
+      if (!slotValues[id]) slotValues[id] = v;
+    }
+  }
+  await persistReminderData();
+
+  const extractPromise = extractDecisions(
+    message,
+    resolvedModel,
+    slotValues,
+    ownerTurns,
+    reminderJob ? OVERDUE_REMINDER_DISCOVERY : undefined,
+  );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
+    const discoveryIds = new Set(OVERDUE_REMINDER_DISCOVERY.map((q) => q.id));
     for (const [slotId, val] of Object.entries(found)) {
+      // A discovery answer belongs to this work item, not to account-wide memory.
+      if (!SLOT_IDS.includes(slotId)) {
+        if (reminderJob && discoveryIds.has(slotId) && val) discoveryValues[slotId] = val;
+        continue;
+      }
       if (!slotValues[slotId]) {
         slotValues[slotId] = val;
         await memory.remember(slotId, val);
       }
     }
+    if (reminderJob) await persistReminderData();
   };
   if (surface !== "voice") {
     // The extract used to be awaited in full before the reply model was even
@@ -1356,12 +1450,39 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // A job type's playbook shapes the deliverable (its required lines, its register),
   // never an interview: the only questions are the ones the person chose. Not on a turn
   // built on the board: its reply is one sentence, not a deliverable.
-  const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft) ? playbookGuidance(jobType, { questions: false }) : "";
+  // A configured journey owns its own interview and deliverable shape. For the
+  // overdue reminder this replaces the invoice playbook's tax / due-date /
+  // late-fee questions — `late_fee` is the invented-penalty trap.
+  const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
+  const reminderGuidance = reminderRecipe
+    ? {
+        name: reminderRecipe.name,
+        outputContract: reminderRecipe.outputContract,
+        boundary: reminderRecipe.boundary,
+        questions: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
+        answers: { ...jobDiscovery, ...discoveryValues },
+      }
+    : undefined;
+  const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
+    ? playbookGuidance(jobType, { questions: false, recipe: reminderGuidance })
+    : "";
   const guidance = hasExistingDraft
     ? `\n\nThey are revising the existing draft. Revise it per their request — keep what was decided, note anything still unknown rather than inventing it, and do not re-ask earlier questions.${knownCompany}${typeHint}${goHow === "fresh" ? "" : oneModeNote}`
     : requestedDraft
     ? `\n\nThey asked for the deliverable now. Produce it — fold in everything said so far and mark anything still unknown rather than inventing it.${knownCompany}${typeHint}${oneModeNote}`
     : `${oneModeNote}${knownCompany}`;
+
+  // BZ-J01 (#199): while the reminder is still being discovered, the interview is
+  // the recipe's five questions — never the invoice playbook's tax/due-date/late-fee
+  // set. `late_fee` is the invented-penalty trap; the boundary forbids it by name.
+  const reminderInterview = reminderJob && !hasExistingDraft
+    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one or two at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` Do not ask about tax, a due-date policy, or a late-fee policy. A late fee, penalty, interest, legal threat or promise of payment may never be invented — it is only ever stated if the owner gave it.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
@@ -1645,7 +1766,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidance + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this
@@ -3831,7 +3952,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       const r = c.run(cleanReply, ownerReviewText);
       return { label: c.label, verdict: r.verdict, detail: r.detail };
     });
-    response.review = [...universalChecks, ...typeChecks];
+    // BZ-J01 (#199): the reminder's own executable checks. Warnings only — the
+    // owner still decides; the check never blocks approval.
+    const reminderChecks = reminderJob
+      ? overdueReminderChecks(cleanReply, ownerReviewText).map((c) => ({
+          label: c.label,
+          verdict: c.verdict,
+          detail: c.detail,
+        }))
+      : [];
+    response.review = [...universalChecks, ...typeChecks, ...reminderChecks];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
     if (mentionsInventedAmount(cleanReply, ownerText)) {
@@ -4036,6 +4166,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           : `${blocked.name} is not configured on this deployment.`;
     }
   }
+
+  // #199: the reminder's answers and brief are kept even on a turn that produced
+  // no deliverable (the discovery turns), not only on the draft upsert.
+  if (reminderJob) await persistReminderData();
 
   // Every turn names the item it is about, so a client never has to remember it.
   if (codeProject) response.codeProject = codeProject;

@@ -200,8 +200,40 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
   },
 };
 
+/** Recipe-specific guidance: the reminder's own interview replaces the playbook's. */
+export interface RecipeGuidance {
+  name: string;
+  outputContract: string[];
+  boundary: string;
+  /** The recipe's discovery questions, in order. */
+  questions: string[];
+  /** Answers already captured (id → owner's words). */
+  answers?: Record<string, string>;
+}
+
 /** Civilian guidance block appended to the system prompt for this job type. */
-export function playbookGuidance(jobType: string, opts: { questions?: boolean } = {}): string {
+export function playbookGuidance(
+  jobType: string,
+  opts: { questions?: boolean; recipe?: RecipeGuidance } = {},
+): string {
+  // A configured recipe owns its interview and its deliverable shape. The
+  // invoice playbook's extra questions (tax, due date, late fee) must never
+  // replace the reminder interview — `late_fee` is the invented-penalty trap.
+  if (opts.recipe) {
+    const r = opts.recipe;
+    let out = `\n\nThis is ${r.name} work.`;
+    if (opts.questions !== false && r.questions.length) {
+      out += ` Its discovery questions, in order: ${r.questions.join(" ")}`;
+    }
+    const answers = Object.entries(r.answers ?? {}).filter(([, v]) => v && v.trim());
+    if (answers.length) {
+      out += ` Already answered (use these, do not ask again): ${answers.map(([id, v]) => `${id}: ${v}`).join("; ")}.`;
+    }
+    out += ` Deliverable shape: ${r.outputContract.join("; ")}.`;
+    out += ` Boundary: ${r.boundary}`;
+    out += ` Never state a late fee, penalty, interest, legal threat or promise of payment that is not in the answers above.`;
+    return out;
+  }
   const pb = TYPE_PLAYBOOKS[jobType];
   if (!pb) return "";
   let out = `\n\nThis is ${pb.name} work.`;

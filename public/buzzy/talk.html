@@ -8743,6 +8743,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {}
       }
     };
+    // #199: a started journey opens in the conversation — the work item is the
+    // job, and its first question is BeeZilla's opening line. One control in
+    // browse.js calls this; nothing about the current page's chrome changes.
+    window.bzStartJob = function (jobId, firstQuestion) {
+      if (!jobId) return;
+      advanceChatEpoch();
+      chatState.sessionId = null;
+      chatState.jobId = String(jobId);
+      chatState.jobContext = null;
+      chatState.picturesFor = null;
+      chatState.messages = firstQuestion ? [{ role: "assistant", content: String(firstQuestion) }] : [];
+      try { bzJobUrl(); } catch (_) { /* the job still opens without a URL */ }
+      showChatScreen();
+      try { setBrief(false); } catch (_) { /* courtesy only */ }
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { window.scrollTo(0, 0); }
+      var el = document.getElementById("chatInput");
+      if (el && !el.disabled) el.focus();
+    };
 
     let openSeq = 0;
     async function openSession(s, stillWanted) {

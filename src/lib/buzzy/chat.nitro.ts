@@ -136,6 +136,7 @@ import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
+import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
@@ -4356,9 +4357,24 @@ export default defineEventHandler(async (event) => {
         `;
       }
     }
+    // BZ-J01 (#199): the reminder's executable checks also run on approval,
+    // against the approved draft and the answers persisted on the item. They are
+    // returned as warnings — they never refuse the approval.
+    let reminderChecks: ReturnType<typeof overdueReminderChecks> | undefined;
+    if (hasApproved && body.approved === true) {
+      const jr = await sql`SELECT data FROM buzzy_jobs WHERE id = ${id} AND user_id = ${user.id} LIMIT 1`;
+      const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
+        ? (jr[0].data as Record<string, unknown>)
+        : {};
+      if (jd.starter === "overdue-reminder" || jd.recipe === "overdue-reminder") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        reminderChecks = overdueReminderChecks(approvedDraft, reminderOwnerText(jd));
+      }
+    }
     return {
       job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
       ...(executionInfo ? { execution: executionInfo } : {}),
+      ...(reminderChecks ? { reminderChecks } : {}),
     };
   }
 
@@ -5037,10 +5053,32 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
+    // BZ-J01 (#199): the five discovery answers and the four universal
+    // statements live on the work item from its first turn. The start control
+    // creates the shell; the conversation fills these in. An API client may
+    // hand over answers it already holds.
+    const discoveryQuestions = starter.id === "overdue-reminder" ? OVERDUE_REMINDER_DISCOVERY : [];
+    const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (ids.includes(k) && typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, 300);
+      }
+      return out;
+    };
+    const discovery = answerMap(body.discovery, discoveryQuestions.map((q) => q.id));
+    const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Discovering', ${companyId},
-              ${JSON.stringify({ starter: starter.id, outcome: starter.outcome, boundary: starter.boundary })}::jsonb, now())
+              ${JSON.stringify({
+                starter: starter.id,
+                outcome: starter.outcome,
+                boundary: starter.boundary,
+                discoveryQuestions,
+                discovery,
+                statements,
+              })}::jsonb, now())
     `;
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: starter.id, playbook: starter.playbook } });
@@ -5050,6 +5088,7 @@ export default defineEventHandler(async (event) => {
       job: { id: jobId, title: starter.name, status: "Discovering", starter: starter.id },
       firstQuestion: starter.firstQuestion,
       boundary: starter.boundary,
+      ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
     };
   }
 
@@ -5452,7 +5491,8 @@ export default defineEventHandler(async (event) => {
       universalStatements: UNIVERSAL_STATEMENTS,
       recipes: RECIPES.map((r) => ({
         id: r.id, name: r.name, outcome: r.outcome, playbook: r.playbook,
-        discovery: r.discovery, checklist: r.checklist,
+        discovery: r.discovery, discoveryIds: r.discoveryIds ?? null,
+        checklist: r.checklist,
         permittedSources: r.permittedSources, tools: r.tools,
         outputContract: r.outputContract, domainChecks: r.domainChecks,
         boundary: r.boundary, firstQuestion: r.firstQuestion,
@@ -5493,12 +5533,28 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
+    // BZ-J01 (#199): same shape as the starter — questions and any answers the
+    // client already holds travel with the work item.
+    const discoveryQuestions = recipe.id === "overdue-reminder" ? OVERDUE_REMINDER_DISCOVERY : [];
+    const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (ids.includes(k) && typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, 300);
+      }
+      return out;
+    };
+    const discovery = answerMap(body.discovery, discoveryQuestions.map((q) => q.id));
+    const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Discovering', ${companyId},
               ${JSON.stringify({
                 recipe: recipe.id, outcome: recipe.outcome, boundary: recipe.boundary,
                 outputContract: recipe.outputContract,
+                discoveryQuestions,
+                discovery,
+                statements,
               })}::jsonb, now())
     `;
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
@@ -5511,6 +5567,7 @@ export default defineEventHandler(async (event) => {
       checklist: recipe.checklist,
       outputContract: recipe.outputContract,
       boundary: recipe.boundary,
+      ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
     };
   }
 
@@ -5537,16 +5594,33 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { error: "Give me the draft text to check.", code: "bad_request" };
     }
+    const sql = await getSql();
+    // BZ-J01 (#199): the reminder's domain checks are pure (draft, ownerText)
+    // warnings. The ownerText may be handed in directly; otherwise it comes from
+    // the answers persisted on the named job (never from the draft itself).
+    let ownerText = typeof body.ownerText === "string" ? body.ownerText : "";
+    const jobRef = typeof body.jobId === "string" ? body.jobId : "";
+    if (!ownerText && jobRef) {
+      const rows = await sql`
+        SELECT data FROM buzzy_jobs WHERE id = ${jobRef} AND user_id = ${user.id} LIMIT 1
+      `;
+      if (rows.length) ownerText = reminderOwnerText(rows[0].data);
+    }
+    const warnings = recipe.id === "overdue-reminder" ? overdueReminderChecks(draft, ownerText) : [];
     const hits = boundaryViolations(recipe, draft);
     return {
       ok: true,
       recipe: recipe.id,
       blocked: hits.length > 0,
       violations: hits,
+      warnings,
+      warningCount: warnings.filter((w) => w.verdict === "warning").length,
       boundary: recipe.boundary,
       note: hits.length
         ? `This crosses the recipe's line: ${recipe.boundary} Fix those before it can be accepted.`
-        : `Within the recipe's boundary: ${recipe.boundary}`,
+        : warnings.some((w) => w.verdict === "warning")
+          ? `Within the recipe's boundary, with ${warnings.filter((w) => w.verdict === "warning").length} thing(s) to check before you rely on it. Nothing is blocked.`
+          : `Within the recipe's boundary: ${recipe.boundary}`,
     };
   }
 

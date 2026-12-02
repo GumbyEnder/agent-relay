@@ -36,6 +36,41 @@
     return null;
   }
 
+  // #199: start the overdue-payment reminder journey. ONE control, one POST to
+  // the recipe start route; the job opens in Talk with its first question. This
+  // never touches the Drops marketplace and never spends Honey.
+  function startReminder(btn, recipe) {
+    var was = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    fetch("/api/buzzy/recipes/" + encodeURIComponent(recipe.id || "overdue-reminder") + "/start", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: "{}",
+    })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || "Could not start that reminder."); return j; }); })
+      .then(function (j) {
+        var id = j && j.job && j.job.id;
+        if (!id) throw new Error("The server did not return a work item.");
+        if (window.bzStartJob) {
+          window.bzStartJob(id, j.firstQuestion || "");
+          return;
+        }
+        // No Talk hook on this page: open the job itself, same tab.
+        window.location.href = "/buzzy/talk?job=" + encodeURIComponent(id);
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = was;
+        var p = document.createElement("p");
+        p.className = "ob-empty";
+        p.setAttribute("role", "alert");
+        p.textContent = String((e && e.message) || e);
+        if (btn.parentNode) btn.parentNode.appendChild(p);
+      });
+  }
+
   var input = $("bzSearch");
   // ── The placeholder has to FIT ──────────────────────────────────────────
   // The markup carries a SHORT wording and the full sentence in
@@ -680,10 +715,23 @@
         });
       });
       recipes().then(function (list) {
-        ready.innerHTML = list.slice(0, 12).map(function (rc) {
-          return '<a class="ob-item" href="/buzzy/recipes#' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
-            '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span></a>";
-        }).join("") || '<p class="ob-empty">No ready-made recipes on this server.</p>';
+        // #199: the overdue reminder is a configured journey, not a Drops
+        // purchase. It gets ONE Start control here (never a link to the
+        // marketplace at /buzzy/recipes), and starting it opens Talk on the job.
+        // Every other recipe keeps the ready-made link.
+        var reminder = null;
+        var others = [];
+        list.forEach(function (rc) { if (rc && rc.id === "overdue-reminder") reminder = rc; else others.push(rc); });
+        ready.innerHTML = (reminder
+          ? '<div class="ob-item ob-start"><span class="ob-item-main"><span class="ob-item-title">' + esc(reminder.name || "Polite overdue-payment reminder") + "</span>" +
+            '<span class="ob-item-sub" style="display:block">' + esc(reminder.outcome || "Draft a reminder that keeps the relationship — nothing is sent.") + "</span></span>" +
+            '<span class="ob-item-tools"><button type="button" class="ob-go" data-start-reminder="1">Start</button></span></div>'
+          : "") + others.slice(0, 12).map(function (rc) {
+            return '<a class="ob-item" href="/buzzy/recipes#' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
+              '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span></a>";
+          }).join("") || (reminder ? "" : '<p class="ob-empty">No ready-made recipes on this server.</p>');
+        var startBtn = ready.querySelector("[data-start-reminder]");
+        if (startBtn && reminder) startBtn.addEventListener("click", function () { startReminder(startBtn, reminder); });
       });
     },
     library: function () {
