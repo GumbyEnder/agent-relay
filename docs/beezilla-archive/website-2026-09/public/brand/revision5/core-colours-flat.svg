@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title description">
+  <title id="title">BeeZilla core colors</title>
+  <desc id="description">Four raised, flat-faced hexagons in white, black, silver, and golden yellow.</desc>
+  <path fill="#000000" d="M0 0h1000v1000H0z"/>
+
+  <!-- The geometry echoes the earlier 3D color study. Every plane is flat:
+       no texture, gradient, gloss, filter, or simulated material. -->
+  <g transform="translate(330 55)">
+    <path fill="#000000" opacity=".34" d="m32 184 88-99h180l88 99-88 99H120z" transform="translate(0 40)"/>
+    <path fill="#ffffff" opacity=".7" d="m32 184 88 99v38l-88-99zM388 184l-88 99v38l88-99zM120 283h180v38H120z"/>
+    <path fill="#ffffff" d="m32 184 88-99h180l88 99-88 99H120z"/>
+  </g>
+
+  <g transform="translate(34 300)">
+    <path fill="#000000" opacity=".52" d="m32 184 88-99h180l88 99-88 99H120z" transform="translate(0 40)"/>
+    <path fill="#c7ccd2" opacity=".16" d="m32 184 88 99v38l-88-99zM388 184l-88 99v38l88-99zM120 283h180v38H120z"/>
+    <path fill="#000000" stroke="#c7ccd2" stroke-width="3" d="m32 184 88-99h180l88 99-88 99H120z"/>
+  </g>
+
+  <g transform="translate(526 320)">
+    <path fill="#000000" opacity=".48" d="m32 184 88-99h180l88 99-88 99H120z" transform="translate(0 40)"/>
+    <path fill="#c7ccd2" opacity=".68" d="m32 184 88 99v38l-88-99zM388 184l-88 99v38l88-99zM120 283h180v38H120z"/>
+    <path fill="#c7ccd2" d="m32 184 88-99h180l88 99-88 99H120z"/>
+  </g>
+
+  <g transform="translate(282 575)">
+    <path fill="#000000" opacity=".58" d="m32 184 88-99h180l88 99-88 99H120z" transform="translate(0 40)"/>
+    <path fill="#ffc400" opacity=".68" d="m32 184 88 99v38l-88-99zM388 184l-88 99v38l88-99zM120 283h180v38H120z"/>
+    <path fill="#ffc400" d="m32 184 88-99h180l88 99-88 99H120z"/>
+  </g>
+</svg>
