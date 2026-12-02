@@ -195,6 +195,8 @@
     img.alt = "";
     img.setAttribute("data-mood", mood);
     setTimeout(function () { img.classList.remove("bz-face-swap"); }, 260);
+    // BeeZilla in the agents strip is the same face (agents.js) and wears the same mood.
+    if (window.BeeZillaAgents && window.BeeZillaAgents.syncBeeFaces) window.BeeZillaAgents.syncBeeFaces();
   }
   function holdFace(mood, ms) {
     faceHold = { mood: mood, until: Date.now() + (ms || 2600) };

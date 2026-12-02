@@ -110,6 +110,9 @@ spins, anything else breathes), so asking for a GIF always gives a GIF.
   the owner's placement, the words, picking pictures, a whole run on PGlite (holder kept, files
   and rows kept, "keep going"), Lockdown. `BZ_TEST_HEAD=<blank head PNG>` also measures the real
   head; `BZ_TEST_EXPRESSIONS=<folder>` animates every picture in it.
+- `node scripts/test-bee-face.mjs` (in `test:ci`): BeeZilla's icon GIFs move, loop, and keep black on both
+  sides of the eyes (2026-12-02: the eyes were moved closer with `scripts/zilla-face-eyes.py`, then
+  BeeZilla remade the four faces with eyes; `public/buzzy/brand/zilla-icon/README.md`).
 - Driving the real page like a person: `scripts/drive-beezilla.mjs` (start, upload, point, say,
   board, shot) against a local build (`docs/beezilla/LOCAL-TESTING.md`). A local model is slow:
   run the server with `BZ_ANIMATE_BUDGET_MS=600000 BZ_ANIMATE_LOOK_MS=300000`.
