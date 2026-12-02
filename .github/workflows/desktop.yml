@@ -56,22 +56,9 @@ jobs:
 
       # --ignore-scripts keeps Electron's ~100 MB binary download out of a check that
       # only needs the dependency tree to resolve. Packaging needs the binary; this job
-      # does not.
-      #
-      # --omit=optional is required, not cosmetic: electron-builder declares platform-only
-      # optional deps (electron-builder-squirrel-windows and its archiver family) that the
-      # committed lockfile does not carry, so a strict `npm ci` refuses with
-      # "Missing: electron-builder-squirrel-windows@25.1.8 from lock file" — which is what
-      # the first run of this workflow hit. This job parses files; it needs no optional
-      # native package to do it.
-      - name: Diagnose lock (temporary)
-        run: |
-          echo "pwd=$(pwd) platform=$(node -p process.platform) npm=$(npm --version) node=$(node -v)"
-          npm config list | grep -iE "omit|include|legacy|strict|install-strategy" || true
-          node -e 'const l=require("./package-lock.json");console.log("lockfileVersion",l.lockfileVersion,"packages",Object.keys(l.packages).length);console.log("root deps",Object.keys(l.packages[""].dependencies||{}));console.log("root devDeps",Object.keys(l.packages[""].devDependencies||{}))'
-          sha256sum package-lock.json package.json
+      # does not. Peer resolution is pinned by desktop/.npmrc, not here — see that file.
       - name: Install
-        run: npm ci --no-audit --no-fund --ignore-scripts --omit=optional
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Every module parses
         run: |
