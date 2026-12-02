@@ -214,6 +214,9 @@
   var board = null, boardKey = null;
   var folded = false;   // folded away with the board's own button
   var wanted = false;   // opened by a send, a step, or something put on the board
+  // The page asked for a conversation to be on the board before anyone typed (#568):
+  // a started journey. Cleared when that conversation is replaced.
+  var wantThread = false;
   // Voice can come back "armed" from an earlier visit (talk.html): that alone never
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
@@ -284,8 +287,11 @@
     document.documentElement.classList.toggle("ob-open", open);
     boardHost.classList.toggle("hidden", !open);
     // The conversation sits on the board as a card once there is one to show (placed
-    // after the board is on screen, so it lands where you can see it).
-    if (board && board.conversation && hasConversation()) board.conversation();
+    // after the board is on screen, so it lands where you can see it). `wantThread` is
+    // the page's ask (#568): a started journey is a conversation before the person has
+    // typed anything, so .bubble.me alone is too late a signal for it. It is cleared
+    // when the conversation is replaced (New conversation), so a new board stays blank.
+    if (board && board.conversation && (hasConversation() || wantThread)) board.conversation();
     if (toggle) toggle.setAttribute("aria-pressed", open ? "true" : "false");
     wasOpen = open;
     paintSeeBoard();
@@ -303,6 +309,18 @@
   // running cannot throw the board straight back open; pressing Talk to BeeZilla again
   // (or sending a message) does that, as on a fresh visit.
   window.bzFoldBoard = function () { folded = true; wanted = false; asked = false; sync(); };
+  // The other direction, for the page (talk.html): a job that opens with its first
+  // question is a conversation and has to be on screen, but while the board is
+  // folded the thread waits in display:none #obParking (#568). This is the same
+  // open the Idea Board button performs; `withThread` also puts the conversation
+  // card up, because nobody has typed in it yet (hasConversation() is false).
+  window.bzOpenBoard = function (withThread) {
+    if (withThread) wantThread = true;
+    openBoard();
+  };
+  // The conversation is being replaced (New conversation): its board starts blank
+  // again, with no conversation card on it.
+  window.bzThreadParked = function () { wantThread = false; };
   if (toggle) {
     toggle.addEventListener("click", function () {
       if (board) { folded = true; wanted = false; }
