@@ -146,6 +146,7 @@ import {
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
 import { lostNote, soundsLost } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
+import { starterRulesBlock } from "./starters";
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
@@ -1363,6 +1364,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     : `${oneModeNote}${knownCompany}`;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
+  // A starter journey carries its own rules (starters.ts). They were display
+  // metadata only until 2026-12-02 — the turn ran on the generic prompt and the
+  // documents invented specifics nobody supplied (#199/#200/#201).
+  const starterSection = starterRulesBlock(
+    (effectiveContext as { data?: { starter?: string } } | null)?.data?.starter ?? null,
+  );
   const jobCtxSection =
     effectiveContext && typeof effectiveContext.title === "string"
       ? "\n\nYou are working inside the client's existing job \"" +
@@ -1638,7 +1645,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidance + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidance + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this

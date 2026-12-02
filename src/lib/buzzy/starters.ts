@@ -105,3 +105,32 @@ export const STARTERS: Starter[] = [
 export function getStarter(id: string): Starter | undefined {
   return STARTERS.find((s) => s.id === id);
 }
+
+/**
+ * The starter's own rules, for the turn's system prompt.
+ *
+ * Until this existed, `requiredChecks` and `discovery` were display metadata only:
+ * the start route stored `{starter, outcome, boundary}` in `buzzy_jobs.data` and no
+ * server code read any of it, so a starter turn ran on the generic BeeZilla prompt.
+ * Measured on `c37aaa45`: all three starter documents invented specifics the person
+ * never supplied — a 50/25/25 payment schedule, "mobile-responsive web application",
+ * an "EOD" cutoff, a "finance department", and "I've attached a copy of the invoice"
+ * with no attachment (#199/#200/#201, Pippin review 2026-12-02).
+ *
+ * Returns "" for an unknown id, so a caller can append it unconditionally.
+ */
+export function starterRulesBlock(id: string | null | undefined): string {
+  const s = id ? getStarter(id) : undefined;
+  if (!s) return "";
+  return (
+    "\n\nThis conversation is the customer's own **" + s.name + "** journey. Its outcome: " +
+    s.outcome +
+    "\nThe rules this journey is judged by — they outrank your general habits:\n- " +
+    s.requiredChecks.join("\n- ") +
+    "\nAny detail the person has not given you stays a bracketed placeholder like [Amount] " +
+    "or an open question in the document. Do not invent a number, a payment schedule, a " +
+    "technology, a department, a time of day, a year, an attachment or an approval — if it " +
+    "was not said, it does not appear as fact. A shorter truthful document beats a complete " +
+    "invented one.\nBoundary to respect and to repeat when asked: " + s.boundary
+  );
+}
