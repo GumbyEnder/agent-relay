@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { recordPolledVideoState } from '../src/lib/buzzy/videoPoll';
+const db = new PGlite();
+await db.exec(`CREATE TABLE buzzy_video_jobs (job_id text primary key, user_id text, state text, message text, updated_at timestamptz default now(), created_at timestamptz default now()); INSERT INTO buzzy_video_jobs(job_id,user_id,state) VALUES ('v','u','queued');`);
+const count = async () => Number((await db.query<{n: number}>("SELECT count(*)::int AS n FROM buzzy_video_jobs WHERE user_id = 'u' AND state <> 'failed'")).rows[0].n);
+const note = async (id: string, state: string, message: string | null) => { await db.query('UPDATE buzzy_video_jobs SET state = $1, message = $2 WHERE job_id = $3', [state, message, id]); };
+assert.equal(await count(), 1);
+assert.equal(await recordPolledVideoState(note, 'v', { state:'done', files: {} }), 'failed');
+assert.equal(await count(), 0);
+const result = await db.query<{state:string}>('SELECT state FROM buzzy_video_jobs WHERE job_id = $1',['v']);
+assert.equal(result.rows[0].state, 'failed');
+await db.close();
+console.log('missing video fails and is excluded from daily count');

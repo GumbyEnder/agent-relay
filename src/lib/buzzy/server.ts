@@ -1699,13 +1699,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
       // Search words for the track, written from the brief (never blocks the reply).
       void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: made.contentType || "audio/mpeg" });
-      // Name the project the deliverable belongs to. Null job_id meant the Library
-      // could show a file that no work item claimed, and a work item could offer a
-      // download that did not exist.
-      try {
-        await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${sessionId}
-                  WHERE user_id = ${userId} AND id = ${stored.id}`;
-      } catch (_) { /* older schema in a local runtime: the link is an improvement, not a gate */ }
       renderedAudio = {
         url: `/api/buzzy/assets/${stored.id}`,
         name,
@@ -1721,7 +1714,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // change so /buzzy/studio?job=… opens on it instead of an empty page.
       try {
         await registerChatTrack(userId, musicProject(), {
-          brief, seconds, assetId: stored.id, bytes: stored.bytes,
+          brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
         });
       } catch (e) {
         console.error("music plan registration failed", (e as Error).message);
@@ -2875,7 +2868,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               });
               try {
                 await registerChatTrack(userId, musicProject(), {
-                  brief, seconds, assetId: stored.id, bytes: stored.bytes,
+                  brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
                 });
               } catch (e) {
                 console.error("music plan registration failed", (e as Error).message);
