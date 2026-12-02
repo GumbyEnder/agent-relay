@@ -293,6 +293,39 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
  * @param messages — chat messages.
  * @param opts — optional model override, temperature, max tokens, tool schemas.
  */
+/**
+ * The model answered with nothing: an empty first choice, or thinking with no
+ * answer. It is a distinct failure from "the request failed" — one provider having
+ * a bad turn — so it carries its own code and the finish reason, and it is the ONLY
+ * error that advances the model ladder below (#541).
+ */
+export class EmptyCompletionError extends Error {
+  readonly code = "empty_completion";
+  constructor(message: string, readonly model: string, readonly finishReason: string | null, readonly reasoningOnly: boolean) {
+    super(message);
+    this.name = "EmptyCompletionError";
+  }
+}
+
+export function isEmptyCompletion(err: unknown): err is EmptyCompletionError {
+  return err instanceof EmptyCompletionError;
+}
+
+/**
+ * The models to try for one turn, in order: the routed model first, then the rest
+ * of the deployment's own catalog. A person's turn should not die because one
+ * provider returned an empty completion four times in a row (#541) — but the list
+ * never leaves the catalog, so an operator's model choice is still respected.
+ */
+export function modelLadder(model: string, limit = 3): string[] {
+  const out = [model];
+  for (const m of getModels()) {
+    if (m.model && !out.includes(m.model)) out.push(m.model);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function chatCompletionFull(
   messages: Array<{ role: string; content: string }>,
   opts?: {
@@ -326,25 +359,46 @@ export async function chatCompletionFull(
       if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
     }
 
-    // One retry on an empty/failed completion — glm occasionally returns an
-    // empty first choice; a single immediate retry usually recovers (dogfood #10004).
+    // Two tries per model (glm occasionally returns an empty first choice and an
+    // immediate retry recovers — dogfood #10004), then the next model in the
+    // catalog. Measured on glm-5.3-flash: a fact-bearing message returned an empty
+    // first choice 8 times in a row, so two tries on one model is not a ceiling
+    // that survives a bad provider day (#541).
+    const ladder = modelLadder(model);
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0) {
-        body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
-      }
-      try {
-        return await postCompletionFull(body);
-      } catch (err) {
-        lastError = err;
-        if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
-          throw err; // auth/permission errors won't fix themselves — fail fast
+    for (let m = 0; m < ladder.length; m++) {
+      const attemptModel = ladder[m]!;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        body.model = attemptModel;
+        if (attempt > 0) {
+          body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
-        // A refused late system message fails the same way every time: no second try.
-        if (refusesLateSystem(providerWords(err))) throw err;
+        try {
+          return await postCompletionFull(body);
+        } catch (err) {
+          lastError = err;
+          if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
+            throw err; // auth/permission errors won't fix themselves — fail fast
+          }
+          // A refused late system message fails the same way every time: no second try.
+          if (refusesLateSystem(providerWords(err))) throw err;
+          // Only "the model said nothing" moves to the next model. A transport error
+          // is the same request on a different model, not a fix, and retrying it
+          // against a second provider can double a charge for no benefit.
+          if (!isEmptyCompletion(err)) throw err;
+        }
+      }
+      if (m + 1 < ladder.length) {
+        console.warn(`[buzzy/llm] empty completion twice on ${attemptModel} — trying ${ladder[m + 1]!}`);
       }
     }
-    throw lastError instanceof Error ? lastError : new Error("LLM call failed");
+    const last = lastError instanceof Error ? lastError : new Error("LLM call failed");
+    if (isEmptyCompletion(lastError)) {
+      console.error(
+        `[buzzy/llm] gave up after ${ladder.length} model(s) [${ladder.join(", ")}]: ${last.message}`,
+      );
+    }
+    throw last;
   });
 }
 
@@ -360,9 +414,13 @@ export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
   opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
   onText: (delta: string) => void,
+  // Internal: the ladder this call belongs to, so a retry moves to the next model
+  // instead of restarting at the top. Callers never pass this.
+  _ladder?: string[],
 ): Promise<FullCompletion> {
   const ep = endpoint(opts?.model);
   const model = ep.model;
+  const ladder = _ladder ?? modelLadder(model);
   const started = Date.now();
   // A refusal comes back before any words, so resending it folded never repeats a word.
   const res = await sendLateSystemSafely(ep, messages, async (sent) => {
@@ -393,6 +451,9 @@ export async function chatCompletionStream(
   let finishReason: string | null = null;
   let completed = false;
   let servedModel = model;
+  // Whether any word reached the person. A retry is only safe while nothing did:
+  // resending after a partial answer would say the first half twice (#541).
+  let emitted = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -414,12 +475,27 @@ export async function chatCompletionStream(
       const delta = choice.delta?.content;
       if (typeof delta === "string" && delta) {
         content += delta;
+        emitted = true;
         onText(delta);
       }
       if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
   }
   if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
+  // A provider can end a stream cleanly having said nothing (glm-5.3-flash does
+  // this on fact-bearing input — #541). Nothing was emitted, so another model can
+  // answer without the person ever seeing the failed attempt.
+  if (!content.trim()) {
+    const next = ladder[ladder.indexOf(model) + 1];
+    if (next && !emitted) {
+      console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
+      return chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+    }
+    throw new EmptyCompletionError(
+      `LLM streamed no content [model=${servedModel} finish=${finishReason ?? "none"}]`,
+      servedModel, finishReason, false,
+    );
+  }
   return {
     content: content.trim(),
     toolCalls: [],
@@ -496,13 +572,21 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
   // thought: if content is present, use it as-is; `reasoning` is disregarded
   // entirely (the old fallback leaked raw reasoning — dogfood B1).
   if (!content && toolCalls.length === 0) {
+    const servedModel = String(json.model ?? body.model ?? "");
+    const finish = json.choices?.[0]?.finish_reason ?? null;
     if (msg?.reasoning?.trim()) {
       // No answer text this turn — the model spent the budget on thinking.
       // Throw so the retry loop recovers rather than ever returning
       // chain-of-thought as the reply.
-      throw new Error("LLM returned reasoning only (no content)");
+      throw new EmptyCompletionError(
+        `LLM returned reasoning only (no content) [model=${servedModel} finish=${finish ?? "none"}]`,
+        servedModel, finish, true,
+      );
     }
-    throw new Error("LLM returned no content in first choice");
+    throw new EmptyCompletionError(
+      `LLM returned no content in first choice [model=${servedModel} finish=${finish ?? "none"}]`,
+      servedModel, finish, false,
+    );
   }
 
   return {

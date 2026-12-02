@@ -16,7 +16,7 @@
  * 9. Return structured response.
  */
 
-import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER } from "./llm";
+import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import {
@@ -3194,6 +3194,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const limitError = pendingToolError(reply.toolCalls, reply.content);
     if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
   } catch (err) {
+    // "The model said nothing" is not a connection problem (#541). Saying so sends
+    // people to check their network for a provider-side empty completion, so it gets
+    // its own code and its own sentence — and the message already carries the model
+    // and finish reason, which the generic error did not.
+    if (isEmptyCompletion(err)) {
+      console.warn("[buzzy/chat] empty completion:", err.message);
+      return {
+        ok: false,
+        reply: "The model returned nothing that turn — say it once more, or pick a different model in Settings.",
+        error: err.message,
+        code: "empty_completion",
+        context: ctx,
+        slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
+      };
+    }
     console.error("[buzzy/chat] LLM request failed:", err instanceof Error ? err.message : err);
     return {
       ok: false,
