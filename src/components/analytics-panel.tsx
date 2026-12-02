@@ -3,6 +3,7 @@ import { BarChart3 } from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { isAllBoardsScope } from "@/lib/board-scope";
 import { COLUMNS, type Mission } from "@/lib/types";
+import { addSplit, EMPTY_SPLIT, splitUsage, type UsageSplit } from "@/lib/usageSplit";
 import { cn } from "@/lib/utils";
 
 type WindowH = 24 | 168;
@@ -116,6 +117,10 @@ interface AgentStats {
   tokensIn: number;
   tokensOut: number;
   usd: number;
+  /** #223: dollars the harness reported vs dollars the server estimated. */
+  usage: UsageSplit;
+  /** Deliveries that actually carried usage — not just deliveries. */
+  usageDeliveries: number;
 }
 
 function median(nums: number[]): number | null {
@@ -182,6 +187,8 @@ export function AnalyticsPanel() {
           tokensIn: 0,
           tokensOut: 0,
           usd: 0,
+          usage: EMPTY_SPLIT,
+          usageDeliveries: 0,
         };
       return perAgent[id];
     };
@@ -193,10 +200,13 @@ export function AnalyticsPanel() {
       if (e.kind === "delivery") {
         a.deliveries += 1;
         const m = e.missionId ? missionById.get(e.missionId) : undefined;
-        if (m?.usage) {
-          a.tokensIn += m.usage.tokensIn ?? 0;
-          a.tokensOut += m.usage.tokensOut ?? 0;
-          a.usd += m.usage.estimatedUsd ?? 0;
+        const split = splitUsage(m?.usage);
+        if (split.counted) {
+          a.usageDeliveries += 1;
+          a.usage = addSplit(a.usage, split);
+          a.tokensIn += split.tokensIn;
+          a.tokensOut += split.tokensOut;
+          a.usd += split.reportedUsd + split.estimatedUsd;
         }
       }
       if (e.kind === "escalation") a.escalations += 1;
@@ -222,11 +232,13 @@ export function AnalyticsPanel() {
     let tokensOut = 0;
     let usageN = 0;
     let usd = 0;
+    let usageTotal: UsageSplit = EMPTY_SPLIT;
     for (const a of Object.values(perAgent)) {
       tokensIn += a.tokensIn;
       tokensOut += a.tokensOut;
       usd += a.usd;
-      if (a.deliveries > 0) usageN += a.deliveries;
+      usageN += a.usageDeliveries;
+      usageTotal = addSplit(usageTotal, a.usage);
     }
 
     const openCalls = calls.filter((c) => !c.resolvedAt).length;
@@ -269,6 +281,7 @@ export function AnalyticsPanel() {
       tokensOut,
       usageN,
       usd,
+      usageTotal,
       openCalls,
       series,
       stackMax,
@@ -459,7 +472,8 @@ export function AnalyticsPanel() {
               Agent usage
             </h3>
             <p className="mt-0.5 text-[11px] text-fg-muted">
-              Self-reported on deliver · last {windowLabel} · not billing truth
+              Reported by the harness on deliver · server estimates are marked · last {windowLabel} ·
+              not billing truth
             </p>
             <div className="mt-3 space-y-2.5">
               {stats.agentRows.filter((r) => r.deliveries > 0).length === 0 && (
@@ -479,7 +493,12 @@ export function AnalyticsPanel() {
                       ),
                     )}
                     color="var(--color-status-running)"
-                    hint={`$${r.usd.toFixed(2)} · ${(r.tokensIn + r.tokensOut).toLocaleString()} tok`}
+                    hint={
+                      `$${r.usd.toFixed(2)} · ${(r.tokensIn + r.tokensOut).toLocaleString()} tok` +
+                      (r.usage.estimatedUsd > 0
+                        ? ` · est $${r.usage.estimatedUsd.toFixed(2)}`
+                        : " · reported")
+                    }
                   />
                 ))}
             </div>
@@ -491,15 +510,22 @@ export function AnalyticsPanel() {
             Delivered usage — totals
           </h3>
           <p className="mt-0.5 text-[11px] text-fg-muted">
-            Self-reported on deliver · last {windowLabel} · not billing truth
+            Reported by the harness on deliver · server estimates are shown separately · last{" "}
+            {windowLabel} · not billing truth
           </p>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
             <StatTile label="Deliveries w/ usage" value={stats.usageN} />
             <StatTile label="Tokens in" value={stats.tokensIn.toLocaleString()} />
             <StatTile label="Tokens out" value={stats.tokensOut.toLocaleString()} />
             <StatTile
-              label="Est. USD"
-              value={stats.usd ? `$${stats.usd.toFixed(2)}` : "—"}
+              label="Reported USD"
+              value={stats.usageTotal.reportedUsd ? `$${stats.usageTotal.reportedUsd.toFixed(2)}` : "—"}
+            />
+            <StatTile
+              label="Estimated USD"
+              value={
+                stats.usageTotal.estimatedUsd ? `$${stats.usageTotal.estimatedUsd.toFixed(2)}` : "—"
+              }
             />
           </div>
         </section>

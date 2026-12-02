@@ -31,6 +31,7 @@ import {
   withEstimatedSource,
   type ProbeOptions,
 } from "../src/lib/deliveryEvidence";
+import { addSplit, EMPTY_SPLIT, splitUsage } from "../src/lib/usageSplit";
 
 let passed = 0;
 function check(ok: boolean, what: string) {
@@ -261,6 +262,31 @@ check(estimated?.estimatedUsd === 0.0123, "and carries the figure");
 const reported = withEstimatedSource({ tokensIn: 1, estimatedUsd: 0.5, pricingSource: "provider" }, 9);
 check(reported?.pricingSource === "provider" && reported?.estimatedUsd === 0.5, "a reported figure is never overwritten");
 check(withEstimatedSource(null, 1) === null, "no usage stays no usage");
+
+// ── analytics tells reported from estimated (#223, third item) ──────────
+const providerRow = splitUsage({ tokensIn: 900, tokensOut: 100, estimatedUsd: 0.5, pricingSource: "provider" });
+check(providerRow.reportedUsd === 0.5 && providerRow.estimatedUsd === 0, "a provider figure lands in reported, not estimated");
+const serverRow = splitUsage({ tokensIn: 1200, tokensOut: 400, estimatedUsd: 0.0123, pricingSource: "estimated-server" });
+check(serverRow.estimatedUsd === 0.0123 && serverRow.reportedUsd === 0, "a server estimate lands in estimated, not reported");
+check(serverRow.tokensIn === 1200 && serverRow.counted, "and its tokens still count as usage");
+const legacyRow = splitUsage({ tokensIn: 10, estimatedUsd: 0.2 });
+check(legacyRow.reportedUsd === 0.2, "an unlabelled figure is treated as reported, never as our estimate");
+const tokensOnly = splitUsage({ tokensIn: 10, tokensOut: 2 });
+check(tokensOnly.counted && tokensOnly.reportedUsd === 0 && tokensOnly.estimatedUsd === 0, "tokens with no money count as usage worth $0");
+check(splitUsage(null).counted === false, "no usage is not counted as a usage delivery");
+const windowSplit = addSplit(addSplit(EMPTY_SPLIT, providerRow), serverRow);
+check(
+  Math.abs(windowSplit.reportedUsd - 0.5) < 1e-9 && Math.abs(windowSplit.estimatedUsd - 0.0123) < 1e-9,
+  "the window totals keep the two dollars apart",
+);
+check(windowSplit.tokensIn === 2100 && windowSplit.tokensOut === 500, "and add the tokens");
+
+const panel = readFileSync(new URL("../src/components/analytics-panel.tsx", import.meta.url), "utf8");
+check(/import \{[^}]*splitUsage/.test(panel), "the analytics panel splits usage through the shared helper");
+check(/const split = splitUsage\(m\?\.usage\)/.test(panel), "per delivery, not per mission total");
+check(!/a\.usd \+= m\.usage\.estimatedUsd/.test(panel), "the old single-figure sum is gone");
+check(/label="Reported USD"/.test(panel) && /label="Estimated USD"/.test(panel), "the totals name both figures");
+check(/usageN \+= a\.usageDeliveries/.test(panel), "'deliveries w/ usage' counts deliveries that carried usage");
 
 // ── wiring ──────────────────────────────────────────────────────────────
 const source = readFileSync(new URL("../src/lib/agent-api.server.ts", import.meta.url), "utf8");
