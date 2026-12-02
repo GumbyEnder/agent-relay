@@ -1452,6 +1452,44 @@
    * discarded by the `header.innerHTML = ""` below, so the shipped header is
    * identical by construction on every page.
    */
+  // The face's picture. Someone who asks for less motion sees each face still: its first
+  // frame, drawn once (a GIF can't be paused), never the animation.
+  var FACE_DIR = "/buzzy/brand/zilla-icon/";
+  var lessMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  var stillFaces = Object.create(null);
+  function faceSrc(img, url) {
+    if (!img) return;
+    img.setAttribute("data-bz-face", url);
+    if (!lessMotion || !lessMotion.matches) { img.src = url; return; }
+    if (stillFaces[url]) { img.src = stillFaces[url]; return; }
+    var pic = new Image();
+    pic.onload = function () {
+      var still = url;
+      try {
+        var c = document.createElement("canvas");
+        c.width = pic.naturalWidth || 128;
+        c.height = pic.naturalHeight || 128;
+        c.getContext("2d").drawImage(pic, 0, 0);
+        still = c.toDataURL("image/png");
+      } catch (_) { /* can't draw it: the picture as it is */ }
+      stillFaces[url] = still;
+      // Still asked for less motion, and still this face (the setting can change while it loads).
+      if (img.getAttribute("data-bz-face") === url && lessMotion.matches) img.src = still;
+    };
+    pic.src = url;
+  }
+  // Turned on or off while a page is open: every face on the page follows at once.
+  if (lessMotion) {
+    var refaceAll = function () {
+      Array.prototype.forEach.call(document.querySelectorAll("img[data-bz-face]"), function (img) {
+        faceSrc(img, img.getAttribute("data-bz-face"));
+      });
+    };
+    if (lessMotion.addEventListener) lessMotion.addEventListener("change", refaceAll);
+    else if (lessMotion.addListener) lessMotion.addListener(refaceAll);
+  }
+  window.BeeZillaFace = { dir: FACE_DIR, set: faceSrc };
+
   function findBrand(_header) {
     var a = document.createElement("a");
     a.className = "bz-brand";
@@ -1462,11 +1500,12 @@
     a.setAttribute("data-bz-home", "");
     a.setAttribute("aria-label", "BeeZilla home");
     a.title = "Home: back to the top, with the board folded away";
-    // The real brand face, content by default (owner, 2026-11-18: "he has an apathetic
-    // face as his default face… it should be in the repo, the proper faces"). On Talk,
-    // voice-stage.js switches it to the face for what BeeZilla is doing.
-    a.innerHTML =
-      '<img class="bz-face" src="/buzzy/brand/revision6_expressions_12-content.png" alt="" /><strong>BeeZilla</strong>';
+    // BeeZilla's own animated icon, idle by default (owner, 2026-12-01: "we need to have it so
+    // that we can build the Zilla icon with all of its animation in Zilla itself": BeeZilla
+    // made these GIFs itself, brand/zilla-icon/README.md). On Talk, voice-stage.js switches it
+    // to the face for what BeeZilla is doing.
+    a.innerHTML = '<img class="bz-face" alt="" /><strong>BeeZilla</strong>';
+    faceSrc(a.querySelector("img"), FACE_DIR + "idle.gif");
     return a;
   }
 

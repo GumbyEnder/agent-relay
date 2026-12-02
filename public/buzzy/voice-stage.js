@@ -160,12 +160,15 @@
     raf = requestAnimationFrame(draw);
   }
 
-  // ── The face, top left: the real brand art, by what BeeZilla is doing ──────
+  // ── The face, top left: BeeZilla's own animated icon, by what it is doing ──────
+  // Owner, 2026-12-01: "we need to have it so that we can build the Zilla icon with all of its
+  // animation in Zilla itself." BeeZilla made these seven itself, from the owner's faces and
+  // blank head on its Idea Board (brand/zilla-icon/README.md). Happy is the happy eyes.
   var FACES = {
-    idle: "12-content", listening: "16-smiling", thinking: "08-thinking", working: "11-loading",
-    talking: "02-joy", done: "13-idea", trouble: "10-nervous", happy: "02-joy",
+    idle: "idle", listening: "listening", thinking: "thinking", working: "working",
+    talking: "talking", done: "done", trouble: "trouble", happy: "listening",
   };
-  function faceUrl(name) { return "/buzzy/brand/revision6_expressions_" + name + ".png"; }
+  function faceUrl(name) { return "/buzzy/brand/zilla-icon/" + name + ".gif"; }
   Object.keys(FACES).forEach(function (k) { var i = new Image(); i.src = faceUrl(FACES[k]); });
   var faceNow = "";
   var faceHold = null;
@@ -187,7 +190,8 @@
     if (name === faceNow) return;
     faceNow = name;
     img.classList.add("bz-face-swap");
-    img.src = faceUrl(name);
+    // nav.js: the animation, or its first frame for someone who asks for less motion.
+    if (window.BeeZillaFace) window.BeeZillaFace.set(img, faceUrl(name)); else img.src = faceUrl(name);
     img.alt = "";
     img.setAttribute("data-mood", mood);
     setTimeout(function () { img.classList.remove("bz-face-swap"); }, 260);
