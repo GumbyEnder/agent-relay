@@ -1207,7 +1207,8 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
   // The server: one flag, worked out once from the board text the build itself reads,
   // before one mode decides; then no one-mode note, go reminder, redo or playbook.
   check(
-    (serverSrc.match(/const orchestrating = asksToOrchestrate\(message, \{ boardHasFlow: flowOnBoard \}\)/g) ?? []).length === 1 &&
+    // (The agent's name rides along since 2026-12-01: any bot builds it, said to it by name.)
+    (serverSrc.match(/const orchestrating = asksToOrchestrate\(message, \{ boardHasFlow: flowOnBoard(?:, agentName: req\.agent\?\.name \?\? null)? \}\)/g) ?? []).length === 1 &&
       (serverSrc.match(/takeBoardPictures\(/g) ?? []).length === 1 &&
       serverSrc.indexOf("const orchestrating = asksToOrchestrate(") < serverSrc.indexOf("const decided = nextStep(savedStep") &&
       /\n\s+buildsOnBoard: orchestrating(?: \|\| browserGo)?,\n/.test(serverSrc),

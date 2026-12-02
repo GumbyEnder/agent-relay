@@ -1122,7 +1122,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // That build is the go: one mode asks nothing and adds no note of its own, and the
   // reply is one sentence (pilot.ts ORCHESTRATE_USER_LINE: nothing asked first).
   const flowOnBoard = boardHasFlow(boardText);
-  const orchestrating = asksToOrchestrate(message, { boardHasFlow: flowOnBoard });
+  // Any bot builds it, said to it by name ("Hey Code Monkey, …") or not (pilot.ts leadFor).
+  const orchestrating = asksToOrchestrate(message, { boardHasFlow: flowOnBoard, agentName: req.agent?.name ?? null });
   // A job for BeeZilla's own browser told in so many words ("go to mureka.ai and make…",
   // "use your browser to…"), or set up on a step ("when you get to the song step, go
   // to…"): the job, or the globe the page puts on that step, is the go — like a build on
@@ -1539,6 +1540,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     lastReply,
     startingBoards: STARTING_BOARDS.map((b) => b.title),
     boardHasFlow: flowOnBoard,
+    agentName: req.agent?.name ?? null,
   });
   let boardFound = false;
   const boardNotes: string[] = [];

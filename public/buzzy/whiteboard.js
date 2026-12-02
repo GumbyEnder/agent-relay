@@ -5487,7 +5487,13 @@
       say(note + " Ctrl/⌘+Z takes it back.", 5200);
       return { ok: true, note: note };
     }
-    // "Orchestrate …": BeeZilla looks at the board, says where things go, and builds.
+    // Who is building: the agent this conversation is with, or BeeZilla (agents.js).
+    function builderName() {
+      var A = window.BeeZillaAgents;
+      var a = A && A.current ? A.current() : null;
+      return a && a.name ? String(a.name) : "BeeZilla";
+    }
+    // "Orchestrate …": BeeZilla (or the agent you're talking to) looks at the board, says where things go, and builds.
     function orchestrate(request, hooks) {
       var O = window.BZOrchestration;
       if (!O || !O.describeBoard || !O.placeInFlow) return Promise.resolve({ ok: false, note: "The orchestration builder didn't load. Reload the page and try again." });
@@ -5496,7 +5502,8 @@
       var words = boardInWords();
       var run = newRun(hooks);
       Object.keys(words.ids).forEach(function (s) { run.ids[s] = words.ids[s]; });
-      showBuild("BeeZilla is looking at the board…");
+      var who = builderName();
+      showBuild(who + " is looking at the board…");
       if (hooks && hooks.progress) hooks.progress("Looking at the board…");
       var done = playRun(run);
       return fetch("/api/buzzy/board-orchestrate", {
@@ -5508,7 +5515,7 @@
       }).then(function (res) {
         if (!res.ok || !res.body) {
           return res.json().catch(function () { return null; }).then(function (j) {
-            run.error = (j && j.error) || (res.status === 401 ? "Sign in, then ask again." : "BeeZilla couldn't build that just now.");
+            run.error = (j && j.error) || (res.status === 401 ? "Sign in, then ask again." : who + " couldn't build that just now.");
           });
         }
         return readEvents(res.body, function (ev, data) {
@@ -5519,10 +5526,10 @@
           } else if (ev === "name" && data && data.text) run.name = String(data.text);
           else if (ev === "op" && data && data.op) { run.queue.push(data); wakeRun(run); }
           else if (ev === "done" && data) run.doneText = String(data.text || "");
-          else if (ev === "error" && data) run.error = String(data.error || "BeeZilla couldn't build that just now.");
+          else if (ev === "error" && data) run.error = String(data.error || who + " couldn't build that just now.");
         });
       }).catch(function (err) {
-        if (!run.stopped) run.error = "Can't reach BeeZilla right now — check the connection and try again.";
+        if (!run.stopped) run.error = "Can't reach " + who + " right now — check the connection and try again.";
         return err;
       }).then(function () {
         run.streamDone = true;
