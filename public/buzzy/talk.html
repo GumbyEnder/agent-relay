@@ -7076,6 +7076,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (btn) btn.classList.add("hidden");
     }
 
+    // The conversation is PARKED inside #obParking (display:none) while the Idea
+    // Board is folded: voice-stage.js moves #talkWsThread onto the board when it
+    // opens, and nothing else can show it. A job that opens with a question is a
+    // conversation, not a landing page, so it must open the board — starting a
+    // journey used to create the job, set ?job=, and leave the first question at
+    // 0×0 behind the Recipes list (#568). The board is opened through its own hook
+    // (window.bzOpenBoard) instead of by clicking a button, so the state voice-stage
+    // keeps (folded / wanted) stays its own.
+    function showConversation() {
+      var box = document.getElementById("chatMessages");
+      if (!box || !box.children.length) return;
+      try {
+        if (typeof window.bzOpenBoard === "function") window.bzOpenBoard(true);
+      } catch (_) { /* the board is a courtesy here; the thread is still rendered */ }
+    }
+
     function showChatScreen() {
       document.getElementById("chatMessages").innerHTML = "";
       document.getElementById("chatError").classList.add("hidden");
@@ -7098,6 +7114,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         setBackVisible(true);
         renderChatMessages();
         renderSlotChecklist();
+        showConversation();
       } else if (chatState.jobId || chatState.sessionId || chatState.jobContext || chatState.expert) {
         setBackVisible(true);
         restoreTranscript();
@@ -7163,6 +7180,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           renderChatMessages();
           renderSlotChecklist();
           setChatMascot("12-content");
+          showConversation();
           return;
         }
       } catch (_) { /* signed out, empty, or unreachable — fall through */ }
@@ -7203,6 +7221,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
       renderChatMessages();
       renderSlotChecklist();
+      // A ?job= arrival with no transcript yet (a job whose conversation holds only
+      // the opening line) is still that job's conversation: show it instead of
+      // leaving it parked behind the browse list (#568, same defect as Start).
+      if (chatState.jobId) showConversation();
     }
 
     // The brief is one inline strip above the transcript. Open/closed is a
@@ -7331,6 +7353,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // Blank at once, so nothing put on it after the press is lost; what was there stays
       // in the board's History (kept on this computer until the account has it).
       if (window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.reset) window.BeeZillaWhiteboard.reset("talk");
+      // …with no conversation card on it: the started journey's thread is no longer the
+      // one in front of you (voice-stage.js holds that ask until it is withdrawn, #568).
+      try { if (window.bzThreadParked) window.bzThreadParked(); } catch (_) { /* nothing to clear */ }
       chatState.jobId = null;
       chatState.jobContext = null;
       // A new conversation has no job, so it must not carry the old job in the
