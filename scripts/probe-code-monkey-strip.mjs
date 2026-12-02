@@ -93,7 +93,8 @@ const state = () => page.evaluate(() => {
     workshop: !!p && p.classList.contains("is-open"),
     workshopDisplay: p ? getComputedStyle(p).display : null,
     workshopTitle: p?.querySelector(".bzcm-title")?.textContent || null,
-    workshopBody: (p?.querySelector(".bzcm-body")?.innerText || "").replace(/\s+/g, " ").slice(0, 200),
+    // The whole body: "What is the workshop?" comes before the list (2026-12-01).
+    workshopBody: (p?.querySelector(".bzcm-body")?.innerText || "").replace(/\s+/g, " ").slice(0, 2000),
   };
 });
 

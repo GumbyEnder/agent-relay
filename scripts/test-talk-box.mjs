@@ -199,5 +199,44 @@ check("one line is not 'grown'", runGrown(56) === false);
 check("two lines are 'grown'", runGrown(30.4 + 25.6 * 2) === true);
 check("a hidden box (0 tall) is not 'grown'", runGrown(0) === false);
 
+// ── 6. BeeZilla's own Talk button is as alive as an agent's ──────────────────────────────
+// Owner, 2026-12-01: "the Talk to Zilla button is lost its randomness, like the Talk to Code
+// Monkey button has a randomness still". calm.css had switched BeeZilla's glow off (filter:
+// none, and no pulse while it listens) while an agent's button (agents.css) kept its shine,
+// glow and pulse. calm.css loads last, so what it says is what BeeZilla's button shows.
+console.log("\nBeeZilla's Talk button glows like an agent's");
+const calmCss = read("public/buzzy/calm.css");
+const agentsCss = read("public/buzzy/agents.css");
+const lastOf = (selector, prop, media = "") => {
+  const hits = all.filter((r) => r.selector === selector && r.media === media && r.decls[prop]);
+  return hits.length ? hits[hits.length - 1] : null;
+};
+const rest = lastOf(".talk-btn", "filter");
+check("at rest the button glows (the last word on .talk-btn's filter is a drop-shadow)",
+  !!rest && /^drop-shadow\(/.test(rest.decls.filter), rest ? `${rest.file}: ${rest.decls.filter}` : "no filter");
+const hover = lastOf(".talk-btn:hover", "filter");
+const px = (v) => +((String(v || "").match(/drop-shadow\(0 0 (\d+)px/) || [])[1] || 0);
+check("under the pointer it glows more than at rest", !!hover && px(hover.decls.filter) > px(rest && rest.decls.filter),
+  hover ? hover.decls.filter : "no hover filter");
+const shineVar = lastOf(".talk-btn", "--bz-talk-shine");
+const shineBg = lastOf(".talk-btn", "background");
+const shine = shineVar && shineBg && shineBg.decls.background === "var(--bz-talk-shine)" ? { file: shineVar.file, decls: { background: shineVar.decls["--bz-talk-shine"] } } : shineBg;
+check("it has a shine from top to bottom (a gradient with a lighter top and darker bottom, like an agent's)",
+  !!shine && /linear-gradient\(180deg/.test(shine.decls.background) && /#ffffff/i.test(shine.decls.background) && /#000000/i.test(shine.decls.background),
+  shine ? `${shine.file}: ${shine.decls.background}` : "no background");
+const hoverBg = lastOf(".talk-btn:hover", "background");
+check("under the pointer it keeps its shine (Talk's plain button:hover would dim it to a flat yellow)",
+  !!hoverBg && hoverBg.decls.background === "var(--bz-talk-shine)", hoverBg ? hoverBg.decls.background : "no hover background");
+const on = lastOf(".talk-btn.on", "animation");
+const pulseName = on ? on.decls.animation.split(" ")[0] : "";
+check("while it listens the glow breathes (an animation, not none)", !!on && pulseName && pulseName !== "none",
+  on ? `${on.file}: ${on.decls.animation}` : "no animation");
+check("…and that animation exists", !!pulseName && new RegExp("@keyframes\\s+" + pulseName + "\\b").test(calmCss + styleText));
+check("someone who asks for less motion gets no pulse",
+  /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.talk-btn\.on\s*\{\s*animation:\s*none;?\s*\}/.test(calmCss.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("an agent's button still wears its own colour over BeeZilla's (agents.css is more specific)",
+  /html\[data-bz-agent\] #micBtn\.talk-btn\s*\{[^}]*linear-gradient\(180deg, var\(--bzag-hi\)/.test(agentsCss) &&
+  /html\[data-bz-agent\] #micBtn\.talk-btn\.on\s*\{\s*animation: bzagPulse/.test(agentsCss));
+
 console.log(failed ? `\n${failed} check(s) failed, ${passed} passed` : `\nall ${passed} checks passed`);
 process.exit(failed ? 1 : 0);
