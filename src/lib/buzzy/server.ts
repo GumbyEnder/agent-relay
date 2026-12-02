@@ -77,6 +77,7 @@ import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, echoRetryMessages, pendingToolError } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
+import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
@@ -3304,8 +3305,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // produced nothing could still announce a file. Measured: a two-minute track
   // request answered "The track is in your Library." with the Library empty.
   // A reply may only point at an artifact this turn actually produced.
-  const CLAIMS_DELIVERY =
-    /\b(in your library|saved (it|that|this|the (file|document|track|song))|generated and saved|is ready for your approval|your (track|song|file|document) (is|has been) (ready|saved|generated)|i'?ve (saved|generated|created) (it|that|the))\b/i;
   // Media claims are checked separately and always fail today: the chat has no
   // music tool, so a "track/song/audio" was never produced by this turn no matter
   // what the document says. Measured: "The track has been generated and is saved
@@ -3398,7 +3397,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         ? "Ask me to make the track and I'll generate it now."
         : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
-    CLAIMS_DELIVERY.test(finalReply) &&
+    claimsDelivery(finalReply) &&
     deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
   ) {
     // `!renderedImage` is the same fix one medium over, and it was measured live
@@ -3416,11 +3415,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const reason = wantsMusic && !musicConfigured()
       ? " Music generation is not configured on this deployment, so no track was produced."
       : "";
-    console.warn("[buzzy] reply claimed a Library deliverable on a turn that produced none");
-    finalReply =
-      "I did not actually produce anything that turn, so nothing was saved to your Library." +
-      reason +
-      " Nothing on my side claims otherwise. Tell me to build it again and I will run the tool and report exactly what it returned.";
+    // Rewrite the claim, not the turn (#542). Replacing the whole reply deleted the
+    // answer the model had actually written — a person who supplied "£12,000, 12
+    // January, Priya" got a Library notice instead of an acknowledgement, twice, on
+    // two models. `withoutDeliveryClaims` drops only the claiming sentences (and the
+    // claiming clause when a fact shares the sentence); the canned line is the
+    // fallback for a reply that was nothing but the claim.
+    const kept = withoutDeliveryClaims(finalReply);
+    console.warn(
+      kept
+        ? "[buzzy] reply claimed a Library deliverable on a turn that produced none — stripped the claim, kept the answer"
+        : "[buzzy] reply claimed a Library deliverable on a turn that produced none — nothing usable survived",
+    );
+    finalReply = kept || deliveryDisclaimer(reason);
   }
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
