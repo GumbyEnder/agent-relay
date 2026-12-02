@@ -56,8 +56,12 @@ import {
 
 const globalRef = globalThis as typeof globalThis & {
   __arBoardReady__?: Promise<void>;
-  __arBoardChain__?: Promise<unknown>;
-  /** #226: one chain per lock key, so a write on one board does not wait for another. */
+  /**
+   * #226: the process-wide write chain, keyed by the lock constant. It is a Map
+   * with one live key (`GLOBAL_LOCK`) only because a keyed per-board variant was
+   * built, measured and rejected: the lock is effectively global (see withLock).
+   * The win in this change is the write diff, not the lock.
+   */
   __arBoardChains__?: Map<string, Promise<unknown>>;
 };
 
@@ -681,8 +685,8 @@ async function withLock<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } finally {
     release();
-    // If nothing queued behind us, drop the entry: otherwise the map keeps one
-    // dead promise per board for the life of the process.
+    // If nothing queued behind us, drop the entry: otherwise the map holds a
+    // dead promise for the life of the process.
     if (chains.get(key) === next) chains.delete(key);
   }
 }
