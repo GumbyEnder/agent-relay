@@ -164,8 +164,14 @@ async function safe<T>(read: () => Promise<T[]>): Promise<T[]> {
 }
 
 /** The movable things: remembered decisions, conversations with a summary, files, recipes. */
-async function readLoose(sql: Sql, userId: string): Promise<Loose[]> {
-  const facts = await safe(() => sql<{ job_id: string | null; key: string; value: string; updated_at: Date | string; topic: string | null }>`
+async function readLoose(sql: Sql, userId: string): Promise<{ loose: Loose[]; completeSources: Set<string> }> {
+  const completeSources = new Set<string>();
+  // A source counts as complete only when its read worked AND came back under its limit:
+  // the tidy may forget an automatic place only for an item it is sure is gone.
+  async function source<T>(name: string, limit: number, read: () => Promise<T[]>): Promise<T[]> {
+    try { const rows = await read(); if (rows.length < limit) completeSources.add(name); return rows; } catch { return []; }
+  }
+  const facts = await source("fact", READ_MAX, () => sql<{ job_id: string | null; key: string; value: string; updated_at: Date | string; topic: string | null }>`
     SELECT m.job_id, m.key, m.value, m.updated_at, COALESCE(j.title, s.title) AS topic
     FROM buzzy_user_memory m
     LEFT JOIN buzzy_jobs j ON j.id = m.job_id AND j.user_id = m.user_id
@@ -174,7 +180,7 @@ async function readLoose(sql: Sql, userId: string): Promise<Loose[]> {
     ORDER BY m.updated_at DESC
     LIMIT ${READ_MAX}
   `);
-  const chats = await safe(() => sql<{ id: string; title: string; summary: string | null; agent_id: string | null; job_title: string | null; updated_at: Date | string }>`
+  const chats = await source("chat", READ_MAX, () => sql<{ id: string; title: string; summary: string | null; agent_id: string | null; job_title: string | null; updated_at: Date | string }>`
     SELECT s.id, s.title, s.summary, s.agent_id, j.title AS job_title, s.updated_at
     FROM buzzy_sessions s
     LEFT JOIN buzzy_jobs j ON j.id = s.job_id AND j.user_id = s.user_id
@@ -182,7 +188,7 @@ async function readLoose(sql: Sql, userId: string): Promise<Loose[]> {
     ORDER BY s.updated_at DESC
     LIMIT ${READ_MAX}
   `);
-  const files = await safe(() => sql<{ id: number | string; filename: string; rel_path: string; content_type: string | null; bytes: number; created_at: Date | string; session_id: string | null; topic: string | null }>`
+  const files = await source("file", READ_MAX, () => sql<{ id: number | string; filename: string; rel_path: string; content_type: string | null; bytes: number; created_at: Date | string; session_id: string | null; topic: string | null }>`
     SELECT a.id, a.filename, a.rel_path, a.content_type, a.bytes, a.created_at, a.session_id,
            COALESCE(j.title, s.title) AS topic
     FROM buzzy_assets a
@@ -192,7 +198,7 @@ async function readLoose(sql: Sql, userId: string): Promise<Loose[]> {
     ORDER BY a.created_at DESC
     LIMIT ${READ_MAX}
   `);
-  const recipes = await safe(() => sql<{ id: string; name: string; graph: unknown; created_at: Date | string }>`
+  const recipes = await source("recipe", 200, () => sql<{ id: string; name: string; graph: unknown; created_at: Date | string }>`
     SELECT id, name, graph, created_at FROM buzzy_board_recipes
     WHERE user_id = ${userId}
     ORDER BY created_at DESC
@@ -288,7 +294,7 @@ async function readLoose(sql: Sql, userId: string): Promise<Loose[]> {
       topicLabel: "",
     });
   }
-  return out;
+  return { loose: out, completeSources };
 }
 
 /** A bot's folder name: its name as a path part, made unique with its id when two share one. */
@@ -297,7 +303,12 @@ export function botFolders(agents: Array<Pick<Agent, "id" | "name">>): Map<strin
   const taken = new Set<string>(["beezilla"]);
   for (const a of agents) {
     let s = slug(a.name, "agent");
-    if (taken.has(s)) s = `${s}-${a.id.slice(-4)}`;
+    if (taken.has(s)) {
+      const base = `${s}-${a.id.slice(-4)}`;
+      s = base;
+      let n = 2;
+      while (taken.has(s)) s = `${base}-${n++}`;
+    }
     taken.add(s);
     out.set(a.id, `systems/bots/${s}`);
   }
@@ -454,7 +465,7 @@ async function buildAll(sql: Sql, userId: string, opts: BuildOptions = {}): Prom
   const now = opts.now ?? new Date();
   const { agents } = await listAgents(sql, userId);
   const bots = botFolders(agents);
-  const loose = await readLoose(sql, userId);
+  const { loose, completeSources } = await readLoose(sql, userId);
   const places = await safe(() => sql<PlaceRow>`SELECT item, path, placed_by FROM buzzy_brain_places WHERE user_id = ${userId}`);
   const personFolders = (await safe(() => sql<{ path: string }>`SELECT path FROM buzzy_brain_folders WHERE user_id = ${userId}`))
     .map((r) => cleanPath(r.path))
@@ -499,11 +510,11 @@ async function buildAll(sql: Sql, userId: string, opts: BuildOptions = {}): Prom
     await writePlaces(sql, userId, writes, "auto");
     // Places of things that are no longer kept (a forgotten memory, a deleted file) go too.
     const alive = new Set(loose.map((l) => l.item.id));
-    const gone = places.filter((p) => !alive.has(p.item)).map((p) => p.item);
+    const gone = places.filter((p) => p.placed_by === "auto" && completeSources.has(p.item.split(":", 1)[0]!) && !alive.has(p.item)).map((p) => p.item);
     if (gone.length) {
       try {
         await sql.query(
-          `DELETE FROM buzzy_brain_places WHERE user_id = $1 AND item IN (SELECT jsonb_array_elements_text($2::jsonb))`,
+          `DELETE FROM buzzy_brain_places WHERE user_id = $1 AND placed_by = 'auto' AND item IN (SELECT jsonb_array_elements_text($2::jsonb))`,
           [userId, JSON.stringify(gone)],
         );
       } catch { /* kept for the next tidy */ }

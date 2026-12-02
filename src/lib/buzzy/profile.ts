@@ -134,8 +134,8 @@ export async function saveProfile(
       rejected.push(rawId); // report the id the caller used, not the canonical one
       continue;
     }
-    const value = typeof raw === "string" ? raw.trim() : "";
-    if (!value) continue; // empty = leave as-is / don't create blank rows
+    if (typeof raw !== "string") continue;
+    const value = raw.trim();
     // NOTE: profile rows store job_id = NULL. Postgres treats NULLs as distinct
     // under a plain UNIQUE constraint, so ON CONFLICT (user_id, job_id, key)
     // never matches for a NULL job_id. Delete-then-insert guarantees one row
@@ -144,6 +144,7 @@ export async function saveProfile(
       `DELETE FROM buzzy_user_memory WHERE user_id = $1 AND job_id IS NULL AND key = $2`,
       [userId, profileKey(id)],
     );
+    if (!value) { saved.push(id); continue; }
     await sql.query(
       `INSERT INTO buzzy_user_memory (user_id, job_id, key, value)
        VALUES ($1, NULL, $2, $3)`,
