@@ -200,7 +200,7 @@
 
   function paint(p, quiet) {
     // Don't repaint over a half-typed answer; the next poll after it is sent will.
-    if (quiet && panel.querySelector("textarea:focus")) return;
+    if (quiet && (panel.querySelector("textarea:focus") || panel.querySelector("[data-cm-notyet-box]:not([hidden]) textarea"))) return;
     var c = p.card || {};
     var st = STAKES[c.stakes] || STAKES.product;
     var counts = p.counts || {};
@@ -342,7 +342,7 @@
         '<div class="bzcm-row"><button type="button" class="bzcm-btn" data-cm-ok="' + esc(s.key) + '">' + (s.door === "one-way" ? "Go ahead" : "Looks right") + "</button>" +
         '<button type="button" class="bzcm-btn ghost" data-cm-notyet="' + esc(s.key) + '">Not yet…</button></div>' +
         '<div class="bzcm-notyet" data-cm-notyet-box="' + esc(s.key) + '" hidden><textarea rows="2" placeholder="What should change?"></textarea>' +
-        '<button type="button" class="bzcm-btn" data-cm-sendback="' + esc(s.key) + '">Send it back</button></div></div>';
+        '<button type="button" class="bzcm-btn" data-cm-sendback="' + esc(s.key) + '">Send it back</button><p data-cm-sendback-error role="alert"></p></div></div>';
     }
     return '<li class="bzcm-slice s-' + esc(s.state) + '" draggable="true" data-bz-card="' + cardAttr(s.title, "Try it: " + s.shows + ". Done when: " + (s.doneWhen || []).join("; ")) + '">' +
       '<div class="bzcm-slice-top"><span class="bzcm-state s-' + esc(s.state) + '">' + icon(st.shape) + " " + st.label + "</span>" + door + "</div>" +
@@ -409,7 +409,11 @@
       var why = wrap ? (wrap.querySelector("textarea").value || "").trim() : "";
       if (!why) return;
       t.disabled = true;
-      return post({ action: "not-yet", jobId: current, slice: key, text: why }).then(function () { loadProject(true); });
+      return post({ action: "not-yet", jobId: current, slice: key, text: why }).then(function (r) {
+        if (r.status >= 200 && r.status < 300 && r.j && r.j.ok) { wrap.hidden = true; loadProject(true); return; }
+        t.disabled = false;
+        wrap.querySelector("[data-cm-sendback-error]").textContent = r.j && r.j.error === "budget_used_up" ? "The budget has been used up. Add to the budget before sending this back." : "It could not be sent back. Please try again.";
+      }).catch(function () { t.disabled = false; wrap.querySelector("[data-cm-sendback-error]").textContent = "Could not reach BeeZilla. Your feedback is still here; please try again."; });
     }
   }
 

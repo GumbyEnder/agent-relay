@@ -98,7 +98,8 @@ export default defineEventHandler(async (event) => {
     if (which === "link/check" && method === "POST") return json(200, await checkLink(sql, user.id));
     if (which === "unlink" && method === "POST") {
       if ((await body(event)).confirm !== true) return json(400, { ok: false, code: "confirm_required", error: "Unlinking needs your yes." });
-      return json(200, await unlink(sql, user.id));
+      const r = await unlink(sql, user.id);
+      return json(status(r), r);
     }
     if (which === "pull" && method === "POST") {
       const r = await pullNow(sql, user.id);

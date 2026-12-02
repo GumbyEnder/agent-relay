@@ -283,7 +283,7 @@ async function browserCall(event: any, method: string, userId: string, id: strin
   // Lockdown switched on while a browser is open ends it: nothing leaves BeeZilla in that mode.
   // A privacy setting that cannot be read refuses the action but keeps the session: a
   // transient database hiccup must not destroy work (or bill for a browser nobody can use).
-  if (session && method !== "DELETE") {
+  if (session && method !== "DELETE" && !(method === "POST" && action === "stop")) {
     const st = await lockState(userId, false);
     if (st === "on") {
       await closeBrowserSession(id, userId, "closed");

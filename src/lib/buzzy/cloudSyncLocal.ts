@@ -173,7 +173,13 @@ export async function checkLink(sql: Sql, userId: string, deps: Deps = {}) {
 export async function unlink(sql: Sql, userId: string, deps: Deps = {}) {
   const link = await readLink(sql, userId);
   const key = linkKey(link);
-  if (link && key) await call(deps, link.cloud_url, "/api/buzzy/sync/device/unlink", { method: "POST", key, json: {} });
+  if (link && key) {
+    const r = await call(deps, link.cloud_url, "/api/buzzy/sync/device/unlink", { method: "POST", key, json: {} });
+    if (!(r.status >= 200 && r.status < 300 && r.body?.ok === true) && !(r.status === 401 && r.body?.code === "unlinked"))
+      return refuse(503, "unlink_failed", "Unlinking is not finished. The cloud could not confirm it. Please try again.");
+  } else if (link?.device_id) {
+    return refuse(503, "unlink_failed", "Unlinking is not finished. Unlink this computer on the website.");
+  }
   await sql`
     UPDATE buzzy_sync_link SET token_sealed = NULL, device_id = NULL, pending_code_sealed = NULL, pending_user_code = NULL,
       pending_verify_url = NULL, last_pull_note = 'Unlinked.', updated_at = now()
