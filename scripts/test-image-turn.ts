@@ -187,7 +187,7 @@ expect("a track was made → the claim stands", deliveryClaimIsFalse({ document:
 expect("a document was made → the claim stands", deliveryClaimIsFalse({ document: true, audio: false, image: false }), false);
 expect(
   "the guard asks that helper rather than re-deriving it",
-  /CLAIMS_DELIVERY\.test\(finalReply\) &&\s*deliveryClaimIsFalse\(\{ document: deliversThisTurn, audio: Boolean\(renderedAudio\), image: Boolean\(renderedImage\) \}\)/.test(server),
+  /claimsDelivery\(finalReply\) &&\s*deliveryClaimIsFalse\(\{ document: deliversThisTurn, audio: Boolean\(renderedAudio\), image: Boolean\(renderedImage\) \}\)/.test(server),
   true,
 );
 expect("an image turn echoes its project id", /response\.jobId = artJobId;/.test(server), true);
