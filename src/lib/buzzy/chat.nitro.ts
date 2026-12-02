@@ -67,6 +67,7 @@ import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } f
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
+import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
@@ -1927,11 +1928,12 @@ export default defineEventHandler(async (event) => {
 
     let body: Record<string, unknown> = {};
     try {
-      const parsed = await event.req.json();
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
+      body = await readChatBody(event.req);
+    } catch (err) {
+      if (err instanceof ChatBodyTooLarge) {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "This message is too large. Please shorten it and try again.", code: "message_too_large" };
       }
-    } catch {
       /* empty body → bad_request from chatLoop */
     }
 

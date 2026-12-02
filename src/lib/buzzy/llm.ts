@@ -391,6 +391,7 @@ export async function chatCompletionStream(
   let buffer = "";
   let content = "";
   let finishReason: string | null = null;
+  let completed = false;
   let servedModel = model;
   for (;;) {
     const { done, value } = await reader.read();
@@ -402,9 +403,11 @@ export async function chatCompletionStream(
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
+      if (!payload) continue;
+      if (payload === "[DONE]") { completed = true; continue; }
       let parsed: any;
       try { parsed = JSON.parse(payload); } catch { continue; }
+      if (parsed.error) throw new Error("LLM stream interrupted by provider error");
       if (parsed.model) servedModel = String(parsed.model);
       const choice = parsed.choices?.[0];
       if (!choice) continue;
@@ -416,6 +419,7 @@ export async function chatCompletionStream(
       if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
   }
+  if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
   return {
     content: content.trim(),
     toolCalls: [],
