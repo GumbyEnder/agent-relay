@@ -319,10 +319,9 @@ export function planDates(input: PlanDatesInput, today: string): PlanDatesResult
         notes.push(
           `${id} ("${step.title}") carries the owner's date ${iso(fixedMs)} and follows a step that is still undated — their date was kept as given`,
         );
-      } else if (depFinishes.length && fixedMs < Math.max(...depFinishes)) {
-        const latest = Math.max(...depFinishes);
+      } else if (depFinishes.length && fixedMs < earliest) {
         notes.push(
-          `${id} ("${step.title}") is dated ${iso(fixedMs)} by the owner, before ${deps.join(", ")} finishes (${friendly(latest)} ${iso(latest)}) — your date was kept and the clash is shown, not fixed by moving it`,
+          `${id} ("${step.title}") is dated ${iso(fixedMs)} by the owner, before the earliest start after ${deps.join(", ")} (${friendly(earliest)} ${iso(earliest)}) — your date was kept and the clash is shown, not fixed by moving it`,
         );
       }
       planned.set(id, {

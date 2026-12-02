@@ -46,13 +46,9 @@ export function sanitizeMemoryText(text: string): string {
   const kept: string[] = [];
   for (const line of lines) {
     const lower = line.toLowerCase();
-    for (const key of NEVER_INCLUDE) {
-      if (lower.includes(key)) {
-        kept.push("[redacted]");
-        break;
-      }
-    }
-    if (!kept.length || kept[kept.length - 1] !== "[redacted]") {
+    if ([...NEVER_INCLUDE].some((key) => lower.includes(key))) {
+      kept.push("[redacted]");
+    } else {
       kept.push(line);
     }
   }
