@@ -483,6 +483,16 @@ export function toolSkillTitle(name: string): string {
 
 /** Per-turn latency breakdown. Product metric — surfaced to the client and
  *  written to buzzy_voice_metrics so "it feels slow" becomes a number. */
+  /**
+   * How much of this turn's wall clock the slot extractor was actually waited on.
+   * Never "now" at report time: the extract keeps running after the turn stops
+   * waiting for it, and the reply model's wait is not extraction (#540).
+   */
+  export function slotExtractionMs(p: { waitedMs: number; artMs: number; budgetMs: number }): number {
+    const waited = Math.max(0, p.waitedMs - Math.max(0, p.artMs));
+    return Math.min(waited, Math.max(0, p.budgetMs));
+  }
+
 export interface TurnTimings {
   extractMs: number;
   /** Time spent rendering a picture in the pre-pass. It runs inside the same wall
@@ -919,8 +929,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       await mergeExtracted(newlyExtracted);
     }
     // The art pre-pass runs inside this clock (a 20s draw used to be reported
-    // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    // as 20s of slot extraction). Name it separately. Measured here, at the moment
+    // the turn stops waiting — not at report time, which is after the reply and
+    // used to bill the whole model wait to extraction (#540).
+    extractMs = slotExtractionMs({ waitedMs: Date.now() - extractStarted, artMs, budgetMs });
   }
 
   // ── A fact they asked to remember (CR-18) ──────────────────────────
@@ -3221,9 +3233,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else {
       void extractPromise.then(mergeExtracted).catch(() => {});
     }
-    // The art pre-pass runs inside this clock (a 20s draw used to be reported
-    // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    // Voice never waits for the extract (the owner is listening; it merges after
+    // the audio), so this turn's extraction cost is zero — not "time since the
+    // extract started", which included the whole reply (#540).
   }
 
   // ── Does THIS turn deliver something? ──────────────────────────────
