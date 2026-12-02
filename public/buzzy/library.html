@@ -1123,7 +1123,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const hasChat = !!(j.problem || (j.messages && j.messages.length) || j.template);
       const esc = (s) => String(s).replace(/</g, "&lt;");
       const fmt = (ts) => new Date(ts || Date.now()).toLocaleDateString();
-      return "<div class='jobcard' data-id='" + j.id + "'>" +
+      return "<div class='jobcard' role='button' tabindex='0' data-id='" + j.id + "'>" +
         "<div class='jobcard-top'>" +
           "<div class='jobcard-title'>" + jobTitle(j).replace(/</g, "&lt;") + "</div>" +
           "<span class='tag" + statusClass + "'>" + status + "</span>" +
@@ -1187,6 +1187,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         el.onclick = () => {
           openJobChat(el.getAttribute("data-id"));
         };
+        el.onkeydown = (e) => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } };
       });
       document.querySelectorAll(".movebtn").forEach((el) => {
         el.onclick = (e) => {
@@ -1514,7 +1515,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? "<details class='local-folders'><summary>Saved in this browser · " + folders.length + " folder" + (folders.length === 1 ? "" : "s") + "</summary>" +
               "<div class='docs-folders'>" +
               folders.map((f) =>
-                "<div class=\"docfolder\" data-folder=\"" + escAttr(f.id) + "\">" +
+                "<div class=\"docfolder\" role=\"button\" tabindex=\"0\" data-folder=\"" + escAttr(f.id) + "\">" +
                   "<div class='df-name'>" + bzIco("kind-folder", 16) + escHtml(f.job ? jobTitle(f.job) : f.id) + "</div>" +
                   "<div class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
                     (f.job && jobComplete(f.job) ? " · approved draft" : "") +
@@ -1524,6 +1525,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : "");
       app.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
         el.onclick = () => { docsOpenFolder = el.getAttribute("data-folder"); goDocs(); };
+        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
       });
       const bj = document.getElementById("docsBackJobs");
       if (bj) bj.onclick = () => { docsOpenFolder = null; docsOpenDoc = null; state.screen = "jobs"; render(); };
