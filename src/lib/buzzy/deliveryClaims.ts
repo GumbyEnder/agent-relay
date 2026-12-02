@@ -25,15 +25,48 @@
  */
 
 /**
- * "in your Library", "saved the file", "is ready for your approval",
- * "I've created it" — the phrases a reply uses to point at a deliverable.
+ * The SHAPES a reply uses to point at a deliverable — not a phrase list.
+ *
+ * #554 measured what a fixed noun/phrase list costs: "it's ready for your
+ * approval." and "Your report has been saved." were not recognised at all, so a
+ * turn that produced nothing could still send the person to an empty Library.
+ * The nouns a model reaches for are unbounded (report, proposal, plan, draft,
+ * summary, spreadsheet, deck, invoice…); the grammar it uses is not. So this
+ * matches the shape instead:
+ *
+ *   <subject> (is | 's | are | was | has been | have been) (saved | ready | in your Library …)
+ *
+ * where the subject is a pronoun or "the/your/my … <one to three words>".
+ *
+ * `ready` is the one word that needs context: "it's ready for your approval"
+ * points at a deliverable, but "the price is ready" is about the price. So
+ * `ready` only counts when it ends the clause or names a delivery outcome.
  *
  * Exported so another guard can name the same pattern: the check and the strip in
  * `server.ts` both go through `claimsDelivery()` underneath it, so the two can
  * never drift apart.
  */
-export const CLAIMS_DELIVERY =
-  /\b(in your library|saved (it|that|this|the (file|document|track|song))|generated and saved|is ready for your approval|your (track|song|file|document) (is|has been) (ready|saved|generated)|i'?ve (saved|generated|created) (it|that|the))\b/i;
+const SUBJECT =
+  "(?:it|that|this|they|these|(?:the|your|my|our|their|his|her|its)(?:\\s+[\\w'’-]+){1,3})";
+const COPULA = "(?:['’]s|['’]re|is|are|was|were|has been|have been)";
+const DELIVERED_VERB = "(?:saved|generated|created|exported|written|uploaded)";
+const DELIVERED_READY =
+  "(?:ready\\s+(?:for\\s+your\\s+approval|for\\s+you|now|to\\s+(?:download|open|share|send|review|use|read))|ready(?=\\s*[.!?,;:]|\\s*$))";
+const DELIVERED_WHERE = "(?:in|to)\\s+(?:your|the)\\s+(?:library|drops)";
+const DELIVERED = `(?:${DELIVERED_VERB}\\b|${DELIVERED_READY}|${DELIVERED_WHERE})`;
+
+const CLAIM_SHAPES = [
+  // "<subject> is/'s/has been (saved|ready|in your Library)" — the #554 shape.
+  `\\b${SUBJECT}\\s*${COPULA}\\s+${DELIVERED}`,
+  // "…in your Library", "saved to your Drops" — pointing at the shelf.
+  `\\b${DELIVERED_WHERE}`,
+  // "saved it", "saved the file" — the verb without a subject.
+  "\\bsaved\\s+(?:it|that|this|them|the\\s+(?:file|document|track|song|report|draft))\\b",
+  "\\bgenerated and saved\\b",
+  // "I've created it", "I have exported the deck" — first-person completion.
+  "\\bi(?:['’]ve| have)\\s+(?:saved|generated|created|exported|uploaded|written)\\b",
+];
+export const CLAIMS_DELIVERY = new RegExp(CLAIM_SHAPES.join("|"), "i");
 
 /** A denial, a failure report or a "nothing was saved" is not a delivery claim. */
 const FAILURE_OR_DENIAL =
@@ -62,18 +95,32 @@ export function claimsDelivery(text: string): boolean {
  * ("The budget is £12,000 and I've saved it to your Library") the non-claiming
  * clauses stay, so the person's facts survive even when the model packed them
  * into the claiming sentence.
+ *
+ * #554: dropping the claiming clause used to leave the surviving clause's own
+ * claim in place — "I've created the document and it's ready for your approval."
+ * came out as "It's ready for your approval." So the strip now repeats until the
+ * line no longer claims, and a line that still claims after that is dropped: a
+ * partial claim must never be re-emitted.
  */
 function stripClaimsFromLine(line: string): string {
-  const kept: string[] = [];
-  for (const sentence of line.split(SENTENCE)) {
-    if (!claimsDelivery(sentence)) {
-      kept.push(sentence);
-      continue;
+  let current = line;
+  for (let pass = 0; pass < 4 && claimsDelivery(current); pass += 1) {
+    const kept: string[] = [];
+    for (const sentence of current.split(SENTENCE)) {
+      if (!claimsDelivery(sentence)) {
+        kept.push(sentence);
+        continue;
+      }
+      const clauses = sentence.split(CLAUSE).filter((clause) => clause.trim() && !claimsDelivery(clause));
+      if (clauses.length) kept.push(clauses.join(" and "));
     }
-    const clauses = sentence.split(CLAUSE).filter((clause) => clause.trim() && !claimsDelivery(clause));
-    if (clauses.length) kept.push(clauses.join(" and "));
+    const next = kept.join(" ").replace(/\s+/g, " ").trim();
+    if (next === current) break;
+    current = next;
+    if (!current) return "";
   }
-  const joined = kept.join(" ").replace(/\s+/g, " ").trim();
+  if (claimsDelivery(current)) return "";
+  const joined = current;
   if (!joined) return "";
   // A clause lifted from mid-sentence starts lower-case; the line still starts a
   // sentence, so put the capital back rather than handing the person "the budget…".

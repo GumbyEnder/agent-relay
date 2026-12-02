@@ -84,6 +84,39 @@ console.log("a list keeps its items and loses only the claim line:");
   expect("the claim line is gone", /librar/i.test(out), false);
 }
 
+console.log("the shapes #554 measured are claims, and no partial claim survives:");
+{
+  const rows = [
+    "it's ready for your approval.",
+    "Your report has been saved.",
+    "I've created the document and it's ready for your approval.",
+    "The draft is saved and it's in your Library.",
+  ];
+  for (const row of rows) {
+    expect(`${JSON.stringify(row)} is a claim`, claimsDelivery(row), true);
+    const out = guard(row);
+    expect(`${JSON.stringify(row)} leaves no claim behind`, claimsDelivery(out), false);
+    expect(`${JSON.stringify(row)} is the disclaimer, nothing partial`, out, deliveryDisclaimer());
+  }
+  // The noun is the shape, not a list: every one of these names a different thing.
+  for (const noun of ["report", "proposal", "plan", "draft", "summary", "spreadsheet", "deck", "invoice"]) {
+    expect(`"your ${noun} has been saved" is a claim`, claimsDelivery(`Your ${noun} has been saved.`), true);
+  }
+  // The contraction and the possessive form are the same claim as the full one.
+  expect("'it's ready' is the same claim as 'it is ready'", claimsDelivery("It's ready for your approval."), true);
+  expect("'the document's saved' is a claim", claimsDelivery("The document's saved."), true);
+  // A fact beside a contraction claim still survives it.
+  {
+    const out = guard("The budget is £12,000 and it's ready for your approval.");
+    expect("the fact survives the contraction claim", out.includes("£12,000"), true);
+    expect("nothing about approval is left", /ready|approval/i.test(out), false);
+  }
+  // A denial, a failure or a promise is not a claim, whatever shape it borrows.
+  expect("a denial with the shape is not a claim", claimsDelivery("The report isn't saved — the export failed."), false);
+  expect("a failure with the shape is not a claim", claimsDelivery("Your document could not be saved."), false);
+  expect("a future promise is not a claim", claimsDelivery("Your report will be saved once you approve it."), false);
+}
+
 console.log("a reply that was nothing but the claim still gets the true line:");
 {
   const out = guard("I've saved the updated document to your Library.");
