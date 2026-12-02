@@ -1,0 +1,92 @@
+name: desktop
+
+# The desktop app embeds this repo's own Nitro server and runs the same migrations
+# at boot, so it lives here — one server, one migration chain, one repo (#289/#293).
+# This workflow exists so that cost is not paid on every web change: it only runs
+# when desktop/ itself moves (or on a desktop release tag).
+#
+# Packaging and signing are deliberately NOT here yet:
+#   · `node dist.mjs stage` builds the server bundle, which needs the private recipe
+#     modules (BZ_PRIVATE_DEPLOY_KEY) — wiring that secret into a new workflow is
+#     part of the signing step (#293), not a drive-by;
+#   · an unsigned installer fails SmartScreen on every install, so shipping one from
+#     CI would ship the exact defect #293 is about.
+# When #293 lands, add a `package` job on desktop-v* tags that stages, builds and
+# signs here. Until then this workflow answers one question cheaply: does the
+# desktop tree still parse and resolve its dependencies?
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      # --ignore-scripts keeps Electron's ~100 MB binary download out of a check that
+      # only needs the dependency tree to resolve. Packaging needs the binary; this job
+      # does not.
+      - name: Install
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Every module parses
+        run: |
+          fail=0
+          for f in *.mjs *.cjs; do
+            node --check "$f" || { echo "FAIL parse: $f"; fail=1; }
+          done
+          exit $fail
+
+      - name: package.json and its lockfile agree
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const lock = require("./package-lock.json");
+            const root = lock.packages[""] || {};
+            const name = root.name || pkg.name;
+            const version = root.version || pkg.version;
+            if (name !== pkg.name) { console.error(`name differs: lock ${name} vs package ${pkg.name}`); process.exit(1); }
+            if (version !== pkg.version) { console.error(`version differs: lock ${version} vs package ${pkg.version}`); process.exit(1); }
+            console.log(`package.json and lock agree: ${pkg.name}@${pkg.version}`);
+          '
+
+      - name: The app declares no credential
+        # A desktop installer ships whatever is in this tree. A key or token in it is a
+        # key published to every user who downloads the build.
+        run: |
+          if grep -rInE '(ark_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9]{20,}|BZ_[A-Z0-9_]*KEY *= *["'"'"'][^"'"'"']{8,})' --include='*.mjs' --include='*.cjs' --include='*.json' --include='*.html' . ; then
+            echo "FAIL a credential-shaped string is in the desktop tree"
+            exit 1
+          fi
+          echo "no credential-shaped strings in desktop/"
