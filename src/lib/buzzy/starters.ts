@@ -9,6 +9,8 @@
  * than duplicating them.
  */
 
+import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+
 export interface Starter {
   id: string;
   name: string;
@@ -29,13 +31,7 @@ export const STARTERS: Starter[] = [
     name: "Polite overdue-payment reminder",
     outcome: "Recover the payment while keeping the customer relationship.",
     playbook: "invoice",
-    discovery: [
-      "The invoice facts: who it's from and to, amount, invoice date, due date",
-      "Who will read the reminder (the customer, their bookkeeper, someone else)",
-      "Any previous contact about this payment",
-      "The tone you want — friendly nudge or firm final notice",
-      "What you want them to do after reading it",
-    ],
+    discovery: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "Editable reminder text",
       "A PDF copy of the reminder",

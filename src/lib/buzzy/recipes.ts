@@ -11,6 +11,8 @@
  * TYPE_PLAYBOOKS) so there is exactly one check implementation per domain.
  */
 
+import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+
 export interface RecipeChecklist {
   output: string;
   audience: string;
@@ -25,6 +27,8 @@ export interface Recipe {
   playbook: string;
   /** Extra discovery, asked AFTER the four universal statements. */
   discovery: string[];
+  /** Stable ids for the discovery answers, aligned by index (reminder only). */
+  discoveryIds?: string[];
   checklist: RecipeChecklist;
   /** Where facts may come from. Nothing outside this list may be treated as evidence. */
   permittedSources: string[];
@@ -220,6 +224,46 @@ export const RECIPES: Recipe[] = [
     boundary: "Never invents qualifications and never submits the form.",
     forbiddenClaims: [/\b(we (?:certify|confirm) (?:that )?we (?:meet|qualify)|submitted (?:the )?application|guaranteed (?:award|funding))\b/i],
     firstQuestion: "Which form or RFP is this, and what's the deadline?",
+  },
+  {
+    id: "overdue-reminder",
+    name: "Polite overdue-payment reminder",
+    outcome: "Recover the payment while keeping the customer relationship.",
+    playbook: "invoice",
+    discovery: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: OVERDUE_REMINDER_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "Editable reminder text, a PDF copy, and a factual decision note (parties, amount, due date, what was agreed)",
+      audience: "The customer or their bookkeeper — whoever the owner says reads it",
+      success: "Every amount, date and name traces to the owner's words; nothing claims a penalty or a send that did not happen",
+    },
+    permittedSources: [
+      "the invoice facts the owner stated or filed",
+      "the owner's stated contact history",
+      "the owner's chosen tone and desired response",
+    ],
+    // No tool here may send, file, publish or pay: FORBIDDEN_TOOLS rejects them.
+    tools: ["calculator", "render_document"],
+    outputContract: [
+      "reminder text the owner can edit",
+      "PDF copy of the reminder",
+      "decision note naming the parties, amount, due date, and what was agreed",
+    ],
+    domainChecks: [
+      "every amount traces to the owner's words",
+      "every date traces to the owner's words",
+      "every named party traces to the owner's words",
+      "no late fee, penalty, interest or legal threat the owner did not give",
+      "the draft never claims it was sent or promises to send",
+    ],
+    boundary: "Draft only — sending it is a separate, separately approved action. Never invents a late fee, penalty, interest or legal threat. Not legal advice.",
+    // A genuine boundary crossing: a promise of payment, or a claim of legal advice.
+    // Penalty and send claims are WARNINGS (overdueReminderChecks), never blocks.
+    forbiddenClaims: [
+      /\b(?:guarantee[sd]?|promise[sd]?)\b[^.\n]{0,60}\b(?:payment|paid|to pay)\b/i,
+      /\bthis is legal advice\b/i,
+    ],
+    firstQuestion: "What's the invoice — who's it from and to, the amount, and when was it due?",
   },
   {
     id: "dispute-paperwork",

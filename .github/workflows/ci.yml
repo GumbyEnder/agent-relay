@@ -65,6 +65,17 @@ jobs:
       - name: Tests (hermetic subset)
         run: npm run test:ci
 
+      # #199's HTTP suite boots the built server itself against an in-process
+      # stand-in model (no key, no network, no spend), so it cannot live in
+      # test:ci above — that step runs before `npm run build` and must stay
+      # hermetic. Without this step the file is a script wired to nothing, which
+      # is how a journey can look finished while its approval, versioning and
+      # ownership legs never ran.
+      - name: Probe — overdue reminder journey end to end (#199)
+        env:
+          NODE_ENV: production
+        run: npm run test:overdue-http
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and
