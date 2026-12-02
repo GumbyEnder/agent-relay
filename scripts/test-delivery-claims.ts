@@ -84,6 +84,59 @@ console.log("a list keeps its items and loses only the claim line:");
   expect("the claim line is gone", /librar/i.test(out), false);
 }
 
+console.log("the shapes #554 measured are claims, and no partial claim survives:");
+{
+  const rows = [
+    "it's ready for your approval.",
+    "Your report has been saved.",
+    "I've created the document and it's ready for your approval.",
+    "The draft is saved and it's in your Library.",
+  ];
+  for (const row of rows) {
+    expect(`${JSON.stringify(row)} is a claim`, claimsDelivery(row), true);
+    const out = guard(row);
+    expect(`${JSON.stringify(row)} leaves no claim behind`, claimsDelivery(out), false);
+    expect(`${JSON.stringify(row)} is the disclaimer, nothing partial`, out, deliveryDisclaimer());
+  }
+  // The noun is the shape, not a list: every one of these names a different thing.
+  for (const noun of ["report", "proposal", "plan", "draft", "summary", "spreadsheet", "deck", "invoice"]) {
+    expect(`"your ${noun} has been saved" is a claim`, claimsDelivery(`Your ${noun} has been saved.`), true);
+  }
+  // The contraction and the possessive form are the same claim as the full one.
+  expect("'it's ready' is the same claim as 'it is ready'", claimsDelivery("It's ready for your approval."), true);
+  expect("'the document's saved' is a claim", claimsDelivery("The document's saved."), true);
+  // A fact beside a contraction claim still survives it.
+  {
+    const out = guard("The budget is £12,000 and it's ready for your approval.");
+    expect("the fact survives the contraction claim", out.includes("£12,000"), true);
+    expect("nothing about approval is left", /ready|approval/i.test(out), false);
+  }
+  // A denial, a failure or a promise is not a claim, whatever shape it borrows.
+  expect("a denial with the shape is not a claim", claimsDelivery("The report isn't saved — the export failed."), false);
+  expect("a failure with the shape is not a claim", claimsDelivery("Your document could not be saved."), false);
+  expect("a future promise is not a claim", claimsDelivery("Your report will be saved once you approve it."), false);
+}
+
+console.log("a Honey balance is not a delivery claim (#564):");
+{
+  // The guard's shelf phrase said "in/to your|the (library|drops)". "Drops" is the
+  // Honey wallet, so every ordinary balance sentence was rewritten into the Library
+  // disclaimer — the answer to "how much Honey do I have?" was "I did not actually
+  // produce anything that turn." The shelf is the Library; the wallet is not a shelf.
+  const wallet = [
+    "You have 20 Honey left in your Drops.",
+    "There is enough Honey in your Drops to run this.",
+    "Check the balance in your Drops.",
+  ];
+  for (const row of wallet) {
+    expect(`${JSON.stringify(row)} is not a claim`, claimsDelivery(row), false);
+    expect(`${JSON.stringify(row)} is left unchanged by the guard`, guard(row), row);
+  }
+  // Widening the shape must not cost the real shelf phrase it was doing work for.
+  expect("'in your Library' is still a claim", claimsDelivery("The track is in your Library."), true);
+  expect("'saved to your Library' is still a claim", claimsDelivery("I've saved the deck to your Library."), true);
+}
+
 console.log("a reply that was nothing but the claim still gets the true line:");
 {
   const out = guard("I've saved the updated document to your Library.");
