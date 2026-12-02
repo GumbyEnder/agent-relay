@@ -241,7 +241,7 @@
       if (getComputedStyle(el).position === "static") el.style.position = "relative";
       if (cfg.off) {
         // Folded up (Feedback's .min) it is a different box: no strips, no size.
-        try { new MutationObserver(function () { sync(el); }).observe(el, { attributes: true, attributeFilter: ["class"] }); } catch (_) { /* no observer */ }
+        try { new MutationObserver(function () { sync(el); fitOne(el); }).observe(el, { attributes: true, attributeFilter: ["class"] }); } catch (_) { /* no observer */ }
       }
       if (cfg.key && cfg.save !== "none") { var saved = load(cfg.key); if (saved) st.size = saved; }
     }

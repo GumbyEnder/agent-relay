@@ -1241,6 +1241,7 @@
     }
 
     function open() {
+      window.BeeZillaPanels.open("feedback");
       // The panel belongs on <body>. Anything that detached it, or carried it into a
       // page wrapper (a stashed page is display:none), would leave this button opening
       // a panel nobody can see, so put it back first.
@@ -1258,6 +1259,16 @@
       panel.classList.remove("min");
       btn.setAttribute("aria-expanded", "false");
     }
+    // Another side panel opening folds an open Feedback panel to its pill; it never shuts
+    // it, and a pill already folded is left alone (the drawer hides it with CSS while it is
+    // open, scripts/probe-drawer-tab.mjs, and it must come back afterwards).
+    function fold() {
+      if (!panel.classList.contains("open") || panel.classList.contains("min")) return;
+      panel.classList.add("min");
+      min.textContent = "\u25A1";
+      btn.setAttribute("aria-expanded", "false");
+    }
+    window.BeeZillaPanels.register("feedback", fold);
 
     btn.addEventListener("click", function () {
       if (panel.classList.contains("open") && !panel.classList.contains("min")) shut();
@@ -1267,15 +1278,16 @@
     min.addEventListener("click", function (e) {
       e.stopPropagation();
       var folding = !panel.classList.contains("min");
+      if (!folding) window.BeeZillaPanels.open("feedback");
       panel.classList.toggle("min", folding);
       min.textContent = folding ? "\u25A1" : "\u2013";
       btn.setAttribute("aria-expanded", folding ? "false" : "true");
     });
     head.addEventListener("click", function () {
-      if (panel.classList.contains("min")) { panel.classList.remove("min"); min.textContent = "\u2013"; if (text) text.focus(); }
+      if (panel.classList.contains("min")) { window.BeeZillaPanels.open("feedback"); panel.classList.remove("min"); min.textContent = "\u2013"; if (text) text.focus(); }
     });
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && panel.classList.contains("open") && !panel.classList.contains("min")) shut();
+      if (e.key === "Escape" && !e.defaultPrevented && panel.classList.contains("open") && !panel.classList.contains("min")) { e.preventDefault(); shut(); }
     });
 
     // Event delegation: the body is re-rendered on success, so per-element
@@ -1874,6 +1886,7 @@
 
     function open() {
       if (isOpen()) return;
+      window.BeeZillaPanels.open("settings");
       panel.hidden = false;
       fitPanel();
       gear.setAttribute("aria-expanded", "true");
@@ -1886,6 +1899,7 @@
       gear.setAttribute("aria-expanded", "false");
       if (giveFocusBack) gear.focus();
     }
+    window.BeeZillaPanels.register("settings", function () { close(false); });
 
     gear.addEventListener("click", function () {
       if (isOpen()) close(false);
@@ -1919,7 +1933,7 @@
       // Focus goes back to the gear only from inside the panel (or from nowhere): a box on the
       // page you were typing in keeps it, so its own Esc still works there.
       var at = document.activeElement;
-      if (e.key === "Escape" && isOpen()) close(!at || at === document.body || panel.contains(at));
+      if (e.key === "Escape" && isOpen() && !e.defaultPrevented) { e.preventDefault(); close(!at || at === document.body || panel.contains(at)); }
     });
     // The panel closes with its X, Esc, or the gear: a click on the page around it does
     // nothing (owner, 2026-11-21: "no click-outside-to-close").
@@ -2455,6 +2469,7 @@
   }
   var cache = Object.create(null); // key -> { el, title, styles }
   var busy = false;
+  var pendingNavigation = null;
   // popstate fires AFTER location has changed, so "which page am I stashing?" must
   // come from our own record, never from location.href.
   var currentKey = keyOf(location.href);
@@ -2698,6 +2713,11 @@
     try { document.dispatchEvent(new Event("DOMContentLoaded")); } catch (e) { /* nothing to do */ }
     try { window.scrollTo(0, scrollY || 0); } catch (e) { /* nothing to do */ }
     busy = false;
+    if (pendingNavigation) {
+      var next = pendingNavigation;
+      pendingNavigation = null;
+      go(next.href, next.opts);
+    }
   }
 
   function stashCurrent() {
@@ -2786,8 +2806,8 @@
     // The page already showing. Not location.href: Back and Forward call this after the
     // address has already changed, and comparing with it swapped the address but never
     // the page.
+    if (busy) { pendingNavigation = { href: href, opts: opts }; return Promise.resolve(); }
     if (key === currentKey) { handTalk(talkAsk); return Promise.resolve(); }
-    if (busy) return Promise.resolve();
     busy = true;
 
     ensurePageWrapper();
@@ -2825,6 +2845,11 @@
         // A shell that cannot fetch must not trap the user: fall back to a real
         // navigation, which is the old behaviour and always works.
         busy = false;
+        if (pendingNavigation) {
+          var next = pendingNavigation;
+          pendingNavigation = null;
+          return go(next.href, next.opts);
+        }
         location.href = url.href;
       });
   }
