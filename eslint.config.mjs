@@ -21,6 +21,9 @@ export default tseslint.config(
       "scripts/private/**",
       // three.js, copied as published (MIT, see its LICENSE): linted upstream, not here.
       "public/buzzy/vendor/**",
+      // An archive of old BeeZilla material (docs/beezilla-archive/README.md), kept as it
+      // was found; its website export is not app code.
+      "docs/beezilla-archive/**",
     ],
   },
   js.configs.recommended,

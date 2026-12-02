@@ -1,0 +1,152 @@
+.gallery {
+  width: 100%;
+  background: #000;
+  font-family: var(--font-oxanium), sans-serif;
+}
+
+.section { position: relative; margin: 0; padding: 0; scroll-margin-top: 0; }
+.figure { position: relative; margin: 0; width: 100%; }
+.art { display: block; width: 100%; height: auto; }
+
+/* The reveal occupies one viewport. Fit the whole selected image inside it. */
+.section[data-fold='6'] .figure { display: grid; place-items: center; height: 100%; }
+.section[data-fold='6'] .art { width: auto; max-width: 100%; max-height: 100svh; object-fit: contain; }
+.dock[hidden] { display: none; }
+
+.imageLabel {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid #ffffff55;
+  border-radius: 4px;
+  background: #0c0c0ce8;
+  color: #fff;
+  font: 500 11px/1.2 var(--font-oxanium), sans-serif;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .section[data-fold='6'] .figure { height: auto; }
+  .section[data-fold='6'] .art { width: 100%; max-height: none; }
+}
+
+.dock {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(62px + env(safe-area-inset-bottom));
+  z-index: 1800;
+  color: #fff;
+  font: 500 12px/1.35 var(--font-oxanium), sans-serif;
+}
+
+.rail {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  border: 1px solid #ffffff5c;
+  border-radius: 6px;
+  background: #090909f5;
+  box-shadow: 0 2px 12px #0004;
+}
+
+.arrowButton, .toggle, .copyButton, .closeButton, .jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.arrowButton { width: 32px; height: 34px; padding: 0; }
+.toggle { gap: 7px; min-width: 49px; height: 34px; padding: 0 4px; font-weight: 700; }
+.toggle > span { min-width: 21px; }
+.openChevron { transform: rotate(180deg); }
+.arrowButton:hover, .toggle:hover, .copyButton:hover, .closeButton:hover { color: #ffc400; }
+
+.panel {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: min(324px, calc(100vw - 32px));
+  max-height: calc(100dvh - 130px - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid #ffffff5c;
+  border-radius: 8px;
+  background: #0a0a0afa;
+  box-shadow: 0 8px 28px #0006;
+  color-scheme: dark;
+}
+
+.panelHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-weight: 650; }
+.subtle { font-size: 10px; color: #b8b8b8; font-weight: 400; }
+.optionRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; border-bottom: 1px solid #ffffff20; }
+.jump { justify-content: flex-start; gap: 8px; min-height: 40px; padding: 2px 0; text-align: left; font-size: 11px; }
+.jump:hover { color: #ffc400; }
+.foldNumber { display: grid; place-items: center; flex-shrink: 0; width: 21px; height: 23px; border: 1px solid #ffffff3b; border-radius: 3px; color: #ddd; }
+.optionRow[data-active] .foldNumber { border-color: #ffc400; color: #ffc400; }
+.select { width: 61px; min-height: 34px; flex-shrink: 0; border: 1px solid #ffffff66; border-radius: 4px; background: #161616; color: #fff; padding: 4px 7px; font: inherit; cursor: pointer; }
+.copyRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; }
+.summary { white-space: nowrap; font-size: 11px; }
+.copyButton { width: 32px; height: 32px; padding: 0; }
+.status { display: block; margin: 4px 0 0; min-height: 15px; color: #b8b8b8; font-size: 10px; }
+
+.preview {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  border: 0;
+  background: #070707fa;
+  color: #fff;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.preview::backdrop { background: #000e; }
+.previewContent { height: 100%; display: flex; flex-direction: column; align-items: center; }
+.previewViewport { width:100%; min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; display:flex; align-items:center; }
+.previewViewport[data-zoomed] { align-items:flex-start; }
+.previewHeader { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-bottom: 8px; font: 500 12px/1.3 var(--font-oxanium), sans-serif; }
+.closeButton { width: 44px; height: 44px; flex-shrink: 0; }
+.previewArt { display: block; flex-shrink:0; width: auto; height: auto; max-width: 100%; max-height: calc(100dvh - 92px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); object-fit: contain; margin: auto; }
+
+.gallery button:focus-visible, .gallery select:focus-visible, .section:focus-visible { outline: 2px solid #ffc400; outline-offset: 3px; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+@media (pointer: coarse), (max-width: 600px) {
+  .rail { height: 44px; }
+  .arrowButton { width: 44px; height: 42px; }
+  .toggle { min-width: 52px; height: 42px; }
+  .select { min-height: 44px; }
+  .optionRow { min-height: 49px; }
+  .jump { min-height: 44px; }
+  .copyButton { width: 44px; height: 44px; }
+  .imageLabel { min-width: 44px; min-height: 44px; right: 6px; bottom: 6px; }
+}
+
+/* Footer remains a compact strip even when a generated source is taller. */
+.section[data-fold="8"] { background:#fff; }
+.section[data-fold="8"][data-option="B"],.section[data-fold="8"][data-option="E"],.section[data-fold="8"][data-option="G"],.section[data-fold="8"][data-option="I"] { background:#000; }
+.section[data-fold="8"] .figure { display:flex; justify-content:center; }
+.section[data-fold="8"] .art { width:auto; max-width:100%; max-height:250px; object-fit:contain; }
+
+.previewHeader > span { margin-right:auto; }
+.previewArt[data-zoomed] { width:1600px; max-width:none; max-height:none; align-self:flex-start; margin:0; }
+
+.section[data-fold="8"][data-option="D"] { background:linear-gradient(90deg,#fff 50%,#000 50%); }
+
+.previewHeader { flex-shrink:0; background:#070707; }

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BeeZilla board: zoom fix and what you see</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+    --quote: #f1efe8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+      --quote: #26262a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .key { background: var(--accent-soft); border-radius: 16px; padding: 22px 26px; }
+  .key ul { margin: 0; padding-left: 1.2em; }
+  .key li + li { margin-top: 8px; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+  .item strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+  .item span { color: var(--muted); }
+  ol.steps { margin: 0; padding-left: 1.3em; }
+  ol.steps li + li { margin-top: 8px; }
+  .said { background: var(--quote); border-radius: 10px; padding: 12px 16px; margin: 10px 0 0; font-style: italic; }
+  .said b { font-style: normal; }
+  .note { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; }
+  .note ul { margin: 0; padding-left: 1.2em; }
+  .note li + li { margin-top: 6px; }
+  a { color: var(--accent); }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .key, .item { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Idea Board: zooming fixed, and BeeZilla sees what you see</h1>
+    <p class="lede">Your two asks from 21 November, both built, tested and sent for review.</p>
+    <p class="updated">Updated 23 November 2026</p>
+  </header>
+
+  <section class="key">
+    <h2>What matters</h2>
+    <ul>
+      <li><b>Zooming no longer throws things around or loses them.</b> A pinch anywhere on the board now zooms only the board, never the whole web page.</li>
+      <li><b>BeeZilla now knows what's on your board and where your pointer is.</b> Rest your pointer on a card, ask "what is this?", and it answers about that card.</li>
+      <li>Both are waiting for GumbyEnder's review before they go live: <a href="https://github.com/GumbyEnder/agent-relay/pull/354">zoom fix</a> and <a href="https://github.com/GumbyEnder/agent-relay/pull/359">BeeZilla sees what you see</a>. Nothing needed from you.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>1. Zooming the board</h2>
+    <p>What was going wrong: pinching over the board's top bar (where the Talk box sits), its tool column or its zoom buttons zoomed the <b>whole web page</b> instead of the board. The page jumped toward your fingers, parts went off screen, and pinching back on the board only zoomed the board, so the page stayed big.</p>
+    <ul class="items">
+      <li class="item"><strong>A pinch anywhere on the board zooms the board</strong><span>Over the cards, the top bar, the tools or the zoom buttons. The page itself never zooms from the board.</span></li>
+      <li class="item"><strong>Zoom follows your fingers exactly</strong><span>It used to overshoot slow pinches and lag behind quick ones.</span></li>
+      <li class="item"><strong>Phones and tablets: two fingers zoom</strong><span>Before, two fingers dragged cards around and the board never zoomed.</span></li>
+      <li class="item"><strong>BeeZilla doesn't pull the view away while you zoom</strong><span>New steps it draws wait a few seconds after you last zoomed or moved the board.</span></li>
+      <li class="item"><strong>Lost cards come back</strong><span>If the board would open showing nothing, it shows everything. Cards that drifted far away come back beside the rest. And if you ever zoom away from everything, a yellow button appears: "Your 5 cards are out of sight. Show them".</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>2. BeeZilla sees what you see</h2>
+    <p>Every message, typed or spoken, now tells BeeZilla what's on your board as you see it: what's in view, what each card is and says, what's under your pointer, what you're holding or dragging in from elsewhere on the page, what's selected, and how much is off screen. It's taken <b>the moment you start speaking</b> (or when you press send), so moving the mouse afterwards doesn't confuse it.</p>
+    <ul class="items">
+      <li class="item"><strong>"What is this?" · "What do I do with this?" · "How do I do that?" · "What's that one?"</strong><span>Answered about the card you mean. It only asks "which one?" when your pointer sits right between two cards.</span></li>
+      <li class="item"><strong>"Make this bigger"</strong><span>The board zooms onto that card.</span></li>
+      <li class="item"><strong>"Make this darker" on one of your pictures</strong><span>Changes that picture, not just the newest one.</span></li>
+      <li class="item"><strong>Nothing piles up</strong><span>The board view goes with each message only; it isn't saved into your conversation.</span></li>
+    </ul>
+    <p>From the real test, with an AI answering:</p>
+    <p class="said"><b>Pointer on a recipe note, typed "what is this?"</b><br>"Grandma's lemon drizzle cake recipe: 200 g butter, 200 g sugar, 4 eggs, 2 lemons, baked for 45 minutes at 180 °C."</p>
+    <p class="said"><b>Holding the shopping list while starting to speak, "what do I do with this?"</b><br>"Use it to buy the lemons, caster sugar, and icing sugar needed for the lemon drizzle cake…"</p>
+  </section>
+
+  <section>
+    <h2>How to try it, once it's live</h2>
+    <ol class="steps">
+      <li>Open Talk and put a few cards on the Idea Board.</li>
+      <li>Pinch anywhere on the board, including over the top bar. Only the board zooms.</li>
+      <li>Rest your pointer on a card and type "what is this?". BeeZilla names it.</li>
+      <li>Press Talk to BeeZilla, hold a card with the mouse and say "what do I do with this?". It answers about the card you're holding.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>How it was checked</h2>
+    <p>On a real copy of BeeZilla, signed in: 18 zoom checks and 11 "what is this" checks all passed (the second set twice in a row, with a real AI answering), plus all of BeeZilla's own automatic tests. The zoom fix has also passed GitHub's check.</p>
+  </section>
+
+  <section class="note">
+    <h2>Not done yet</h2>
+    <ul>
+      <li>Neither is live until GumbyEnder approves. The second one builds on the zoom fix, so the zoom fix goes in first.</li>
+      <li>BeeZilla gets an exact description of the board, not a picture of it (you said a clear understanding is enough). A picture could be added later for questions like "does this look right?".</li>
+      <li>Speaking was tested with the same signals the microphone sends, not with a real voice.</li>
+      <li>Phones have no hover, so there "this" means the card you last touched, held or selected.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
