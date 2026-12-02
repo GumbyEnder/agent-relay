@@ -889,13 +889,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // TEXT turns await it (the brief must be right in the same render), but on
   // a fast model rather than the reply model.
   const extractStarted = Date.now();
+  // Its own wall time, taken where it settles. `extractMs` used to be read off
+  // this clock again AFTER the reply, so a 21s reply surfaced as 21s of "slot
+  // extraction" and named the wrong cause for the turn's latency (#540).
+  let extractSettledMs: number | null = null;
+  let extractHeadStartMs = 0;
   // Owner's own turns, newest last. Bounded so the extractor stays a small task.
   const ownerTurns = history
     .filter((h) => h.role === "user" && typeof h.content === "string")
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns);
+  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns).then((found) => {
+    extractSettledMs = Date.now() - extractStarted;
+    return found;
+  });
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     for (const [slotId, val] of Object.entries(found)) {
@@ -920,7 +928,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     // The art pre-pass runs inside this clock (a 20s draw used to be reported
     // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    extractHeadStartMs = Math.max(0, Date.now() - extractStarted - artMs);
+    extractMs = extractSettledMs !== null ? Math.max(0, extractSettledMs - artMs) : extractHeadStartMs;
   }
 
   // ── A fact they asked to remember (CR-18) ──────────────────────────
@@ -3236,9 +3245,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else {
       void extractPromise.then(mergeExtracted).catch(() => {});
     }
-    // The art pre-pass runs inside this clock (a 20s draw used to be reported
-    // as 20s of slot extraction). Name it separately.
-    extractMs = Math.max(0, Date.now() - extractStarted - artMs);
+    // Only the extractor's own time. This block used to re-read the clock after
+    // the reply (and the tool loop), which reported the reply wait as extraction (#540).
+    extractMs = extractSettledMs !== null ? Math.max(0, extractSettledMs - artMs) : extractHeadStartMs;
   }
 
   // ── Does THIS turn deliver something? ──────────────────────────────

@@ -165,7 +165,11 @@ try {
 
 console.log("the server names the art time separately:");
 expect("artMs is declared", /let artMs = 0;/.test(server), true);
-expect("artMs is subtracted from extractMs", /Date\.now\(\) - extractStarted - artMs/.test(server), true);
+// #540: extractMs is the extractor's own wall time, taken where it settles —
+// never re-read off the clock after the reply, which reported the reply wait
+// (and the tool loop) as extraction.
+expect("extractMs comes from where the extractor settled", /extractSettledMs = Date\.now\(\) - extractStarted/.test(server), true);
+expect("extractMs is never re-read after the reply", /extractMs = Math\.max\(0, Date\.now\(\) - extractStarted/.test(server), false);
 expect("artMs is in the timings", /timings: \{\s*extractMs,\s*artMs,/.test(server), true);
 expect("a failed draw names the real error", /artRefusal && \(deniesImageCapability/.test(server), true);
 
