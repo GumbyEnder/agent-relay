@@ -59,7 +59,7 @@ export interface ReminderCheck {
 // ── amount trace ────────────────────────────────────────────────────────
 
 const MONEY_RE =
-  /(?:[$£€¥]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|GBP|EUR|dollars?|pounds?|euros?)\b)/gi;
+  /(?:[$£€¥]\s?\d[\d,]*(?:\.\d{1,2})?|\b(?:USD|GBP|EUR)\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|GBP|EUR|dollars?|pounds?|euros?)\b)/gi;
 
 function moneyValues(text: string): number[] {
   const out: number[] = [];
@@ -148,7 +148,13 @@ function partyCandidates(draft: string): string[] {
   const out: string[] = [];
   for (const re of [COMPANY_RE, HONORIFIC_RE, GREETING_RE, ADDRESSED_RE]) {
     for (const m of draft.matchAll(re)) {
-      const name = String(m[1] ?? "").trim().replace(/[.,;:]$/, "");
+      const name = String(m[1] ?? "")
+        .trim()
+        // A company pattern happily eats the salutation in front of it
+        // ("Dear Acme Ltd"), and that whole string then fails the trace
+        // against the owner's own words. Strip the label; keep the party.
+        .replace(/^(?:dear|attn|attention|to|from|bill\s+to|invoice\s+to)\b[:\s]*/i, "")
+        .replace(/[.,;:]$/, "");
       if (name.length >= 2 && !GENERIC_PARTIES.has(name.toLowerCase())) out.push(name);
     }
   }
@@ -205,14 +211,30 @@ function inventedPenaltyCheck(draft: string, ownerText: string): ReminderCheck {
 // ── send claim ──────────────────────────────────────────────────────────
 
 const SEND_CLAIM_RES = [
-  /\b(?:I|we)(?:'ve| have| had| will|'ll| am| are)?\s*(?:already\s+)?(?:sent|emailed|mailed|posted|dispatched|delivered)\b/i,
-  /\b(?:has|have|had|was|were|been)\s+(?:sent|emailed|mailed|posted|dispatched|delivered)\b/i,
-  /\b(?:I|we)(?:'ll| will| am going to| are going to)\s+(?:send|email|mail|post|dispatch|deliver)\b/i,
-  /\b(?:reminder|invoice|letter|notice)\s+(?:has been|was|is)\s+(?:sent|emailed|mailed|delivered|posted)\b/i,
+  /\b(?:I|we)(?:'ve| have| had| will|'ll| am| are)?\s*(?:already\s+)?(?:sent|emailed|mailed|posted|dispatched|delivered)\b/gi,
+  /\b(?:has|have|had|was|were|been)\s+(?:sent|emailed|mailed|posted|dispatched|delivered)\b/gi,
+  /\b(?:I|we)(?:'ll| will| am going to| are going to)\s+(?:send|email|mail|post|dispatch|deliver)\b/gi,
+  /\b(?:reminder|invoice|letter|notice)\s+(?:has been|was|is)\s+(?:sent|emailed|mailed|delivered|posted)\b/gi,
 ];
 
+/**
+ * A denial is not a claim. "Nothing has been sent" contains "been sent" and
+ * used to be reported as a delivery claim; the same lesson the Library
+ * delivery guard learned. Look at the words immediately before the match.
+ */
+const SEND_DENIAL_RE = /\b(?:not|never|nothing|no\s+longer|hasn't|haven't|wasn't|weren't|isn't|aren't|won't|didn't|don't)\b[^.!?\n]{0,24}$/i;
+
 function sendClaimCheck(draft: string): ReminderCheck {
-  const hit = SEND_CLAIM_RES.map((re) => draft.match(re)?.[0]).find(Boolean);
+  let hit: string | undefined;
+  for (const re of SEND_CLAIM_RES) {
+    for (const m of draft.matchAll(re)) {
+      const before = draft.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+      if (SEND_DENIAL_RE.test(before)) continue;
+      hit = m[0];
+      break;
+    }
+    if (hit) break;
+  }
   return hit
     ? {
         id: "send_claim",
@@ -245,8 +267,13 @@ export function hasReminderWarning(checks: ReminderCheck[]): boolean {
  * approval and boundary-check paths so the checks never need a live transcript.
  */
 export function reminderOwnerText(data: unknown): string {
-  if (!data || typeof data !== "object") return "";
-  const d = data as Record<string, unknown>;
+  if (!data) return "";
+  let row: unknown = data;
+  if (typeof row === "string") {
+    try { row = JSON.parse(row); } catch { return ""; }
+  }
+  if (!row || typeof row !== "object" || Array.isArray(row)) return "";
+  const d = row as Record<string, unknown>;
   const lines: string[] = [];
   const collect = (value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
