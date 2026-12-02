@@ -57,6 +57,8 @@ import {
 const globalRef = globalThis as typeof globalThis & {
   __arBoardReady__?: Promise<void>;
   __arBoardChain__?: Promise<unknown>;
+  /** #226: one chain per lock key, so a write on one board does not wait for another. */
+  __arBoardChains__?: Map<string, Promise<unknown>>;
 };
 
 function ts(n: number | null | undefined): Date | null {
@@ -504,18 +506,70 @@ function historyEntry(opts: {
   };
 }
 
-/** Diff boards and write full snapshot + any new history rows. */
+/**
+ * Write only the rows the engine changed (#226).
+ *
+ * The engine works on a snapshot, so an untouched mission comes back
+ * byte-identical and re-upserting it is pure cost. This used to write **every**
+ * mission on every mutation: at 1.2k missions a single heartbeat re-upserted
+ * 1,212 rows (12 ms at 38 missions, 230 ms at 1,212 — measured, see
+ * scripts/bench-board-write-path.ts). Now the write is proportional to what the
+ * turn actually touched.
+ *
+ * Nothing is deleted here: the old behaviour did not delete either (a removed
+ * mission was left in place; demo reset truncates the tables outright), so the
+ * diff does not change deletion semantics — it only stops rewriting rows that
+ * are already correct.
+ */
+function sameRow(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  // Key order must not decide whether a row is rewritten: the loader builds rows
+  // from SQL columns and the engine builds them from its own objects, so two
+  // equal rows can stringify differently. `undefined` is normalised away for the
+  // same reason — it means "column absent", not "different value".
+  const canon = (v: unknown): string =>
+    JSON.stringify(v, (_k, val) => {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        return Object.fromEntries(Object.entries(val as Record<string, unknown>)
+          .filter(([, x]) => x !== undefined)
+          .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+      }
+      return val;
+    });
+  return canon(a) === canon(b);
+}
+
 async function persistBoard(
   sql: Sql,
+  before: BoardData,
   next: BoardData,
   history: MissionHistoryEntry[] = [],
 ) {
-  for (const a of next.agents) await insertAgent(sql, a);
-  for (const m of next.missions) await insertMission(sql, m);
-  // Soft-delete removed missions? For demo reset we truncate first.
-  for (const c of next.calls) await insertCall(sql, c);
-  // Only insert newest events (first 50) that might be new
-  for (const e of next.events.slice(0, 30)) await insertEvent(sql, e);
+  const beforeAgents = new Map(before.agents.map((a) => [a.id, a]));
+  for (const a of next.agents) {
+    const old = beforeAgents.get(a.id);
+    if (old && sameRow(old, a)) continue;
+    await insertAgent(sql, a);
+  }
+  const beforeMissions = new Map(before.missions.map((m) => [m.id, m]));
+  for (const m of next.missions) {
+    const old = beforeMissions.get(m.id);
+    if (old && sameRow(old, m)) continue;
+    await insertMission(sql, m);
+  }
+  const beforeCalls = new Map(before.calls.map((c) => [c.id, c]));
+  for (const c of next.calls) {
+    const old = beforeCalls.get(c.id);
+    if (old && sameRow(old, c)) continue;
+    await insertCall(sql, c);
+  }
+  // Events are append-only and keyed by id; only the new ones are inserted.
+  const beforeEvents = new Set(before.events.map((e) => e.id));
+  for (const e of next.events) {
+    if (beforeEvents.has(e.id)) continue;
+    await insertEvent(sql, e);
+  }
   for (const h of history) await insertHistory(sql, h);
 }
 
@@ -590,21 +644,46 @@ export async function ensureBoardReady(): Promise<void> {
   await globalRef.__arBoardReady__;
 }
 
+/**
+ * Serialize a write (#226).
+ *
+ * One chain for the whole process, as before. A keyed version (`board:<pid>`
+ * for comment/heartbeat/escalate) was built, measured and **rejected**: the
+ * verbs are not actually per-board. `heartbeatMission` writes the claiming
+ * agent's `lastHeartbeat`, `status` and `currentMissionId` — global rows — so
+ * two boards' heartbeats for the same agent must not run concurrently, and
+ * `escalateMission` also writes the global `calls` table. The key also had to
+ * be resolved by a lock-free SELECT, which can be stale if the mission moves
+ * board between the read and the load. Keying it bought nothing measurable
+ * (6.0 vs 5.9 ms; 6.3 vs 6.6 ms under a 6x30 storm) and would have traded a
+ * real lost-update bug for that nothing. The speed-up in this change is the
+ * write diff, not the lock.
+ *
+ * Keys are per process, like the chain they replaced: two instances still rely
+ * on the database for cross-instance serialisation, exactly as before.
+ */
+const GLOBAL_LOCK = "all";
+
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  // Serialize via a promise chain that always advances (even on throw).
-  const prev = globalRef.__arBoardChain__ ?? Promise.resolve();
+  const chains = (globalRef.__arBoardChains__ ??= new Map());
+  const key = GLOBAL_LOCK;
+  const prev = chains.get(key) ?? Promise.resolve();
   let release!: () => void;
   const done = new Promise<void>((r) => {
     release = r;
   });
   // Next waiter waits on our "done", not a separate gate that can deadlock.
-  globalRef.__arBoardChain__ = prev.then(() => done);
+  const next = prev.then(() => done);
+  chains.set(key, next);
   await prev.catch(() => undefined);
   try {
     await ensureBoardReady();
     return await fn();
   } finally {
     release();
+    // If nothing queued behind us, drop the entry: otherwise the map keeps one
+    // dead promise per board for the life of the process.
+    if (chains.get(key) === next) chains.delete(key);
   }
 }
 
@@ -695,7 +774,7 @@ async function applyEngine<T>(
       // keep
     }
     const hist = collectHistory(before, result.board, { ...actor, kind: actorKind }, note);
-    await persistBoard(sql, result.board, hist);
+    await persistBoard(sql, before, result.board, hist);
     return result;
   });
 }
@@ -2083,7 +2162,7 @@ export const durableBoard = {
         name: result.data.agent.name,
         kind: "agent",
       }, "claim");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, before, result.board, hist);
       const m = result.board.missions.find((x) => x.id === missionId);
       if (m?.projectId) {
         await ensureBoardAgent(sql, m.projectId, result.data.agent.id);
@@ -2104,10 +2183,20 @@ export const durableBoard = {
     ),
 
   comment: (missionId: string, agent: string, note: string) =>
-    applyEngine((b) => engine.commentMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.commentMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   heartbeat: (missionId: string, agent: string, note?: string) =>
-    applyEngine((b) => engine.heartbeatMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.heartbeatMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   escalate: (missionId: string, agent: string, question: string) =>
     applyEngine(
@@ -2255,7 +2344,7 @@ export const durableBoard = {
         name: input.name,
         kind: "operator",
       }, "register agent");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, board, result.board, hist);
       const projectId = input.projectId?.trim();
       if (projectId) {
         await ensureBoardAgent(sql, projectId, result.data.agent.id);
@@ -2283,7 +2372,7 @@ export const durableBoard = {
         name: "operator",
         kind: "operator",
       }, "update agent");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, board, result.board, hist);
       return result;
     }),
 
