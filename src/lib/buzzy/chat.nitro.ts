@@ -2771,14 +2771,14 @@ export default defineEventHandler(async (event) => {
         });
         if (result.ok && result.reply) {
           const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job.id, "draft created: " + draftId, "weekly");
+          await markScheduledRun(sql, job.id, "draft created: " + draftId, job.cadence);
           results.push({ id: job.id, draftId });
         } else {
-          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), "weekly");
+          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), job.cadence);
           results.push({ id: job.id, error: result.error ?? "unknown" });
         }
       } catch (err) {
-        await markScheduledRun(sql, job.id, "run threw: " + String(err), "weekly");
+        await markScheduledRun(sql, job.id, "run threw: " + String(err), job.cadence);
         results.push({ id: job.id, error: String(err) });
       }
     }

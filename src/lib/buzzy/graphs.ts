@@ -362,7 +362,7 @@ export async function loadGraph(userId: string, id: string, sqlIn?: Sql): Promis
       spec,
       thumbAssetId: g.thumb_asset_id,
       nodes: spec.nodes.map((n) => ({
-        key: n.id, kind: n.type, title: n.name, config: n.config, x: n.x, y: n.y,
+        key: n.id, kind: n.type === "approval" ? "gate" : n.type, title: n.name, config: n.config, x: n.x, y: n.y,
       })),
       edges: spec.edges.map((e) => ({
         from: e.from.node,
