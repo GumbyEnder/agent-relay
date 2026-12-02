@@ -3352,16 +3352,22 @@
       row.appendChild(speak);
       row.appendChild(el("span", "wb-ed-note", "BeeZilla follows your edits from your next message."));
       editor.appendChild(row);
-      editor.addEventListener("submit", function (e) {
-        e.preventDefault();
-        if (!nodes[c.id]) { closeEditor(); say("That card was removed, so the edit has nowhere to go."); return; }
+      editor._commit = function () {
+        if (!nodes[c.id]) return;
+        var title = t.value.trim().slice(0, 140) || c.title;
+        var text = b.value.slice(0, 4000);
+        if (title === c.title && text === (c.body || "")) return;
         snapshot();
-        c.title = t.value.trim().slice(0, 140) || c.title;
-        c.body = b.value.slice(0, 4000);
+        c.title = title;
+        c.body = text;
         c.user = true;          // the person's own words now: sent with their next message
         fillCard(nodes[c.id], c);
         drawLinks();
         persist();
+      };
+      editor.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (!nodes[c.id]) { closeEditor(); say("That card was removed, so the edit has nowhere to go."); return; }
         closeEditor();
         nodes[c.id].focus({ preventScroll: true });
       });
@@ -3376,7 +3382,7 @@
     }
     function closeEditor(keepId) {
       stopDictation();
-      if (editor) { editor.remove(); editor = null; }
+      if (editor) { if (editor._commit) editor._commit(); editor.remove(); editor = null; }
       // A step made by letting go of a line on empty board, then left blank: gone again
       // (unless it is the card whose editor is opening now).
       if (keepId && keepId === blankStep) return;
@@ -4192,6 +4198,10 @@
     function duplicateSelected() {
       var list = state.cards.filter(function (c) { return selected[c.id] && c.id !== CHAT_ID; });
       if (!list.length) return;
+      if (list.some(function (c) { return c.state === "running" && c.body === "Adding to your Library…"; })) {
+        say("Wait until the file finishes uploading before duplicating it.");
+        return;
+      }
       snapshot();
       var map = {};
       var fresh = {};
@@ -4206,7 +4216,12 @@
         renderCard(copy);
         fresh[copy.id] = true;
       });
-      state.links.slice().forEach(function (l) { if (map[l.from] && map[l.to]) state.links.push({ id: uid(), from: map[l.from], to: map[l.to], fc: l.fc, tc: l.tc }); });
+      state.links.slice().forEach(function (l) {
+        if (!map[l.from] || !map[l.to]) return;
+        var copy = Object.assign({}, l, { id: uid(), from: map[l.from], to: map[l.to] });
+        delete copy.fresh;
+        state.links.push(copy);
+      });
       selected = fresh;
       drawLinks(); paintSelection(); refreshHint(); persist();
     }
@@ -4342,6 +4357,8 @@
 
     // A file from the computer goes to the person's Library first, then onto the board.
     function uploadFiles(files, at) {
+      var omitted = Array.prototype.slice.call(files || [], 12);
+      if (omitted.length) say("Not added (12 files at a time): " + omitted.map(function (f) { return f.name || "unnamed file"; }).join(", "), 12000);
       Array.prototype.slice.call(files || [], 0, 12).forEach(function (f, i) {
         var spot = { x: at.x + i * 24, y: at.y + i * 24 };
         var card = addCard({ title: f.name, contentType: f.type, state: "running", body: "Adding to your Library…" }, spot);
@@ -6053,6 +6070,7 @@
       status: paintSync,
     };
     function leaving() {
+      if (window.BeeZillaBoardNodes) window.BeeZillaBoardNodes.flush();
       if (saveTimer) writeNow();
       if (state.sync.dirty && !eng.off) push(eng, true);
     }

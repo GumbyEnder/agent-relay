@@ -215,6 +215,7 @@
     <button id="clear" title="Clear the canvas">Clear canvas</button>
     <button id="save">Save</button>
     <span id="savedFlag" style="font-size:.76rem;align-self:center"></span>
+    <span id="saveError" role="alert" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></span>
     <button id="shot" title="Download a PNG of the board, paper colour included. Tick Canvas… › None (see-through) for a PNG with no background">Export PNG</button>
     <button id="shotAlpha" title="Download a PNG with no background at all: the paper colour is left out, so every empty area is see-through">Export see-through PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
@@ -612,15 +613,33 @@
     function clearRaster() {
       ensureRaster().getContext("2d").clearRect(0, 0, rasterCv.width, rasterCv.height);
     }
+    var rasterPending = false, rasterGeneration = 0;
+    ["pointerdown", "pointerup", "pointermove", "click", "input", "keydown", "paste", "drop"].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        if (rasterPending && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
+      }, true);
+    });
     function loadRaster(url) {
+      var generation = ++rasterGeneration;
       doc.raster = url || null;
       ensureRaster();
       var g = rasterCv.getContext("2d");
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, rasterCv.width, rasterCv.height);
+      rasterPending = !!url;
       if (!url) { paint(); return; }
       var im = new Image();
-      im.onload = function () { g.drawImage(im, 0, 0, doc.w, doc.h); paint(); };
+      im.onload = function () {
+        if (generation !== rasterGeneration) return;
+        g.drawImage(im, 0, 0, doc.w, doc.h);
+        rasterPending = false;
+        paint();
+        if (pendingSave) { pendingSave = false; flushSave(); }
+      };
+      im.onerror = function () {
+        if (generation !== rasterGeneration) return;
+        setStatus("The pixel layer could not load. Reload the page before editing or saving.");
+      };
       im.src = url;
     }
     // Flatten the vector marks into the pixel layer. Called by every pixel tool, so
@@ -1175,6 +1194,8 @@
 
     // ── autosave ──────────────────────────────────────────────────────
     var saveTimer = null, saving = false, saveAgain = false;
+    var dirty = false, editVersion = 0, retryCount = 0, manualSave = false;
+    var retryDelays = [2000, 5000, 15000, 30000, 60000];
     // A board is posted whole on every autosave, so its size is not a detail. Measured
     // 2026-11-23: the route accepted a 48 MB board and stored it (50 MB up on every
     // pause in drawing, 50 MB back on every load). Shrink once, then refuse out loud —
@@ -1187,6 +1208,7 @@
       try { return new Blob([s]).size; } catch (e) { return s.length; }
     }
     function tooBig(bytes) {
+      dirty = true;
       var mb = (bytes / (1024 * 1024)).toFixed(1);
       limitNote = "";                    // this message replaces it
       setSaved(false);
@@ -1198,6 +1220,7 @@
     // board is "over the limit" — it is not; say the save was refused and leave the work on
     // screen. The size is included because a mismatched limit is the usual cause.
     function rejectedByServer(bytes) {
+      dirty = true;
       setSaved(false);
       var mb = (bytes / (1024 * 1024)).toFixed(1);
       setStatus("The server refused this save (" + mb + " MB, 413). The board is still here — try Save again, or Create the board as a file.");
@@ -1244,12 +1267,14 @@
     }
 
     function autoSave() {
+      dirty = true; editVersion++;
       if (!jobId) return;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(function () { flushSave(); }, 1200);
     }
     function flushSave() {
       if (!jobId) return;
+      if (rasterPending) { pendingSave = true; return; }
       // A save before the board has been read back is a write of the empty default
       // document over the saved marks — the exact overwrite this gate exists to stop.
       // Hold it; load() runs it once the real board is on screen.
@@ -1259,6 +1284,7 @@
       if (boardState === "unavailable") { boardNotLoaded(); return; }
       if (saving) { saveAgain = true; return; }
       saving = true;
+      var sentVersion = editVersion;
       var body;
       try {
         body = JSON.stringify({ action: "save", jobId: jobId, board: boardJson() });
@@ -1266,7 +1292,7 @@
         // A saver that wedges on one bad snapshot is worse than a failed save: it
         // silently stops persisting everything after it.
         saving = false; saveAgain = false;
-        setSaved(false);
+        dirty = true; setSaved(false);
         console.error("[sketch] board serialise failed:", e && e.message);
         setStatus("Could not serialise the board: " + e.message);
         return;
@@ -1310,15 +1336,32 @@
         // refusing, not the client cap, so it gets its own words.
         if (r.status === 413) { rejectedByServer(bytes); return; }
         if (!r.ok) throw new Error("save failed");
-        setSaved(true);
+        if (sentVersion === editVersion && !saveAgain) {
+          dirty = false; retryCount = 0; clearTimeout(saveTimer);
+          setSaved(true);
+        }
         // A note that the board was still over the limit (Remove background) is not true any
         // more once a save of it is accepted: say so instead of leaving the old instruction up.
+        var tookBack = false;
         if (limitNote) {
-          if (statusEl.textContent === limitNote) setStatus("Saved: the board is within the 8 MB save limit now.");
+          if (statusEl.textContent === limitNote) { setStatus("Saved: the board is within the 8 MB save limit now."); tookBack = true; }
           limitNote = "";
         }
+        // The Save button said "Saving board…": say when it landed. Autosaves stay quiet, so
+        // they never cover another message on the status line.
+        if (manualSave && sentVersion === editVersion && !saveAgain) {
+          manualSave = false;
+          if (!tookBack) setStatus("Board saved.");
+        }
       })
-        .catch(function () { setSaved(false); })
+        .catch(function () {
+          dirty = true; setSaved(false);
+          if (manualSave) setStatus("Not saved yet — BeeZilla keeps trying.");
+          var flag = document.getElementById("savedFlag");
+          if (flag) flag.textContent = "Not saved — retrying";
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(function () { flushSave(); }, retryDelays[Math.min(retryCount++, retryDelays.length - 1)]);
+        })
         .then(function () {
           saving = false;
           if (saveAgain) { saveAgain = false; flushSave(); }
@@ -1327,10 +1370,13 @@
     function setSaved(ok) {
       var el = document.getElementById("savedFlag");
       if (!el) return;
-      el.textContent = ok ? "Saved to project" : "Not saved — retrying";
+      clearTimeout(el._t);
+      el.textContent = ok ? "Saved to project" : "Not saved";
       el.style.color = ok ? "#6ee7a8" : "#ff6b6b";
-      if (ok) { clearTimeout(el._t); el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
+      document.getElementById("saveError").textContent = ok ? "" : "Save failed. Your changes are not saved.";
+      if (ok) { el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
     }
+    window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
     window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
     document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
     // Said once, and deliberately not "retrying": this page holds no read of the board,
@@ -1964,26 +2010,35 @@
       }
       return el;
     }
+    function imageSizeForOpen(width, height) {
+      var scale = Math.min(1, 4096 / Math.max(width, height));
+      return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+    }
     function flattenAll() {
-      if (!doc.strokes.length && !doc.images.length) { ensureRaster(); return; }
+      if (doc.images.some(function (im) { var el = imageEl(im.id, im.url); return !el || !el.complete || !el.naturalWidth; })) {
+        setStatus("A picture is still loading or could not be opened. Try again when it has loaded.");
+        return false;
+      }
+      if (!doc.strokes.length && !doc.images.length) { ensureRaster(); return true; }
       ensureRaster();
       var c = document.createElement("canvas");
       c.width = rasterCv.width; c.height = rasterCv.height;
       var g = c.getContext("2d");
       g.drawImage(rasterCv, 0, 0);
       orderSync();
-      doc.order.forEach(function (e) {
+      try { doc.order.forEach(function (e) {
         if (e.kind === "image") {
           var im = doc.images.find(function (x) { return x.id === e.id; });
           var el = im && imageEl(im.id, im.url);
           if (im && el && el.complete && el.naturalWidth) {
-            try { g.drawImage(el, im.x, im.y, im.w, im.h); } catch (err) { /* not decoded yet */ }
+            g.drawImage(el, im.x, im.y, im.w, im.h);
           }
           return;
         }
         var st = doc.strokes.find(function (x) { return x.id === e.id; });
         if (st) drawMark(g, st, false);
       });
+      } catch (err) { setStatus("A picture could not be drawn. Try again."); return false; }
       doc.strokes = [];
       doc.images = [];
       doc.order = [];
@@ -1991,6 +2046,7 @@
       selected = null;
       rasterCv = c;
       renderImages();
+      return true;
     }
     function pathFor(g, path, ox, oy) {
       g.beginPath();
@@ -2032,7 +2088,7 @@
     }
     function makeSelection(rect, path) {
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       sel = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, path: path || null, buf: captureSel(rect, path) };
       syncSelBar();
       paint();
@@ -2094,7 +2150,7 @@
       if (!sel) { setStatus("Nothing selected — drag a box first."); return; }
       copySel();
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       clearRegion(sel, sel.path);
       sel = null;
       paint(); autoSave(); syncSelBar();
@@ -2103,7 +2159,7 @@
     function deleteSel() {
       if (!sel) { deleteSelected(); return; }
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       clearRegion(sel, sel.path);
       sel = null;
       paint(); autoSave(); syncSelBar();
@@ -2112,7 +2168,7 @@
     function pasteSel() {
       if (!lastSelBuf) { setStatus("Copy something first, or paste an image from the clipboard."); return; }
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       if (sel) dropFloating();
       floating = { x: Math.round((doc.w - (lastSelBuf._w || lastSelBuf.width)) / 2),
                    y: Math.round((doc.h - (lastSelBuf._h || lastSelBuf.height)) / 2),
@@ -2125,7 +2181,7 @@
     function cropSel() {
       if (!sel) { setStatus("Select the area to keep, then Crop."); return; }
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       var x = Math.max(0, Math.round(sel.x)), y = Math.max(0, Math.round(sel.y));
       var w = Math.max(1, Math.round(Math.min(sel.w, doc.w - x))), h = Math.max(1, Math.round(Math.min(sel.h, doc.h - y)));
       var c = document.createElement("canvas");
@@ -2153,7 +2209,7 @@
     }
     function transformWhole(how) {
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       var c;
       if (how === "rot90" || how === "rot270") {
         c = document.createElement("canvas");
@@ -2216,7 +2272,7 @@
       if (!(sw > 0) || !(sh > 0)) { setStatus("Width and height must be positive."); return; }
       document.getElementById("transformPanel").classList.remove("on");
       if (!sel) {
-        snapshot(); flattenAll();
+        snapshot(); if (!flattenAll()) return;
         var t = transformed(rasterCv, doc.w, doc.h, sw, sh, kx, ky);
         doc.w = t.width; doc.h = t.height;
         rasterCv = t;
@@ -3071,6 +3127,18 @@
     }
 
     window.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && document.getElementById("transformPanel").classList.contains("on")) {
+        e.preventDefault();
+        document.getElementById("transformPanel").classList.remove("on");
+        document.getElementById("selResize").focus();
+        return;
+      }
+      if (e.key === "Escape" && cvPanel.classList.contains("on")) {
+        e.preventDefault();
+        cvPanel.classList.remove("on");
+        document.getElementById("canvasBtn").focus();
+        return;
+      }
       var tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -3092,7 +3160,7 @@
         else if (e.key === "a") { e.preventDefault(); selectAll(); }
         else if (e.key === "c") { e.preventDefault(); if (sel) copySel(); }
         else if (e.key === "x") { e.preventDefault(); if (sel) cutSel(); }
-        else if (e.key === "v") { e.preventDefault(); pasteSel(); }
+
         return;
       }
       if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(view.zoom * 1.25); return; }
@@ -3191,7 +3259,7 @@
       var w = Math.max(1, Math.min(8000, Math.round(Number(document.getElementById("cvW").value) || doc.w)));
       var h = Math.max(1, Math.min(8000, Math.round(Number(document.getElementById("cvH").value) || doc.h)));
       snapshot();
-      flattenAll();
+      if (!flattenAll()) return;
       var c = document.createElement("canvas");
       c.width = w; c.height = h;
       c.getContext("2d").drawImage(rasterCv, 0, 0);
@@ -3226,7 +3294,7 @@
           // Opening a picture replaces the canvas with it, the way Paint's Open does:
           // you are now editing that picture, not drawing on top of another board.
           snapshot();
-          var w = Math.min(im.naturalWidth || 1200, 4096), h = Math.min(im.naturalHeight || 800, 4096);
+          var size = imageSizeForOpen(im.naturalWidth || 1200, im.naturalHeight || 800), w = size[0], h = size[1];
           doc.w = w; doc.h = h;
           doc.strokes = []; doc.images = []; selectedStroke = null; selected = null;
           rasterCv = document.createElement("canvas");
@@ -3344,8 +3412,9 @@
     document.getElementById("save").addEventListener("click", function () {
       if (!jobId) { setStatus("This board is not attached to a project yet — Create once and it will be."); return; }
       clearTimeout(saveTimer);
+      manualSave = true;
+      setStatus("Saving board…");
       flushSave();
-      setStatus("Board saved.");
     });
 
     // The vector marks are already vectors — {tool, colour, width, points} — so an SVG

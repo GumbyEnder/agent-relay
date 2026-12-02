@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const s = readFileSync('public/buzzy/sketch.html', 'utf8');
+const f = s.slice(s.indexOf('function flattenAll()'), s.indexOf('function pathFor('));
+assert.match(f, /return false/, 'flattening refuses when a picture is unavailable');
+const resize = s.slice(s.indexOf('getElementById("cvApply").addEventListener'), s.indexOf('getElementById("cvBg").addEventListener'));
+assert.match(resize, /if \(!flattenAll\(\)\) return/, 'resize stops when flattening fails');
+console.log('resize protects images');
+import vm from 'node:vm';
+let ready = false, draws = 0;
+const image = {id:'pic',url:'url',x:0,y:0,w:2,h:2};
+const doc = {strokes:[],images:[image],order:[{kind:'image',id:'pic'}]};
+const canvas = {width:2,height:2,getContext(){return {drawImage(){draws++}}}};
+const ctx = vm.createContext({doc,rasterCv:canvas,ensureRaster(){},imageEl(){return {complete:ready,naturalWidth:ready?2:0}},setStatus(){},document:{createElement(){return canvas}},orderSync(){},drawMark(){},renderImages(){},selected:null,selectedStroke:null});
+vm.runInContext(f,ctx);
+assert.equal(ctx.flattenAll(),false);assert.equal(doc.images.length,1);
+ready=true;assert.equal(ctx.flattenAll(),true);assert.equal(doc.images.length,0);assert.equal(draws,2);
+console.log('pending picture survives flatten; ready picture is drawn');
