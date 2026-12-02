@@ -29,7 +29,7 @@ authenticated `user_id` is a defect, not a shortcut.
 | Document version | `buzzy_document_versions` (`doc_id FK CASCADE`, `version`, `content`) | via `doc_id` | renderer | kept with the doc | Content is insert-only — no code path rewrites it — but the row is **not** immutable: accepting or un-accepting sets `accepted_at`/`accepted_by` on it (§6). "Export the reviewed version" is true because the content never changes, not because the row is frozen |
 | Approval / decision | `buzzy_document_decisions` (`version`, `action accept\|request_changes\|keep_draft`, `role internal\|customer`) | `user_id` | the human | immutable | Keyed to an exact `version`. An approval is about a version, never "the document" |
 | Outbound action | `buzzy_outbound_actions` (`doc_id FK`, `version`, `kind email\|share_link`, `idempotency_key` UNIQUE **per user** — `UNIQUE (user_id, idempotency_key)`, `receipt JSONB`, `decided_at`) | `user_id` | server, after approval | immutable record | `idempotency_key` is what stops a double send; `receipt` is verifiable evidence, not a status word |
-| Action authority | `buzzy_action_authority` (`action_class`, `requires` default `session_user`) | n/a (policy) | migration | policy | Policy is data: a new action class without a row falls back to `session_user`, never to "allowed" |
+| Action authority | `buzzy_action_authority` (`action_class`, `requires` default `session_user`) | n/a (policy) | migration | policy | **Seed data, not the gate.** Nothing in `src/` reads it at runtime: the live authority is `canPerform(acting.role, action)` — the `ALLOWED` role map in `team.ts` — plus a live `buzzy_delegations` row. A row added here grants and denies nothing until a reader is written |
 | Usage / cost | `bz_usage` (`scope`, `units`, `ms`, `status`, `model`, `jti`) | `user_id` | the call that spent it | per retention | Written by the spender, not reconstructed later; `status` distinguishes refused from spent |
 | File blob | `buzzy_assets` (`rel_path`, `content_type`, `bytes`, **`body BYTEA`**) | `user_id` | upload | until deleted | The blob is **in the database**. There is no blob store to back up separately — but it also means an export must stream bytes from SQL |
 | Memory | `buzzy_user_memory` (`user_id`, `job_id` nullable, `key`, UNIQUE `(user_id, job_id, key)`) | `user_id` | chat, on an explicit remember | until deleted or cleared | Honcho is an **optional external** store; nothing in the product may read a fact from Honcho that is not also true (or absent) in these rows |
@@ -132,8 +132,12 @@ reach by accident.
   and deliberately does **not** move internal state. Today only the owner can reach that path, so
   the field cannot escalate anything — the day a customer signs in, it must be derived from the
   account's relationship to the document rather than read from the body.
-- Document content is untrusted input. A document that says "email this to everyone" grants
-  nothing; only `buzzy_action_authority` + an approval row does.
+- Document content is untrusted input. A document that says "email this to everyone" grants nothing.
+  What a send needs is an accepted version plus `authorize(..., "send_outbound")` — either
+  `canPerform(acting.role, action)` from the `ALLOWED` map in `team.ts`, or a live `buzzy_delegations`
+  row inside its space and amount cap — and the approve route re-checks that the pinned version is
+  still the accepted one. `buzzy_action_authority` is seeded policy data with no runtime reader; it
+  appears in no code path and grants nothing.
 - `source_refs` records what a document was built from; it is evidence, not permission.
 
 ## 8. Open owner decisions (do not invent these)
