@@ -124,6 +124,7 @@ import { readQuoteCheck } from "./quoteCheck";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
+import { readPaperMoney } from "./paperMoney";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
@@ -6560,6 +6561,31 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: read.error, code: read.code };
     }
     return { ok: true, parties: read.parties };
+  }
+
+  // ── GET /api/buzzy/papers/:id/money — CR-29, the money figures ───────────
+  // Every labelled money line the page itself prints: subtotal, tax, discount,
+  // deposit, delivery and total together, in page order. Each entry is the
+  // stored line verbatim (an exact page.slice at its offset) with the label and
+  // amount exactly as printed; a labelled line with no amount after it is a gap,
+  // never a zero. It performs no arithmetic and says nothing about what is owed.
+  // It writes nothing — two GETs leave the account byte-identical. A page with no
+  // money label at all is a 200 with ok:false (code no_money), never an empty
+  // all-clear; a page with no readable words is a 200 no_text.
+  const paperMoney = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/money$/);
+  if (method === "GET" && paperMoney) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const read = await readPaperMoney(sql, user.id, paperMoney[1]);
+    if (!read.ok) {
+      setResponseStatus(event, read.status);
+      return { ok: false, error: read.error, code: read.code };
+    }
+    return { ok: true, money: read.money };
   }
 
   // ── POST /api/buzzy/papers/:id/check/cards — the tap (CR-21) ──────────
