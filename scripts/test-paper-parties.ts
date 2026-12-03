@@ -11,7 +11,9 @@
  *      never become entries;
  *   4. "Between Smith and Sons and Acme Pty Ltd" is one clause, unsplit;
  *   5. "Name:" four lines below a signature label is taken; five lines below is
- *      not;
+ *      not — and a signature label whose value is only rules or dots
+ *      ("Signature: ______", "Signature: ........") follows the SAME rule, so
+ *      the printed name is the entry and the signature line is never a gap;
  *   6. thirteen labelled lines keep the first twelve, in page order, and say so;
  *   7. no labels is a 200 no_parties whose sentence covers labelled fields only
  *      (never "no one is named"); an all-instruction body is no_text; a CRLF body
@@ -83,6 +85,11 @@ const BETWEEN = ["Agreement", "Between Smith and Sons and Acme Pty Ltd"].join("\
 const NAME_4 = ["Signed by:", "alpha", "beta", "gamma", "Name: Jane Doe"].join("\n");
 const NAME_5 = ["Signed by:", "alpha", "beta", "gamma", "delta", "Name: Jane Doe"].join("\n");
 
+// CR-28b: a signature label carrying only rules or dots is the bare label.
+const RULE_UNDERSCORE = ["Signature: ______", "Name: J. Alvarez"].join("\n");
+const RULE_DOTTED = ["Signature: ........", "Name: J. Alvarez"].join("\n");
+const RULE_UNDERSCORE_5 = ["Signature: ______", "alpha", "beta", "gamma", "delta", "Name: J. Alvarez"].join("\n");
+
 const NO_LABELS = ["Fence repair quote", "Replace 12 panels and two posts", "Total: $4,800.00"].join("\n");
 const THIRTEEN = Array.from({ length: 13 }, (_, i) => `Client: Person ${i + 1}`).join("\n");
 
@@ -148,6 +155,28 @@ async function main() {
     scan(NAME_5).entries.length === 0 && scan(NAME_5).gaps.length === 1, JSON.stringify(scan(NAME_5)));
   check("name: a bare Name: elsewhere is not a party label",
     scan("Name: Jane Doe").entries.length === 0 && scan("Name: Jane Doe").gaps.length === 0, JSON.stringify(scan("Name: Jane Doe")));
+
+  // ── 5b. a rule/dot value on a signature label is the bare label ────────
+  const underscore = scan(RULE_UNDERSCORE);
+  check("signature: 'Signature: ______' takes the Name: line below",
+    names(RULE_UNDERSCORE).length === 1 && names(RULE_UNDERSCORE)[0] === "Name=J. Alvarez",
+    JSON.stringify(names(RULE_UNDERSCORE)));
+  check("signature: 'Signature: ______' is not reported as a gap",
+    underscore.gaps.length === 0, JSON.stringify(underscore.gaps));
+  check("signature: the underscore page's note is the signature-line sentence",
+    /the page prints this name on the signature line/.test(noteOf(RULE_UNDERSCORE)) &&
+      !/has no name printed after it/.test(noteOf(RULE_UNDERSCORE)), noteOf(RULE_UNDERSCORE));
+
+  const dotted = scan(RULE_DOTTED);
+  check("signature: 'Signature: ........' takes the Name: line below",
+    names(RULE_DOTTED).length === 1 && names(RULE_DOTTED)[0] === "Name=J. Alvarez",
+    JSON.stringify(names(RULE_DOTTED)));
+  check("signature: 'Signature: ........' is not reported as a gap",
+    dotted.gaps.length === 0, JSON.stringify(dotted.gaps));
+
+  check("signature: the same 4/5-line bound applies to a rule value (five lines is not taken)",
+    scan(RULE_UNDERSCORE_5).entries.length === 0 && scan(RULE_UNDERSCORE_5).gaps.length === 1,
+    JSON.stringify(scan(RULE_UNDERSCORE_5)));
 
   // ── 6. the cap keeps page order ────────────────────────────────────────
   const cap = scan(THIRTEEN);
