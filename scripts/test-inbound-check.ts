@@ -595,8 +595,12 @@ async function main() {
     /const paperWriteAsk = asksForPaperCards\(message\)/.test(serverSrc22) &&
       /paperOnJob && paperWriteAsk[\s\S]{0,200}write_paper_cards/.test(serverSrc22),
     "");
+  // The echo guard names every tool; the two paper tools must both be in it. Asserted
+  // by name rather than by adjacency, so an added tool cannot turn this red.
+  const echoLine = (serverSrc22.match(/const TOOL_ECHO = [^\n]*/) ?? [""])[0];
   check("a tool echo is caught, and the board card is named",
-    /check_paper\|write_paper_cards/.test(serverSrc22) &&
+    /\bcheck_paper\b/.test(echoLine) &&
+      /\bwrite_paper_cards\b/.test(echoLine) &&
       /write_paper_cards: "Put the tickets on the board"/.test(serverSrc22));
 
   console.log(`\n${failures === 0 ? "all checks passed" : failures + " FAILED"}`);

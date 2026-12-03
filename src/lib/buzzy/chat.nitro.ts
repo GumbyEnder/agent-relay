@@ -122,6 +122,7 @@ import { cleanFilename, deletePaper, latestPaper, paperForConversation, savePape
 import { inboundCheck, inboundWriteCards } from "./inboundCheck";
 import { readQuoteCheck } from "./quoteCheck";
 import { readPaperChanges } from "./paperChanges";
+import { readTimeCheck } from "./timeCheck";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
@@ -6508,6 +6509,31 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: compared.error, code: compared.code };
     }
     return { ok: true, change: compared.change };
+  }
+
+  // ── GET /api/buzzy/papers/:id/time-check — CR-27, the clock check ────────
+  // The dates the page itself states: offer expiry, start, notice, payment due,
+  // defects, acceptance window. Each finding is the stored line verbatim (an
+  // exact page.slice at its offset) with the date the module read and how that
+  // date sits against today. `expired` is a comparison, not a verdict; a stated
+  // duration with no anchor date on the page is needs_a_date, never a guess.
+  // It writes nothing — two GETs leave the account byte-identical. A page with
+  // no clock language is a 200 with ok:false (code no_dates), never an empty
+  // all-clear.
+  const paperTimeCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/time-check$/);
+  if (method === "GET" && paperTimeCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const timed = await readTimeCheck(sql, user.id, paperTimeCheck[1]);
+    if (!timed.ok) {
+      setResponseStatus(event, timed.status);
+      return { ok: false, error: timed.error, code: timed.code };
+    }
+    return { ok: true, check: timed.check };
   }
 
   // ── POST /api/buzzy/papers/:id/check/cards — the tap (CR-21) ──────────
