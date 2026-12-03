@@ -26,6 +26,7 @@ import { CALCULATE_TOOL } from "./calc";
 import { PLAN_DATES_TOOL } from "./planDates";
 import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { COMPARE_PAPER_VERSIONS_TOOL } from "./paperChanges";
+import { CHECK_PAPER_DATES_TOOL } from "./timeCheck";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
@@ -197,6 +198,21 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     // no egress and no model call — it only reads two stored bodies.
     name: "compare_paper_versions",
     schema: COMPARE_PAPER_VERSIONS_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
+  },
+  {
+    // CR-27: the dates the page itself states — expiry, start, notice, payment
+    // due, defects, acceptance window. Same gate as check_paper (a paper on the
+    // job), read-only and free, no egress and no model call: it reads one stored
+    // body and compares a stated date against today.
+    name: "check_paper_dates",
+    schema: CHECK_PAPER_DATES_TOOL,
     gate: "paper",
     offered: true,
     timeoutMs: 4000,
