@@ -93,6 +93,7 @@ export const STARTERS: Starter[] = [
       "Supplied facts stay as supplied — no invented numbers",
       "Scope and exclusions agree with each other",
       "Unknowns are named, not fabricated",
+      "A delivery day, cadence or working-day convention the owner did not state stays one bracketed placeholder — [Delivery date] — never \"the fifth business day\"",
     ],
     boundary: "Not legal advice. No fabricated offer or contract acceptance — you approve the final scope.",
     firstQuestion: "Who is this proposal for, and what do they need to decide?",
