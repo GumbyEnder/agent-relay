@@ -23,7 +23,7 @@
  */
 
 import { datesIn, dateTraced, partyCandidates } from "./overdueReminder";
-import { ownerAssignedCheck } from "./ownerCoverage";
+import { ownerAssignedCheck, isNumberedSectionHeading } from "./ownerCoverage";
 
 export interface HandoverDiscoveryQuestion {
   id: string;
@@ -70,7 +70,10 @@ function numberedSteps(draft: string): NumberedStep[] {
   const out: NumberedStep[] = [];
   for (const raw of draft.split(/\n/)) {
     const m = raw.match(/^\s*(\d+)[.)]\s+(\S.*)$/);
-    if (m) out.push({ n: Number(m[1]), text: m[2] });
+    // "1. Process Sequence and Ownership" carries the same marker as a numbered
+    // step but is a section heading; counting it made a clean 1..4 sequence read
+    // as a duplicate on the #201 complete walk.
+    if (m && !isNumberedSectionHeading(raw)) out.push({ n: Number(m[1]), text: m[2] });
   }
   return out;
 }
@@ -248,18 +251,34 @@ const NOT_A_VALUE = new Set([
   "your", "our", "their", "this", "that", "same", "shared",
 ]);
 
+/** Every literal value candidate on a credential line: the token after the
+ * marker and any parenthesised token carrying a digit or symbol. A bracket is
+ * already the correct placeholder and is ignored. */
+function credentialValues(raw: string): string[] {
+  const text = raw.replace(/\[[^\]\n]*\]/g, " ");
+  const out: string[] = [];
+  // Only the text AFTER the credential word can carry its value. Scanning the
+  // whole line read a step's ": Marcus" as the password on the complete walk.
+  const kindAt = text.search(CREDENTIAL_KIND_RE);
+  const tail = kindAt >= 0 ? text.slice(kindAt) : text;
+  const m = tail.match(VALUE_AFTER_MARKER_RE);
+  if (m) {
+    const token = m[1].replace(/[.,;:]+$/, "");
+    if (!NOT_A_VALUE.has(token.toLowerCase())) out.push(token);
+  }
+  for (const p of text.matchAll(/\(([A-Za-z0-9!@#$%^&*_+=/.-]*[0-9!@#$%^&*_+=/.-][A-Za-z0-9!@#$%^&*_+=/.-]{5,})\)/g)) {
+    if (!NOT_A_VALUE.has(p[1].toLowerCase())) out.push(p[1]);
+  }
+  return [...new Set(out)];
+}
+
 /** A literal credential value written in the line — not a location reference. */
-function literalCredential(raw: string): { kind: string } | null {
+function literalCredential(raw: string): { kind: string; values: string[] } | null {
   const kind = raw.match(CREDENTIAL_KIND_RE)?.[1]?.toLowerCase().replace(/\s+/g, " ");
   if (!kind) return null;
-  // A bracketed placeholder is the correct shape, not a written secret.
-  const text = raw.replace(/\[[^\]\n]*\]/g, " ");
-  const value = text.match(VALUE_AFTER_MARKER_RE)?.[1]?.toLowerCase().replace(/[.,;:]+$/, "");
-  if (!value || NOT_A_VALUE.has(value)) return null;
-  // "The password is in the password manager under Site Ops" names the place,
-  // not the secret — that is the shape the boundary asks for.
-  if (LOCATION_RE.test(raw)) return null;
-  return { kind };
+  const values = credentialValues(raw);
+  if (!values.length) return null;
+  return { kind, values };
 }
 
 function stripLiteralCredentials(draft: string): { text: string; notes: string[]; settled: string[] } {
@@ -272,10 +291,13 @@ function stripLiteralCredentials(draft: string): { text: string; notes: string[]
       out.push(raw);
       continue;
     }
-    const replaced = raw.replace(
-      /(?:is|:|=|—|–|-)\s*[A-Za-z0-9!@#$%^&*_+=/.-]{4,}/,
-      (m) => `${m.match(/^(?:is|:|=|—|–|-)/)?.[0] ?? ":"} [Credential — state where it lives, never the value]`,
-    );
+    // Replace EVERY occurrence of the value: the #201 contradictory walk wrote
+    // the password twice on one line (after "is" and again in parentheses), and
+    // replacing only the first left the secret in the exported document.
+    let replaced = raw;
+    for (const value of hit.values) {
+      replaced = replaced.split(value).join("[Credential — state where it lives, never the value]");
+    }
     out.push(replaced);
     notes.push(
       `- [To confirm (credential): a ${hit.kind} value was written in this draft and has been removed. State where it lives — never the value — before this goes out.]`,
@@ -387,8 +409,17 @@ function personCandidates(draft: string): string[] {
   return [...new Set(out)];
 }
 
-const DECISION_CLAIM_RE =
-  /\b(?:decided|agreed|approved|confirmed|signed\s+off|authori[sz]ed|attended|were\s+present|was\s+present|joined|everyone\s+agreed|all\s+(?:agreed|present))\b/i;
+/**
+ * "approved"/"confirmed" shape: the word must act as a verb ("approved a
+ * two-week extension", "confirmed by the board"), not modify a noun
+ * ("confirmed orders"). The adjectival form made a clean handover warn.
+ */
+const APPROVAL_VERB_RE =
+  /\b(?:approved|confirmed)\b(?=\s+(?:a|an|the|that|this|to|by|on|for|in|at|\d)|[.,;!?]|$)/i;
+const DECISION_CLAIM_RE = new RegExp(
+  `\\b(?:decided|agreed|signed\\s+off|authori[sz]ed|attended|were\\s+present|was\\s+present|joined|everyone\\s+agreed|all\\s+(?:agreed|present))\\b|${APPROVAL_VERB_RE.source}`,
+  "i",
+);
 
 const TRACE_STOP = new Set([
   "the", "and", "for", "with", "that", "this", "from", "into", "your", "their",

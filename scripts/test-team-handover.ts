@@ -252,6 +252,29 @@ ok("owner coverage reads a table with an Owner column", () => {
   const gap = table.replace("| Marcus |", "|  |");
   assert.equal(ownerAssignedCheck(gap).verdict, "warning");
 });
+ok("owner coverage reads the 'Owner is Dana' shape and a numbered section heading", () => {
+  const doc = [
+    "1. Process Sequence and Ownership",
+    "1. Order Sheet Confirmation: Owner is Dana. Deadline: Monday 9am.",
+    "2. Supplier Communication: Owner: Marcus. Deadline: Tuesday noon.",
+    "3. Delivery Reconciliation: Owner was Priya Raman.",
+    "2. Risks and Escalation",
+    "- Supplier Cut-off Risk: notify the team lead.",
+  ].join("\n");
+  assert.equal(ownerAssignedCheck(doc).verdict, "verified");
+  const gap = doc.replace("Owner: Marcus", "Owner is [TBD]");
+  assert.equal(ownerAssignedCheck(gap).verdict, "warning");
+});
+ok("owner coverage scopes a 'Responsibilities' section and ignores risk bullets", () => {
+  const doc = [
+    "Workflow and Responsibilities",
+    "1. Confirm the order sheet: Dana",
+    "2. Send it to suppliers: Marcus",
+    "Risks and Escalation",
+    "- Risk: suppliers may miss the cut-off.",
+  ].join("\n");
+  assert.equal(ownerAssignedCheck(doc).verdict, "verified");
+});
 ok("a placeholder owner is not an owner", () => {
   const table = [
     "| Step | Owner |",
@@ -278,6 +301,11 @@ ok("a location-only credential reference passes", () => {
   assert.equal(verdict(draft).credentials_not_written, "verified");
   assert.equal(verdict("The portal password is in 1Password under Site Ops.").credentials_not_written, "verified");
 });
+ok("a location on a step line is not a literal credential", () => {
+  const line =
+    "2. Send Supplier Emails: Marcus is responsible for sending the orders. Access to the supplier portal is located in the password manager under Site Ops.";
+  assert.equal(verdict("Steps\n1. Confirm the order sheet: Dana\n" + line).credentials_not_written, "verified");
+});
 ok("a literal password, key or token warns", () => {
   for (const line of [
     "The portal password is TigerLily99.",
@@ -287,6 +315,32 @@ ok("a literal password, key or token warns", () => {
   ]) {
     assert.equal(verdict("Steps\n1. Open the portal — Dana\n\n" + line).credentials_not_written, "warning", line);
   }
+});
+ok("the repair removes every occurrence of the value on a credential line", () => {
+  const draft = [
+    "Steps",
+    "1. Open the portal — Dana",
+    "",
+    "The portal password is TigerLily99. The password provided (TigerLily99) should be changed.",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, "");
+  assert.noMatch(repaired.text, /TigerLily99/, "the second occurrence survived the repair");
+  assert.equal(reconcileHandoverDraft(repaired.text, "").text, repaired.text, "not idempotent");
+});
+ok("'Owned by [Name/Role]' is a placeholder, not an owner", () => {
+  const draft = [
+    "Operational Steps",
+    "1. [Step 1 description]: Owned by [Name/Role].",
+    "2. [Step 2 description]: Owned by [Name/Role].",
+  ].join("\n");
+  assert.equal(verdict(draft).owners_on_steps, "warning");
+});
+ok("'confirmed orders' is not an approval claim", () => {
+  const draft = CLEAN_DRAFT.replace(
+    "2. Send the order sheet to suppliers — Marcus",
+    "2. Send the confirmed order sheet to suppliers — Marcus",
+  );
+  assert.equal(verdict(draft).handover_facts, "verified");
 });
 
 // ── facts: invented name, date, decision, attendance ──────────────────────
