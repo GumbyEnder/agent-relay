@@ -548,7 +548,7 @@ export function reconcileProposalDraft(draft: string, ownerText = ""): { text: s
   return { text: money.text, settled };
 }
 
-const TECH_RE = /\b(?:mobile[- ]responsive|responsive|web\s?app|mobile\s?app|website|cms|wordpress|shopify|react|node\.?js|cloud|saas|api|dashboard|platform|integration)\b/gi;
+const TECH_RE = /\b(?:mobile[- ]responsive|responsive|web\s?app|mobile\s?app|website|cms|wordpress|shopify|react|node\.?js|cloud|saas|api|dashboard|platform|integration|software|database|portal|crm|erp)\b/gi;
 
 /**
  * An exclusion that names a technology the owner never mentioned is still an

@@ -410,6 +410,12 @@ ok("an exclusion that names a technology the owner never mentioned is dropped", 
   // A technology the owner did name is not an invention.
   const kept = reconcileProposalDraft(draft, owner + " It must not include inventory management software integration.").text;
   assert.match(kept, /inventory management software integration/i, "a supplied technology stays");
+  // The real missing walk produced "software implementation" (no "integration"),
+  // so "software" itself has to be a technology marker or the guard misses it.
+  const impl = draft.replace("software integration", "software implementation");
+  const fixedImpl = reconcileProposalDraft(impl, owner).text;
+  assert.noMatch(fixedImpl, /software implementation/i, "software without integration is still technology");
+  assert.match(fixedImpl, /physical stock audits/i, "the rest of the exclusion list stays");
 });
 ok("a clarifying sentence that excludes the clashing subject is dropped, not printed", () => {
   const draft = [
