@@ -6,7 +6,7 @@
  *
  *   1. blank /buzzy/talk          → no paper panel (the reported bug: it showed one)
  *   2. /buzzy/talk?job=<stale>    → the job's paper, and no "On <other job>" label
- *   3. paste a letter on a blank  → panel appears AND the address carries ?job=
+ *   3. Attach a paper on the bar → paste      → panel appears AND the address carries ?job=
  *   4. reload that address        → the panel is still there (reload-resume survives)
  *   5. New conversation           → panel gone, address clean
  *
@@ -76,12 +76,22 @@ check("opening the job shows its paper", s.panelHidden === false, JSON.stringify
 check("the paper is the seeded one (need to do my taxes)", /need to do my taxes|IRS/i.test(s.panelText), s.panelText);
 check("no 'On <other job>' label on the job's own sheet", !/On "/.test(s.panelText), s.panelText);
 
-// ── 3. paste a letter on a blank conversation → job in the address ──────
+// ── 3. Attach a paper on the bar → paste → job in the address ───────────
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
 await page.waitForTimeout(6000);
-await page.evaluate(() => { document.getElementById("paperDrop").classList.remove("hidden"); });
-await page.fill("#paperPaste", "Dear Landlord, the rent receipt for March is attached. Amount due $900 by the 5th.");
-await page.click("#paperRead");
+// CR-30: no forced-open. The Talk bar's "Attach a paper" is the only door to the card.
+const doorOpen = await page.evaluate(() => {
+  const t = document.getElementById("paperToggle");
+  const zone = document.getElementById("paperDrop");
+  if (!t || !zone || !zone.classList.contains("hidden")) return false;
+  t.click();
+  return !zone.classList.contains("hidden") && t.getAttribute("aria-expanded") === "true";
+});
+check("Attach a paper on the Talk bar opens the paper card", doorOpen);
+if (doorOpen) {
+  await page.fill("#paperPaste", "Dear Landlord, the rent receipt for March is attached. Amount due $900 by the 5th.");
+  await page.click("#paperRead");
+}
 await page.waitForTimeout(9000);
 s = await state();
 report.pasted = s;
