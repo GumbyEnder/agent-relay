@@ -15,7 +15,7 @@
   "build": {
     "appId": "ai.beezilla.desktop",
     "productName": "BeeZilla",
-    "electronVersion": "32.3.3",
+    "electronVersion": "42.11.16",
     "copyright": "BeeZilla",
     "directories": {
       "output": "../dist-desktop",
@@ -59,10 +59,14 @@
     ]
   },
   "devDependencies": {
-    "electron": "32.3.3",
+    "electron": "42.11.16",
     "electron-builder": "26.18.0"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
+  },
+  "overrides": {
+    "tar": "^8.1.0",
+    "minimatch": "^11.0.10"
   }
 }
