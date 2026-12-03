@@ -17,7 +17,7 @@
  * Exit codes: 0 pass, 1 failure (with the reason), 2 could not even start.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
@@ -28,6 +28,10 @@ const CANDIDATES = [
   join(ROOT, "dist-desktop/win-unpacked/resources/app"),
   join(ROOT, "dist-desktop/linux-unpacked/resources/app"),
   join(ROOT, "dist-desktop/mac/BeeZilla.app/Contents/Resources/app"),
+  // `desktop/dist.mjs stage` writes to desktop/stage, not <repo>/stage. Both are
+  // tried because the packaging output has moved once already and a smoke that
+  // silently reports "nothing to test" (exit 2) reads exactly like a pass in CI.
+  join(ROOT, "desktop/stage/app"),
   join(ROOT, "stage/app"),
 ].filter(Boolean);
 
@@ -133,19 +137,17 @@ try {
   // mattered: a different order (Capabilities before Sketch), different words
   // ("Capabilities", "Honey Drops"), Library opening a new tab, and a literal
   // "Sign in" for a signed-in reader.
-  const NAV_ORDER = [
-    ["talk", "Talk"],
-    ["library", "Library"],
-    ["memory", "Memory"],
-    ["experts", "Experts"],
-    ["recipes", "Recipes"],
-    ["sketch", "Sketch"],
-    ["studio", "Music studio"],
-    ["capabilities", "What BeeZilla can do"],
-    ["download", "Download"],
-    ["wallet", "Honey"],
-    ["publish", "Publish"],
-  ];
+  // Read the order from the row's own source of truth, not a copy of it. This
+  // list was hard-coded and had silently drifted — it was missing "orchestrate"
+  // while the served row (and nav.js) carried twelve links, so the smoke failed
+  // on a correct build. A copy of a canonical list is a bug with a delay fuse.
+  const navSrc = readFileSync(join(APP, "public/buzzy/nav.js"), "utf8");
+  const linksAt = navSrc.indexOf("var LINKS = [");
+  const linksBlock = linksAt === -1 ? "" : navSrc.slice(linksAt, navSrc.indexOf("];", linksAt));
+  const NAV_ORDER = [...linksBlock.matchAll(/\{ id: "([^"]+)", href: "[^"]*", label: "([^"]+)"/g)].map(
+    (m) => [m[1], m[2]],
+  );
+  if (NAV_ORDER.length < 5) fail(`nav.js LINKS did not parse (${NAV_ORDER.length} entries)`);
   const row = talk.body.slice(talk.body.indexOf('<nav id="bzNav"'));
   const rowEnd = row.indexOf("</nav>");
   const served = row.slice(0, rowEnd === -1 ? row.length : rowEnd);
