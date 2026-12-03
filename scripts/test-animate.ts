@@ -821,7 +821,11 @@ await ok("BeeZilla's own animated icon is the face at the top left: seven loopin
   const nav = readFileSync("public/buzzy/nav.js", "utf8");
   truthy(/faceSrc\(a\.querySelector\("img"\), FACE_DIR \+ "idle\.gif"\)/.test(nav), "every page starts with the idle face");
   truthy(/prefers-reduced-motion: reduce/.test(nav) && /toDataURL\("image\/png"\)/.test(nav), "less motion: the first frame, still");
-  truthy(/img\.getAttribute\("data-bz-face"\) === url && lessMotion\.matches\) img\.src = still;/.test(nav), "a still that finishes loading after motion is turned back on isn't shown (review fix)");
+  // A face marked to stand still (lists of conversations, 2026-12-02) is still whatever the setting;
+  // any other face is still only while less motion is asked for.
+  truthy(/img\.getAttribute\("data-bz-face"\) === url && wantsStill\(img\)\) img\.src = still;/.test(nav) &&
+    /function wantsStill\(img\) \{\s*return img\.hasAttribute\("data-bz-face-still"\) \|\| !!\(lessMotion && lessMotion\.matches\);\s*\}/.test(nav),
+    "a still that finishes loading after motion is turned back on isn't shown (review fix)");
   truthy(/lessMotion\.addEventListener\("change", refaceAll\)/.test(nav), "turned on or off while the page is open, the face follows at once (review fix)");
 });
 

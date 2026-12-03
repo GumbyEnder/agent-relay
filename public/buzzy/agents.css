@@ -112,6 +112,10 @@ html.bz-has-agents { scroll-padding-left: var(--bzag-w, 72px); }
   -webkit-user-drag: none;
   transition: filter 0.16s ease, opacity 0.16s ease;
 }
+/* BeeZilla's face is the animated top-left one (agents.js beeFace). Its pictures leave
+   see-through room around the head for the bob, so it is drawn larger to stand as tall in its
+   box as the other Zillas do in theirs. */
+img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 /* Not given a job yet: grey, and quiet, like a seat waiting for someone. */
 #bzAgents .is-unset .bzag-pic { filter: grayscale(1); opacity: 0.5; }
 #bzAgents .is-unset:hover .bzag-pic, #bzAgents .is-unset:focus-visible .bzag-pic { opacity: 0.8; }

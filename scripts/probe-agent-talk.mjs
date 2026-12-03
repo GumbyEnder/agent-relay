@@ -109,7 +109,9 @@ const newestTalk = () => page.evaluate(() => {
   if (!card) return null;
   const rows = [...card.querySelectorAll(".bz-talk-row")].map((r) => ({
     faces: r.querySelectorAll(".bz-faces .bzag-av").length,
-    pics: [...r.querySelectorAll(".bz-faces img")].map((i) => (i.getAttribute("src") || "").replace(/^.*\/zillas\//, "")),
+    // BeeZilla's face is the top-left one standing still (agents.js beeStill, PR #569), a drawn
+    // frame with no file name of its own: it is known by its mark.
+    pics: [...r.querySelectorAll(".bz-faces img")].map((i) => (i.hasAttribute("data-bz-bee-still") || i.hasAttribute("data-bz-bee-face") ? "bzilla" : (i.getAttribute("src") || "").replace(/^.*\/zillas\//, ""))),
     ring: !!r.querySelector(".bz-faces .bzag-ring"),
     text: r.innerText.replace(/\s+/g, " ").trim(),
   }));
@@ -177,7 +179,7 @@ check("while BeeZilla thinks, the conversation already shows both faces and the 
 let t = await newestTalk();
 check("the exchange is in the conversation: the agent's face with its question, BeeZilla's face with her answer",
   !!t && t.rows.length === 2 && t.rows[0].faces === 1 && t.rows[1].faces === 1 &&
-  t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].pics.some((p) => /^bee\.webp/.test(p)) &&
+  t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].pics.some((p) => p === "bzilla") &&
   new RegExp(`${bunnyName} asked BeeZilla`).test(t.rows[0].text) && /which day this week is free/i.test(t.rows[0].text) &&
   /BeeZilla answered/.test(t.rows[1].text) && /Fake model reply/.test(t.rows[1].text), t);
 check("it sits between the person's message and the reply it was asked for (and the live card is gone)", !!t && t.order[0] >= 0 && t.order[0] < t.order[1] && t.order[1] < t.order[2] && !t.live, t && { order: t.order, live: t.live });
@@ -202,13 +204,13 @@ const panelRow = async (agentId) => {
     return {
       talked: row.classList.contains("bzap-talked"),
       faces: row.querySelectorAll(".bz-faces .bzag-av").length,
-      pics: [...row.querySelectorAll(".bz-faces img")].map((i) => (i.getAttribute("src") || "").replace(/^.*\/zillas\//, "")),
+      pics: [...row.querySelectorAll(".bz-faces img")].map((i) => (i.hasAttribute("data-bz-bee-still") || i.hasAttribute("data-bz-bee-face") ? "bzilla" : (i.getAttribute("src") || "").replace(/^.*\/zillas\//, ""))),
       label: row.querySelector(".bz-faces")?.getAttribute("aria-label") || "",
     };
   }, sessionId);
 };
 let row = await panelRow(bunny.id);
-check("the agent's panel lists the session with both faces, its own first", !!row && row.talked && row.faces === 2 && /^bunny/.test(row.pics[0] || "") && row.pics.some((p) => /^bee\.webp/.test(p)), row);
+check("the agent's panel lists the session with both faces, its own first", !!row && row.talked && row.faces === 2 && /^bunny/.test(row.pics[0] || "") && row.pics.some((p) => p === "bzilla"), row);
 await shot("talk-2-agent-panel");
 row = await panelRow("bzilla");
 check("BeeZilla's panel lists it too, because she spoke in it", !!row && row.talked && row.faces === 2 && new RegExp(`${bunnyName} and BeeZilla`).test(row.label), row);
@@ -250,7 +252,7 @@ await send(`Please ask ${bunnyName} what is on its list today`);
 await waitForReply(n);
 t = await newestTalk();
 check("BeeZilla asking an agent by name shows her face with the question and the agent's with its answer",
-  !!t && t.rows[0].pics.some((p) => /^bee\.webp/.test(p)) && t.rows[1].pics.some((p) => /^bunny/.test(p)) &&
+  !!t && t.rows[0].pics.some((p) => p === "bzilla") && t.rows[1].pics.some((p) => /^bunny/.test(p)) &&
   new RegExp(`BeeZilla asked ${bunnyName}`).test(t.rows[0].text) && new RegExp(`${bunnyName} answered`).test(t.rows[1].text), t);
 await shot("talk-4-beezilla-asked-agent");
 
@@ -261,7 +263,7 @@ await send(`Please ask ${otherName} what receipts are missing`);
 await waitForReply(n);
 t = await newestTalk();
 check("one agent asks another directly: both agents' faces, no BeeZilla in between",
-  !!t && t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].ring && !t.rows[1].pics.some((p) => /^bee\.webp/.test(p)) &&
+  !!t && t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].ring && !t.rows[1].pics.some((p) => p === "bzilla") &&
   new RegExp(`${bunnyName} asked ${otherName}`).test(t.rows[0].text) && new RegExp(`${otherName} answered`).test(t.rows[1].text), t);
 await shot("talk-5-agent-asked-agent");
 

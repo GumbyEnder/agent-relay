@@ -456,7 +456,11 @@
         info.workers.forEach(function (w, i) {
           var b = el("button", "bzb-worker" + (i < 3 ? " is-top" : ""), { type: "button", "data-agent": w.id, title: w.name + (w.role ? ", " + w.role : "") });
           b.style.setProperty("--c", /^#[0-9a-fA-F]{6}$/.test(w.color) ? w.color : "#ffd40d");
-          b.appendChild(el("img", "", { src: /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(w.image) ? w.image : "/buzzy/zillas/bee.webp", alt: "", draggable: "false" }));
+          // BeeZilla is its top-left face here too (standing still, as in every list), never a
+          // second picture of it (agents.js).
+          var bee = w.id === "bzilla" && window.BeeZillaAgents && window.BeeZillaAgents.beeStill;
+          var pic = el("img", "", bee ? { alt: "", draggable: "false" } : { src: /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(w.image) ? w.image : "/buzzy/zillas/bee.webp", alt: "", draggable: "false" });
+          b.appendChild(bee ? window.BeeZillaAgents.beeStill(pic) : pic);
           b.appendChild(text("span", "", w.name));
           workers.appendChild(b);
         });

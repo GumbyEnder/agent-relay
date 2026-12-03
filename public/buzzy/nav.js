@@ -373,7 +373,12 @@
       "#bzSettings .bzs-name{font-size:15px;font-weight:600;color:#f2f2f2;word-break:break-word}",
       "#bzSettings .bzs-email{font-size:13px;color:#9a9a9a;margin-top:2px;word-break:break-all}",
       "#bzSettings .bzs-row{display:flex;align-items:center;justify-content:space-between;gap:10px}",
-      "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row{margin-top:12px}",
+      // Rows one under another keep the same 12px apart as the first row from the email
+      // (owner, 2026-12-02: "Your AI key touches Log out"), and a button or link keeps its
+      // words on one line while the words beside it wrap ("Your AI / key" stood two lines tall).
+      "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row,#bzSettings .bzs-row + .bzs-row{margin-top:12px}",
+      "#bzSettings .bzs-row > .bzs-btn,#bzSettings .bzs-row > a.bzs-link{flex:0 0 auto;white-space:nowrap}",
+      "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
       "#bzSettings a.bzs-link{color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}",
       "#bzSettings a.bzs-link:hover{text-decoration:underline}",
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
@@ -1457,10 +1462,15 @@
   var FACE_DIR = "/buzzy/brand/zilla-icon/";
   var lessMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   var stillFaces = Object.create(null);
+  // A face that always stands still (data-bz-face-still: a list of conversations shows many faces
+  // at once, and only the face at the top left and its twin in the agents strip move).
+  function wantsStill(img) {
+    return img.hasAttribute("data-bz-face-still") || !!(lessMotion && lessMotion.matches);
+  }
   function faceSrc(img, url) {
     if (!img) return;
     img.setAttribute("data-bz-face", url);
-    if (!lessMotion || !lessMotion.matches) { img.src = url; return; }
+    if (!wantsStill(img)) { img.src = url; return; }
     if (stillFaces[url]) { img.src = stillFaces[url]; return; }
     var pic = new Image();
     pic.onload = function () {
@@ -1473,8 +1483,8 @@
         still = c.toDataURL("image/png");
       } catch (_) { /* can't draw it: the picture as it is */ }
       stillFaces[url] = still;
-      // Still asked for less motion, and still this face (the setting can change while it loads).
-      if (img.getAttribute("data-bz-face") === url && lessMotion.matches) img.src = still;
+      // Still asked to stand still, and still this face (the setting can change while it loads).
+      if (img.getAttribute("data-bz-face") === url && wantsStill(img)) img.src = still;
     };
     pic.src = url;
   }

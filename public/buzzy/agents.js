@@ -216,7 +216,45 @@
   }
 
   // ── the faces ────────────────────────────────────────────────────────────
-  function avatar(a, px) {
+  // BeeZilla's face here is the animated one at the top left (nav.js BeeZillaFace; BeeZilla made
+  // it itself, brand/zilla-icon/README.md), never a second picture of it. The owner, 2026-12-02:
+  // "the BeeZilla logo on the top left and the BeeZilla … in the logo itself … those should be
+  // the same, and both should be animated properly." While you talk to BeeZilla it wears the
+  // top-left face's mood (working, talking…); while you talk to another agent, whose face is
+  // the top-left one then, BeeZilla rests (idle).
+  var FACE_DIR = "/buzzy/brand/zilla-icon/";
+  function beeFaceSrc() {
+    var dir = (window.BeeZillaFace && window.BeeZillaFace.dir) || FACE_DIR;
+    if (!root.hasAttribute("data-bz-agent")) {
+      var top = document.querySelector(".bz-brand img.bz-face");
+      var now = top && top.getAttribute("data-bz-face");
+      if (now && now.indexOf(dir) === 0) return now;
+    }
+    return dir + "idle.gif";
+  }
+  function beeFace(img) {
+    var src = beeFaceSrc();
+    img.setAttribute("data-bz-bee-face", "");
+    if (img.getAttribute("data-bz-face") === src) return img;
+    // nav.js draws the first frame for someone who asks for less motion.
+    if (window.BeeZillaFace) window.BeeZillaFace.set(img, src);
+    else { img.setAttribute("data-bz-face", src); img.src = src; }
+    return img;
+  }
+  function syncBeeFaces() {
+    Array.prototype.forEach.call(document.querySelectorAll("img[data-bz-bee-face]"), beeFace);
+  }
+  // In a list of conversations the same face stands still (its first frame, idle): only the top
+  // left and the strip move, not every row that BeeZilla spoke in.
+  function beeStill(img) {
+    var src = ((window.BeeZillaFace && window.BeeZillaFace.dir) || FACE_DIR) + "idle.gif";
+    img.setAttribute("data-bz-bee-still", "");
+    img.setAttribute("data-bz-face-still", "");
+    if (window.BeeZillaFace) window.BeeZillaFace.set(img, src);
+    else { img.setAttribute("data-bz-face", src); img.src = src; }
+    return img;
+  }
+  function avatar(a, px, still) {
     var av = el("span", "bzag-av");
     av.style.setProperty("--s", px + "px");
     if (!isBz(a) && a.role && a.face) {
@@ -227,6 +265,9 @@
       av.appendChild(ring);
       var badge = el("img", "bzag-badge", { alt: "", src: safeImage(a.image), draggable: "false" });
       av.appendChild(badge);
+    } else if (isBz(a)) {
+      var pic = el("img", "bzag-pic", { alt: "", draggable: "false" });
+      av.appendChild(still ? beeStill(pic) : beeFace(pic));
     } else {
       av.appendChild(el("img", "bzag-pic", { alt: "", src: safeImage(a.image), draggable: "false" }));
     }
@@ -561,7 +602,7 @@
   function faceOf(p, px) {
     var a = partyBot(p);
     if (a) {
-      var av = avatar(a, px);
+      var av = avatar(a, px, true);
       av.style.setProperty("--c", safeColor(a.color));
       return av;
     }
@@ -921,7 +962,7 @@
 
     // A phone gets a small tab to open the drawer with.
     tab = el("button", "", { id: "bzAgentsTab", type: "button", "aria-label": "Show your Zilla agents", title: "Your Zilla agents" });
-    tab.appendChild(el("img", "", { alt: "", src: "/buzzy/zillas/bee.webp", draggable: "false" }));
+    tab.appendChild(beeFace(el("img", "", { alt: "", draggable: "false" })));
     document.body.appendChild(tab);
 
     wire(close);
@@ -1076,6 +1117,7 @@
       if (window.BeeZillaShapesRefresh) window.BeeZillaShapesRefresh();
       S.current = "bzilla";
       markCurrent();
+      syncBeeFaces();
       followInPanel();
       return;
     }
@@ -1123,6 +1165,7 @@
     }
     S.current = agent.id;
     markCurrent();
+    syncBeeFaces();
     followInPanel();
   }
   // A conversation opened from History belongs to someone: an open panel that shows an agent
@@ -1758,6 +1801,12 @@
     // [data-bz-faces] placeholder under a node (agentTalk.ts says who spoke).
     faces: function (list, px) { return facesEl(list, px); },
     fillFaces: fillFaces,
+    // BeeZilla's own face for an <img>: the animated top-left one in its mood (beeFace), or that
+    // face standing still for a list (beeStill); and the call voice-stage.js makes when the top-left
+    // face changes mood, so the strip's BeeZilla follows it.
+    beeFace: beeFace,
+    beeStill: beeStill,
+    syncBeeFaces: syncBeeFaces,
     // The panel (folders and History) and the Memory tab's way back in.
     panel: function (id) { openPanel(id || S.current || "bzilla"); },
     closePanel: closePanel,
