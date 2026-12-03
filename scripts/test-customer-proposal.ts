@@ -388,11 +388,13 @@ ok("a total that matches its items but not the owner's figure is still a decisio
     "| Fit-out | £9,000 |",
     "| Total | £15,000 |",
   ].join("\n");
-  const owner = "Price: survey £6,000, fit-out £9,000. Total £12,000.";
+  // ownerText is the whole brief, so an exclusion the draft claims has to be in
+  // it; "Hardware supply" is supplied here to keep this case about the total.
+  const owner = "Price: survey £6,000, fit-out £9,000. Total £12,000. Out of scope: hardware supply.";
   const fixed = reconcileProposalDraft(draft, owner);
   assert.match(fixed.text, /\| Total \| \[To settle \(total\):[^\]]*15,000[^\]]*12,000/i, "the owner's figure is named");
   // The same document with an owner total that matches is left alone.
-  const clean = reconcileProposalDraft(draft, "Price: survey £6,000, fit-out £9,000. Total £15,000.");
+  const clean = reconcileProposalDraft(draft, "Price: survey £6,000, fit-out £9,000. Total £15,000. Out of scope: hardware supply.");
   assert.equal(clean.text, draft, "a matching owner total is not contested");
 });
 ok("an exclusion that names a technology the owner never mentioned is dropped", () => {
@@ -416,6 +418,24 @@ ok("an exclusion that names a technology the owner never mentioned is dropped", 
   const fixedImpl = reconcileProposalDraft(impl, owner).text;
   assert.noMatch(fixedImpl, /software implementation/i, "software without integration is still technology");
   assert.match(fixedImpl, /physical stock audits/i, "the rest of the exclusion list stays");
+});
+ok("an exclusion whose content words are nowhere in the brief is dropped", () => {
+  const draft = [
+    "Scope of Work",
+    "We will deliver a monthly stock report.",
+    "",
+    "Exclusions",
+    "It does not include physical inventory auditing, warehouse management, procurement services, or [any other excluded service].",
+  ].join("\n");
+  const owner = "They described one requirement: a monthly stock report. We have not agreed a price.";
+  const fixed = reconcileProposalDraft(draft, owner).text;
+  assert.noMatch(fixed, /inventory auditing/i, "the invented audit is gone");
+  assert.noMatch(fixed, /warehouse management/i, "the invented warehouse line is gone");
+  assert.noMatch(fixed, /procurement/i, "the invented procurement line is gone");
+  assert.match(fixed, /monthly stock report/i, "the owner's scope survives");
+  // A category the owner did name is the owner's, not an invention.
+  const kept = reconcileProposalDraft(draft, owner + " Out of scope: warehouse management.").text;
+  assert.match(kept, /warehouse management/i, "a supplied exclusion category stays");
 });
 ok("a clarifying sentence that excludes the clashing subject is dropped, not printed", () => {
   const draft = [

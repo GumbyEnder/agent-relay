@@ -550,11 +550,30 @@ export function reconcileProposalDraft(draft: string, ownerText = ""): { text: s
 
 const TECH_RE = /\b(?:mobile[- ]responsive|responsive|web\s?app|mobile\s?app|website|cms|wordpress|shopify|react|node\.?js|cloud|saas|api|dashboard|platform|integration|software|database|portal|crm|erp)\b/gi;
 
+// Function words and the vocabulary every proposal shares; matching one of these
+// proves nothing about the owner's brief.
+const TRACE_STOP = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "your", "their", "our", "not",
+  "any", "all", "other", "further", "additional", "everything", "anything", "tasks", "task",
+  "works", "work", "services", "service", "items", "item", "including", "include", "includes",
+  "excluded", "exclude", "exclusion", "exclusions", "scope", "project", "agreed", "about",
+  "beyond", "more", "than", "less", "least", "most", "maximum", "minimum", "upon", "within",
+]);
+
+/** Content words in an exclusion subject — the ones that must trace to the brief. */
+function traceWords(raw: string): string[] {
+  return (raw.toLowerCase().match(/[a-z][a-z0-9-]{2,}/g) ?? []).filter(
+    (w) => w.length >= 4 && !TRACE_STOP.has(w),
+  );
+}
+
 /**
- * An exclusion that names a technology the owner never mentioned is still an
- * invented fact — the #200 missing walk excluded "inventory management software
- * integration" for an owner who asked only for a monthly stock report. Drop that
- * item; the rest of the exclusion list is the owner's and stays.
+ * An exclusion the owner never gave is an invented fact. The #200 walks produced
+ * "inventory management software integration" for an owner who asked only for a
+ * monthly stock report, then "physical inventory auditing, warehouse management,
+ * procurement services" on the next run. Drop an item when it names a technology
+ * the owner never mentioned, or when none of its content words appears anywhere
+ * in the owner's own words; the rest of the list is the owner's and stays.
  */
 function dropInventedExclusions(draft: string, ownerText: string): { text: string; dropped: string[] } {
   if (!ownerText.trim()) return { text: draft, dropped: [] };
@@ -562,7 +581,9 @@ function dropInventedExclusions(draft: string, ownerText: string): { text: strin
   const excluded = scopeEntries(draft).excluded;
   const inventions = excluded.filter((entry) => {
     const techs = [...entry.raw.matchAll(TECH_RE)].map((m) => m[0].toLowerCase());
-    return techs.length > 0 && techs.every((tech) => !owner.includes(tech));
+    if (techs.length > 0 && techs.every((tech) => !owner.includes(tech))) return true;
+    const words = traceWords(entry.raw);
+    return words.length > 0 && words.every((w) => !owner.includes(w));
   });
   if (!inventions.length) return { text: draft, dropped: [] };
 
@@ -584,7 +605,10 @@ function dropInventedExclusions(draft: string, ownerText: string): { text: strin
     const unit = lines[i].slice(lead.length).trimEnd();
     if (/^(?:[-*•]\s|\d+[.)]\s|\|)/.test(unit)) continue; // a bullet IS its item
     const hits = markerHits(unit);
-    const outHit = [...hits].reverse().find((h) => h.kind === "out");
+    // The FIRST exclusion marker owns the list; a later "excluded" inside a
+    // bracketed note ("[any other excluded service]") must not move the start
+    // past the real items.
+    const outHit = hits.find((h) => h.kind === "out");
     const start = outHit ? outHit.index + outHit.length + (unit[outHit.index + outHit.length] === ":" ? 1 : 0) : 0;
     const rest = unit.slice(start);
     const spans = rawSubjectSpans(rest);
