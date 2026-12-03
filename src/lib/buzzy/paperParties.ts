@@ -200,6 +200,24 @@ function gapFrom(label: string, src: CleanLine): PartyGap {
 
 type Match = { family: PartyFamily; label: string; value: string } | null;
 
+/**
+ * The "Name:" line that belongs to a signature label, if the page prints one
+ * within NAME_LOOKAHEAD lines BELOW it. Returns the line index, or -1.
+ *
+ * Both shapes of a signature label look here. A bare `Signature:` and a label
+ * whose value is only rules or dots (`Signature: ______`, `Signature: ........`)
+ * are the same field; the name is printed on the next line either way. The
+ * rule-value branch used to stop at its own blank check, so that page reported
+ * a gap and never read the name while a bare `Signature:` read it.
+ */
+function signatureNameBelow(lines: CleanLine[], index: number, consumed: Set<number>): number {
+  for (let j = index + 1; j < lines.length && j <= index + NAME_LOOKAHEAD; j++) {
+    if (consumed.has(j)) continue;
+    if (NAME_VALUE.test(lines[j].text)) return j;
+  }
+  return -1;
+}
+
 /** First family that matches the line, in table order. */
 function matchLabel(line: string): Match {
   let m = SENDER_VALUE.exec(line);
@@ -250,6 +268,15 @@ export function scanPaperParties(place: string, body: string): PartyScan {
   const consumed = new Set<number>();
   let overflow = false;
 
+  /** Take the "Name:" line at `named` as the entry — the line it is printed on. */
+  const addNameLine = (named: number) => {
+    const nameLine = clean.lines[named];
+    const m = NAME_VALUE.exec(nameLine.text) as RegExpExecArray;
+    consumed.add(named);
+    if (entries.length >= PARTY_ENTRY_MAX) overflow = true;
+    else entries.push(entryFrom(m[1], m[2], nameLine));
+  };
+
   for (let i = 0; i < clean.lines.length; i++) {
     if (consumed.has(i)) continue;
     const src = clean.lines[i];
@@ -267,6 +294,17 @@ export function scanPaperParties(place: string, body: string): PartyScan {
     const valued = matchLabel(src.text);
     if (valued) {
       if (isBlankName(valued.value)) {
+        // A value that is only rules, dots or a dash names nobody BY ITSELF, but
+        // on a signature label it is the same field as a bare "Signature:": the
+        // page may print the name on a "Name:" line within NAME_LOOKAHEAD lines
+        // below. That name is the entry; the signature line is not a gap.
+        if (valued.family === "signature") {
+          const named = signatureNameBelow(clean.lines, i, consumed);
+          if (named !== -1) {
+            addNameLine(named);
+            continue;
+          }
+        }
         if (gaps.length >= PARTY_GAP_MAX) overflow = true;
         else gaps.push(gapFrom(valued.label, src));
         continue;
@@ -283,20 +321,9 @@ export function scanPaperParties(place: string, body: string): PartyScan {
       // "Name:" counts only within a few lines BELOW a signature label. If the
       // name is printed there, the signature line is named by that line and is
       // not a gap; otherwise the empty signature line is a gap.
-      let named = -1;
-      for (let j = i + 1; j < clean.lines.length && j <= i + NAME_LOOKAHEAD; j++) {
-        if (consumed.has(j)) continue;
-        if (NAME_VALUE.test(clean.lines[j].text)) {
-          named = j;
-          break;
-        }
-      }
+      const named = signatureNameBelow(clean.lines, i, consumed);
       if (named !== -1) {
-        const nameLine = clean.lines[named];
-        const m = NAME_VALUE.exec(nameLine.text) as RegExpExecArray;
-        consumed.add(named);
-        if (entries.length >= PARTY_ENTRY_MAX) overflow = true;
-        else entries.push(entryFrom(m[1], m[2], nameLine));
+        addNameLine(named);
       } else {
         if (gaps.length >= PARTY_GAP_MAX) overflow = true;
         else gaps.push(gapFrom(blank.label, src));
