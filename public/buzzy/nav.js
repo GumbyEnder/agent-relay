@@ -573,6 +573,8 @@
       // the tree — the whole point of the page — started at y=657 with its first row at
       // 666, two pixels under the fold. The call (buzzygrok, 2026-11-29): drop the paper
       // clip and See board; keep the mic, the field, Send, the search and the places row.
+      // (The paper clip has since left the Talk bar for the Idea Board's tools, #571, so
+      // See board is the one left to drop.)
       // See board goes because tapping the field already opens the board (voice-stage.js
       // opens it on pointerdown), so the button is a second door on the one page where
       // the pixels are the point. Privacy STAYS: the settings gear has no Privacy section
@@ -581,7 +583,6 @@
       // same pop, no 37px row. The search's status line only collapses while it is empty,
       // so "nothing found" can still be read.
       "@media (max-width:640px){" +
-        "html.bz-on-memory .bz-head .talk-extras .paper-toggle," +
         "html.bz-on-memory .bz-head .ob-see-board{display:none}" +
         "html.bz-on-memory .bz-head .talk-bar{flex-wrap:nowrap}" +
         "html.bz-on-memory .bz-head .talk-bar .talk-field{flex:1 1 auto;min-width:0}" +

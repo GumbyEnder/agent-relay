@@ -49,13 +49,19 @@ html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto
   a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
   :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
-  .wb-tool, .wb-zoom button, #toolbar .tool, .bzb-row,
+  .wb-tool, .wb-zoom button, #toolbar .tool, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
   [role="tab"], .bz-tabs > button, .bz-places > button) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) !important;
 }
 
-/* Text-only navigation stays a tab, with its existing underline and hit area. */
-:where([role="tab"], .bz-tabs > button, .bz-places > button) {
+/* The agents strip's plus is a face-sized ring in the faces' column, not a labelled button: no
+   points and no label padding, or it sits off to the right of the faces and its ring is cut
+   (owner, 2026-12-02: "Plus for add an agent is misaligned with the rest"). */
+#bzAgents .bzag-add { clip-path: none !important; }
+
+/* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
+   Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
   clip-path: none !important;
 }
 

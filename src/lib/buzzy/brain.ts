@@ -171,12 +171,15 @@ async function readLoose(sql: Sql, userId: string): Promise<{ loose: Loose[]; co
   async function source<T>(name: string, limit: number, read: () => Promise<T[]>): Promise<T[]> {
     try { const rows = await read(); if (rows.length < limit) completeSources.add(name); return rows; } catch { return []; }
   }
+  // A key starting with "_" is BeeZilla's own bookkeeping (one mode's state "_one_mode", a job's
+  // "_budget"), not something the person told it: it used to show in Memory as raw JSON.
   const facts = await source("fact", READ_MAX, () => sql<{ job_id: string | null; key: string; value: string; updated_at: Date | string; topic: string | null }>`
     SELECT m.job_id, m.key, m.value, m.updated_at, COALESCE(j.title, s.title) AS topic
     FROM buzzy_user_memory m
     LEFT JOIN buzzy_jobs j ON j.id = m.job_id AND j.user_id = m.user_id
     LEFT JOIN buzzy_sessions s ON s.id = m.job_id AND s.user_id = m.user_id
     WHERE m.user_id = ${userId} AND m.value <> ''
+      AND left(m.key, 1) <> '_'
     ORDER BY m.updated_at DESC
     LIMIT ${READ_MAX}
   `);

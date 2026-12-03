@@ -573,8 +573,8 @@
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
-        pane.innerHTML = '<p class="bz-pane-text">Inspiration is off while privacy is set to Lockdown. ' +
-          "Your own work is still under Library.</p>" + '<div class="bz-open-boards"></div>';
+        pane.innerHTML = '<p class="bz-pane-text">Inspiration is off in Lockdown. Your work is in Library.</p>' +
+          '<div class="bz-open-boards"></div>';
         // Changes already sent to you can still be answered in Lockdown.
         if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
           mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));

@@ -82,7 +82,10 @@ try {
     const page = await ctx.newPage();
     await page.route("**/fonts.(googleapis|gstatic).com/**", (r) => r.abort());
     await page.goto(`${ORIGIN}/buzzy/memory`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector(".bzb .bzb-row", { timeout: 20000 });
+    // The brain's rows: since #473 the full page opens on its shortcuts column (Remembered,
+    // Recents, Shortcuts) and the folder window beside it (.bzb-ex-row, #571); the old tree
+    // rows (.bzb-row) are the Talk tab's. Any of them, whichever is on screen, is "the tree".
+    await page.waitForSelector(".bzb .bzb-shortcut, .bzb .bzb-row, .bzb .bzb-ex-row", { state: "visible", timeout: 20000 });
     // The site head is grafted in from Talk's HTML after the page paints. Measuring
     // before it lands reads a page with no head at all and calls it a pass — the trap
     // live-signed-in-scan.md names for Talk, in reverse.
@@ -106,7 +109,10 @@ try {
         const r = el.getBoundingClientRect();
         return { top: +r.top.toFixed(1), bottom: +r.bottom.toFixed(1), height: +r.height.toFixed(1), left: +r.left.toFixed(1), right: +r.right.toFixed(1) };
       };
-      const rows = [...document.querySelectorAll(".bzb .bzb-row")];
+      const rows = [...document.querySelectorAll(".bzb .bzb-shortcut, .bzb .bzb-row, .bzb .bzb-ex-row")].filter((r) => {
+        const b = r.getBoundingClientRect();
+        return b.width > 0 && b.height > 0;
+      });
       const inView = rows.filter((r) => {
         const b = r.getBoundingClientRect();
         return b.top >= 0 && b.bottom <= window.innerHeight && b.height > 0;
@@ -120,7 +126,7 @@ try {
       return {
         head: box(document.getElementById("bzHead")),
         headPosition: (() => { const h = document.getElementById("bzHead"); return h ? getComputedStyle(h).position : null; })(),
-        paper: seen(".paper-toggle"),
+        // No paper clip on the Talk bar any more: Attach a file is in the Idea Board's tools (#571).
         seeBoard: seen(".ob-see-board:not([hidden])"),
         searchNote: box(document.getElementById("bzSearchNote")),
         path: location.pathname + location.hash,
@@ -141,7 +147,7 @@ try {
           const b = r.getBoundingClientRect();
           return b.top >= 0 && b.bottom <= window.innerHeight && b.height > 0;
         }),
-        labels: rows.slice(0, 4).map((r) => (r.querySelector(".bzb-name")?.textContent || "").trim()),
+        labels: rows.slice(0, 4).map((r) => (r.querySelector(".bzb-name, .bzb-shortcut-name, .bzb-ex-label")?.textContent || r.textContent || "").trim()),
       };
     });
 
@@ -173,10 +179,11 @@ try {
       };
     });
     const privOk = priv.present && priv.inView && priv.hitBtn && priv.opened && priv.bg !== "rgba(0, 0, 0, 0)" && priv.modes.join(",") === "advocate,lockdown,open";
-    // The cut is a phone one: at ≤640 the paper clip and See board go, the field/mic/Send,
-    // the search and the places row stay. Desktop must keep all three.
+    // The cut is a phone one: at ≤640 See board goes, the field/mic/Send, the search and the
+    // places row stay. Desktop must keep it. (The Talk bar's paper clip is gone since #571:
+    // Attach a file lives in the Idea Board's tools.)
     const phone = vp.w <= 640;
-    const cutOk = phone ? m.paper === false && m.seeBoard === false : m.paper === true && m.seeBoard === true;
+    const cutOk = phone ? m.seeBoard === false : m.seeBoard === true;
     const signedIn = m.path.startsWith("/buzzy/memory") && m.rows > 0;
     // The residual is a phone one: at 390x664 the tree must be in view. On the
     // tall phone and on desktop the same numbers must stay sane (no sideways
@@ -191,7 +198,7 @@ try {
         `  header.bottom=${m.header?.bottom} remembered=${m.rememberedHidden ? "hidden" : m.remembered?.top + ".." + m.remembered?.bottom}`,
         `  brain.top=${m.brainRoot?.top} .bzb-top=${m.brainTop?.top}..${m.brainTop?.bottom} tree=${m.tree?.top}..${m.tree?.bottom}`,
         `  firstRow=${m.firstRow?.top}..${m.firstRow?.bottom} rowsInView=${m.rowsInView}/${m.rows} firstThreeInView=${m.firstThreeInView}`,
-        `  paper=${m.paper} seeBoard=${m.seeBoard} searchNote=${m.searchNote ? m.searchNote.height + "px" : "none"}`,
+        `  seeBoard=${m.seeBoard} searchNote=${m.searchNote ? m.searchNote.height + "px" : "none"}`,
         `  privacy ${privOk ? "OK" : "BROKEN"} rect=${priv.rect} centre=${priv.centre} hit=${priv.hitBtn}(${priv.what}) pop=${priv.opened}(${priv.pop}) modes=${JSON.stringify(priv.modes)} bg=${priv.bg}`,
         `  labels=${JSON.stringify(m.labels)}`,
       ].join("\n"),
@@ -202,8 +209,8 @@ try {
 } finally {
   await browser.close();
 }
-// The cut is Memory-only: Talk is where the paper clip, the privacy button and See board
-// live, and it must keep all three. One width is enough to catch a rule that leaked.
+// The cut is Memory-only: Talk is where the privacy button and See board live, and it must
+// keep both. One width is enough to catch a rule that leaked.
 {
   const vp = { w: 390, h: 664 };
   const browser2 = await chromium.launch();
@@ -216,12 +223,12 @@ try {
   const t = await page.evaluate(() => {
     const seen = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const head = document.getElementById("bzHead");
-    return { paper: seen(".paper-toggle"), privacy: seen("#privacyBtn"), seeBoard: seen(".ob-see-board:not([hidden])"), headH: head ? Math.round(head.getBoundingClientRect().height) : null, cls: document.documentElement.className };
+    return { privacy: seen("#privacyBtn"), seeBoard: seen(".ob-see-board:not([hidden])"), headH: head ? Math.round(head.getBoundingClientRect().height) : null, cls: document.documentElement.className };
   });
-  const ok = t.paper === true && t.privacy === true && t.seeBoard === true && !/bz-on-memory/.test(t.cls);
+  const ok = t.privacy === true && t.seeBoard === true && !/bz-on-memory/.test(t.cls);
   if (!ok) failed++;
   console.log(`${ok ? "PASS" : "FAIL"} /buzzy/talk 390x664 (the cut must not reach Talk)` +
-    `\n  paper=${t.paper} privacy=${t.privacy} seeBoard=${t.seeBoard} head=${t.headH}px class="${t.cls}"`);
+    `\n  privacy=${t.privacy} seeBoard=${t.seeBoard} head=${t.headH}px class="${t.cls}"`);
   await browser2.close();
 }
 console.log(failed ? `\n${failed} viewport(s) failed` : "\nall viewports passed");

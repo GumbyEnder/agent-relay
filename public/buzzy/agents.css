@@ -260,6 +260,8 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
 }
 #bzAgents .bzag-plus {
   flex: 0 0 auto;
+  /* Centred in the faces' 56 px column (.bzag-slot), whatever size the faces are. */
+  margin-left: calc((56px - var(--s, 46px)) / 2);
   display: flex;
   align-items: center;
   justify-content: center;

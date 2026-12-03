@@ -83,8 +83,11 @@
     skill: "M12 2l2.2 6.3L21 9l-5.2 4 1.8 6.6L12 16l-5.6 3.6L8.2 13 3 9l6.8-.7z",
     output: "M5 21V4M5 4h12l-2.5 4.5L17 13H5",
     upload: "M12 21V9m0 0l-4.5 4.5M12 9l4.5 4.5M4 7V4h16v3",
+    // Attach a file: the same paper clip the Talk bar used to carry (owner, 2026-12-02).
+    attach: "M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1",
     fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
     minus: "M5 12h14",
+    close: "M6 6l12 12M18 6L6 18",
     plus: "M12 5v14M5 12h14",
     recipe: "M5 6h14M5 12h10M5 18h6",
     trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
@@ -1994,7 +1997,10 @@
       ["browser", "Browser — BeeZilla does a job in its own browser. Drag it onto the board, or press it then click", "B"],
       ["output", "End result — what you want at the end", "E"],
       ["sketch", "Draw — sketch on the board, then make it real", "D"],
-      ["upload", "Add a file from your computer", "U"],
+      // Attach a file lives here now, not on the Talk bar (owner, 2026-12-02: "why don't we move the
+      // attach a file thing to the left menu? … when they click that, it plops down on the board right
+      // where they can see it. And they can upload from there.").
+      ["upload", "Attach a file", "U"],
     ];
     var toolBtns = {};
     TOOLS.forEach(function (t) {
@@ -2003,12 +2009,16 @@
       b.setAttribute("data-tool", t[0]);
       b.setAttribute("aria-label", t[1] + " (" + t[2] + ")");
       b.title = t[1] + " — " + t[2];
-      b.appendChild(icon(t[0]));
+      b.appendChild(icon(t[0] === "upload" ? "attach" : t[0]));
       b.appendChild(el("span", "wb-key", t[2]));
       b.addEventListener("click", function () {
-        if (t[0] === "upload") { picker.click(); return; }
+        if (t[0] === "upload") { openAttach(); return; }
         setTool(t[0]);
       });
+      if (t[0] === "upload") {
+        b.setAttribute("aria-haspopup", "dialog");
+        b.setAttribute("aria-expanded", "false");
+      }
       if (t[0] === "browser") {
         // Everything drags onto the board (docs/BEEZILLA-SCREEN-RULES.md): the globe is a card to be.
         b.draggable = true;
@@ -2028,11 +2038,168 @@
     picker.multiple = true;
     picker.hidden = true;
     picker.addEventListener("change", function () {
-      var r = canvas.getBoundingClientRect();
-      uploadFiles(picker.files, toWorld(r.left + r.width / 2, r.top + r.height / 3));
+      attachFiles(picker.files);
       picker.value = "";
     });
     bar.appendChild(picker);
+
+    // ── Attach a file: a card that lands on the board, in view ────────────────
+    // Pressing Attach a file (U) puts this card at the top of the board, beside the tools. Files
+    // chosen here, dropped on it or dropped anywhere on the board go onto the board as cards (and
+    // into the Library); BeeZilla sees them there, and reads a paper when there is a company to
+    // file it under (talk.html's bzReadPaper). Pasted words are read the same way, or become a note.
+    // Like every pop-up here it closes only with its X or Esc (docs/BEEZILLA-SCREEN-RULES.md).
+    var attachBox = el("div", "wb-attach wb-node-pop");
+    attachBox.hidden = true;
+    attachBox.setAttribute("role", "dialog");
+    attachBox.setAttribute("aria-label", "Attach a file");
+    var attachHead = el("div", "wb-attach-head");
+    attachHead.appendChild(icon("attach", "wb-attach-ico"));
+    attachHead.appendChild(el("strong", null, "Attach a file"));
+    var attachX = el("button", "wb-attach-x");
+    attachX.type = "button";
+    attachX.setAttribute("aria-label", "Close Attach a file");
+    attachX.title = "Close (Esc)";
+    attachX.appendChild(icon("close"));
+    attachX.addEventListener("click", function () { closeAttach(); toolBtns.upload.focus({ preventScroll: true }); });
+    attachHead.appendChild(attachX);
+    attachBox.appendChild(attachHead);
+    var attachZone = el("div", "wb-attach-zone");
+    attachZone.appendChild(el("p", "wb-attach-hint", "Drop a file here, or anywhere on the board"));
+    var attachPick = el("button", "wb-btn wb-primary wb-attach-pick", "Choose a file");
+    attachPick.type = "button";
+    attachPick.addEventListener("click", function () { picker.click(); });
+    attachZone.appendChild(attachPick);
+    attachBox.appendChild(attachZone);
+    var attachPaste = el("textarea", "wb-attach-paste");
+    attachPaste.rows = 2;
+    attachPaste.placeholder = "Or paste a letter or invoice";
+    attachPaste.setAttribute("aria-label", "Or paste a letter or invoice");
+    attachBox.appendChild(attachPaste);
+    var attachRead = el("button", "wb-btn wb-attach-read", "Read it");
+    attachRead.type = "button";
+    attachRead.disabled = true;
+    attachPaste.addEventListener("input", function () { attachRead.disabled = !attachPaste.value.trim(); });
+    attachRead.addEventListener("click", function () { readPasted(); });
+    var attachFoot = el("div", "wb-attach-foot");
+    var attachMsg = el("p", "wb-attach-msg");
+    attachMsg.setAttribute("role", "status");
+    attachMsg.setAttribute("aria-live", "polite");
+    attachFoot.appendChild(attachMsg);
+    attachFoot.appendChild(attachRead);
+    attachBox.appendChild(attachFoot);
+    // Keys typed in the card are the card's (a paste box must not pick board tools); Esc closes it.
+    // Two Esc paths on purpose: this one while focus is in the card (it stops the key here, so
+    // the document never sees it), and attachEsc on the document while focus is anywhere else.
+    attachBox.addEventListener("keydown", function (e) {
+      e.stopPropagation();
+      if (e.key === "Escape") { closeAttach(); toolBtns.upload.focus({ preventScroll: true }); }
+    });
+    // A file dropped on the card is attached like one dropped on the board.
+    attachBox.addEventListener("dragover", function (e) {
+      if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      attachZone.classList.add("is-over");
+    });
+    attachBox.addEventListener("dragleave", function (e) { if (!attachBox.contains(e.relatedTarget)) attachZone.classList.remove("is-over"); });
+    attachBox.addEventListener("drop", function (e) {
+      attachZone.classList.remove("is-over");
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      attachFiles(files);
+      window.dispatchEvent(new CustomEvent("bz:dropped"));
+    });
+    function attachEsc(e) { if (e.key === "Escape" && !attachBox.hidden) closeAttach(); }
+    function attachSay(words) { attachMsg.textContent = words || ""; }
+    // Only its X or Esc closes it: pressing Attach a file again (or opening More) leaves it, and
+    // what was pasted, where it is (docs/BEEZILLA-SCREEN-RULES.md).
+    function openAttach() {
+      closeEditor();
+      if (!attachBox.hidden) { attachPick.focus({ preventScroll: true }); return; }
+      attachBox.hidden = false;
+      attachSay("");
+      document.addEventListener("keydown", attachEsc);
+      toolBtns.upload.classList.add("on");
+      toolBtns.upload.setAttribute("aria-expanded", "true");
+      var narrow = window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
+      if (!narrow) {
+        attachBox.style.right = "";
+        attachBox.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
+        attachBox.style.top = ((bar.offsetTop || 12)) + "px";
+      } else {
+        // On a phone the tools are a row across the top: the card opens under it.
+        attachBox.style.left = "8px";
+        attachBox.style.right = "8px";
+        attachBox.style.top = ((bar.offsetTop || 8) + bar.offsetHeight + 8) + "px";
+      }
+      attachPick.focus({ preventScroll: true });
+    }
+    function closeAttach() {
+      if (attachBox.hidden) return;
+      attachBox.hidden = true;
+      document.removeEventListener("keydown", attachEsc);
+      toolBtns.upload.classList.remove("on");
+      toolBtns.upload.setAttribute("aria-expanded", "false");
+    }
+    // Where files from the card land: the first free place in view, beside the card (left to right,
+    // top to bottom), so they appear where the person is looking and never under another card.
+    // All in board units: a card's x/y and its offsetWidth/offsetHeight are its own unscaled size
+    // (the zoom is a transform on the world, which layout sizes ignore), so the 16-unit gap is
+    // the same one freeSpot keeps at any zoom. Only attachSpot's loop walks screen pixels.
+    function spotFree(x, y, w, h) {
+      return !state.cards.some(function (c) {
+        var n = nodes[c.id];
+        var cw = n ? n.offsetWidth : 200, ch = n ? n.offsetHeight : 130;
+        return x < c.x + cw + 16 && x + w + 16 > c.x && y < c.y + ch + 16 && y + h + 16 > c.y;
+      });
+    }
+    function attachSpot() {
+      var r = canvas.getBoundingClientRect();
+      var left = r.left + (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 16;
+      if (!attachBox.hidden) { var a = attachBox.getBoundingClientRect(); if (a.width) left = Math.max(left, a.right + 24); }
+      var w = 200 * view.z, h = 130 * view.z;
+      for (var sx = left; sx + w < r.right - 16; sx += 110) {
+        for (var sy = r.top + 24; sy + h < r.bottom - 60; sy += 70) {
+          var p = toWorld(sx, sy);
+          if (spotFree(p.x, p.y, 200, 130)) return p;
+        }
+      }
+      return toWorld(r.left + r.width / 2, r.top + r.height / 3);
+    }
+    function attachFiles(files) {
+      var list = Array.prototype.slice.call(files || []);
+      if (!list.length) return;
+      var made = uploadFiles(list, attachSpot());
+      if (made && made[0]) reveal(made[0]);
+      attachSay(list.length === 1 ? "On the board: " + (list[0].name || "your file") : list.length + " files on the board");
+    }
+    // Pasted words: BeeZilla reads them as a paper where it can (talk.html), or they become a note.
+    function readPasted() {
+      var text = attachPaste.value.replace(/^\s+|\s+$/g, "");
+      if (!text) return;
+      var reading = typeof window.bzReadPaper === "function" ? window.bzReadPaper({ fileKind: "paste", filename: "", text: text }) : null;
+      if (reading && typeof reading.then === "function") {
+        attachRead.disabled = true;
+        attachSay("Reading…");
+        // The box empties only once BeeZilla has read it; a refusal keeps the words to try again.
+        reading.then(function (words) {
+          attachSay(words || "Read. BeeZilla's answer is in the conversation.");
+          attachPaste.value = "";
+        }, function (err) {
+          attachSay((err && err.message) || "Couldn't read that.");
+          attachRead.disabled = !attachPaste.value.trim();
+        });
+        return;
+      }
+      var made = addCard({ kind: "note", title: "Pasted text", body: text.slice(0, 4000), user: true }, attachSpot());
+      if (made) { fillCard(nodes[made.id], made); reveal(made); }
+      attachPaste.value = "";
+      attachRead.disabled = true;
+      attachSay("On the board as a note");
+    }
 
     // ── More: the nodes that don't have a tool of their own ───────────────────
     // Owner, 2026-11-21: "add a node under more for API use and add another one for
@@ -2274,7 +2441,7 @@
     keyList.setAttribute("aria-label", "Keyboard shortcuts");
     [["V", "Select"], ["H or Space", "Move the board"], ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
      ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"], ["N / A / P / K / E / D", "Note / core identity / who it serves / skill / end result / drawing"], ["Drag on empty board", "Select an area"],
-     ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
+     ["U", "Attach a file"], ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
      ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"], ["B", "Browser: BeeZilla does a job in its own browser (or drag the globe in)"], ["M", "More nodes: API use, Browser use"]]
       .forEach(function (k) {
         var row = el("div", "wb-keyrow");
@@ -2418,6 +2585,7 @@
     body.appendChild(hist);
     body.appendChild(sell);
     body.appendChild(more);
+    body.appendChild(attachBox);
     body.appendChild(selbar);
     body.appendChild(toast);
     body.appendChild(sideHome);
@@ -4165,7 +4333,7 @@
       if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); duplicateSelected(); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && drawing) { e.preventDefault(); return; }   // drawing: never removes the card
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
-      if (e.key === "Escape") { stopDrawing(); closeEditor(); closeMore(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
+      if (e.key === "Escape") { stopDrawing(); closeEditor(); closeMore(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
       // Miro's keys: Alt/Option+1 fits everything, Alt/Option+2 zooms to the
       // selection, Ctrl/⌘+0 goes back to 100%, F1 lists the shortcuts.
       if ((e.altKey || e.shiftKey) && e.code === "Digit1") { e.preventDefault(); fit(); return; }
@@ -4193,7 +4361,7 @@
       var k = e.key.toLowerCase();
       var map = { v: "select", h: "hand", n: "note", a: "agent", p: "person", k: "skill", e: "output", o: "output", d: "sketch", b: "browser" };
       if (map[k]) { e.preventDefault(); setTool(map[k]); return; }
-      if (k === "u") { e.preventDefault(); picker.click(); return; }
+      if (k === "u") { e.preventDefault(); openAttach(); return; }
       if (k === "m") { e.preventDefault(); toggleMore(); return; }
       if (k === "+" || k === "=") { e.preventDefault(); zoomBy(1.25); return; }
       if (k === "-") { e.preventDefault(); zoomBy(1 / 1.25); return; }
@@ -4363,14 +4531,21 @@
       persist();
     }
 
+    // A paper BeeZilla can read: a PDF or text, as Talk's paper reading takes them (not a picture,
+    // sound or 3D model: those are kept as themselves, and BeeZilla looks at the pictures on the board).
+    function isPaperFile(f) {
+      return !!f && (f.type === "application/pdf" || /^text\//.test(f.type || "") || /\.(pdf|txt|md|csv)$/i.test(f.name || ""));
+    }
     // A file from the computer goes to the person's Library first, then onto the board.
     function uploadFiles(files, at) {
       var omitted = Array.prototype.slice.call(files || [], 12);
       if (omitted.length) say("Not added (12 files at a time): " + omitted.map(function (f) { return f.name || "unnamed file"; }).join(", "), 12000);
+      var made = [];
       Array.prototype.slice.call(files || [], 0, 12).forEach(function (f, i) {
         var spot = { x: at.x + i * 24, y: at.y + i * 24 };
         var card = addCard({ title: f.name, contentType: f.type, state: "running", body: "Adding to your Library…" }, spot);
         if (!card) return;
+        made.push(card);
         fetch("/api/buzzy/assets", {
           method: "POST",
           credentials: "same-origin",
@@ -4381,11 +4556,25 @@
           .then(function (j) {
             if (!j || !j.ok || !j.id) throw new Error((j && j.error) || "upload failed");
             settleCard(card.id, { url: "/api/buzzy/assets/" + encodeURIComponent(j.id), state: "", body: "" });
+            // Attached is attached, wherever it was dropped (owner, 2026-12-02: "drag and drop something
+            // into the board to attach it"): a paper on the board is also read by BeeZilla, as the paper
+            // clip used to do, when Talk can file it (talk.html's bzReadPaper; null = not here).
+            if (isPaperFile(f) && typeof window.bzReadPaper === "function") {
+              var reading = window.bzReadPaper({ file: f });
+              if (reading && typeof reading.then === "function") {
+                if (!attachBox.hidden) attachSay("Reading " + (f.name || "it") + "…");
+                reading.then(function (words) { if (words && !attachBox.hidden) attachSay(words); }, function (err) {
+                  var why = (f.name || "That file") + " is on the board, but BeeZilla couldn't read it: " + String((err && err.message) || "it wasn't readable.");
+                  if (!attachBox.hidden) attachSay(why); else say(why, 9000);
+                });
+              }
+            }
           })
           .catch(function (err) {
             settleCard(card.id, { state: "failed", err: String(err && err.message || "It could not be added.").slice(0, 160) });
           });
       });
+      return made;
     }
 
     // ── The live process: steps from the chat stream ─────────────────────
@@ -6146,6 +6335,8 @@
         if (id && id !== "file" && nodes[id]) reveal(cardById(id));
         return !!id;
       },
+      /** Attach a file: the card on the board (the board's left tools, U). */
+      attach: function () { openAttach(); return true; },
       instructions: instructions,
       browserNodes: browserNodes,
       pictures: pictures,

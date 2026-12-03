@@ -301,7 +301,7 @@ note("7: Lockdown needs no question and saves", lockMode.mode === "lockdown" && 
 await ann.page.locator("#privacyClose").click();
 await openInspiration(ann.page).catch(() => {});
 const annLock = await ann.page.locator("#bzPane, .bz-pane").first().innerText().catch(() => "");
-note("7: the Inspiration wall says it is off in Lockdown", /Inspiration is off while privacy is set to Lockdown/.test(annLock), annLock.slice(0, 300));
+note("7: the Inspiration wall says it is off in Lockdown", /Inspiration is off in Lockdown/.test(annLock), annLock.slice(0, 300));
 const catList = (await cat.api("GET", "/api/buzzy/open-boards")).json;
 note("7: Ann's board is no longer shared", catList && Array.isArray(catList.boards) && !catList.boards.some((b) => b.owner === "Ann"), catList);
 await shot(ann.page, "7-lockdown");

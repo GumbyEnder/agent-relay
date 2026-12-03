@@ -53,11 +53,11 @@
 .bzb .bzb-count { flex: 0 0 auto; font-size: 11.5px; color: #8e8e8e; background: #1d1d1d; border-radius: 999px; padding: 0 7px; }
 
 .bzb .bzb-main { flex: 1 1 auto; min-width: 0; }
-.bzb .bzb-hero { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--bc) 45%, #262626); background: linear-gradient(180deg, color-mix(in srgb, var(--bc) 12%, #121212), #111 70%); }
-.bzb .bzb-hero .bzb-shape { margin-top: 2px; }
-.bzb .bzb-h2 { margin: 0; font-size: 1.35rem; line-height: 1.2; font-weight: 800; color: #fff; letter-spacing: 0; text-transform: none; border: 0; padding: 0; }
-.bzb .bzb-addr { margin: 4px 0 0; }
+/* The folder's name and address, on one line: what it is for is the name's tooltip. */
+.bzb .bzb-hero { display: flex; align-items: center; gap: 10px; padding: 4px 2px 2px; }
+.bzb .bzb-hero-words { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.bzb .bzb-h2 { margin: 0; font-size: 1.2rem; line-height: 1.2; font-weight: 800; color: #fff; letter-spacing: 0; text-transform: none; border: 0; padding: 0; }
+.bzb .bzb-addr { margin: 0; }
 .bzb .bzb-addr code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: color-mix(in srgb, var(--bc) 75%, #fff);
   background: #0c0c0c; border: 1px solid #262626; border-radius: 6px; padding: 2px 7px; user-select: all; }
 .bzb .bzb-note { margin: 8px 0 0; color: #bdbdbd; font-size: 13.5px; max-width: 70ch; }
@@ -65,21 +65,14 @@
 .bzb .bzb-empty { color: var(--bzb-muted); margin: 16px 2px; }
 .bzb .bzb-msg { position: sticky; bottom: 12px; margin: 12px 0 0; padding: 8px 12px; border-radius: 10px; background: #1b1b1b; border: 1px solid #333; color: #eee; width: fit-content; }
 
-/* The three branches, at brain itself. */
-.bzb .bzb-branches { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
-.bzb .bzb-branch { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; row-gap: 4px; align-items: center;
-  padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--bc) 50%, #262626); background: color-mix(in srgb, var(--bc) 8%, #121212); }
-.bzb .bzb-branch:hover { background: color-mix(in srgb, var(--bc) 16%, #121212); }
-.bzb .bzb-branch-name { font-weight: 800; font-size: 1.05rem; color: #fff; }
-.bzb .bzb-branch-count { grid-column: 2; font-size: 12px; color: color-mix(in srgb, var(--bc) 70%, #fff); }
-.bzb .bzb-branch-blurb { grid-column: 1 / -1; color: #bcbcbc; font-size: 13px; }
-
 /* Who works here. */
 .bzb .bzb-workers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
 .bzb .bzb-w-label { color: var(--bzb-muted); font-size: 12.5px; margin-right: 2px; }
-.bzb .bzb-worker { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px; border: 1px solid #333; background: #161616; font-size: 13px; }
+/* Each face sits in the middle of its chip, beside the name (owner, 2026-12-02: "when it says work
+   here, the Beezilla thing is not centered"). */
+.bzb .bzb-worker { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 4px; border-radius: 999px; border: 1px solid #333; background: #161616; font-size: 13px; line-height: 1; }
 .bzb .bzb-worker.is-top { border-color: var(--c); box-shadow: 0 0 10px color-mix(in srgb, var(--c) 40%, transparent); }
-.bzb .bzb-worker img { width: 24px; height: 24px; object-fit: contain; display: block; }
+.bzb .bzb-worker img { flex: 0 0 24px; width: 24px; height: 24px; object-fit: contain; object-position: center; display: block; align-self: center; }
 
 /* Folders inside this one. */
 .bzb .bzb-subs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 14px; }
@@ -199,3 +192,33 @@
 }
 
 .bzb .mem-remembered .rf-btn.rf-del:hover { border-color:#e05252; color:#ff9b9b; }
+
+/* ── The folder window (brain.js exFolder / exThing) ─────────────────────
+   Owner, 2026-12-02: "the memory tree needs to be kind of like a file folder for Windows". Rows
+   like a computer's folder tree: the arrow opens a folder in place, its name goes into it, a
+   thing opens in place to show what it holds. Each folder keeps its branch's colour and shape. */
+.bzb .bzb-ex, .bzb .bzb-ex-sub { list-style: none; margin: 0; padding: 0; }
+.bzb .bzb-ex { margin-top: 6px; padding: 4px; border: 1px solid var(--bzb-line); border-radius: 12px; background: var(--bzb-panel); }
+.bzb .bzb-ex-row { display: flex; align-items: center; gap: 2px; min-height: 34px; padding: 0 10px 0 calc(4px + var(--lvl, 0) * 20px); border-radius: 8px; }
+.bzb .bzb-ex-row:hover, .bzb .bzb-ex-row:focus-within { background: #1b1b1b; }
+.bzb .bzb-ex-folder[draggable="true"], .bzb .bzb-ex-thing[draggable="true"] { cursor: grab; }
+.bzb .bzb-ex-chev { flex: 0 0 auto; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: #8a8a8a; border-radius: 6px; }
+.bzb .bzb-ex-chev:hover { color: #fff; background: #242424; }
+.bzb .bzb-ex-chev svg { display: block; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s ease; }
+.bzb li[aria-expanded="true"] > .bzb-ex-folder .bzb-ex-chev svg { transform: rotate(90deg); }
+.bzb .bzb-ex-chev.is-leaf { visibility: hidden; }
+.bzb .bzb-ex-name { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 4px; color: #e4e4e4; }
+.bzb .bzb-ex-name:hover, .bzb .bzb-ex-name:focus-visible { color: #fff; }
+.bzb .bzb-ex-folder .bzb-ex-name { font-weight: 600; }
+.bzb .bzb-ex-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bzb .bzb-ex-ico { flex: 0 0 auto; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; border-radius: 5px; overflow: hidden; }
+.bzb .bzb-ex-ico img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.bzb .bzb-ex-meta { flex: 0 0 auto; margin-left: 8px; font-size: 12px; color: var(--bzb-muted); white-space: nowrap; }
+.bzb li[aria-expanded="true"] > .bzb-ex-thing { background: #191919; }
+.bzb .bzb-ex-detail { margin: 2px 0 8px calc(30px + var(--lvl, 0) * 20px); }
+.bzb .bzb-ex-empty { padding: 6px 10px 8px calc(30px + var(--lvl, 0) * 20px); color: var(--bzb-muted); font-size: 12.5px; list-style: none; }
+@media (max-width: 640px) {
+  .bzb .bzb-ex-row { padding-left: calc(2px + var(--lvl, 0) * 12px); }
+  .bzb .bzb-ex-meta { display: none; }
+  .bzb .bzb-ex-detail { margin-left: calc(14px + var(--lvl, 0) * 12px); }
+}

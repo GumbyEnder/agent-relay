@@ -153,27 +153,35 @@ check("talking to it lists the conversation under its History", L.history.length
 check("the panel has no folders heading", await page.locator("#bzAgentPanel .bzap-h", { hasText: /^Folders$/ }).count() === 0);
 await page.evaluate(() => window.BeeZillaAgents.showFolder("knowledge/programming"));
 await page.waitForSelector(".bzb .bzb-crumbs .bzb-crumb.is-here", { timeout: 20000 });
-// 5. Back to brain: the memories and the three branches; then down to Code Monkey's bot folder.
+// 5. Back to brain: a folder window (owner, 2026-12-02: "kind of like a file folder for Windows, not
+//    … your memory's newest first"): the three branches, open, with their folders; no list of
+//    memories newest first. Then down to Code Monkey's bot folder, one folder name at a time.
 await page.locator(".bzb .bzb-crumbs .bzb-crumb").first().click();
 await page.waitForFunction(() => document.querySelector(".bzb .bzb-h2")?.textContent === "brain", null, { timeout: 10000 });
 const R = await page.evaluate(() => ({
-  branches: [...document.querySelectorAll(".bzb .bzb-branch-name")].map((n) => n.textContent),
-  memories: !!([...document.querySelectorAll(".bzb .bzb-h3")].find((h) => /Your memories/.test(h.textContent))),
+  branches: [...document.querySelectorAll('.bzb .bzb-ex > li > .bzb-ex-folder .bzb-ex-label')].map((n) => n.textContent),
+  open: [...document.querySelectorAll('.bzb .bzb-ex > li')].map((n) => n.getAttribute("aria-expanded")),
+  inside: [...document.querySelectorAll('.bzb .bzb-ex > li .bzb-ex-sub .bzb-ex-folder .bzb-ex-name')].map((n) => n.getAttribute("data-path")),
+  newestFirst: /newest first/i.test(document.querySelector(".bzb .bzb-main")?.innerText || ""),
   addr: document.querySelector(".bzb .bzb-addr code")?.textContent,
   panelView: document.querySelector("#bzAgentPanel .bzap-name")?.textContent,
   focus: document.documentElement.classList.contains("bzag-folder-focus"),
 }));
-check("brain shows the three branches and the memories", R.branches.join() === "knowledge,systems,assets" && R.memories && R.addr === "brain", R);
+check("brain is a folder window: the three branches, open, with their folders", R.branches.join() === "knowledge,systems,assets" && R.open.join() === "true,true,true" && R.inside.includes("systems/bots") && R.addr === "brain", R);
+check("brain lists no memories newest first", !R.newestFirst, R);
 check("the panel remains on the agent", R.panelView === "Code Monkey", R);
 await shot("4-brain");
-await page.locator('.bzb .bzb-branch[data-path="systems"]').click();
-await page.locator('.bzb .bzb-sub-folder[data-path="systems/bots"]').click();
-await page.locator('.bzb .bzb-sub-folder[data-path="systems/bots/code-monkey"]').click();
+await page.locator('.bzb .bzb-ex-name[data-path="systems"]').click();
+await page.locator('.bzb .bzb-ex-name[data-path="systems/bots"]').click();
+await page.locator('.bzb .bzb-ex-name[data-path="systems/bots/code-monkey"]').click();
 await page.waitForFunction(() => document.querySelector(".bzb .bzb-addr code")?.textContent === "brain/systems/bots/code-monkey", null, { timeout: 10000 });
+// A thing opens in place: agent.md shows what it says.
+await page.locator('.bzb .bzb-ex-thing .bzb-ex-name', { hasText: "agent.md" }).click();
+await page.waitForSelector(".bzb .bzb-ex-detail .bzb-md", { timeout: 5000 }).catch(() => {});
 const B = await page.evaluate(() => ({
-  items: [...document.querySelectorAll(".bzb .bzb-items .bzb-title")].map((n) => n.textContent),
-  md: document.querySelector(".bzb .bzb-md")?.textContent || "",
-  draggable: [...document.querySelectorAll(".bzb .bzb-items .bzb-item")].every((n) => n.getAttribute("draggable") === "true" && n.hasAttribute("data-bz-card")),
+  items: [...document.querySelectorAll(".bzb .bzb-ex-thing .bzb-ex-label")].map((n) => n.textContent),
+  md: document.querySelector(".bzb .bzb-ex-detail .bzb-md")?.textContent || "",
+  draggable: [...document.querySelectorAll(".bzb .bzb-ex-thing, .bzb .bzb-ex-folder")].every((n) => n.getAttribute("draggable") === "true" && n.hasAttribute("data-bz-card")),
 }));
 check("step by step to systems › Bots › Code Monkey: its agent.md and its picture", B.items.join() === "agent.md,avatar" && /^# Code Monkey/.test(B.md) && /Helps with: coding/.test(B.md), B);
 check("everything there can go on the Idea Board", B.draggable);
