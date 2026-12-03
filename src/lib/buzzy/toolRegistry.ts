@@ -28,6 +28,7 @@ import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { COMPARE_PAPER_VERSIONS_TOOL } from "./paperChanges";
 import { CHECK_PAPER_DATES_TOOL } from "./timeCheck";
 import { CHECK_PAPER_PARTIES_TOOL } from "./paperParties";
+import { CHECK_PAPER_MONEY_TOOL } from "./paperMoney";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
@@ -233,6 +234,24 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     offered: true,
     timeoutMs: 4000,
     maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+    withheldReason: "there is no paper on this job — drop or paste one first.",
+  },
+  {
+    // CR-29: the money figures the page itself prints — subtotal, tax, discount,
+    // deposit, delivery and total together, each quoted verbatim. Same gate as
+    // check_paper (a paper on the job), read-only and free, no egress and no
+    // model call: it reads one stored body and lists labelled amounts only.
+    // 16000, not 8000: a maximal 12-entry + 6-gap object with its note is about
+    // 13.4 KB, and clampResult truncates characters — which would hand the model
+    // broken JSON.
+    name: "check_paper_money",
+    schema: CHECK_PAPER_MONEY_TOOL,
+    gate: "paper",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 16_000,
     cost: "free",
     sideEffects: "read-only",
     withheldReason: "there is no paper on this job — drop or paste one first.",
