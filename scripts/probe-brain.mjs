@@ -119,26 +119,29 @@ const monkeyPic = await page.evaluate(() => {
 check("Code Monkey wears its own picture", monkeyPic === "/buzzy/zillas/monkey.webp", monkeyPic);
 await shot("1-strip");
 
-// 2. Code Monkey: the button, the colour, the panel.
+// 2. Code Monkey: the button, the colour, the panel. Its press opens its panel like every bot's
+//    (History by project, the workshop one press away at the top); the workshop takes the
+//    panel's place (one side panel at a time).
 await press("Code Monkey");
 await page.waitForFunction(() => /Talk to Code Monkey/.test(document.querySelector("#micBtn")?.textContent || ""), null, { timeout: 15000 });
-await page.waitForSelector("#bzCodeMonkey.is-open", { timeout: 15000 });
+await page.waitForSelector("#bzAgentPanel:not([hidden]) [data-panel-workshop]", { timeout: 15000 });
 await page.waitForTimeout(400); // the page slides over (0.16s)
 let L = await look();
 check("the Talk button says Talk to Code Monkey", L.label === "Talk to Code Monkey", L.label);
 check("the Talk button is #B8591F", /rgb\(184, 89, 31\)/.test(L.micBg), L.micBg.slice(0, 160));
 check("the header's accent is Code Monkey's colour (readable on the dark page), not the yellow", !!L.headAccent && !/#ffc107/i.test(L.headAccent) && !/255, 193, 7/.test(L.headAccent), L.headAccent);
 check("the open place in the row wears it too", !!L.tabColor && !/rgb\(255, 193, 7\)/.test(L.tabColor), L.tabColor);
-check("Code Monkey opens the workshop without another panel", !L.panelOpen, L);
+check("Code Monkey opens its panel", L.panelOpen, L);
 const shopOpen = () => page.evaluate(() => !!document.querySelector("#bzCodeMonkey.is-open"));
-check("pressing Code Monkey opens its workshop too", (await shopOpen()) && await page.evaluate(() => {
+await page.locator("#bzAgentPanel [data-panel-workshop]").first().click();
+await page.waitForSelector("#bzCodeMonkey.is-open", { timeout: 15000 });
+check("its workshop opens from the panel, in the panel's place", (await shopOpen()) && !(await look()).panelOpen && await page.evaluate(() => {
   const p = document.getElementById("bzCodeMonkey");
   return getComputedStyle(p).display === "flex" && (p.querySelector(".bzcm-title")?.textContent || "") === "Workshop";
 }));
 await page.keyboard.press("Escape");
 await page.waitForFunction(() => !document.querySelector("#bzCodeMonkey.is-open"), null, { timeout: 4000 }).catch(() => {});
-const afterShop = await look();
-check("Esc closes the workshop", !(await shopOpen()) && !afterShop.panelOpen, afterShop);
+check("Esc closes the workshop", !(await shopOpen()));
 await shot("2-code-monkey");
 
 // 3. Talk to it about code; its History lists the conversation.

@@ -733,6 +733,8 @@ export interface SessionLine {
    * faces of a bot that spoke to each other"). Absent for a conversation where no bot asked another.
    */
   faces?: TalkParty[];
+  topic?: { path: string; label: string };
+  project?: { jobId: string; name: string };
 }
 
 function crumbsOf(path: string, folders: BrainFolder[]): string[] {
@@ -806,7 +808,7 @@ export async function agentPanel(
             SELECT 1 FROM buzzy_hive_messages h
             WHERE h.user_id = s.user_id AND h.session_id = s.id AND h.kind = 'answer'
               AND (h.from_id = ${BZILLA.id} OR h.to_id = ${BZILLA.id})))
-        ORDER BY s.updated_at DESC LIMIT 12`
+        ORDER BY s.updated_at DESC LIMIT 40`
     : sql<{ id: string; title: string; summary: string | null; agent_id: string | null; updated_at: Date | string }>`
         SELECT s.id, s.title, s.summary, s.agent_id, s.updated_at FROM buzzy_sessions s
         WHERE s.user_id = ${userId}
@@ -814,7 +816,21 @@ export async function agentPanel(
             SELECT 1 FROM buzzy_hive_messages h
             WHERE h.user_id = s.user_id AND h.session_id = s.id AND h.kind = 'answer'
               AND (h.from_id = ${agentId} OR h.to_id = ${agentId})))
-        ORDER BY s.updated_at DESC LIMIT 12`)).map(toLine);
+        ORDER BY s.updated_at DESC LIMIT 40`)).map(toLine);
+  const projects = agent?.creature === "monkey" && history.length ? await safe(() => sql.query<{ session_id: string; job_id: string; title: string | null }>(
+    `SELECT s.id AS session_id, j.id AS job_id, j.title FROM buzzy_sessions s
+     JOIN buzzy_jobs j ON j.id = s.job_id AND j.user_id = s.user_id AND j.template = 'code'
+     WHERE s.user_id = $1 AND s.id IN (SELECT jsonb_array_elements_text($2::jsonb))`,
+    [userId, JSON.stringify(history.map((h) => h.id))],
+  )) : [];
+  for (const h of history) {
+    const filed = brain.items.find((item) => item.kind === "conversation" && item.sessionId === h.id);
+    const subject = subjectOf(`${h.title} ${h.summary || ""}`);
+    const path = filed?.path ?? `knowledge/${subject}`;
+    h.topic = { path, label: brain.folders.find((folder) => folder.path === path)?.label ?? (SUBJECTS.find((item) => item.id === subject)?.label ?? GENERAL.label) };
+    const project = projects.find((item) => item.session_id === h.id);
+    if (project) h.project = { jobId: project.job_id, name: one(project.title, 120) || "Untitled project" };
+  }
   const talkers = await talkersIn(sql, userId, history.map((h) => h.id));
   for (const h of history) {
     const faces = facesFor({ id: h.agentId, name: "" }, talkers.get(h.id));

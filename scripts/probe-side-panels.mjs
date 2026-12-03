@@ -51,14 +51,14 @@ try {
   await page.waitForSelector('#bzAgents .bzag-item[data-agent]', {timeout:20000});
   const monkey = page.locator('#bzAgents .bzag-item[data-agent]').filter({has: page.locator('.bzag-name', {hasText: /^Code Monkey$/})}).first();
   await monkey.click();
+  await page.waitForSelector('#bzAgentPanel:not([hidden]) .bzap-name');
+  check('Code Monkey strip opens history', /Code Monkey/.test(await page.locator('#bzAgentPanel .bzap-name').innerText()));
+  await page.locator('#bzAgentPanel [data-panel-workshop]').waitFor();
+  await page.locator('#bzAgentPanel [data-panel-workshop]').click();
   await page.waitForSelector('#bzCodeMonkey.is-open');
   const top = await page.locator('#bzCodeMonkey').evaluate(p => p.getBoundingClientRect().top);
   check('desktop workshop starts at the top of the viewport', Math.abs(top) < 2);
-  await page.locator('#bzCodeMonkey [data-cm-sessions]').click();
-  await page.waitForSelector('#bzAgentPanel:not([hidden]) .bzap-name');
-  check('Workshop Sessions opens Code Monkey history', /Code Monkey/.test(await page.locator('#bzAgentPanel .bzap-name').innerText()) && await page.locator('#bzCodeMonkey.is-open').count() === 0);
-  await monkey.click();
-  await page.waitForSelector('#bzCodeMonkey.is-open');
+  check('Workshop has no Sessions button', await page.locator('#bzCodeMonkey [data-cm-sessions]').count() === 0);
   const measure = () => page.evaluate(() => {
     const b=document.querySelector('#obBoard'), p=document.querySelector('#bzCodeMonkey');
     const r=b?.getBoundingClientRect(), q=p?.getBoundingClientRect();
@@ -158,7 +158,8 @@ try {
     const s = getComputedStyle(button), font = parseFloat(s.fontSize);
     return { label: button.textContent.trim(), left: parseFloat(s.paddingLeft), right: parseFloat(s.paddingRight), minimum: font * 1.3 };
   }));
-  check('Workshop action labels clear both hexagon tips', actionPadding.length === 2 && actionPadding.every(x => x.left + 0.5 >= x.minimum && x.right + 0.5 >= x.minimum));
+  // One action now: Projects (the Sessions button left the workshop, owner 2026-12-02).
+  check('Workshop action labels clear both hexagon tips', actionPadding.length === 1 && actionPadding[0].label === 'Projects' && actionPadding.every(x => x.left + 0.5 >= x.minimum && x.right + 0.5 >= x.minimum), actionPadding);
   if (SHOTS) await page.screenshot({path:`${SHOTS}/side-panels-phone.png`});
 } finally { await context.close(); await browser.close(); }
 if (failures) process.exitCode = 1;
