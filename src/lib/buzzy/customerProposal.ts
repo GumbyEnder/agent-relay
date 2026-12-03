@@ -381,7 +381,20 @@ function markerHits(unit: string): Array<{ index: number; length: number; kind: 
     let m: RegExpExecArray | null;
     while ((m = g.exec(unit))) hits.push({ index: m.index, length: m[0].length, kind });
   }
-  return hits.sort((a, b) => a.index - b.index);
+  // "include" sits inside "does not include" (and "included" inside "not
+  // included"): the longer marker owns the phrase, or the exclusion is read as
+  // an inclusion and its items land on the wrong side.
+  const sorted = hits.sort((a, b) => a.index - b.index);
+  return sorted.filter(
+    (hit, i) =>
+      !sorted.some(
+        (other, j) =>
+          j !== i &&
+          other.length > hit.length &&
+          other.index <= hit.index &&
+          other.index + other.length >= hit.index + hit.length,
+      ),
+  );
 }
 
 interface ScopeEntry {
@@ -527,11 +540,65 @@ const TOTAL_SETTLE_RE = /\[To settle \(total\):[^\]\n]*\]/i;
  * Idempotent. A draft with no clash comes back byte-identical.
  */
 export function reconcileProposalDraft(draft: string, ownerText = ""): { text: string; settled: string[] } {
-  const scope = dropDuplicatedExclusions(draft);
+  const clean = dropInventedExclusions(draft, ownerText);
+  const scope = dropDuplicatedExclusions(clean.text);
   const money = decideStatedTotal(scope.text, ownerText);
-  const settled = [...scope.clashes];
+  const settled = [...scope.clashes, ...clean.dropped];
   if (money.settled) settled.push("total");
   return { text: money.text, settled };
+}
+
+const TECH_RE = /\b(?:mobile[- ]responsive|responsive|web\s?app|mobile\s?app|website|cms|wordpress|shopify|react|node\.?js|cloud|saas|api|dashboard|platform|integration)\b/gi;
+
+/**
+ * An exclusion that names a technology the owner never mentioned is still an
+ * invented fact — the #200 missing walk excluded "inventory management software
+ * integration" for an owner who asked only for a monthly stock report. Drop that
+ * item; the rest of the exclusion list is the owner's and stays.
+ */
+function dropInventedExclusions(draft: string, ownerText: string): { text: string; dropped: string[] } {
+  if (!ownerText.trim()) return { text: draft, dropped: [] };
+  const owner = ownerText.toLowerCase();
+  const excluded = scopeEntries(draft).excluded;
+  const inventions = excluded.filter((entry) => {
+    const techs = [...entry.raw.matchAll(TECH_RE)].map((m) => m[0].toLowerCase());
+    return techs.length > 0 && techs.every((tech) => !owner.includes(tech));
+  });
+  if (!inventions.length) return { text: draft, dropped: [] };
+
+  const lines = draft.split("\n");
+  const doomedLines = new Map<number, Set<string>>();
+  for (const entry of inventions) {
+    const set = doomedLines.get(entry.line) ?? new Set<string>();
+    set.add(itemKey(entry.raw));
+    doomedLines.set(entry.line, set);
+  }
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const doomed = doomedLines.get(i);
+    if (!doomed) {
+      out.push(lines[i]);
+      continue;
+    }
+    const lead = lines[i].match(/^[#>\s]*/)?.[0] ?? "";
+    const unit = lines[i].slice(lead.length).trimEnd();
+    if (/^(?:[-*•]\s|\d+[.)]\s|\|)/.test(unit)) continue; // a bullet IS its item
+    const hits = markerHits(unit);
+    const outHit = [...hits].reverse().find((h) => h.kind === "out");
+    const start = outHit ? outHit.index + outHit.length + (unit[outHit.index + outHit.length] === ":" ? 1 : 0) : 0;
+    const rest = unit.slice(start);
+    const spans = rawSubjectSpans(rest);
+    const kept = spans.filter((raw) => !doomed.has(itemKey(raw)));
+    if (!kept.length) continue;
+    if (kept.length === spans.length) {
+      out.push(lines[i]);
+      continue;
+    }
+    const period = /[.]\s*$/.test(rest) ? "." : "";
+    const prefix = unit.slice(0, start).trimEnd();
+    out.push(`${lead}${prefix}${prefix ? " " : ""}${kept.join(", ")}${period}`);
+  }
+  return { text: out.join("\n"), dropped: [...new Set(inventions.map((e) => e.raw))] };
 }
 
 /**

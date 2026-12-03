@@ -395,6 +395,22 @@ ok("a total that matches its items but not the owner's figure is still a decisio
   const clean = reconcileProposalDraft(draft, "Price: survey £6,000, fit-out £9,000. Total £15,000.");
   assert.equal(clean.text, draft, "a matching owner total is not contested");
 });
+ok("an exclusion that names a technology the owner never mentioned is dropped", () => {
+  const draft = [
+    "Scope of Work",
+    "We will deliver a monthly stock report.",
+    "",
+    "Exclusions",
+    "It does not include physical stock audits, inventory management software integration, or the procurement of goods.",
+  ].join("\n");
+  const owner = "They described one requirement: a monthly stock report.";
+  const fixed = reconcileProposalDraft(draft, owner).text;
+  assert.noMatch(fixed, /software integration/i, "the invented technology is gone");
+  assert.match(fixed, /physical stock audits/i, "the owner-level exclusions survive");
+  // A technology the owner did name is not an invention.
+  const kept = reconcileProposalDraft(draft, owner + " It must not include inventory management software integration.").text;
+  assert.match(kept, /inventory management software integration/i, "a supplied technology stays");
+});
 ok("a clarifying sentence that excludes the clashing subject is dropped, not printed", () => {
   const draft = [
     "In scope",
