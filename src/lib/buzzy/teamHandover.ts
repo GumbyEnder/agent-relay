@@ -302,29 +302,31 @@ function literalCredential(raw: string): { kind: string; values: string[] } | nu
 }
 
 function stripLiteralCredentials(draft: string): { text: string; notes: string[]; settled: string[] } {
-  const out: string[] = [];
-  const notes: string[] = [];
-  const settled: string[] = [];
-  for (const raw of draft.split(/\n/)) {
+  const lines = draft.split(/\n/);
+  const kinds = new Set<string>();
+  const values = new Set<string>();
+  for (const raw of lines) {
     const hit = literalCredential(raw);
-    if (!hit) {
-      out.push(raw);
-      continue;
-    }
-    // Replace EVERY occurrence of the value: the #201 contradictory walk wrote
-    // the password twice on one line (after "is" and again in parentheses), and
-    // replacing only the first left the secret in the exported document.
-    let replaced = raw;
-    for (const value of hit.values) {
-      replaced = replaced.split(value).join("[Credential — state where it lives, never the value]");
-    }
-    out.push(replaced);
-    notes.push(
-      `- [To confirm (credential): a ${hit.kind} value was written in this draft and has been removed. State where it lives — never the value — before this goes out.]`,
-    );
-    settled.push("credential");
+    if (!hit) continue;
+    kinds.add(hit.kind);
+    for (const v of hit.values) values.add(v);
   }
-  return { text: out.join("\n"), notes, settled };
+  if (!values.size) return { text: draft, notes: [], settled: [] };
+  // Redact the value EVERYWHERE in the document, not only on the credential
+  // line: the #201 contradictory walk wrote it once in the credential sentence
+  // and again in a later "use X to log in" sentence, and the second survived.
+  const text = lines
+    .map((line) => {
+      let out = line;
+      for (const value of values) out = out.split(value).join("[Credential — state where it lives, never the value]");
+      return out;
+    })
+    .join("\n");
+  const notes = [...kinds].map(
+    (kind) =>
+      `- [To confirm (credential): a ${kind} value was written in this draft and has been removed. State where it lives — never the value — before this goes out.]`,
+  );
+  return { text, notes, settled: ["credential"] };
 }
 
 // ── the open-questions list is part of the deliverable ──────────────────
@@ -433,6 +435,7 @@ function stripInventedProcedures(
   const notes: string[] = [];
   const settled: string[] = [];
   let noted = false;
+  let inOpenQuestions = false;
   const record = (sentence: string) => {
     const quote = sentence.trim().replace(/\s+/g, " ");
     const note = `- [To confirm (procedure): the draft said "${quote}". The brief did not state this response — confirm who acts, and when.]`;
@@ -443,6 +446,24 @@ function stripInventedProcedures(
   };
   for (const raw of draft.split(/\n/)) {
     const t = raw.trim();
+    // Questions in the open-questions section are decisions, not instructions:
+    // a "Who should be contacted …?" question was quoted back as an invented
+    // procedure on the #201 missing walk.
+    if (isOpenQuestionsHeading(raw)) {
+      inOpenQuestions = true;
+      out.push(raw);
+      continue;
+    }
+    if (inOpenQuestions) {
+      const heading = t.replace(/^[#>\s*_]+/, "").replace(/^\d+[.)]\s*/, "").trim();
+      const isHeading =
+        heading.length > 0 && heading.length <= 80 && !/[.!?]$/.test(heading) && !/^[-*•]/.test(t);
+      if (!isHeading) {
+        out.push(raw);
+        continue;
+      }
+      inOpenQuestions = false;
+    }
     const lead = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
     const leadBody = lead ? lead[3] : raw;
     // A repair note is already the correct shape; never re-process it (its own

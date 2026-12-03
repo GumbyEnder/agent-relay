@@ -318,6 +318,30 @@ ok("a literal password, key or token warns", () => {
     assert.equal(verdict("Steps\n1. Open the portal — Dana\n\n" + line).credentials_not_written, "warning", line);
   }
 });
+ok("a credential value is redacted wherever it appears in the document", () => {
+  const draft = [
+    "Steps",
+    "1. Open the portal — Dana",
+    "",
+    "The portal password is TigerLily99.",
+    "",
+    "Use TigerLily99 to log in.",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, "");
+  assert.noMatch(repaired.text, /TigerLily99/, "a later occurrence survived");
+});
+ok("a question in the open-questions section is not quoted as a procedure", () => {
+  const draft = [
+    "Steps",
+    "1. Confirm the order sheet — Dana",
+    "",
+    "Open Questions",
+    "- Who should confirm the order sheet with Dana?",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.match(repaired.text, /Who should confirm the order sheet with Dana\?/);
+  assert.noMatch(repaired.text, /\[To confirm \(procedure\)/, "the question became an invented procedure");
+});
 ok("placeholder steps become open questions, not unowned steps", () => {
   const draft = [
     "Steps",
