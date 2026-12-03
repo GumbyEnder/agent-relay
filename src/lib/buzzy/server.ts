@@ -29,7 +29,7 @@ import {
 } from "./artifact";
 import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
-import { customerProposalChecks } from "./customerProposal";
+import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -3324,11 +3324,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 if (tc.name === "render_sheet") {
                   const sheet = content as { title?: unknown; rows?: unknown };
                   const rows = Array.isArray(sheet?.rows) ? sheet.rows : [];
+                  // Pipe rows, not "a — b": the journey checks read a priced
+                  // table by its row shape (ROW_START_RE / TOTAL_LINE_RE), so a
+                  // sheet-only proposal must serialise as a table or its line
+                  // items review as "nothing to add up" (#200 contradictory walk).
                   renderedSheetText = [
                     String(sheet?.title ?? "Line items"),
-                    ...rows.map((r) => Object.values((r ?? {}) as Record<string, unknown>)
+                    ...rows.map((r) => "| " + Object.values((r ?? {}) as Record<string, unknown>)
                       .filter((v) => typeof v === "string" || typeof v === "number")
-                      .join(" — ")),
+                      .join(" | ") + " |"),
                   ].join("\n");
                 }
                 renderedDocument = {
@@ -3776,6 +3780,30 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the example anyway on the #199 proposal (#566 QA). Prose outside brackets
   // is untouched.
   cleanReply = withoutPlaceholderExamples(cleanReply);
+  // #200: a brief that names one subject on both sides of the scope line, or
+  // states a total its own line items contradict, has decided neither fact. The
+  // deliverable must not print both sides as fact — drop the duplicate exclusion,
+  // turn the contradicted total into the decision it is, and name the clash once
+  // as an open question. The review still warns; this is what makes the document
+  // itself acceptable to sign.
+  if (proposalJob) {
+    // The owner's own total is what a client will hold the document to, so the
+    // repair judges the total against their words as well as the line items.
+    const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    if (renderedDocText) {
+      const settled = reconcileProposalDraft(renderedDocText, proposalOwnerText);
+      if (settled.text !== renderedDocText) {
+        renderedDocText = settled.text;
+        console.warn("[buzzy/proposal] named scope/total clash as an open question:", settled.settled.join(", "));
+      }
+    } else {
+      const settled = reconcileProposalDraft(cleanReply, proposalOwnerText);
+      if (settled.text !== cleanReply) {
+        cleanReply = settled.text;
+        console.warn("[buzzy/proposal] named scope/total clash as an open question:", settled.settled.join(", "));
+      }
+    }
+  }
   if (!turnMakesSomething) {
     const withoutList = stripAssumptions(cleanReply);
     if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");

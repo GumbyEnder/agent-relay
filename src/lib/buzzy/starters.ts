@@ -151,7 +151,7 @@ export function starterRulesBlock(id: string | null | undefined): string {
     s.requiredChecks.join("\n- ") +
     "\nAny detail the person has not given you stays a bracketed placeholder that names the missing fact and nothing else — [Amount], [Payment schedule], [Start date] — or an open question in the document. Never put an example, a percentage, a split, a range, a price or any other value inside the brackets: an example in a placeholder reads to the client as a term they agreed to. Do not invent a number, a payment schedule, a " +
     "technology, a department, a time of day, a year, an attachment or an approval — if it " +
-    "was not said, it does not appear as fact. A shorter truthful document beats a complete " +
+    "was not said, it does not appear as fact. A milestone the person stated relative to the start (\"week four\") stays relative — never turn it into a calendar date you worked out. A system, platform or connection method they did not name stays unnamed or bracketed. A shorter truthful document beats a complete " +
     "invented one.\nBoundary to respect and to repeat when asked: " + s.boundary
   );
 }

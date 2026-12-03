@@ -84,25 +84,65 @@ const ROW_START_RE = /^\s*(?:[-*•]\s|\d+[.)]\s|\|)/;
  * The amounts that belong to a line-item row: a bullet, a numbered item or a
  * table row, with the money on that row and not on the total line. The last
  * figure on the row is the price (a row may also name a quantity or a date).
+ *
+ * A rendered sheet's amount cell carries no currency symbol ("| Survey | 6000 |"),
+ * so a bare figure counts only when the owner gave that same figure as money.
  */
-function lineItemAmounts(draft: string): number[] {
+function lineItemAmounts(draft: string, ownerAmounts?: Set<number>): number[] {
   const out: number[] = [];
   for (const line of draft.split(/\n/)) {
     if (!ROW_START_RE.test(line)) continue;
     if (TOTAL_LINE_RE.test(line)) continue;
     const amounts = moneyValues(line);
-    if (amounts.length) out.push(amounts[amounts.length - 1]);
+    if (amounts.length) {
+      out.push(amounts[amounts.length - 1]);
+      continue;
+    }
+    const bare = bareSheetAmount(line);
+    if (bare !== null && ownerAmounts?.has(bare)) out.push(bare);
   }
   return out;
 }
 
-/** The draft's stated total, if it names one ("Total: £12,000"). */
-function statedTotal(draft: string): number | null {
+/** The last cell of a pipe row when it is a plain number ("| Survey | 6000 |"). */
+function bareSheetAmount(line: string): number | null {
+  if (!line.trimStart().startsWith("|")) return null;
+  const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
+  const last = cells[cells.length - 1] ?? "";
+  return /^\d[\d,]*(?:\.\d{1,2})?$/.test(last) ? Number(last.replace(/,/g, "")) : null;
+}
+
+/**
+ * The line that STATES a total: a labelled row ("Total: £12,000", "| **Total** |
+ * **£12,000** |") or a table row whose label cell is the total. A prose sentence
+ * that merely mentions the total ("confirm the correct total … against a stated
+ * total of £12,000") is a reference, not the total — rewriting it produced
+ * "stated total of[To settle …]" on the #200 walk.
+ */
+const TOTAL_LABEL_RE = /^\s*(?:\*\*|__)?\s*total\b/i;
+
+function isTotalLine(line: string): boolean {
+  if (!TOTAL_LINE_RE.test(line)) return false;
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("|")) {
+    const first = line.split("|").map((c) => c.trim()).filter(Boolean)[0] ?? "";
+    return TOTAL_LABEL_RE.test(first);
+  }
+  return TOTAL_LABEL_RE.test(trimmed);
+}
+
+/** The draft's stated total, if it names one ("Total: £12,000", "| Total | 12000 |"). */
+function statedTotal(draft: string, ownerAmounts?: Set<number>): number | null {
   let found: number | null = null;
   for (const line of draft.split(/\n/)) {
-    if (!TOTAL_LINE_RE.test(line)) continue;
+    if (!isTotalLine(line)) continue;
     const amounts = moneyValues(line);
-    if (amounts.length) found = amounts[amounts.length - 1];
+    if (amounts.length) {
+      found = amounts[amounts.length - 1];
+      continue;
+    }
+    const bare = bareSheetAmount(line);
+    if (bare !== null && ownerAmounts?.has(bare)) found = bare;
   }
   return found;
 }
@@ -134,8 +174,20 @@ function prosePricing(draft: string): { total: number; parts: number[] } | null 
   return null;
 }
 
-function lineItemsTotalCheck(draft: string, _ownerText: string): ProposalCheck {
-  const items = lineItemAmounts(draft);
+function lineItemsTotalCheck(draft: string, ownerText: string): ProposalCheck {
+  // A repaired draft keeps the priced table and puts the mismatch in the total's
+  // place. Report the decision the owner still has to make, not a "no total".
+  const totalNote = draft.match(TOTAL_SETTLE_RE)?.[0];
+  if (totalNote) {
+    return {
+      id: "line_items_total",
+      label: "Line items add up",
+      verdict: "warning",
+      detail: `${totalNote.slice(1, -1)} The priced items are in the document; a client cannot rely on a total that does not add up.`,
+    };
+  }
+  const ownerAmounts = new Set(moneyValues(ownerText));
+  const items = lineItemAmounts(draft, ownerAmounts);
   if (!items.length) {
     // Prose pricing is the other shape the walk produced: a paragraph that
     // states the total and names its parts ("the total is £12,000. This
@@ -164,7 +216,7 @@ function lineItemsTotalCheck(draft: string, _ownerText: string): ProposalCheck {
       detail: "No line-item table in the draft — there is nothing to add up.",
     };
   }
-  const total = statedTotal(draft);
+  const total = statedTotal(draft, ownerAmounts);
   const sum = items.reduce((a, b) => a + b, 0);
   if (total === null) {
     return {
@@ -314,25 +366,12 @@ function sameSubject(a: string, b: string): boolean {
   return (a.match(LIMIT_RE)?.[0]?.toLowerCase() ?? "") === (b.match(LIMIT_RE)?.[0]?.toLowerCase() ?? "");
 }
 
-/** Split a scope/exclusion list into subjects ("a, b and c", "1. a 2. b" → subjects). */
-function subjectPhrases(text: string): string[] {
+/** The same split, keeping the words — a clash is repaired by editing the phrase. */
+function rawSubjectSpans(text: string): string[] {
   return text
     .split(/[;,]|\band\b|(?:^|\s)\d+[.)]\s+/i)
-    .map(itemKey)
-    .filter((x) => x.length >= 3);
-}
-
-/**
- * The draft's lines. A proposal lists scope as bullets, as numbered items inline
- * ("1. A. 2. B.") and as prose ("… includes A and B"); all three are read here.
- */
-function scopeUnits(draft: string): string[] {
-  const out: string[] = [];
-  for (const raw of draft.split(/\n/)) {
-    const line = raw.replace(/^[#>\s]+/, "").trim();
-    if (line) out.push(line);
-  }
-  return out;
+    .map((x) => x.trim().replace(/[.;:]+$/, ""))
+    .filter((x) => itemKey(x).length >= 3);
 }
 
 function markerHits(unit: string): Array<{ index: number; length: number; kind: "in" | "out" }> {
@@ -345,26 +384,56 @@ function markerHits(unit: string): Array<{ index: number; length: number; kind: 
   return hits.sort((a, b) => a.index - b.index);
 }
 
-function scopeSections(draft: string): { inScope: string[]; excluded: string[] } {
-  const inScope: string[] = [];
-  const excluded: string[] = [];
+interface ScopeEntry {
+  line: number;
+  raw: string;
+  key: string;
+}
+
+/**
+ * Where each scope and exclusion subject sits in the draft, with the line it came
+ * from — so a clash can be repaired (the sentence edited) and not only reported.
+ * `scopeSections` is this function's key-only view.
+ */
+function scopeEntries(draft: string): { inScope: ScopeEntry[]; excluded: ScopeEntry[] } {
+  const out = { inScope: [] as ScopeEntry[], excluded: [] as ScopeEntry[] };
+  const rawLines = draft.split(/\n/);
   let mode: "in" | "out" | null = null;
-  for (const unit of scopeUnits(draft)) {
+  for (let line = 0; line < rawLines.length; line++) {
+    const unit = rawLines[line].replace(/^[#>\s]+/, "").trim();
+    if (!unit) continue;
     // A bullet is an ITEM, not a sentence that names its own list. A list row
     // that happens to contain "not included" or "excluded" in its wording
     // ("Hardware supply … are not included") must not be swallowed as a marker.
     if (/^(?:[-*•]\s|\d+[.)]\s|\|)/.test(unit)) {
       if (mode) {
-        const item = itemKey(unit.replace(/^\d+[.)]\s+/, ""));
-        if (item) (mode === "in" ? inScope : excluded).push(item);
+        for (const raw of rawSubjectSpans(unit.replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, ""))) {
+          (mode === "in" ? out.inScope : out.excluded).push({ line, raw, key: itemKey(raw) });
+        }
       }
       continue;
     }
+    // A heading may carry an enumeration ("**4. Explicitly out of scope**") and
+    // bold markers; neither is sentence punctuation and neither is a bullet.
+    const headingText = unit.replace(/\*+/g, "").replace(/^\s*\d+[.)]\s*/, "").trim();
+    const isHeading = headingText.length > 0 && headingText.length <= 70 && !/[.!?]/.test(headingText);
     const hits = markerHits(unit);
     if (!hits.length) {
-      // A short line with no sentence punctuation is a HEADING; it ends the
-      // previous list so the next section's bullets are not attributed to it.
-      if (unit.length <= 70 && !/[.!?]/.test(unit)) mode = null;
+      // A heading ends the previous list so the next section's bullets are not
+      // attributed to it.
+      if (isHeading) {
+        mode = null;
+        continue;
+      }
+      // These documents also list subjects as plain standalone lines with no
+      // bullet glyph ("Steel frame survey." under an "In scope" heading). A
+      // short line inside a scope/exclusion section is an item; the heading owns
+      // it exactly as it owns a bullet.
+      if (mode && unit.length <= 120) {
+        for (const raw of rawSubjectSpans(unit)) {
+          (mode === "in" ? out.inScope : out.excluded).push({ line, raw, key: itemKey(raw) });
+        }
+      }
       continue;
     }
     // Each marker owns the text up to the next marker: one line can carry both
@@ -373,17 +442,34 @@ function scopeSections(draft: string): { inScope: string[]; excluded: string[] }
       const h = hits[i];
       const end = hits[i + 1]?.index ?? unit.length;
       const rest = unit.slice(h.index + h.length, end).replace(/^[^:]*:\s*/, "");
-      const items = subjectPhrases(rest);
-      if (items.length) (h.kind === "in" ? inScope : excluded).push(...items);
+      for (const raw of rawSubjectSpans(rest)) {
+        (h.kind === "in" ? out.inScope : out.excluded).push({ line, raw, key: itemKey(raw) });
+      }
     }
     // A heading ("In scope:", "Explicitly out of scope:") owns the bullets under
     // it. A prose sentence does not — it carries its own items only.
-    if (unit.length <= 70 && !/[.!?]/.test(unit)) mode = hits[0].kind;
+    if (isHeading) mode = hits[0].kind;
   }
-  return { inScope, excluded };
+  return out;
+}
+
+function scopeSections(draft: string): { inScope: string[]; excluded: string[] } {
+  const e = scopeEntries(draft);
+  return { inScope: e.inScope.map((x) => x.key), excluded: e.excluded.map((x) => x.key) };
 }
 
 function scopeExclusionsCheck(draft: string, _ownerText: string): ProposalCheck {
+  // A repaired draft keeps the decision visible but out of the two lists: the
+  // clash is an open question the owner settles, not a fact on both sides.
+  const scopeNote = draft.match(SCOPE_SETTLE_RE)?.[0];
+  if (scopeNote) {
+    return {
+      id: "scope_exclusions",
+      label: "Scope vs exclusions",
+      verdict: "warning",
+      detail: `${scopeNote.slice(1, -1)} The document flags it instead of writing both as fact.`,
+    };
+  }
   const { inScope, excluded } = scopeSections(draft);
   if (!excluded.length) {
     return {
@@ -421,6 +507,172 @@ function scopeExclusionsCheck(draft: string, _ownerText: string): ProposalCheck 
     verdict: "verified",
     detail: `The ${inScope.length} in-scope item${inScope.length === 1 ? "" : "s"} and the ${excluded.length} exclusion${excluded.length === 1 ? "" : "s"} do not overlap.`,
   };
+}
+
+// ── a clash is an open decision, not a fact ──────────────────────────────
+
+const OPEN_QUESTION_HEAD = "**Open question before this goes out:**";
+const SCOPE_SETTLE_RE = /\[To settle \(scope\):[^\]\n]*\]/i;
+const TOTAL_SETTLE_RE = /\[To settle \(total\):[^\]\n]*\]/i;
+
+/**
+ * The draft as it may be signed.
+ *
+ * A brief can name one subject on both sides of the scope line, and can state a
+ * total its own line items contradict. Neither is a fact the owner has decided,
+ * so printing both sides is the lie: the duplicate goes out of the exclusions,
+ * the contradicted total becomes the decision it is, and the clash is named once
+ * as an open question. The check still warns — the owner still decides.
+ *
+ * Idempotent. A draft with no clash comes back byte-identical.
+ */
+export function reconcileProposalDraft(draft: string, ownerText = ""): { text: string; settled: string[] } {
+  const scope = dropDuplicatedExclusions(draft);
+  const money = decideStatedTotal(scope.text, ownerText);
+  const settled = [...scope.clashes];
+  if (money.settled) settled.push("total");
+  return { text: money.text, settled };
+}
+
+/**
+ * Remove the exclusion that duplicates an in-scope subject and append the
+ * decision the owner has not made. A bullet row goes whole; an inline list
+ * ("Out of Scope: hardware supply, warehouse 4.") loses only the clashing phrase,
+ * so the rest of the owner's words survive.
+ */
+function dropDuplicatedExclusions(draft: string): { text: string; clashes: string[] } {
+  const entries = scopeEntries(draft);
+  const pairs: Array<{ inItem: string; outItem: string; line: number }> = [];
+  for (const a of entries.inScope) {
+    for (const b of entries.excluded) {
+      if (sameSubject(a.raw, b.raw)) pairs.push({ inItem: a.raw, outItem: b.raw, line: b.line });
+    }
+  }
+  if (!pairs.length) return { text: draft, clashes: [] };
+
+  const lines = draft.split("\n");
+  const drop = new Set<number>();
+  const edited = new Map<number, string>();
+  for (const lineNo of new Set(pairs.map((p) => p.line))) {
+    const rawLine = lines[lineNo];
+    const lead = rawLine.match(/^[#>\s]*/)?.[0] ?? "";
+    const unit = rawLine.slice(lead.length).trimEnd();
+    // A bullet/numbered/table row IS its item: the whole row goes.
+    if (/^(?:[-*•]\s|\d+[.)]\s|\|)/.test(unit)) {
+      drop.add(lineNo);
+      continue;
+    }
+    const hits = markerHits(unit);
+    const outHit = [...hits].reverse().find((h) => h.kind === "out");
+    if (!outHit) {
+      // A plain line under an exclusions heading: drop only the clashing
+      // subject(s), so an exclusion listed beside it survives.
+      const doomed = new Set(pairs.filter((p) => p.line === lineNo).map((p) => itemKey(p.outItem)));
+      const spans = rawSubjectSpans(unit);
+      const kept = spans.filter((raw) => !doomed.has(itemKey(raw)));
+      if (kept.length && kept.length < spans.length) {
+        const period = /[.]\s*$/.test(unit) ? "." : "";
+        edited.set(lineNo, `${lead}${kept.join(", ")}${period}`);
+        continue;
+      }
+      drop.add(lineNo);
+      continue;
+    }
+    const prefixEnd = outHit.index + outHit.length;
+    // Leave the label's colon on the label ("Out of Scope:"), not on the item.
+    const colon = unit[prefixEnd] === ":" ? 1 : 0;
+    const rest = unit.slice(prefixEnd + colon);
+    const doomed = new Set(pairs.filter((p) => p.line === lineNo).map((p) => itemKey(p.outItem)));
+    const kept = rawSubjectSpans(rest).filter((raw) => !doomed.has(itemKey(raw)));
+    if (!kept.length) {
+      drop.add(lineNo);
+      continue;
+    }
+    const period = /[.]\s*$/.test(rest) ? "." : "";
+    edited.set(lineNo, `${lead}${unit.slice(0, prefixEnd + colon).trimEnd()} ${kept.join(", ")}${period}`);
+  }
+
+  const outLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (drop.has(i)) continue;
+    outLines.push(edited.get(i) ?? lines[i]);
+  }
+  // A model-written clarifying sentence can put the clash back in prose ("all
+  // other work relating to warehouse 4 is excluded") after the duplicate left the
+  // list. Drop exactly those sentences — the open question below carries the
+  // decision, and the sentence names the subject on the excluded side as fact.
+  const clashCores = [...new Set(pairs.map((p) => itemKey(coreSubject(p.outItem))).filter(Boolean))];
+  const cleaned: string[] = [];
+  for (const line of outLines) {
+    const unit = line.trim();
+    if (!unit || /^(?:[-*•]\s|\d+[.)]\s|\||#)/.test(unit)) {
+      cleaned.push(line);
+      continue;
+    }
+    const sentences = unit.split(/(?<=[.!?])\s+/);
+    const keptSentences = sentences.filter(
+      (sentence) => !(EXCLUSION_HEAD_RE.test(sentence) && clashCores.some((core) => itemKey(sentence).includes(core))),
+    );
+    if (keptSentences.length) cleaned.push(keptSentences.join(" "));
+  }
+  const inItems = [...new Set(pairs.map((p) => p.inItem))];
+  const outItems = [...new Set(pairs.map((p) => p.outItem))];
+  const quote = (xs: string[]) => xs.map((x) => `"${x}"`).join(", ");
+  const question =
+    `${OPEN_QUESTION_HEAD}\n\n[To settle (scope): your brief listed ${quote(inItems)} as work to deliver ` +
+    `and ${quote(outItems)} as work to leave out. Confirm which applies — the lists above do not both contain it.]`;
+  const body = cleaned.join("\n").replace(/\s+$/, "");
+  return { text: `${body}\n\n${question}\n`, clashes: inItems };
+}
+
+/** Money as it appears in a table cell, with any markdown emphasis around it. */
+const MONEY_CELL_RE = /(?:\*\*|__)?\s*[$£€¥]\s?\d[\d,]*(?:\.\d{1,2})?\s*(?:\*\*|__)?/g;
+
+/** The figure the owner gave as the total ("Total £12,000", "total of £12,000"). */
+function ownerStatedTotal(ownerText: string): number | null {
+  for (const sentence of ownerText.split(/(?<=[.!?])\s+|\n+/)) {
+    const at = sentence.search(/\btotal\b/i);
+    if (at < 0) continue;
+    const values = moneyValues(sentence.slice(at));
+    if (values.length) return values[0];
+  }
+  return null;
+}
+
+/**
+ * A total its own line items contradict is not a total — it is a decision. Put
+ * the two figures in one bracketed question at the total's position, so the
+ * priced table stays visible and the arithmetic mismatch is named, not asserted.
+ */
+function decideStatedTotal(draft: string, ownerText: string): { text: string; settled: boolean } {
+  const ownerAmounts = new Set(moneyValues(ownerText));
+  const items = lineItemAmounts(draft, ownerAmounts);
+  if (!items.length) return { text: draft, settled: false };
+  const docTotal = statedTotal(draft, ownerAmounts);
+  const ownerTotal = ownerStatedTotal(ownerText);
+  const sum = items.reduce((a, b) => a + b, 0);
+  // The owner's own total is the one a client will hold the document to: a
+  // document whose total matches its items but not the figure the owner stated
+  // is still the same undecided fact.
+  const total = ownerTotal !== null ? (Math.abs(sum - ownerTotal) < 0.01 ? null : ownerTotal) : docTotal;
+  if (total === null) return { text: draft, settled: false };
+  if (ownerTotal === null && Math.abs(sum - total) < 0.01) return { text: draft, settled: false };
+  const lines = draft.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!isTotalLine(lines[i]) || TOTAL_SETTLE_RE.test(lines[i])) continue;
+    const amounts = [...lines[i].matchAll(MONEY_CELL_RE)];
+    if (!amounts.length) continue;
+    const last = amounts[amounts.length - 1];
+    const at = last.index ?? 0;
+    const note =
+      `[To settle (total): your line items sum to ${fmtMoney(sum)}, but the total you gave is ${fmtMoney(total)}. ` +
+      `Confirm the total before this goes out.]`;
+    const before = lines[i].slice(0, at).replace(/\s+$/, "");
+    const after = lines[i].slice(at + last[0].length).replace(/^\s+/, "");
+    lines[i] = `${before}${before ? " " : ""}${note}${after ? " " + after : ""}`;
+    return { text: lines.join("\n"), settled: true };
+  }
+  return { text: draft, settled: false };
 }
 
 // ── unknowns are named, not fabricated ──────────────────────────────────

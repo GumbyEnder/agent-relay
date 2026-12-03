@@ -16,6 +16,7 @@ import {
   PROPOSAL_DISCOVERY,
   customerProposalChecks,
   hasProposalWarning,
+  reconcileProposalDraft,
 } from "../src/lib/buzzy/customerProposal";
 import { ownerWordsFromJobData } from "../src/lib/buzzy/ownerWords";
 import { reminderOwnerText } from "../src/lib/buzzy/overdueReminder";
@@ -215,6 +216,37 @@ ok("server.ts reads the journey id from either key at the rules call site", () =
   assert.match(server, /contextData\?\.starter \?\? contextData\?\.recipe/);
   assert.match(server, /jobCtxSection \+ starterSection/, "the block must stay in the prompt");
 });
+ok("a priced sheet serialised as pipe rows is read as line items", () => {
+  const sheet = [
+    "Line items",
+    "| Line item | Price |",
+    "| Steel frame survey | £6,000 |",
+    "| Warehouse 4 fit-out | £9,000 |",
+    "| Total | £12,000 |",
+  ].join("\n");
+  assert.equal(verdict(sheet).line_items_total, "warning", "a sheet's rows must be compared, not called empty");
+});
+ok("a sheet's bare amount counts only when the owner gave that figure as money", () => {
+  const sheet = [
+    "Line items",
+    "| Item | Amount |",
+    "| Steel frame survey | 6000 |",
+    "| Warehouse 4 fit-out | 9000 |",
+  ].join("\n");
+  const owner = "Price: steel frame survey £6,000, warehouse 4 fit-out £9,000. Total £12,000.";
+  const r = customerProposalChecks(sheet, owner).find((c) => c.id === "line_items_total")!;
+  assert.equal(r.verdict, "warning", "two traced rows with no total must warn");
+  assert.match(r.detail, /2 priced lines/i);
+  const unknown = customerProposalChecks(sheet, "No figures were supplied.").find((c) => c.id === "line_items_total")!;
+  assert.equal(unknown.verdict, "stated", "an untraced bare number is not money");
+});
+ok("the turn repairs a proposal's clash before the text becomes the document", () => {
+  const server = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  assert.match(server, /reconcileProposalDraft\(renderedDocText, proposalOwnerText\)/, "the deliverable is repaired");
+  assert.match(server, /renderedDocText = settled\.text/, "the repaired text is what materialises");
+  assert.match(server, /reconcileProposalDraft\(cleanReply, proposalOwnerText\)/, "a reply-only draft is repaired too");
+  assert.match(server, /"\| " \+ Object\.values/, "a rendered sheet serialises as a table row");
+});
 ok("chat.nitro.ts starts either journey through one lookup", () => {
   const nitro = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
   assert.match(nitro, /const discoveryQuestions = discoveryFor\(starter\.id\);/);
@@ -302,6 +334,106 @@ ok("a deliberate boundary (up to / beyond) is not a contradiction", () => {
     "- On-site training beyond two days",
   ].join("\n");
   assert.equal(verdict(boundary).scope_exclusions, "verified", "boundary is not a clash");
+});
+// ── a clash is repaired into an open decision, not printed twice ───────────
+ok("the duplicated exclusion is removed and the clash is named once", () => {
+  const fixed = reconcileProposalDraft(CONTRADICTORY_DRAFT);
+  assert.noMatch(fixed.text, /^-\s*Warehouse 4\s*$/im, "the duplicate exclusion must be gone");
+  assert.match(fixed.text, /- Hardware supply/i, "the rest of the exclusions survive");
+  assert.match(fixed.text, /\[To settle \(scope\):[^\]]*warehouse 4[^\]]*\]/i, "the clash is named");
+  assert.match(fixed.text, /Open question before this goes out/i);
+  // The decision is still surfaced to the owner — a repair is not a pass.
+  assert.equal(verdict(fixed.text).scope_exclusions, "warning", "the settlement is still a warning");
+  const detail = customerProposalChecks(fixed.text, OWNER_TEXT).find((c) => c.id === "scope_exclusions")!.detail;
+  assert.match(detail, /To settle \(scope\)/);
+});
+ok("an inline prose scope/exclusion clash keeps the rest of the line", () => {
+  const inline = "In Scope: steel frame survey, warehouse 4 fit-out.\n\nOut of Scope: hardware supply, warehouse 4.";
+  const fixed = reconcileProposalDraft(inline);
+  const outLine = fixed.text.split("\n").find((l) => /Out of Scope:/i.test(l)) ?? "";
+  assert.match(outLine, /hardware supply/i, "the owner's other exclusion survives");
+  assert.noMatch(outLine, /warehouse 4/i, "the duplicate leaves the exclusion list");
+  assert.match(fixed.text, /\[To settle \(scope\):[^\]]*warehouse 4[^\]]*\]/i);
+});
+ok("a total its line items contradict becomes the decision, not a false sum", () => {
+  const fixed = reconcileProposalDraft(CONTRADICTORY_DRAFT);
+  assert.match(fixed.text, /\[To settle \(total\):[^\]]*15,000[^\]]*12,000[^\]]*\]/i, "both figures are named");
+  assert.match(fixed.text, /- Barcode scanning — £6,000/i, "the priced table stays");
+  assert.equal(verdict(fixed.text).line_items_total, "warning", "the arithmetic mismatch still warns");
+  const detail = customerProposalChecks(fixed.text, OWNER_TEXT).find((c) => c.id === "line_items_total")!.detail;
+  assert.match(detail, /12,000/);
+});
+ok("the total repair edits the table cell, not a prose mention of the total", () => {
+  const draft = [
+    "| Item | Price |",
+    "| Survey | £6,000 |",
+    "| Fit-out | £9,000 |",
+    "| Total | £12,000 |",
+    "",
+    "Confirm the correct total in the Pricing section — the line items sum to £15,000 against a stated total of £12,000.",
+  ].join("\n");
+  const fixed = reconcileProposalDraft(draft).text;
+  assert.match(fixed, /\| Total \| \[To settle \(total\):/, "the table's total cell carries the decision");
+  assert.match(fixed, /stated total of £12,000\./, "the prose sentence is left intact");
+});
+ok("a total that matches its items but not the owner's figure is still a decision", () => {
+  const draft = [
+    "In scope",
+    "- Survey",
+    "Out of scope",
+    "- Hardware supply",
+    "Pricing",
+    "| Item | Price |",
+    "| Survey | £6,000 |",
+    "| Fit-out | £9,000 |",
+    "| Total | £15,000 |",
+  ].join("\n");
+  const owner = "Price: survey £6,000, fit-out £9,000. Total £12,000.";
+  const fixed = reconcileProposalDraft(draft, owner);
+  assert.match(fixed.text, /\| Total \| \[To settle \(total\):[^\]]*15,000[^\]]*12,000/i, "the owner's figure is named");
+  // The same document with an owner total that matches is left alone.
+  const clean = reconcileProposalDraft(draft, "Price: survey £6,000, fit-out £9,000. Total £15,000.");
+  assert.equal(clean.text, draft, "a matching owner total is not contested");
+});
+ok("a clarifying sentence that excludes the clashing subject is dropped, not printed", () => {
+  const draft = [
+    "In scope",
+    "- Steel frame survey",
+    "- Warehouse 4 fit-out",
+    "Explicitly out of scope",
+    "- Hardware supply",
+    "- Warehouse 4",
+    "",
+    "Note: the warehouse 4 fit-out listed in scope is the only warehouse 4 work included in this proposal. All other work relating to warehouse 4 is excluded, as is all hardware supply.",
+  ].join("\n");
+  const fixed = reconcileProposalDraft(draft).text;
+  assert.noMatch(fixed, /All other work relating to warehouse 4 is excluded/i, "the excluded-side assertion is gone");
+  assert.match(fixed, /the only warehouse 4 work included/i, "the in-scope half of the note survives");
+  assert.match(fixed, /\[To settle \(scope\):/i);
+});
+ok("a plain-line scope list (no bullet glyph) is read and repaired", () => {
+  const draft = [
+    "## Scope of work — in scope",
+    "",
+    "Steel frame survey.",
+    "",
+    "Warehouse 4 fit-out.",
+    "",
+    "## Out of scope",
+    "",
+    "Hardware supply.",
+    "",
+    "Warehouse 4.",
+  ].join("\n");
+  const fixed = reconcileProposalDraft(draft).text;
+  assert.noMatch(fixed, /^Warehouse 4\.$/m, "the duplicate line is gone");
+  assert.match(fixed, /^Hardware supply\.$/m, "the other exclusion survives");
+  assert.match(fixed, /\[To settle \(scope\):[^\]]*warehouse 4/i);
+});
+ok("a clean draft comes back byte-identical, and the repair is idempotent", () => {
+  assert.equal(reconcileProposalDraft(CLEAN_DRAFT).text, CLEAN_DRAFT, "no clash, no edit");
+  const once = reconcileProposalDraft(CONTRADICTORY_DRAFT).text;
+  assert.equal(reconcileProposalDraft(once).text, once, "a second pass changes nothing");
 });
 ok("a document dated with the current year is not an invented year", () => {
   const year = String(new Date().getFullYear());
