@@ -318,6 +318,19 @@ ok("a literal password, key or token warns", () => {
     assert.equal(verdict("Steps\n1. Open the portal — Dana\n\n" + line).credentials_not_written, "warning", line);
   }
 });
+ok("placeholder steps become open questions, not unowned steps", () => {
+  const draft = [
+    "Steps",
+    "1. [Step 1 description]: Owned by [Current Owner].",
+    "2. [Step 2 description]: Owned by [Current Owner].",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /\[Current Owner\]/);
+  assert.match(repaired.text, /what is step 1, and who owns it\?/);
+  assert.match(repaired.text, /what is step 2, and who owns it\?/);
+  assert.equal(teamHandoverChecks(repaired.text, OWNER_TEXT).find((c) => c.id === "owners_on_steps")?.verdict, "stated");
+  assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
+});
 ok("the repair removes every occurrence of the value on a credential line", () => {
   const draft = [
     "Steps",
@@ -381,14 +394,17 @@ ok("the Pippin bounce shapes are repaired: invented procedure, invented question
     "",
     "Risks and Escalation",
     "- Supplier Cut-off: If a supplier misses the Tuesday noon deadline, the owner must notify the team immediately.",
+    "- Cut-off: If a cut-off is missed, notify the relevant department lead immediately.",
     "",
     "Pending Decisions and Open Questions",
     "- Decision Pending: Whether to onboard a second supplier for packaging materials.",
     "- Open Question: What is the primary communication channel if the supplier portal is inaccessible?",
   ].join("\n");
   const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
-  assert.noMatch(repaired.text, /Credentials must never be shared/i, "invented security instruction");
-  assert.noMatch(repaired.text, /must notify the team immediately/i, "invented escalation response");
+  const recovered = repaired.text.replace(/\[[^\]\n]*\]/g, " ");
+  assert.noMatch(recovered, /Credentials must never be shared/i, "invented security instruction");
+  assert.noMatch(recovered, /must notify the team immediately/i, "invented escalation response");
+  assert.noMatch(recovered, /notify the relevant department lead/i, "invented conditional response");
   assert.match(repaired.text, /\[To confirm \(procedure\):/);
   assert.noMatch(repaired.text, /primary communication channel/i, "invented open question");
   assert.match(repaired.text, /onboard a second supplier for packaging materials/, "the owner's pending decision was dropped");

@@ -407,15 +407,22 @@ function trimInventedOpenQuestions(
   return { text: out.join("\n"), removed };
 }
 
-// A modal that turns a sentence into an operational instruction.
+// A modal that turns a sentence into an operational instruction, and an access
+// claim ("access is restricted to authorised personnel") that invents a right.
 const PROCEDURE_MODAL_RE = /\b(?:must|should|never|always|ensure|make\s+sure)\b/i;
+const ACCESS_CLAIM_RE = /\b(?:access|portal|credentials?)\b[^.!?]*\b(?:restricted|authori[sz]ed|permitted|only)\b/i;
+// A conditional imperative is still an invented response: "If a cut-off is
+// missed, notify the relevant department lead immediately."
+const CONDITIONAL_ACTION_RE =
+  /\bif\b[^.!?]*,\s*(?:notify|escalate|contact|inform|report|call|email|send)\b/i;
 
 /**
  * An operational instruction the owner never gave is not a handover step — it
- * is invented procedure. The #201 complete walk produced "Credentials must
- * never be shared via email or chat" and "the owner must notify the team
- * immediately" from a brief that only stated the risk; both belong in the
- * open-questions list naming who must confirm the response.
+ * is invented procedure. The #201 walks produced "Credentials must never be
+ * shared via email or chat", "the owner must notify the team immediately" and
+ * "Access … is restricted to authorized personnel only" from briefs that never
+ * said any of it; each belongs in the open-questions list naming who must
+ * confirm the response.
  */
 function stripInventedProcedures(
   draft: string,
@@ -426,37 +433,44 @@ function stripInventedProcedures(
   const notes: string[] = [];
   const settled: string[] = [];
   let noted = false;
+  const record = (sentence: string) => {
+    const quote = sentence.trim().replace(/\s+/g, " ");
+    const note = `- [To confirm (procedure): the draft said "${quote}". The brief did not state this response — confirm who acts, and when.]`;
+    if (notes.includes(note)) return;
+    notes.push(note);
+    if (!settled.includes("procedure")) settled.push("procedure");
+    noted = true;
+  };
   for (const raw of draft.split(/\n/)) {
     const t = raw.trim();
-    // A bracketed placeholder is the correct shape for an unknown; it is not an
-    // instruction, even when its wording contains "never" (the credential
-    // placeholder does, and stripping it deleted the repaired line).
-    if (!t || t.includes("[")) {
+    const lead = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    const leadBody = lead ? lead[3] : raw;
+    // A repair note is already the correct shape; never re-process it (its own
+    // "must confirm" sentence used to be split and truncated on the second run).
+    if (!t || /^\s*\[To confirm \(/i.test(leadBody)) {
       out.push(raw);
       continue;
     }
-    const bullet = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
-    const body = bullet ? bullet[3] : raw;
-    if (!PROCEDURE_MODAL_RE.test(body)) {
+    const bullet = lead;
+    const body = leadBody;
+    if (!PROCEDURE_MODAL_RE.test(body) && !ACCESS_CLAIM_RE.test(body) && !CONDITIONAL_ACTION_RE.test(body)) {
       out.push(raw);
       continue;
     }
     const sentences = body.split(/(?<=[.!?])\s+(?=[A-Z([])/);
     const kept: string[] = [];
     for (const sentence of sentences) {
-      const share = tracedShare(sentence, ownerText);
-      // A conditional response ("If a supplier misses … the owner must notify
-      // the team") can share half its nouns with the brief and still invent the
-      // response, so a conditional needs a much higher trace to survive.
-      const conditional = /\bif\b/i.test(sentence);
-      if (PROCEDURE_MODAL_RE.test(sentence) && (share < 0.4 || (conditional && share < 0.8))) {
-        if (!noted) {
-          notes.push(
-            "- [To confirm (procedure): an operational instruction the brief did not state was removed. The process owner must confirm the response before the handover relies on it.]",
-          );
-          settled.push("procedure");
-          noted = true;
-        }
+      // A bracket is a placeholder, not prose: strip it for the test, keep the
+      // original sentence (with its placeholder) when it survives.
+      const scan = sentence.replace(/\[[^\]\n]*\]/g, " ");
+      const share = tracedShare(scan, ownerText);
+      const conditional = /\bif\b/i.test(scan);
+      const inventedProcedure =
+        PROCEDURE_MODAL_RE.test(scan) && (share < 0.4 || (conditional && share < 0.8));
+      const inventedAccess = ACCESS_CLAIM_RE.test(scan) && share < 0.6;
+      const inventedConditionalAction = CONDITIONAL_ACTION_RE.test(scan) && share < 0.8;
+      if (inventedProcedure || inventedAccess || inventedConditionalAction) {
+        record(sentence);
         continue;
       }
       kept.push(sentence);
@@ -475,6 +489,34 @@ function stripInventedProcedures(
     out.push(bullet ? `${bullet[1]}${bullet[2]} ${text}` : text);
   }
   return { text: out.join("\n"), notes, settled };
+}
+
+/**
+ * A numbered step whose description or owner is still a placeholder is not a
+ * step — it is a question. The #201 missing walk produced three
+ * "[Step 1 Description]: Owned by [Current Owner]" rows; the owner check warned
+ * correctly and the reviewer refused to accept the document. Lifting them into
+ * open questions leaves no step without an owner and asks for the fact.
+ */
+function liftPlaceholderSteps(draft: string): { text: string; notes: string[]; settled: string[] } {
+  const out: string[] = [];
+  const notes: string[] = [];
+  for (const raw of draft.split(/\n/)) {
+    const m = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
+    if (!m) {
+      out.push(raw);
+      continue;
+    }
+    const body = m[2];
+    const placeholderDescription = /^\s*\[/.test(body);
+    const placeholderOwner = /\[\s*(?:current\s+)?owner|\[name\/role\]|\[owner/i.test(body);
+    if (placeholderOwner || (placeholderDescription && /\bowner\b/i.test(body))) {
+      notes.push(`- [To confirm: what is step ${m[1]}, and who owns it?]`);
+      continue;
+    }
+    out.push(raw);
+  }
+  return { text: out.join("\n"), notes, settled: notes.length ? ["placeholder steps"] : [] };
 }
 
 /**
@@ -795,16 +837,24 @@ export function reconcileHandoverDraft(
   const credentials = stripLiteralCredentials(draft);
   const guidance = stripUnsupportedGuidance(credentials.text, ownerText);
   const procedures = stripInventedProcedures(guidance.text, ownerText);
-  const sequence = reconcileSequence(procedures.text);
+  const lifted = liftPlaceholderSteps(procedures.text);
+  const sequence = reconcileSequence(lifted.text);
   const trimmed = trimInventedOpenQuestions(sequence.text, ownerText);
   const questions = ensureOpenQuestions(trimmed.text, [
     ...guidance.notes,
     ...credentials.notes,
     ...procedures.notes,
+    ...lifted.notes,
     ...sequence.notes,
   ]);
   const settled = [
-    ...new Set([...credentials.settled, ...guidance.settled, ...procedures.settled, ...sequence.settled]),
+    ...new Set([
+      ...credentials.settled,
+      ...guidance.settled,
+      ...procedures.settled,
+      ...lifted.settled,
+      ...sequence.settled,
+    ]),
   ];
   if (questions.added) settled.push("open questions");
   return { text: questions.text, settled };
