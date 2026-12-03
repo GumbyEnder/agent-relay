@@ -36,20 +36,29 @@
     return null;
   }
 
-  // #199: start the overdue-payment reminder journey. ONE control, one POST to
-  // the recipe start route; the job opens in Talk with its first question. This
-  // never touches the Drops marketplace and never spends Honey.
-  function startReminder(btn, recipe) {
+  // Which ready-made recipes get a Start control in the ready-made pane. The
+  // rest keep a link to the marketplace page. One list, so the pane and the
+  // routes cannot drift.
+  var STARTABLE = ["overdue-reminder", "customer-proposal"];
+
+  // #199 / #200: start a ready-made journey. ONE control, one POST to the recipe
+  // start route; the job opens in Talk with its first question. This never
+  // touches the Drops marketplace and never spends Honey.
+  //
+  // The startable list is data: both the reminder and the customer proposal go
+  // through the same route, so adding the proposal did not add a second code
+  // path (or a second place for the two to drift apart).
+  function startRecipe(btn, recipe) {
     var was = btn.textContent;
     btn.disabled = true;
     btn.textContent = "Starting…";
-    fetch("/api/buzzy/recipes/" + encodeURIComponent(recipe.id || "overdue-reminder") + "/start", {
+    fetch("/api/buzzy/recipes/" + encodeURIComponent(recipe.id) + "/start", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: "{}",
     })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || "Could not start that reminder."); return j; }); })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || "Could not start that journey."); return j; }); })
       .then(function (j) {
         var id = j && j.job && j.job.id;
         if (!id) throw new Error("The server did not return a work item.");
@@ -715,23 +724,35 @@
         });
       });
       recipes().then(function (list) {
-        // #199: the overdue reminder is a configured journey, not a Drops
-        // purchase. It gets ONE Start control here (never a link to the
+        // #199 / #200: the configured journeys are startable, not Drops
+        // purchases. Each gets ONE Start control here (never a link to the
         // marketplace at /buzzy/recipes), and starting it opens Talk on the job.
         // Every other recipe keeps the ready-made link.
-        var reminder = null;
+        var byId = {};
+        var startable = [];
         var others = [];
-        list.forEach(function (rc) { if (rc && rc.id === "overdue-reminder") reminder = rc; else others.push(rc); });
-        ready.innerHTML = (reminder
-          ? '<div class="ob-item ob-start"><span class="ob-item-main"><span class="ob-item-title">' + esc(reminder.name || "Polite overdue-payment reminder") + "</span>" +
-            '<span class="ob-item-sub" style="display:block">' + esc(reminder.outcome || "Draft a reminder that keeps the relationship — nothing is sent.") + "</span></span>" +
-            '<span class="ob-item-tools"><button type="button" class="ob-go" data-start-reminder="1">Start</button></span></div>'
-          : "") + others.slice(0, 12).map(function (rc) {
-            return '<a class="ob-item" href="/buzzy/recipes#' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
-              '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span></a>";
-          }).join("") || (reminder ? "" : '<p class="ob-empty">No ready-made recipes on this server.</p>');
-        var startBtn = ready.querySelector("[data-start-reminder]");
-        if (startBtn && reminder) startBtn.addEventListener("click", function () { startReminder(startBtn, reminder); });
+        list.forEach(function (rc) {
+          if (!rc || !rc.id) return;
+          byId[rc.id] = rc;
+          if (STARTABLE.indexOf(rc.id) >= 0) startable.push(rc);
+          else others.push(rc);
+        });
+        var startCards = startable.map(function (rc) {
+          return '<div class="ob-item ob-start" data-journey="' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
+            '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span>" +
+            '<span class="ob-item-tools"><button type="button" class="ob-go" data-start-recipe="' + esc(rc.id) + '">Start</button></span></div>';
+        }).join("");
+        var links = others.slice(0, 12).map(function (rc) {
+          return '<a class="ob-item" href="/buzzy/recipes#' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
+            '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span></a>";
+        }).join("");
+        ready.innerHTML = (startCards + links) || '<p class="ob-empty">No ready-made recipes on this server.</p>';
+        ready.addEventListener("click", function (e) {
+          var b = e.target.closest ? e.target.closest("[data-start-recipe]") : null;
+          if (!b) return;
+          var rc = byId[b.getAttribute("data-start-recipe")];
+          if (rc) startRecipe(b, rc);
+        });
       });
     },
     library: function () {

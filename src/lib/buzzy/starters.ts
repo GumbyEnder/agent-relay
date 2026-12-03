@@ -10,6 +10,7 @@
  */
 
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+import { PROPOSAL_DISCOVERY } from "./customerProposal";
 
 export interface Starter {
   id: string;
@@ -24,6 +25,37 @@ export interface Starter {
   /** First question shown when the journey starts. */
   firstQuestion: string;
 }
+
+/** A journey's discovery question with the stable id its answers persist under. */
+export interface JourneyDiscoveryQuestion {
+  id: string;
+  prompt: string;
+}
+
+/**
+ * The discovery questions for a journey id, whether the work item was started
+ * as a starter (`/api/buzzy/starters/:id/start`) or as a recipe
+ * (`/api/buzzy/recipes/:id/start`). ONE lookup, because the same journey can
+ * arrive through either door and the answers must persist under the same ids.
+ *
+ * Returns [] for an id that is not a configured journey — the generic path.
+ */
+export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQuestion[] {
+  if (!id) return [];
+  if (id === "overdue-reminder") return OVERDUE_REMINDER_DISCOVERY;
+  if (id === "customer-proposal") return PROPOSAL_DISCOVERY;
+  return [];
+}
+
+/** The journey id on a work item, from either key. Never both: don't guess. */
+export function journeyIdFromData(data: unknown): string | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  if (typeof d.starter === "string" && d.starter) return d.starter;
+  if (typeof d.recipe === "string" && d.recipe) return d.recipe;
+  return null;
+}
+
 
 export const STARTERS: Starter[] = [
   {
@@ -50,13 +82,7 @@ export const STARTERS: Starter[] = [
     name: "Customer proposal / scope of work",
     outcome: "Win or clarify the job without ambiguous commitments.",
     playbook: "proposal",
-    discovery: [
-      "Who's reading it and what they need to decide",
-      "What's in scope — and explicitly what is not",
-      "Your supplied price or assumptions (never invented)",
-      "Timing: start, milestones, completion",
-      "How acceptance happens",
-    ],
+    discovery: PROPOSAL_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "A proposal document",
       "A line-item table when there is pricing",
@@ -67,6 +93,9 @@ export const STARTERS: Starter[] = [
       "Supplied facts stay as supplied — no invented numbers",
       "Scope and exclusions agree with each other",
       "Unknowns are named, not fabricated",
+      "A delivery day, cadence or working-day convention the owner did not state stays one bracketed placeholder — [Delivery date] — never \"the fifth business day\"",
+      "A sparse brief makes a sparse document: add no service, metric, duration, contract term or \"ongoing / no end date\" status the owner did not state — bracket it instead",
+      "Scope and exclusions are bullet lists, one subject per bullet — never a prose paragraph that names several",
     ],
     boundary: "Not legal advice. No fabricated offer or contract acceptance — you approve the final scope.",
     firstQuestion: "Who is this proposal for, and what do they need to decide?",
@@ -125,7 +154,7 @@ export function starterRulesBlock(id: string | null | undefined): string {
     s.requiredChecks.join("\n- ") +
     "\nAny detail the person has not given you stays a bracketed placeholder that names the missing fact and nothing else — [Amount], [Payment schedule], [Start date] — or an open question in the document. Never put an example, a percentage, a split, a range, a price or any other value inside the brackets: an example in a placeholder reads to the client as a term they agreed to. Do not invent a number, a payment schedule, a " +
     "technology, a department, a time of day, a year, an attachment or an approval — if it " +
-    "was not said, it does not appear as fact. A shorter truthful document beats a complete " +
+    "was not said, it does not appear as fact. A milestone the person stated relative to the start (\"week four\") stays relative — never turn it into a calendar date you worked out. A system, platform or connection method they did not name stays unnamed or bracketed. A shorter truthful document beats a complete " +
     "invented one.\nBoundary to respect and to repeat when asked: " + s.boundary
   );
 }

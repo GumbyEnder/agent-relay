@@ -12,6 +12,7 @@
  */
 
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+import { PROPOSAL_DISCOVERY } from "./customerProposal";
 
 export interface RecipeChecklist {
   output: string;
@@ -264,6 +265,50 @@ export const RECIPES: Recipe[] = [
       /\bthis is legal advice\b/i,
     ],
     firstQuestion: "What's the invoice — who's it from and to, the amount, and when was it due?",
+  },
+  {
+    id: "customer-proposal",
+    name: "Customer proposal / scope of work",
+    outcome: "Win or clarify the job without ambiguous commitments.",
+    playbook: "proposal",
+    discovery: PROPOSAL_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: PROPOSAL_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "A proposal document, a line-item table when there is pricing, and a scope + next-steps sheet",
+      audience: "The customer deciding on the job — whoever the owner says reads it",
+      success:
+        "Every figure, date and name traces to what the owner supplied; line items add up; scope and exclusions never contradict; unknowns are named, not filled in",
+    },
+    permittedSources: [
+      "the requirements the owner supplied in their own words",
+      "the owner's stated price and assumptions",
+      "the owner's stated timing and acceptance process",
+    ],
+    // No tool here may send, submit, file, publish or accept: FORBIDDEN_TOOLS
+    // rejects those names.
+    tools: ["calculator", "render_document", "render_sheet"],
+    outputContract: [
+      "proposal document with the requirements answered one by one",
+      "line-item table with a stated total when there is pricing",
+      "scope and exclusions, named separately",
+      "next steps with the acceptance path",
+    ],
+    domainChecks: [
+      "line items add up to the stated total (computed, not guessed)",
+      "every figure, date and named party traces to the owner's words",
+      "the same subject never appears in both the scope and the exclusions",
+      "payment splits, technology, departments, times, years, attachments and approvals are never invented",
+    ],
+    boundary: "Not legal advice. No fabricated offer or contract acceptance — you approve the final scope.",
+    // A real boundary crossing: accepting on the client's behalf, calling the
+    // document binding, or claiming legal advice. Everything else — an invented
+    // figure, a contradiction, a missing total — is a WARNING from the checks.
+    forbiddenClaims: [
+      /\b(?:we|i)\s+(?:accept|agree\s+to)\s+(?:the\s+)?(?:offer|terms|proposal|quote)\b/i,
+      /\b(?:contract|agreement)\s+is\s+(?:now\s+)?(?:binding|signed|in\s+force)\b/i,
+      /\bthis\s+is\s+legal\s+advice\b/i,
+    ],
+    firstQuestion: "Who is this proposal for, and what do they need to decide?",
   },
   {
     id: "dispute-paperwork",

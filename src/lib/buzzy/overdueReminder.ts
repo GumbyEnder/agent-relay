@@ -13,6 +13,8 @@
  * implementation.
  */
 
+import { ownerWordsFromJobData } from "./ownerWords";
+
 export interface ReminderDiscoveryQuestion {
   id: string;
   prompt: string;
@@ -61,7 +63,13 @@ export interface ReminderCheck {
 const MONEY_RE =
   /(?:[$£€¥]\s?\d[\d,]*(?:\.\d{1,2})?|\b(?:USD|GBP|EUR)\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|GBP|EUR|dollars?|pounds?|euros?)\b)/gi;
 
-function moneyValues(text: string): number[] {
+/**
+ * Money, date and party readers. Exported because the customer proposal's
+ * supplied-facts check needs exactly the same readers — a second copy would be a
+ * second set of edge cases (currency forms, date word order, salutations) to
+ * keep in step. Pure functions, no behaviour change to the reminder.
+ */
+export function moneyValues(text: string): number[] {
   const out: number[] = [];
   for (const m of text.match(MONEY_RE) ?? []) {
     const n = Number(m.replace(/[^0-9.]/g, ""));
@@ -98,7 +106,7 @@ const DATE_RES = [
   new RegExp(`\\b(?:${MONTHS})\\.?\\s+\\d{1,2},?\\s+\\d{4}\\b`, "gi"),
 ];
 
-function datesIn(text: string): string[] {
+export function datesIn(text: string): string[] {
   const out: string[] = [];
   for (const re of DATE_RES) {
     for (const m of text.match(re) ?? []) out.push(m.trim());
@@ -106,7 +114,7 @@ function datesIn(text: string): string[] {
   return out;
 }
 
-function dateTraced(date: string, ownerText: string): boolean {
+export function dateTraced(date: string, ownerText: string): boolean {
   const owner = ownerText.toLowerCase();
   if (owner.includes(date.toLowerCase())) return true;
   const nums = (date.match(/\d+/g) ?? []).map((n) => String(Number(n)));
@@ -144,7 +152,7 @@ const ADDRESSED_RE = /\b(?:From|To|Bill to|Invoice to|Attention|Attn):\s*([^\n]{
 
 const GENERIC_PARTIES = new Set(["customer", "client", "sir", "madam", "team", "accounts", "account", "bookkeeper", "accounts payable"]);
 
-function partyCandidates(draft: string): string[] {
+export function partyCandidates(draft: string): string[] {
   const out: string[] = [];
   for (const re of [COMPANY_RE, HONORIFIC_RE, GREETING_RE, ADDRESSED_RE]) {
     for (const m of draft.matchAll(re)) {
@@ -262,26 +270,10 @@ export function hasReminderWarning(checks: ReminderCheck[]): boolean {
 }
 
 /**
- * The owner's own words for this work item, assembled from what was persisted:
- * the five discovery answers plus the four universal statements. Used by the
- * approval and boundary-check paths so the checks never need a live transcript.
+ * The owner's own words for this work item — the reminder's name for the one
+ * shared reader in `ownerWords.ts`. It used to be a second implementation here;
+ * the customer proposal needs the identical rule (discovery answers plus the
+ * four universal statements, never the draft), so there is one function and this
+ * is an alias. Reminder behaviour is unchanged: same input, same output.
  */
-export function reminderOwnerText(data: unknown): string {
-  if (!data) return "";
-  let row: unknown = data;
-  if (typeof row === "string") {
-    try { row = JSON.parse(row); } catch { return ""; }
-  }
-  if (!row || typeof row !== "object" || Array.isArray(row)) return "";
-  const d = row as Record<string, unknown>;
-  const lines: string[] = [];
-  const collect = (value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    for (const v of Object.values(value as Record<string, unknown>)) {
-      if (typeof v === "string" && v.trim()) lines.push(v.trim());
-    }
-  };
-  collect(d.discovery);
-  collect(d.statements);
-  return lines.join("\n");
-}
+export const reminderOwnerText = ownerWordsFromJobData;
