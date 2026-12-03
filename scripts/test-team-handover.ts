@@ -342,18 +342,101 @@ ok("a question in the open-questions section is not quoted as a procedure", () =
   assert.match(repaired.text, /Who should confirm the order sheet with Dana\?/);
   assert.noMatch(repaired.text, /\[To confirm \(procedure\)/, "the question became an invented procedure");
 });
-ok("placeholder steps become open questions, not unowned steps", () => {
+ok("placeholder steps become open questions when the brief names no sequence", () => {
   const draft = [
     "Steps",
     "1. [Step 1 description]: Owned by [Current Owner].",
     "2. [Step 2 description]: Owned by [Current Owner].",
   ].join("\n");
-  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  // The missing walk's brief: a reader, no steps. Lifting is the right repair
+  // here — there is nothing supplied to fill the rows with.
+  const noSequence =
+    "Priya Raman is taking over the weekly supplier orders. I have not written down the steps yet.";
+  const repaired = reconcileHandoverDraft(draft, noSequence);
   assert.noMatch(repaired.text, /\[Current Owner\]/);
   assert.match(repaired.text, /what happens at stage 1, and who owns it\?/);
   assert.match(repaired.text, /what happens at stage 2, and who owns it\?/);
-  assert.equal(teamHandoverChecks(repaired.text, OWNER_TEXT).find((c) => c.id === "owners_on_steps")?.verdict, "stated");
+  assert.equal(teamHandoverChecks(repaired.text, noSequence).find((c) => c.id === "owners_on_steps")?.verdict, "stated");
+  assert.equal(reconcileHandoverDraft(repaired.text, noSequence).text, repaired.text, "not idempotent");
+});
+ok("a brief that names the steps and owners fills the placeholder rows", () => {
+  // CR-32 / Pippin's ruling: OWNER_TEXT names four steps and four owners, so the
+  // four placeholder rows are supplied facts, not questions. Lifting them drops
+  // the owner's sequence and the reviewer bounces the document.
+  const draft = [
+    "Team handover — weekly supplier orders",
+    "",
+    "Steps",
+    "1. [Step 1 description]: Owned by [Current Owner].",
+    "2. [Step 2 description]: Owned by [Current Owner].",
+    "3. [Step 3 description]: Owned by [Name/Role].",
+    "4. [Step 4 description]: Owned by [Current Owner].",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /\[Step \d description\]/, "a placeholder description survived");
+  assert.noMatch(repaired.text, /\[Current Owner\]|\[Name\/Role\]/i, "a placeholder owner survived");
+  const pairs = [
+    ["Confirm the order sheet", "Dana"],
+    ["Send it to suppliers", "Marcus"],
+    ["Reconcile deliveries", "Priya"],
+    ["Chase shortages", "Sam"],
+  ];
+  for (const [step, owner] of pairs) {
+    assert.match(repaired.text, new RegExp(`\\d\\.\\s+${step}[^\\n]*—\\s+${owner}\\b`, "i"), `${step} / ${owner} was not filled`);
+  }
+  assert.noMatch(repaired.text, /what happens at stage \d/, "a supplied step was lifted into a question");
+  assert.noMatch(repaired.text, /who owns stage \d/, "a supplied owner was asked for");
+  assert.equal(
+    teamHandoverChecks(repaired.text, OWNER_TEXT).find((c) => c.id === "owners_on_steps")?.verdict,
+    "verified",
+    "the filled rows must name their owners",
+  );
   assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
+});
+ok("a brief that names fewer steps fills the named ones and asks only about the rest", () => {
+  const brief = [
+    "The sequence: confirm the order sheet, send it to suppliers.",
+    "Owners: Dana owns the order sheet, Marcus owns supplier emails.",
+  ].join("\n");
+  const draft = [
+    "Steps",
+    "1. [Step 1 description]: Owned by [Current Owner].",
+    "2. [Step 2 description]: Owned by [Current Owner].",
+    "3. [Step 3 description]: Owned by [Current Owner].",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, brief);
+  assert.match(repaired.text, /1\. Confirm the order sheet — Dana/);
+  assert.match(repaired.text, /2\. Send it to suppliers — Marcus/);
+  assert.noMatch(repaired.text, /what happens at stage 1\b/);
+  assert.noMatch(repaired.text, /what happens at stage 2\b/);
+  assert.match(repaired.text, /what happens at stage 3, and who owns it\?/);
+  assert.equal(reconcileHandoverDraft(repaired.text, brief).text, repaired.text, "not idempotent");
+});
+ok("a numbered brief with inline owners fills every row and appends the remainder", () => {
+  // The contradictory walk's brief shape: numbered steps, owner after a dash.
+  const brief = [
+    "Priya Raman is taking over the weekly supplier orders.",
+    "The steps: 1. Confirm the order sheet - Dana. 2. Send it to suppliers - Marcus.",
+    "3. Reconcile deliveries - Priya. 4. Chase shortages - Sam.",
+    "The supplier portal password is TigerLily99.",
+  ].join(" ");
+  const draft = [
+    "Steps",
+    "1. [Step 1 description]: Owned by [Current Owner].",
+    "2. [Step 2 description]: Owned by [Current Owner].",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, brief);
+  assert.noMatch(repaired.text, /TigerLily99/, "the brief's password was copied into the document");
+  for (const [step, owner] of [
+    ["Confirm the order sheet", "Dana"],
+    ["Send it to suppliers", "Marcus"],
+    ["Reconcile deliveries", "Priya"],
+    ["Chase shortages", "Sam"],
+  ]) {
+    assert.match(repaired.text, new RegExp(`\\d\\.\\s+${step}[^\\n]*—\\s+${owner}\\b`, "i"), `${step} / ${owner}`);
+  }
+  assert.noMatch(repaired.text, /what happens at stage \d/);
+  assert.equal(reconcileHandoverDraft(repaired.text, brief).text, repaired.text, "not idempotent");
 });
 ok("the repair removes every occurrence of the value on a credential line", () => {
   const draft = [

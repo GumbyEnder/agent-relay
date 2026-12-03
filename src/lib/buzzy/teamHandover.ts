@@ -537,31 +537,231 @@ function stripInventedProcedures(
 }
 
 /**
- * A numbered step whose description or owner is still a placeholder is not a
- * step — it is a question. The #201 missing walk produced three
- * "[Step 1 Description]: Owned by [Current Owner]" rows; the owner check warned
- * correctly and the reviewer refused to accept the document. Lifting them into
- * open questions leaves no step without an owner and asks for the fact.
+ * A numbered step whose description or owner is still a placeholder is either
+ * a supplied fact the model failed to carry, or a question.
+ *
+ * Pippin's ruling on #201 (CR-32): when the owner's brief already names the
+ * steps and owners, the repair fills those facts into the placeholder rows — it
+ * does not lift a placeholder into a question the brief already answered. The
+ * #201 missing walk produced three "[Step 1 Description]: Owned by [Current
+ * Owner]" rows; that brief named no sequence, so lifting them was right. A brief
+ * that names the sequence is different: dropping its steps erases what the owner
+ * said, and the reviewer bounces the omission.
+ *
+ * So: fill the named steps in order; ask only about the stages or owners the
+ * brief left unnamed; when the model wrote fewer placeholder rows than the brief
+ * named steps, append the rest so no supplied fact is lost.
  */
-function liftPlaceholderSteps(draft: string): { text: string; notes: string[]; settled: string[] } {
+interface SuppliedStep {
+  text: string;
+  owner: string | null;
+}
+
+const SEQUENCE_LABEL_RE =
+  /\b(?:the\s+)?(?:sequence|steps?|order\s+of\s+(?:work|play)|procedure|workflow|process)\b\s*(?:is\b|:)\s*/i;
+const OWNER_ASSIGN_RE =
+  /(?:^|[\s;,])([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:owns?|is\s+responsible\s+for|handles?|leads?|runs?|covers?)\s+(.+)$/;
+const INLINE_OWNER_RE = /^(.*?)\s*[-–—]\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(\b.*)?$/;
+
+/** The steps the owner named, in order, with any owner given beside them. */
+function ownerSequence(ownerText: string): SuppliedStep[] {
+  const out: SuppliedStep[] = [];
+  const seen = new Set<string>();
+  const push = (text: string, owner: string | null) => {
+    const clean = text
+      .trim()
+      .replace(/\s+([;,.:])/g, "$1")
+      .replace(/^[-–—\s]+/, "")
+      .replace(/[\s.;]+$/, "");
+    if (clean.length < 3 || clean.length > 140) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ text: clean, owner });
+  };
+  for (const rawLine of ownerText.split(/\n/)) {
+    const m = rawLine.match(SEQUENCE_LABEL_RE);
+    if (!m || m.index === undefined) continue;
+    const rest = rawLine.slice(m.index + m[0].length);
+    // Stop at the sentence that follows the sequence: the brief goes on to name
+    // the reader, deadlines, risks or a credential, and none of those is a step.
+    // A numbered marker ("… Dana. 2. …") is not a sentence end because its next
+    // word starts with a digit, so the list itself survives the cut.
+    const tail = rest.split(/(?<!\d)\.\s+(?=[A-Z])/)[0];
+    // "the steps: 1. … 2. …" — split the numbered form on its own markers, not
+    // on commas, or a step's inline owner and dependency are torn apart.
+    if (/^\s*1[.)]\s+/.test(tail)) {
+      for (const item of tail.split(/\s*\d+[.)]\s+/)) {
+        const body = item.trim();
+        if (!body) continue;
+        const own = body.match(INLINE_OWNER_RE);
+        if (own) push(`${own[1]}${own[3] ?? ""}`, own[2].trim());
+        else push(body, null);
+      }
+      continue;
+    }
+    for (const item of tail.split(/\s*(?:,|;|\bthen\b|\band\s+then\b|\band\b)\s*/i)) {
+      push(item.replace(/^(?:first|next|finally|after\s+that)[,:]?\s*/i, ""), null);
+    }
+  }
+  return out;
+}
+
+/** "Dana owns the order sheet" / "Owners: Dana, Marcus" — name → what it owns. */
+function ownerAssignments(ownerText: string): { name: string; thing: string }[] {
+  const out: { name: string; thing: string }[] = [];
+  const seen = new Set<string>();
+  const add = (name: string, thing: string) => {
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) return;
+    seen.add(key);
+    out.push({ name, thing: thing.replace(/[\s.;]+$/g, "") });
+  };
+  for (const rawLine of ownerText.split(/\n/)) {
+    for (const sentence of rawLine.split(/(?<=[.!?])\s+/)) {
+      const labeled = /^\s*(?:the\s+)?owners?\s*[:\-–—]\s*/i.test(sentence);
+      const body = sentence.replace(/^\s*(?:the\s+)?owners?\s*[:\-–—]\s*/i, "");
+      if (
+        !labeled &&
+        !/\b(?:owns?|responsible|handles?|leads?|runs?|covers?)\b/i.test(body)
+      ) {
+        continue;
+      }
+      if (SEQUENCE_LABEL_RE.test(body)) continue;
+      for (const chunk of body.split(/\s*(?:,|;|\band\b)\s*/)) {
+        const m = chunk.trim().match(OWNER_ASSIGN_RE);
+        if (m) {
+          add(m[1].trim(), m[2]);
+          continue;
+        }
+        // A bare "Owners: Dana, Marcus" list pairs with the steps in order.
+        if (labeled && /^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?$/.test(chunk.trim())) add(chunk.trim(), "");
+      }
+    }
+  }
+  return out;
+}
+
+/** Coarse stems, so "reconcile" and "reconciliation" are the same subject. */
+function stems(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? []) {
+    if (TRACE_STOP.has(w)) continue;
+    out.add(w.length > 6 ? w.slice(0, 6) : w);
+  }
+  return out;
+}
+
+/** The brief's sequence, with each step paired to the owner that names it. */
+function suppliedSteps(ownerText: string): SuppliedStep[] {
+  const seq = ownerSequence(ownerText);
+  if (!seq.length) return [];
+  const assigns = ownerAssignments(ownerText);
+  const used = new Set<number>();
+  const steps = seq.map((s) => ({ ...s }));
+  // Match on subject first ("suppliers" ↔ "supplier emails"); fall back to the
+  // brief's own order only for what the words cannot pair.
+  for (const step of steps) {
+    if (step.owner) continue;
+    const words = stems(step.text);
+    let best = -1;
+    let bestScore = 0;
+    assigns.forEach((a, k) => {
+      if (used.has(k)) return;
+      let score = 0;
+      for (const w of stems(a.thing)) if (words.has(w)) score++;
+      if (score > bestScore) {
+        bestScore = score;
+        best = k;
+      }
+    });
+    if (best >= 0) {
+      used.add(best);
+      step.owner = assigns[best].name;
+    }
+  }
+  for (const step of steps) {
+    if (step.owner) continue;
+    const next = assigns.findIndex((_, k) => !used.has(k));
+    if (next < 0) break;
+    used.add(next);
+    step.owner = assigns[next].name;
+  }
+  return steps;
+}
+
+function sentenceCase(text: string): string {
+  const t = text.trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : t;
+}
+
+function settlePlaceholderSteps(
+  draft: string,
+  ownerText: string,
+): { text: string; notes: string[]; settled: string[] } {
+  const supplied = suppliedSteps(ownerText);
+  const lines = draft.split(/\n/);
   const out: string[] = [];
   const notes: string[] = [];
-  for (const raw of draft.split(/\n/)) {
+  let slot = 0;
+  let insertAt = -1;
+  let maxN = 0;
+  let changed = false;
+  for (const raw of lines) {
     const m = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
     if (!m) {
       out.push(raw);
       continue;
     }
+    maxN = Math.max(maxN, Number(m[1]));
     const body = m[2];
-    const placeholderDescription = /^\s*\[/.test(body);
-    const placeholderOwner = /\[\s*(?:current\s+)?owner|\[name\/role\]|\[owner/i.test(body);
-    if (placeholderOwner || (placeholderDescription && /\bowner\b/i.test(body))) {
-      notes.push(`- [To confirm: what happens at stage ${m[1]}, and who owns it?]`);
+    // Our own partial fill names a known step and still asks who owns it; it is
+    // not a fresh placeholder, or a second repair would fill it again.
+    if (/\[owner\s+to\s+confirm\]/i.test(body) && !/^\s*\[/.test(body)) {
+      out.push(raw);
       continue;
     }
-    out.push(raw);
+    const placeholderDescription = /^\s*\[/.test(body);
+    const placeholderOwner = /\[\s*(?:current\s+)?owner|\[name\/role\]|\[owner/i.test(body);
+    if (!(placeholderOwner || (placeholderDescription && /\bowner\b/i.test(body)))) {
+      out.push(raw);
+      continue;
+    }
+    const fill = supplied[slot];
+    if (!fill) {
+      // The brief named no such stage: it stays a question.
+      notes.push(`- [To confirm: what happens at stage ${m[1]}, and who owns it?]`);
+      changed = true;
+      continue;
+    }
+    slot++;
+    const text = sentenceCase(fill.text);
+    if (fill.owner) {
+      out.push(`${m[1]}. ${text} — ${fill.owner}`);
+    } else {
+      out.push(`${m[1]}. ${text} — [Owner to confirm]`);
+      notes.push(`- [To confirm: who owns stage ${m[1]}?]`);
+    }
+    insertAt = out.length;
+    changed = true;
   }
-  return { text: out.join("\n"), notes, settled: notes.length ? ["placeholder steps"] : [] };
+  // The brief named more steps than the model left rows for; a supplied step is
+  // never dropped, so the remainder continues the sequence after the last row.
+  if (slot > 0 && supplied.length > slot) {
+    const extra: string[] = [];
+    for (const s of supplied.slice(slot)) {
+      maxN++;
+      const text = sentenceCase(s.text);
+      if (s.owner) {
+        extra.push(`${maxN}. ${text} — ${s.owner}`);
+      } else {
+        extra.push(`${maxN}. ${text} — [Owner to confirm]`);
+        notes.push(`- [To confirm: who owns stage ${maxN}?]`);
+      }
+    }
+    out.splice(insertAt >= 0 ? insertAt : out.length, 0, ...extra);
+  }
+  return { text: out.join("\n"), notes, settled: changed ? ["placeholder steps"] : [] };
 }
 
 /**
@@ -882,7 +1082,7 @@ export function reconcileHandoverDraft(
   const credentials = stripLiteralCredentials(draft);
   const guidance = stripUnsupportedGuidance(credentials.text, ownerText);
   const procedures = stripInventedProcedures(guidance.text, ownerText);
-  const lifted = liftPlaceholderSteps(procedures.text);
+  const lifted = settlePlaceholderSteps(procedures.text, ownerText);
   const sequence = reconcileSequence(lifted.text);
   const trimmed = trimInventedOpenQuestions(sequence.text, ownerText);
   const questions = ensureOpenQuestions(trimmed.text, [
