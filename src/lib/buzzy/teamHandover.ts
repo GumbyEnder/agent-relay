@@ -268,7 +268,9 @@ const NOT_A_VALUE = new Set([
   "available", "not", "never", "included", "documented", "listed", "described", "the",
   "your", "our", "their", "this", "that", "same", "shared",
   "located", "placed", "saved", "written", "entered", "protected", "secured",
-  "accessible", "referenced", "retrieved",
+  "accessible", "referenced", "retrieved", "document", "documents", "folder",
+  "system", "provided", "below", "above", "following", "manager", "vault",
+  "1password", "onepassword", "bitwarden", "lastpass", "keepass", "keychain",
 ]);
 
 /** Every literal value candidate on a credential line: the token after the
@@ -289,6 +291,18 @@ function credentialValues(raw: string): string[] {
   for (const p of text.matchAll(/\(([A-Za-z0-9!@#$%^&*_+=/.-]*[0-9!@#$%^&*_+=/.-][A-Za-z0-9!@#$%^&*_+=/.-]{5,})\)/g)) {
     if (!NOT_A_VALUE.has(p[1].toLowerCase())) out.push(p[1]);
   }
+  // A credential line can carry the value outside the marker shape — the model
+  // wrote "... ("TigerLily99") has been removed ..." in a meta note. Any 6+
+  // token with a digit on a credential line is a value, except dates.
+  if (kindAt >= 0) {
+    for (const m of text.matchAll(/[A-Za-z0-9!@#$%^&*_+=/.-]{6,}/g)) {
+      const token = m[0].replace(/[.,;:]+$/, "");
+      if (!/[0-9]/.test(token)) continue;
+      if (/^\d+$/.test(token) || /^\d{4}-\d{2}-\d{2}$/.test(token)) continue;
+      if (NOT_A_VALUE.has(token.toLowerCase())) continue;
+      out.push(token);
+    }
+  }
   return [...new Set(out)];
 }
 
@@ -303,22 +317,32 @@ function literalCredential(raw: string): { kind: string; values: string[] } | nu
 
 function stripLiteralCredentials(draft: string): { text: string; notes: string[]; settled: string[] } {
   const lines = draft.split(/\n/);
+  const hits = new Map<number, { kind: string; values: string[] }>();
   const kinds = new Set<string>();
-  const values = new Set<string>();
-  for (const raw of lines) {
-    const hit = literalCredential(raw);
+  const redactable = new Set<string>();
+  const secretLike = (v: string) => /[0-9!@#$%^&*_+=/.]/.test(v);
+  for (let i = 0; i < lines.length; i++) {
+    const hit = literalCredential(lines[i]);
     if (!hit) continue;
+    hits.set(i, hit);
     kinds.add(hit.kind);
-    for (const v of hit.values) values.add(v);
+    for (const v of hit.values) if (secretLike(v)) redactable.add(v);
   }
-  if (!values.size) return { text: draft, notes: [], settled: [] };
-  // Redact the value EVERYWHERE in the document, not only on the credential
-  // line: the #201 contradictory walk wrote it once in the credential sentence
-  // and again in a later "use X to log in" sentence, and the second survived.
+  if (!hits.size) return { text: draft, notes: [], settled: [] };
+  // Redact secret-like values EVERYWHERE (the contradictory walk wrote the
+  // password in the credential sentence and again in "use X to log in"), and a
+  // non-secret-like value on its own credential line only. Redacting every
+  // plain word globally replaced "document" throughout the document.
   const text = lines
-    .map((line) => {
+    .map((line, i) => {
       let out = line;
-      for (const value of values) out = out.split(value).join("[Credential — state where it lives, never the value]");
+      for (const value of redactable) out = out.split(value).join("[Credential — state where it lives, never the value]");
+      const hit = hits.get(i);
+      if (hit) {
+        for (const value of hit.values) {
+          if (!redactable.has(value)) out = out.split(value).join("[Credential — state where it lives, never the value]");
+        }
+      }
       return out;
     })
     .join("\n");
