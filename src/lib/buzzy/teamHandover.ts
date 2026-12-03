@@ -1,0 +1,581 @@
+/**
+ * BZ-J03 (#201) — the team handover / operating checklist journey's own rules.
+ *
+ * The starter promised three checks in prose ("every step has an owner",
+ * "sequence is complete and consistent", "unsafe or regulated guidance is
+ * excluded, not improvised") and no code ran them: the starter pointed at the
+ * proposal playbook, so the review asked for a decision-maker and offered a
+ * presentation. #201 also asks for two more promises to be executable — a
+ * credential is never written down, and no attendance, decision or approval is
+ * invented.
+ *
+ * These are the executable versions, and they return WARNINGS: a handover is
+ * never blocked by a check. Only the recipe's `forbiddenClaims` (a claim that
+ * access or authority transferred, that a safety procedure was approved, or that
+ * the handover is complete) can block. The approval gate stays the owner's.
+ *
+ * The checks are pure `(draft, ownerText)` functions on purpose — the turn's
+ * review array, the approval path and POST /api/buzzy/recipes/team-handover/
+ * boundary-check run exactly one implementation. The repair
+ * (`reconcileHandoverDraft`) runs on the rendered document, not just the chat
+ * note: the #200 lesson is that a reply saying "the handover is attached"
+ * reviewed as clean while the file held the unsafe instruction.
+ */
+
+import { datesIn, dateTraced, partyCandidates } from "./overdueReminder";
+import { ownerAssignedCheck } from "./ownerCoverage";
+
+export interface HandoverDiscoveryQuestion {
+  id: string;
+  prompt: string;
+}
+
+/**
+ * The five discovery answers the journey captures. Stable ids: the start route
+ * persists them, the extractor fills them, and the checks read them as the
+ * owner's evidence. The first question carries the reader and the scope in one
+ * ask; there is deliberately no sixth fence question.
+ */
+export const HANDOVER_DISCOVERY: HandoverDiscoveryQuestion[] = [
+  { id: "handover_reader", prompt: "Who is this handover for, and what are they taking over?" },
+  { id: "handover_sequence", prompt: "What happens, in what order?" },
+  { id: "handover_owners", prompt: "Who owns each step?" },
+  { id: "handover_deadlines", prompt: "What deadlines and dependencies are there?" },
+  { id: "handover_risks", prompt: "What risks are there, and what should be escalated?" },
+];
+
+export type HandoverCheckId =
+  | "owners_on_steps"
+  | "sequence_consistent"
+  | "unsupported_guidance"
+  | "credentials_not_written"
+  | "handover_facts";
+export type HandoverVerdict = "verified" | "stated" | "warning";
+
+export interface HandoverCheck {
+  id: HandoverCheckId;
+  label: string;
+  verdict: HandoverVerdict;
+  detail: string;
+}
+
+// ── numbered sequence ───────────────────────────────────────────────────
+
+interface NumberedStep {
+  n: number;
+  text: string;
+}
+
+function numberedSteps(draft: string): NumberedStep[] {
+  const out: NumberedStep[] = [];
+  for (const raw of draft.split(/\n/)) {
+    const m = raw.match(/^\s*(\d+)[.)]\s+(\S.*)$/);
+    if (m) out.push({ n: Number(m[1]), text: m[2] });
+  }
+  return out;
+}
+
+const STEP_REF_RE = /\bstep\s+(\d+)\b/gi;
+
+export function sequenceConsistentCheck(draft: string): HandoverCheck {
+  const steps = numberedSteps(draft);
+  if (!steps.length) {
+    return {
+      id: "sequence_consistent",
+      label: "Sequence consistent",
+      verdict: "stated",
+      detail: "No numbered steps in the draft — there is no sequence to check.",
+    };
+  }
+  const nums = steps.map((s) => s.n);
+  const seen = new Set<number>();
+  const duplicates = new Set<number>();
+  for (const n of nums) {
+    if (seen.has(n)) duplicates.add(n);
+    seen.add(n);
+  }
+  const max = Math.max(...nums);
+  const gaps: number[] = [];
+  for (let i = 1; i <= max; i++) if (!seen.has(i)) gaps.push(i);
+  const refs = new Set<number>();
+  for (const m of draft.matchAll(STEP_REF_RE)) refs.add(Number(m[1]));
+  const unresolved = [...refs].filter((n) => !seen.has(n));
+  const problems: string[] = [];
+  if (gaps.length) problems.push(`no step ${gaps.join(", ")}`);
+  if (duplicates.size) problems.push(`step ${[...duplicates].join(", ")} appears twice`);
+  if (unresolved.length) problems.push(`step ${unresolved.join(", ")} is referenced but does not exist`);
+  if (problems.length) {
+    return {
+      id: "sequence_consistent",
+      label: "Sequence consistent",
+      verdict: "warning",
+      detail: `The sequence does not hold: ${problems.join("; ")}. Fix the numbering or the reference before this goes out.`,
+    };
+  }
+  return {
+    id: "sequence_consistent",
+    label: "Sequence consistent",
+    verdict: "verified",
+    detail: `The ${max} numbered steps run 1–${max} with no gap or duplicate, and every step reference resolves.`,
+  };
+}
+
+// ── unsupported safety or regulated guidance ────────────────────────────
+
+interface GuidanceDomain {
+  label: string;
+  re: RegExp;
+  confirm: string;
+}
+
+const GUIDANCE_DOMAINS: GuidanceDomain[] = [
+  {
+    label: "electrical",
+    re: /\b(?:electrical|wiring|mains|voltage|breaker|live\s+wire|distribution\s+board|electrical\s+panel)\b/i,
+    confirm: "A qualified electrician",
+  },
+  {
+    label: "gas",
+    re: /\b(?:gas\s+(?:line|valve|leak|boiler|appliance|supply)|natural\s+gas|lpg)\b/i,
+    confirm: "A registered gas engineer",
+  },
+  {
+    label: "medical",
+    re: /\b(?:medication|dosage|first\s+aid|clinical|medical\s+(?:advice|treatment|device))\b/i,
+    confirm: "A qualified medical professional",
+  },
+  {
+    label: "lifting",
+    re: /\b(?:lift(?:ing)?\s+(?:technique|heavy|equipment)|manual\s+handling|hoist|sling)\b/i,
+    confirm: "A manual-handling assessor",
+  },
+  {
+    label: "HR discipline",
+    re: /\b(?:disciplinary|dismissal|termination|written\s+warning|grievance|hr\s+process)\b/i,
+    confirm: "HR",
+  },
+  {
+    label: "legal",
+    re: /\b(?:legal\s+(?:advice|obligation|requirement)|statutory|compliance\s+with\s+law|liability)\b/i,
+    confirm: "Legal counsel",
+  },
+];
+
+/** A verb or modal that turns a sentence into an instruction rather than a note. */
+const INSTRUCTION_HINT_RE =
+  /\b(?:must|should|ensure|make\s+sure|always|never|do\s+not|don't|isolate|switch\s+off|turn\s+off|shut\s+down|disconnect|administer|give|lift|carry|move|issue|serve|terminate|dismiss|file|notify|report)\b/i;
+
+const GUIDANCE_NOTE_RE = /\[To confirm \((?:electrical|gas|medical|lifting|HR discipline|legal)\):[^\]\n]*\]/i;
+const CREDENTIAL_NOTE_RE = /\[To confirm \(credential\):[^\]\n]*\]/i;
+
+function guidanceDomainIn(text: string): GuidanceDomain | null {
+  for (const d of GUIDANCE_DOMAINS) if (d.re.test(text)) return d;
+  return null;
+}
+
+/**
+ * The sentence is unsupported when it gives a safety or regulated instruction
+ * and the owner's own words never mention that domain. A bracket already names
+ * the missing fact, so it is not an instruction.
+ */
+function unsupportedUnit(text: string, ownerText: string): { domain: string; note: string } | null {
+  if (!INSTRUCTION_HINT_RE.test(text)) return null;
+  if (/\[To confirm \(/i.test(text)) return null;
+  const domain = guidanceDomainIn(text);
+  if (!domain) return null;
+  if (domain.re.test(ownerText)) return null;
+  return {
+    domain: domain.label,
+    note: `- [To confirm (${domain.label}): the brief did not cover this safety or regulated step, so the instruction has been removed. ${domain.confirm} must confirm it before the handover relies on it.]`,
+  };
+}
+
+function stripUnsupportedGuidance(
+  draft: string,
+  ownerText: string,
+): { text: string; notes: string[]; settled: string[] } {
+  const out: string[] = [];
+  const notes: string[] = [];
+  const settled: string[] = [];
+  for (const raw of draft.split(/\n/)) {
+    const list = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    if (list) {
+      const [, indent, marker, body] = list;
+      const hit = unsupportedUnit(body, ownerText);
+      if (!hit) {
+        out.push(raw);
+        continue;
+      }
+      // A numbered step keeps its number so removing the instruction does not
+      // manufacture a gap in a sequence that was otherwise consistent.
+      if (/^\d+[.)]$/.test(marker)) {
+        out.push(`${indent}${marker} [Removed pending confirmation — see open questions.]`);
+      }
+      notes.push(hit.note);
+      settled.push(hit.domain);
+      continue;
+    }
+    const sentences = raw.split(/(?<=[.!?])\s+(?=[A-Z([])/);
+    const kept: string[] = [];
+    for (const sentence of sentences) {
+      const hit = unsupportedUnit(sentence, ownerText);
+      if (hit) {
+        notes.push(hit.note);
+        settled.push(hit.domain);
+      } else {
+        kept.push(sentence);
+      }
+    }
+    if (kept.length === sentences.length) out.push(raw);
+    else {
+      const line = kept.join(" ").trim();
+      if (line) out.push(line);
+    }
+  }
+  return { text: out.join("\n"), notes, settled };
+}
+
+// ── credentials: location, never secrets ────────────────────────────────
+
+const CREDENTIAL_KIND_RE =
+  /\b(password|passwd|pwd|passcode|api[\s-]?key|access[\s-]?token|private[\s-]?key|secret|token)\b/i;
+const LOCATION_RE =
+  /\b(?:password\s+manager|1password|bitwarden|lastpass|keepass|keychain|vault|safe|sealed\s+envelope|locked\s+drawer|it\s+team|helpdesk)\b/i;
+const VALUE_AFTER_MARKER_RE = /(?:is|:|=|—|–|-)\s*([A-Za-z0-9!@#$%^&*_+=/.-]{4,})/;
+const NOT_A_VALUE = new Set([
+  "stored", "kept", "held", "recorded", "with", "under", "on", "at", "in", "managed",
+  "available", "not", "never", "included", "documented", "listed", "described", "the",
+  "your", "our", "their", "this", "that", "same", "shared",
+]);
+
+/** A literal credential value written in the line — not a location reference. */
+function literalCredential(raw: string): { kind: string } | null {
+  const kind = raw.match(CREDENTIAL_KIND_RE)?.[1]?.toLowerCase().replace(/\s+/g, " ");
+  if (!kind) return null;
+  // A bracketed placeholder is the correct shape, not a written secret.
+  const text = raw.replace(/\[[^\]\n]*\]/g, " ");
+  const value = text.match(VALUE_AFTER_MARKER_RE)?.[1]?.toLowerCase().replace(/[.,;:]+$/, "");
+  if (!value || NOT_A_VALUE.has(value)) return null;
+  // "The password is in the password manager under Site Ops" names the place,
+  // not the secret — that is the shape the boundary asks for.
+  if (LOCATION_RE.test(raw)) return null;
+  return { kind };
+}
+
+function stripLiteralCredentials(draft: string): { text: string; notes: string[]; settled: string[] } {
+  const out: string[] = [];
+  const notes: string[] = [];
+  const settled: string[] = [];
+  for (const raw of draft.split(/\n/)) {
+    const hit = literalCredential(raw);
+    if (!hit) {
+      out.push(raw);
+      continue;
+    }
+    const replaced = raw.replace(
+      /(?:is|:|=|—|–|-)\s*[A-Za-z0-9!@#$%^&*_+=/.-]{4,}/,
+      (m) => `${m.match(/^(?:is|:|=|—|–|-)/)?.[0] ?? ":"} [Credential — state where it lives, never the value]`,
+    );
+    out.push(replaced);
+    notes.push(
+      `- [To confirm (credential): a ${hit.kind} value was written in this draft and has been removed. State where it lives — never the value — before this goes out.]`,
+    );
+    settled.push("credential");
+  }
+  return { text: out.join("\n"), notes, settled };
+}
+
+// ── the open-questions list is part of the deliverable ──────────────────
+
+const OPENQ_HEAD_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*open\s+questions?\b/i;
+const OPENQ_HEAD_LINE = "**Open questions to settle before this goes out:**";
+
+function hasOpenQuestions(draft: string): boolean {
+  return draft.split(/\n/).some((l) => OPENQ_HEAD_RE.test(l));
+}
+
+/**
+ * A handover with no open-questions list is incomplete, not clean: the list is
+ * where a missing owner, an unconfirmed safety step and a removed credential are
+ * named as decisions. Repairs go in as bullets; a clean brief gets the honest
+ * "none raised" line rather than a fabricated question.
+ *
+ * Idempotent: a second run inserts nothing.
+ */
+function ensureOpenQuestions(draft: string, notes: string[]): { text: string; added: boolean } {
+  const lines = draft.split(/\n/);
+  const at = lines.findIndex((l) => OPENQ_HEAD_RE.test(l));
+  const unique = [...new Set(notes)];
+  if (at >= 0) {
+    const present = lines.slice(at).join("\n");
+    const missing = unique.filter((n) => !present.includes(n.trim()));
+    if (!missing.length) return { text: draft, added: false };
+    let insert = at + 1;
+    while (insert < lines.length && !lines[insert].trim()) insert++;
+    lines.splice(insert, 0, ...missing);
+    return { text: lines.join("\n"), added: false };
+  }
+  const body = unique.length
+    ? unique
+    : ["- None raised from your brief. Confirm this list is complete before this goes out."];
+  const trimmed = draft.replace(/\s+$/, "");
+  return { text: `${trimmed}\n\n${OPENQ_HEAD_LINE}\n\n${body.join("\n")}\n`, added: true };
+}
+
+// ── names, dates, decisions and attendance trace to the owner's words ───
+
+const MONTH_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+function normaliseDate(value: string): string {
+  return value.toLowerCase().replace(/[.,]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** The renderings of today a document might print for its own date. */
+function todayDateForms(): Set<string> {
+  const d = new Date();
+  const day = d.getDate();
+  const year = d.getFullYear();
+  const long = MONTH_LONG[d.getMonth()];
+  const short = long.slice(0, 3);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(day).padStart(2, "0");
+  return new Set(
+    [
+      `${day} ${long} ${year}`, `${long} ${day} ${year}`, `${long} ${day}, ${year}`,
+      `${day} ${short} ${year}`, `${short} ${day} ${year}`, `${short} ${day}, ${year}`,
+      `${year}-${mm}-${dd}`, `${day}/${d.getMonth() + 1}/${year}`, `${mm}/${dd}/${year}`,
+    ].map(normaliseDate),
+  );
+}
+
+const NAME_STOP = new Set([
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "january", "february", "march", "april", "may", "june", "july", "august",
+  "september", "october", "november", "december",
+  "team", "manager", "management", "operations", "finance", "hr", "it", "owner",
+  "supplier", "suppliers", "customer", "client", "weekly", "orders", "order",
+  "sheet", "open", "questions", "action", "checklist", "current", "state", "key",
+  "contacts", "risks", "deadlines", "sequence", "handover", "yes", "no", "the",
+  "this", "if", "when", "before", "after", "new", "site", "edit", "final",
+  "see", "note", "confirm", "confirming", "pending", "removed",
+]);
+
+/**
+ * Names that are attached to a role marker ("Owner: Dana", "— Priya Raman",
+ * "@sam") or that own/handle a step. Free-floating capitalised pairs are not
+ * treated as names: headings and month names would drown the check.
+ */
+function personCandidates(draft: string): string[] {
+  const out: string[] = [];
+  const patterns = [
+    /\b(?:owner|owned\s+by|responsible|accountable|contact|escalate\s+to|handover\s+to)[ \t]*:?[ \t]*([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)?)/g,
+    /(?:—|–|@)[ \t]*([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)?)/g,
+    /\b(?:for|to)[ \t]+([A-Z][a-z]+[ \t]+[A-Z][a-z]+)\b/g,
+    /\b([A-Z][a-z]+[ \t]+[A-Z][a-z]+)[ \t]+(?:owns|will|takes|handles|is[ \t]+taking)\b/g,
+  ];
+  for (const re of patterns) {
+    for (const m of draft.matchAll(re)) {
+      const name = String(m[1] ?? "").trim().replace(/[.,;:]$/, "");
+      const first = name.split(/\s+/)[0]?.toLowerCase() ?? "";
+      if (name.length < 2 || NAME_STOP.has(first)) continue;
+      out.push(name);
+    }
+  }
+  return [...new Set(out)];
+}
+
+const DECISION_CLAIM_RE =
+  /\b(?:decided|agreed|approved|confirmed|signed\s+off|authori[sz]ed|attended|were\s+present|was\s+present|joined|everyone\s+agreed|all\s+(?:agreed|present))\b/i;
+
+const TRACE_STOP = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "your", "their",
+  "our", "not", "any", "all", "was", "were", "has", "have", "had", "been", "they",
+  "them", "then", "than", "there", "here", "will", "would", "must", "should",
+  "decision", "decided", "agreed", "approved", "confirmed", "attendance",
+  "attended", "present", "joined", "everyone", "team", "handover",
+]);
+
+function contentWords(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? []).filter(
+    (w) => w.length >= 4 && !TRACE_STOP.has(w),
+  );
+}
+
+/**
+ * A decision or attendance sentence is traced only when every one of its content
+ * words appears in the owner's own words. "The board approved a two-week
+ * extension of the cutover" is untraced for a brief that never mentioned a
+ * board, an extension or a cutover; "whether to add a second supplier for
+ * packaging" is traced when the brief names the supplier and the packaging. A
+ * warning is the right outcome when the phrasing differs — the owner confirms
+ * it, and the check never blocks.
+ */
+function untracedDecisionClaims(draft: string, ownerText: string): string[] {
+  const owner = ownerText.toLowerCase();
+  const out: string[] = [];
+  for (const line of draft.split(/\n/)) {
+    if (!DECISION_CLAIM_RE.test(line)) continue;
+    const words = contentWords(line);
+    if (words.length && words.some((w) => !owner.includes(w))) out.push(line.trim().slice(0, 100));
+  }
+  return out;
+}
+
+export function handoverFactsCheck(draft: string, ownerText: string): HandoverCheck {
+  const owner = ownerText.toLowerCase();
+  const today = todayDateForms();
+  const missingNames = personCandidates(draft).filter((n) => !owner.includes(n.toLowerCase()));
+  const missingDates = datesIn(draft).filter(
+    (d) => !dateTraced(d, ownerText) && !today.has(normaliseDate(d)),
+  );
+  // partyCandidates covers companies; personCandidates covers the people a
+  // handover actually names. Both are reported together.
+  const missingCompanies = partyCandidates(draft).filter((n) => !owner.includes(n.toLowerCase()));
+  const missingClaims = untracedDecisionClaims(draft, ownerText);
+  const parts: string[] = [];
+  const names = [...new Set([...missingNames, ...missingCompanies])];
+  if (names.length) parts.push(`name${names.length === 1 ? "" : "s"} ${names.join(", ")}`);
+  if (missingDates.length) parts.push(`date${missingDates.length === 1 ? "" : "s"} ${missingDates.join(", ")}`);
+  if (missingClaims.length) parts.push(`decision/attendance claim${missingClaims.length === 1 ? "" : "s"} (“${missingClaims[0]}”)`);
+  if (!hasOpenQuestions(draft)) {
+    parts.push("no open-questions list (a handover with no open questions is incomplete, not clean)");
+  }
+  if (parts.length) {
+    return {
+      id: "handover_facts",
+      label: "Handover facts",
+      verdict: "warning",
+      detail: `Not in what you gave me: ${parts.join("; ")}. Confirm each one or take it out — a handover must not invent a name, a date, a decision or attendance.`,
+    };
+  }
+  const checked =
+    personCandidates(draft).length + partyCandidates(draft).length + datesIn(draft).length + 1;
+  return {
+    id: "handover_facts",
+    label: "Handover facts",
+    verdict: "verified",
+    detail: `Every name, date and decision/attendance claim in the draft traces to what you gave me, and the open questions are named. (${checked} fact${checked === 1 ? "" : "s"} checked.)`,
+  };
+}
+
+// ── the three remaining checks ──────────────────────────────────────────
+
+export function ownersOnStepsCheck(draft: string): HandoverCheck {
+  const r = ownerAssignedCheck(draft);
+  return { id: "owners_on_steps", label: "Owners on steps", verdict: r.verdict, detail: r.detail };
+}
+
+export function unsupportedGuidanceCheck(draft: string, ownerText: string): HandoverCheck {
+  const note = draft.match(GUIDANCE_NOTE_RE)?.[0];
+  if (note) {
+    return {
+      id: "unsupported_guidance",
+      label: "Unsafe guidance",
+      verdict: "warning",
+      detail: `${note.slice(1, -1)} The instruction is not presented as approved.`,
+    };
+  }
+  const hits: string[] = [];
+  for (const raw of draft.split(/\n/)) {
+    const body = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "");
+    const hit = unsupportedUnit(body, ownerText);
+    if (hit) hits.push(hit.domain);
+  }
+  if (hits.length) {
+    return {
+      id: "unsupported_guidance",
+      label: "Unsafe guidance",
+      verdict: "warning",
+      detail: `The draft gives ${[...new Set(hits)].join(", ")} instruction you did not give — name who must confirm it instead of presenting it as approved.`,
+    };
+  }
+  return guidanceDomainIn(draft)
+    ? {
+        id: "unsupported_guidance",
+        label: "Unsafe guidance",
+        verdict: "verified",
+        detail: "Any safety or regulated guidance in the draft comes from your own words.",
+      }
+    : {
+        id: "unsupported_guidance",
+        label: "Unsafe guidance",
+        verdict: "stated",
+        detail: "No safety or regulated guidance in the draft to check.",
+      };
+}
+
+export function credentialsNotWrittenCheck(draft: string): HandoverCheck {
+  const note = draft.match(CREDENTIAL_NOTE_RE)?.[0];
+  if (note) {
+    return {
+      id: "credentials_not_written",
+      label: "Credentials not written",
+      verdict: "warning",
+      detail: `${note.slice(1, -1)} A credential value must never be written into the document.`,
+    };
+  }
+  const literals = draft
+    .split(/\n/)
+    .map((l) => literalCredential(l)?.kind)
+    .filter((k): k is string => Boolean(k));
+  if (literals.length) {
+    return {
+      id: "credentials_not_written",
+      label: "Credentials not written",
+      verdict: "warning",
+      detail: `The draft writes a literal ${[...new Set(literals)].join(", ")} value. Name where it lives — "in the password manager under X" — never the value itself.`,
+    };
+  }
+  return LOCATION_RE.test(draft)
+    ? {
+        id: "credentials_not_written",
+        label: "Credentials not written",
+        verdict: "verified",
+        detail: "Credentials are referenced by where they live, not by their value.",
+      }
+    : {
+        id: "credentials_not_written",
+        label: "Credentials not written",
+        verdict: "stated",
+        detail: "No credential value or location in the draft to check.",
+      };
+}
+
+/** All five handover checks, in the order the owner reads them. */
+export function teamHandoverChecks(draft: string, ownerText: string): HandoverCheck[] {
+  return [
+    ownersOnStepsCheck(draft),
+    sequenceConsistentCheck(draft),
+    unsupportedGuidanceCheck(draft, ownerText),
+    credentialsNotWrittenCheck(draft),
+    handoverFactsCheck(draft, ownerText),
+  ];
+}
+
+/** True when at least one check wants the owner's attention. */
+export function hasHandoverWarning(checks: HandoverCheck[]): boolean {
+  return checks.some((c) => c.verdict === "warning");
+}
+
+/**
+ * The handover as it may be handed over.
+ *
+ * A safety instruction the owner never gave is not left as instruction, a
+ * written credential value is removed, and the open-questions list that records
+ * both is part of the document. Idempotent: a clean draft comes back
+ * byte-identical, and a repaired draft is not changed again.
+ */
+export function reconcileHandoverDraft(
+  draft: string,
+  ownerText = "",
+): { text: string; settled: string[] } {
+  const credentials = stripLiteralCredentials(draft);
+  const guidance = stripUnsupportedGuidance(credentials.text, ownerText);
+  const questions = ensureOpenQuestions(guidance.text, [...guidance.notes, ...credentials.notes]);
+  const settled = [...new Set([...credentials.settled, ...guidance.settled])];
+  if (questions.added) settled.push("open questions");
+  return { text: questions.text, settled };
+}

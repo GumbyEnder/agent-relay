@@ -13,6 +13,7 @@
 
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
+import { HANDOVER_DISCOVERY } from "./teamHandover";
 
 export interface RecipeChecklist {
   output: string;
@@ -309,6 +310,55 @@ export const RECIPES: Recipe[] = [
       /\bthis\s+is\s+legal\s+advice\b/i,
     ],
     firstQuestion: "Who is this proposal for, and what do they need to decide?",
+  },
+  {
+    id: "team-handover",
+    name: "Team handover / operating checklist",
+    outcome: "Make responsibilities and next steps clear to whoever picks this up.",
+    playbook: "handover",
+    discovery: HANDOVER_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: HANDOVER_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "A handover document, an action checklist, and an open-questions list",
+      audience: "The person taking over plus whoever needs visibility",
+      success:
+        "Every step owned, the sequence consistent, nothing invented, no credentials written down, and every open question explicit",
+    },
+    permittedSources: [
+      "the owner's notes, sequence, owners, deadlines and risks",
+      "documents the owner supplied",
+    ],
+    // No tool here may send, submit, file, publish or accept: FORBIDDEN_TOOLS
+    // rejects those names. render_text_pdf only produces a copy of the document.
+    tools: ["render_document", "render_text_pdf"],
+    outputContract: [
+      "handover document naming what is being handed over and its current state",
+      "where things live — location only, never a secret value",
+      "numbered steps, each with an owner",
+      "decisions made and decisions still pending",
+      "contacts and routines",
+      "risks and the escalation boundary",
+      "acceptance record and an open-questions list",
+    ],
+    domainChecks: [
+      "every bullet, numbered step and owner-column table row names an owner",
+      "numbered steps run 1..N with no gap or duplicate, and every step reference resolves",
+      "safety or regulated guidance the owner never gave is an open question, not an instruction",
+      "no password, key or token value is written — only where it lives",
+      "names, dates, decisions and attendance claims trace to the owner's words",
+    ],
+    boundary:
+      "No invented decisions, attendance, or safety procedures — anything unknown stays an open question. This document transfers no access, role or authority.",
+    // A real boundary crossing: claiming the handover is done, that access or
+    // authority moved, or that a safety procedure was approved. Everything else —
+    // a missing owner, a broken sequence, an untraced name — is a WARNING.
+    forbiddenClaims: [
+      /\b(?:access|role|authority)\s+(?:has\s+been|have\s+been|is|was|are|were)\s+(?:now\s+)?transferred\b/i,
+      /\bhandover\s+(?:is\s+)?(?:now\s+)?(?:complete|completed|accepted|signed\s+off)\b/i,
+      /\b(?:we|i)\s+(?:accept|accepted)\s+the\s+handover\b/i,
+      /\bsafety\s+procedure\s+(?:is\s+)?approved\b/i,
+    ],
+    firstQuestion: "Who is this handover for, and what are they taking over?",
   },
   {
     id: "dispute-paperwork",

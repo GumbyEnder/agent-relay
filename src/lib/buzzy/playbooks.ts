@@ -10,6 +10,16 @@
  * stay universal and FIRST; playbook questions slot in after them.
  */
 
+import { ownerAssignedCheck } from "./ownerCoverage";
+import {
+  HANDOVER_DISCOVERY,
+  ownersOnStepsCheck,
+  sequenceConsistentCheck,
+  unsupportedGuidanceCheck,
+  credentialsNotWrittenCheck,
+  handoverFactsCheck,
+} from "./teamHandover";
+
 export interface PlaybookQuestion {
   /** Slot id for memory (extends REQUIRED/DEEPENING slots for this job only). */
   id: string;
@@ -79,34 +89,6 @@ function payRangeCheck(draft: string, ownerText: string): { verdict: "verified" 
   };
 }
 
-/**
- * Every step must have a name against it.
- *
- * The team-handover starter promises this check ("Every step has an owner"), and
- * for a while the playbook ran no checks at all — so the promise was prose only.
- * Deliberately conservative: only checklist-shaped lines are examined, and the
- * result is a warning the owner can act on, never a block.
- */
-function ownerAssignedCheck(draft: string): { verdict: "verified" | "stated" | "warning"; detail: string } {
-  const stepLines = draft
-    .split(/\n/)
-    .filter((l) => /^\s*(?:[-*•]|\d+[.)])\s+\S/.test(l) && l.trim().length > 8);
-  if (stepLines.length === 0) {
-    return { verdict: "stated", detail: "No step list to check for owners." };
-  }
-  // An owner is a named party attached to the step: "— Dana", "Owner: Dana",
-  // "@dana", or a bolded name at the start of the item.
-  const ownerAttached = /(?:—|–|\s-\s)\s*[A-Z][a-zA-Z]+|owner\s*:|@[A-Za-z0-9_.-]+/i;
-  const missing = stepLines.filter((l) => !ownerAttached.test(l));
-  return {
-    verdict: missing.length === 0 ? "verified" : "warning",
-    detail:
-      missing.length === 0
-        ? `All ${stepLines.length} steps name an owner.`
-        : `${missing.length} of ${stepLines.length} steps have no owner against them — someone has to be accountable for each.`,
-  };
-}
-
 function lengthCheck(maxWords: number) {
   return (draft: string): { verdict: "verified" | "stated" | "warning"; detail: string } => {
     const words = draft.split(/\s+/).filter(Boolean).length;
@@ -150,13 +132,27 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
       { id: "alternatives", prompt: "What else are they considering, if you know?" },
     ],
     artifactHint: "Multi-section .docx; offer a .pptx summary when the audience will present it.",
-    // Two starters map to this playbook — customer proposal (#200) and team
-    // handover (#201) — and both promise checks that used to be prose only.
-    // Price math covers the proposal's line items; owner coverage covers the
-    // handover's "every step has an owner". Both are warnings, never blocks.
+    // #200: the customer proposal's own four executable checks live in
+    // customerProposal.ts and are wired by the journey, not this table. These
+    // two stay exactly as they were; the handover has its own playbook now.
     checks: [
       { id: "price_math", label: "Price math", run: moneyMathCheck },
       { id: "owners_assigned", label: "Owners", run: ownerAssignedCheck },
+    ],
+  },
+  handover: {
+    name: "a handover",
+    extraQuestions: HANDOVER_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx handover document with what is being handed over, current state, where things live (location, never secrets), numbered steps with owners, decisions made vs pending, contacts, routines, risks, boundaries/escalation, acceptance record and open questions. No pricing, no offer, no presentation.",
+    // #201: the five checks are the ones the starter promised in prose. They are
+    // executable and warn — they never block the approval.
+    checks: [
+      { id: "owners_on_steps", label: "Owners on steps", run: ownersOnStepsCheck },
+      { id: "sequence_consistent", label: "Sequence consistent", run: sequenceConsistentCheck },
+      { id: "unsupported_guidance", label: "Unsafe guidance", run: unsupportedGuidanceCheck },
+      { id: "credentials_not_written", label: "Credentials not written", run: credentialsNotWrittenCheck },
+      { id: "handover_facts", label: "Handover facts", run: handoverFactsCheck },
     ],
   },
   invoice: {

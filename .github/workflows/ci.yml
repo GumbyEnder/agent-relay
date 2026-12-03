@@ -85,6 +85,15 @@ jobs:
           NODE_ENV: production
         run: npm run test:proposal-http
 
+      # #201's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → repair →
+      # approval → export → versioning → ownership. Wired here for the same
+      # reason: a probe that is a file and nothing else never fails CI.
+      - name: Probe — team handover journey end to end (#201)
+        env:
+          NODE_ENV: production
+        run: npm run test:team-handover-http
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and
