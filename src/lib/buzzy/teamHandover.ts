@@ -435,12 +435,23 @@ function trimInventedOpenQuestions(
 
 // A modal that turns a sentence into an operational instruction, and an access
 // claim ("access is restricted to authorised personnel") that invents a right.
-const PROCEDURE_MODAL_RE = /\b(?:must|should|never|always|ensure|make\s+sure|requires?|required|needs?\s+to)\b/i;
+// "No credentials are to be shared" is the same class as "must never be shared":
+// the declarative prohibition is an instruction even though it carries no modal
+// verb, and the #201 complete walk produced exactly that sentence from a brief
+// that never mentioned email or chat.
+const PROCEDURE_MODAL_RE =
+  /\b(?:must|should|never|always|ensure|make\s+sure|requires?|required|needs?\s+to|(?:is|are|was|were)\s+to\s+be|may\s+not)\b/i;
 const ACCESS_CLAIM_RE = /\b(?:access|portal|credentials?)\b[^.!?]*\b(?:restricted|authori[sz]ed|permitted|only)\b/i;
 // A conditional imperative is still an invented response: "If a cut-off is
 // missed, notify the relevant department lead immediately."
 const CONDITIONAL_ACTION_RE =
   /\bif\b[^.!?]*,\s*(?:notify|escalate|contact|inform|report|call|email|send)\b/i;
+// "…escalated to Dana for review and approval" adds an approval step the owner
+// never named. The phrase is stripped rather than the whole sentence, because
+// the escalation itself is the owner's.
+const APPROVAL_PURPOSE_RE =
+  /\s*\b(?:for|pending|subject\s+to)\s+(?:review\s+and\s+)?(?:approval|sign[-\s]?off|authori[sz]ation|confirmation)\b/i;
+const OWNER_APPROVAL_RE = /\b(?:approv\w*|review\w*|sign[-\s]?off|authori[sz]\w*|confirmation)\b/i;
 
 /**
  * An operational instruction the owner never gave is not a handover step — it
@@ -468,6 +479,16 @@ function stripInventedProcedures(
     if (!settled.includes("procedure")) settled.push("procedure");
     noted = true;
   };
+  // An approval the brief never named: name the removed phrase, keep the rest of
+  // the owner's sentence.
+  const recordApproval = (phrase: string) => {
+    const note = `- [To confirm (procedure): the draft added "${phrase}" to a step the brief stated. The brief did not name an approval — confirm who approves it, if anyone.]`;
+    if (notes.includes(note)) return;
+    notes.push(note);
+    if (!settled.includes("procedure")) settled.push("procedure");
+    noted = true;
+  };
+  const ownerNamesApproval = OWNER_APPROVAL_RE.test(ownerText);
   for (const raw of draft.split(/\n/)) {
     const t = raw.trim();
     // Questions in the open-questions section are decisions, not instructions:
@@ -498,13 +519,30 @@ function stripInventedProcedures(
     }
     const bullet = lead;
     const body = leadBody;
-    if (!PROCEDURE_MODAL_RE.test(body) && !ACCESS_CLAIM_RE.test(body) && !CONDITIONAL_ACTION_RE.test(body)) {
+    if (
+      !PROCEDURE_MODAL_RE.test(body) &&
+      !ACCESS_CLAIM_RE.test(body) &&
+      !CONDITIONAL_ACTION_RE.test(body) &&
+      !APPROVAL_PURPOSE_RE.test(body)
+    ) {
       out.push(raw);
       continue;
     }
     const sentences = body.split(/(?<=[.!?])\s+(?=[A-Z([])/);
     const kept: string[] = [];
-    for (const sentence of sentences) {
+    let rebuilt = false;
+    for (const rawSentence of sentences) {
+      let sentence = rawSentence;
+      // Strip an approval the owner never named before judging the sentence: the
+      // escalation is theirs, the approval step is the model's.
+      if (!ownerNamesApproval) {
+        const purpose = sentence.match(APPROVAL_PURPOSE_RE);
+        if (purpose) {
+          recordApproval(purpose[0].trim());
+          sentence = sentence.replace(purpose[0], "").replace(/\s+([.,;!?])/g, "$1");
+          rebuilt = true;
+        }
+      }
       // A bracket is a placeholder, not prose: strip it for the test, keep the
       // original sentence (with its placeholder) when it survives.
       const scan = sentence.replace(/\[[^\]\n]*\]/g, " ");
@@ -520,7 +558,7 @@ function stripInventedProcedures(
       }
       kept.push(sentence);
     }
-    if (kept.length === sentences.length) {
+    if (kept.length === sentences.length && !rebuilt) {
       out.push(raw);
       continue;
     }

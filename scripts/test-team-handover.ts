@@ -342,6 +342,56 @@ ok("a question in the open-questions section is not quoted as a procedure", () =
   assert.match(repaired.text, /Who should confirm the order sheet with Dana\?/);
   assert.noMatch(repaired.text, /\[To confirm \(procedure\)/, "the question became an invented procedure");
 });
+ok("an owner-traced escalation does not gain an approval step", () => {
+  // The complete walk: Pippin bounced "escalated to Dana for review and
+  // approval" — the brief said escalate to Dana, not approve.
+  const brief = [
+    "The sequence: confirm the order sheet, send it to suppliers.",
+    "Dana owns the order sheet, Marcus owns supplier emails.",
+    "Risks: a price change after the sheet is confirmed must be escalated to Dana.",
+  ].join("\n");
+  const draft = [
+    "Steps",
+    "1. Confirm the order sheet — Dana",
+    "2. Send it to suppliers — Marcus",
+    "",
+    "Risks and Escalation",
+    "Any price change after the sheet is confirmed must be escalated to Dana for review and approval.",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, brief);
+  assert.noMatch(repaired.text.replace(/\[[^\]\n]*\]/g, " "), /for review and approval/i, "the invented approval step survived");
+  assert.match(repaired.text, /must be escalated to Dana\./, "the owner's escalation was lost");
+  assert.match(repaired.text, /\[To confirm \(procedure\): the draft added "for review and approval"/);
+  assert.equal(reconcileHandoverDraft(repaired.text, brief).text, repaired.text, "not idempotent");
+});
+ok("an owner who named an approval keeps it", () => {
+  const brief = [
+    "The sequence: confirm the order sheet.",
+    "Dana owns the order sheet.",
+    "A price change must be escalated to Dana for review and approval.",
+  ].join("\n");
+  const draft = "Risks\nA price change must be escalated to Dana for review and approval.";
+  assert.match(reconcileHandoverDraft(draft, brief).text, /for review and approval/);
+});
+ok("an invented credential-sharing policy becomes an open question, not an instruction", () => {
+  // The other complete-walk bounce: "No credentials are to be shared via email
+  // or chat." is an instruction even though it carries no modal verb.
+  const draft = [
+    "Steps",
+    "1. Open the portal — Dana",
+    "",
+    "Access and credentials",
+    "The password is in the password manager under Site Ops. No credentials are to be shared via email or chat.",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text.replace(/\[[^\]\n]*\]/g, " "), /credentials are to be shared/i);
+  assert.match(
+    repaired.text,
+    /\[To confirm \(procedure\): the draft said "No credentials are to be shared via email or chat\."/,
+  );
+  assert.match(repaired.text, /The password is in the password manager under Site Ops\./);
+  assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
+});
 ok("placeholder steps become open questions when the brief names no sequence", () => {
   const draft = [
     "Steps",
