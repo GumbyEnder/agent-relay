@@ -123,8 +123,7 @@ export function starterRulesBlock(id: string | null | undefined): string {
     s.outcome +
     "\nThe rules this journey is judged by — they outrank your general habits:\n- " +
     s.requiredChecks.join("\n- ") +
-    "\nAny detail the person has not given you stays a bracketed placeholder like [Amount] " +
-    "or an open question in the document. Do not invent a number, a payment schedule, a " +
+    "\nAny detail the person has not given you stays a bracketed placeholder that names the missing fact and nothing else — [Amount], [Payment schedule], [Start date] — or an open question in the document. Never put an example, a percentage, a split, a range, a price or any other value inside the brackets: an example in a placeholder reads to the client as a term they agreed to. Do not invent a number, a payment schedule, a " +
     "technology, a department, a time of day, a year, an attachment or an approval — if it " +
     "was not said, it does not appear as fact. A shorter truthful document beats a complete " +
     "invented one.\nBoundary to respect and to repeat when asked: " + s.boundary

@@ -16,6 +16,7 @@ import {
   Paragraph,
   TextRun,
 } from "docx";
+import { withoutPlaceholderExamples } from "./placeholderText";
 
 /** A section of the document: heading + paragraph list. */
 export interface DocSection {
@@ -66,7 +67,12 @@ function validateDocumentContent(raw: unknown, whole = false): { ok: true; conte
     }
     sections.push({
       heading: whole ? so.heading.trim() : so.heading.trim().slice(0, 200),
-      paragraphs: whole ? (paras as string[]).map((p) => p.trim()) : (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)),
+      // A placeholder names the missing fact; an example inside the brackets
+      // reads as a term (#199 QA of #566: the payment schedule came back as a
+      // bracket plus an "e.g." percentage split). Both the .docx and its text
+      // form pass through here, so the strip lands in one deterministic place.
+      paragraphs: (whole ? (paras as string[]).map((p) => p.trim()) : (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)))
+        .map((p) => withoutPlaceholderExamples(p)),
     });
   }
   return { ok: true, content: { title: obj.title.trim().slice(0, 200), sections } };
