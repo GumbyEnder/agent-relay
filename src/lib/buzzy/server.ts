@@ -1528,7 +1528,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Anything the owner has not supplied stays an open question.`
+      ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview;
 

@@ -68,19 +68,36 @@ interface NumberedStep {
 
 function numberedSteps(draft: string): NumberedStep[] {
   const out: NumberedStep[] = [];
+  let inOpenQuestions = false;
   for (const raw of draft.split(/\n/)) {
+    if (isOpenQuestionsHeading(raw)) {
+      inOpenQuestions = true;
+      continue;
+    }
+    if (inOpenQuestions) continue;
     const m = raw.match(/^\s*(\d+)[.)]\s+(\S.*)$/);
     // "1. Process Sequence and Ownership" carries the same marker as a numbered
     // step but is a section heading; counting it made a clean 1..4 sequence read
-    // as a duplicate on the #201 complete walk.
+    // as a duplicate on the #201 complete walk. Numbered open questions are not
+    // steps either (#201 contradictory walk counted them as a second 1..4).
     if (m && !isNumberedSectionHeading(raw)) out.push({ n: Number(m[1]), text: m[2] });
   }
   return out;
 }
 
 const STEP_REF_RE = /\bstep\s+(\d+)\b/gi;
+const SEQUENCE_NOTE_RE = /\[To confirm \(sequence\):[^\]\n]*\]/i;
 
 export function sequenceConsistentCheck(draft: string): HandoverCheck {
+  const note = draft.match(SEQUENCE_NOTE_RE)?.[0];
+  if (note) {
+    return {
+      id: "sequence_consistent",
+      label: "Sequence consistent",
+      verdict: "warning",
+      detail: `${note.slice(1, -1)} The dependency is named as a decision instead of left dangling.`,
+    };
+  }
   const steps = numberedSteps(draft);
   if (!steps.length) {
     return {
@@ -101,7 +118,8 @@ export function sequenceConsistentCheck(draft: string): HandoverCheck {
   const gaps: number[] = [];
   for (let i = 1; i <= max; i++) if (!seen.has(i)) gaps.push(i);
   const refs = new Set<number>();
-  for (const m of draft.matchAll(STEP_REF_RE)) refs.add(Number(m[1]));
+  const scan = draft.replace(/\[[^\]\n]*\]/g, " ");
+  for (const m of scan.matchAll(STEP_REF_RE)) refs.add(Number(m[1]));
   const unresolved = [...refs].filter((n) => !seen.has(n));
   const problems: string[] = [];
   if (gaps.length) problems.push(`no step ${gaps.join(", ")}`);
@@ -249,6 +267,8 @@ const NOT_A_VALUE = new Set([
   "stored", "kept", "held", "recorded", "with", "under", "on", "at", "in", "managed",
   "available", "not", "never", "included", "documented", "listed", "described", "the",
   "your", "our", "their", "this", "that", "same", "shared",
+  "located", "placed", "saved", "written", "entered", "protected", "secured",
+  "accessible", "referenced", "retrieved",
 ]);
 
 /** Every literal value candidate on a credential line: the token after the
@@ -309,24 +329,193 @@ function stripLiteralCredentials(draft: string): { text: string; notes: string[]
 
 // ── the open-questions list is part of the deliverable ──────────────────
 
-const OPENQ_HEAD_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*open\s+questions?\b/i;
 const OPENQ_HEAD_LINE = "**Open questions to settle before this goes out:**";
 
+/**
+ * A document can carry its open questions under many headings — "Open
+ * Questions", "Pending Decisions and Open Questions", "Questions to settle".
+ * The old start-anchored test missed the model's "Pending Decisions and Open
+ * Questions" section, so the repair appended "None raised from your brief" to a
+ * document that plainly listed a pending decision. Pippin caught it.
+ */
+function isOpenQuestionsHeading(line: string): boolean {
+  const text = line.replace(/^\s*[#>\s*_]+/, "").replace(/[*_]/g, "").trim();
+  if (!text || text.length > 90 || /[.!?]$/.test(text)) return false;
+  // A bullet is an item, and a bracketed placeholder that says "see open
+  // questions" is a step, not the list. Both were read as the heading and the
+  // repair inserted its notes in the middle of the document.
+  if (/^[-*•]\s/.test(text) || text.includes("[") || /\bsee\s+open\s+questions\b/i.test(text)) {
+    return false;
+  }
+  return /\bopen\s+questions?\b/i.test(text) || /\bpending\s+decisions?\b/i.test(text);
+}
+
 function hasOpenQuestions(draft: string): boolean {
-  return draft.split(/\n/).some((l) => OPENQ_HEAD_RE.test(l));
+  return draft.split(/\n/).some((l) => isOpenQuestionsHeading(l));
+}
+
+/** Share of a sentence's content words that appear in the owner's own words. */
+function tracedShare(text: string, ownerText: string): number {
+  const words = contentWords(text);
+  if (!words.length) return 1;
+  const owner = ownerText.toLowerCase();
+  return words.filter((w) => owner.includes(w)).length / words.length;
+}
+
+/**
+ * A question the owner never raised is not an open question — it is invented
+ * scope. Drop a question bullet under the open-questions heading when fewer
+ * than half of its content words trace to the owner; keep the owner's own
+ * pending decision (its wording is usually theirs, re-phrased).
+ */
+function trimInventedOpenQuestions(
+  draft: string,
+  ownerText: string,
+): { text: string; removed: string[] } {
+  if (!ownerText.trim()) return { text: draft, removed: [] };
+  const lines = draft.split(/\n/);
+  const removed: string[] = [];
+  const out: string[] = [];
+  let inSection = false;
+  for (const line of lines) {
+    if (isOpenQuestionsHeading(line)) {
+      inSection = true;
+      out.push(line);
+      continue;
+    }
+    if (!inSection) {
+      out.push(line);
+      continue;
+    }
+    const t = line.trim();
+    const heading = t.replace(/^[#>\s*_]+/, "").replace(/^\d+[.)]\s*/, "").trim();
+    const isHeading =
+      heading.length > 0 && heading.length <= 80 && !/[.!?]$/.test(heading) && !/^[-*•]/.test(t);
+    if (isHeading) {
+      inSection = false;
+      out.push(line);
+      continue;
+    }
+    if (/^[-*•]\s+/.test(t) && t.includes("?") && !/\[To confirm \(/i.test(t)) {
+      if (tracedShare(t, ownerText) < 0.5) {
+        removed.push(t.slice(0, 100));
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return { text: out.join("\n"), removed };
+}
+
+// A modal that turns a sentence into an operational instruction.
+const PROCEDURE_MODAL_RE = /\b(?:must|should|never|always|ensure|make\s+sure)\b/i;
+
+/**
+ * An operational instruction the owner never gave is not a handover step — it
+ * is invented procedure. The #201 complete walk produced "Credentials must
+ * never be shared via email or chat" and "the owner must notify the team
+ * immediately" from a brief that only stated the risk; both belong in the
+ * open-questions list naming who must confirm the response.
+ */
+function stripInventedProcedures(
+  draft: string,
+  ownerText: string,
+): { text: string; notes: string[]; settled: string[] } {
+  if (!ownerText.trim()) return { text: draft, notes: [], settled: [] };
+  const out: string[] = [];
+  const notes: string[] = [];
+  const settled: string[] = [];
+  let noted = false;
+  for (const raw of draft.split(/\n/)) {
+    const t = raw.trim();
+    // A bracketed placeholder is the correct shape for an unknown; it is not an
+    // instruction, even when its wording contains "never" (the credential
+    // placeholder does, and stripping it deleted the repaired line).
+    if (!t || t.includes("[")) {
+      out.push(raw);
+      continue;
+    }
+    const bullet = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    const body = bullet ? bullet[3] : raw;
+    if (!PROCEDURE_MODAL_RE.test(body)) {
+      out.push(raw);
+      continue;
+    }
+    const sentences = body.split(/(?<=[.!?])\s+(?=[A-Z([])/);
+    const kept: string[] = [];
+    for (const sentence of sentences) {
+      const share = tracedShare(sentence, ownerText);
+      // A conditional response ("If a supplier misses … the owner must notify
+      // the team") can share half its nouns with the brief and still invent the
+      // response, so a conditional needs a much higher trace to survive.
+      const conditional = /\bif\b/i.test(sentence);
+      if (PROCEDURE_MODAL_RE.test(sentence) && (share < 0.4 || (conditional && share < 0.8))) {
+        if (!noted) {
+          notes.push(
+            "- [To confirm (procedure): an operational instruction the brief did not state was removed. The process owner must confirm the response before the handover relies on it.]",
+          );
+          settled.push("procedure");
+          noted = true;
+        }
+        continue;
+      }
+      kept.push(sentence);
+    }
+    if (kept.length === sentences.length) {
+      out.push(raw);
+      continue;
+    }
+    const text = kept.join(" ").trim();
+    if (!text) {
+      if (bullet && /^\d+[.)]$/.test(bullet[2])) {
+        out.push(`${bullet[1]}${bullet[2]} [Removed pending confirmation — see open questions.]`);
+      }
+      continue;
+    }
+    out.push(bullet ? `${bullet[1]}${bullet[2]} ${text}` : text);
+  }
+  return { text: out.join("\n"), notes, settled };
+}
+
+/**
+ * A "step N" reference that resolves to nothing is not a fact — it is a
+ * decision the owner has to settle. Replace the dangling reference with a
+ * bracketed note and name it once in the open-questions list. Idempotent:
+ * brackets are stripped before the reference scan.
+ */
+function reconcileSequence(draft: string): { text: string; notes: string[]; settled: string[] } {
+  const scan = draft.replace(/\[[^\]\n]*\]/g, " ");
+  const steps = numberedSteps(scan);
+  if (!steps.length) return { text: draft, notes: [], settled: [] };
+  const nums = new Set(steps.map((s) => s.n));
+  const refs = new Set<number>();
+  for (const m of scan.matchAll(STEP_REF_RE)) refs.add(Number(m[1]));
+  const unresolved = [...refs].filter((n) => !nums.has(n));
+  if (!unresolved.length) return { text: draft, notes: [], settled: [] };
+  const notes: string[] = [];
+  let text = draft;
+  for (const n of unresolved) {
+    const re = new RegExp(`\\b(steps?)\\s+${n}\\b`, "gi");
+    text = text
+      .split("\n")
+      .map((line) => (/\[To confirm \(sequence\):/i.test(line) ? line : line.replace(re, `$1 [${n} — not in the sequence]`)))
+      .join("\n");
+    notes.push(
+      `- [To confirm (sequence): the draft references step ${n}, but the sequence has no step ${n}. Confirm the dependency before this goes out.]`,
+    );
+  }
+  return { text, notes, settled: ["sequence"] };
 }
 
 /**
  * A handover with no open-questions list is incomplete, not clean: the list is
- * where a missing owner, an unconfirmed safety step and a removed credential are
- * named as decisions. Repairs go in as bullets; a clean brief gets the honest
- * "none raised" line rather than a fabricated question.
- *
- * Idempotent: a second run inserts nothing.
+ * where a missing owner, an unconfirmed safety step, a dangling dependency and a
+ * removed credential are named as decisions. Repairs go in as bullets; a clean
+ * brief keeps its own list. Idempotent: a second run inserts nothing.
  */
 function ensureOpenQuestions(draft: string, notes: string[]): { text: string; added: boolean } {
   const lines = draft.split(/\n/);
-  const at = lines.findIndex((l) => OPENQ_HEAD_RE.test(l));
+  const at = lines.findIndex((l) => isOpenQuestionsHeading(l));
   const unique = [...new Set(notes)];
   if (at >= 0) {
     const present = lines.slice(at).join("\n");
@@ -605,8 +794,18 @@ export function reconcileHandoverDraft(
 ): { text: string; settled: string[] } {
   const credentials = stripLiteralCredentials(draft);
   const guidance = stripUnsupportedGuidance(credentials.text, ownerText);
-  const questions = ensureOpenQuestions(guidance.text, [...guidance.notes, ...credentials.notes]);
-  const settled = [...new Set([...credentials.settled, ...guidance.settled])];
+  const procedures = stripInventedProcedures(guidance.text, ownerText);
+  const sequence = reconcileSequence(procedures.text);
+  const trimmed = trimInventedOpenQuestions(sequence.text, ownerText);
+  const questions = ensureOpenQuestions(trimmed.text, [
+    ...guidance.notes,
+    ...credentials.notes,
+    ...procedures.notes,
+    ...sequence.notes,
+  ]);
+  const settled = [
+    ...new Set([...credentials.settled, ...guidance.settled, ...procedures.settled, ...sequence.settled]),
+  ];
   if (questions.added) settled.push("open questions");
   return { text: questions.text, settled };
 }

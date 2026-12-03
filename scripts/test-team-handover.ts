@@ -224,7 +224,9 @@ ok("the repair removes the credential value and the unsafe instruction, and name
   assert.match(repaired.text, /\[To confirm \(electrical\):/);
   assert.match(repaired.text, /\[To confirm \(credential\):/);
   assert.match(repaired.text, /Open questions to settle before this goes out:/);
-  assert.ok(repaired.settled.includes("credential") && repaired.settled.includes("electrical"));
+  assert.match(repaired.text, /step \[7 — not in the sequence\]/, "the dangling reference was not bracketed");
+  assert.match(repaired.text, /\[To confirm \(sequence\):/);
+  assert.ok(repaired.settled.includes("credential") && repaired.settled.includes("electrical") && repaired.settled.includes("sequence"));
 });
 ok("the repair is idempotent and the repaired checks still name the decisions", () => {
   const once = reconcileHandoverDraft(CONTRADICTORY_DRAFT, OWNER_TEXT);
@@ -364,6 +366,35 @@ ok("a supplied decision does not warn", () => {
 });
 
 // ── warnings never block; the hard boundary still does ────────────────────
+ok("the Pippin bounce shapes are repaired: invented procedure, invented question, false 'none raised'", () => {
+  const draft = [
+    "Team handover — weekly supplier orders",
+    "",
+    "Steps",
+    "1. Confirm the order sheet — Dana",
+    "2. Send it to suppliers — Marcus",
+    "3. Reconcile deliveries — Priya",
+    "4. Chase shortages — Sam",
+    "",
+    "Access",
+    "Access to the supplier portal is located in the password manager under Site Ops. Credentials must never be shared via email or chat.",
+    "",
+    "Risks and Escalation",
+    "- Supplier Cut-off: If a supplier misses the Tuesday noon deadline, the owner must notify the team immediately.",
+    "",
+    "Pending Decisions and Open Questions",
+    "- Decision Pending: Whether to onboard a second supplier for packaging materials.",
+    "- Open Question: What is the primary communication channel if the supplier portal is inaccessible?",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /Credentials must never be shared/i, "invented security instruction");
+  assert.noMatch(repaired.text, /must notify the team immediately/i, "invented escalation response");
+  assert.match(repaired.text, /\[To confirm \(procedure\):/);
+  assert.noMatch(repaired.text, /primary communication channel/i, "invented open question");
+  assert.match(repaired.text, /onboard a second supplier for packaging materials/, "the owner's pending decision was dropped");
+  assert.noMatch(repaired.text, /None raised from your brief/, "a document with a decisions list must not claim none were raised");
+  assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
+});
 ok("the contradictory handover warns and does not block", () => {
   const r = getRecipe("team-handover")!;
   assert.ok(hasHandoverWarning(teamHandoverChecks(CONTRADICTORY_DRAFT, OWNER_TEXT)));

@@ -22,7 +22,7 @@ const OWNER_HEADER_RE = /^(?:owner|who|responsible|accountable|assigned\s+to)$/i
 const TABLE_SEPARATOR_RE = /^:?-{2,}:?$/;
 const EMPTY_OWNER_CELL_RE = /^(?:[—–-]|\?|tbd|n\/a|\[owner\])$/i;
 const STEP_HEADING_RE = /\b(?:steps?|checklist|actions?|procedure|routine|runbook|what\s+happens|sequence|ownership|responsibilit(?:y|ies))\b/i;
-const OPENQ_HEADING_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*open\s+questions?\b/i;
+const OPENQ_HEADING_RE = /\b(?:open\s+questions?|pending\s+decisions?)\b/i;
 
 interface TableOwnerCoverage {
   total: number;
@@ -122,9 +122,9 @@ function headingMatch(rawHeading: string): HeadingMatch | null {
     .replace(/^\s*\d+[.)]\s*/, "")
     .trim();
   if (!heading || heading.length > 80 || /[.!?]/.test(heading)) return null;
-  if (OPENQ_HEADING_RE.test(rawHeading) || OPENQ_HEADING_RE.test(heading)) {
-    return { section: "other", step: false };
-  }
+  // "Acceptance Record and Open Questions" is an open-questions heading; the old
+  // start-anchored test missed it, so its bullets were counted as steps.
+  if (OPENQ_HEADING_RE.test(heading)) return { section: "other", step: false };
   if (STEP_HEADING_RE.test(heading)) return { section: "steps", step: true };
   return { section: "other", step: false };
 }
