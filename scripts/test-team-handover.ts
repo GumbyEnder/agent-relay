@@ -350,8 +350,8 @@ ok("placeholder steps become open questions, not unowned steps", () => {
   ].join("\n");
   const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
   assert.noMatch(repaired.text, /\[Current Owner\]/);
-  assert.match(repaired.text, /what is step 1, and who owns it\?/);
-  assert.match(repaired.text, /what is step 2, and who owns it\?/);
+  assert.match(repaired.text, /what happens at stage 1, and who owns it\?/);
+  assert.match(repaired.text, /what happens at stage 2, and who owns it\?/);
   assert.equal(teamHandoverChecks(repaired.text, OWNER_TEXT).find((c) => c.id === "owners_on_steps")?.verdict, "stated");
   assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
 });

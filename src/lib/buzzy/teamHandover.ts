@@ -422,7 +422,7 @@ function trimInventedOpenQuestions(
       out.push(line);
       continue;
     }
-    if (/^[-*•]\s+/.test(t) && t.includes("?") && !/\[To confirm \(/i.test(t)) {
+    if (/^[-*•]\s+/.test(t) && t.includes("?") && !/\[To confirm\b/i.test(t)) {
       if (tracedShare(t, ownerText) < 0.5) {
         removed.push(t.slice(0, 100));
         continue;
@@ -556,7 +556,7 @@ function liftPlaceholderSteps(draft: string): { text: string; notes: string[]; s
     const placeholderDescription = /^\s*\[/.test(body);
     const placeholderOwner = /\[\s*(?:current\s+)?owner|\[name\/role\]|\[owner/i.test(body);
     if (placeholderOwner || (placeholderDescription && /\bowner\b/i.test(body))) {
-      notes.push(`- [To confirm: what is step ${m[1]}, and who owns it?]`);
+      notes.push(`- [To confirm: what happens at stage ${m[1]}, and who owns it?]`);
       continue;
     }
     out.push(raw);
