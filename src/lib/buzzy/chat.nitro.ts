@@ -136,10 +136,12 @@ import { renderTextPdf } from "./pdf";
 import { renderDocument } from "./artifact";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
-import { STARTERS, getStarter } from "./starters";
+import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
-import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
+import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
+import { customerProposalChecks } from "./customerProposal";
+import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
@@ -4364,6 +4366,7 @@ export default defineEventHandler(async (event) => {
     // against the approved draft and the answers persisted on the item. They are
     // returned as warnings — they never refuse the approval.
     let reminderChecks: ReturnType<typeof overdueReminderChecks> | undefined;
+    let proposalChecks: ReturnType<typeof customerProposalChecks> | undefined;
     if (hasApproved && body.approved === true) {
       const jr = await sql`SELECT data FROM buzzy_jobs WHERE id = ${id} AND user_id = ${user.id} LIMIT 1`;
       const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
@@ -4373,11 +4376,18 @@ export default defineEventHandler(async (event) => {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
         reminderChecks = overdueReminderChecks(approvedDraft, reminderOwnerText(jd));
       }
+      // BZ-J02 (#200): the proposal's four checks also run on approval, against
+      // the approved draft and the answers persisted on the item. Warnings only.
+      if (jd.starter === "customer-proposal" || jd.recipe === "customer-proposal") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        proposalChecks = customerProposalChecks(approvedDraft, ownerWordsFromJobData(jd));
+      }
     }
     return {
       job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
       ...(executionInfo ? { execution: executionInfo } : {}),
       ...(reminderChecks ? { reminderChecks } : {}),
+      ...(proposalChecks ? { proposalChecks } : {}),
     };
   }
 
@@ -5056,11 +5066,13 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
-    // BZ-J01 (#199): the five discovery answers and the four universal
-    // statements live on the work item from its first turn. The start control
-    // creates the shell; the conversation fills these in. An API client may
-    // hand over answers it already holds.
-    const discoveryQuestions = starter.id === "overdue-reminder" ? OVERDUE_REMINDER_DISCOVERY : [];
+    // BZ-J01 (#199) / BZ-J02 (#200): the five discovery answers and the four
+    // universal statements live on the work item from its first turn. The start
+    // control creates the shell; the conversation fills these in. An API client
+    // may hand over answers it already holds. Every configured journey gets its
+    // own questions by id — the reminder's five, the proposal's five — not just
+    // whichever one was wired first.
+    const discoveryQuestions = discoveryFor(starter.id);
     const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
       const out: Record<string, string> = {};
       if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -5536,9 +5548,12 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
-    // BZ-J01 (#199): same shape as the starter — questions and any answers the
-    // client already holds travel with the work item.
-    const discoveryQuestions = recipe.id === "overdue-reminder" ? OVERDUE_REMINDER_DISCOVERY : [];
+    // BZ-J01 (#199) / BZ-J02 (#200): same shape as the starter — questions and
+    // any answers the client already holds travel with the work item. A recipe
+    // that is also a configured starter (the reminder, the proposal) persists its
+    // id under BOTH keys: the rules reader and the approval checks accept either.
+    const discoveryQuestions = discoveryFor(recipe.id);
+    const starterId = getStarter(recipe.id)?.id ?? null;
     const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
       const out: Record<string, string> = {};
       if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -5553,7 +5568,9 @@ export default defineEventHandler(async (event) => {
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Discovering', ${companyId},
               ${JSON.stringify({
-                recipe: recipe.id, outcome: recipe.outcome, boundary: recipe.boundary,
+                recipe: recipe.id,
+                ...(starterId ? { starter: starterId } : {}),
+                outcome: recipe.outcome, boundary: recipe.boundary,
                 outputContract: recipe.outputContract,
                 discoveryQuestions,
                 discovery,
@@ -5607,9 +5624,17 @@ export default defineEventHandler(async (event) => {
       const rows = await sql`
         SELECT data FROM buzzy_jobs WHERE id = ${jobRef} AND user_id = ${user.id} LIMIT 1
       `;
-      if (rows.length) ownerText = reminderOwnerText(rows[0].data);
+      if (rows.length) ownerText = ownerWordsFromJobData(rows[0].data);
     }
-    const warnings = recipe.id === "overdue-reminder" ? overdueReminderChecks(draft, ownerText) : [];
+    // BZ-J01/J02: each configured journey's own domain checks are pure
+    // (draft, ownerText) warnings. The ownerText may be handed in directly;
+    // otherwise it comes from the answers persisted on the named job (never
+    // from the draft itself).
+    const warnings = recipe.id === "overdue-reminder"
+      ? overdueReminderChecks(draft, ownerText)
+      : recipe.id === "customer-proposal"
+        ? customerProposalChecks(draft, ownerText)
+        : [];
     const hits = boundaryViolations(recipe, draft);
     return {
       ok: true,

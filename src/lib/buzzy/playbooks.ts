@@ -209,6 +209,12 @@ export interface RecipeGuidance {
   questions: string[];
   /** Answers already captured (id → owner's words). */
   answers?: Record<string, string>;
+  /**
+   * The journey's own "never state this" sentence. Omitted for the overdue
+   * reminder, whose penalty sentence below is unchanged byte for byte; the
+   * proposal supplies its own list instead of inheriting the reminder's.
+   */
+  neverState?: string;
 }
 
 /** Civilian guidance block appended to the system prompt for this job type. */
@@ -231,7 +237,9 @@ export function playbookGuidance(
     }
     out += ` Deliverable shape: ${r.outputContract.join("; ")}.`;
     out += ` Boundary: ${r.boundary}`;
-    out += ` Never state a late fee, penalty, interest, legal threat or promise of payment that is not in the answers above.`;
+    out += r.neverState
+      ? ` ${r.neverState}`
+      : ` Never state a late fee, penalty, interest, legal threat or promise of payment that is not in the answers above.`;
     return out;
   }
   const pb = TYPE_PLAYBOOKS[jobType];

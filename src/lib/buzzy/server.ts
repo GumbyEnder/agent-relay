@@ -29,6 +29,7 @@ import {
 } from "./artifact";
 import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
+import { customerProposalChecks } from "./customerProposal";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -152,7 +153,7 @@ import {
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
 import { lostNote, soundsLost } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
-import { starterRulesBlock } from "./starters";
+import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscoveryQuestion } from "./starters";
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
@@ -803,11 +804,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The work item's own title. A follow-up turn must not rename the folder to
   // whatever the latest chat message happened to be.
   let previousTitle: string | null = null;
-  // BZ-J01 (#199): is this the overdue-payment reminder journey? The starter and
-  // the recipe both write their id into buzzy_jobs.data, so the turn can carry
-  // the reminder's own five questions and its persisted answers — and never the
-  // invoice playbook's tax / due-date / late-fee interview.
+  // BZ-J01 (#199) / BZ-J02 (#200): is this a configured journey? The starter
+  // and the recipe both write their id into buzzy_jobs.data (under `starter` or
+  // `recipe`), so the turn can carry the journey's own questions and its
+  // persisted answers — and never the generic playbook's interview.
   let reminderJob = false;
+  let proposalJob = false;
+  let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
   const discoveryValues: Record<string, string> = {};
@@ -829,8 +832,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       if (rawData && typeof rawData === "object") data = rawData as Record<string, unknown>;
       else if (typeof rawData === "string") data = JSON.parse(rawData) as Record<string, unknown>;
     } catch { /* a malformed row is not a reason to fail the turn */ }
-    reminderJob = data.starter === "overdue-reminder" || data.recipe === "overdue-reminder";
-    if (reminderJob) {
+    const journey = journeyIdFromData(data);
+    reminderJob = journey === "overdue-reminder";
+    proposalJob = journey === "customer-proposal";
+    journeyDiscovery = discoveryFor(journey);
+    if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return;
         for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -959,13 +965,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
   /**
-   * BZ-J01 (#199): keep the reminder's five discovery answers and the four
-   * universal statements on the work item itself. A turn that is still asking
-   * questions never reaches the draft upsert, so without this write the answers
-   * lived only in the transcript and were lost at the start.
+   * BZ-J01 (#199) / BZ-J02 (#200): keep the journey's discovery answers and the
+   * four universal statements on the work item itself. A turn that is still
+   * asking questions never reaches the draft upsert, so without this write the
+   * answers lived only in the transcript and were lost at the start.
    */
-  const persistReminderData = async () => {
-    if (!reminderJob || !jobId) return;
+  const persistJourneyData = async () => {
+    if (!journeyDiscovery.length || !jobId) return;
     try {
       const statements: Record<string, string> = {};
       for (const id of STATEMENT_IDS) {
@@ -973,7 +979,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         if (v && v !== "skipped") statements[id] = v;
       }
       const discovery: Record<string, string> = {};
-      for (const q of OVERDUE_REMINDER_DISCOVERY) {
+      for (const q of journeyDiscovery) {
         if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
       }
       await sql`
@@ -984,31 +990,31 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       `;
     } catch (err) {
       // Persisting discovery is an improvement to the work item, never a gate.
-      console.warn("[buzzy/reminder] discovery persist failed:", err instanceof Error ? err.message : err);
+      console.warn("[buzzy/journey] discovery persist failed:", err instanceof Error ? err.message : err);
     }
   };
   // Start the item with the statements already captured in earlier turns.
-  if (reminderJob && Object.keys(jobStatements).length) {
+  if (journeyDiscovery.length && Object.keys(jobStatements).length) {
     for (const [id, v] of Object.entries(jobStatements)) {
       if (!slotValues[id]) slotValues[id] = v;
     }
   }
-  await persistReminderData();
+  await persistJourneyData();
 
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
     slotValues,
     ownerTurns,
-    reminderJob ? OVERDUE_REMINDER_DISCOVERY : undefined,
+    journeyDiscovery.length ? journeyDiscovery : undefined,
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
-    const discoveryIds = new Set(OVERDUE_REMINDER_DISCOVERY.map((q) => q.id));
+    const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
     for (const [slotId, val] of Object.entries(found)) {
       // A discovery answer belongs to this work item, not to account-wide memory.
       if (!SLOT_IDS.includes(slotId)) {
-        if (reminderJob && discoveryIds.has(slotId) && val) discoveryValues[slotId] = val;
+        if (journeyDiscovery.length && discoveryIds.has(slotId) && val) discoveryValues[slotId] = val;
         continue;
       }
       if (!slotValues[slotId]) {
@@ -1016,7 +1022,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         await memory.remember(slotId, val);
       }
     }
-    if (reminderJob) await persistReminderData();
+    if (journeyDiscovery.length) await persistJourneyData();
   };
   if (surface !== "voice") {
     // The extract used to be awaited in full before the reply model was even
@@ -1459,19 +1465,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // built on the board: its reply is one sentence, not a deliverable.
   // A configured journey owns its own interview and deliverable shape. For the
   // overdue reminder this replaces the invoice playbook's tax / due-date /
-  // late-fee questions — `late_fee` is the invented-penalty trap.
+  // late-fee questions — `late_fee` is the invented-penalty trap. The customer
+  // proposal owns the proposal playbook the same way.
   const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
-  const reminderGuidance = reminderRecipe
+  const proposalRecipe = proposalJob ? getRecipe("customer-proposal") : undefined;
+  const journeyRecipe = reminderRecipe ?? proposalRecipe;
+  const journeyGuidance = journeyRecipe
     ? {
-        name: reminderRecipe.name,
-        outputContract: reminderRecipe.outputContract,
-        boundary: reminderRecipe.boundary,
-        questions: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
+        name: journeyRecipe.name,
+        outputContract: journeyRecipe.outputContract,
+        boundary: journeyRecipe.boundary,
+        questions: journeyDiscovery.map((q) => q.prompt),
         answers: { ...jobDiscovery, ...discoveryValues },
+        // The reminder's forbidden sentence stays exactly as it was; the proposal
+        // gets its own, because a proposal is not a payment reminder.
+        neverState: reminderRecipe
+          ? undefined
+          : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
       }
     : undefined;
   const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
-    ? playbookGuidance(jobType, { questions: false, recipe: reminderGuidance })
+    ? playbookGuidance(jobType, { questions: false, recipe: journeyGuidance })
     : "";
   const guidance = hasExistingDraft
     ? `\n\nThey are revising the existing draft. Revise it per their request — keep what was decided, note anything still unknown rather than inventing it, and do not re-ask earlier questions.${knownCompany}${typeHint}${goHow === "fresh" ? "" : oneModeNote}`
@@ -1489,14 +1503,30 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         : "") +
       ` Do not ask about tax, a due-date policy, or a late-fee policy. A late fee, penalty, interest, legal threat or promise of payment may never be invented — it is only ever stated if the owner gave it.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview;
+  // BZ-J02 (#200): the proposal's own five questions, in order. The first carries
+  // the requirements themselves — a proposal that never asked for them cannot
+  // answer them — and there is deliberately no sixth fence question.
+  const proposalInterview = proposalJob && !hasExistingDraft
+    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` Do not invent a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance. Anything the owner has not supplied stays a bracketed placeholder that names the missing fact and nothing else, or an open question.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
   // metadata only until 2026-12-02 — the turn ran on the generic prompt and the
   // documents invented specifics nobody supplied (#199/#200/#201).
+  //
+  // The id lives under `starter` when the journey was started from the starter
+  // route and under `recipe` when it was started from the Recipes Start button.
+  // Reading only `starter` left a recipe-started proposal with no journey rules
+  // at all — the live defect this branch fixes.
+  const contextData = (effectiveContext as { data?: { starter?: string; recipe?: string } } | null)?.data;
   const starterSection = starterRulesBlock(
-    (effectiveContext as { data?: { starter?: string } } | null)?.data?.starter ?? null,
+    contextData?.starter ?? contextData?.recipe ?? null,
   );
   const jobCtxSection =
     effectiveContext && typeof effectiveContext.title === "string"
@@ -2558,6 +2588,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // makes the Library, export and share surfaces show the document the owner asked
   // for; the reply is a confirmation, not a deliverable.
   let renderedDocText: string | null = null;
+  /** The priced table's text when the turn rendered a sheet: the proposal's
+   *  line-item checks must read the sheet, not only the prose document. */
+  let renderedSheetText: string | null = null;
   let renderedDocTitle: string | null = null;
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
@@ -3287,6 +3320,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 if (tc.name === "render_document") {
                   const asText = documentToMarkdown(content);
                   if (asText.ok) { renderedDocText = asText.markdown; renderedDocTitle = asText.title; }
+                }
+                if (tc.name === "render_sheet") {
+                  const sheet = content as { title?: unknown; rows?: unknown };
+                  const rows = Array.isArray(sheet?.rows) ? sheet.rows : [];
+                  renderedSheetText = [
+                    String(sheet?.title ?? "Line items"),
+                    ...rows.map((r) => Object.values((r ?? {}) as Record<string, unknown>)
+                      .filter((v) => typeof v === "string" || typeof v === "number")
+                      .join(" — ")),
+                  ].join("\n");
                 }
                 renderedDocument = {
                   filename: result.filename,
@@ -4086,16 +4129,32 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       const r = c.run(cleanReply, ownerReviewText);
       return { label: c.label, verdict: r.verdict, detail: r.detail };
     });
+    // The journey checks judge the DELIVERABLE. When the model rendered the
+    // document with render_document, the chat reply is only a note to the owner;
+    // checking that note let a contradictory proposal come back all "stated"
+    // while the file itself held the contradiction. Universal/type checks keep
+    // their existing subject — this ticket owns the journey checks only.
+    const journeyParts: Array<string | null> = [renderedDocText, renderedSheetText];
+    const journeyReviewText = journeyParts.filter((x): x is string => Boolean(x && x.trim())).join("\n\n") || cleanReply;
     // BZ-J01 (#199): the reminder's own executable checks. Warnings only — the
     // owner still decides; the check never blocks approval.
     const reminderChecks = reminderJob
-      ? overdueReminderChecks(cleanReply, ownerReviewText).map((c) => ({
+      ? overdueReminderChecks(journeyReviewText, ownerReviewText).map((c) => ({
           label: c.label,
           verdict: c.verdict,
           detail: c.detail,
         }))
       : [];
-    response.review = [...universalChecks, ...typeChecks, ...reminderChecks];
+    // BZ-J02 (#200): the proposal's four executable checks, same shape — the
+    // warnings render beside the universal ones and never block approval.
+    const proposalChecks = proposalJob
+      ? customerProposalChecks(journeyReviewText, ownerReviewText).map((c) => ({
+          label: c.label,
+          verdict: c.verdict,
+          detail: c.detail,
+        }))
+      : [];
+    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
     if (mentionsInventedAmount(cleanReply, ownerText)) {
@@ -4303,7 +4362,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // #199: the reminder's answers and brief are kept even on a turn that produced
   // no deliverable (the discovery turns), not only on the draft upsert.
-  if (reminderJob) await persistReminderData();
+  if (journeyDiscovery.length) await persistJourneyData();
 
   // Every turn names the item it is about, so a client never has to remember it.
   if (codeProject) response.codeProject = codeProject;

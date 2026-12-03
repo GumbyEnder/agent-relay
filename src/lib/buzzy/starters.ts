@@ -10,6 +10,7 @@
  */
 
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+import { PROPOSAL_DISCOVERY } from "./customerProposal";
 
 export interface Starter {
   id: string;
@@ -24,6 +25,37 @@ export interface Starter {
   /** First question shown when the journey starts. */
   firstQuestion: string;
 }
+
+/** A journey's discovery question with the stable id its answers persist under. */
+export interface JourneyDiscoveryQuestion {
+  id: string;
+  prompt: string;
+}
+
+/**
+ * The discovery questions for a journey id, whether the work item was started
+ * as a starter (`/api/buzzy/starters/:id/start`) or as a recipe
+ * (`/api/buzzy/recipes/:id/start`). ONE lookup, because the same journey can
+ * arrive through either door and the answers must persist under the same ids.
+ *
+ * Returns [] for an id that is not a configured journey — the generic path.
+ */
+export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQuestion[] {
+  if (!id) return [];
+  if (id === "overdue-reminder") return OVERDUE_REMINDER_DISCOVERY;
+  if (id === "customer-proposal") return PROPOSAL_DISCOVERY;
+  return [];
+}
+
+/** The journey id on a work item, from either key. Never both: don't guess. */
+export function journeyIdFromData(data: unknown): string | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  if (typeof d.starter === "string" && d.starter) return d.starter;
+  if (typeof d.recipe === "string" && d.recipe) return d.recipe;
+  return null;
+}
+
 
 export const STARTERS: Starter[] = [
   {
@@ -50,13 +82,7 @@ export const STARTERS: Starter[] = [
     name: "Customer proposal / scope of work",
     outcome: "Win or clarify the job without ambiguous commitments.",
     playbook: "proposal",
-    discovery: [
-      "Who's reading it and what they need to decide",
-      "What's in scope — and explicitly what is not",
-      "Your supplied price or assumptions (never invented)",
-      "Timing: start, milestones, completion",
-      "How acceptance happens",
-    ],
+    discovery: PROPOSAL_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "A proposal document",
       "A line-item table when there is pricing",

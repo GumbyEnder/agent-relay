@@ -76,6 +76,15 @@ jobs:
           NODE_ENV: production
         run: npm run test:overdue-http
 
+      # #200's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → approval →
+      # export → versioning → ownership. It is wired here for the same reason the
+      # #199 step exists: a probe that is a file and nothing else never fails CI.
+      - name: Probe — customer proposal journey end to end (#200)
+        env:
+          NODE_ENV: production
+        run: npm run test:proposal-http
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and
