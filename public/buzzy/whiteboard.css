@@ -199,8 +199,15 @@
 }
 .wb-tool:hover, .wb-tool:focus-visible { background: #262b33; color: #fff; outline: none; }
 .wb-tool.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
-.wb-tool .wb-ico { width: 20px; height: 20px; }
-.wb-key { position: absolute; right: 3px; bottom: 1px; font-size: 9px; font-weight: 700; opacity: 0.55; }
+/* The key to press sits INSIDE the hexagon, under the icon: shapes.css cuts every tool into a
+   hexagon, and the old bottom-right corner is cut away with it (owner, 2026-12-02: "the hexagonal
+   structure has now made it so you can't see the key that you have to push"). */
+.wb-tool .wb-ico { width: 18px; height: 18px; margin-top: -9px; }
+.wb-key {
+  position: absolute; left: 0; right: 0; bottom: 4px;
+  text-align: center; font: 700 9.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: 0; opacity: 0.85; pointer-events: none;
+}
 .wb-ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Zoom: bottom-right, like Miro. */
@@ -547,7 +554,7 @@
   .wb-body { min-height: 60vh; }
   .wb-toolbar { left: 8px; right: 8px; top: 8px; padding: 3px; flex-direction: row; justify-content: space-between; gap: 2px; }
   .wb-tool { width: 32px; height: 32px; }
-  .wb-tool .wb-ico { width: 18px; height: 18px; }
+  .wb-tool .wb-ico { width: 18px; height: 18px; margin-top: 0; }
   .wb-key { display: none; }
   .wb-side { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 40%; }
   .wb-panel:not(.wb-side-is-closed) .wb-zoom { right: 8px; bottom: calc(40% + 16px); }
@@ -907,4 +914,58 @@
   .wb-buildbar { top: auto; bottom: 64px; max-width: calc(100% - 24px); }
   /* The selection bar is one line; on a phone this button keeps only its icon. */
   .wb-orch-btn > span { display: none; }
+}
+
+/* ── Attach a file: the card beside the tools (whiteboard.js openAttach) ──────
+   Owner, 2026-12-02: it "plops down on the board right where they can see it. And they can
+   upload from there." Few words: a drop area with one button, and a box for pasted letters. */
+.wb-attach {
+  position: absolute;
+  z-index: 48;
+  width: min(320px, calc(100% - 90px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #d9dde3;
+}
+.wb-attach[hidden] { display: none; }
+.wb-attach-head { display: flex; align-items: center; gap: 8px; color: #eef1f4; }
+.wb-attach-head strong { flex: 1 1 auto; font-size: 0.95rem; }
+.wb-attach-ico { width: 18px; height: 18px; color: var(--ob-yellow); }
+.wb-attach-x {
+  width: 30px; height: 30px; min-height: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: #20242b; color: #d9dde3; cursor: pointer;
+}
+.wb-attach-x:hover, .wb-attach-x:focus-visible { background: #2c313a; color: #fff; outline: none; }
+.wb-attach-x .wb-ico { width: 14px; height: 14px; }
+.wb-attach-zone {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 18px 12px;
+  border: 1.5px dashed #4a505a;
+  border-radius: 12px;
+  background: #171a1f;
+  text-align: center;
+}
+.wb-attach-zone.is-over { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 9%, #171a1f); }
+.wb-attach-hint { margin: 0; font-size: 0.85rem; color: #c3c8cf; }
+.wb-attach-pick { min-height: 2.2rem; padding: 0 1rem; font-weight: 700; }
+.wb-attach-paste {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 2.6rem;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid #3a3f47;
+  background: #0e1013; color: #eef1f4; font: inherit; font-size: 0.85rem;
+}
+.wb-attach-paste:focus-visible { outline: 2px solid var(--ob-yellow); outline-offset: 1px; }
+.wb-attach-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-attach-msg { margin: 0; min-height: 1em; font-size: 0.78rem; color: #9aa1aa; }
+.wb-attach-read { min-height: 2rem; padding: 0 0.9rem; font-size: 0.82rem; }
+.wb-attach-read:disabled { opacity: 0.45; cursor: default; }
+@media (max-width: 760px) {
+  .wb-attach { width: auto; }
 }

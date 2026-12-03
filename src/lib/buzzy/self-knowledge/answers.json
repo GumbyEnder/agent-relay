@@ -834,15 +834,15 @@
   {
     "id": "sk-037",
     "q": "Can I give BeeZilla a document to read?",
-    "a": "Yes. Drag the file onto the Talk bar or onto the Idea Board, or press the paper clip at the right end of the Talk bar. It takes PDFs, text, Markdown, CSV, pictures, audio and 3D files. A locked (password-protected) PDF is spotted and you're asked to unlock it first.",
+    "a": "Yes. Drag the file onto the Idea Board or the Talk bar, or press Attach a file (the paper clip) in the Idea Board's tools on the left: a card opens on the board where you can choose the file or paste a letter. It takes PDFs, text, Markdown, CSV, pictures, audio and 3D files. A locked (password-protected) PDF is spotted and you're asked to unlock it first.",
     "sources": [
       {
         "file": "public/buzzy/talk.html",
         "symbol": ".pdf,.txt,.md,.csv,image/*,audio/*,.glb,.gltf,.obj,.usdz"
       },
       {
-        "file": "public/buzzy/talk.html",
-        "symbol": "aria-label=\"Attach a file\""
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "[\"upload\", \"Attach a file\", \"U\"]"
       },
       {
         "file": "public/buzzy/whiteboard.js",
@@ -949,11 +949,11 @@
   {
     "id": "sk-043",
     "q": "What is Memory?",
-    "a": "Your brain: one tree of everything BeeZilla and your agents keep. It starts at brain and splits into knowledge (what they learned, filed by subject), systems (your agents with their agent.md and picture, the skills by what they are for, your recipes) and assets (pictures, videos, music and files to use again). New things are filed by subject and the tree is tidied once a day; you can move things, make folders and forget a memory. If it is empty, talk to BeeZilla or your agents and what they learn will show up there.",
+    "a": "Your brain: one tree of everything BeeZilla and your agents keep. It starts at brain and splits into knowledge (what they learned, filed by subject), systems (your agents with their agent.md and picture, the skills by what they are for, your recipes) and assets (pictures, videos, music and files to use again). It opens like a computer's folder window: folders first, then what is filed in each; the arrow opens a folder in place and its name goes into it. New things are filed by subject and the tree is tidied once a day; you can move things, make folders and forget a memory. If it is empty, talk to BeeZilla or your agents and what they learn will show up there.",
     "sources": [
       {
         "file": "public/buzzy/brain.js",
-        "symbol": "Nothing remembered yet. As you talk to BeeZilla and your agents"
+        "symbol": "When you talk about this with BeeZilla or your agents, what they learn lands here."
       },
       {
         "file": "src/lib/buzzy/brainMap.ts",

@@ -1706,14 +1706,12 @@
             </button>
           </div>
         </div>
-        <!-- Beside the box: a paper clip for a file (dropping it on the bar works too) and
-             the privacy control at the bar's right end (owner's reference A6b7ky7). They
-             used to hide in a More menu; nothing that belongs to talking hides now. -->
+        <!-- Beside the box: the privacy control at the bar's right end (owner's reference
+             A6b7ky7). Attach a file moved to the Idea Board's tools on the left (owner,
+             2026-12-02: "why don't we move the attach a file thing to the left menu? … when
+             they click that, it plops down on the board right where they can see it"), and a
+             file dropped on this bar is still read like an attached paper. -->
         <span class="talk-extras">
-          <button type="button" id="paperToggle" class="paper-toggle talk-icon" aria-expanded="false" aria-label="Attach a file"
-                  title="Attach a file. You can also drop it on this bar.">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
-          </button>
           <!-- Privacy: one three-position slider (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
           <div class="talk-privacy">
             <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
@@ -1895,6 +1893,9 @@
                the website's bar and has to stay one bar. These scroll: the bar holds
                still, the paper and the draft pass under it. -->
           <div id="paperPanel" class="paper-panel hidden" aria-live="polite"></div>
+          <!-- Nothing on the page opens this any more: Attach a file is a card on the Idea Board
+               (whiteboard.js). Its note is where submitPaper says how reading went (the card
+               shows it), and older probes still drive its paste box and Read it directly. -->
           <div id="paperDrop" class="paper-drop hidden">
             <p>Drop an invoice, quote, letter, or photo. Or paste it here.</p>
             <input id="paperFile" type="file" accept=".pdf,.txt,.md,.csv,image/*,audio/*,.glb,.gltf,.obj,.usdz" />
@@ -8620,16 +8621,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
       });
     })();
-    document.getElementById("paperToggle").onclick = function () {
-      var zone = document.getElementById("paperDrop");
-      var toggle = document.getElementById("paperToggle");
-      if (zone.classList.contains("hidden")) {
-        zone.classList.remove("hidden");
-        toggle.setAttribute("aria-expanded", "true");
-      } else {
-        zone.classList.add("hidden");
-        toggle.setAttribute("aria-expanded", "false");
-      }
+    // Attach a file is a card on the Idea Board now (whiteboard.js, the tools on the left). What it
+    // takes is read here the way the paper clip's drop zone read it: a paper (PDF or text) with
+    // submitPaper, when there is a company to file it under. Answers a promise of the words to show
+    // on the card, or null when this page can't read it (no company yet): the board keeps the file
+    // as a card, and pasted words become a note there.
+    // One at a time, in order (the reading itself takes one paper at a time): each answers with
+    // the words to show once THAT paper was read, or fails with why it wasn't, so the card keeps
+    // pasted words that were not read.
+    var paperQueue = Promise.resolve();
+    function readOnePaper(payload) {
+      var note = document.getElementById("paperNote");
+      // A paper dropped on the Talk bar is still being read: say so, and keep this one.
+      if (paperBusy) return Promise.reject(new Error("BeeZilla is still reading the last paper. Try again in a moment."));
+      var before = paperLoad;
+      var read = payload.file
+        ? readDroppedFile(payload.file).then(function (p) { return p.mediaFile ? null : submitPaper(p); })
+        : submitPaper({ filename: "", fileKind: "paste", text: String(payload.text || "").trim() });
+      return read.then(function (skipped) {
+        if (payload.file && skipped === null) return "";             // a picture or sound: kept, not read
+        if (paperLoad !== before) return note ? note.textContent : "";
+        throw new Error((note && note.textContent) || "Couldn't read that.");
+      });
+    }
+    window.bzReadPaper = function (payload) {
+      if (!payload || !activeCompanyId()) return null;
+      if (!payload.file && !String(payload.text || "").trim()) return null;
+      var run = paperQueue.then(function () { return readOnePaper(payload); });
+      paperQueue = run.catch(function () { /* the next one still runs */ });
+      return run;
     };
     // The person cleared the box: the board view kept for what they had said goes too.
     document.getElementById("chatInput").addEventListener("input", function (e) {

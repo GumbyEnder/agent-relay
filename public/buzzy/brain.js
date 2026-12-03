@@ -15,9 +15,16 @@
  *  - the whole tree down the left, A to Z at every level, each branch in its own colour and
  *    shape (brain a pink hexagon, knowledge a blue circle, systems a teal square, assets a
  *    violet triangle) wherever it appears;
- *  - at brain itself, the person's memories, newest first, under the three branches;
- *  - in a folder: who works there (the bots that work in it most), what is in it, and the
- *    recent conversations about it.
+ *  - on the right, the folder's contents as a tree you open in place, the way a computer's
+ *    folder window does: its folders first (the arrow opens one right there, its name goes into
+ *    it), then what is filed in it — memories, conversations, files — each opening in place to
+ *    show what it holds and what you can do with it. At brain itself: the three branches, open,
+ *    with their folders (owner, 2026-12-02: "the memory tree needs to be kind of like a file
+ *    folder for Windows, not showing, okay, your memory's newest first… the goal with memory is
+ *    to be your organizational tree"). Conversations show where they are filed, nowhere else
+ *    ("if sessions are saved in the system somewhere, they should show in the memory knowledge
+ *    base. But beyond that, not really");
+ *  - in a folder: who works there (the bots that work in it most).
  * The person is in charge of it (owner: "Mac abstracts everything. Windows gives you full
  * control"): they can move a memory, conversation, file or recipe to another folder (the tidy
  * then leaves it there), hand it back to the tidy, make folders and remove empty ones, and tidy
@@ -124,7 +131,9 @@
 
   // ── One explorer ─────────────────────────────────────────────────────────
   function mount(host, opts) {
-    var M = { host: host, data: null, path: "", sort: "az", open: { "": true, knowledge: true, systems: true, assets: true }, seq: 0, dead: false, dialog: null };
+    var M = { host: host, data: null, path: "", sort: "az", open: { "": true, knowledge: true, systems: true, assets: true }, seq: 0, dead: false, dialog: null,
+      // The folder page's tree: the folders opened in place (the branches are, at brain), and the one thing opened.
+      exOpen: { knowledge: true, systems: true, assets: true }, exItem: null };
     var full = !!(opts && opts.fullPage);
     var remembered = full && opts.remembered;
     var recentKey = "bz.brain.recent.paths";
@@ -294,12 +303,15 @@
     }
 
     // ── one thing ────────────────────────────────────────────────────────
-    function card(it) {
-      var li = el("li", "bzb-item bzb-k-" + it.kind, { draggable: "true", "data-item": it.id });
-      var cardBody = it.kind === "avatar" || (it.kind === "file" && /^image\//.test(it.contentType || ""))
+    // What a thing becomes on the Idea Board.
+    function cardBodyOf(it) {
+      return it.kind === "avatar" || (it.kind === "file" && /^image\//.test(it.contentType || ""))
         ? { kind: "image", title: it.title, url: it.url, contentType: it.contentType || "image/webp" }
         : { kind: "note", title: it.title, body: String(it.body || it.sub || "").slice(0, 1200) };
-      li.setAttribute("data-bz-card", JSON.stringify(cardBody));
+    }
+    function card(it) {
+      var li = el("li", "bzb-item bzb-k-" + it.kind, { draggable: "true", "data-item": it.id });
+      li.setAttribute("data-bz-card", JSON.stringify(cardBodyOf(it)));
       var lead = el("span", "bzb-lead", { "aria-hidden": "true" });
       if ((it.kind === "avatar" || it.kind === "file") && it.url && (it.kind === "avatar" || /^image\//.test(it.contentType || ""))) {
         lead.appendChild(el("img", "", { src: it.url, alt: "", loading: "lazy", draggable: "false" }));
@@ -339,104 +351,121 @@
       return li;
     }
 
-    // ── the page for one folder (or brain itself) ───────────────────────────
+    // ── the page for one folder (or brain itself): a folder window ──────────
+    // What a folder is for is its name's tooltip, never a paragraph above it (owner, 2026-12-02:
+    // "You can't just have large text walls in anything like that").
+    function noteFor(path) {
+      return NOTES[path] || (path.indexOf("systems/skills/") === 0 ? "Skills useful for " + labelOf(path).toLowerCase() + ". Any of your agents can use them."
+        : path.indexOf("systems/bots/") === 0 ? "Who " + labelOf(path) + " is, and its picture." : "");
+    }
     function hero(path) {
       var b = branchOf(path);
       var h = el("div", "bzb-hero");
       h.style.setProperty("--bc", b.color);
-      h.appendChild(shapeFor(path, 30));
+      h.appendChild(shapeFor(path, 22));
       var words = el("div", "bzb-hero-words");
-      words.appendChild(text("h2", "bzb-h2", labelOf(path)));
+      var name = text("h2", "bzb-h2", labelOf(path));
+      var note = noteFor(path);
+      if (note) name.title = note;
+      words.appendChild(name);
       var addr = el("p", "bzb-addr");
       addr.appendChild(text("code", "", "brain" + (path ? "/" + path : "")));
       words.appendChild(addr);
-      var note = NOTES[path] || (path.indexOf("systems/skills/") === 0 ? "Skills useful for " + labelOf(path).toLowerCase() + ". Any of your agents can use them." : path.indexOf("systems/bots/") === 0 ? "Who " + labelOf(path) + " is, and its picture." : "");
-      if (note) words.appendChild(text("p", "bzb-note", note));
       h.appendChild(words);
       return h;
+    }
+    var KIND_WORD = { memory: "Memory", conversation: "Conversation", file: "File", "agent-md": "agent.md", avatar: "Picture", skill: "Skill", recipe: "Recipe" };
+    var CHEV = '<svg viewBox="0 0 24 24" width="12" height="12"><path d="M9 6l6 6-6 6"/></svg>';
+    function sorted(items) {
+      return items.slice().sort(M.sort === "new"
+        ? function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }
+        : function (a, b) { return String(a.title).localeCompare(String(b.title), undefined, { sensitivity: "base", numeric: true }); });
+    }
+    // A folder in the window: ▸ opens it here, its name goes into it (the breadcrumb follows).
+    function exFolder(f, level) {
+      var open = !!M.exOpen[f.path];
+      var li = el("li", "bzb-ex-node", { role: "treeitem", "aria-level": String(level), "aria-expanded": open ? "true" : "false" });
+      var row = el("div", "bzb-ex-row bzb-ex-folder", { draggable: "true" });
+      row.style.setProperty("--lvl", String(level - 1));
+      row.style.setProperty("--bc", branchOf(f.path).color);
+      row.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Folder brain/" + f.path, body: things(f.total) + " in it." }));
+      var tog = el("button", "bzb-ex-chev", { type: "button", "data-ex-toggle": f.path, tabindex: "-1", "aria-label": (open ? "Close " : "Open ") + f.label + " here" });
+      tog.innerHTML = CHEV;
+      row.appendChild(tog);
+      var note = noteFor(f.path);
+      var go = el("button", "bzb-ex-name", { type: "button", "data-path": f.path, "data-ex-folder": f.path, title: note ? f.label + ": " + note : "Go into " + f.label });
+      go.appendChild(folderIcon(f.path));
+      go.appendChild(text("span", "bzb-ex-label", f.label));
+      row.appendChild(go);
+      row.appendChild(text("span", "bzb-ex-meta", f.total ? things(f.total) : "empty"));
+      li.appendChild(row);
+      if (open) {
+        var ul = el("ul", "bzb-ex-sub", { role: "group" });
+        fillEx(ul, f.path, level + 1);
+        li.appendChild(ul);
+      }
+      return li;
+    }
+    // One thing in the window: its name opens it in place (what it holds and what you can do).
+    function exThing(it, level) {
+      var open = M.exItem === it.id;
+      var li = el("li", "bzb-ex-node", { role: "treeitem", "aria-level": String(level), "aria-expanded": open ? "true" : "false" });
+      var row = el("div", "bzb-ex-row bzb-ex-thing bzb-k-" + it.kind, { draggable: "true", "data-item": it.id });
+      row.style.setProperty("--lvl", String(level - 1));
+      row.setAttribute("data-bz-card", JSON.stringify(cardBodyOf(it)));
+      row.appendChild(el("span", "bzb-ex-chev is-leaf", { "aria-hidden": "true" }));
+      var b = el("button", "bzb-ex-name", { type: "button", "data-ex-item": it.id });
+      var lead = el("span", "bzb-ex-ico", { "aria-hidden": "true" });
+      if ((it.kind === "avatar" || it.kind === "file") && it.url && (it.kind === "avatar" || /^image\//.test(it.contentType || ""))) {
+        lead.appendChild(el("img", "", { src: it.url, alt: "", loading: "lazy", draggable: "false" }));
+      } else {
+        lead.textContent = { memory: "✦", conversation: "💬", file: "📄", "agent-md": "📝", skill: "⚡", recipe: "🧩" }[it.kind] || "•";
+      }
+      b.appendChild(lead);
+      b.appendChild(text("span", "bzb-ex-label", it.title));
+      row.appendChild(b);
+      var when = it.kind === "memory" || it.kind === "conversation" || it.kind === "file" ? ago(it.at) : "";
+      row.appendChild(text("span", "bzb-ex-meta", [KIND_WORD[it.kind] || "", when].filter(Boolean).join(" · ")));
+      li.appendChild(row);
+      if (open) {
+        var detail = el("ul", "bzb-items bzb-ex-detail", { role: "group" });
+        detail.style.setProperty("--lvl", String(level - 1));
+        detail.appendChild(card(it));
+        li.appendChild(detail);
+      }
+      return li;
+    }
+    function fillEx(ul, path, level) {
+      childrenOf(path).forEach(function (f) { ul.appendChild(exFolder(f, level)); });
+      sorted(itemsIn(path)).forEach(function (it) { ul.appendChild(exThing(it, level)); });
+      if (!ul.children.length) {
+        var none = text("li", "bzb-ex-empty", level > 1 ? "Nothing here yet" : emptyWords(path));
+        none.style.setProperty("--lvl", String(level - 1));
+        ul.appendChild(none);
+      }
     }
     function paintMain() {
       main.textContent = "";
       if (!M.data) { main.appendChild(text("p", "bzb-empty", "Loading your brain…")); return; }
       main.appendChild(hero(M.path));
-      if (full && !M.path) {
-        var rootFolders = el("div", "bzb-subs");
-        childrenOf("").forEach(function (f) {
-          var row = shortcut(f.path, f.label, f.total || 0);
-          row.classList.add("bzb-sub-folder"); rootFolders.appendChild(row);
-        });
-        main.appendChild(rootFolders);
-      }
-      if (!M.path) {
-        var cards = el("div", "bzb-branches");
-        (M.data.branches || []).forEach(function (b) {
-          var f = folder(b.id);
-          var c = el("button", "bzb-branch", { type: "button", "data-path": b.id });
-          c.style.setProperty("--bc", b.color);
-          c.appendChild(shape(b.shape, b.color, 22));
-          c.appendChild(text("span", "bzb-branch-name", b.label));
-          c.appendChild(text("span", "bzb-branch-count", things(f ? f.total : 0)));
-          c.appendChild(text("span", "bzb-branch-blurb", b.blurb));
-          cards.appendChild(c);
-        });
-        if (!full) main.appendChild(cards);
-        main.appendChild(text("h3", "bzb-h3", "Your memories, newest first"));
-        var mem = M.data.items.filter(function (it) { return it.kind === "memory" || it.kind === "conversation"; })
-          .sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }).slice(0, 14);
-        if (!mem.length) main.appendChild(text("p", "bzb-empty", "Nothing remembered yet. As you talk to BeeZilla and your agents, what they learn is filed here by subject, A to Z."));
-        else {
-          var ul = el("ul", "bzb-items");
-          mem.forEach(function (it) {
-            var li = card(it);
-            var where = el("button", "bzb-where", { type: "button", "data-path": it.path });
-            where.appendChild(shapeFor(it.path, 11));
-            where.appendChild(text("span", "", "brain/" + it.path));
-            li.querySelector(".bzb-mid").appendChild(where);
-            ul.appendChild(li);
-          });
-          main.appendChild(ul);
-        }
-        return;
-      }
       var workers = el("div", "bzb-workers", { hidden: "" });
       main.appendChild(workers);
-      var subs = childrenOf(M.path);
-      if (subs.length) {
-        var grid = el("div", "bzb-subs");
-        subs.forEach(function (f) {
-          var b = el("button", "bzb-sub-folder", { type: "button", "data-path": f.path, draggable: "true" });
-          b.style.setProperty("--bc", branchOf(f.path).color);
-          b.appendChild(full ? folderIcon(f.path) : shapeFor(f.path, 16));
-          b.appendChild(text("span", "bzb-sub-name", f.label));
-          b.appendChild(text("span", "bzb-sub-count", f.total ? things(f.total) : "empty"));
-          b.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Folder brain/" + f.path, body: things(f.total) + " in it." }));
-          grid.appendChild(b);
-        });
-        main.appendChild(grid);
-      }
-      var items = itemsIn(M.path).slice();
-      if (items.length) {
-        var bar = el("div", "bzb-sortbar", { role: "radiogroup", "aria-label": "Order" });
-        [["az", "A to Z"], ["new", "Newest"]].forEach(function (o) {
-          var b = text("button", "bzb-sort", o[1]);
-          b.type = "button";
-          b.setAttribute("role", "radio");
-          b.setAttribute("data-sort", o[0]);
-          b.setAttribute("aria-checked", M.sort === o[0] ? "true" : "false");
-          bar.appendChild(b);
-        });
-        main.appendChild(bar);
-        items.sort(M.sort === "new"
-          ? function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }
-          : function (a, b) { return String(a.title).localeCompare(String(b.title), undefined, { sensitivity: "base", numeric: true }); });
-        var list = el("ul", "bzb-items");
-        items.forEach(function (it) { list.appendChild(card(it)); });
-        main.appendChild(list);
-      } else if (!subs.length) {
-        main.appendChild(text("p", "bzb-empty", emptyWords(M.path)));
-      }
-      var recent = el("div", "bzb-recent", { hidden: "" });
-      main.appendChild(recent);
+      var bar = el("div", "bzb-sortbar", { role: "radiogroup", "aria-label": "Order" });
+      [["az", "A to Z"], ["new", "Newest"]].forEach(function (o) {
+        var b = text("button", "bzb-sort", o[1]);
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.setAttribute("data-sort", o[0]);
+        b.setAttribute("aria-checked", M.sort === o[0] ? "true" : "false");
+        bar.appendChild(b);
+      });
+      var list = el("ul", "bzb-ex", { role: "tree", "aria-label": "In " + labelOf(M.path) });
+      fillEx(list, M.path, 1);
+      // The order buttons only when there is something in view to put in order.
+      if (list.querySelector(".bzb-ex-thing")) main.appendChild(bar);
+      main.appendChild(list);
+      main.appendChild(el("div", "bzb-recent", { hidden: "" }));
+      if (M.lastInfo) paintFolderInfo(M.lastInfo);
     }
     function emptyWords(path) {
       if (inside(path, "assets")) return "Nothing here yet. Pictures, videos, music and files BeeZilla makes or you upload are filed here, so you can use them again.";
@@ -466,39 +495,18 @@
         });
         workers.hidden = false;
       } else workers.hidden = true;
+      // Conversations show where the memory loop filed them (in the folder window above), nowhere
+      // else: no second list of "other recent conversations" (owner, 2026-12-02).
       recent.textContent = "";
-      // The conversations filed in this folder are listed above already; these are the others about it.
-      var shown = {};
-      itemsIn(M.path).forEach(function (it) { if (it.sessionId) shown[it.sessionId] = true; });
-      var others = (info.sessions || []).filter(function (s) { return !shown[s.id]; });
-      if (others.length) {
-        recent.appendChild(text("h3", "bzb-h3", "Other recent conversations about it"));
-        var ul = el("ul", "bzb-items bzb-chats");
-        others.forEach(function (s) {
-          var li = el("li", "bzb-item bzb-k-conversation", { draggable: "true", "data-bz-card": JSON.stringify({ kind: "note", title: s.title, body: s.summary || "" }) });
-          li.appendChild(text("span", "bzb-lead", "💬"));
-          var mid = el("div", "bzb-mid");
-          mid.appendChild(text("p", "bzb-title", s.title));
-          mid.appendChild(text("p", "bzb-sub", [s.summary, ago(s.updatedAt)].filter(Boolean).join(" · ")));
-          li.appendChild(mid);
-          var acts = el("div", "bzb-acts");
-          var b = text("button", "bzb-act", "Open");
-          b.type = "button";
-          b.setAttribute("data-act", "open-chat");
-          b.setAttribute("data-session", s.id);
-          acts.appendChild(b);
-          li.appendChild(acts);
-          ul.appendChild(li);
-        });
-        recent.appendChild(ul);
-        recent.hidden = false;
-      } else recent.hidden = true;
+      recent.hidden = true;
     }
     function paintTools() {
       var t = M.data && M.data.tidy;
-      tidyNote.textContent = !t || !t.at
+      tidyNote.textContent = !t || !t.at ? "" : "Tidied " + ago(t.at);
+      tidyNote.title = !t || !t.at
         ? "BeeZilla tidies your brain once a day, or sooner when 20 new things come in."
         : "Tidied " + ago(t.at) + (t.moved ? ", " + t.moved + " moved" : "") + ". Next " + until(t.next) + ", or sooner when 20 new things come in.";
+      tidyBtn.title = tidyNote.title;
       var can = !!M.path && (inside(M.path, "knowledge") || inside(M.path, "assets") || inside(M.path, "systems/recipes"));
       newBtn.disabled = !can;
       newBtn.setAttribute("aria-disabled", can ? "false" : "true");
@@ -677,8 +685,27 @@
         }
       });
     }
+    // The folder window: open a folder in place, or open one thing to see it.
+    function exToggle(path, focusIt) {
+      M.exOpen[path] = !M.exOpen[path];
+      paintMain();
+      if (focusIt) { var again = main.querySelector('.bzb-ex-name[data-ex-folder="' + cssPath(path) + '"]'); if (again) again.focus({ preventScroll: true }); }
+    }
+    function exShow(id, focusIt) {
+      M.exItem = M.exItem === id ? null : id;
+      paintMain();
+      var again = main.querySelector('.bzb-ex-name[data-ex-item="' + cssPath(id) + '"]');
+      if (again && focusIt) again.focus({ preventScroll: true });
+      if (again && M.exItem && again.scrollIntoView) try { again.scrollIntoView({ block: "nearest" }); } catch { /* old browsers */ }
+    }
+    function cssPath(v) { return String(v).replace(/["\\]/g, "\\$&"); }
     root.addEventListener("click", function (e) {
       var t = e.target;
+      var exTog = t.closest && t.closest("[data-ex-toggle]");
+      // The window is drawn again: the press's place keeps the focus (a keyboard stays where it was).
+      if (exTog) { exToggle(exTog.getAttribute("data-ex-toggle"), true); return; }
+      var exIt = t.closest && t.closest("[data-ex-item]");
+      if (exIt) { exShow(exIt.getAttribute("data-ex-item"), true); return; }
       var tog = t.closest && t.closest("[data-toggle]");
       if (tog) {
         var tp = tog.getAttribute("data-toggle");
@@ -737,8 +764,10 @@
       var s = t.closest && t.closest("[data-sort]");
       if (s) { M.sort = s.getAttribute("data-sort"); paintMain(); var info = M.lastInfo; if (info) paintFolderInfo(info); return; }
       var go = t.closest && t.closest("[data-path]");
-      if (go && root.contains(go)) { if (full) root.classList.add("bzb-show-right"); open(go.getAttribute("data-path"));
+      if (go && root.contains(go)) { if (full) root.classList.add("bzb-show-right");
         var itemId = go.getAttribute("data-recent-item");
+        if (itemId) M.exItem = itemId;
+        open(go.getAttribute("data-path"));
         if (itemId) { var item = Array.prototype.find.call(main.querySelectorAll("[data-item]"), function (n) { return n.getAttribute("data-item") === itemId; }); if (item && item.scrollIntoView) item.scrollIntoView({block:"nearest"}); }
         var f = root.querySelector('.bzb-row[data-path="' + go.getAttribute("data-path") + '"]'); if (f && go.classList.contains("bzb-row")) f.focus({ preventScroll: true }); }
     });
@@ -762,6 +791,22 @@
         else if (path) { open(parentOf(path)); }
         var back = tree.querySelector('.bzb-row[data-path="' + (M.open[path] ? path : parentOf(path)) + '"]') || tree.querySelector('.bzb-row[data-path="' + path + '"]');
         if (back) back.focus();
+      }
+    });
+    main.addEventListener("keydown", function (e) {
+      var b = e.target.closest && e.target.closest(".bzb-ex-name");
+      if (!b) return;
+      var all = Array.prototype.slice.call(main.querySelectorAll(".bzb-ex-name"));
+      var i = all.indexOf(b);
+      var folderPath = b.getAttribute("data-ex-folder");
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        var next = all[Math.max(0, Math.min(all.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+        if (next) next.focus();
+      } else if (e.key === "ArrowRight" && folderPath !== null && !M.exOpen[folderPath]) {
+        e.preventDefault(); exToggle(folderPath, true);
+      } else if (e.key === "ArrowLeft" && folderPath !== null && M.exOpen[folderPath]) {
+        e.preventDefault(); exToggle(folderPath, true);
       }
     });
     root.addEventListener("dragstart", function (e) {

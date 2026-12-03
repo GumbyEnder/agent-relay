@@ -145,10 +145,12 @@ ok(
   /Boards you built on/.test(shown) && /From bob's Bees/.test(shown) && /Waiting for them/.test(shown) && /Nothing new yet\./.test(shown),
   "section 3 shows the built board and why it cannot send",
 );
-ok(
-  /You're in Open: your 2 boards are shared with everyone\./.test(shown) && /Bees/.test(shown) && !/Mine/.test(shown),
-  "section 4 lists others' boards, not mine",
-);
+ok(/Bees/.test(shown) && !/Mine/.test(shown), "section 4 lists others' boards, not mine");
+// No walls of text (owner, 2026-12-02): what a section is for, and whether yours are shared, is the
+// heading's tooltip; the only short lines left are a card's own (why it can't send yet).
+const h4 = walk(host).find((n) => n.tag === "h2" && n.textContent === "Shared by people in Open");
+ok(!!h4 && /Yours are shared too \(2 boards\)/.test(h4.title || ""), "whether yours are shared is the heading's tooltip");
+ok(!/You're in Open|Switch to Open|Nobody is sharing|BeeZilla looks here|BeeZilla looked through/.test(shown), "no explanation paragraphs above the boards");
 ok(
   shown.indexOf("Changes sent to you") < shown.indexOf("Boards you built on") &&
     shown.indexOf("Boards you built on") < shown.indexOf("Shared by people in Open"),
@@ -161,6 +163,18 @@ ok(
 );
 inst.destroy();
 ok(host.children.length === 0, "destroy removes the screen piece");
+
+// An empty section is not shown at all: nobody else shares, nothing matches, nothing sent.
+routes["GET /api/buzzy/open-boards/changes"] = { ok: true, incoming: [], outgoing: [], waiting: 0 };
+routes["GET /api/buzzy/open-boards"] = { ok: true, mode: "advocate", sharing: false, myShared: 0, boards: [] };
+routes["GET /api/buzzy/open-boards/builds"] = { ok: true, builds: [] };
+routes["GET /api/buzzy/open-boards/opportunities"] = { ok: true, mode: "advocate", active: true, opportunities: [], message: "Once you have a board or a conversation, BeeZilla looks here for shared work that could help with it." };
+win.bzPrivacy = () => "advocate";
+const host2 = fakeEl("div");
+const inst2 = win.BeeZillaOpenBoards.mount(host2);
+await new Promise((r) => setTimeout(r, 50));
+ok(!walk(host2).some((n) => n.tag === "h2" || n.tag === "p") && textOf(host2).replace(/[ |]/g, "") === "", "nothing to show: no headings and no sentences above the wall");
+inst2.destroy();
 
 console.log(fails ? `${fails} of ${checks} checks failed` : `open-boards-ui: ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

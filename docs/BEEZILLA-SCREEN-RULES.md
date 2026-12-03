@@ -116,8 +116,13 @@ talk area." Reference zMWSgG0.
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
-5. Talking controls sit on the Talk bar (the paper clip, privacy); New conversation is
-   on the board and in History; personal settings (your AI key) are behind the gear.
+5. Talking controls sit on the Talk bar (privacy; a file dropped on the bar is read);
+   Attach a file is in the Idea Board's tools on the left and opens a card on the board,
+   in view (owner, 2026-12-02); New conversation is on the board and in History; personal
+   settings (your AI key) are behind the gear.
+   No walls of text on any page (owner, 2026-12-02: "You can't just have large text walls
+   in anything like that. It's just not okay."): a section with nothing in it is not shown,
+   and what a thing is for goes in its tooltip, not a paragraph above it.
 6. Tooltips are large and sit beside the thing, never under the pointer.
 7. The QR code and Copy page link SHARE the page, so both ask first (owner, 2026-11-21:
    "you have to know that you're going to open this up… a little pop-up to say yes and

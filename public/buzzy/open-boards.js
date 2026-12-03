@@ -7,12 +7,15 @@
  * so they can build on your work and send you back positive changes."
  *
  * The server does it (src/lib/buzzy/openBoards.ts: its header is the contract). This is where the
- * person sees and uses it, above the Inspiration wall. In order, each only when it has something:
+ * person sees and uses it, above the Inspiration wall. In order, each only when it has cards:
  *   1. Changes sent to you  (See what changes · Accept · Decline)        every mode
  *   2. Opportunities for you                                             Advocate only
  *   3. Boards you built on  (Open · Send back my changes)
  *   4. Shared by people in Open  (Look · Build on it)
  * Lockdown: only section 1.  The desktop app has nobody to share with: it says so, nothing else.
+ * No paragraphs of explanation (owner, 2026-12-02: "You can't just have large text walls in
+ * anything like that. It's just not okay."): an empty section is not shown at all, and what a
+ * section is for lives in its heading's tooltip.
  *
  * Rules kept here (docs/BEEZILLA-SCREEN-RULES.md): nothing closes on a click outside it, only Esc
  * or an X (or Close / Cancel); every board card can be dragged to the Idea Board (data-bz-card);
@@ -452,17 +455,14 @@
 
     // ── Section 2: opportunities (Advocate) ────────────────────────────
     function opportunitiesSection(data) {
+      var list = Array.isArray(data.opportunities) ? data.opportunities : [];
+      if (!list.length) return null;
       var sec = make("section", "obd-sec");
       sec.setAttribute("aria-labelledby", "obdH2");
       var h = make("h2", "obd-h", "Opportunities for you");
       h.id = "obdH2";
+      h.title = "BeeZilla looked through boards people share openly for work that could help you. Yours stay private.";
       sec.appendChild(h);
-      var list = Array.isArray(data.opportunities) ? data.opportunities : [];
-      if (!list.length) {
-        sec.appendChild(make("p", "obd-note", str(data.message) || "Nothing that matches your work yet."));
-        return sec;
-      }
-      sec.appendChild(make("p", "obd-note", "BeeZilla looked through boards people share openly for work that could help you. Yours stay private."));
       var grid = make("div", "obd-grid");
       list.forEach(function (o) { grid.appendChild(boardCard(o, { why: str(o.why) })); });
       sec.appendChild(grid);
@@ -538,19 +538,18 @@
 
     // ── Section 4: shared by people in Open ────────────────────────────
     function sharedSection(data, m) {
+      var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine; });
+      if (!others.length) return null;
       var sec = make("section", "obd-sec");
       sec.setAttribute("aria-labelledby", "obdH4");
       var h = make("h2", "obd-h", "Shared by people in Open");
       h.id = "obdH4";
+      // Whether yours are shared is the privacy button's job (green Open, on the Talk bar): here it is
+      // only a tooltip, not a line of text above the boards.
+      h.title = m === "open"
+        ? "Boards people in Open share with everyone. Yours are shared too (" + plural(Number(data.myShared) || 0, "board", "boards") + ")."
+        : "Boards people in Open share with everyone. Yours are private.";
       sec.appendChild(h);
-      if (m === "open") {
-        var n = Number(data.myShared) || 0;
-        sec.appendChild(make("p", "obd-note", "You're in Open: your " + plural(n, "board is", "boards are") + " shared with everyone."));
-      } else {
-        sec.appendChild(make("p", "obd-note", "Your boards are private. Switch to Open (the privacy button on the Talk bar) to share them."));
-      }
-      var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine; });
-      if (!others.length) { sec.appendChild(make("p", "obd-note", m === "open" ? "Nobody else is sharing boards yet." : "Nobody is sharing boards yet.")); return sec; }
       var grid = make("div", "obd-grid");
       others.forEach(function (b) { grid.appendChild(boardCard(b)); });
       sec.appendChild(grid);
@@ -601,8 +600,8 @@
         if (lock) return;
         if (opps) {
           if (opps.ok) {
-            var list = Array.isArray(opps.data.opportunities) ? opps.data.opportunities : [];
-            if (opps.data.active !== false && (list.length || opps.data.active)) root.appendChild(opportunitiesSection(opps.data));
+            var oppSec = opps.data.active !== false ? opportunitiesSection(opps.data) : null;
+            if (oppSec) root.appendChild(oppSec);
           } else if (opps.status !== 403) {
             root.appendChild(problem(sentence(opps)));
           }
@@ -616,8 +615,10 @@
           }
         }
         if (boards) {
-          if (boards.ok) root.appendChild(sharedSection(boards.data, boards.data.mode || m));
-          else root.appendChild(problem(sentence(boards)));
+          if (boards.ok) {
+            var shared = sharedSection(boards.data, boards.data.mode || m);
+            if (shared) root.appendChild(shared);
+          } else root.appendChild(problem(sentence(boards)));
         }
         notice = "";
       });
