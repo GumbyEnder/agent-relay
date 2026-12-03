@@ -724,6 +724,7 @@
     var same = S.panel.agentId === id && S.panel.data && !S.panel.data.error;
     S.panel.open = true;
     S.panel.agentId = id;
+    S.panel.historyAgent = null;
     S.panel.view = "agent";
     S.panel.folder = null;
     S.panel.info = null;
@@ -809,27 +810,94 @@
     var d = S.panel.data;
     if (!d) { panelBody.appendChild(words("p", "bzap-note", "Loading " + name + "'s conversations…")); return; }
     if (d.error) { panelBody.appendChild(words("p", "bzap-note", d.error)); return; }
-    var bz = isBz(a);
-    var hist = section("History", bz ? "Your recent sessions with BeeZilla, and the ones she spoke in." : "Your recent sessions with " + name + ", and the ones it spoke in.");
+    var key = "bz.history.view." + S.panel.agentId;
+    // Code Monkey's conversations start sorted by the project they are about (owner, 2026-12-02:
+    // "if you're using, for example, CodeMonkey, it would organize the session history by the
+    // project it's related to"); every other bot starts on Recent. The choice is kept per bot.
+    var grouped = isCodeMonkey(a);
+    try { var kept = localStorage.getItem(key); if (kept) grouped = kept === "grouped"; } catch (_) { /* private mode */ }
+    var groupName = isCodeMonkey(a) ? "By project" : "By topic";
+    // Code Monkey's projects are in its workshop, one press away, before its conversations.
+    if (isCodeMonkey(a)) {
+      var shopTop = words("button", "bzap-shop", "Open the workshop · projects");
+      shopTop.type = "button";
+      shopTop.setAttribute("data-panel-workshop", "1");
+      panelBody.appendChild(shopTop);
+    }
+    var hist = section("History");
+    var head = el("div", "bzap-history-head");
+    head.appendChild(hist.querySelector(".bzap-h"));
+    var toggle = el("div", "bzap-history-toggle", { role: "radiogroup", "aria-label": "History view" });
+    // The panel is drawn again on every choice: the focus goes back to the same control.
+    // Switching views starts the new one fresh (6 lines, groups closed) on purpose: See more is
+    // a look at one view, not a setting carried across.
+    function refocus(sel) {
+      var n = panelBody.querySelector(sel);
+      if (n) n.focus({ preventScroll: true });
+    }
+    function setView(value) {
+      try { localStorage.setItem(key, value ? "grouped" : "recent"); } catch (_) { /* private mode */ }
+      S.panel.historyView = value; S.panel.historyExpanded = false; S.panel.historyCount = 6;
+      renderPanel();
+      refocus('.bzap-history-choice[aria-checked="true"]');
+    }
+    if (S.panel.historyAgent !== S.panel.agentId) { S.panel.historyAgent = S.panel.agentId; S.panel.historyView = grouped; S.panel.historyCount = 6; S.panel.historyExpanded = false; }
+    grouped = S.panel.historyView;
+    [["Recent", false], [groupName, true]].forEach(function (option) {
+      var b = words("button", "bzap-history-choice", option[0]);
+      b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(grouped === option[1]));
+      // One stop in the Tab order, the arrow keys move between the two (a radio group).
+      b.tabIndex = grouped === option[1] ? 0 : -1;
+      b.addEventListener("click", function () { if (grouped !== option[1]) setView(option[1]); });
+      toggle.appendChild(b);
+    });
+    // Two choices: any arrow key moves to the other one (a radio group wraps), so ArrowRight twice
+    // comes back to where it started. That is the radio pattern, not a bug.
+    toggle.addEventListener("keydown", function (e) {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].indexOf(e.key) < 0) return;
+      e.preventDefault();
+      setView(!grouped);
+    });
+    head.appendChild(toggle); hist.insertBefore(head, hist.firstChild);
     var hs = Array.isArray(d.history) ? d.history.slice().sort(function (a, b) { return Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0); }) : [];
-    if (!hs.length) hist.appendChild(words("p", "bzap-note", "No conversations yet. Press Talk to " + name + " at the top to start one."));
+    var more = false;
+    function addSessions(parent, sessions) {
+      var list = el("ul", "bzap-list");
+      sessions.forEach(function (sess) { var li = el("li"); li.appendChild(sessionButton(sess)); list.appendChild(li); });
+      parent.appendChild(list);
+    }
+    if (!hs.length) hist.appendChild(words("p", "bzap-note", "No conversations yet."));
+    else if (!grouped) { more = hs.length > (S.panel.historyCount || 6); addSessions(hist, hs.slice(0, S.panel.historyCount || 6)); }
     else {
-      var hl = el("ul", "bzap-list");
-      hs.forEach(function (sess) { var li = el("li"); li.appendChild(sessionButton(sess)); hl.appendChild(li); });
-      hist.appendChild(hl);
+      // Groups in order of their newest conversation (the list is newest first, so the first one
+      // seen leads): the topic you were last in is on top, like Recent. Not A to Z on purpose.
+      var groups = [];
+      hs.forEach(function (sess) {
+        var data = isCodeMonkey(a) ? (sess.project ? { key: sess.project.jobId, label: sess.project.name, path: "knowledge" } : { key: "other", label: "Other", path: "knowledge" }) : { key: (sess.topic || {}).path || "knowledge/general", label: (sess.topic || {}).label || "General", path: (sess.topic || {}).path || "knowledge/general" };
+        var group = groups.filter(function (g) { return g.key === data.key; })[0];
+        if (!group) { group = { key: data.key, label: data.label, path: data.path, sessions: [] }; groups.push(group); }
+        group.sessions.push(sess);
+      });
+      groups.forEach(function (group) {
+        var heading = el("h4", "bzap-history-group"); var branch = branchFor(group.path);
+        heading.appendChild(shapeEl(branch.shape, branch.color, 12));
+        heading.appendChild(document.createTextNode(group.label + " · " + group.sessions.length)); hist.appendChild(heading);
+        if (!S.panel.historyExpanded && group.sessions.length > 3) more = true;
+        addSessions(hist, S.panel.historyExpanded ? group.sessions : group.sessions.slice(0, 3));
+      });
     }
     var links = el("div", "bzap-links");
-    // Code Monkey's sessions are where you ask; what they build is in its workshop, one press back.
-    if (isCodeMonkey(a)) {
-      var shop = words("button", "bzap-link", "Open the workshop (what it's building)");
-      shop.type = "button";
-      shop.setAttribute("data-panel-workshop", "1");
-      links.appendChild(shop);
-    }
-    var all = words("button", "bzap-link", "See all in History");
+    var all = words("button", "bzap-link", more ? "See more" : "All in History");
     all.type = "button";
-    all.setAttribute("data-panel-history", "1");
+    if (more) all.addEventListener("click", function () {
+      if (grouped) S.panel.historyExpanded = true; else S.panel.historyCount = (S.panel.historyCount || 6) + 6;
+      renderPanel();
+      refocus(".bzap-links .bzap-link");
+    });
+    else all.setAttribute("data-panel-history", "1");
     links.appendChild(all);
+    var flip = words("button", "bzap-link", grouped ? "Recent" : groupName); flip.type = "button";
+    flip.addEventListener("click", function () { setView(!grouped); }); links.appendChild(flip);
     panelBody.appendChild(links);
   }
   function showFolder(path) { brainShow(String(path || "")); }
@@ -1035,11 +1103,12 @@
   }
   function byId(id) { return id === "bzilla" ? S.bzilla : S.agents.filter(function (a) { return a.id === id; })[0] || null; }
 
-  // Code Monkey's press opens its workshop (code-monkey.js) as well as doing what every
-  // other face does — select it in Talk with its panel (folders, History) — so the coding
-  // environment is one press away and talking to it stays where it was. The monkey is
-  // Code Monkey's: agents.ts keeps it out of the "+" rotation, so no other agent arrives
-  // looking like it.
+  // Code Monkey opens its panel like every other bot: its conversations, sorted by project, under
+  // History, with its workshop (the projects) one press away at the top. The workshop no longer
+  // carries a Sessions button (owner, 2026-12-02: "the right side does not need a session history.
+  // We already have the session history somewhere else. I like the idea of projects and project
+  // history there"), so the panel is where its sessions are. The monkey is Code Monkey's:
+  // agents.ts keeps it out of the "+" rotation, so no other agent arrives looking like it.
   function isCodeMonkey(a) { return !!a && !isBz(a) && a.creature === "monkey"; }
   function openWorkshop() {
     if (window.BeeZillaCodeMonkey) { window.BeeZillaCodeMonkey.open(); return; }
@@ -1247,7 +1316,7 @@
       if (more) { var m = byId(more.getAttribute("data-more")); if (m) editDialog(m, more); return; }
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-colony")) { toggleColony(item.getAttribute("data-colony")); return; }
-      if (item) { var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
+      if (item) { var a = byId(item.getAttribute("data-agent")); openAgent(a); return; }
       if (e.target.closest(".bzag-add")) { add(); return; }
       if (e.target.closest(".bzag-toggle")) { toggle(); return; }
       // The empty part of the strip opens and closes it too ("when you click on it,
@@ -1258,7 +1327,7 @@
     rail.addEventListener("keydown", function (e) {
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-colony") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleColony(item.getAttribute("data-colony")); return; }
-      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); if (isCodeMonkey(a)) { openWorkshop(); openAgent(a, { workshop: true }); } else openAgent(a); return; }
+      if (item && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); var a = byId(item.getAttribute("data-agent")); openAgent(a); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         var fs = focusables();
         var i = fs.indexOf(document.activeElement);

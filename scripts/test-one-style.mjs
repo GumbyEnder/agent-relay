@@ -77,7 +77,7 @@ assert.match(css, /\.bzb-row,/, 'tree rows retain their indent');
 assert.match(agentScript, /BeeZillaPanels\.open\("drawer"\)/, 'drawer closes open sheets');
 const workshop = read('public/buzzy/code-monkey.js');
 assert.match(workshop, /getComputedStyle\(panel\)\.position !== "fixed"/, 'do not reserve width from the unstyled first-open block');
-assert.match(workshop, /bzcm-head-actions[\s\S]*data-cm-sessions[\s\S]*data-cm-list/, 'Workshop actions have their own row');
+assert.match(workshop, /bzcm-head-actions[\s\S]*data-cm-list/, 'Workshop actions have their own row');
 assert.match(workshop, /panel\.classList\.add\("is-open"\);[\s\S]*?reservePanelWidth\(\);[\s\S]*?classList\.add\("bz-workshop-open"\)/, 'reserve measured Workshop width before applying the page column');
 // Do not let a later page override the shared geometry with a higher-specificity
 // important declaration; ordinary old radius declarations are neutralized by it.

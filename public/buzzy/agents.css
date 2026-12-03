@@ -796,3 +796,15 @@ html[data-bz-agent] .ob-see-board { color: var(--bzag-text, var(--bzag)) !import
 .bz-faces-many .bzag-av + .bzag-av { margin-left: calc(var(--s, 24px) * -0.2); }
 .bz-faces-many .bzag-badge { display: none; }
 .bz-faces .bz-faces-more { margin-left: 4px; font-size: 11px; font-weight: 700; color: #9a9a9a; }
+
+#bzAgentPanel .bzap-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#bzAgentPanel .bzap-history-toggle { display: flex; gap: 2px; }
+#bzAgentPanel .bzap-history-choice { background: transparent; border: 1px solid transparent; color: var(--c); padding: 4px 6px; font-size: 12px; cursor: pointer; }
+#bzAgentPanel .bzap-history-choice[aria-checked="true"] { border-color: var(--c); font-weight: 700; }
+#bzAgentPanel .bzap-history-group { display: flex; align-items: center; gap: 5px; margin: 12px 0 4px; font-size: 12px; font-weight: 700; color: #cfcfcf; }
+/* Code Monkey's workshop, first in its panel: dark with the agent's colour as the line and a
+   lightened tint for the words (readable on any agent colour, like the strip's names). */
+#bzAgentPanel .bzap-shop { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 36px; margin: 4px 0 14px; padding: 0 14px;
+  background: color-mix(in srgb, var(--c) 14%, #121212); color: color-mix(in srgb, var(--c) 45%, #ffffff); font-weight: 700; font-size: 13px;
+  border: 1px solid var(--c); cursor: pointer; }
+#bzAgentPanel .bzap-shop:hover, #bzAgentPanel .bzap-shop:focus-visible { background: color-mix(in srgb, var(--c) 24%, #121212); color: #fff; }

@@ -422,6 +422,33 @@ const model = http.createServer((req, res) => {
     const bee = (await br.agentPanel(sql, "u1", "bzilla", { now: hours(28) }))!;
     eq(bee.history.map((h) => h.id), ["sess_bz1"]);
   });
+  await ok("history uses filed topics, fallback subjects, project links and the 40-session limit", async () => {
+    await job("job_history_code", "u1", "History project");
+    await sql.query("UPDATE buzzy_jobs SET template = 'code' WHERE id = $1", ["job_history_code"]);
+    await session("sess_history_project", "u1", u1monkey.id, "Website project", "A website", "job_history_code");
+    await session("sess_history_unfiled", "u1", u1monkey.id, "Kitchen cabinets", null);
+    await session("sess_history_bee", "u1", null, "Website discussion", null, "job_history_code");
+    let monkey = (await br.agentPanel(sql, "u1", u1monkey.id, { tidy: "never" }))!;
+    const filed = monkey.history.find((h) => h.id === "sess_cm1")!;
+    eq(filed.topic, { path: "knowledge/programming", label: "Programming" });
+    eq(monkey.history.find((h) => h.id === "sess_history_unfiled")!.topic, { path: "knowledge/home", label: "Home" });
+    eq(monkey.history.find((h) => h.id === "sess_history_project")!.project, { jobId: "job_history_code", name: "History project" });
+    const bee = (await br.agentPanel(sql, "u1", "bzilla", { tidy: "never" }))!;
+    eq(bee.history.find((h) => h.id === "sess_history_bee")!.project, undefined);
+    for (let i = 0; i < 41; i++) await session(`sess_history_limit_${i}`, "u1", u1monkey.id);
+    monkey = (await br.agentPanel(sql, "u1", u1monkey.id, { tidy: "never" }))!;
+    eq(monkey.history.length, 40);
+    for (let i = 0; i < 41; i++) await session(`sess_history_beelimit_${i}`, "u1");
+    eq((await br.agentPanel(sql, "u1", "bzilla", { tidy: "never" }))!.history.length, 40);
+    await sql.query("DELETE FROM buzzy_sessions WHERE user_id = $1 AND id LIKE 'sess_history_%'", ["u1"]);
+    await sql.query("DELETE FROM buzzy_jobs WHERE id = $1", ["job_history_code"]);
+  });
+  await ok("history view has accessible choices and remembers each agent", () => {
+    const source = readFileSync(join(process.cwd(), "public/buzzy/agents.js"), "utf8");
+    truthy(source.includes('role: "radiogroup"') && source.includes('"aria-checked"'));
+    truthy(source.includes('"bz.history.view."'));
+    truthy(!source.includes("ones she spoke in"));
+  });
   await ok("a folder: who works there (most first) and the recent conversations about it", async () => {
     const prog = (await br.folderInfo(sql, "u1", "brain/knowledge/programming", { now: hours(28) }))!;
     eq(prog.workers[0]!.name, "Code Monkey");

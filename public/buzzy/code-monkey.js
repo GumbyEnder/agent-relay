@@ -102,8 +102,7 @@
           '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' +
         "</button>" +
       "</div>" +
-      '<div class="bzcm-head-actions"><button type="button" class="bzcm-all" data-cm-sessions title="Your conversations with Code Monkey">Sessions</button>' +
-      '<button type="button" class="bzcm-all" data-cm-list title="Everything Code Monkey is building for you">All projects</button></div>' +
+      '<div class="bzcm-head-actions"><button type="button" class="bzcm-all" data-cm-list title="Everything Code Monkey is building for you">Projects</button></div>' +
       '<div class="bzcm-body" aria-live="polite"></div>';
     body = panel.querySelector(".bzcm-body");
     document.body.appendChild(panel);
@@ -172,15 +171,21 @@
   function aboutShut() { try { return localStorage.getItem(ABOUT_KEY) === "1"; } catch (_) { return false; } }
   function aboutHtml() {
     return '<details class="bzcm-about"' + (aboutShut() ? "" : " open") + "><summary>What is the workshop?</summary><dl>" +
-      "<dt>All projects</dt><dd>What Code Monkey is building for you: apps, sites and tools. Each one is split into small steps " +
-      "you can try, checked by an AI from another company when one is set up (the project says when it isn't).</dd>" +
-      "<dt>Sessions</dt><dd>Your conversations with Code Monkey. You ask for things there; the project here follows.</dd>" +
-      "<dt>BeeZilla or Code Monkey?</dt><dd>BeeZilla's work shows on your Idea Board: writing, pictures, plans and flows. " +
-      "Code Monkey writes software, so it keeps each project and its steps here.</dd></dl></details>";
+      "<dt>Projects</dt><dd>Each project is an app, site or tool Code Monkey is building for you.</dd>" +
+      "<dt>BeeZilla and Code Monkey</dt><dd>BeeZilla helps with ideas and plans; Code Monkey builds software here.</dd></dl></details>";
   }
 
   function signedOut() {
     body.innerHTML = '<p class="bzcm-empty">Sign in to see what Code Monkey is making for you.</p>';
+  }
+
+  function projectAgo(at) {
+    var time = Date.parse(at); if (!time) return "";
+    var seconds = Math.max(0, (Date.now() - time) / 1000);
+    if (seconds < 60) return "just now";
+    var n = Math.floor(seconds / (seconds < 3600 ? 60 : seconds < 86400 ? 3600 : 86400));
+    var unit = seconds < 3600 ? "minute" : seconds < 86400 ? "hour" : "day";
+    return n + " " + unit + (n === 1 ? "" : "s") + " ago";
   }
 
   function loadList() {
@@ -190,15 +195,14 @@
       var list = (r.j && r.j.projects) || [];
       if (!list.length) {
         body.innerHTML = aboutHtml() + '<div class="bzcm-empty"><p><b>Nothing being made yet.</b></p>' +
-          "<p>Tell Code Monkey in Talk what you'd like made, who it's for and why — and how much it may spend " +
-          "(“up to $5”), or it will ask. It looks at what you already have before building anything new.</p></div>";
+          "<p>Tell Code Monkey what you'd like to make.</p></div>";
         return;
       }
       body.innerHTML = aboutHtml() + '<ul class="bzcm-list">' + list.map(function (p) {
         return '<li><button type="button" class="bzcm-proj" data-cm-open="' + esc(p.jobId) + '" draggable="true" data-bz-card="' +
           cardAttr(p.making, "Code Monkey project · " + p.status) + '">' +
           '<span class="bzcm-proj-name">' + esc(p.making || "Untitled project") + "</span>" +
-          '<span class="bzcm-proj-sub">' + esc(p.status === "done" ? "Done" : "In the workshop") + "</span></button></li>";
+          '<span class="bzcm-proj-sub">' + esc((p.status === "done" ? "Done" : "In the workshop") + (projectAgo(p.updatedAt) ? " · " + projectAgo(p.updatedAt) : "")) + "</span></button></li>";
       }).join("") + "</ul>";
     }).catch(function () { body.innerHTML = '<p class="bzcm-empty">Could not load your projects — check your connection.</p>'; });
   }
@@ -385,12 +389,6 @@
     var t = e.target.closest ? e.target.closest("button") : null;
     if (!t) return;
     if (t.hasAttribute("data-cm-close")) return close();
-    if (t.hasAttribute("data-cm-sessions")) {
-      var agents = window.BeeZillaAgents;
-      var monkey = agents && agents.list().filter(function (a) { return a.creature === "monkey"; })[0];
-      if (monkey) agents.panel(monkey.id);
-      return;
-    }
     if (t.hasAttribute("data-cm-list")) { current = null; return loadList(); }
     if (t.hasAttribute("data-cm-open")) { current = t.getAttribute("data-cm-open"); return loadProject(); }
     if (t.hasAttribute("data-cm-change")) {

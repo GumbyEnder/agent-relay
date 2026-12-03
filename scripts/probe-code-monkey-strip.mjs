@@ -1,13 +1,15 @@
 // The agents strip → Code Monkey's workshop (docs/beezilla/CODE-MONKEY.md "Screen").
 //
 //   1. A new account's strip has Code Monkey under BeeZilla, wearing the monkey picture.
-//   2. Pressing it opens the workshop (aside#bzCodeMonkey, "Workshop") — and the press
-//      still does what every face's press does: its panel opens beside the strip, the page
-//      moves over, and Talk is selected as it ("Talk to Code Monkey").
+//   2. Pressing it does what every face's press does: its panel opens beside the strip
+//      (its History, sorted by project), and Talk is selected as it ("Talk to Code Monkey").
+//      The panel's first button opens the workshop (aside#bzCodeMonkey, "Workshop"), which
+//      takes the panel's place (one side panel at a time) and has no Sessions button (owner,
+//      2026-12-02: "the right side does not need a session history").
 //   3. The workshop's list came from GET /api/buzzy/code (200), and a fresh account is
 //      told nothing is being made yet.
-//   4. Esc closes the workshop only — its panel keeps its place (Esc with the workshop
-//      open is the workshop's). Enter on the row opens it again; its X closes it.
+//   4. Esc closes the workshop. Enter on the row opens Code Monkey's panel again; the
+//      workshop opens from it once more; its X closes it.
 //   5. Pressing a normal agent (the grey bunny) still opens Talk as it.
 //
 // usage: node scripts/probe-code-monkey-strip.mjs [origin]
@@ -116,17 +118,25 @@ check("Talk starts as BeeZilla, with no workshop and no panel",
   before.agentAttr === null && before.path === "/buzzy/talk" && !before.workshop && !before.panelOpen && before.mic === "Talk to BeeZilla", before);
 await shot("1-strip");
 
-// 2. Press Code Monkey: the workshop, and the press's usual panel + Talk selection.
+// 2. Press Code Monkey: its panel (History by project) and the Talk selection; then its workshop.
 await page.locator(`#bzAgents .bzag-item[data-agent="${monkey.id}"]`).click();
-await page.waitForFunction(() => document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 10000 }).catch(() => {});
+await page.waitForFunction(() => !document.getElementById("bzAgentPanel")?.hidden, null, { timeout: 10000 }).catch(() => {});
 await page.waitForFunction(() => /Talk to Code Monkey/.test(document.querySelector("#micBtn")?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
-
 await page.waitForTimeout(400); // the page slides over (0.16s)
 const pressed = await state();
-check("pressing Code Monkey opens its workshop",
-  pressed.workshop && pressed.workshopDisplay === "flex" && pressed.workshopTitle === "Workshop", pressed);
-check("...and selects it in Talk without opening another panel",
-  !pressed.panelOpen && pressed.mic === "Talk to Code Monkey" && !!pressed.agentAttr && pressed.path === "/buzzy/talk", pressed);
+const view = await page.evaluate(() => ({
+  checked: document.querySelector('#bzAgentPanel [role="radio"][aria-checked="true"]')?.textContent || null,
+  shop: document.querySelector("#bzAgentPanel [data-panel-workshop]")?.textContent || null,
+}));
+check("pressing Code Monkey opens its panel, selected in Talk",
+  pressed.panelOpen && pressed.panelName === "Code Monkey" && !pressed.workshop && pressed.mic === "Talk to Code Monkey" && !!pressed.agentAttr && pressed.path === "/buzzy/talk", pressed);
+check("its History starts by project, with the workshop one press away", view.checked === "By project" && /Open the workshop/.test(view.shop || ""), view);
+await page.locator("#bzAgentPanel [data-panel-workshop]").first().click();
+await page.waitForFunction(() => document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 10000 }).catch(() => {});
+const shopOpen = await state();
+check("the workshop opens in the panel's place",
+  shopOpen.workshop && shopOpen.workshopDisplay === "flex" && shopOpen.workshopTitle === "Workshop" && !shopOpen.panelOpen, shopOpen);
+check("the workshop has no Sessions button", await page.locator("#bzCodeMonkey [data-cm-sessions]").count() === 0);
 
 // 3. Its list came from the real route, and a fresh account is told it has no project yet.
 await page.waitForFunction(() => /Nothing being made yet|Could not load/.test(document.querySelector("#bzCodeMonkey .bzcm-body")?.innerText || ""), null, { timeout: 8000 }).catch(() => {});
@@ -136,16 +146,20 @@ check("the workshop read GET /api/buzzy/code (200)", !!listCall, codeCalls);
 check("a new account sees \"Nothing being made yet\"", /Nothing being made yet/.test(listed.workshopBody), listed.workshopBody);
 await shot("2-workshop");
 
-// 4. Esc closes the workshop and leaves the panel where it was; Enter opens it again; X closes it.
+// 4. Esc closes the workshop; Enter on the row brings back Code Monkey's panel; the workshop
+//    opens from it again; its X closes it.
 await page.keyboard.press("Escape");
 await page.waitForFunction(() => !document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 4000 }).catch(() => {});
 const escaped = await state();
 check("Esc closes the workshop", !escaped.workshop);
-check("Esc leaves Talk selected without an agent panel", !escaped.panelOpen && escaped.mic === "Talk to Code Monkey", escaped);
+check("Esc leaves Talk selected", escaped.mic === "Talk to Code Monkey", escaped);
 await page.evaluate((id) => document.querySelector(`#bzAgents .bzag-item[data-agent="${id}"]`).focus(), monkey.id);
 await page.keyboard.press("Enter");
+await page.waitForFunction(() => !document.getElementById("bzAgentPanel")?.hidden, null, { timeout: 4000 }).catch(() => {});
+check("Enter on Code Monkey's row opens its panel too", (await state()).panelOpen);
+await page.locator("#bzAgentPanel [data-panel-workshop]").first().click();
 await page.waitForFunction(() => document.getElementById("bzCodeMonkey")?.classList.contains("is-open"), null, { timeout: 4000 }).catch(() => {});
-check("Enter on Code Monkey's row opens it too", (await state()).workshop);
+check("...and the workshop opens from it again", (await state()).workshop);
 await page.click("#bzCodeMonkey .bzcm-x");
 await page.waitForTimeout(300);
 check("its X closes it", !(await state()).workshop);
