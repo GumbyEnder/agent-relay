@@ -460,8 +460,10 @@ function scopeEntries(draft: string): { inScope: ScopeEntry[]; excluded: ScopeEn
       }
     }
     // A heading ("In scope:", "Explicitly out of scope:") owns the bullets under
-    // it. A prose sentence does not — it carries its own items only.
-    if (isHeading) mode = hits[0].kind;
+    // it. A prose sentence does not — it carries its own items only. The LAST
+    // marker decides: "Scope of work — explicitly out of scope" also contains
+    // "scope of work", and the label at the end is the operative one.
+    if (isHeading) mode = hits[hits.length - 1].kind;
   }
   return out;
 }
