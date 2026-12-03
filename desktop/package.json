@@ -3,7 +3,7 @@
   "productName": "BeeZilla",
   "version": "0.3.5",
   "private": true,
-  "description": "BeeZilla desktop — the local runtime in a window",
+  "description": "BeeZilla desktop \u2014 the local runtime in a window",
   "type": "module",
   "main": "main.mjs",
   "author": "BeeZilla",
@@ -47,7 +47,9 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
     },
     "artifactName": "BeeZilla-Setup-${version}.${ext}",
     "publish": [
@@ -56,7 +58,8 @@
         "url": "https://github.com/GumbyEnder/agent-relay/releases/download/desktop-channel",
         "channel": "latest"
       }
-    ]
+    ],
+    "icon": "icon.ico"
   },
   "devDependencies": {
     "electron": "42.11.16",
