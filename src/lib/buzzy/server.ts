@@ -84,6 +84,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource } from "./replyGuards";
+import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql } from "@/lib/db";
@@ -3599,6 +3600,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
   cleanReply = stripCitationMarkers(cleanReply);
+  // A bracketed placeholder names the missing fact, never an example of it — the
+  // same rule the starter prompt states, enforced here because the model wrote
+  // the example anyway on the #199 proposal (#566 QA). Prose outside brackets
+  // is untouched.
+  cleanReply = withoutPlaceholderExamples(cleanReply);
   if (!turnMakesSomething) {
     const withoutList = stripAssumptions(cleanReply);
     if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");
