@@ -1706,12 +1706,18 @@
             </button>
           </div>
         </div>
-        <!-- Beside the box: the privacy control at the bar's right end (owner's reference
-             A6b7ky7). Attach a file moved to the Idea Board's tools on the left (owner,
-             2026-12-02: "why don't we move the attach a file thing to the left menu? … when
-             they click that, it plops down on the board right where they can see it"), and a
-             file dropped on this bar is still read like an attached paper. -->
+        <!-- Beside the box: the paper clip (it opens the paper sheet) and the privacy
+             control at the bar's right end (owner's reference A6b7ky7). Attach a FILE moved
+             to the Idea Board's tools on the left (owner, 2026-12-02: "why don't we move the
+             attach a file thing to the left menu? … when they click that, it plops down on
+             the board right where they can see it"), and a file dropped on this bar is still
+             read like an attached paper. The clip is "Attach a paper": a letter or invoice
+             goes in the conversation, not on the board. -->
         <span class="talk-extras">
+          <button type="button" id="paperToggle" class="paper-toggle talk-icon" aria-expanded="false" aria-controls="paperDrop" aria-label="Attach a paper"
+                  title="Attach a paper: read an invoice, letter, or photo. You can also drop it on this bar.">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
+          </button>
           <!-- Privacy: one three-position slider (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
           <div class="talk-privacy">
             <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
@@ -1893,9 +1899,10 @@
                the website's bar and has to stay one bar. These scroll: the bar holds
                still, the paper and the draft pass under it. -->
           <div id="paperPanel" class="paper-panel hidden" aria-live="polite"></div>
-          <!-- Nothing on the page opens this any more: Attach a file is a card on the Idea Board
-               (whiteboard.js). Its note is where submitPaper says how reading went (the card
-               shows it), and older probes still drive its paste box and Read it directly. -->
+          <!-- The Talk bar's "Attach a paper" (paperToggle) is the door to this sheet; a file
+               dropped on the bar or on this card takes the same path. Attach a FILE is still a
+               card on the Idea Board (whiteboard.js). Its note is where submitPaper says how
+               reading went. -->
           <div id="paperDrop" class="paper-drop hidden">
             <p>Drop an invoice, quote, letter, or photo. Or paste it here.</p>
             <input id="paperFile" type="file" accept=".pdf,.txt,.md,.csv,image/*,audio/*,.glb,.gltf,.obj,.usdz" />
@@ -3623,28 +3630,29 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
     }
 
-    // Bring the confirm gate into view once a sheet is painted.
+    // Bring the sheet into view once a read has painted it.
     //
     // #447 moved the asks onto the panel, above the document, which fixed the case
     // where they were painted into a display:none subtree. On the signed-in page the
-    // conversation above the panel still pushes it below the fold (panel top 878.9 at
-    // 1280x800, buzzygrok on e108e45): the person who had just pressed Read saw a
-    // letter and no question, and the approval gate only came into view after a
-    // scroll they had no reason to make. One nearest scroll, and only when the ask is
-    // actually off screen — a line click re-renders the panel and must not move the
-    // page under the person's finger.
+    // conversation above the panel still pushes it below the fold: the person who had
+    // just pressed Read saw a letter and no question.
+    //
+    // The first version asked only whether the confirm button was on screen, and on a
+    // phone that was true while the sheet's head — the lines that had just been read —
+    // sat 566px above the viewport (measured at 390x844: panel top -566, ask 852px
+    // tall, card and Read still visible). "The button is on screen" is not "the sheet
+    // is in view". Align the panel's top just under the pinned bar instead, so Read
+    // lands on what was read. Only Read calls this: a restored sheet on load, or a
+    // re-render after a line click, must not move the page.
     function revealPaperAsk() {
       var panel = document.getElementById("paperPanel");
       if (!panel || panel.classList.contains("hidden")) return false;
-      var ask = panel.querySelector(".paper-asks");
-      if (!ask) return false;
-      // The button is the gate; measure the gate, but scroll the ask block so the
-      // question and the line it is about come with it.
-      var gate = ask.querySelector('button[data-act="confirm"]') || ask;
-      var view = window.innerHeight || document.documentElement.clientHeight || 0;
-      var box = gate.getBoundingClientRect();
-      if (box.top >= 0 && box.bottom <= view) return false;
-      ask.scrollIntoView({ block: "nearest" });
+      var head = document.getElementById("bzHead");
+      var below = head && head.getBoundingClientRect ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+      var box = panel.getBoundingClientRect();
+      var want = Math.max(0, Math.round(window.scrollY + box.top - below - 8));
+      if (Math.abs(window.scrollY - want) < 4) return false;
+      window.scrollTo({ top: want });
       return true;
     }
 
@@ -3862,9 +3870,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var file = document.getElementById("paperFile");
         if (file) file.value = "";
         if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one.";
-        // The reply just pushed the sheet down, so this is measured on the page the
-        // person is now looking at. Read is the only place that reveals: a restored
-        // sheet on load, or a re-render after a line click, must not move the page.
+        // An open Idea Board covers the chat column, so a paper read from the card would paint
+        // its sheet behind the board (CR-30). Fold it first, then measure the page the person
+        // is actually looking at. Read is the only place that reveals: a restored sheet on
+        // load, or a re-render after a line click, must not move the page.
+        if (document.documentElement.classList.contains("ob-open") && typeof window.bzFoldBoard === "function") {
+          try { window.bzFoldBoard(); } catch (_) { /* folding is best effort; the sheet still paints */ }
+        }
         revealPaperAsk();
       }).catch(function (e) {
         if (e && e.message === "signed_out") return;
@@ -8619,6 +8631,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         readDroppedFile(file).then(function (payload) { return payload.mediaFile ? submitMedia(payload.mediaFile) : submitPaper(payload); }).catch(function (err) {
           if (note) note.textContent = err.message || "Couldn't read that file.";
         });
+      });
+    })();
+    // The Talk bar's "Attach a paper" is the door to #paperDrop (CR-30). One control, one
+    // sheet: the card is where #paperRead reads and submitPaper writes its note. Escape in
+    // the card closes it and hands the keyboard back to the button. This is not a generic
+    // file attach — Attach a file is still the Idea Board's card; a paper belongs in the
+    // conversation, where the proposed lines have to be read.
+    (function wirePaperDoor() {
+      var toggle = document.getElementById("paperToggle");
+      var zone = document.getElementById("paperDrop");
+      if (!toggle || !zone) return;
+      function setOpen(open) {
+        zone.classList.toggle("hidden", !open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      toggle.addEventListener("click", function () {
+        var open = zone.classList.contains("hidden");
+        setOpen(open);
+        if (open) {
+          var paste = document.getElementById("paperPaste");
+          if (paste) paste.focus();
+        }
+      });
+      zone.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" && e.key !== "Esc") return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        toggle.focus();
       });
     })();
     // Attach a file is a card on the Idea Board now (whiteboard.js, the tools on the left). What it

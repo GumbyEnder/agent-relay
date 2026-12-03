@@ -1,5 +1,6 @@
 // The owner's 2 Dec 2026 list, in a real browser against a built server:
-//   - the Talk bar has no paper clip; the board's tools show their key INSIDE each hexagon;
+//   - the Talk bar's Attach a paper opens the paper sheet (it is a paper, not a generic
+//     file attach: that one stays the board's card); the board's tools show their key INSIDE each hexagon;
 //   - Attach a file (U) opens a card at the top of the board beside the tools; More leaves it open;
 //     a picture chosen there lands on the board in view, not under another card; Esc closes it;
 //   - Memory: no "newest first" list; the order buttons only when things are listed; the picture
@@ -62,7 +63,12 @@ const errors = []; page.on("pageerror", (e) => errors.push(String(e)));
 try {
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
   await page.waitForSelector("#chatInput:not([disabled])", { timeout: 60000 });
-  check("the Talk bar has no paper clip", await page.locator("#paperToggle").count() === 0);
+  const clipCount = await page.locator("#paperToggle").count();
+  await page.evaluate(() => document.getElementById("paperToggle").click());
+  const clipOpen = await page.evaluate(() => !document.getElementById("paperDrop").classList.contains("hidden"));
+  await page.keyboard.press("Escape");
+  const clipClosed = await page.evaluate(() => document.getElementById("paperDrop").classList.contains("hidden"));
+  check("the Talk bar's Attach a paper exists and opens the paper sheet", clipCount === 1 && clipOpen && clipClosed, { clipCount, clipOpen, clipClosed });
   await page.evaluate(() => document.getElementById("boardToggle").click());
   await page.waitForSelector('.wb-tool[data-tool="upload"]', { timeout: 20000 });
   const keys = await page.evaluate(() => [...document.querySelectorAll(".wb-toolbar .wb-tool")].map((b) => {
