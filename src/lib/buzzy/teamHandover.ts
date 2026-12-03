@@ -435,7 +435,7 @@ function trimInventedOpenQuestions(
 
 // A modal that turns a sentence into an operational instruction, and an access
 // claim ("access is restricted to authorised personnel") that invents a right.
-const PROCEDURE_MODAL_RE = /\b(?:must|should|never|always|ensure|make\s+sure)\b/i;
+const PROCEDURE_MODAL_RE = /\b(?:must|should|never|always|ensure|make\s+sure|requires?|required|needs?\s+to)\b/i;
 const ACCESS_CLAIM_RE = /\b(?:access|portal|credentials?)\b[^.!?]*\b(?:restricted|authori[sz]ed|permitted|only)\b/i;
 // A conditional imperative is still an invented response: "If a cut-off is
 // missed, notify the relevant department lead immediately."
