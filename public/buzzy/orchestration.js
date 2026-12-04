@@ -89,6 +89,15 @@ var BZOrchestration = (() => {
       withheldReason: "it opens an item on the person's board or in their Library, and a run has no board to read."
     },
     {
+      // CR-37: it searches the person's own jobs, chats and Library documents. A flow
+      // run has no signed-in conversation to search from yet, so it is listed (a flow
+      // naming it is refused in words) but not in Phase 1's runnable nine.
+      name: "search_my_work",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it searches the person's own chats and documents, and a run has no conversation to search from."
+    },
+    {
       name: "calculate",
       scope: "read",
       runnable: true

@@ -58,7 +58,8 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
-import { enrichLater, backfillTags, searchTagged, recallPrompt, rememberPrompt } from "./tags";
+import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
+import { searchWork, validateSearchQuery } from "./searchWork";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
@@ -3967,115 +3968,26 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { error: "Sign in required", code: "signed_out" };
     }
-    const raw = (queryValue(fullPath, "q") ?? "").trim();
+    const check = validateSearchQuery(queryValue(fullPath, "q"));
     // A one-character search is not a search — say so instead of returning an
-    // empty 200 that looks like "no matches" (BZ-F019 contract, kept).
-    if (raw.length === 1) {
-      setResponseStatus(event, 400);
-      return { error: "Type at least 2 characters to search.", code: "bad_query" };
-    }
-    if (raw.length === 0) {
+    // empty 200 that looks like "no matches" (BZ-F019 contract, kept). The rule
+    // lives in searchWork.ts, beside the query both this route and the Talk tool
+    // (`search_my_work`) run, so the search box and the model cannot disagree.
+    if (!check.ok) {
+      if (check.code === "bad_query") {
+        setResponseStatus(event, 400);
+        return { error: check.error, code: check.code };
+      }
       return { ok: true, query: "", jobs: [], documents: [], sessions: [], assets: [], totals: { jobs: 0, documents: 0, sessions: 0, assets: 0 } };
     }
-    const statusFilter = queryValue(fullPath, "status");
-    const typeFilter = queryValue(fullPath, "type"); // "jobs" | "documents" | null
-    const pattern = "%" + raw.slice(0, 120).replace(/[%_]/g, (m) => "\\" + m) + "%";
     const sql = await getSql();
-    const jobRows = await sql`
-      SELECT j.id, j.title, j.status, j.company_id, c.name AS company_name, j.updated_at,
-        COALESCE(j.data->>'problem', j.data->'slots'->>'challenge', '') AS snippet
-      FROM buzzy_jobs j
-      LEFT JOIN buzzy_companies c ON c.id = j.company_id AND c.user_id = j.user_id
-      WHERE j.user_id = ${user.id}
-        AND j.status IS DISTINCT FROM 'Archived'
-        AND (
-          j.title ILIKE ${pattern}
-          OR COALESCE(j.data->>'problem', '') ILIKE ${pattern}
-          OR COALESCE(j.data->'slots'->>'challenge', '') ILIKE ${pattern}
-          OR COALESCE(j.data->'slots'->>'end_goal', '') ILIKE ${pattern}
-          OR EXISTS (
-            SELECT 1 FROM buzzy_chat_messages m
-            WHERE m.job_id = j.id AND m.user_id = ${user.id} AND m.content ILIKE ${pattern}
-          )
-        )
-      ORDER BY j.updated_at DESC
-      LIMIT 25
-    `;
-    const sessionRows = await sql`
-      SELECT s.id, s.title, s.job_id, s.company_id, c.name AS company_name, s.updated_at,
-        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-        COALESCE(s.summary, '') AS snippet
-      FROM buzzy_sessions s
-      LEFT JOIN buzzy_companies c ON c.id = s.company_id AND c.user_id = s.user_id
-      WHERE s.user_id = ${user.id}
-        AND (
-          s.title ILIKE ${pattern}
-          OR COALESCE(s.summary, '') ILIKE ${pattern}
-          OR EXISTS (
-            SELECT 1 FROM buzzy_chat_messages m
-            WHERE m.session_id = s.id AND m.user_id = ${user.id} AND m.content ILIKE ${pattern}
-          )
-        )
-      ORDER BY s.updated_at DESC
-      LIMIT 25
-    `;
-    // Documents are part of "find my work" — title OR current-version content,
-    // with a snippet so the result explains itself (BZ-F019).
-    const docRows = typeFilter === "jobs" ? [] : await sql`
-      SELECT d.id, d.job_id, d.title, d.status, d.current_version, d.updated_at,
-             (SELECT content FROM buzzy_document_versions v
-               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content
-      FROM buzzy_documents d
-      WHERE d.user_id = ${user.id}
-        AND (d.title ILIKE ${pattern}
-             OR (SELECT content FROM buzzy_document_versions v
-                  WHERE v.doc_id = d.id AND v.version = d.current_version) ILIKE ${pattern})
-        AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
-      ORDER BY d.updated_at DESC LIMIT 25
-    `;
-    const ql = raw.toLowerCase();
-    // Saved pictures, music, 3D and files, found by their search words (tags.ts):
-    // "house" finds the house picture, not only a file named house.png. Older files
-    // without words get them a few at a time as people search.
-    const assetHits = typeFilter === "jobs" ? [] : await searchTagged(sql, user.id, raw, 24);
+    const found = await searchWork(sql, user.id, {
+      query: check.query,
+      type: queryValue(fullPath, "type"), // "jobs" | "documents" | null
+      status: queryValue(fullPath, "status"),
+    });
     if (!(await lockdownOn(sql, user.id))) void backfillTags(sql, user.id, 4).catch(() => {});     // it asks a model: not in Lockdown
-    return {
-      assets: assetHits,
-      ok: true,
-      query: raw,
-      jobs: typeFilter === "documents" ? [] : jobRows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        status: r.status,
-        companyId: typeof r.company_id === "string" ? r.company_id : null,
-        companyName: typeof r.company_name === "string" ? r.company_name : null,
-        snippet: typeof r.snippet === "string" ? r.snippet.slice(0, 180) : "",
-        updatedAt: r.updated_at,
-      })),
-      sessions: sessionRows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        jobId: typeof r.job_id === "string" ? r.job_id : null,
-        companyId: typeof r.company_id === "string" ? r.company_id : null,
-        companyName: typeof r.company_name === "string" ? r.company_name : null,
-        snippet: typeof r.snippet === "string" ? r.snippet.slice(0, 180) : "",
-        messageCount: Number(r.message_count),
-        updatedAt: r.updated_at,
-      })),
-      documents: docRows.map((d) => {
-        const content = String(d.content ?? "");
-        const at = content.toLowerCase().indexOf(ql);
-        const snippet = at >= 0
-          ? content.slice(Math.max(0, at - 60), at + raw.length + 60).replace(/\s+/g, " ").trim()
-          : "";
-        return {
-          id: d.id, jobId: d.job_id, title: d.title, status: d.status,
-          currentVersion: d.current_version, updatedAt: d.updated_at,
-          ...(snippet ? { snippet } : {}),
-        };
-      }),
-      totals: { jobs: typeFilter === "documents" ? 0 : jobRows.length, documents: docRows.length, sessions: sessionRows.length, assets: assetHits.length },
-    };
+    return found;
   }
 
   // ── POST /api/buzzy/jobs — upsert a job (durable persistence) ───────

@@ -34,6 +34,7 @@ import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
 import { OPEN_ITEM_TOOL } from "./openItem";
+import { SEARCH_MY_WORK_TOOL } from "./searchWork";
 import { WEB_SEARCH_TOOL } from "./search";
 import { READ_WEB_PAGE_TOOL } from "./webpage";
 import { GENERATE_MUSIC_TOOL } from "./music";
@@ -171,6 +172,24 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     offered: true,
     timeoutMs: 4000,
     maxResultBytes: 16_000,
+    cost: "free",
+    sideEffects: "read-only",
+  },
+  {
+    // CR-37 — "what did we decide about the cafe lease?": the person's own jobs,
+    // chats and Library documents, through the SAME ownership-scoped query the
+    // header search box uses (`GET /api/buzzy/search`) — in-process, never an
+    // HTTP loop back to the route. Read-only, free, no egress: nothing leaves
+    // BeeZilla and nothing is written, so Lockdown keeps it. `always` here means
+    // the tool is registrable on any turn; the SURFACE rule in server.ts is what
+    // offers it only on a turn whose words ask to search or recall
+    // (asksToSearchWork), because a non-empty tool list is what turns streaming off.
+    name: "search_my_work",
+    schema: SEARCH_MY_WORK_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 12_000,
     cost: "free",
     sideEffects: "read-only",
   },
