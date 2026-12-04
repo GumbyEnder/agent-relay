@@ -12,6 +12,7 @@
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
+import { QUOTE_DISCOVERY } from "./quoteComparison";
 
 export interface Starter {
   id: string;
@@ -46,6 +47,10 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   if (id === "overdue-reminder") return OVERDUE_REMINDER_DISCOVERY;
   if (id === "customer-proposal") return PROPOSAL_DISCOVERY;
   if (id === "team-handover") return HANDOVER_DISCOVERY;
+  // #202: the comparison arrives through /api/buzzy/recipes/quote-comparison/start
+  // (the browse pane's Start) and through the starter door, and both must persist
+  // answers under the same five ids.
+  if (id === "quote-comparison") return QUOTE_DISCOVERY;
   return [];
 }
 
@@ -122,6 +127,29 @@ export const STARTERS: Starter[] = [
     ],
     boundary: "No invented decisions, attendance, or safety procedures — anything unknown stays an open question.",
     firstQuestion: "Who is this handover for, and what are they taking over?",
+  },
+  {
+    id: "quote-comparison",
+    name: "Supplier / vendor quote comparison",
+    outcome: "Choose between quotes on comparable terms, with the gaps named.",
+    // #202: the buyer-side playbook. The seller's `quote` playbook is untouched.
+    playbook: "quote_comparison",
+    discovery: QUOTE_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A sourced comparison table",
+      "A missing-terms list",
+      "A recommendation with its stated basis",
+      "An open-decisions list",
+    ],
+    requiredChecks: [
+      "Every quote is compared on the same quantity and unit — a conversion is shown in the row, never applied silently",
+      "Every extended price and total is computed, and a stated total that disagrees names both numbers",
+      "Every figure carries the quote it came from — a figure with no source is not a row",
+      "A term a quote leaves out is named as missing for THAT quote, never filled from another supplier's terms",
+      "The recommendation cites your criteria and the numbers — never a guaranteed or best price, a supplier confirmation, or an order placed",
+    ],
+    boundary: "Never invents a price or a term. No supplier is contacted and nothing is ordered.",
+    firstQuestion: "Which quotes are you comparing, and what do you need them judged on?",
   },
 ];
 

@@ -482,5 +482,11 @@ export function reviewDraft(draftText: string, ownerText: string): ReviewCheck[]
 }
 
 function normMoney(s: string): string {
-  return s.replace(/[$,\s]/g, "").toLowerCase();
+  // Compare amounts as NUMBERS, not as strings: the owner writes "$400" and a
+  // document writes "$400.00" for the same quote, and string equality flagged
+  // the owner's own figure back at them ("These amounts did not come from you:
+  // $400.00" on the #202 comparison walk). A non-numeric token keeps the old
+  // shape so nothing silently matches on an empty string.
+  const n = Number(s.replace(/[,\s]/g, "").replace(/^[^0-9.-]+/, ""));
+  return Number.isFinite(n) ? String(n) : s.replace(/[$,\s]/g, "").toLowerCase();
 }

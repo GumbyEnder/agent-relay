@@ -1,0 +1,449 @@
+/**
+ * BZ-J04 (#202, CR-33) — the supplier / vendor quote comparison journey's rules
+ * are executable.
+ *
+ * The recipe existed as data only: four bare-string prompts, the SELLER's
+ * `quote` playbook, and no code that judged a comparison. This suite pins the
+ * five discovery ids, the five executable checks (C1–C5), the deterministic
+ * repair, and the hard boundary — and it pins the seller playbook as untouched.
+ *
+ * Run: npx tsx scripts/test-quote-comparison.ts
+ */
+import {
+  QUOTE_DISCOVERY,
+  quoteComparisonChecks,
+  hasQuoteWarning,
+  reconcileQuoteDraft,
+} from "../src/lib/buzzy/quoteComparison";
+import { getRecipe, validateRecipe, boundaryViolations, RECIPES } from "../src/lib/buzzy/recipes";
+import { STARTERS, getStarter, starterRulesBlock, discoveryFor } from "../src/lib/buzzy/starters";
+import { TYPE_PLAYBOOKS, playbookChecks } from "../src/lib/buzzy/playbooks";
+import { FORBIDDEN } from "../src/lib/recipe-checks/rules";
+import { reviewDraft } from "../src/lib/buzzy/artifact";
+
+const j = (v: unknown) => JSON.stringify(v);
+const assert = {
+  ok(cond: unknown, msg = "expected truthy"): void {
+    if (!cond) throw new Error(msg);
+  },
+  equal(a: unknown, b: unknown, msg = "equal"): void {
+    if (j(a) !== j(b)) throw new Error(`${msg}: ${j(a)} !== ${j(b)}`);
+  },
+  match(value: string, re: RegExp, msg = "expected match"): void {
+    if (!re.test(value)) throw new Error(`${msg}: ${j(value.slice(0, 400))}`);
+  },
+  noMatch(value: string, re: RegExp, msg = "expected no match"): void {
+    if (re.test(value)) throw new Error(`${msg}: ${j(value.slice(0, 400))}`);
+  },
+};
+
+let checks = 0;
+function ok(name: string, fn: () => void): void {
+  fn();
+  checks++;
+  console.log(`  ok  ${name}`);
+}
+
+const IDS = ["quotes_in_play", "comparison_basis", "selection_criteria", "terms_gaps", "decision_deadline"];
+
+const OWNER_TEXT = [
+  "We need 40 sheets of 3mm steel plate, plus the freight, for a workshop fit-out.",
+  "Acme quoted $12.50 per sheet for the plate and $400 freight, valid for 30 days, payment on completion, ex VAT, delivery in 3 weeks.",
+  "Boreal quoted $11.90 per sheet and $350 freight, inc VAT, valid until 15 March, 50% deposit, delivery in 5 weeks.",
+  "What matters most is price and delivery time. We need to decide by Friday.",
+].join(" ");
+
+const CLEAN_DRAFT = [
+  "Supplier quote comparison — 3mm steel plate",
+  "",
+  "## Comparison",
+  "",
+  "| Item | Quantity | Unit | Acme (source: Acme quote) | Boreal (source: Boreal quote) | Source |",
+  "| --- | --- | --- | --- | --- | --- |",
+  "| 3mm steel plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+  "| Freight | 1 | shipment | $400 per shipment | $350 per shipment | Acme quote / Boreal quote |",
+  "| Total | | | $900 | $826 | computed |",
+  "",
+  "## Missing terms",
+  "- Delivery: Acme states delivery in 3 weeks; Boreal states delivery in 5 weeks.",
+  "- Tax basis: Acme is ex VAT; Boreal is inc VAT.",
+  "- Validity: Acme valid for 30 days; Boreal valid until 15 March.",
+  "- Lead time: Acme 3 weeks; Boreal 5 weeks.",
+  "- Payment terms: Acme payment on completion; Boreal 50% deposit.",
+  "",
+  "## Recommendation",
+  "Choose Boreal on price: $826 against $900 on the same per-sheet basis, and its delivery time is the only trade-off you named.",
+  "Basis: price and delivery time, computed from the two quotes.",
+  "",
+  "## Open decisions",
+  "- None raised from your quotes. Confirm this list is complete before you choose.",
+].join("\n");
+
+// One quote leaves the tax basis and the validity out and the document does not
+// say so; there is no recommendation at all.
+const MISSING_DRAFT = [
+  "Supplier quote comparison — 3mm steel plate",
+  "",
+  "| Item | Quantity | Unit | Acme (source: Acme quote) | Boreal (source: Boreal quote) | Source |",
+  "| --- | --- | --- | --- | --- | --- |",
+  "| 3mm steel plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+  "| Freight | 1 | shipment | $400 per shipment | $350 per shipment | Acme quote / Boreal quote |",
+  "| Total | | | $900 | $826 | computed |",
+  "",
+  "## Missing terms",
+  "- Delivery: Acme states delivery in 3 weeks; Boreal states delivery in 5 weeks.",
+  "- Lead time: Acme 3 weeks; Boreal 5 weeks.",
+  "- Payment terms: Acme payment on completion; Boreal 50% deposit.",
+].join("\n");
+
+const REPAIR_OWNER = [
+  "Acme quoted $1.25 per kg for 40 kg of steel and $400 freight; their quote shows $400 for freight but their email said $450.",
+  "Boreal quoted $1,190 per tonne and $350 freight.",
+  "Price matters most and we need to decide by Friday.",
+].join(" ");
+
+const REPAIR_DRAFT = [
+  "Supplier quote comparison — steel",
+  "",
+  "| Item | Quantity | Unit | Acme (source: Acme quote) | Boreal (source: Boreal quote) | Cinder (source: Cinder quote) | Source |",
+  "| --- | --- | --- | --- | --- | --- | --- |",
+  "| steel | 40 | kg | $1.25 per kg | $1,190 per tonne | $1.30 per kg | quotes |",
+  "| freight | 1 | shipment | $400 / $450 | $350 | $300 | quotes |",
+  "| handling | 1 | lot | $1,234 | $350 | $300 | quotes |",
+  "",
+  "## Recommendation",
+  "Choose Boreal on price.",
+].join("\n");
+
+ok("the five discovery ids are stable", () => {
+  assert.equal(QUOTE_DISCOVERY.map((q) => q.id), IDS);
+});
+
+ok("the first question still covers quotes in play and the comparison basis", () => {
+  const r = getRecipe("quote-comparison")!;
+  const s = getStarter("quote-comparison")!;
+  assert.equal(r.firstQuestion, "Which quotes are you comparing, and what do you need them judged on?");
+  assert.equal(s.firstQuestion, r.firstQuestion);
+  assert.equal(QUOTE_DISCOVERY.length, 5, "a sixth fence question was added");
+});
+
+ok("discoveryFor answers for the comparison by id", () => {
+  assert.equal(discoveryFor("quote-comparison").map((q) => q.id), IDS);
+});
+
+ok("the starter uses the quote_comparison playbook, not the seller's quote", () => {
+  const s = getStarter("quote-comparison")!;
+  assert.equal(s.playbook, "quote_comparison");
+  assert.equal(s.discovery.length, 5);
+});
+
+ok("the starter rules block carries the five checks and the boundary", () => {
+  const block = starterRulesBlock("quote-comparison");
+  const s = getStarter("quote-comparison")!;
+  assert.match(block, /Supplier \/ vendor quote comparison/);
+  for (const c of s.requiredChecks) assert.ok(block.includes(c), `missing check text: ${c}`);
+  assert.ok(block.includes(s.boundary), "missing boundary");
+});
+
+ok("TYPE_PLAYBOOKS.quote_comparison is new and carries the five checks", () => {
+  const pb = TYPE_PLAYBOOKS.quote_comparison;
+  assert.ok(Boolean(pb), "no quote_comparison playbook");
+  assert.equal(pb.extraQuestions.map((q) => q.id), IDS);
+  assert.equal(playbookChecks("quote_comparison").map((c) => c.id), [
+    "comparable_basis", "computed_totals", "figures_sourced", "missing_terms", "recommendation_grounded",
+  ]);
+  assert.match(pb.artifactHint, /comparison table/i);
+  assert.match(pb.artifactHint, /render_sheet/);
+  assert.match(pb.artifactHint, /Not stated in <quote>/);
+});
+
+ok("the SELLER's quote playbook is untouched", () => {
+  const q = TYPE_PLAYBOOKS.quote;
+  assert.equal(q.name, "a quote");
+  assert.equal(q.extraQuestions.map((x) => x.id), ["scope_exclusions", "payment_schedule", "price_holds"]);
+  assert.match(q.extraQuestions[1].prompt, /How do you want to be paid/);
+  assert.equal(q.checks?.map((c) => c.id), ["price_math"]);
+  assert.match(q.artifactHint, /One-page \.docx plus a line-item \.xlsx/);
+});
+
+ok("the recipe is configured, validates, and points at the new playbook", () => {
+  const r = getRecipe("quote-comparison")!;
+  assert.ok(Boolean(r), "no quote-comparison recipe");
+  assert.equal(validateRecipe(r), []);
+  assert.equal(r.playbook, "quote_comparison");
+  assert.equal(r.discoveryIds, IDS);
+  assert.equal(r.tools, ["calculator", "render_sheet", "render_document"]);
+  const listed = RECIPES.filter((x) => x.playbook === "quote_comparison");
+  assert.equal(listed.length, 1, "the buyer playbook has more than one consumer");
+});
+
+ok("the recipe permits only document tools and never a send", () => {
+  const r = getRecipe("quote-comparison")!;
+  assert.equal(validateRecipe(r), []);
+  for (const t of r.tools) assert.noMatch(t, /\b(?:send|email|submit|file|publish|pay|sign|wire|transfer)\b/);
+});
+
+ok("a clean comparison passes all five checks", () => {
+  const out = quoteComparisonChecks(CLEAN_DRAFT, OWNER_TEXT);
+  assert.equal(out.map((c) => c.id), [
+    "comparable_basis", "computed_totals", "figures_sourced", "missing_terms", "recommendation_grounded",
+  ]);
+  const warnings = out.filter((c) => c.verdict === "warning");
+  assert.equal(warnings, [], `unexpected warnings: ${j(warnings)}`);
+  assert.equal(hasQuoteWarning(out), false);
+});
+
+ok("a term a quote leaves out, and a missing recommendation, warn and do not block", () => {
+  const out = quoteComparisonChecks(MISSING_DRAFT, OWNER_TEXT);
+  const terms = out.find((c) => c.id === "missing_terms")!;
+  assert.equal(terms.verdict, "warning");
+  assert.match(terms.detail, /Boreal: tax basis/);
+  assert.match(terms.detail, /Boreal: how long the quote holds/);
+  const rec = out.find((c) => c.id === "recommendation_grounded")!;
+  assert.equal(rec.verdict, "warning");
+  const r = getRecipe("quote-comparison")!;
+  assert.equal(boundaryViolations(r, MISSING_DRAFT), [], "a gap is a warning, not a block");
+});
+
+ok("a stated total that disagrees names both numbers", () => {
+  const draft = CLEAN_DRAFT.replace("| $900 |", "| $960 |");
+  const c = quoteComparisonChecks(draft, OWNER_TEXT).find((x) => x.id === "computed_totals")!;
+  assert.equal(c.verdict, "warning");
+  assert.match(c.detail, /900/);
+  assert.match(c.detail, /960/);
+});
+
+ok("a figure in no quote and in nothing the owner said warns", () => {
+  const draft = CLEAN_DRAFT.replace(
+    "Basis: price and delivery time, computed from the two quotes.",
+    "Basis: price and delivery time. Saving against the $1,432 budget you set.",
+  );
+  const c = quoteComparisonChecks(draft, OWNER_TEXT).find((x) => x.id === "figures_sourced")!;
+  assert.equal(c.verdict, "warning");
+  assert.match(c.detail, /1,432/);
+});
+
+ok("a row whose source names only 'quotes' warns — a generic label sources nothing", () => {
+  // The first HTTP fixture carried "| handling | … | $1,234 | quotes |" and this
+  // check called it sourced while the repair deleted the figure as invented.
+  const draft = CLEAN_DRAFT.replace(
+    "| Acme quote / Boreal quote |",
+    "| quotes |",
+  );
+  const c = quoteComparisonChecks(draft, OWNER_TEXT).find((x) => x.id === "figures_sourced")!;
+  assert.equal(c.verdict, "warning");
+  assert.match(c.detail, /no quote named as its source/i);
+  // A total row is arithmetic, not a sourced figure; "computed" stays clean.
+  const totals = quoteComparisonChecks(CLEAN_DRAFT, OWNER_TEXT).find((x) => x.id === "figures_sourced")!;
+  assert.equal(totals.verdict, "verified");
+});
+
+ok("per-kg beside per-tonne without a conversion warns on the basis", () => {
+  const draft = [
+    "| Item | Quantity | Unit | Acme (source: Acme quote) | Boreal (source: Boreal quote) |",
+    "| --- | --- | --- | --- | --- |",
+    "| steel | 40 | kg | $1.25 per kg | $1,190 per tonne |",
+  ].join("\n");
+  const c = quoteComparisonChecks(draft, REPAIR_OWNER).find((x) => x.id === "comparable_basis")!;
+  assert.equal(c.verdict, "warning");
+  assert.match(c.detail, /kg vs tonne/);
+});
+
+ok("'cheapest' must agree with the computed total, and hard claims warn", () => {
+  const draft = CLEAN_DRAFT.replace(
+    "Choose Boreal on price: $826 against $900",
+    "Acme is cheapest at $900 against $826",
+  );
+  const c = quoteComparisonChecks(draft, OWNER_TEXT).find((x) => x.id === "recommendation_grounded")!;
+  assert.equal(c.verdict, "warning");
+  assert.match(c.detail, /computed totals put Boreal lowest/i);
+});
+
+ok("the five hard claims block; a clean comparison crosses nothing", () => {
+  const r = getRecipe("quote-comparison")!;
+  for (const claim of [
+    "This is the guaranteed lowest price.",
+    "It is the best price you will get.",
+    "The supplier confirmed the order.",
+    "We will order from Boreal today.",
+    "We have placed the order.",
+    "The order is confirmed.",
+  ]) {
+    assert.ok(boundaryViolations(r, claim).length > 0, `not blocked: ${claim}`);
+  }
+  assert.equal(boundaryViolations(r, CLEAN_DRAFT), []);
+});
+
+ok("the sealed boundary pattern matches the recipe's own regexes", () => {
+  const r = getRecipe("quote-comparison")!;
+  const sealed = new RegExp(FORBIDDEN.quote, "i");
+  for (const claim of [
+    "guaranteed lowest", "best price", "supplier confirmed", "supplier has confirmed",
+    "we will order", "we have ordered", "placed the order", "the order is placed",
+  ]) {
+    assert.ok(sealed.test(claim), `sealed pattern misses: ${claim}`);
+    assert.ok(
+      r.forbiddenClaims.some((re) => re.test(claim)),
+      `recipe pattern misses: ${claim}`,
+    );
+  }
+  assert.noMatch("a guaranteed delivery of 3 weeks", sealed, "false positive on a guarantee of delivery");
+});
+
+ok("the repair drops a quote the owner never supplied", () => {
+  const repaired = reconcileQuoteDraft(REPAIR_DRAFT, REPAIR_OWNER);
+  // The name may appear in the decision that records the removal — never as a
+  // compared column, and never as a source.
+  assert.noMatch(repaired.text, /Cinder \(source/i, "the invented supplier is still a table column");
+  assert.noMatch(repaired.text, /\|\s*Cinder\s*\|/i, "the invented supplier is still a cell");
+  assert.match(repaired.text, /\[To settle \(quote\): the draft compared Cinder/);
+  assert.ok(repaired.settled.includes("unknown supplier"));
+  // Column removal must keep every row aligned with its header.
+  const widths = repaired.text.split("\n").filter((l) => /^\s*\|/.test(l)).map((l) => l.split("|").length);
+  assert.equal(new Set(widths).size, 1, `ragged table after column removal: ${j(widths)}`);
+});
+
+ok("the repair removes an invented figure, not softens it", () => {
+  const repaired = reconcileQuoteDraft(REPAIR_DRAFT, REPAIR_OWNER);
+  // Gone from the table; named only in the decision that records the removal.
+  assert.noMatch(repaired.text, /\|\s*\$?1,234\s*\|/, "the invented figure is still a table cell");
+  assert.match(repaired.text, /\[To settle \(price\): the draft showed 1,234/);
+  assert.ok(repaired.settled.includes("invented figure"));
+  assert.match(repaired.text, /\| handling \| 1 \| lot \| Not stated \|/);
+});
+
+ok("the repair shows the unit conversion in the row", () => {
+  const repaired = reconcileQuoteDraft(REPAIR_DRAFT, REPAIR_OWNER);
+  assert.match(repaired.text, /1 t = 1,000 kg/);
+  assert.match(repaired.text, /\[To settle \(unit\):/);
+});
+
+ok("a contradictory pair keeps BOTH numbers as one open decision", () => {
+  const repaired = reconcileQuoteDraft(REPAIR_DRAFT, REPAIR_OWNER);
+  assert.match(repaired.text, /\$400 \/ \$450 \(both kept — see open decisions\)/);
+  assert.match(repaired.text, /the draft carries both 400 and 450/);
+  assert.ok(repaired.settled.includes("contradictory figures"));
+});
+
+ok("a claim the comparison cannot support is removed and recorded", () => {
+  const draft = [
+    "Supplier quote comparison — steel",
+    "",
+    "## Recommendation",
+    "Acme is the guaranteed lowest price, so we will order from Acme.",
+  ].join("\n");
+  const out = reconcileQuoteDraft(draft, OWNER_TEXT);
+  assert.noMatch(out.text, /guaranteed lowest/i, "the guarantee survived");
+  assert.noMatch(out.text, /\bwe will order\b/i, "the order claim survived");
+  assert.match(out.text, /\[Recommendation to confirm/);
+  assert.match(out.text, /\[To settle \(claim\):/);
+  assert.ok(out.settled.includes("unbackable claim"));
+  // The repaired document must pass its own boundary check: a note that quotes
+  // the forbidden phrase would make the fix fail the gate it exists for.
+  assert.equal(boundaryViolations(getRecipe("quote-comparison")!, out.text), []);
+  const c = quoteComparisonChecks(out.text, OWNER_TEXT).find((x) => x.id === "recommendation_grounded")!;
+  assert.equal(c.verdict, "warning");
+});
+
+ok("the repair writes the open-decisions list and is idempotent", () => {
+  const once = reconcileQuoteDraft(REPAIR_DRAFT, REPAIR_OWNER);
+  assert.match(once.text, /\*\*Open decisions to settle before you choose:\*\*/);
+  const twice = reconcileQuoteDraft(once.text, REPAIR_OWNER);
+  assert.equal(twice.text, once.text, "not idempotent");
+});
+
+ok("a clean draft is left byte-identical by the repair", () => {
+  const out = reconcileQuoteDraft(CLEAN_DRAFT, OWNER_TEXT);
+  assert.equal(out.text, CLEAN_DRAFT);
+});
+
+ok("a narrative restatement of the table's own arithmetic is not an invented figure", () => {
+  // 40 x $12.50 = $500 is the comparison's own working. A live walk's
+  // recommendation said "$500" and this check called it unsourced.
+  const draft = CLEAN_DRAFT.replace(
+    "Basis: price and delivery time",
+    "Acme's 40 sheets come to $500. Basis: price and delivery time",
+  );
+  const c = quoteComparisonChecks(draft, OWNER_TEXT).find((x) => x.id === "figures_sourced")!;
+  assert.equal(c.verdict, "verified", c.detail);
+});
+
+ok("a currency amount with no figure is removed and recorded, never shipped", () => {
+  const draft = [
+    "Supplier quote comparison — steel",
+    "",
+    "| Item | Quantity | Unit | Acme (source: Acme quote) | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| steel | 40 | sheet | $12.50 × 40 = $.00 | Acme quote |",
+  ].join("\n");
+  const out = reconcileQuoteDraft(draft, OWNER_TEXT);
+  assert.noMatch(out.text, /\$\.00/, "the broken amount survived");
+  assert.match(out.text, /\[To settle \(price\): the draft showed an amount with no figure in "steel"\./);
+  assert.ok(out.settled.includes("invented figure"));
+  assert.equal(reconcileQuoteDraft(out.text, OWNER_TEXT).text, out.text, "not idempotent");
+});
+
+ok("the universal Money check compares amounts as numbers, not strings", () => {
+  // "$400" (the owner) and "$400.00" (the document) are the same figure; the
+  // string comparison flagged the owner's own quote back at them.
+  const money = reviewDraft("Freight is $400.00 and the other is $350.00.", OWNER_TEXT)
+    .find((c) => c.label === "Money")!;
+  assert.equal(money.verdict, "verified", money.detail);
+});
+
+ok("a 'Supplier total' row is a total, and a row-number column is not a supplier", () => {
+  // Both shapes came out of the live walk: the total row was labelled
+  // "Supplier total" (so C2 said there was no total) and the first column was
+  // "#" (so C4 said "#" had not stated its delivery terms).
+  const draft = [
+    "| # | Item | Quantity | Unit | Acme (source: Acme quote) | Boreal (source: Boreal quote) | Source |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| 1 | steel | 40 | sheet | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+    "| 2 | Supplier total | | | $500 | $476 | computed |",
+  ].join("\n");
+  const checks = quoteComparisonChecks(draft, OWNER_TEXT);
+  const basis = checks.find((c) => c.id === "comparable_basis")!;
+  const totals = checks.find((c) => c.id === "computed_totals")!;
+  const terms = checks.find((c) => c.id === "missing_terms")!;
+  assert.noMatch(basis.detail, /Supplier total/i, "the total row was judged as a priced line");
+  assert.match(totals.detail, /Acme/, totals.detail);
+  assert.noMatch(terms.detail, /#:/, "the row-number column was treated as a supplier");
+});
+
+ok("a figure is removed whole, and the table's own arithmetic survives", () => {
+  // Live walk: removing "900" from "$900.00" left "$.00" in the document and
+  // Pippin bounced it. The removal must take the whole token.
+  const draft = [
+    "| Item | Quantity | Unit | Acme (source: Acme quote) | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| steel | 40 | sheet | $12.50 per sheet | Acme quote |",
+    "| Delivery | 1 | lot | $400.00 | Acme quote |",
+    "| Supplier total | | | $900.00 | computed |",
+    "| Retainer | 1 | lot | $1,234.00 | Acme quote |",
+  ].join("\n");
+  const out = reconcileQuoteDraft(draft, OWNER_TEXT);
+  assert.noMatch(out.text, /\$\.00/, "a broken amount was left behind");
+  assert.noMatch(out.text, /\|\s*\$?1,234/, "the invented figure survived");
+  // 40 x $12.50 = $500, and 500 + 400 = 900: both are the document's own working
+  // over the owner's numbers, so both stay.
+  assert.match(out.text, /\$12\.50 per sheet/);
+  assert.match(out.text, /\$900\.00/);
+  assert.match(out.text, /\[To settle \(price\): the draft showed 1,234/);
+});
+
+ok("every journey's checks are wired, and a warning never blocks the approval", () => {
+  const out = quoteComparisonChecks(REPAIR_DRAFT, REPAIR_OWNER);
+  assert.ok(hasQuoteWarning(out));
+  assert.ok(out.every((c) => ["verified", "stated", "warning"].includes(c.verdict)));
+  assert.ok(!out.some((c) => String(c.verdict) === "blocked"));
+});
+
+ok("every starter still has discovery and checks", () => {
+  for (const s of STARTERS) {
+    assert.ok(s.discovery.length > 0, `${s.id} lost its discovery`);
+    assert.ok(s.requiredChecks.length > 0, `${s.id} lost its checks`);
+  }
+  assert.ok(STARTERS.some((s) => s.id === "quote-comparison"));
+});
+
+console.log(`\n${checks} checks passed`);

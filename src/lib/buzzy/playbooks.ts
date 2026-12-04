@@ -19,6 +19,14 @@ import {
   credentialsNotWrittenCheck,
   handoverFactsCheck,
 } from "./teamHandover";
+import {
+  QUOTE_DISCOVERY,
+  comparableBasisCheck,
+  computedTotalsCheck,
+  figuresSourcedCheck,
+  missingTermsCheck,
+  recommendationGroundedCheck,
+} from "./quoteComparison";
 
 export interface PlaybookQuestion {
   /** Slot id for memory (extends REQUIRED/DEEPENING slots for this job only). */
@@ -112,6 +120,25 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     ],
     artifactHint: "One-page .docx plus a line-item .xlsx — use render_sheet for the numbers so the math is computed.",
     checks: [{ id: "price_math", label: "Price math", run: moneyMathCheck }],
+  },
+  // #202: the BUYER's playbook. `quote` above stays exactly as it was (it is
+  // the seller's interview: what is excluded, how you want to be paid, how long
+  // the price holds). A comparison asks different questions and runs different
+  // checks, so it gets its own key — the same split #201 made for `handover`.
+  quote_comparison: {
+    name: "a quote comparison",
+    extraQuestions: QUOTE_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx comparison document plus an .xlsx via render_sheet: a comparison table with one row per item (quantity and unit), one column per supplier, and a source column naming each quote; each supplier's computed total; a missing-terms section (delivery, tax basis, validity, lead time, payment) that says \"Not stated in <quote>\" where a quote is silent; a recommendation with its stated basis; and the open decisions. No offer, no order, no supplier contact.",
+    // The five checks the starter promises in prose, executable and warning —
+    // they never block the owner's approval.
+    checks: [
+      { id: "comparable_basis", label: "Comparable basis", run: comparableBasisCheck },
+      { id: "computed_totals", label: "Computed totals", run: computedTotalsCheck },
+      { id: "figures_sourced", label: "Figures sourced", run: figuresSourcedCheck },
+      { id: "missing_terms", label: "Missing terms", run: missingTermsCheck },
+      { id: "recommendation_grounded", label: "Recommendation grounded", run: recommendationGroundedCheck },
+    ],
   },
   contract: {
     name: "an agreement",

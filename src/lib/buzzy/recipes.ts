@@ -14,6 +14,7 @@
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
+import { QUOTE_DISCOVERY } from "./quoteComparison";
 
 export interface RecipeChecklist {
   output: string;
@@ -63,24 +64,45 @@ export const RECIPES: Recipe[] = [
     id: "quote-comparison",
     name: "Supplier / vendor quote comparison",
     outcome: "Choose between quotes on comparable terms, with the gaps named.",
-    playbook: "quote",
-    discovery: [
-      "Which quotes are in play, and what does each one cover",
-      "Quantities and units you need them compared on",
-      "What matters most: price, delivery time, warranty, or something else",
-      "Any terms one supplier offered that another didn't",
-    ],
+    // #202: a NEW buyer-side playbook. `quote` is the SELLER's (scope
+    // exclusions, "how do you want to be paid", price holds) and stays byte for
+    // byte — the same split #201 made for `handover`.
+    playbook: "quote_comparison",
+    discovery: QUOTE_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: QUOTE_DISCOVERY.map((q) => q.id),
     checklist: {
       output: "Sourced comparison table, missing-terms list, reasoned recommendation",
       audience: "The owner deciding which supplier to use",
-      success: "Every number traceable to a quote, every gap labelled, recommendation justified",
+      success:
+        "Every number traceable to a quote, every gap labelled, every quote on the same basis, and the choice resting on the owner's criteria and the computed figures",
     },
     permittedSources: ["quotes the owner supplied or imported", "the owner's stated selection criteria"],
     tools: ["calculator", "render_sheet", "render_document"],
-    outputContract: ["comparison table with source column", "missing terms section", "recommendation with stated basis"],
-    domainChecks: ["totals computed by the calculator, never typed", "units normalised across quotes", "unknowns marked, not filled"],
+    outputContract: [
+      "sourced comparison table: one row per item, the quantity and unit, each supplier's figure, and a source column naming the quote",
+      "each supplier's total, computed by the calculator — never typed",
+      "missing-terms section: delivery, tax basis, validity, lead time and payment, stated or named as missing per quote",
+      "a recommendation with its stated basis — your criteria and the numbers",
+      "open decisions to settle before choosing",
+    ],
+    domainChecks: [
+      "totals computed by the calculator, never typed",
+      "units normalised across quotes",
+      "unknowns marked, not filled",
+      "a term one quote leaves out is named as missing, never filled from another quote's terms",
+      "the recommendation names the owner's criteria and the computed figures — never a guaranteed or best price",
+    ],
     boundary: "Never invents a price or a term. No supplier is contacted and nothing is ordered.",
-    forbiddenClaims: [/\b(guaranteed lowest|we will order|placed the order|supplier confirmed)\b/i],
+    // A real boundary crossing: a price nobody can guarantee, a supplier
+    // "confirmed", or an order placed. Everything else — an invented figure, a
+    // missing term, an unlike unit — is a WARNING from the five checks.
+    forbiddenClaims: [
+      /\b(?:guaranteed\s+(?:lowest|best|cheapest)|best\s+price)\b/i,
+      /\bsupplier\s+(?:has\s+)?confirmed\b/i,
+      /\b(?:we|i)\s+(?:will|have|already)\s+(?:order(?:ed)?|place[d]?\s+the\s+order|purchased)\b/i,
+      /\bplace[d]?\s+the\s+order\b/i,
+      /\b(?:order|purchase)\s+(?:is\s+)?(?:placed|confirmed|submitted)\b/i,
+    ],
     firstQuestion: "Which quotes are you comparing, and what do you need them judged on?",
   },
   {

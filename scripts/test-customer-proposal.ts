@@ -172,6 +172,9 @@ ok("discoveryFor answers for every configured journey, and only those", () => {
   assert.equal(discoveryFor("customer-proposal").map((q) => q.id), ["reader_decision", "scope_exclusions", "price_assumptions", "timing", "acceptance"]);
   assert.equal(discoveryFor("overdue-reminder").map((q) => q.id), ["invoice_facts", "reminder_reader", "contact_history", "tone", "desired_response"]);
   assert.equal(discoveryFor("team-handover").map((q) => q.id), ["handover_reader", "handover_sequence", "handover_owners", "handover_deadlines", "handover_risks"]);
+  // #202: the comparison is a configured journey too, and its five ids are the
+  // ones the start route persists and the checks read.
+  assert.equal(discoveryFor("quote-comparison").map((q) => q.id), ["quotes_in_play", "comparison_basis", "selection_criteria", "terms_gaps", "decision_deadline"]);
   assert.equal(discoveryFor(null), []);
 });
 ok("journeyIdFromData reads starter and recipe alike", () => {
