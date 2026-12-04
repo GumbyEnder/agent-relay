@@ -129,9 +129,14 @@ ok("scope agrees with the registry: internal-write writes the person's rows and 
 });
 
 ok("scope agrees with the registry: outbound either leaves BeeZilla or has no backend at all", () => {
+  // CR-39: outbound also covers work that spends money WITHOUT leaving BeeZilla —
+  // run_orchestration starts a flow's model calls and is `cost: "metered"`. That is not
+  // egress (Lockdown rightly leaves it on; the runner refuses the flow's egress steps
+  // itself), so `metered` is accepted here beside `egress: true`. Every such name is
+  // still declared-only, which the next-but-one check holds.
   const wrong = ORCH_TOOLS.filter((t) => t.scope === "outbound").filter((t) => {
     const p = TOOL_POLICIES.find((x) => x.name === t.name);
-    return p ? p.egress !== true : false; // absent from the registry is the declared-only case
+    return p ? p.egress !== true && p.cost !== "metered" : false; // absent from the registry is the declared-only case
   });
   eq(wrong.map((t) => t.name), [], "outbound tools the registry says stay inside:");
 });

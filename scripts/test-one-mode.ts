@@ -1229,8 +1229,10 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
   check(
     scheduleAt > -1 &&
       scheduleAt < serverSrc.indexOf("const decided = nextStep(savedStep") &&
-      /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc),
-    "a 'work out when' ask is worked out before one mode decides, and goes instead of offering the choice",
+      // CR-39: a run-a-flow ask joins them, and for the same reason — the person named the
+      // work, so the turn goes instead of offering "questions first?".
+      /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \|\| runFlowAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc),
+    "a 'work out when' ask (and a run-a-flow ask) is worked out before one mode decides, and goes instead of offering the choice",
   );
 }
 
