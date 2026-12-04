@@ -31,6 +31,7 @@ import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
+import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -812,6 +813,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let reminderJob = false;
   let proposalJob = false;
   let handoverJob = false;
+  let quoteJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -838,6 +840,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     reminderJob = journey === "overdue-reminder";
     proposalJob = journey === "customer-proposal";
     handoverJob = journey === "team-handover";
+    quoteJob = journey === "quote-comparison";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -1473,7 +1476,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
   const proposalRecipe = proposalJob ? getRecipe("customer-proposal") : undefined;
   const handoverRecipe = handoverJob ? getRecipe("team-handover") : undefined;
-  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe;
+  const quoteRecipe = quoteJob ? getRecipe("quote-comparison") : undefined;
+  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe;
   const journeyGuidance = journeyRecipe
     ? {
         name: journeyRecipe.name,
@@ -1488,7 +1492,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           ? undefined
           : handoverRecipe
             ? "Never state a decision, an approval, attendance, a safety or regulated procedure, a password, key or token value, a role, an access right or an authority that is not in the answers above. A credential's location may be named; its value may not."
-            : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
+            : quoteRecipe
+              // #202: a comparison may never invent a figure, a term or a
+              // supplier, and it may never claim an order or a guarantee.
+              ? "Never state a price, a unit, a term, a supplier or a quote that is not in the answers above. Never claim a guaranteed or best price, that a supplier has confirmed anything, or that an order was placed — nothing is ordered and no supplier is contacted."
+              : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
       }
     : undefined;
   const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
@@ -1530,7 +1538,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         : "") +
       ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview;
+  const quoteInterview = quoteJob && !hasExistingDraft
+    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
@@ -3842,6 +3857,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
     }
   }
+  // #202: a supplier the owner never quoted is gone, an invented figure is
+  // removed, a unit conversion is shown in the row, and a contradictory pair
+  // keeps both numbers as one named open decision. Same shape as #200/#201 and
+  // on the rendered document first — checking only the chat note let an invented
+  // price live in the file the owner actually exports.
+  if (quoteJob) {
+    const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    if (renderedDocText) {
+      const settled = reconcileQuoteDraft(renderedDocText, quoteOwnerText);
+      if (settled.text !== renderedDocText) {
+        renderedDocText = settled.text;
+        console.warn("[buzzy/quote] repaired the deliverable:", settled.settled.join(", "));
+      }
+    } else {
+      const settled = reconcileQuoteDraft(cleanReply, quoteOwnerText);
+      if (settled.text !== cleanReply) {
+        cleanReply = settled.text;
+        console.warn("[buzzy/quote] repaired the note:", settled.settled.join(", "));
+      }
+    }
+  }
   if (!turnMakesSomething) {
     const withoutList = stripAssumptions(cleanReply);
     if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");
@@ -4229,7 +4265,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           detail: c.detail,
         }))
       : [];
-    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks];
+    // BZ-J04 (#202): the comparison's five executable checks, judging the
+    // rendered comparison table rather than the chat note. Warnings only.
+    const quoteChecks = quoteJob
+      ? quoteComparisonChecks(journeyReviewText, ownerReviewText).map((c) => ({
+          label: c.label,
+          verdict: c.verdict,
+          detail: c.detail,
+        }))
+      : [];
+    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks, ...quoteChecks];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
     if (mentionsInventedAmount(cleanReply, ownerText)) {

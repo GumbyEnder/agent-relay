@@ -142,6 +142,7 @@ import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViola
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
 import { teamHandoverChecks } from "./teamHandover";
+import { quoteComparisonChecks } from "./quoteComparison";
 import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
@@ -4369,6 +4370,7 @@ export default defineEventHandler(async (event) => {
     let reminderChecks: ReturnType<typeof overdueReminderChecks> | undefined;
     let proposalChecks: ReturnType<typeof customerProposalChecks> | undefined;
     let handoverChecks: ReturnType<typeof teamHandoverChecks> | undefined;
+    let quoteChecks: ReturnType<typeof quoteComparisonChecks> | undefined;
     if (hasApproved && body.approved === true) {
       const jr = await sql`SELECT data FROM buzzy_jobs WHERE id = ${id} AND user_id = ${user.id} LIMIT 1`;
       const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
@@ -4390,6 +4392,13 @@ export default defineEventHandler(async (event) => {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
         handoverChecks = teamHandoverChecks(approvedDraft, ownerWordsFromJobData(jd));
       }
+      // BZ-J04 (#202): the comparison's five checks also run on approval,
+      // against the approved draft and the answers persisted on the item.
+      // Warnings only.
+      if (jd.starter === "quote-comparison" || jd.recipe === "quote-comparison") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        quoteChecks = quoteComparisonChecks(approvedDraft, ownerWordsFromJobData(jd));
+      }
     }
     return {
       job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
@@ -4397,6 +4406,7 @@ export default defineEventHandler(async (event) => {
       ...(reminderChecks ? { reminderChecks } : {}),
       ...(proposalChecks ? { proposalChecks } : {}),
       ...(handoverChecks ? { handoverChecks } : {}),
+      ...(quoteChecks ? { quoteChecks } : {}),
     };
   }
 
@@ -5645,7 +5655,9 @@ export default defineEventHandler(async (event) => {
         ? customerProposalChecks(draft, ownerText)
         : recipe.id === "team-handover"
           ? teamHandoverChecks(draft, ownerText)
-          : [];
+          : recipe.id === "quote-comparison"
+            ? quoteComparisonChecks(draft, ownerText)
+            : [];
     const hits = boundaryViolations(recipe, draft);
     return {
       ok: true,

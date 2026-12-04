@@ -94,6 +94,15 @@ jobs:
           NODE_ENV: production
         run: npm run test:team-handover-http
 
+      # #202's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → repair
+      # (invented quote and figure removed, unit conversion shown, contradiction
+      # kept as a decision) → approval → export → versioning → ownership.
+      - name: Probe — quote comparison journey end to end (#202)
+        env:
+          NODE_ENV: production
+        run: npm run test:quote-comparison-http
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and
