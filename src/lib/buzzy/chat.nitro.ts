@@ -2770,7 +2770,7 @@ export default defineEventHandler(async (event) => {
     // CR-38: the same removal the `schedule_job` tool performs. An id that is not
     // this account's is a no-op, exactly as before; `removed` says which it was.
     const cancelled = await cancelScheduledJob(sql, user.id, path.slice("/api/buzzy/scheduled/".length));
-    return { ok: true, removed: cancelled.ok ? 1 : 0 };
+    return { ok: true, removed: cancelled.ok ? 1 : 0, ...(cancelled.ok ? { remaining: cancelled.remaining } : {}) };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {

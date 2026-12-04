@@ -194,7 +194,7 @@ export type ScheduleJobResult =
       note: string;
     }
   | { ok: true; action: "list"; jobs: ScheduledJobView[]; note?: string }
-  | { ok: true; action: "cancel"; removed: { id: string; name: string; cadence: string } }
+  | { ok: true; action: "cancel"; removed: { id: string; name: string; cadence: string }; remaining: number }
   | {
       ok: false;
       code:
@@ -262,7 +262,9 @@ export async function manageSchedule(
     }
 
     const cancelled = await cancelScheduledJob(sql, userId, input.job);
-    return cancelled.ok ? { ok: true, action: "cancel", removed: cancelled.removed } : cancelled;
+    return cancelled.ok
+      ? { ok: true, action: "cancel", removed: cancelled.removed, remaining: cancelled.remaining }
+      : cancelled;
   } catch (err) {
     return {
       ok: false,
