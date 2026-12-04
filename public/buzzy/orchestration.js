@@ -98,6 +98,16 @@ var BZOrchestration = (() => {
       withheldReason: "it searches the person's own chats and documents, and a run has no conversation to search from."
     },
     {
+      // CR-39: outbound by the table's own definition — it "starts work" and spends the
+      // owner's model calls — but declared only: a run may not start another flow (that
+      // is how a loop of runs is born), and it has no board or conversation to resolve a
+      // flow name from. A step naming it is refused in words.
+      name: "run_orchestration",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "a run cannot start another flow — start it from Talk instead."
+    },
+    {
       name: "calculate",
       scope: "read",
       runnable: true

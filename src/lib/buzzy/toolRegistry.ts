@@ -34,6 +34,7 @@ import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
 import { OPEN_ITEM_TOOL } from "./openItem";
+import { RUN_ORCHESTRATION_TOOL } from "./runOrchestration";
 import { SEARCH_MY_WORK_TOOL } from "./searchWork";
 import { SCHEDULE_JOB_TOOL } from "./scheduleJob";
 import { WEB_SEARCH_TOOL } from "./search";
@@ -212,6 +213,25 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 8_000,
     cost: "free",
     sideEffects: "writes-account",
+  },
+  {
+    // CR-39 — "run my weekly research flow": start ONE of the person's own saved
+    // orchestrations through the SAME runner the Orchestrate page calls (runner.ts
+    // startRun; no second executor, no new route, no new table). It starts work that
+    // spends the owner's model calls, so it is metered, and it never approves: a gate
+    // stops the run and only the owner's own click resumes it. Registered `always`
+    // (registrable on any tool surface); the SURFACE rule in server.ts is what offers
+    // it only on a turn whose words ask to run or check a saved flow
+    // (asksToRunOrchestration), because a non-empty tool list turns streaming off.
+    // The run is synchronous, so its wall clock is the run's, not a reply's.
+    name: "run_orchestration",
+    schema: RUN_ORCHESTRATION_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 120_000,
+    maxResultBytes: 8_000,
+    cost: "metered",
+    sideEffects: "starts-work",
   },
   {
     name: "calculate",
