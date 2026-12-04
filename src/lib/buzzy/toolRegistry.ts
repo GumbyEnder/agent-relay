@@ -600,6 +600,8 @@ export interface BudgetedResult<T> {
   ok: boolean;
   value?: T;
   error?: string;
+  /** The refusal's own code, when the function threw one (e.g. "bad_args"). */
+  code?: string;
   ms: number;
 }
 
@@ -629,6 +631,7 @@ export async function withToolBudget<T>(
     return {
       ok: false,
       error: err instanceof Error ? err.message : `${name} failed`,
+      code: (err as { code?: string } | null)?.code,
       ms: Date.now() - started,
     };
   } finally {
