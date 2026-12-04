@@ -1316,7 +1316,7 @@ function stripInventedFigures(
     }
     const cells = splitRow(line);
     let changed = false;
-    const kept = cells.map((cell, idx) => {
+    const kept = cells.map((cell) => {
       // A cell that already shows a conversion carries a derived figure on
       // purpose; the note beside it says which conversion produced it.
       if (CONVERSION_SHOWN_RE.test(cell)) return cell;
@@ -1468,7 +1468,7 @@ function settleContradictoryPairs(draft: string): { text: string; notes: string[
         .replace(/\s+/g, " ")
         .replace(/[\s/:;—–-]+$/, "")
         .trim();
-      const clean = /^[A-Za-z][A-Za-z0-9 &'’().\/-]{2,59}$/.test(stripped) ? stripped : "";
+      const clean = /^[A-Za-z][A-Za-z0-9 &'’()./-]{2,59}$/.test(stripped) ? stripped : "";
       const subject = clean || (cells[0] ?? "").replace(/[*_`]/g, "").trim().slice(0, 40) || "this line";
       notes.push(
         `- [To settle (price): the draft carries both ${fmt(tokens[0].n)} and ${fmt(tokens[1].n)} for ${subject}. Confirm which figure applies before you choose on it.]`,
