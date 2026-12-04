@@ -47,6 +47,7 @@ import {
   type ThemeId,
 } from "@/lib/theme";
 import { COLUMNS, type MissionColumn } from "@/lib/types";
+import { laneHint } from "@/lib/board-lane";
 import { cn } from "@/lib/utils";
 import {
   adjacentColumn,
@@ -918,6 +919,7 @@ export function AppShell({
                       key={col.id}
                       columnId={col.id}
                       missions={laneMissions(col.id)}
+                      hint={laneHint(col.id, laneMissions(col.id))}
                       collapsed={isCollapsed(col.id)}
                       onToggleCollapse={() => toggleCollapse(col.id)}
                       agents={agents}
