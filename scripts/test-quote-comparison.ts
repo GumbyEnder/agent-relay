@@ -522,6 +522,49 @@ ok("'Quantity & Unit' is a label column, not a supplier", () => {
   assert.noMatch(terms.detail, /Quantity & Unit:/, terms.detail);
 });
 
+ok("a cell that shows its working keeps its answer, and the total it feeds", () => {
+  // Live walk 2026-12-04: the model wrote "$12.50/sheet × 40 = $500.00" in the
+  // cell, the repair deleted the answer, and the document shipped with
+  // "$12.50/sheet × 40 =" and an empty Total row while the recommendation still
+  // used $900.00. Pippin bounced it: "Total cells show no computed dollar
+  // amounts ... despite these totals being used in the recommendation".
+  const draft = [
+    "| Item | Quantity | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| 3mm steel plate | 40 | sheet | $12.50/sheet × 40 = $500.00 | $11.90/sheet × 40 = $476.00 | Acme quote / Boreal quote |",
+    "| Freight | 1 | lot | $400.00 | $350.00 | Acme quote / Boreal quote |",
+    "| **Total** |  |  | **$900.00 (ex VAT)** | **$826.00 (inc VAT)** | computed |",
+    "",
+    "Computed difference on totals: **$74.00** lower from Boreal ($900.00 − $826.00).",
+  ].join("\n");
+  const out = reconcileQuoteDraft(draft, OWNER_TEXT);
+  assert.match(out.text, /\$500\.00/, "the extended price was removed");
+  assert.match(out.text, /\$476\.00/, "the extended price was removed");
+  assert.match(out.text, /\$900\.00/, "the total the column adds up to was removed");
+  assert.match(out.text, /\$826\.00/, "the total the column adds up to was removed");
+  assert.noMatch(out.text, /\[To settle \(price\): the draft showed (?:500|476|900|826)/, "arithmetic was called an invention");
+  const arrow = [
+    "| # | Item | Qty | Unit | Acme | Boreal | Source |",
+    "|---|------|-----|------|------|--------|--------|",
+    "| 1 | 3mm steel plate | 40 | sheets | $12.50/sheet → $500.00 | $11.90/sheet → $476.00 | Acme quote / Boreal quote |",
+    "| 2 | Freight | 1 | lot | $400.00 | $350.00 | Acme quote / Boreal quote |",
+    "|  | **Total** |  |  | $900.00 (ex VAT) | $826.00 (inc VAT) | computed |",
+  ].join("\n");
+  const arrowOut = reconcileQuoteDraft(arrow, OWNER_TEXT);
+  assert.match(arrowOut.text, /\$500\.00/, "the arrow extension was removed");
+  assert.match(arrowOut.text, /\$900\.00/, "the total was removed");
+  // A blank total row is filled from the column's own traced figures.
+  const blank = arrow.replace("$900.00 (ex VAT) | $826.00 (inc VAT)", "(ex VAT) | (inc VAT)");
+  const filled = reconcileQuoteDraft(blank, OWNER_TEXT);
+  assert.match(filled.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the blank total row was not filled");
+  assert.match(filled.text, /the total row had no figure for Acme/);
+  // A figure with no working behind it is still removed.
+  const invented = draft.replace("$400.00 | $350.00", "$1,234.00 | $350.00");
+  const stripped = reconcileQuoteDraft(invented, OWNER_TEXT);
+  assert.match(stripped.text, /\| Freight \| 1 \| lot \| Not stated \|/, "an invented freight figure survived in the table");
+  assert.match(stripped.text, /showed 1,234 in "Freight"/, "the removal was not named");
+});
+
 ok("every journey's checks are wired, and a warning never blocks the approval", () => {
   const out = quoteComparisonChecks(REPAIR_DRAFT, REPAIR_OWNER);
   assert.ok(hasQuoteWarning(out));

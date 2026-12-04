@@ -987,6 +987,140 @@ function stripUnknownSuppliers(
 }
 
 /**
+ * A cell that shows its working carries arithmetic, not invention:
+ * "$12.50 × 40 = $500.00", "$500.00 + $400.00 = $900.00". The result is traced
+ * only when every operand is already traced and the numbers actually come out —
+ * a fabricated "2 × 999,999 = 1,999,998" is still an invention.
+ *
+ * Live walk 2026-12-04: the model wrote its working in the table cell and the
+ * repair deleted the answers, leaving "$12.50/sheet × 40 =" and an empty Total
+ * row while the recommendation still used $900.00. Pippin bounced that.
+ */
+function shownProduct(cell: string, traced: Set<number>): number | null {
+  const work = cell.match(/([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)[^\d=×x*]{0,16}(?:×|x|\*)\s*(\d[\d,]*(?:\.\d+)?)/i);
+  const result = cell.match(/=\s*\**\s*([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)/);
+  if (!work || !result) return null;
+  const operand = toNumber(work[1]);
+  const multiplier = toNumber(work[2]);
+  const value = toNumber(result[1]);
+  if (operand === null || multiplier === null || value === null) return null;
+  if (!traced.has(Math.round(operand * 100) / 100)) return null;
+  if (Math.abs(Math.round(operand * multiplier * 100) / 100 - value) > 0.005) return null;
+  return Math.round(value * 100) / 100;
+}
+
+function shownSum(cell: string, traced: Set<number>): number | null {
+  const result = cell.match(/=\s*\**\s*([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)/);
+  if (!result) return null;
+  const parts = cell.split("=")[0].split("+");
+  if (parts.length < 2) return null;
+  const vals = parts.map((p) => moneyIn(p)).filter((a) => a.length === 1).map((a) => Math.round(a[0] * 100) / 100);
+  if (vals.length !== parts.length) return null;
+  if (!vals.every((v) => traced.has(v))) return null;
+  const value = toNumber(result[1]);
+  if (value === null) return null;
+  const total = Math.round(vals.reduce((a, b) => a + b, 0) * 100) / 100;
+  return Math.abs(total - value) < 0.005 ? value : null;
+}
+
+/**
+ * "$12.50/sheet → $500.00": the row's own extension, with the quantity in the
+ * table's Qty column. Unit price × quantity is the arithmetic the comparison
+ * exists for, so the answer is traced when the unit price is and the product
+ * comes out. The arrow is what a live model used instead of "× 40 =".
+ */
+function shownExtension(cell: string, qty: number | null, traced: Set<number>): number | null {
+  if (qty === null || qty <= 1) return null;
+  if (!/→|->|=>/.test(cell)) return null;
+  const nums = moneyIn(cell).map((n) => Math.round(n * 100) / 100);
+  if (nums.length !== 2) return null;
+  const [unit, extended] = nums;
+  if (!traced.has(unit)) return null;
+  if (Math.abs(Math.round(unit * qty * 100) / 100 - extended) > 0.005) return null;
+  return extended;
+}
+
+/**
+ * The total row is the point of the table, and the recipe's output contract says
+ * the totals are computed, never typed. Live walks produced a Total row with
+ * "(ex VAT)" and no figure while the prose used $900.00, and Pippin bounced it:
+ * "a comparison table must display the computed totals it bases its
+ * recommendation on". When the row is blank, the column's own traced figures add
+ * it up — and the arithmetic is named in the open decisions so nothing is
+ * asserted silently.
+ */
+function fillComputedTotals(draft: string, traced: Set<number>): { text: string; notes: string[] } {
+  const lines = draft.split(/\n/);
+  const notes: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (!/^\s*\|/.test(lines[i])) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end + 1 < lines.length && /^\s*\|/.test(lines[end + 1])) end++;
+    const header = splitRow(lines[i]);
+    const suppliers = supplierColumns({ header, rows: [], lines: [] });
+    const qtyIdx = header.findIndex((c) => QTY_LABEL_RE.test(headerName(c)));
+    let totalAt = -1;
+    for (let k = i + 1; k <= end; k++) {
+      const cells = splitRow(lines[k]);
+      if (cells.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+      if (cells.some((c) => /^\s*(?:supplier\s+|grand\s+)?total\b/i.test(c.replace(/[*_`]/g, "").trim()))) {
+        totalAt = k;
+        break;
+      }
+    }
+    if (suppliers.length && totalAt > i) {
+      const cells = splitRow(lines[totalAt]);
+      let changed = false;
+      for (const col of suppliers) {
+        if (moneyIn(cells[col.index] ?? "").length) continue;
+        let sum = 0;
+        let clean = true;
+        let symbol = "$";
+        for (let k = i + 1; k <= end && clean; k++) {
+          if (k === totalAt) continue;
+          const rc = splitRow(lines[k]);
+          if (rc.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+          const cell = rc[col.index] ?? "";
+          const tokens = moneyTokens(cell);
+          if (!tokens.length) continue;
+          const qty = qtyIdx >= 0 ? toNumber((rc[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
+          // A cell that shows its extension is one contribution, already
+          // multiplied: "$12.50/sheet → $500.00", "$12.50 × 40 = $500.00".
+          const shown = shownProduct(cell, traced) ?? shownSum(cell, traced) ?? shownExtension(cell, qty, traced);
+          if (shown !== null) {
+            sum += shown;
+            continue;
+          }
+          if (tokens.length > 1 || !traced.has(Math.round(tokens[0].n * 100) / 100)) {
+            clean = false;
+            break;
+          }
+          const sym = tokens[0].text.match(/[$£€¥]/);
+          if (sym) symbol = sym[0];
+          sum += (qty !== null && qty > 1 ? qty : 1) * Math.round(tokens[0].n * 100) / 100;
+        }
+        sum = Math.round(sum * 100) / 100;
+        if (!clean || sum <= 0) continue;
+        const money = `${symbol}${sum.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const current = (cells[col.index] ?? "").trim();
+        cells[col.index] = current ? `**${money}** ${current}` : `**${money}** (computed)`;
+        notes.push(
+          `- [To settle (price): the total row had no figure for ${col.name}. The table's own figures add up to ${money}, which is now shown as computed — confirm it against the quote.]`,
+        );
+        changed = true;
+      }
+      if (changed) lines[totalAt] = "| " + cells.join(" | ") + " |";
+    }
+    i = end + 1;
+  }
+  return { text: lines.join("\n"), notes: unique(notes) };
+}
+
+/**
  * An invented price is removed, not softened. A figure survives only when the
  * owner supplied it or when it is arithmetic over their own numbers (unit price
  * × quantity, a sum of lines).
@@ -994,8 +1128,8 @@ function stripUnknownSuppliers(
 function stripInventedFigures(
   draft: string,
   ownerText: string,
-): { text: string; notes: string[]; removed: number } {
-  if (!ownerText.trim()) return { text: draft, notes: [], removed: 0 };
+): { text: string; notes: string[]; removed: number; traced: Set<number> } {
+  if (!ownerText.trim()) return { text: draft, notes: [], removed: 0, traced: new Set() };
   const traced = ownerNumberSet(ownerText);
   // The document's own arithmetic is legitimate: an extended price (unit price ×
   // quantity) and a column total over traced lines are what the comparison is
@@ -1007,6 +1141,18 @@ function stripInventedFigures(
     for (const cells of t.rows) {
       const qty = qtyIdx >= 0 ? toNumber((cells[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
       cells.forEach((cell, idx) => {
+        // Working shown in the cell ("$12.50 × 40 = $500.00") is the document's
+        // own calculator output: trace the result and add it to the column, so
+        // the Total row it feeds is arithmetic too.
+        const shown = shownProduct(cell, traced) ?? shownSum(cell, traced) ?? shownExtension(cell, qty, traced);
+        if (shown !== null) {
+          traced.add(shown);
+          const s = colSums.get(idx) ?? { plain: 0, ext: 0 };
+          s.plain += shown;
+          s.ext += shown;
+          colSums.set(idx, s);
+          return;
+        }
         const nums = moneyIn(cell);
         if (nums.length !== 1) return;
         const v = Math.round(nums[0] * 100) / 100;
@@ -1091,7 +1237,7 @@ function stripInventedFigures(
     });
     if (changed) lines[i] = "| " + kept.join(" | ") + " |";
   }
-  return { text: lines.join("\n"), notes, removed };
+  return { text: lines.join("\n"), notes, removed, traced };
 }
 
 // ── unit conversions ────────────────────────────────────────────────────
@@ -1342,13 +1488,15 @@ export function reconcileQuoteDraft(
 ): { text: string; settled: string[] } {
   const suppliers = stripUnknownSuppliers(draft, ownerText);
   const figures = stripInventedFigures(suppliers.text, ownerText);
-  const units = showUnitConversions(figures.text);
+  const totals = fillComputedTotals(figures.text, figures.traced);
+  const units = showUnitConversions(totals.text);
   const pairs = settleContradictoryPairs(units.text);
   const arithmetic = stripContradictedGapClaims(pairs.text);
   const claims = stripUnbackableClaims(arithmetic.text);
   const decisions = ensureOpenDecisions(claims.text, [
     ...suppliers.notes,
     ...figures.notes,
+    ...totals.notes,
     ...units.notes,
     ...pairs.notes,
     ...arithmetic.notes,
@@ -1358,6 +1506,7 @@ export function reconcileQuoteDraft(
     ...new Set([
       ...(suppliers.dropped.length ? ["unknown supplier"] : []),
       ...(figures.removed ? ["invented figure"] : []),
+      ...(totals.notes.length ? ["computed total"] : []),
       ...units.settled,
       ...pairs.settled,
       ...arithmetic.settled,
