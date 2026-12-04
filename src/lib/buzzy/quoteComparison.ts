@@ -141,6 +141,18 @@ function headerName(cell: string): string {
 const NOT_A_SUPPLIER =
   /^(?:item|description|what|quantity|qty|unit|units|basis|notes?|source|total|landed(?:\s+cost)?|subtotal|difference|delta|comparison|verdict|recommendation|criteria|price|cost|amount|price\s*&\s*source)$/i;
 
+/**
+ * A header that is only label words joined together — "Quantity & Unit",
+ * "Price / Source". NOT_A_SUPPLIER already special-cased one of these; the
+ * general rule keeps a live walk's "Quantity & Unit" column from being read as a
+ * supplier (and then stripped out of the owner's document as an unknown quote).
+ */
+function labelOnlyHeader(name: string): boolean {
+  const parts = name.split(/\s*(?:&|\/|\+|,|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return false;
+  return parts.every((p) => NOT_A_SUPPLIER.test(p) || LABEL_WORDS.test(p));
+}
+
 function supplierColumns(t: DocTable): Array<{ index: number; name: string }> {
   if (!t.header) return [];
   const out: Array<{ index: number; name: string }> = [];
@@ -151,6 +163,7 @@ function supplierColumns(t: DocTable): Array<{ index: number; name: string }> {
     // walk's document was told "#" had not stated its delivery terms.
     if (!/\p{L}/u.test(name)) continue;
     if (NOT_A_SUPPLIER.test(name)) continue;
+    if (labelOnlyHeader(name)) continue;
     if (LABEL_WORDS.test(name)) continue;
     out.push({ index: i, name });
   }
@@ -630,9 +643,130 @@ const HARD_CLAIMS: Array<{ re: RegExp; what: string }> = [
   { re: /\b(?:order|purchase)\s+(?:is\s+)?(?:placed|confirmed|submitted)\b/i, what: "an order" },
 ];
 
+// ── C5b: the recommendation's arithmetic ────────────────────────────────
+//
+// A comparison may only move its totals onto one tax basis if it also says which
+// way the gap goes. Live walk 2026-12-04: Acme at $900.00 ex VAT against Boreal
+// at $826.00 inc VAT, and the recommendation said "the gap will narrow" once
+// Acme's VAT rate was applied. It cannot: the ex-VAT total is already the larger
+// number, so any rate above zero pushes the two further apart. That is arithmetic
+// the table itself proves — a warning, not a veto: the owner still decides.
+
+const EX_BASIS_RE = /\b(?:ex[-\s.]?vat|excl(?:uding|\.)?\s*(?:vat|gst)|before\s+(?:vat|gst)|net\s+of\s+(?:vat|gst))\b/i;
+const INC_BASIS_RE = /\b(?:inc[-\s.]?vat|incl(?:uding|\.)?\s*(?:vat|gst)|with\s+(?:vat|gst)\s+included)\b/i;
+
+interface TaxBasisTotal {
+  name: string;
+  total: number;
+  text: string;
+  basis: "ex" | "inc";
+}
+
+/** Each supplier's largest stated figure, but only from a line that names its tax basis. */
+function taxBasisTotals(draft: string): TaxBasisTotal[] {
+  const out: TaxBasisTotal[] = [];
+  const names = documentSuppliers(draft);
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    let best: TaxBasisTotal | null = null;
+    for (const line of draft.split(/\n/)) {
+      if (!line.toLowerCase().includes(lower)) continue;
+      // The repair's own notes talk about both bases; they are not the document's
+      // statement of them.
+      if (/\[to settle|\[recommendation to confirm/i.test(line)) continue;
+      // One line that carries several suppliers carries no basis FOR one of them:
+      // "Treated Acme's $900.00 as ex VAT and Boreal's $826.00 as inc VAT" made
+      // the second supplier's total look ex-VAT too.
+      if (suppliersInLine(line, names) > 1) continue;
+      const basis = EX_BASIS_RE.test(line) ? "ex" : INC_BASIS_RE.test(line) ? "inc" : null;
+      if (!basis) continue;
+      const tokens = moneyTokens(line);
+      if (!tokens.length) continue;
+      const top = tokens.reduce((a, b) => (b.n > a.n ? b : a));
+      if (!best || top.n > best.total) best = { name, total: top.n, text: top.text, basis };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+function suppliersInLine(line: string, names: string[]): number {
+  const text = line.toLowerCase();
+  return names.filter((n) => text.includes(n.toLowerCase())).length;
+}
+
+const GAP_WORD_RE = /\b(?:gap|difference|spread)\b/i;
+const NARROW_RE =
+  /\b(?:narrow(?:s|ed|ing)?|shrink(?:s|ing)?|clos(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|(?:get|gets|getting)\s+smaller|less\s+apart)\b/i;
+const WIDEN_RE =
+  /\b(?:widen(?:s|ed|ing)?|grow(?:s|ing)?|increas(?:e|es|ed|ing)|(?:get|gets|getting)\s+(?:larger|bigger|wider)|more\s+apart)\b/i;
+
+function gapDirection(sentence: string): "narrow" | "widen" | null {
+  if (!GAP_WORD_RE.test(sentence)) return null;
+  const narrow = NARROW_RE.test(sentence);
+  const widen = WIDEN_RE.test(sentence);
+  // No direction, or a sentence that names both ("the gap widens, not narrows")
+  // — neither is a prediction this check can hold to.
+  if (narrow === widen) return null;
+  return narrow ? "narrow" : "widen";
+}
+
+interface TaxBasisPair {
+  ex: TaxBasisTotal;
+  inc: TaxBasisTotal;
+  /** Which way the gap actually moves as the rate rises: only when the ex-VAT total is the smaller one. */
+  narrowsWithVat: boolean;
+}
+
+function taxBasisPair(draft: string): TaxBasisPair | null {
+  const totals = taxBasisTotals(draft);
+  const ex = totals.find((t) => t.basis === "ex");
+  const inc = totals.find((t) => t.basis === "inc");
+  if (!ex || !inc || ex.name === inc.name) return null;
+  return { ex, inc, narrowsWithVat: ex.total < inc.total };
+}
+
+function gapFact(pair: TaxBasisPair): string {
+  const { ex, inc, narrowsWithVat } = pair;
+  return narrowsWithVat
+    ? `${ex.name} is ${ex.text} excluding VAT and is the smaller figure against ${inc.name} at ${inc.text} including VAT, so putting both on one basis closes the gap`
+    : `${ex.name} is ${ex.text} excluding VAT and is already the larger figure against ${inc.name} at ${inc.text} including VAT, so putting both on one basis widens the gap`;
+}
+
+function contradictedGapSentence(sentence: string, pair: TaxBasisPair): boolean {
+  const direction = gapDirection(sentence);
+  if (!direction) return false;
+  return direction === "narrow" ? !pair.narrowsWithVat : pair.narrowsWithVat;
+}
+
+function taxBasisGapContradiction(
+  draft: string,
+): { claim: string; direction: "narrow" | "widen"; fact: string } | null {
+  const pair = taxBasisPair(draft);
+  if (!pair) return null;
+  for (const line of draft.split(/\n/)) {
+    if (/\[to settle|\[recommendation to confirm/i.test(line)) continue;
+    for (const sentence of line.split(/(?<=[.!?])\s+(?=[A-Z([])/)) {
+      if (!contradictedGapSentence(sentence, pair)) continue;
+      return {
+        claim: sentence.trim(),
+        direction: gapDirection(sentence) as "narrow" | "widen",
+        fact: gapFact(pair),
+      };
+    }
+  }
+  return null;
+}
+
 function recommendationText(draft: string): string {
   const lines = draft.split(/\n/);
-  const start = lines.findIndex((l) => /^\s*(?:[#>*_]+|[|]\s*[*_]*)\s*recommendation\b/i.test(l));
+  // "## Recommendation", "**Recommendation:**" and the numbered heading a live
+  // walk actually produced ("4. Recommendation and Basis") are all the section.
+  // Missing the numbered shape made C5 report "the draft has no recommendation"
+  // for a document that had one — and left its arithmetic unexamined.
+  const start = lines.findIndex((l) =>
+    /^\s*(?:[#>*_|]+\s*)?(?:\d+[.)]\s*)?(?:[#>*_|]+\s*)?recommendation\b/i.test(l),
+  );
   if (start < 0) {
     // A model may put the recommendation in a table cell ("| **Recommendation:** … |")
     // or inline after a bold label. Reading only headings made a live walk's
@@ -691,6 +825,13 @@ export function recommendationGroundedCheck(draft: string, ownerText: string): Q
     } else if (!rec.toLowerCase().includes(lowest.name.toLowerCase())) {
       problems.push(`it says cheapest, but the computed totals put ${lowest.name} lowest`);
     }
+  }
+  // The table's own figures outrank the model's sentence about them.
+  const arithmetic = taxBasisGapContradiction(draft);
+  if (arithmetic) {
+    problems.push(
+      `it says the gap will ${arithmetic.direction} once the two totals are on one tax basis, but the table's own figures say otherwise — ${arithmetic.fact}`,
+    );
   }
   const ownerLower = ownerText.toLowerCase();
   const ownerCriteria = CRITERIA_WORDS.filter((w) => ownerLower.includes(w));
@@ -804,7 +945,7 @@ function stripUnknownSuppliers(
         cells.forEach((cell, idx) => {
           const name = headerName(cell);
           if (!name || idx === 0) return;
-          if (NOT_A_SUPPLIER.test(name) || LABEL_WORDS.test(name)) return;
+          if (NOT_A_SUPPLIER.test(name) || labelOnlyHeader(name) || LABEL_WORDS.test(name)) return;
           if (!tracedName(name, ownerText)) {
             drop.add(idx);
             notes.push(
@@ -1052,6 +1193,38 @@ function settleContradictoryPairs(draft: string): { text: string; notes: string[
 }
 
 /**
+ * A prediction about which way the price gap moves once both quotes sit on one
+ * tax basis is kept only when the table's own figures support it. When they do
+ * not, the sentence goes and the arithmetic is named as an open decision — the
+ * same shape as a contradictory pair: nothing is silently re-worded, the owner
+ * still decides, and the document stops asserting something its numbers deny.
+ */
+function stripContradictedGapClaims(draft: string): { text: string; notes: string[]; settled: string[] } {
+  const pair = taxBasisPair(draft);
+  if (!pair) return { text: draft, notes: [], settled: [] };
+  let dropped = 0;
+  const lines = draft.split(/\n/);
+  for (let i = 0; i < lines.length; i++) {
+    // The repair's own notes quote the claim; re-reading them would delete the
+    // note it just wrote and never settle.
+    if (/\[to settle|\[recommendation to confirm/i.test(lines[i])) continue;
+    const sentences = lines[i].split(/(?<=[.!?])\s+(?=[A-Z([])/);
+    const survivors = sentences.filter((s) => !contradictedGapSentence(s, pair));
+    if (survivors.length === sentences.length) continue;
+    dropped += sentences.length - survivors.length;
+    lines[i] = survivors.join(" ").trim();
+  }
+  if (!dropped) return { text: draft, notes: [], settled: [] };
+  return {
+    text: lines.join("\n"),
+    notes: [
+      `- [To settle (price): the draft predicted which way the price gap moves once both quotes are put on one tax basis. The table's own figures say the opposite — ${gapFact(pair)}. Confirm both quotes' VAT treatment and recompute the gap before relying on it.]`,
+    ],
+    settled: ["contradicted arithmetic"],
+  };
+}
+
+/**
  * The open-decisions list is part of the deliverable: it is where a removed
  * supplier, a removed figure, a unit basis and a contradictory pair are named
  * as decisions. Idempotent — a second run inserts nothing.
@@ -1171,12 +1344,14 @@ export function reconcileQuoteDraft(
   const figures = stripInventedFigures(suppliers.text, ownerText);
   const units = showUnitConversions(figures.text);
   const pairs = settleContradictoryPairs(units.text);
-  const claims = stripUnbackableClaims(pairs.text);
+  const arithmetic = stripContradictedGapClaims(pairs.text);
+  const claims = stripUnbackableClaims(arithmetic.text);
   const decisions = ensureOpenDecisions(claims.text, [
     ...suppliers.notes,
     ...figures.notes,
     ...units.notes,
     ...pairs.notes,
+    ...arithmetic.notes,
     ...claims.notes,
   ]);
   const settled = [
@@ -1185,6 +1360,7 @@ export function reconcileQuoteDraft(
       ...(figures.removed ? ["invented figure"] : []),
       ...units.settled,
       ...pairs.settled,
+      ...arithmetic.settled,
       ...claims.settled,
     ]),
   ];

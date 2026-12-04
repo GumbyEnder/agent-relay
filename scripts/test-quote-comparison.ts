@@ -431,6 +431,97 @@ ok("a figure is removed whole, and the table's own arithmetic survives", () => {
   assert.match(out.text, /\[To settle \(price\): the draft showed 1,234/);
 });
 
+ok("the recommendation's arithmetic is judged against the table's own figures", () => {
+  // Live walk 2026-12-04: Acme quoted $900.00 ex VAT, Boreal $826.00 inc VAT,
+  // and the document said "the gap will narrow" once Acme's VAT rate was
+  // applied. Any rate above zero widens it — the ex-VAT total is already the
+  // larger number. Pippin bounced exactly that sentence.
+  const draft = [
+    "| Item | Quantity | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | quotes |",
+    "| Freight | 1 | lot | $400.00 | $350.00 | quotes |",
+    "",
+    "- **Acme:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
+    "- **Boreal:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
+    "",
+    "## 4. Recommendation and Basis",
+    "- **On price as stated:** Boreal is $74.00 lower ($826.00 vs $900.00). The gap will narrow once Acme's VAT rate is applied.",
+  ].join("\n");
+  const rec = quoteComparisonChecks(draft, OWNER_TEXT).find((c) => c.id === "recommendation_grounded")!;
+  assert.equal(rec.verdict, "warning", "a false arithmetic claim was not warned");
+  assert.match(rec.detail, /gap will narrow/, rec.detail);
+  assert.match(rec.detail, /already the larger figure/, rec.detail);
+  // The same document with a direction the figures support is not warned.
+  const honest = draft.replace("The gap will narrow", "The gap will widen");
+  const okRec = quoteComparisonChecks(honest, OWNER_TEXT).find((c) => c.id === "recommendation_grounded")!;
+  assert.noMatch(okRec.detail, /the table's own figures say otherwise/, okRec.detail);
+});
+
+ok("the contradicted gap claim is removed and the arithmetic named as a decision", () => {
+  const draft = [
+    "| Item | Quantity | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | quotes |",
+    "| Freight | 1 | lot | $400.00 | $350.00 | quotes |",
+    "",
+    "- **Acme:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
+    "- **Boreal:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
+    "",
+    "## 4. Recommendation and Basis",
+    "- **On price as stated:** Boreal is $74.00 lower ($826.00 vs $900.00). The gap will narrow once Acme's VAT rate is applied.",
+  ].join("\n");
+  const owner = OWNER_TEXT + " Acme's total worked out at $900.00 and Boreal's at $826.00.";
+  const out = reconcileQuoteDraft(draft, owner);
+  assert.noMatch(out.text, /gap will narrow/i, "the false claim survived the repair");
+  assert.match(out.text, /Boreal is \$74\.00 lower/, "the removal took the real figure with it");
+  assert.match(out.text, /\[To settle \(price\): the draft predicted which way the price gap moves/);
+  assert.ok(out.settled.includes("contradicted arithmetic"));
+  assert.equal(reconcileQuoteDraft(out.text, owner).text, out.text, "not idempotent");
+});
+
+ok("a gap direction the figures support is left exactly as written", () => {
+  // Acme is the SMALLER ex-VAT total here, so VAT does close the gap: the
+  // document is right and the repair must not touch it.
+  const draft = [
+    "| Item | Quantity | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate | 40 | sheet | $700.00 | $826.00 | Acme quote / Boreal quote |",
+    "",
+    "- **Acme:** $700.00, excluding VAT",
+    "- **Boreal:** $826.00, including VAT",
+    "",
+    "## Recommendation",
+    "Boreal costs more on price; the gap will narrow once VAT is applied.",
+    "",
+    "## Open decisions",
+    "- None raised from your quotes. Confirm this list is complete before you choose.",
+  ].join("\n");
+  const owner = OWNER_TEXT + " Acme's total came to $700.00 and Boreal's to $826.00.";
+  const out = reconcileQuoteDraft(draft, owner);
+  assert.match(out.text, /the gap will narrow/, "a supported claim was removed");
+  assert.equal(out.text, draft, "the repair rewrote a document it should have left alone");
+  const rec = quoteComparisonChecks(draft, owner).find((c) => c.id === "recommendation_grounded")!;
+  assert.noMatch(rec.detail, /the table's own figures say otherwise/, rec.detail);
+});
+
+ok("'Quantity & Unit' is a label column, not a supplier", () => {
+  // Live walk: a "Quantity & Unit" header was read as an unknown supplier, so C4
+  // reported terms for a supplier called "Quantity & Unit" and the repair
+  // stripped the owner's quantity column out of the document.
+  const draft = [
+    "| Item | Quantity & Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| plate | 40 sheets | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+  ].join("\n");
+  const out = reconcileQuoteDraft(draft, OWNER_TEXT);
+  assert.ok(out.text.startsWith(draft), "the label column was edited");
+  assert.match(out.text, /\| Item \| Quantity & Unit \| Acme \| Boreal \| Source \|/, "the quantity column was stripped");
+  assert.noMatch(out.text, /not a quote you gave me/i, "the label column was called a supplier");
+  const terms = quoteComparisonChecks(draft, OWNER_TEXT).find((c) => c.id === "missing_terms")!;
+  assert.noMatch(terms.detail, /Quantity & Unit:/, terms.detail);
+});
+
 ok("every journey's checks are wired, and a warning never blocks the approval", () => {
   const out = quoteComparisonChecks(REPAIR_DRAFT, REPAIR_OWNER);
   assert.ok(hasQuoteWarning(out));
