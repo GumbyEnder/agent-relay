@@ -35,6 +35,7 @@ import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } fr
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
 import { OPEN_ITEM_TOOL } from "./openItem";
 import { SEARCH_MY_WORK_TOOL } from "./searchWork";
+import { SCHEDULE_JOB_TOOL } from "./scheduleJob";
 import { WEB_SEARCH_TOOL } from "./search";
 import { READ_WEB_PAGE_TOOL } from "./webpage";
 import { GENERATE_MUSIC_TOOL } from "./music";
@@ -192,6 +193,25 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 12_000,
     cost: "free",
     sideEffects: "read-only",
+  },
+  {
+    // CR-38 — "remind me every Monday to check invoices": the person's own
+    // scheduled jobs (buzzy_scheduled_jobs, migration 0027) through the SAME
+    // create/list/cancel functions the HTTP routes call (scheduled.ts). It writes
+    // only the person's own rows — nothing outbound, no money, no plan, no
+    // calendar — and every RUN still lands as a draft for approval. `always` here
+    // means registrable on any turn; the SURFACE rule in server.ts is what offers
+    // it only on a turn whose words ask to schedule, list or cancel
+    // (asksToManageSchedule), because a non-empty tool list is what turns
+    // streaming off.
+    name: "schedule_job",
+    schema: SCHEDULE_JOB_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 5000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "writes-account",
   },
   {
     name: "calculate",

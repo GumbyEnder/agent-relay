@@ -1217,7 +1217,7 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
   check(
     /const oneModeNote = orchestrating(?: \|\| browserGo)? \? "" : turnNote\(/.test(serverSrc) &&
       // A schedule ask is answered by plan_dates alone, so it also keeps the document gate shut.
-      /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?(?: && !scheduleAsk)?;/.test(serverSrc) &&
+      /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?(?: && !scheduleAsk)?(?: && !scheduleJobAsk)?;/.test(serverSrc) &&
       /const playbookBlock = !orchestrating && \(requestedDraft \|\| hasExistingDraft\)/.test(serverSrc) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(serverSrc),
     "and on that turn: no one-mode note, go reminder, redo or playbook, and the stored question is left alone",
@@ -1229,7 +1229,7 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
   check(
     scheduleAt > -1 &&
       scheduleAt < serverSrc.indexOf("const decided = nextStep(savedStep") &&
-      /let step: OneModeStep = scheduleAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc),
+      /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc),
     "a 'work out when' ask is worked out before one mode decides, and goes instead of offering the choice",
   );
 }

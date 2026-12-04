@@ -43,6 +43,170 @@ export async function markScheduledRun(sql: any, id: string, resultSummary: stri
   `;
 }
 
+// ── Create / list / cancel (CR-38) ──────────────────────────────────────
+//
+// These three live here, not in the HTTP route, because there are now TWO
+// callers: `POST/GET/DELETE /api/buzzy/scheduled` and the model-callable
+// `schedule_job` tool (scheduleJob.ts). One store, one set of bounds — the
+// tool cannot drift from what the route would accept, and a job created from
+// Talk is the same row the route lists.
+
+/** Longest name we keep; the route has always cut at 80. */
+export const SCHEDULE_NAME_MAX = 80;
+/** Longest instruction we keep; the route has always cut at 2000. */
+export const SCHEDULE_PROMPT_MAX = 2000;
+/** One person's jobs, newest first — the same 50 the route lists. */
+export const SCHEDULE_LIST_MAX = 50;
+/** A runaway turn cannot fill the table: one turn may call the tool 3 times. */
+export const SCHEDULE_PER_USER_MAX = 50;
+/** The only cadences the store understands (the route's whitelist, unchanged). */
+export const SCHEDULE_CADENCES = ["daily", "weekly", "monthly"] as const;
+export type ScheduleCadence = (typeof SCHEDULE_CADENCES)[number];
+
+export interface ScheduledJobRow {
+  id: string;
+  name: string;
+  prompt: string;
+  cadence: string;
+  next_run_at: unknown;
+  last_result: string | null;
+  enabled: boolean;
+}
+
+/** The person's own words for a cadence, or null when we cannot tell — never a default. */
+export function normalizeCadence(raw: unknown): ScheduleCadence | null {
+  const t = String(raw ?? "").trim().toLowerCase();
+  if (!t) return null;
+  if (/^(daily|every day|each day|every morning|every weekday|day)$/.test(t)) return "daily";
+  if (
+    /^(weekly|every week|each week|week)$/.test(t) ||
+    /^every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.test(t)
+  ) {
+    return "weekly";
+  }
+  if (/^(monthly|every month|each month|month|every 4 weeks)$/.test(t)) return "monthly";
+  return (SCHEDULE_CADENCES as readonly string[]).includes(t) ? (t as ScheduleCadence) : null;
+}
+
+/** Plain one-line name: whitespace collapsed, cut at the store's limit. */
+export function normalizeScheduleName(raw: unknown): string {
+  return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, SCHEDULE_NAME_MAX);
+}
+
+export function normalizeSchedulePrompt(raw: unknown): string {
+  return String(raw ?? "").trim().slice(0, SCHEDULE_PROMPT_MAX);
+}
+
+/** First run: one cadence step out, so a daily job is not silently weekly. */
+function firstRunDays(cadence: ScheduleCadence): number {
+  return cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
+}
+
+export type CreateScheduleResult =
+  | { ok: true; job: { id: string; name: string; cadence: ScheduleCadence; nextRunAt: unknown } }
+  | { ok: false; code: "bad_name" | "bad_prompt" | "bad_cadence" | "limit_reached"; error: string };
+
+export async function createScheduledJob(
+  sql: any,
+  userId: string,
+  input: { name: unknown; prompt: unknown; cadence: unknown; companyId?: string | null },
+): Promise<CreateScheduleResult> {
+  const name = normalizeScheduleName(input.name);
+  const prompt = normalizeSchedulePrompt(input.prompt);
+  if (!name) return { ok: false, code: "bad_name", error: "A scheduled job needs a short name." };
+  if (!prompt) return { ok: false, code: "bad_prompt", error: "A scheduled job needs an instruction to run." };
+  const cadence = normalizeCadence(input.cadence);
+  if (!cadence) {
+    return {
+      ok: false,
+      code: "bad_cadence",
+      error: "cadence must be daily, weekly or monthly — ask the person which one; do not choose for them.",
+    };
+  }
+  const count = await sql`
+    SELECT count(*)::int AS n FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
+  `;
+  if (Number(count[0]?.n ?? 0) >= SCHEDULE_PER_USER_MAX) {
+    return {
+      ok: false,
+      code: "limit_reached",
+      error: `This account already has ${SCHEDULE_PER_USER_MAX} scheduled jobs. Cancel one before adding another.`,
+    };
+  }
+  const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const days = firstRunDays(cadence);
+  const rows = await sql`
+    INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
+    VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+            now() + (${days} || ' days')::interval)
+    RETURNING id, name, cadence, next_run_at
+  `;
+  const row = rows[0];
+  return {
+    ok: true,
+    job: { id: String(row.id), name: String(row.name), cadence: row.cadence as ScheduleCadence, nextRunAt: row.next_run_at },
+  };
+}
+
+export async function listScheduledJobs(sql: any, userId: string): Promise<ScheduledJobRow[]> {
+  return (await sql`
+    SELECT id, name, prompt, cadence, next_run_at, last_result, enabled
+    FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
+    ORDER BY created_at DESC LIMIT ${SCHEDULE_LIST_MAX}
+  `) as ScheduledJobRow[];
+}
+
+export type CancelScheduleResult =
+  | { ok: true; removed: { id: string; name: string; cadence: string } }
+  | { ok: false; code: "bad_job" | "not_found" | "ambiguous"; error: string; candidates?: string[] };
+
+/**
+ * Remove one of the person's own jobs, by id (exact) or by name. A partial name
+ * that matches two jobs is refused with the candidates — never "the first one",
+ * because a wrong deletion is not undoable. Another account's id is `not_found`,
+ * the same answer as an id that does not exist.
+ */
+export async function cancelScheduledJob(sql: any, userId: string, job: unknown): Promise<CancelScheduleResult> {
+  const needle = String(job ?? "").trim().slice(0, 200);
+  if (!needle) return { ok: false, code: "bad_job", error: "Name the job to cancel: its id or its name." };
+  const exact = (await sql`
+    SELECT id, name, cadence FROM buzzy_scheduled_jobs
+    WHERE user_id = ${userId} AND (id = ${needle} OR lower(name) = lower(${needle}))
+    LIMIT 2
+  `) as Array<{ id: string; name: string; cadence: string }>;
+  let row = exact.length === 1 ? exact[0] : null;
+  if (!row && exact.length === 0) {
+    const loose = (await sql`
+      SELECT id, name, cadence FROM buzzy_scheduled_jobs
+      WHERE user_id = ${userId} AND name ILIKE ${"%" + needle + "%"}
+      LIMIT 6
+    `) as Array<{ id: string; name: string; cadence: string }>;
+    if (loose.length > 1) {
+      return {
+        ok: false,
+        code: "ambiguous",
+        error: "More than one scheduled job matches that name. Ask which one, and pass its id or full name.",
+        candidates: loose.map((r) => `${r.name} (${r.id})`),
+      };
+    }
+    row = loose[0] ?? null;
+  }
+  if (!row) {
+    return { ok: false, code: "not_found", error: "No scheduled job on this account has that id or name." };
+  }
+  const removed = await sql`
+    DELETE FROM buzzy_scheduled_jobs WHERE id = ${row.id} AND user_id = ${userId}
+    RETURNING id, name, cadence
+  `;
+  if (!removed.length) {
+    return { ok: false, code: "not_found", error: "No scheduled job on this account has that id or name." };
+  }
+  return {
+    ok: true,
+    removed: { id: String(removed[0].id), name: String(removed[0].name), cadence: String(removed[0].cadence) },
+  };
+}
+
 /** Persist the run's output as a DRAFT job (approval-gated like any draft). */
 export async function saveScheduledDraft(
   sql: any,
