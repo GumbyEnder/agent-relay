@@ -168,10 +168,10 @@ ok("starterRulesBlock carries the proposal's four checks and its boundary", () =
   for (const c of s.requiredChecks) assert.ok(block.includes(c), `missing check text: ${c}`);
   assert.ok(block.includes(s.boundary), "missing boundary");
 });
-ok("discoveryFor answers for both journeys, and only those", () => {
+ok("discoveryFor answers for every configured journey, and only those", () => {
   assert.equal(discoveryFor("customer-proposal").map((q) => q.id), ["reader_decision", "scope_exclusions", "price_assumptions", "timing", "acceptance"]);
   assert.equal(discoveryFor("overdue-reminder").map((q) => q.id), ["invoice_facts", "reminder_reader", "contact_history", "tone", "desired_response"]);
-  assert.equal(discoveryFor("team-handover"), [], "team handover has no executable journey yet");
+  assert.equal(discoveryFor("team-handover").map((q) => q.id), ["handover_reader", "handover_sequence", "handover_owners", "handover_deadlines", "handover_risks"]);
   assert.equal(discoveryFor(null), []);
 });
 ok("journeyIdFromData reads starter and recipe alike", () => {

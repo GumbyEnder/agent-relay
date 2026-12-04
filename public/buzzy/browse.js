@@ -39,15 +39,15 @@
   // Which ready-made recipes get a Start control in the ready-made pane. The
   // rest keep a link to the marketplace page. One list, so the pane and the
   // routes cannot drift.
-  var STARTABLE = ["overdue-reminder", "customer-proposal"];
+  var STARTABLE = ["overdue-reminder", "customer-proposal", "team-handover"];
 
-  // #199 / #200: start a ready-made journey. ONE control, one POST to the recipe
-  // start route; the job opens in Talk with its first question. This never
+  // #199 / #200 / #201: start a ready-made journey. ONE control, one POST to the
+  // recipe start route; the job opens in Talk with its first question. This never
   // touches the Drops marketplace and never spends Honey.
   //
-  // The startable list is data: both the reminder and the customer proposal go
-  // through the same route, so adding the proposal did not add a second code
-  // path (or a second place for the two to drift apart).
+  // The startable list is data: every configured journey goes through the same
+  // route, so adding the handover did not add a second code path (or a second
+  // place for the starts to drift apart).
   function startRecipe(btn, recipe) {
     var was = btn.textContent;
     btn.disabled = true;
@@ -724,7 +724,7 @@
         });
       });
       recipes().then(function (list) {
-        // #199 / #200: the configured journeys are startable, not Drops
+        // #199 / #200 / #201: the configured journeys are startable, not Drops
         // purchases. Each gets ONE Start control here (never a link to the
         // marketplace at /buzzy/recipes), and starting it opens Talk on the job.
         // Every other recipe keeps the ready-made link.

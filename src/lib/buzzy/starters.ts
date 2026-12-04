@@ -11,6 +11,7 @@
 
 import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
+import { HANDOVER_DISCOVERY } from "./teamHandover";
 
 export interface Starter {
   id: string;
@@ -44,6 +45,7 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   if (!id) return [];
   if (id === "overdue-reminder") return OVERDUE_REMINDER_DISCOVERY;
   if (id === "customer-proposal") return PROPOSAL_DISCOVERY;
+  if (id === "team-handover") return HANDOVER_DISCOVERY;
   return [];
 }
 
@@ -104,14 +106,8 @@ export const STARTERS: Starter[] = [
     id: "team-handover",
     name: "Team handover / operating checklist",
     outcome: "Make responsibilities and next steps clear to whoever picks this up.",
-    playbook: "proposal",
-    discovery: [
-      "Who uses this handover and what they already know",
-      "The work sequence: what happens, in what order",
-      "Who owns each step",
-      "Deadlines and dependencies",
-      "Risks and what to escalate",
-    ],
+    playbook: "handover",
+    discovery: HANDOVER_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "A handover document",
       "An action checklist",
@@ -119,8 +115,10 @@ export const STARTERS: Starter[] = [
     ],
     requiredChecks: [
       "Every step has an owner",
-      "Sequence is complete and consistent",
+      "The sequence is complete and consistent",
       "Unsafe or regulated guidance is excluded, not improvised",
+      "No password, key or token value is written — only where it lives",
+      "Names, dates, decisions and attendance trace to your words",
     ],
     boundary: "No invented decisions, attendance, or safety procedures — anything unknown stays an open question.",
     firstQuestion: "Who is this handover for, and what are they taking over?",

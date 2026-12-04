@@ -30,6 +30,7 @@ import {
 import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
+import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -810,6 +811,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // persisted answers — and never the generic playbook's interview.
   let reminderJob = false;
   let proposalJob = false;
+  let handoverJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -835,6 +837,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const journey = journeyIdFromData(data);
     reminderJob = journey === "overdue-reminder";
     proposalJob = journey === "customer-proposal";
+    handoverJob = journey === "team-handover";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -1469,7 +1472,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // proposal owns the proposal playbook the same way.
   const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
   const proposalRecipe = proposalJob ? getRecipe("customer-proposal") : undefined;
-  const journeyRecipe = reminderRecipe ?? proposalRecipe;
+  const handoverRecipe = handoverJob ? getRecipe("team-handover") : undefined;
+  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe;
   const journeyGuidance = journeyRecipe
     ? {
         name: journeyRecipe.name,
@@ -1477,11 +1481,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         boundary: journeyRecipe.boundary,
         questions: journeyDiscovery.map((q) => q.prompt),
         answers: { ...jobDiscovery, ...discoveryValues },
-        // The reminder's forbidden sentence stays exactly as it was; the proposal
-        // gets its own, because a proposal is not a payment reminder.
+        // The reminder's forbidden sentence stays exactly as it was; each other
+        // journey gets its own, because a handover is not a payment reminder and
+        // a credential's location is allowed while its value is not.
         neverState: reminderRecipe
           ? undefined
-          : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
+          : handoverRecipe
+            ? "Never state a decision, an approval, attendance, a safety or regulated procedure, a password, key or token value, a role, an access right or an authority that is not in the answers above. A credential's location may be named; its value may not."
+            : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
       }
     : undefined;
   const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
@@ -1513,7 +1520,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         : "") +
       ` Do not invent a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance. Anything the owner has not supplied stays a bracketed placeholder that names the missing fact and nothing else, or an open question.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview + proposalInterview;
+  // BZ-J03 (#201): the handover's own five questions, in order. Its checks are
+  // executable (teamHandover.ts); this block is the interview that fills them.
+  // No pricing, no offer, no presentation — a handover is an operating document.
+  const handoverInterview = handoverJob && !hasExistingDraft
+    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
@@ -3804,6 +3821,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
     }
   }
+  // #201: a safety instruction the owner never gave is not left as instruction,
+  // a written credential value is removed, and the open-questions list that
+  // records both is part of the deliverable. Same shape as the #200 repair, and
+  // on the rendered document rather than only the chat note — checking the note
+  // let an unsafe file review as clean.
+  if (handoverJob) {
+    const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    if (renderedDocText) {
+      const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
+      if (settled.text !== renderedDocText) {
+        renderedDocText = settled.text;
+        console.warn("[buzzy/handover] repaired the deliverable:", settled.settled.join(", "));
+      }
+    } else {
+      const settled = reconcileHandoverDraft(cleanReply, handoverOwnerText);
+      if (settled.text !== cleanReply) {
+        cleanReply = settled.text;
+        console.warn("[buzzy/handover] repaired the note:", settled.settled.join(", "));
+      }
+    }
+  }
   if (!turnMakesSomething) {
     const withoutList = stripAssumptions(cleanReply);
     if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");
@@ -4182,7 +4220,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           detail: c.detail,
         }))
       : [];
-    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks];
+    // BZ-J03 (#201): the handover's five executable checks. They judge the
+    // rendered document plus the sheet, and they warn — never block.
+    const handoverChecks = handoverJob
+      ? teamHandoverChecks(journeyReviewText, ownerReviewText).map((c) => ({
+          label: c.label,
+          verdict: c.verdict,
+          detail: c.detail,
+        }))
+      : [];
+    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
     if (mentionsInventedAmount(cleanReply, ownerText)) {
