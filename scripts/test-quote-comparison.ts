@@ -558,6 +558,24 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const filled = reconcileQuoteDraft(blank, OWNER_TEXT);
   assert.match(filled.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the blank total row was not filled");
   assert.match(filled.text, /the total row had no figure for Acme/);
+  // A date the owner never gave, and a false completeness claim, both go.
+  const inferred = [
+    "## Comparison",
+    "| Item | Quantity | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate | 40 | sheet | $12.50/sheet → $500.00 | $11.90/sheet → $476.00 | Acme quote / Boreal quote |",
+    "",
+    "**Decision deadline:** Friday, 2026-12-04.",
+    "The only placeholder left for you is the VAT rate; everything else traces to the two quotes as given.",
+    "",
+    "Prepared for: [Buyer name]",
+  ].join("\n");
+  const cleaned = reconcileQuoteDraft(inferred, OWNER_TEXT);
+  assert.match(cleaned.text, /\*\*Decision deadline:\*\* Friday\./, "the inferred date survived");
+  assert.noMatch(cleaned.text, /2026-12-04/, "the inferred date survived");
+  assert.noMatch(cleaned.text, /only placeholder left/, "the false completeness claim survived");
+  assert.match(cleaned.text, /\[Buyer name\]/, "a real placeholder was removed to make the claim true");
+
   // A figure with no working behind it is still removed.
   const invented = draft.replace("$400.00 | $350.00", "$1,234.00 | $350.00");
   const stripped = reconcileQuoteDraft(invented, OWNER_TEXT);

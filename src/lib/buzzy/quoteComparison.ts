@@ -1121,6 +1121,62 @@ function fillComputedTotals(draft: string, traced: Set<number>): { text: string;
 }
 
 /**
+ * An ISO date the owner never wrote is the model's own inference ("Decision
+ * deadline: Friday, 2026-12-04" from a brief that said "by Friday"). Pippin
+ * bounces it as an invented fact; the owner's words survive untouched.
+ */
+function stripInferredDates(draft: string, ownerText: string): { text: string; notes: string[] } {
+  const owner = ownerText.toLowerCase();
+  let changed = false;
+  const text = draft.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, (token) => {
+    if (owner.includes(token)) return token;
+    changed = true;
+    return "";
+  });
+  if (!changed) return { text: draft, notes: [] };
+  return { text: tidy(text), notes: [] };
+}
+
+/**
+ * "The only placeholder left for you is the VAT rate" is a completeness claim,
+ * and a document that still holds "[Buyer/company name]" makes it false. The
+ * claim goes; the placeholders that contradict it stay visible.
+ */
+function stripFalseCompletenessClaims(draft: string): { text: string; notes: string[] } {
+  const placeholders = (s: string) => (s.match(/\[[^\]\n]{2,60}\]/g) ?? []).length;
+  const total = placeholders(draft);
+  if (total < 1) return { text: draft, notes: [] };
+  const lines = draft.split(/\n/);
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const sentences = lines[i].split(/(?<=[.!?])\s+(?=[A-Z([])/);
+    const survivors = sentences.filter((s) => {
+      const claims = /\b(?:only|sole)\s+(?:placeholder|thing|item|gap)\s+(?:left|remaining|outstanding)|\bnothing\s+else\s+(?:is\s+)?(?:left|missing|unsettled|outstanding)\b|\beverything\s+else\s+(?:traces|is\s+(?:in|accounted))\b/i.test(
+        s,
+      );
+      if (!claims) return true;
+      // The claim is only false when the document holds another placeholder.
+      if (placeholders(s) >= total) return true;
+      return false;
+    });
+    if (survivors.length !== sentences.length) {
+      changed = true;
+      lines[i] = survivors.join(" ").trim();
+    }
+  }
+  return changed ? { text: lines.join("\n"), notes: [] } : { text: draft, notes: [] };
+}
+
+function tidy(text: string): string {
+  return text
+    .replace(/[ \t]+([,.;:])/g, "$1")
+    .replace(/,\s*([.;:])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+/**
  * An invented price is removed, not softened. A figure survives only when the
  * owner supplied it or when it is arithmetic over their own numbers (unit price
  * × quantity, a sum of lines).
@@ -1487,7 +1543,9 @@ export function reconcileQuoteDraft(
   ownerText = "",
 ): { text: string; settled: string[] } {
   const suppliers = stripUnknownSuppliers(draft, ownerText);
-  const figures = stripInventedFigures(suppliers.text, ownerText);
+  const dated = stripInferredDates(suppliers.text, ownerText);
+  const complete = stripFalseCompletenessClaims(dated.text);
+  const figures = stripInventedFigures(complete.text, ownerText);
   const totals = fillComputedTotals(figures.text, figures.traced);
   const units = showUnitConversions(totals.text);
   const pairs = settleContradictoryPairs(units.text);
@@ -1505,6 +1563,8 @@ export function reconcileQuoteDraft(
   const settled = [
     ...new Set([
       ...(suppliers.dropped.length ? ["unknown supplier"] : []),
+      ...(dated.text !== suppliers.text ? ["inferred date"] : []),
+      ...(complete.text !== dated.text ? ["false completeness claim"] : []),
       ...(figures.removed ? ["invented figure"] : []),
       ...(totals.notes.length ? ["computed total"] : []),
       ...units.settled,
