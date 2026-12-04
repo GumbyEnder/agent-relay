@@ -1041,6 +1041,25 @@ function shownExtension(cell: string, qty: number | null, traced: Set<number>): 
 }
 
 /**
+ * "50% deposit ($413.00)" on a total of $826.00 is arithmetic over quoted
+ * figures, not an invention. A percentage the owner stated ("50% deposit"),
+ * applied to a traced figure, traces the amount it produces.
+ */
+function shownPercent(cell: string, traced: Set<number>): number | null {
+  const pct = cell.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (!pct) return null;
+  const rate = toNumber(pct[1]);
+  if (rate === null || rate <= 0 || rate > 100) return null;
+  for (const token of moneyTokens(cell)) {
+    const value = Math.round(token.n * 100) / 100;
+    for (const base of traced) {
+      if (Math.abs(Math.round(((base * rate) / 100) * 100) / 100 - value) < 0.005) return value;
+    }
+  }
+  return null;
+}
+
+/**
  * The total row is the point of the table, and the recipe's output contract says
  * the totals are computed, never typed. Live walks produced a Total row with
  * "(ex VAT)" and no figure while the prose used $900.00, and Pippin bounced it:
@@ -1090,7 +1109,11 @@ function fillComputedTotals(draft: string, traced: Set<number>): { text: string;
           const qty = qtyIdx >= 0 ? toNumber((rc[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
           // A cell that shows its extension is one contribution, already
           // multiplied: "$12.50/sheet → $500.00", "$12.50 × 40 = $500.00".
-          const shown = shownProduct(cell, traced) ?? shownSum(cell, traced) ?? shownExtension(cell, qty, traced);
+          const shown =
+          shownProduct(cell, traced) ??
+          shownSum(cell, traced) ??
+          shownExtension(cell, qty, traced) ??
+          shownPercent(cell, traced);
           if (shown !== null) {
             sum += shown;
             continue;
@@ -1200,7 +1223,11 @@ function stripInventedFigures(
         // Working shown in the cell ("$12.50 × 40 = $500.00") is the document's
         // own calculator output: trace the result and add it to the column, so
         // the Total row it feeds is arithmetic too.
-        const shown = shownProduct(cell, traced) ?? shownSum(cell, traced) ?? shownExtension(cell, qty, traced);
+        const shown =
+          shownProduct(cell, traced) ??
+          shownSum(cell, traced) ??
+          shownExtension(cell, qty, traced) ??
+          shownPercent(cell, traced);
         if (shown !== null) {
           traced.add(shown);
           const s = colSums.get(idx) ?? { plain: 0, ext: 0 };
@@ -1279,7 +1306,12 @@ function stripInventedFigures(
       }
       const tidied = withoutNums
         .replace(/\*\*\s*\*\*/g, "")
+        // A removed figure can leave an empty parenthesis behind: "50% deposit
+        // ($413.00, computed)" became "50% deposit (, computed)" and Pippin
+        // bounced the malformed cell.
+        .replace(/\(\s*[,;]?\s*(?:computed|calculated)?\s*\)/gi, "")
         .replace(/\s{2,}/g, " ")
+        .replace(/\s+([,.;:])/g, "$1")
         .replace(/\s*([|,;])\s*$/, "$1")
         .trim();
       for (const n of inventions) {
@@ -1380,8 +1412,18 @@ function settleContradictoryPairs(draft: string): { text: string; notes: string[
       const between = cell.slice(tokens[0].index + tokens[0].text.length, tokens[1].index);
       if (!/^\s*(?:\/|or|vs\.?|and|—|–)\s*$/i.test(between)) return cell;
       hit = true;
-      const subject =
-        cell.replace(/[\d$£€¥,.]/g, " ").replace(/\s+/g, " ").replace(/[\s/:;—–-]+$/, "").trim().slice(0, 60) || "this line";
+      // The subject has to read like the item the two figures belong to. A cell
+      // that also carries prose ("- Treated Acme's $900.00 as ex VAT and
+      // Boreal's $826.00 as inc VAT ...") produced the note "the draft carries
+      // both 400 and 450 for - Treated Acme's and as an unresolved conflict and
+      // carried b", which Pippin bounced as garbled.
+      const stripped = cell
+        .replace(/[\d$£€¥,.]/g, " ")
+        .replace(/\s+/g, " ")
+        .replace(/[\s/:;—–-]+$/, "")
+        .trim();
+      const clean = /^[A-Za-z][A-Za-z0-9 &'’().\/-]{2,59}$/.test(stripped) ? stripped : "";
+      const subject = clean || (cells[0] ?? "").replace(/[*_`]/g, "").trim().slice(0, 40) || "this line";
       notes.push(
         `- [To settle (price): the draft carries both ${fmt(tokens[0].n)} and ${fmt(tokens[1].n)} for ${subject}. Confirm which figure applies before you choose on it.]`,
       );
@@ -1531,6 +1573,27 @@ function stripUnbackableClaims(draft: string): { text: string; notes: string[]; 
 }
 
 /**
+ * A note that says a figure was removed must not name a figure the document still
+ * shows: the total row is filled after the figures are stripped, so "the draft
+ * showed 900 ... It has been removed" sat beside a Total of $900.00 and Pippin
+ * bounced the contradiction. The body decides; the note goes.
+ */
+function pruneStaleRemovalNotes(text: string): string {
+  const lines = text.split(/\n/);
+  const body = lines.filter((l) => !/^\s*-\s*\[To settle/i.test(l)).join("\n");
+  const kept = lines.filter((l) => {
+    if (!/^\s*-\s*\[To settle/i.test(l)) return true;
+    const m = l.match(/the draft showed ([\d,]+(?:\.\d+)?)/i);
+    if (!m) return true;
+    const n = toNumber(m[1]);
+    if (n === null) return true;
+    const shown = moneyIn(body).some((v) => Math.abs(Math.round(v * 100) / 100 - Math.round(n * 100) / 100) < 0.005);
+    return !shown;
+  });
+  return kept.join("\n");
+}
+
+/**
  * The comparison as it may be relied on.
  *
  * A quote the owner never supplied is gone, an invented figure is gone, a unit
@@ -1577,8 +1640,10 @@ export function reconcileQuoteDraft(
   // An emptied figure can leave an empty emphasis pair behind ("** **" or a
   // bold marker split across a wrapped line). It is not a number, but it reads
   // as broken formatting in the exported document.
-  const cleaned = decisions.text
-    .replace(/\*\*[ \t]*\*\*/g, "")
-    .replace(/\*\*[ \t]*\n[ \t]*\*\*/g, "");
+  const cleaned = pruneStaleRemovalNotes(
+    decisions.text
+      .replace(/\*\*[ \t]*\*\*/g, "")
+      .replace(/\*\*[ \t]*\n[ \t]*\*\*/g, ""),
+  );
   return { text: cleaned, settled };
 }

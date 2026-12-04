@@ -558,6 +558,17 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const filled = reconcileQuoteDraft(blank, OWNER_TEXT);
   assert.match(filled.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the blank total row was not filled");
   assert.match(filled.text, /the total row had no figure for Acme/);
+  // A percentage of a quoted total is arithmetic ("50% deposit" of $826).
+  const deposit = [
+    arrow,
+    "",
+    "| Term | Acme | Boreal |",
+    "| --- | --- | --- |",
+    "| Payment | On completion | 50% deposit ($413.00) |",
+  ].join("\n");
+  const kept = reconcileQuoteDraft(deposit, OWNER_TEXT);
+  assert.match(kept.text, /50% deposit \(\$413\.00\)/, "a percentage of a quoted total was removed");
+
   // A date the owner never gave, and a false completeness claim, both go.
   const inferred = [
     "## Comparison",
