@@ -26,5 +26,7 @@ assert.equal(checked.ok,true, JSON.stringify(checked.issues));
 const {startRun} = await jiti.import(process.env.FLOWS_APPROVAL_RUNNER || '../src/lib/buzzy/runner.ts');
 const result = await startRun('u','g');
 assert.equal(result.status,'awaiting_approval');
-assert.equal(calls.length,1);
+// n_start is a structural node: since CR-35b it is recorded as skipped and costs no
+// model call, so nothing is spent before the gate stops the run.
+assert.equal(calls.length,0);
 assert.ok(!JSON.stringify(calls).includes('Research'));
