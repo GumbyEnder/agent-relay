@@ -660,6 +660,7 @@ interface TaxBasisTotal {
   total: number;
   text: string;
   basis: "ex" | "inc";
+  line: string;
 }
 
 /** Each supplier's largest stated figure, but only from a line that names its tax basis. */
@@ -683,7 +684,7 @@ function taxBasisTotals(draft: string): TaxBasisTotal[] {
       const tokens = moneyTokens(line);
       if (!tokens.length) continue;
       const top = tokens.reduce((a, b) => (b.n > a.n ? b : a));
-      if (!best || top.n > best.total) best = { name, total: top.n, text: top.text, basis };
+      if (!best || top.n > best.total) best = { name, total: top.n, text: top.text, basis, line };
     }
     if (best) out.push(best);
   }
@@ -719,7 +720,10 @@ interface TaxBasisPair {
 }
 
 function taxBasisPair(draft: string): TaxBasisPair | null {
-  const totals = taxBasisTotals(draft);
+  // Only a line that says it is the total counts: a materials-only line read as
+  // "Acme $500 ex VAT" made the repair write a false conclusion into the open
+  // decisions, and Pippin bounced the note itself.
+  const totals = taxBasisTotals(draft).filter((t) => /\btotal|subtotal\b/i.test(t.line));
   const ex = totals.find((t) => t.basis === "ex");
   const inc = totals.find((t) => t.basis === "inc");
   if (!ex || !inc || ex.name === inc.name) return null;
@@ -1070,13 +1074,17 @@ interface RowFigure {
   value: number;
 }
 
-function rowFigure(cell: string, item: string, traced: Set<number>): RowFigure | null {
+function rowFigure(cell: string, item: string, traced: Set<number>, qty: number | null = null): RowFigure | null {
   const tokens = moneyTokens(cell);
   if (tokens.length !== 1) return null;
   const value = Math.round(tokens[0].n * 100) / 100;
   if (!traced.has(value)) return null;
   const label = `${item} ${cell}`;
   if (/\bextended\b|\bline\s+total\b/i.test(label)) return { kind: "extended", value };
+  // A line that carries a quantity above one prices that many units unless it
+  // says otherwise: adding $12.50 straight to $400 freight put $412.50 in a
+  // total for 40 sheets, and Pippin bounced the table.
+  if (qty !== null && qty > 1) return { kind: "perunit", value };
   if (/\bper\s+(?:unit|sheet|item|piece|kg|hour|day|month)\b|\/\s*(?:sheet|unit|item|piece|kg|hour|day)\b|\beach\b|\bunit\s+price\b/i.test(label))
     return { kind: "perunit", value };
   return { kind: "amount", value };
@@ -1103,90 +1111,27 @@ function columnSum(figures: RowFigure[], quantities: Array<number | null>): numb
 }
 
 /**
- * The total row is the point of the table, and the recipe's output contract says
- * the totals are computed, never typed. Live walks produced a Total row with
- * "(ex VAT)" and no figure while the prose used $900.00, and Pippin bounced it:
- * "a comparison table must display the computed totals it bases its
- * recommendation on". When the row is blank, the column's own traced figures add
- * it up — and the arithmetic is named in the open decisions so nothing is
- * asserted silently.
+ * The document may not report an action by the owner or a supplier that never
+ * happened: "All totals above are the calculator-computed values you confirmed"
+ * was a live walk's sentence, and Pippin bounced it as an invented claim about
+ * the owner. The sentence goes; the figures it sat beside stay.
  */
-function fillComputedTotals(draft: string, traced: Set<number>): { text: string; notes: string[] } {
+function stripOwnerActionClaims(draft: string): { text: string; notes: string[]; changed: boolean } {
+  const CLAIM =
+    /\b(?:you|the owner)\s+(?:have\s+|had\s+)?(?:confirmed|approved|signed\s+off|accepted|chosen|selected)\b|\bas\s+you\s+(?:confirmed|approved|agreed)\b|\byour\s+(?:confirmation|approval|sign-?off)\b/i;
+  const DENIAL = /\b(?:no|not|never|nothing|cannot|can't|unless|until|without|pending|await(?:ing)?)\b/i;
   const lines = draft.split(/\n/);
-  const notes: string[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    if (!/^\s*\|/.test(lines[i])) {
-      i++;
-      continue;
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/\[to settle/i.test(lines[i])) continue;
+    const sentences = lines[i].split(/(?<=[.!?])\s+(?=[A-Z([])/);
+    const survivors = sentences.filter((s) => !(CLAIM.test(s) && !DENIAL.test(s)));
+    if (survivors.length !== sentences.length) {
+      changed = true;
+      lines[i] = survivors.join(" ").trim();
     }
-    let end = i;
-    while (end + 1 < lines.length && /^\s*\|/.test(lines[end + 1])) end++;
-    const header = splitRow(lines[i]);
-    const suppliers = supplierColumns({ header, rows: [], lines: [] });
-    const qtyIdx = header.findIndex((c) => QTY_LABEL_RE.test(headerName(c)));
-    let totalAt = -1;
-    for (let k = i + 1; k <= end; k++) {
-      const cells = splitRow(lines[k]);
-      if (cells.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
-      if (cells.some((c) => /^\s*(?:supplier\s+|grand\s+)?total\b/i.test(c.replace(/[*_`]/g, "").trim()))) {
-        totalAt = k;
-        break;
-      }
-    }
-    if (suppliers.length && totalAt > i) {
-      const cells = splitRow(lines[totalAt]);
-      let changed = false;
-      for (const col of suppliers) {
-        if (moneyIn(cells[col.index] ?? "").length) continue;
-        const figures: RowFigure[] = [];
-        const quantities: Array<number | null> = [];
-        let symbol = "$";
-        for (let k = i + 1; k <= end; k++) {
-          if (k === totalAt) continue;
-          const rc = splitRow(lines[k]);
-          if (rc.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
-          const cell = rc[col.index] ?? "";
-          if (!moneyTokens(cell).length) continue;
-          const qty = qtyIdx >= 0 ? toNumber((rc[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
-          // A cell that shows its extension is one contribution, already
-          // multiplied: "$12.50/sheet → $500.00", "$12.50 × 40 = $500.00".
-          const shown =
-            shownProduct(cell, traced) ??
-            shownSum(cell, traced) ??
-            shownExtension(cell, qty, traced) ??
-            shownPercent(cell, traced);
-          const sym = (moneyTokens(cell)[0].text.match(/[$£€¥]/) ?? [])[0];
-          if (sym) symbol = sym;
-          if (shown !== null) {
-            figures.push({ kind: "extended", value: shown });
-            quantities.push(qty);
-            continue;
-          }
-          const figure = rowFigure(cell, rc[0] ?? "", traced);
-          if (!figure) {
-            figures.length = 0;
-            break;
-          }
-          figures.push(figure);
-          quantities.push(qty);
-        }
-        if (!figures.length) continue;
-        const sum = columnSum(figures, quantities);
-        if (sum <= 0) continue;
-        const money = `${symbol}${sum.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        const current = (cells[col.index] ?? "").trim();
-        cells[col.index] = current ? `**${money}** ${current}` : `**${money}** (computed)`;
-        notes.push(
-          `- [To settle (price): the total row had no figure for ${col.name}. The table's own figures add up to ${money}, which is now shown as computed — confirm it against the quote.]`,
-        );
-        changed = true;
-      }
-      if (changed) lines[totalAt] = "| " + cells.join(" | ") + " |";
-    }
-    i = end + 1;
   }
-  return { text: lines.join("\n"), notes: unique(notes) };
+  return changed ? { text: lines.join("\n"), notes: [], changed } : { text: draft, notes: [], changed: false };
 }
 
 /**
@@ -1288,7 +1233,10 @@ function stripInventedFigures(
         if (nums.length !== 1) return;
         const v = Math.round(nums[0] * 100) / 100;
         if (!traced.has(v)) return;
-        add(idx, qty, rowFigure(cell, cells[0] ?? "", traced) ?? { kind: "amount", value: v });
+        // A line priced per unit licenses its own extension: 40 x $12.50 = $500,
+        // which is the figure an "extended" row carries.
+        if (qty !== null && qty > 1) traced.add(Math.round(qty * v * 100) / 100);
+        add(idx, qty, rowFigure(cell, cells[0] ?? "", traced, qty) ?? { kind: "amount", value: v });
       });
     }
     // The column's total is the document's arithmetic too — counted once, with an
@@ -1652,18 +1600,17 @@ export function reconcileQuoteDraft(
   ownerText = "",
 ): { text: string; settled: string[] } {
   const suppliers = stripUnknownSuppliers(draft, ownerText);
-  const dated = stripInferredDates(suppliers.text, ownerText);
+  const acted = stripOwnerActionClaims(suppliers.text);
+  const dated = stripInferredDates(acted.text, ownerText);
   const complete = stripFalseCompletenessClaims(dated.text);
   const figures = stripInventedFigures(complete.text, ownerText);
-  const totals = fillComputedTotals(figures.text, figures.traced);
-  const units = showUnitConversions(totals.text);
+  const units = showUnitConversions(figures.text);
   const pairs = settleContradictoryPairs(units.text);
   const arithmetic = stripContradictedGapClaims(pairs.text);
   const claims = stripUnbackableClaims(arithmetic.text);
   const decisions = ensureOpenDecisions(claims.text, [
     ...suppliers.notes,
     ...figures.notes,
-    ...totals.notes,
     ...units.notes,
     ...pairs.notes,
     ...arithmetic.notes,
@@ -1672,10 +1619,10 @@ export function reconcileQuoteDraft(
   const settled = [
     ...new Set([
       ...(suppliers.dropped.length ? ["unknown supplier"] : []),
-      ...(dated.text !== suppliers.text ? ["inferred date"] : []),
+      ...(acted.changed ? ["invented owner action"] : []),
+      ...(dated.text !== acted.text ? ["inferred date"] : []),
       ...(complete.text !== dated.text ? ["false completeness claim"] : []),
       ...(figures.removed ? ["invented figure"] : []),
-      ...(totals.notes.length ? ["computed total"] : []),
       ...units.settled,
       ...pairs.settled,
       ...arithmetic.settled,

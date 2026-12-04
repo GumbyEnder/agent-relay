@@ -442,8 +442,8 @@ ok("the recommendation's arithmetic is judged against the table's own figures", 
     "| plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | quotes |",
     "| Freight | 1 | lot | $400.00 | $350.00 | quotes |",
     "",
-    "- **Acme:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
-    "- **Boreal:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
+    "- **Acme total:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
+    "- **Boreal total:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
     "",
     "## 4. Recommendation and Basis",
     "- **On price as stated:** Boreal is $74.00 lower ($826.00 vs $900.00). The gap will narrow once Acme's VAT rate is applied.",
@@ -465,8 +465,8 @@ ok("the contradicted gap claim is removed and the arithmetic named as a decision
     "| plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | quotes |",
     "| Freight | 1 | lot | $400.00 | $350.00 | quotes |",
     "",
-    "- **Acme:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
-    "- **Boreal:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
+    "- **Acme total:** 40 x $12.50 = $500.00; plus $400.00 freight = **$900.00, excluding VAT**",
+    "- **Boreal total:** 40 x $11.90 = $476.00; plus $350.00 freight = **$826.00, including VAT**",
     "",
     "## 4. Recommendation and Basis",
     "- **On price as stated:** Boreal is $74.00 lower ($826.00 vs $900.00). The gap will narrow once Acme's VAT rate is applied.",
@@ -488,8 +488,8 @@ ok("a gap direction the figures support is left exactly as written", () => {
     "| --- | --- | --- | --- | --- | --- |",
     "| plate | 40 | sheet | $700.00 | $826.00 | Acme quote / Boreal quote |",
     "",
-    "- **Acme:** $700.00, excluding VAT",
-    "- **Boreal:** $826.00, including VAT",
+    "- **Acme total:** $700.00, excluding VAT",
+    "- **Boreal total:** $826.00, including VAT",
     "",
     "## Recommendation",
     "Boreal costs more on price; the gap will narrow once VAT is applied.",
@@ -553,11 +553,15 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const arrowOut = reconcileQuoteDraft(arrow, OWNER_TEXT);
   assert.match(arrowOut.text, /\$500\.00/, "the arrow extension was removed");
   assert.match(arrowOut.text, /\$900\.00/, "the total was removed");
-  // A blank total row is filled from the column's own traced figures.
+  // A blank total row is NOT filled by the repair: the check warns instead. The
+  // fill invented wrong totals twice ($20,900 and $412.50) by guessing what a
+  // row's figure meant, and a wrong number in the table is worse than a gap the
+  // owner is told about.
   const blank = arrow.replace("$900.00 (ex VAT) | $826.00 (inc VAT)", "(ex VAT) | (inc VAT)");
-  const filled = reconcileQuoteDraft(blank, OWNER_TEXT);
-  assert.match(filled.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the blank total row was not filled");
-  assert.match(filled.text, /the total row had no figure for Acme/);
+  const left = reconcileQuoteDraft(blank, OWNER_TEXT);
+  assert.noMatch(left.text, /\$900\.00/, "the repair invented a total");
+  const totalsCheck = quoteComparisonChecks(left.text, OWNER_TEXT).find((c) => c.id === "computed_totals")!;
+  assert.ok(totalsCheck.verdict !== "verified", "a missing total passed as clean");
   // A table with BOTH a unit-price row and an extended row must not count the
   // same money twice: Pippin bounced a "$20,900.00" total for a $900.00 quote.
   const dual = [
@@ -569,9 +573,8 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
     "| **Total** |  |  | (ex VAT) | (inc VAT) | computed |",
   ].join("\n");
   const dualOut = reconcileQuoteDraft(dual, OWNER_TEXT);
-  assert.match(dualOut.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the column total double-counted the extended row");
-  assert.match(dualOut.text, /\*\*\$826\.00\*\* \(inc VAT\)/, "the column total double-counted the extended row");
-  assert.noMatch(dualOut.text, /20,900|20900/, "a doubled total survived");
+  assert.noMatch(dualOut.text, /20,900|20900/, "a doubled total was invented");
+  assert.match(dualOut.text, /\$500\.00/, "the extended row was removed");
 
   // A percentage of a quoted total is arithmetic ("50% deposit" of $826).
   const deposit = [
@@ -583,6 +586,19 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   ].join("\n");
   const kept = reconcileQuoteDraft(deposit, OWNER_TEXT);
   assert.match(kept.text, /50% deposit \(\$413\.00\)/, "a percentage of a quoted total was removed");
+
+  // A claim about what the owner did is an invented action.
+  const acted = [
+    "| Item | Qty | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate | 40 | sheet | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+    "",
+    "All totals above are the calculator-computed values you confirmed.",
+    "Nothing has been ordered and no supplier has been contacted.",
+  ].join("\n");
+  const actedOut = reconcileQuoteDraft(acted, OWNER_TEXT);
+  assert.noMatch(actedOut.text, /values you confirmed/i, "an invented owner action survived");
+  assert.match(actedOut.text, /no supplier has been contacted/, "a true disclaimer was removed with it");
 
   // A date the owner never gave, and a false completeness claim, both go.
   const inferred = [
