@@ -91,6 +91,8 @@ async function main() {
     "look up the cafe lease in my work",
     "search my documents for clause 4",
     "look through my past conversations for anything about fencing",
+    "search my chats for online payments",
+    "what did we decide about the online store?",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToSearchWork(m));
 

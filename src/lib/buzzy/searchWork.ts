@@ -412,10 +412,22 @@ export function asksToSearchWork(message: string): boolean {
   // Outbound, money and reminders are actions on the world, not recalls.
   if (/^\s*(?:send|email|post|publish|tweet|pay|buy|order|book|schedule)\b/i.test(m)) return false;
   if (/\bremind\s+me\s+to\b/i.test(m)) return false;
-  // The open web is the research pre-pass's job, not the person's own rows.
-  if (/\b(?:the\s+web|internet|online|google|in\s+a\s+browser)\b/i.test(m)) return false;
 
-  // "search my chats for the lease", "find my quote", "look through my history".
+  // "my chats", "our documents", "my history" — the person has named the shelf, so
+  // this is a search of their own work even when the words also sound like the web
+  // ("search my chats for online payments").
+  const OWN_SHELF =
+    /\b(?:my|our)\s+(?:past\s+|old\s+|earlier\s+|previous\s+)?(?:chats?|conversations?|history|work|documents?|docs?|jobs?|notes|library)\b/i;
+  if (OWN_SHELF.test(m)) return true;
+
+  // A search aimed at the open web is the research pre-pass's job, not the
+  // person's own rows: "find my competitors online" is not a search of saved work.
+  const WEB_ASK =
+    /\b(?:search|find|look\s*up|google)\b[^.!?]{0,40}?\b(?:on\s+)?(?:the\s+)?(?:web|internet|online|google)\b|\bon\s+the\s+(?:web|internet)\b|\bin\s+a\s+browser\b/i;
+  if (WEB_ASK.test(m)) return false;
+
+  // "search my chats for the lease" is already covered above by OWN_SHELF; this
+  // catches the verb + "my"/"our" shapes it does not ("find my quote").
   if (
     /\b(?:search|find|look\s*up|look\s+through|look\s+back\s+through|dig\s*up|go\s+through)\b[^.!?]{0,60}?\b(?:my|our)\b/i.test(m)
   ) {
