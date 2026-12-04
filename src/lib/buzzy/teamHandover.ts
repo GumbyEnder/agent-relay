@@ -416,7 +416,12 @@ function trimInventedOpenQuestions(
     const t = line.trim();
     const heading = t.replace(/^[#>\s*_]+/, "").replace(/^\d+[.)]\s*/, "").trim();
     const isHeading =
-      heading.length > 0 && heading.length <= 80 && !/[.!?]$/.test(heading) && !/^[-*•]/.test(t);
+      heading.length > 0 &&
+      heading.length <= 80 &&
+      !/[.!?]$/.test(heading) &&
+      !/^[-*•]/.test(t) &&
+      // A bracketed line is an item, never the next section's heading.
+      !/^\[/.test(t);
     if (isHeading) {
       inSection = false;
       out.push(line);
@@ -424,6 +429,17 @@ function trimInventedOpenQuestions(
     }
     if (/^[-*•]\s+/.test(t) && t.includes("?") && !/\[To confirm\b/i.test(t)) {
       if (tracedShare(t, ownerText) < 0.5) {
+        removed.push(t.slice(0, 100));
+        continue;
+      }
+    }
+    // A bracketed placeholder in the open-questions list is a question too: the
+    // model wrote "[Any additional training requirements …]" and "[Communication
+    // channel for inter-team handovers]" for a brief that named neither, and the
+    // reviewer bounced them as invented scope. Bulleted or plain, same rule.
+    const itemBody = t.replace(/^[-*•]\s+/, "");
+    if (/^\[[^\]\n]+\]\.?$/.test(itemBody) && !/\[To confirm\b/i.test(itemBody)) {
+      if (tracedShare(itemBody, ownerText) < 0.5) {
         removed.push(t.slice(0, 100));
         continue;
       }
@@ -438,9 +454,11 @@ function trimInventedOpenQuestions(
 // "No credentials are to be shared" is the same class as "must never be shared":
 // the declarative prohibition is an instruction even though it carries no modal
 // verb, and the #201 complete walk produced exactly that sentence from a brief
-// that never mentioned email or chat.
+// that never mentioned email or chat. "to ensure continuity" is a purpose
+// clause in a summary, not an instruction, so the imperative forms of ensure /
+// make sure only count at the start of a sentence or clause.
 const PROCEDURE_MODAL_RE =
-  /\b(?:must|should|never|always|ensure|make\s+sure|requires?|required|needs?\s+to|(?:is|are|was|were)\s+to\s+be|may\s+not)\b/i;
+  /\b(?:must|should|never|always|requires?|required|needs?\s+to|(?:is|are|was|were)\s+to\s+be|may\s+not)\b|(?:^|[.!?;]\s+|,\s*)(?:ensure|make\s+sure)\b/i;
 const ACCESS_CLAIM_RE = /\b(?:access|portal|credentials?)\b[^.!?]*\b(?:restricted|authori[sz]ed|permitted|only)\b/i;
 // A conditional imperative is still an invented response: "If a cut-off is
 // missed, notify the relevant department lead immediately."
@@ -452,6 +470,34 @@ const CONDITIONAL_ACTION_RE =
 const APPROVAL_PURPOSE_RE =
   /\s*\b(?:for|pending|subject\s+to)\s+(?:review\s+and\s+)?(?:approval|sign[-\s]?off|authori[sz]ation|confirmation)\b/i;
 const OWNER_APPROVAL_RE = /\b(?:approv\w*|review\w*|sign[-\s]?off|authori[sz]\w*|confirmation)\b/i;
+
+// A capitalised word that is a sentence opener or a document noun, not a person.
+const NOT_A_PERSON = new Set([
+  "the", "this", "that", "any", "all", "each", "every", "no", "not", "if", "when",
+  "note", "risk", "risks", "step", "steps", "owner", "owners", "escalation", "access",
+  "credentials", "password", "supplier", "suppliers", "portal", "team", "handover",
+  "weekly", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "january", "february", "march", "april", "may", "june", "july", "august", "september",
+  "october", "november", "december", "open", "questions", "question", "deadline",
+  "deadlines", "it", "primary", "internal", "all", "final", "scope", "process",
+]);
+
+/**
+ * A modal sentence that names a person the owner named is a paraphrase of the
+ * owner's own instruction, not an invented procedure. The complete walk wrote
+ * "price fluctuations … must be reported to Dana immediately" for a brief that
+ * said "must be escalated to Dana"; stripping that erased a supplied fact and
+ * the reviewer bounced the false claim that the brief was silent.
+ */
+function namesSuppliedPerson(text: string, ownerText: string): boolean {
+  const owner = ownerText.toLowerCase();
+  for (const m of text.matchAll(/\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/g)) {
+    const first = m[1].split(/\s+/)[0].toLowerCase();
+    if (NOT_A_PERSON.has(first)) continue;
+    if (owner.includes(first)) return true;
+  }
+  return false;
+}
 
 /**
  * An operational instruction the owner never gave is not a handover step — it
@@ -546,10 +592,25 @@ function stripInventedProcedures(
       // A bracket is a placeholder, not prose: strip it for the test, keep the
       // original sentence (with its placeholder) when it survives.
       const scan = sentence.replace(/\[[^\]\n]*\]/g, " ");
+      // The credential repair already names the value it removed. Keep the line
+      // that says where the credential lives (the bracketed placeholder is the
+      // correct shape when the owner gave no location), but drop a sentence that
+      // turns it into an instruction — quoting that back invents an instruction
+      // about a password nobody supplied.
+      if (/\[Credential —/i.test(sentence)) {
+        const rest = sentence.replace(/\[[^\]\n]*\]/g, " ");
+        const instruction =
+          PROCEDURE_MODAL_RE.test(rest) || ACCESS_CLAIM_RE.test(rest) || CONDITIONAL_ACTION_RE.test(rest);
+        if (instruction) continue;
+        kept.push(sentence);
+        continue;
+      }
       const share = tracedShare(scan, ownerText);
       const conditional = /\bif\b/i.test(scan);
       const inventedProcedure =
-        PROCEDURE_MODAL_RE.test(scan) && (share < 0.4 || (conditional && share < 0.8));
+        PROCEDURE_MODAL_RE.test(scan) &&
+        (share < 0.4 || (conditional && share < 0.8)) &&
+        !namesSuppliedPerson(scan, ownerText);
       const inventedAccess = ACCESS_CLAIM_RE.test(scan) && share < 0.6;
       const inventedConditionalAction = CONDITIONAL_ACTION_RE.test(scan) && share < 0.8;
       if (inventedProcedure || inventedAccess || inventedConditionalAction) {
@@ -1121,9 +1182,13 @@ export function reconcileHandoverDraft(
   const guidance = stripUnsupportedGuidance(credentials.text, ownerText);
   const procedures = stripInventedProcedures(guidance.text, ownerText);
   const lifted = settlePlaceholderSteps(procedures.text, ownerText);
-  const sequence = reconcileSequence(lifted.text);
-  const trimmed = trimInventedOpenQuestions(sequence.text, ownerText);
-  const questions = ensureOpenQuestions(trimmed.text, [
+  // Trim invented open questions BEFORE reconciling references: a question that
+  // is about to be dropped must not leave a "references step N" note behind for
+  // text the owner never sees (Pippin bounced exactly that on the contradictory
+  // walk: notes citing steps 5 and 6 that the exported document did not contain).
+  const trimmed = trimInventedOpenQuestions(lifted.text, ownerText);
+  const sequence = reconcileSequence(trimmed.text);
+  const questions = ensureOpenQuestions(sequence.text, [
     ...guidance.notes,
     ...credentials.notes,
     ...procedures.notes,

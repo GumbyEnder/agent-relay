@@ -392,6 +392,63 @@ ok("an invented credential-sharing policy becomes an open question, not an instr
   assert.match(repaired.text, /The password is in the password manager under Site Ops\./);
   assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
 });
+ok("a summary sentence with a purpose clause is not an invented procedure", () => {
+  const draft = CLEAN_DRAFT.replace(
+    "The order sheet lives in the shared drive.",
+    "It details the current workflow, ownership, and operational requirements to ensure continuity.",
+  );
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.match(repaired.text, /to ensure continuity/);
+  assert.noMatch(repaired.text, /\[To confirm \(procedure\)/, "a summary became a removed instruction");
+});
+ok("an owner-named escalation paraphrase is not stripped", () => {
+  const draft =
+    CLEAN_DRAFT +
+    "\nEscalation Procedure: Any price fluctuations occurring post-confirmation must be reported to Dana immediately.";
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.match(repaired.text, /must be reported to Dana immediately/, "the owner's escalation was removed");
+  assert.noMatch(repaired.text, /\[To confirm \(procedure\): the draft said "Escalation Procedure/);
+});
+ok("an invented bracketed question is dropped from the open-questions list", () => {
+  const draft = CLEAN_DRAFT.replace(
+    "- None raised from your brief. Confirm this list is complete before this goes out.",
+    "- [Any additional training requirements for Priya Raman].\n- [Communication channel for inter-team handovers].",
+  );
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /additional training requirements/i);
+  assert.noMatch(repaired.text, /Communication channel for inter-team handovers/i);
+  assert.match(repaired.text, /Decision pending: whether to add a second supplier/, "the owner's decision was dropped");
+});
+ok("a credential meta sentence is removed without quoting it back", () => {
+  const draft = [
+    "Steps",
+    "1. Open the portal — Dana",
+    "",
+    "Access",
+    "The password provided (TigerLily99) is a placeholder and should be updated immediately.",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /TigerLily99/);
+  assert.noMatch(repaired.text.replace(/\[[^\]\n]*\]/g, " "), /should be updated immediately/i);
+  assert.match(repaired.text, /\[To confirm \(credential\)/);
+  assert.noMatch(repaired.text, /\[To confirm \(procedure\)/, "the credential sentence was quoted as a procedure");
+});
+ok("a dropped open question leaves no note naming a step it took with it", () => {
+  // The contradictory walk: the repair bracketed a step reference inside a
+  // question bullet, then dropped the bullet — leaving a note about "step 5"
+  // that the exported document did not contain. Pippin bounced it.
+  const draft = [
+    "Steps",
+    "1. Confirm the order sheet — Dana",
+    "",
+    "Open Questions",
+    "- What happens if step 5 is missed?",
+  ].join("\n");
+  const repaired = reconcileHandoverDraft(draft, OWNER_TEXT);
+  assert.noMatch(repaired.text, /step 5 is missed/i);
+  assert.noMatch(repaired.text, /references step 5/, "a note survived the text it described");
+  assert.equal(reconcileHandoverDraft(repaired.text, OWNER_TEXT).text, repaired.text, "not idempotent");
+});
 ok("placeholder steps become open questions when the brief names no sequence", () => {
   const draft = [
     "Steps",
