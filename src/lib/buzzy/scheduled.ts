@@ -157,7 +157,7 @@ export async function listScheduledJobs(sql: any, userId: string): Promise<Sched
 }
 
 export type CancelScheduleResult =
-  | { ok: true; removed: { id: string; name: string; cadence: string } }
+  | { ok: true; removed: { id: string; name: string; cadence: string }; remaining: number }
   | { ok: false; code: "bad_job" | "not_found" | "ambiguous"; error: string; candidates?: string[] };
 
 /**
@@ -165,6 +165,17 @@ export type CancelScheduleResult =
  * that matches two jobs is refused with the candidates — never "the first one",
  * because a wrong deletion is not undoable. Another account's id is `not_found`,
  * the same answer as an id that does not exist.
+ *
+ * CR-38b: TWO jobs sharing one exact name are `ambiguous` too, not `not_found`.
+ * The exact-match query asks for two rows precisely so it can tell that case
+ * apart, and the first cut then dropped the pair on the floor: `LIMIT 2` gave
+ * length 2, `row` stayed null, and the loose branch was skipped because it only
+ * ran on `length === 0` — so the person was told the job did not exist while two
+ * of them did. An exact duplicate is the most ambiguous match there is.
+ *
+ * The result also carries `remaining`, because a caller that only receives
+ * `removed` has nothing to count from and will tell the person "no jobs left"
+ * while others sit in the table (seen in the production CR-38 proof).
  */
 export async function cancelScheduledJob(sql: any, userId: string, job: unknown): Promise<CancelScheduleResult> {
   const needle = String(job ?? "").trim().slice(0, 200);
@@ -174,8 +185,17 @@ export async function cancelScheduledJob(sql: any, userId: string, job: unknown)
     WHERE user_id = ${userId} AND (id = ${needle} OR lower(name) = lower(${needle}))
     LIMIT 2
   `) as Array<{ id: string; name: string; cadence: string }>;
+  if (exact.length > 1) {
+    return {
+      ok: false,
+      code: "ambiguous",
+      error:
+        "Two scheduled jobs on this account share that name, so neither was removed. Ask which one they mean, and pass its id — or its full name after renaming one.",
+      candidates: exact.map((r) => `${r.name} (${r.id})`),
+    };
+  }
   let row = exact.length === 1 ? exact[0] : null;
-  if (!row && exact.length === 0) {
+  if (!row) {
     const loose = (await sql`
       SELECT id, name, cadence FROM buzzy_scheduled_jobs
       WHERE user_id = ${userId} AND name ILIKE ${"%" + needle + "%"}
@@ -201,9 +221,13 @@ export async function cancelScheduledJob(sql: any, userId: string, job: unknown)
   if (!removed.length) {
     return { ok: false, code: "not_found", error: "No scheduled job on this account has that id or name." };
   }
+  const left = (await sql`
+    SELECT count(*)::int AS n FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
+  `) as Array<{ n: number }>;
   return {
     ok: true,
     removed: { id: String(removed[0].id), name: String(removed[0].name), cadence: String(removed[0].cadence) },
+    remaining: Number(left[0]?.n ?? 0),
   };
 }
 

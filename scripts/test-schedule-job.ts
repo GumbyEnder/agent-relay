@@ -284,6 +284,23 @@ async function main() {
   const noJob = await manageSchedule(sql, USER, { action: "cancel", job: "  " });
   check("a blank job name is refused", !noJob.ok && noJob.code === "bad_job", JSON.stringify(noJob));
 
+  // 6h-bis. CR-38b: two jobs sharing ONE EXACT name are ambiguous, not "not found".
+  // The exact-match query asks for two rows on purpose; the first cut let a pair
+  // fall through to not_found and told the person no such job existed.
+  const dupA = await manageSchedule(sql, USER, { action: "create", name: "Payroll check", prompt: "First payroll run", cadence: "weekly" });
+  const dupB = await manageSchedule(sql, USER, { action: "create", name: "Payroll check", prompt: "Second payroll run", cadence: "monthly" });
+  check("two jobs may share one exact name", dupA.ok && dupB.ok, JSON.stringify([dupA, dupB]));
+  const dupCount = await countOf(USER);
+  const dupCancel = await manageSchedule(sql, USER, { action: "cancel", job: "Payroll check" });
+  check("an exact duplicate name is ambiguous, not not_found", !dupCancel.ok && dupCancel.code === "ambiguous", JSON.stringify(dupCancel));
+  check("the duplicate refusal names both candidates", !dupCancel.ok && ((dupCancel as { candidates?: string[] }).candidates ?? []).length === 2, JSON.stringify(dupCancel));
+  check("an ambiguous duplicate removes nothing", (await countOf(USER)) === dupCount, String(await countOf(USER)));
+  const dupById = dupA.ok && dupA.action === "create" ? await manageSchedule(sql, USER, { action: "cancel", job: dupA.job.id }) : null;
+  check("cancel by id still works for a duplicated name", !!dupById && dupById.ok && dupById.action === "cancel" && dupById.removed.name === "Payroll check", JSON.stringify(dupById));
+  check("a successful cancel reports how many jobs remain", !!dupById && dupById.ok && dupById.action === "cancel" && dupById.remaining === (await countOf(USER)), JSON.stringify(dupById));
+  const dupNowUnique = await manageSchedule(sql, USER, { action: "cancel", job: "Payroll check" });
+  check("once one exact match is left, the name cancels it", dupNowUnique.ok && dupNowUnique.action === "cancel" && dupNowUnique.remaining === 3, JSON.stringify(dupNowUnique));
+
   // 6i. the per-account cap.
   const cappedUser = `cr38c_${run}`;
   for (let i = 0; i < SCHEDULE_PER_USER_MAX; i++) {
