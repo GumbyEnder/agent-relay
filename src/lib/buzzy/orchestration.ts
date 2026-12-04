@@ -20,6 +20,9 @@
  *     spec on every screen density.
  *   - Only the BLOCK codes stop a save. Warnings exist so a half-drawn flow is
  *     still savable and its problems are visible in the sidebar.
+ *   - A tool step names a tool in the step-tool table (orchTools.ts). An unknown
+ *     name warns; an outbound tool with a path that skips an approval's `approved`
+ *     exit is an error (CR-35).
  *
  * The validator runs in the page (live) and on the server (POST) — the server
  * never trusts the client's copy.
@@ -27,6 +30,16 @@
 
 export const ORCH_SCHEMA = "beezilla/orchestration";
 export const ORCH_SCHEMA_VERSION = 1;
+
+import { isKnownOrchTool, isOutboundOrchTool } from "./orchTools";
+
+/**
+ * The step-tool table is re-exported because THIS module is the browser bundle's entry
+ * point (`scripts/build-orchestration-client.mjs`), so the Inspector's tool picker reads
+ * the same list the server validator does — one copy, no drift.
+ */
+export { ORCH_TOOLS } from "./orchTools";
+export type { OrchToolScope, OrchToolSpec } from "./orchTools";
 
 export const NODE_TYPES = [
   "start",
@@ -125,6 +138,8 @@ export interface ValidateResult {
 const BLOCKING = new Set([
   "ORCH001", "ORCH002", "ORCH006", "ORCH007", "ORCH008", "ORCH009",
   "ORCH010", "ORCH011", "ORCH012", "ORCH013", "ORCH015", "ORCH017", "ORCH020",
+  // CR-35: an outbound tool step with a path that skips the approval.
+  "ORCH021",
 ]);
 
 /** Direction-aware port contract. A port that is not here is not a port. */
@@ -697,6 +712,61 @@ export function validateOrchestration(input: unknown): ValidateResult {
     if (ref && str(ref.graphId) === name) add("ORCH020", "error", `"${n.name}" references this orchestration.`, n.id);
   }
 
+  // ── tool steps (CR-35) ───────────────────────────────────────────────
+  // A name that is not a tool BeeZilla has is a WARNING, so a half-drawn flow still
+  // saves and a run refuses that step by name (ORCH022). An OUTBOUND tool is an ERROR
+  // unless every path from the entry passes an approval step's `approved` exit
+  // (ORCH021). The step's own needsApproval flag does not satisfy it: the runner only
+  // enforces that from CR-35b, so counting it here would make a save green on a
+  // promise nothing keeps. A sub-flow's own steps are not in this spec, so the
+  // validator cannot see whether they go outbound — say so (ORCH023) rather than
+  // assume the sub-flow is safe.
+  if (entry) {
+    const adjacency = new Map<string, OrchEdge[]>();
+    for (const n of nodes) adjacency.set(n.id, []);
+    for (const e of edges) adjacency.get(e.from.node)?.push(e);
+    const reachAll = reachableNodes(entry, byId, adjacency, true);
+    // The same walk with an approval's `approved` exit closed answers "is there a path
+    // that skips the approval?" without enumerating paths. Its `rejected` exit stays
+    // walkable: a rejection is not an approval, so a path through it does not count.
+    const reachWithoutApproval = reachableNodes(entry, byId, adjacency, false);
+
+    for (const n of nodes.filter((x) => x.type === "tool")) {
+      if (!reachAll.has(n.id)) continue; // ORCH003 already warns it is unreachable
+      const tool = str(n.config.tool).trim();
+      if (!tool) continue; // ORCH010 already blocks an empty name
+      if (!isKnownOrchTool(tool)) {
+        add(
+          "ORCH022",
+          "warn",
+          `"${n.name}" names "${tool}", which is not a tool BeeZilla has — a run will refuse that step.`,
+          n.id,
+        );
+        continue;
+      }
+      if (isOutboundOrchTool(tool) && reachWithoutApproval.has(n.id)) {
+        add(
+          "ORCH021",
+          "error",
+          `"${n.name}" (${tool}) acts outside BeeZilla, and there is a path to it that does not pass an approval step's approved exit. Put an approval on every path, or use a step that stays inside BeeZilla.`,
+          n.id,
+        );
+      }
+    }
+
+    for (const n of nodes.filter((x) => x.type === "subflow")) {
+      if (!reachAll.has(n.id)) continue;
+      const ref = isObj(n.config.ref) ? str(n.config.ref.graphId).trim() : "";
+      if (!ref) continue; // ORCH014 already warns it has no ref
+      add(
+        "ORCH023",
+        "warn",
+        `"${n.name}" runs another flow (${ref}), and its own tool steps are not checked here — treat it as possibly outbound.`,
+        n.id,
+      );
+    }
+  }
+
   const spec: OrchSpec = {
     schema: ORCH_SCHEMA,
     schemaVersion: ORCH_SCHEMA_VERSION,
@@ -746,6 +816,37 @@ function findCycles(ids: string[], edges: OrchEdge[]): string[][] {
   };
   for (const id of ids) if (!idx.has(id)) strong(id);
   return out;
+}
+
+/**
+ * Nodes reachable from the entry over the spec's own edges.
+ *
+ * With `followApproved` false, an approval node's `approved` exit is closed and every
+ * other exit (its `rejected`, and any plain one) stays open. That single difference is
+ * how ORCH021 asks "can anything reach this step without passing an approval?" — no path
+ * enumeration, and a loop's back edge cannot hide a bypass because the walk is a closure
+ * over the same edges the run would follow.
+ */
+function reachableNodes(
+  entry: string,
+  byId: Map<string, OrchNode>,
+  adjacency: Map<string, OrchEdge[]>,
+  followApproved: boolean,
+): Set<string> {
+  const seen = new Set<string>([entry]);
+  const queue: string[] = [entry];
+  while (queue.length) {
+    const at = queue.shift()!;
+    const leavingApproval = byId.get(at)?.type === "approval";
+    for (const e of adjacency.get(at) || []) {
+      if (!followApproved && leavingApproval && e.from.port === "approved") continue;
+      if (!seen.has(e.to.node)) {
+        seen.add(e.to.node);
+        queue.push(e.to.node);
+      }
+    }
+  }
+  return seen;
 }
 
 // ── projections: Mermaid, run sheet ──────────────────────────────────

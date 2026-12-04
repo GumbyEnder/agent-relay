@@ -796,13 +796,61 @@
   function input(path, value, attrs) {
     return '<input type="text" data-path="' + esc(path) + '" value="' + esc(value == null ? "" : value) + '" ' + (attrs || "") + " />";
   }
+  // CR-35 — a tool step names a tool BeeZilla has. The list is the validator's own
+  // step-tool table (MOD.ORCH_TOOLS), so the picker and the rules cannot disagree.
+  // Free text stays allowed: a half-drawn flow still saves, and an unknown name says
+  // here (and in the Issues panel) that a run will refuse it.
+  function knownTool(name) {
+    return (MOD.ORCH_TOOLS || []).some(function (t) { return t.name === name; });
+  }
+  function toolPicker(id, current) {
+    var groups = {};
+    (MOD.ORCH_TOOLS || []).forEach(function (t) { (groups[t.scope] = groups[t.scope] || []).push(t); });
+    var labels = {
+      "read": "Read — fetch or compute, writes nothing",
+      "internal-write": "Write — the person's own rows only",
+      "outbound": "Outbound — needs an approval on every path"
+    };
+    var html = '<select data-tool-pick="' + esc(id) + '">';
+    if (current && !knownTool(current)) {
+      html += '<option value="' + esc(current) + '" selected>' + esc(current) + " (placeholder)</option>";
+    }
+    ["read", "internal-write", "outbound"].forEach(function (scope) {
+      var list = groups[scope] || [];
+      if (!list.length) return;
+      html += '<optgroup label="' + esc(labels[scope] || scope) + '">';
+      list.forEach(function (t) {
+        html += '<option value="' + esc(t.name) + '"' + (t.name === current ? " selected" : "") + ">" +
+          esc(t.name) + (t.runnable ? "" : " — declared, not runnable") + "</option>";
+      });
+      html += "</optgroup>";
+    });
+    html += "</select>";
+    return html + input("node." + id + ".config.tool", current, 'placeholder="or type a name"');
+  }
   function bindInspector(host) {
     host.querySelectorAll("[data-path]").forEach(function (el) {
       el.addEventListener("input", function () {
         applyPath(el.getAttribute("data-path"), el.type === "number" ? Number(el.value) : (el.type === "checkbox" ? el.checked : el.value));
         commit(false);
       });
-      el.addEventListener("change", function () { commit(); });
+      el.addEventListener("change", function () {
+        commit();
+        // The tool box decides the warning line under it (CR-35), so a committed change
+        // repaints this panel. Only on `change` (blur or Enter), never on `input`: a live
+        // repaint would rebuild the field and take the caret away mid-word.
+        if (/\.config\.tool$/.test(el.getAttribute("data-path") || "")) paintInspector();
+      });
+    });
+    // The tool picker (CR-35) writes the same path as the box, then repaints so the box
+    // shows the chosen name and the warning line is current. Typing in the box remains
+    // the free-text path and never steals the caret.
+    host.querySelectorAll("[data-tool-pick]").forEach(function (el) {
+      el.addEventListener("change", function () {
+        applyPath("node." + el.getAttribute("data-tool-pick") + ".config.tool", el.value);
+        commit();
+        paintInspector();
+      });
     });
   }
   function applyPath(path, value) {
@@ -851,7 +899,14 @@
       html += field("On error", '<select data-path="node.' + n.id + '.config.onError.policy">' + opt(["stop", "skip", "route"], (c.onError && c.onError.policy) || "stop") + "</select>");
       html += '<div class="field"><label class="check"><input type="checkbox" data-path="node.' + n.id + '.config.needsApproval" ' + (c.needsApproval ? "checked" : "") + " /> Needs approval before it runs</label></div>";
     } else if (n.type === "tool") {
-      html += field("Tool", input("node." + n.id + ".config.tool", c.tool || ""));
+      var placeholder = c.tool && !knownTool(c.tool);
+      html += field(
+        "Tool",
+        toolPicker(n.id, c.tool || ""),
+        placeholder
+          ? '"' + c.tool + '" is not a tool BeeZilla has, so a run will refuse this step. It still saves, with a warning.'
+          : "Pick a tool, or type a name. The box is the value; the list is a shortcut."
+      );
       html += field("Args (JSON: name → binding or literal)", '<textarea data-path="node.' + n.id + '.config.args">' + esc(JSON.stringify(c.args || {})) + "</textarea>");
       html += field("Output name", input("node." + n.id + ".config.output.name", (c.output && c.output.name) || ""));
       html += '<div class="row2">' + field("Timeout (s)", '<input type="number" data-path="node.' + n.id + '.config.timeoutSec" value="' + esc(c.timeoutSec || 120) + '" />') + field("Retries", '<input type="number" data-path="node.' + n.id + '.config.retries" value="' + esc(c.retries || 0) + '" />') + "</div>";

@@ -41,6 +41,7 @@ import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
 import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
+import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
 
 /**
  * always: every tool turn. draft: once the brief is complete or the owner asked for the file.
@@ -457,6 +458,33 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     cost: "metered",
     sideEffects: "starts-work",
     withheldReason: "this turn isn't asking for software to be made or changed.",
+  },
+  // ── Orchestrate steps (CR-35) — declared, never offered to a chat turn ──
+  // The run executor (35b) is their first caller, so they live in orchTools.ts where
+  // the step table can see them. `offered: false` keeps every chat turn exactly as it
+  // was: offeredTools() filters on `offered`, and refusalFor() now names the reason in
+  // plain words instead of calling a real tool unknown.
+  {
+    name: "save_draft",
+    schema: SAVE_DRAFT_TOOL,
+    gate: "draft",
+    offered: false,
+    timeoutMs: 10_000,
+    maxResultBytes: 2_000,
+    cost: "free",
+    sideEffects: "writes-account",
+    withheldReason: "a draft is saved by an Orchestrate step; on a chat turn the reply is the draft.",
+  },
+  {
+    name: "add_idea_board_card",
+    schema: ADD_IDEA_BOARD_CARD_TOOL,
+    gate: "always",
+    offered: false,
+    timeoutMs: 6_000,
+    maxResultBytes: 2_000,
+    cost: "free",
+    sideEffects: "writes-account",
+    withheldReason: "a flow step appends the card; on a chat turn cards are drawn on the board itself.",
   },
 ];
 
