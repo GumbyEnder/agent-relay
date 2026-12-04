@@ -553,15 +553,24 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const arrowOut = reconcileQuoteDraft(arrow, OWNER_TEXT);
   assert.match(arrowOut.text, /\$500\.00/, "the arrow extension was removed");
   assert.match(arrowOut.text, /\$900\.00/, "the total was removed");
-  // A blank total row is NOT filled by the repair: the check warns instead. The
-  // fill invented wrong totals twice ($20,900 and $412.50) by guessing what a
-  // row's figure meant, and a wrong number in the table is worse than a gap the
-  // owner is told about.
+  // A blank total row is filled from the table's own traced extensions — never
+  // from a guess. An earlier fill invented $20,900.00 (a unit-price row plus its
+  // extended row) and $412.50 (a unit price read as an amount); both shapes are
+  // pinned below, and the fill refuses a column that holds an untraced figure.
   const blank = arrow.replace("$900.00 (ex VAT) | $826.00 (inc VAT)", "(ex VAT) | (inc VAT)");
   const left = reconcileQuoteDraft(blank, OWNER_TEXT);
-  assert.noMatch(left.text, /\$900\.00/, "the repair invented a total");
-  const totalsCheck = quoteComparisonChecks(left.text, OWNER_TEXT).find((c) => c.id === "computed_totals")!;
-  assert.ok(totalsCheck.verdict !== "verified", "a missing total passed as clean");
+  assert.match(left.text, /\$900\.00/, "the blank total was not filled from the traced column");
+  assert.match(left.text, /\$826\.00/, "the blank total was not filled from the traced column");
+  assert.match(left.text, /The table's own figures add up to \$900\.00/, "the fill's arithmetic was not named as a decision");
+  assert.match(left.text, /The table's own figures add up to \$826\.00/, "the fill's arithmetic was not named as a decision");
+  // The filled total must be idempotent: a second pass (approve re-runs the
+  // repair) may not read its own output as an unsourced figure and delete it.
+  assert.equal(reconcileQuoteDraft(left.text, OWNER_TEXT).text, left.text, "the fill is not idempotent");
+  // An untraced row blocks the fill: the repair does not guess a total.
+  const blocked = blank.replace("$400.00", "$1,234.00");
+  const blockedOut = reconcileQuoteDraft(blocked, OWNER_TEXT);
+  assert.noMatch(blockedOut.text, /1,234\.00/, "an unsourced row figure survived");
+  assert.noMatch(blockedOut.text, /\$900\.00/, "a total was filled over an untraced row");
   // A table with BOTH a unit-price row and an extended row must not count the
   // same money twice: Pippin bounced a "$20,900.00" total for a $900.00 quote.
   const dual = [
@@ -575,6 +584,137 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const dualOut = reconcileQuoteDraft(dual, OWNER_TEXT);
   assert.noMatch(dualOut.text, /20,900|20900/, "a doubled total was invented");
   assert.match(dualOut.text, /\$500\.00/, "the extended row was removed");
+
+  // The contradictory walk's own table, which Pippin bounced at 3e6ee4ae: one
+  // "Qty / Unit" column, an equals-sign extension, a freight conflict on one
+  // line, a Total row that names both freight figures but shows no money, and
+  // per-sheet costs written as divisions. The repair must keep every figure the
+  // document computed, show both totals, and call none of it unsourced.
+  const conflictOwner =
+    "Compare two quotes for 40 sheets of 3mm steel plate. Acme quoted $12.50 per sheet and $400 freight, " +
+    "but their email also said $450 for freight; ex VAT, valid 30 days, payment on completion. " +
+    "Boreal quoted $11.90 per sheet and $350 freight, inc VAT, valid until 15 March, 50% deposit, delivery in 5 weeks. " +
+    "Acme delivers in 3 weeks. What matters most is price and delivery time.";
+  const contradictory = [
+    "| Item | Qty / Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| 3mm steel plate | 40 sheets | $12.50/sheet = $500.00 | $11.90/sheet = $476.00 | Acme quote; Boreal quote |",
+    "| Freight | 1 delivery | $400.00 (quote) — but $450.00 in Acme's email ⚠ conflict | $350.00 | Acme quote & email; Boreal quote |",
+    "| **Total** | 40 sheets delivered | at $400 freight · at $450 freight — *ex VAT* | — *inc VAT* | computed from the figures above |",
+    "| Delivered cost per sheet | 1 sheet | $900.00 / 40 = $22.50 at $400 freight · $950.00 / 40 = $23.75 at $450 freight | $826.00 / 40 = $20.65 | computed |",
+  ].join("\n");
+  const conflictOut = reconcileQuoteDraft(contradictory, conflictOwner);
+  for (const figure of ["$500.00", "$476.00", "$900.00", "$950.00", "$826.00", "$22.50", "$23.75", "$20.65"]) {
+    assert.ok(conflictOut.text.includes(figure), `${figure} was removed from the document`);
+  }
+  assert.noMatch(conflictOut.text, /showed (?:500|476|900|950|826|22\.5|23\.75|20\.65)\b/, "arithmetic was called an invention");
+  assert.match(
+    conflictOut.text,
+    /\$900\.00\*\* at \$400\.00 freight · \*\*\$950\.00\*\* at \$450\.00 freight/,
+    "both conflicting totals were not shown",
+  );
+  assert.match(conflictOut.text, /\$826\.00\*\* \*\(inc VAT\)\*/, "the Boreal total was not shown with its basis");
+  assert.equal(
+    reconcileQuoteDraft(conflictOut.text, conflictOwner).text,
+    conflictOut.text,
+    "the contradictory walk's repair is not idempotent",
+  );
+
+  // The complete walk at the next head wrote its plate subtotal as "$500.00 (40
+  // × $12.50)" and left the Total row with the working in brackets and no
+  // figure. Result-first arithmetic is the same claim as result-last, so the
+  // column still plans a total.
+  const reversed = [
+    "| Item | Quantity & unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| Steel plate, 3mm | 40 sheets | $12.50 per sheet | $11.90 per sheet | Acme quote; Boreal quote |",
+    "| Plate subtotal (computed) | 40 sheets | $500.00 (40 × $12.50) | $476.00 (40 × $11.90) | Computed from quoted unit prices |",
+    "| Freight | 1 lot | $400.00 | $350.00 | Acme quote; Boreal quote |",
+    "| **Total (computed)** | 40 sheets + freight | ** ex VAT** (40 × $12.50 + $400) | ** inc VAT** (40 × $11.90 + $350) | Computed |",
+  ].join("\n");
+  const reversedOut = reconcileQuoteDraft(reversed, conflictOwner);
+  assert.match(reversedOut.text, /Plate subtotal \(computed\) \| 40 sheets \| \$500\.00 \(40 × \$12\.50\)/, "the result-first extension was removed");
+  assert.match(reversedOut.text, /\$900\.00/, "the result-first column did not plan a total");
+  assert.match(reversedOut.text, /\$826\.00/, "the result-first column did not plan a total");
+
+  // The next walk's table wrote the working in yet another order — "$12.50/sheet
+  // → 40 × $12.50 = $500.00" — and the totals row as "$500.00 + $400.00 =".
+  // Every figure there is the owner's or arithmetic over them, so all of it
+  // stays and the row contributes its answer once.
+  const ordered = [
+    "| # | Item | Qty | Unit | Acme | Source | Boreal | Source |",
+    "|---|------|-----|------|------|--------|--------|--------|",
+    "| 1 | Steel plate, 3mm | 40 | sheets | $12.50/sheet → 40 × $12.50 = $500.00 | Acme quote | $11.90/sheet → 40 × $11.90 = $476.00 | Boreal quote |",
+    "| 2 | Freight | 1 | lot | $400.00 | Acme quote | $350.00 | Boreal quote |",
+    "|  | **Total (computed)** |  |  | $500.00 + $400.00 = $900.00 | computed | $476.00 + $350.00 = $826.00 | computed |",
+  ].join("\n");
+  const orderedOut = reconcileQuoteDraft(ordered, conflictOwner);
+  for (const figure of ["$500.00", "$476.00", "$900.00", "$826.00"]) {
+    assert.ok(orderedOut.text.includes(figure), `${figure} was removed from the document`);
+  }
+  assert.noMatch(orderedOut.text, /the draft showed (?:500|476|900|826)\b/, "arithmetic over the owner's own quantity was called an invention");
+  // The unit price repeated in trailing working must not be summed with the
+  // freight: that produced a $412.50 total on a live walk.
+  const echoed = [
+    "| Item | Qty / Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| Steel plate, 3mm | 40 sheets | $12.50/sheet → **$500.00** (computed: 40 × $12.50) | $11.90/sheet → **$476.00** (computed: 40 × $11.90) | quotes |",
+    "| Freight | 1 lot | **$400.00** per the quote — but the email says **$450.00** | **$350.00** | quotes |",
+    "| **Total** | 40 sheets + freight | (ex VAT) | (inc VAT) | computed |",
+  ].join("\n");
+  const echoedOut = reconcileQuoteDraft(echoed, conflictOwner);
+  assert.noMatch(echoedOut.text, /412\.50|361\.90/, "the unit price was summed with the freight");
+  assert.match(echoedOut.text, /\$900\.00/, "the Acme total was not computed from the extension");
+  assert.match(echoedOut.text, /\$950\.00/, "the Acme total at the second freight figure was not computed");
+  assert.match(echoedOut.text, /\$826\.00/, "the Boreal total was not computed from the extension");
+
+  // The contradictory walk's summary table: one supplier per row, totals left
+  // "Not stated" while the prose uses them, and label columns ("Computation",
+  // "Tax basis") that are not quotes the owner sent.
+  const summary = [
+    "| Item | Qty | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| 3mm steel plate | 40 | sheet | $12.50/sheet → $500.00 | $11.90/sheet → $476.00 | Acme quote / Boreal quote |",
+    "| Freight | 1 | lot | $400.00 — but $450.00 in Acme's email | $350.00 | Acme quote / Boreal quote |",
+    "",
+    "| Supplier | Total | Computation | Tax basis |",
+    "| --- | --- | --- | --- |",
+    "| Acme (freight at $400) | Not stated | 500 + 400 | ex VAT |",
+    "| Acme (freight at $450) | Not stated | 500 + 450 | ex VAT |",
+    "| Boreal | Not stated | 476 + 350 | inc VAT |",
+  ].join("\n");
+  const summaryOut = reconcileQuoteDraft(summary, conflictOwner);
+  assert.match(summaryOut.text, /Acme \(freight at \$400\) \| \*\*\$900\.00\*\* \(computed\)/, "the $400 summary row was not filled");
+  assert.match(summaryOut.text, /Acme \(freight at \$450\) \| \*\*\$950\.00\*\* \(computed\)/, "the $450 summary row was not filled");
+  assert.match(summaryOut.text, /Boreal \| \*\*\$826\.00\*\* \(computed\)/, "the Boreal summary row was not filled");
+  assert.noMatch(summaryOut.text, /compared (?:Computation|Tax basis)/, "a label column was called a supplier quote");
+  assert.equal(
+    reconcileQuoteDraft(summaryOut.text, conflictOwner).text,
+    summaryOut.text,
+    "the summary fill is not idempotent",
+  );
+
+  // The owner's own open-decision bullet already names the pair; a repair note
+  // for it produced three copies and a truncated subject on a live walk. The
+  // chat's closing question is not part of the document either.
+  const bullet = [
+    "| Item | Qty / Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- |",
+    "| Freight | 1 lot | $400.00 or $450.00 | $350.00 | quotes |",
+    "",
+    "**Open decisions to settle before choosing:**",
+    "1. Acme freight: $400 or $450 — confirm which applies.",
+    "",
+    "Still open, whenever you're ready: I can ask a few questions before I start, or just go for it — which do you prefer?",
+  ].join("\n");
+  const bulletOut = reconcileQuoteDraft(bullet, conflictOwner);
+  assert.noMatch(bulletOut.text, /carries both 400 and 450 for -/, "a truncated subject was written into the decisions");
+  assert.noMatch(bulletOut.text, /Still open, whenever/, "chat chatter was left in the document");
+  assert.match(bulletOut.text, /Acme freight: \$400 or \$450/, "the owner's own decision line was removed");
+
+  // The recipe itself must forbid the invented tax rate the complete walk used.
+  const quoteRecipe = getRecipe("quote-comparison")!;
+  assert.match((quoteRecipe.outputContract ?? []).join(" "), /never assume a tax rate/i);
 
   // A percentage of a quoted total is arithmetic ("50% deposit" of $826).
   const deposit = [

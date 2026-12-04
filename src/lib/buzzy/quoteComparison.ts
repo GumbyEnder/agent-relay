@@ -117,7 +117,7 @@ function parseTables(draft: string): DocTable[] {
 }
 
 const LABEL_WORDS =
-  /^(?:item|description|what|line|product|service|supplier|vendor|quantity|qty|unit|units|basis|notes?|source|quote(?:\s*(?:ref|no|id))?|total|landed(?:\s+cost)?|subtotal|difference|delta|comparison|verdict|recommendation|criteria|per|each|price|cost|amount|lead\s*time|delivery|tax|validity|payment|terms?)$/i;
+  /^(?:item|description|what|line|product|service|supplier|vendor|quantity|qty|unit|units|basis|notes?|source|quote(?:\s*(?:ref|no|id))?|total|landed(?:\s+cost)?|subtotal|difference|delta|comparison|verdict|recommendation|criteria|per|each|price|cost|amount|lead\s*time|delivery|tax(?:\s*basis)?|validity|payment|terms?|computation|computed|calculation|calculated|working|worked|method|check(?:ed)?|verification|confidence)$/i;
 
 function looksHeaded(cells: string[]): boolean {
   const named = cells.filter((c) => c && LABEL_WORDS.test(c.replace(/[*_`]/g, "").replace(/\(source[^)]*\)/gi, "").trim()));
@@ -139,7 +139,7 @@ function headerName(cell: string): string {
 }
 
 const NOT_A_SUPPLIER =
-  /^(?:item|description|what|quantity|qty|unit|units|basis|notes?|source|total|landed(?:\s+cost)?|subtotal|difference|delta|comparison|verdict|recommendation|criteria|price|cost|amount|price\s*&\s*source)$/i;
+  /^(?:item|description|what|quantity|qty|unit|units|basis|notes?|source|total|landed(?:\s+cost)?|subtotal|difference|delta|comparison|verdict|recommendation|criteria|price|cost|amount|price\s*&\s*source|computation|computed|calculation|calculated|working|worked|method|check(?:ed)?|verification|confidence|tax(?:\s*basis)?)$/i;
 
 /**
  * A header that is only label words joined together — "Quantity & Unit",
@@ -240,7 +240,12 @@ const NOT_COMPARABLE_RE = /not\s+comparable/i;
 
 // ── C1: comparable basis ────────────────────────────────────────────────
 
-const QTY_LABEL_RE = /^(?:quantity|qty)$/i;
+// A live walk wrote one "Qty / Unit" column ("40 sheets"). Reading only a bare
+// "Qty" header left the quantity null, so unit price × quantity never traced,
+// the strip pass deleted the document's own extensions, and the Total row came
+// out empty while the prose still used $900.00. Treat the combined label as the
+// quantity column too.
+const QTY_LABEL_RE = /^(?:quantity|qty)(?:\s*[/&+-]\s*units?)?$/i;
 const UNIT_LABEL_RE = /^(?:unit|uom|units)$/i;
 
 /**
@@ -472,6 +477,41 @@ function ownerNumberSet(ownerText: string): Set<number> {
       for (let k = j + 1; k < Math.min(vals.length, 14); k++) {
         set.add(Math.round((vals[i] + vals[j] + vals[k]) * 100) / 100);
       }
+    }
+  }
+  // A quantity the owner stated ("40 sheets") is a multiplier, not a money
+  // figure. Without this, 40 × $12.50 = $500 was read as an invention and the
+  // repair deleted the document's own extensions (three live walks in a row
+  // wrote their working and watched it disappear).
+  const quantities = new Set<number>();
+  for (const m of ownerText.matchAll(
+    /(\d{1,6}(?:\.\d+)?)\s*(?:sheets?|units?|pieces?|items?|kg|kilograms?|kilos?|tonnes?|tons?|litres?|liters?|metres?|meters?|pallets?|boxes?|cases?|rolls?|packs?|lots?|hours?|days?|weeks?)/gi,
+  )) {
+    const q = Number(m[1]);
+    if (q > 1 && q <= 1_000_000) quantities.add(q);
+  }
+  if (quantities.size) {
+    const products: number[] = [];
+    for (const q of quantities) {
+      for (const v of vals) {
+        const p = Math.round(q * v * 100) / 100;
+        if (p > 0) {
+          set.add(p);
+          products.push(p);
+        }
+      }
+    }
+    const sums: number[] = [];
+    for (const p of products) {
+      for (const v of vals) {
+        const s = Math.round((p + v) * 100) / 100;
+        set.add(s);
+        sums.push(s);
+      }
+    }
+    // A per-unit figure the document derives from its own total ("$900 / 40").
+    for (const value of [...products, ...sums]) {
+      for (const q of quantities) set.add(Math.round((value / q) * 100) / 100);
     }
   }
   return set;
@@ -1013,6 +1053,25 @@ function shownProduct(cell: string, traced: Set<number>): number | null {
   return Math.round(value * 100) / 100;
 }
 
+/**
+ * "$500.00 (40 × $12.50)": the extension written with the result first and its
+ * working in brackets. A live complete walk wrote its plate subtotal this way;
+ * the tracer saw two figures and no arithmetic, so the column would plan no
+ * total and the Total row stayed blank.
+ */
+function shownProductReversed(cell: string, traced: Set<number>): number | null {
+  const m = cell.match(
+    /([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)\s*\(\s*(\d[\d,]*(?:\.\d+)?)\s*(?:×|x|\*)\s*([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)\s*\)/,
+  );
+  if (!m) return null;
+  const result = toNumber(m[1]);
+  const qty = toNumber(m[2]);
+  const unit = toNumber(m[3]);
+  if (result === null || qty === null || unit === null) return null;
+  if (!traced.has(Math.round(unit * 100) / 100)) return null;
+  return Math.abs(Math.round(qty * unit * 100) / 100 - result) < 0.005 ? Math.round(result * 100) / 100 : null;
+}
+
 function shownSum(cell: string, traced: Set<number>): number | null {
   const result = cell.match(/=\s*\**\s*([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)/);
   if (!result) return null;
@@ -1031,17 +1090,39 @@ function shownSum(cell: string, traced: Set<number>): number | null {
  * "$12.50/sheet → $500.00": the row's own extension, with the quantity in the
  * table's Qty column. Unit price × quantity is the arithmetic the comparison
  * exists for, so the answer is traced when the unit price is and the product
- * comes out. The arrow is what a live model used instead of "× 40 =".
+ * comes out. The arrow is what a live model used instead of "× 40 ="; a later
+ * contradictory walk wrote "$12.50/sheet = $500.00" with the quantity only in
+ * the Qty column, so an equals sign is the same claim.
  */
 function shownExtension(cell: string, qty: number | null, traced: Set<number>): number | null {
   if (qty === null || qty <= 1) return null;
-  if (!/→|->|=>/.test(cell)) return null;
+  if (!/→|->|=>|=/.test(cell)) return null;
   const nums = moneyIn(cell).map((n) => Math.round(n * 100) / 100);
   if (nums.length !== 2) return null;
   const [unit, extended] = nums;
   if (!traced.has(unit)) return null;
   if (Math.abs(Math.round(unit * qty * 100) / 100 - extended) > 0.005) return null;
   return extended;
+}
+
+/**
+ * "$900.00 / 40 = $22.50": a per-unit figure the document derived from its own
+ * traced total. The divisor is written in the cell, so the table's quantity
+ * column is not needed. Pippin bounced an empty "Delivered cost per sheet" row
+ * left behind when a removal pass took the division's operands with it.
+ */
+function shownQuotient(cell: string, traced: Set<number>): number | null {
+  const m = cell.match(
+    /([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)\s*[/÷]\s*(\d[\d,]*(?:\.\d+)?)\s*=\s*\**\s*([$£€¥]?\s?\d[\d,]*(?:\.\d+)?)/,
+  );
+  if (!m) return null;
+  const dividend = toNumber(m[1]);
+  const divisor = toNumber(m[2]);
+  const value = toNumber(m[3]);
+  if (dividend === null || divisor === null || value === null || divisor === 0) return null;
+  if (!traced.has(Math.round(dividend * 100) / 100)) return null;
+  const quotient = Math.round((dividend / divisor) * 100) / 100;
+  return Math.abs(quotient - value) < 0.005 ? Math.round(value * 100) / 100 : null;
 }
 
 /**
@@ -1191,6 +1272,368 @@ function tidy(text: string): string {
 }
 
 /**
+ * A row downstream of the total is not a contributor to it: "Delivered cost per
+ * sheet" is the total divided by the quantity, and counting it as a line would
+ * double the money.
+ */
+const DERIVED_ROW_RE =
+  /\b(?:delivered|landed|effective|unit|per[- ]?(?:sheet|unit|item))\s*cost\b|\bcost\s+per\s+(?:sheet|unit|item)\b|\b(?:difference|delta|gap)\b/i;
+
+interface ColumnPlan {
+  index: number;
+  name: string;
+  symbol: string;
+  figures: RowFigure[];
+  quantities: Array<number | null>;
+  /** Two figures the owner left in conflict on one line, kept as alternatives. */
+  alternatives: number[];
+  altLabel: string | null;
+}
+
+/** Every headed pipe table in a line array, with its total row located. */
+function tableBlocks(lines: string[]): Array<{ start: number; end: number; header: string[]; totalAt: number }> {
+  const out: Array<{ start: number; end: number; header: string[]; totalAt: number }> = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (!/^\s*\|/.test(lines[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) i++;
+    const end = i;
+    const header = splitRow(lines[start]);
+    if (looksHeaded(header)) {
+      let totalAt = -1;
+      for (let k = start + 1; k <= end; k++) {
+        const cells = splitRow(lines[k]);
+        if (cells.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+        if (cells.some((c) => TOTAL_LABEL_RE.test(c.replace(/[*_`]/g, "").trim()))) {
+          totalAt = k;
+          break;
+        }
+      }
+      if (totalAt > start) out.push({ start, end, header, totalAt });
+    }
+    i++;
+  }
+  return out;
+}
+
+/**
+ * What each supplier column adds up to, from the table's own rows. Only figures
+ * that are already traced contribute; one row that keeps two conflicting
+ * figures yields one total per figure, because picking one would assert a fact
+ * the owner has not settled.
+ */
+function planTotals(lines: string[], start: number, end: number, totalAt: number, traced: Set<number>): ColumnPlan[] {
+  const header = splitRow(lines[start]);
+  const suppliers = supplierColumns({ header, rows: [], lines: [] });
+  const qtyIdx = header.findIndex((c) => QTY_LABEL_RE.test(headerName(c)));
+  const plans: ColumnPlan[] = [];
+  for (const col of suppliers) {
+    const figures: RowFigure[] = [];
+    const quantities: Array<number | null> = [];
+    const alternatives: number[] = [];
+    let altLabel: string | null = null;
+    let symbol = "$";
+    let ok = true;
+    for (let k = start + 1; k <= end && ok; k++) {
+      if (k === totalAt) continue;
+      const rc = splitRow(lines[k]);
+      if (rc.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+      const item = (rc[0] ?? "").replace(/[*_`]/g, "").trim();
+      const cell = rc[col.index] ?? "";
+      const toks = moneyTokens(cell);
+      if (!toks.length) continue;
+      if (DERIVED_ROW_RE.test(item)) continue;
+      const sym = (toks[0].text.match(/[$£€¥]/) ?? [])[0];
+      if (sym) symbol = sym;
+      const qty = qtyIdx >= 0 ? toNumber((rc[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
+      const shown =
+        shownProduct(cell, traced) ??
+        shownProductReversed(cell, traced) ??
+        shownSum(cell, traced) ??
+        shownExtension(cell, qty, traced) ??
+        shownPercent(cell, traced) ??
+        shownQuotient(cell, traced);
+      if (shown !== null) {
+        figures.push({ kind: "extended", value: shown });
+        quantities.push(qty);
+        continue;
+      }
+      const vals = toks.map((t) => Math.round(t.n * 100) / 100);
+      if (
+        vals.length === 2 &&
+        /⚠|\bconflict\b|\bbut\b|\bvs\.?\b|\balso\s+said\b|\bor\b/i.test(cell) &&
+        vals.every((v) => traced.has(v))
+      ) {
+        if (alternatives.length) {
+          ok = false;
+          break;
+        }
+        alternatives.push(...vals);
+        altLabel = item || null;
+        continue;
+      }
+      if (vals.length === 1 && traced.has(vals[0])) {
+        figures.push(rowFigure(cell, item, traced, qty) ?? { kind: "amount", value: vals[0] });
+        quantities.push(qty);
+        continue;
+      }
+      // Working in any order: "$12.50/sheet → $500.00 (computed: 40 × $12.50)"
+      // is three figures, all the owner's or arithmetic over them. The row's
+      // answer is the largest of them — the extension, not the unit price it
+      // was multiplied from (summing $12.50 with $400 produced $412.50, which
+      // Pippin bounced).
+      if (vals.length > 1 && vals.every((v) => traced.has(v))) {
+        figures.push({ kind: "extended", value: Math.max(...vals) });
+        quantities.push(qty);
+        continue;
+      }
+      ok = false;
+      break;
+    }
+    if (!ok || (!figures.length && !alternatives.length)) continue;
+    plans.push({ index: col.index, name: col.name, symbol, figures, quantities, alternatives, altLabel });
+  }
+  return plans;
+}
+
+/**
+ * A total the document already shows is arithmetic too. Without this, the
+ * second pass (approve re-runs the repair) reads its own computed total as an
+ * unsourced figure and deletes it — the repair has to be idempotent.
+ */
+function traceExistingTotals(draft: string, traced: Set<number>): void {
+  const lines = draft.split(/\n/);
+  for (const block of tableBlocks(lines)) {
+    const cells = splitRow(lines[block.totalAt]);
+    for (const plan of planTotals(lines, block.start, block.end, block.totalAt, traced)) {
+      const tokens = moneyIn(cells[plan.index] ?? "");
+      if (!tokens.length) continue;
+      const base = columnSum(plan.figures, plan.quantities);
+      const allowed = plan.alternatives.length
+        ? plan.alternatives.map((a) => Math.round((base + a) * 100) / 100)
+        : [Math.round(base * 100) / 100];
+      for (const t of tokens) {
+        if (allowed.some((a) => Math.abs(a - Math.round(t * 100) / 100) < 0.005)) traced.add(Math.round(t * 100) / 100);
+      }
+    }
+  }
+}
+
+/**
+ * A blank total row is filled only from figures the table has already proven:
+ * the sum of a column's traced, clearly labelled line extensions. Pippin
+ * bounced a document whose Total row said "at $400 freight · at $450 freight"
+ * and no money at all, while the prose used $900.00/$950.00. The arithmetic is
+ * named in the open decisions, so it is a calculation the owner can check, not
+ * an assertion.
+ */
+function fillBlankTotals(draft: string, traced: Set<number>): { text: string; notes: string[]; filled: number } {
+  const lines = draft.split(/\n/);
+  const notes: string[] = [];
+  let filled = 0;
+  for (const block of tableBlocks(lines)) {
+    const cells = splitRow(lines[block.totalAt]);
+    let changed = false;
+    for (const plan of planTotals(lines, block.start, block.end, block.totalAt, traced)) {
+      const base = columnSum(plan.figures, plan.quantities);
+      const totals = plan.alternatives.length
+        ? plan.alternatives.map((a) => Math.round((base + a) * 100) / 100)
+        : [Math.round(base * 100) / 100];
+      if (!totals.length || totals.some((t) => !(t > 0))) continue;
+      // "Blank" means the cell does not show the total the table produces. A
+      // cell that names the conflicting inputs ("at $400 freight · at $450
+      // freight") is still blank; a cell that already shows $900.00 is done.
+      const shownTokens = moneyIn(cells[plan.index] ?? "");
+      if (shownTokens.some((t) => totals.some((x) => Math.abs(x - Math.round(t * 100) / 100) < 0.005))) continue;
+      const money = (n: number) =>
+        `${plan.symbol}${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const body = plan.alternatives.length
+        ? plan.alternatives
+            .map((a, i) => `**${money(totals[i])}** at ${money(a)}${plan.altLabel ? " " + plan.altLabel.toLowerCase() : ""}`)
+            .join(" · ")
+        : `**${money(totals[0])}**`;
+      const current = cells[plan.index] ?? "";
+      const taxMatch =
+        current.match(/\(([^)]*(?:vat|tax|gst)[^)]*)\)/i) ?? current.match(/\b((?:ex|inc)[- ]?vat)\b/i);
+      const tax = taxMatch ? taxMatch[1] : null;
+      cells[plan.index] = tax ? `${body} *(${tax})*` : `${body} (computed)`;
+      for (const t of totals) traced.add(t);
+      notes.push(
+        `- [To settle (price): the total row had no figure for ${plan.name}. The table's own figures add up to ${totals
+          .map(money)
+          .join(" / ")}, which is now shown as computed — confirm it against the quote.]`,
+      );
+      filled++;
+      changed = true;
+    }
+    if (changed) lines[block.totalAt] = "| " + cells.join(" | ") + " |";
+  }
+  return { text: lines.join("\n"), notes: unique(notes), filled };
+}
+
+/** Every figure in a cell, or the arithmetic written beside it, traced. */
+function traceCellArithmetic(
+  cell: string,
+  traced: Set<number>,
+  qty: number | null,
+): { ok: boolean; values: number[] } {
+  if (CONVERSION_SHOWN_RE.test(cell)) return { ok: true, values: [] };
+  const segments = cell.split(/\s*(?:·|;)\s*/).filter((s) => s.trim());
+  const values: number[] = [];
+  let ok = true;
+  for (const seg of segments) {
+    const toks = moneyTokens(seg);
+    if (!toks.length) continue;
+    const shown =
+      shownProduct(seg, traced) ??
+      shownProductReversed(seg, traced) ??
+      shownSum(seg, traced) ??
+      shownExtension(seg, qty, traced) ??
+      shownPercent(seg, traced) ??
+      shownQuotient(seg, traced);
+    if (shown !== null) {
+      values.push(shown);
+      continue;
+    }
+    const vals = toks.map((t) => Math.round(t.n * 100) / 100);
+    // A conflict pair the owner left open keeps both figures; neither is invented.
+    if (vals.every((v) => traced.has(v))) {
+      values.push(...vals);
+      continue;
+    }
+    ok = false;
+  }
+  return { ok, values };
+}
+
+/**
+ * A supplier-per-row totals table ("| Supplier | Total |") is the same document's
+ * totals in another shape — and a live contradictory walk wrote "Not stated" in
+ * it while the prose used $900.00/$950.00. The values are computed from the
+ * comparison table's own plan, and a row that names one of two conflicting
+ * figures ("Acme (freight at $400)") takes the matching total.
+ */
+const SUMMARY_HEAD_RE = /^(?:supplier|vendor|quote)$/i;
+const SUMMARY_VALUE_RE = /^(?:total|amount|computed|computation|final|price|cost)$/i;
+
+function fillSupplierSummary(draft: string, traced: Set<number>): { text: string; notes: string[]; filled: number } {
+  const lines = draft.split(/\n/);
+  const notes: string[] = [];
+  let filled = 0;
+  const findTotal = (start: number, end: number): number => {
+    for (let k = start + 1; k <= end; k++) {
+      const cells = splitRow(lines[k]);
+      if (cells.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+      if (cells.some((c) => TOTAL_LABEL_RE.test(c.replace(/[*_`]/g, "").trim()))) return k;
+    }
+    return -1;
+  };
+  let plans: ColumnPlan[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (!/^\s*\|/.test(lines[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) i++;
+    const end = i;
+    const header = splitRow(lines[start]);
+    if (looksHeaded(header) && supplierColumns({ header, rows: [], lines: [] }).length >= 2) {
+      const p = planTotals(lines, start, end, findTotal(start, end), traced);
+      if (p.length > plans.length) plans = p;
+    }
+    i++;
+  }
+  if (!plans.length) return { text: draft, notes: [], filled: 0 };
+  i = 0;
+  while (i < lines.length) {
+    if (!/^\s*\|/.test(lines[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) i++;
+    const end = i;
+    const header = splitRow(lines[start]);
+    if (header.length >= 2 && SUMMARY_HEAD_RE.test(headerName(header[0] ?? ""))) {
+      const valIdx = header.findIndex((c, idx) => idx > 0 && SUMMARY_VALUE_RE.test(headerName(c)));
+      if (valIdx > 0) {
+        for (let k = start + 1; k <= end; k++) {
+          const cells = splitRow(lines[k]);
+          if (cells.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
+          const current = (cells[valIdx] ?? "").replace(/[*_`]/g, "").trim();
+          const label = cells[0] ?? "";
+          const plan = plans.find(
+            (p) => label.toLowerCase().includes(p.name.toLowerCase()) ||
+              (p.name.split(/\s+/)[0].length >= 3 && label.toLowerCase().includes(p.name.split(/\s+/)[0].toLowerCase())),
+          );
+          if (!plan) continue;
+          const base = columnSum(plan.figures, plan.quantities);
+          const totals = plan.alternatives.length
+            ? plan.alternatives.map((a) => Math.round((base + a) * 100) / 100)
+            : [Math.round(base * 100) / 100];
+          if (!totals.length || totals.some((t) => !(t > 0))) continue;
+          if (current && !/^(?:not\s+stated|—|-|n\/a|none)$/i.test(current)) {
+            // A total already in the table (the model's, or this repair's own
+            // earlier pass) is arithmetic too: trace it so the strip pass does
+            // not delete the document's own answer on a second run.
+            for (const m of moneyIn(current)) {
+              if (totals.some((x) => Math.abs(x - Math.round(m * 100) / 100) < 0.005)) traced.add(Math.round(m * 100) / 100);
+            }
+            continue;
+          }
+          let value = totals[0];
+          if (plan.alternatives.length > 1) {
+            const pick = moneyIn(label).find((m) => plan.alternatives.some((a) => Math.abs(a - m) < 0.005));
+            const at = pick === undefined ? -1 : plan.alternatives.findIndex((a) => Math.abs(a - pick) < 0.005);
+            if (at < 0) continue;
+            value = totals[at];
+          }
+          const money = `${plan.symbol}${value.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`;
+          cells[valIdx] = `**${money}** (computed)`;
+          traced.add(value);
+          notes.push(
+            `- [To settle (price): the summary table said the total for ${label.replace(/[*_`]/g, "").trim()} was not stated. ` +
+              `The comparison table's own figures add up to ${money}, which is now shown as computed — confirm it against the quote.]`,
+          );
+          filled++;
+          lines[k] = "| " + cells.join(" | ") + " |";
+        }
+      }
+    }
+    i++;
+  }
+  return { text: lines.join("\n"), notes: unique(notes), filled };
+}
+
+/**
+ * The chat's closing question is not part of the deliverable. A live walk's
+ * document ended with "Still open, whenever you're ready: I can ask a few
+ * questions before I start, or just go for it — which do you prefer?", and
+ * Pippin bounced the document as incomplete. Only the tail is touched, and only
+ * a line that offers a conversation.
+ */
+function stripTrailingChatter(text: string): string {
+  const lines = text.split(/\n/);
+  const CHATTER =
+    /^(?:still\s+open[^.]*\b(?:prefer|let me know)\b|if you(?:'|’)d like\b|would you like me to\b|let me know if\b|i can (?:also )?ask\b|happy to\b|shall i\b)/i;
+  let end = lines.length;
+  while (end > 0 && !lines[end - 1].trim()) end--;
+  const before = end;
+  while (end > 0 && CHATTER.test(lines[end - 1].replace(/^[\s>*_-]+/, "").trim())) end--;
+  if (end === before) return text;
+  return lines.slice(0, end).join("\n").replace(/\s+$/, "");
+}
+
+/**
  * An invented price is removed, not softened. A figure survives only when the
  * owner supplied it or when it is arithmetic over their own numbers (unit price
  * × quantity, a sum of lines).
@@ -1221,9 +1664,11 @@ function stripInventedFigures(
         // own calculator output: trace the result and count it once.
         const shown =
           shownProduct(cell, traced) ??
+          shownProductReversed(cell, traced) ??
           shownSum(cell, traced) ??
           shownExtension(cell, qty, traced) ??
-          shownPercent(cell, traced);
+          shownPercent(cell, traced) ??
+          shownQuotient(cell, traced);
         if (shown !== null) {
           traced.add(shown);
           add(idx, qty, { kind: "extended", value: shown });
@@ -1248,21 +1693,31 @@ function stripInventedFigures(
       if (plain > 0) traced.add(plain);
     }
   }
-  const notes: string[] = [];
+  // A total the document already shows is arithmetic; a blank one is filled only
+  // from the table's traced extensions. Both run before any cell is judged, so
+  // the per-sheet divisions below trace against the totals they divide.
+  traceExistingTotals(draft, traced);
+  const filled = fillBlankTotals(draft, traced);
+  const summary = fillSupplierSummary(filled.text, traced);
+  const notes: string[] = [...filled.notes, ...summary.notes];
   let removed = 0;
-  const lines = draft.split(/\n/);
+  const lines = summary.text.split(/\n/);
   let inTable = false;
+  let qtyIdx = -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!/^\s*\|/.test(line)) {
       inTable = false;
+      qtyIdx = -1;
       continue;
     }
     if (!inTable) {
       inTable = true;
+      qtyIdx = splitRow(line).findIndex((c) => QTY_LABEL_RE.test(headerName(c)));
       continue; // header
     }
     const cells = splitRow(line);
+    const qty = qtyIdx >= 0 ? toNumber((cells[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
     let changed = false;
     const kept = cells.map((cell) => {
       // A cell that already shows a conversion carries a derived figure on
@@ -1285,6 +1740,12 @@ function stripInventedFigures(
       }
       const nums = moneyIn(cell);
       if (!nums.length) return cell;
+      // The cell's own working is checked as a whole: "$900.00 / 40 = $22.50 at
+      // $400 freight · $950.00 / 40 = $23.75" keeps both divisions, while a
+      // figure with nothing beside it still has to be traced.
+      const arithmetic = traceCellArithmetic(cell, traced, qty);
+      for (const v of arithmetic.values) traced.add(v);
+      if (arithmetic.ok) return cell;
       const inventions = nums.filter((n) => !traced.has(Math.round(n * 100) / 100));
       if (!inventions.length) return cell;
       changed = true;
@@ -1391,8 +1852,14 @@ function settleContradictoryPairs(draft: string): { text: string; notes: string[
   const lines = draft.split(/\n/);
   const notes: string[] = [];
   let changed = false;
+  let inDecisions = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    // The owner's own open-decisions list already names the pair; adding a note
+    // for a bullet inside it produced three copies of the same freight conflict
+    // and a truncated subject ("for - Acme: which freight figure applies ($4").
+    if (isOpenDecisionsHeading(line)) inDecisions = true;
+    if (inDecisions) continue;
     if (SETTLE_RE.test(line) || /see open decisions/i.test(line)) continue;
     // A pair inside one cell ("4,800 / 5,000"), or in one bullet.
     const cells = /^\s*\|/.test(line) ? splitRow(line) : [line];
@@ -1638,5 +2105,5 @@ export function reconcileQuoteDraft(
       .replace(/\*\*[ \t]*\*\*/g, "")
       .replace(/\*\*[ \t]*\n[ \t]*\*\*/g, ""),
   );
-  return { text: cleaned, settled };
+  return { text: stripTrailingChatter(cleaned), settled };
 }

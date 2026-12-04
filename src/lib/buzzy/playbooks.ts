@@ -129,7 +129,7 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     name: "a quote comparison",
     extraQuestions: QUOTE_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
     artifactHint:
-      ".docx comparison document plus an .xlsx via render_sheet: a comparison table with one row per item (quantity and unit), one column per supplier, and a source column naming each quote; each supplier's computed total; a missing-terms section (delivery, tax basis, validity, lead time, payment) that says \"Not stated in <quote>\" where a quote is silent; a recommendation with its stated basis; and the open decisions. No offer, no order, no supplier contact.",
+      ".docx comparison document plus an .xlsx via render_sheet: a comparison table with one row per item (quantity and unit), one column per supplier, and a source column naming each quote; each supplier's computed total; a missing-terms section (delivery, tax basis, validity, lead time, payment) that says \"Not stated in <quote>\" where a quote is silent; a recommendation with its stated basis; and the open decisions. Never assume a tax rate or a currency rate: if a quote is ex tax and the rate is not stated, say the like-for-like total cannot be computed and leave it open. No offer, no order, no supplier contact.",
     // The five checks the starter promises in prose, executable and warning —
     // they never block the owner's approval.
     checks: [
