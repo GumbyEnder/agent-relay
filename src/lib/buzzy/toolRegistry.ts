@@ -33,6 +33,7 @@ import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } fro
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
+import { OPEN_ITEM_TOOL } from "./openItem";
 import { WEB_SEARCH_TOOL } from "./search";
 import { READ_WEB_PAGE_TOOL } from "./webpage";
 import { GENERATE_MUSIC_TOOL } from "./music";
@@ -155,6 +156,21 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     offered: true,
     timeoutMs: 6000,
     maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "read-only",
+  },
+  {
+    // CR-36 — "open that contract": one item's own text, by id. Read-only, free, no
+    // egress. `always` because the tool itself is harmless; what keeps every ordinary
+    // chat turn streaming is the SURFACE rule in server.ts: it is offered only on a
+    // turn whose words ask to open or read an item (asksToOpenItem), because a
+    // non-empty tool list is what turns streaming off.
+    name: "open_item",
+    schema: OPEN_ITEM_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 16_000,
     cost: "free",
     sideEffects: "read-only",
   },

@@ -80,6 +80,15 @@ var BZOrchestration = (() => {
       runnable: true
     },
     {
+      // CR-36: it opens the person's own card, paper or Library document by id. A flow
+      // run has no board description and no job, so a step cannot name an item to open
+      // yet; listed so a flow naming it is refused in words, not called unknown.
+      name: "open_item",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it opens an item on the person's board or in their Library, and a run has no board to read."
+    },
+    {
       name: "calculate",
       scope: "read",
       runnable: true
