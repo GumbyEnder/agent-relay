@@ -558,6 +558,21 @@ ok("a cell that shows its working keeps its answer, and the total it feeds", () 
   const filled = reconcileQuoteDraft(blank, OWNER_TEXT);
   assert.match(filled.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the blank total row was not filled");
   assert.match(filled.text, /the total row had no figure for Acme/);
+  // A table with BOTH a unit-price row and an extended row must not count the
+  // same money twice: Pippin bounced a "$20,900.00" total for a $900.00 quote.
+  const dual = [
+    "| Item | Qty | Unit | Acme | Boreal | Source |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| plate unit price | 40 | sheets | $12.50 per sheet | $11.90 per sheet | Acme quote / Boreal quote |",
+    "| plate extended | 40 | sheets | $500.00 | $476.00 | computed |",
+    "| Freight | 1 | lot | $400.00 | $350.00 | Acme quote / Boreal quote |",
+    "| **Total** |  |  | (ex VAT) | (inc VAT) | computed |",
+  ].join("\n");
+  const dualOut = reconcileQuoteDraft(dual, OWNER_TEXT);
+  assert.match(dualOut.text, /\*\*\$900\.00\*\* \(ex VAT\)/, "the column total double-counted the extended row");
+  assert.match(dualOut.text, /\*\*\$826\.00\*\* \(inc VAT\)/, "the column total double-counted the extended row");
+  assert.noMatch(dualOut.text, /20,900|20900/, "a doubled total survived");
+
   // A percentage of a quoted total is arithmetic ("50% deposit" of $826).
   const deposit = [
     arrow,

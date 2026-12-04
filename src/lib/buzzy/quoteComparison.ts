@@ -1060,6 +1060,49 @@ function shownPercent(cell: string, traced: Set<number>): number | null {
 }
 
 /**
+ * One priced line, classified so a column adds up without counting the same
+ * money twice. A table that carries both a "unit price" row and an "extended"
+ * row for the same item put $20,900.00 in a total that is $900.00: the extended
+ * row was multiplied by the quantity a second time. Pippin bounced it.
+ */
+interface RowFigure {
+  kind: "extended" | "perunit" | "amount";
+  value: number;
+}
+
+function rowFigure(cell: string, item: string, traced: Set<number>): RowFigure | null {
+  const tokens = moneyTokens(cell);
+  if (tokens.length !== 1) return null;
+  const value = Math.round(tokens[0].n * 100) / 100;
+  if (!traced.has(value)) return null;
+  const label = `${item} ${cell}`;
+  if (/\bextended\b|\bline\s+total\b/i.test(label)) return { kind: "extended", value };
+  if (/\bper\s+(?:unit|sheet|item|piece|kg|hour|day|month)\b|\/\s*(?:sheet|unit|item|piece|kg|hour|day)\b|\beach\b|\bunit\s+price\b/i.test(label))
+    return { kind: "perunit", value };
+  return { kind: "amount", value };
+}
+
+function columnSum(figures: RowFigure[], quantities: Array<number | null>): number {
+  const hasExtended = figures.some((f) => f.kind === "extended");
+  let sum = 0;
+  figures.forEach((f, i) => {
+    if (f.kind === "extended") {
+      sum += f.value;
+      return;
+    }
+    if (f.kind === "perunit") {
+      // An extended row for the same column already carries the quantity.
+      if (hasExtended) return;
+      const qty = quantities[i];
+      sum += (qty !== null && qty > 1 ? qty : 1) * f.value;
+      return;
+    }
+    sum += f.value;
+  });
+  return Math.round(sum * 100) / 100;
+}
+
+/**
  * The total row is the point of the table, and the recipe's output contract says
  * the totals are computed, never typed. Live walks produced a Total row with
  * "(ex VAT)" and no figure while the prose used $900.00, and Pippin bounced it:
@@ -1096,38 +1139,41 @@ function fillComputedTotals(draft: string, traced: Set<number>): { text: string;
       let changed = false;
       for (const col of suppliers) {
         if (moneyIn(cells[col.index] ?? "").length) continue;
-        let sum = 0;
-        let clean = true;
+        const figures: RowFigure[] = [];
+        const quantities: Array<number | null> = [];
         let symbol = "$";
-        for (let k = i + 1; k <= end && clean; k++) {
+        for (let k = i + 1; k <= end; k++) {
           if (k === totalAt) continue;
           const rc = splitRow(lines[k]);
           if (rc.every((c) => SEPARATOR_RE.test(c.trim()) || !c.trim())) continue;
           const cell = rc[col.index] ?? "";
-          const tokens = moneyTokens(cell);
-          if (!tokens.length) continue;
+          if (!moneyTokens(cell).length) continue;
           const qty = qtyIdx >= 0 ? toNumber((rc[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
           // A cell that shows its extension is one contribution, already
           // multiplied: "$12.50/sheet → $500.00", "$12.50 × 40 = $500.00".
           const shown =
-          shownProduct(cell, traced) ??
-          shownSum(cell, traced) ??
-          shownExtension(cell, qty, traced) ??
-          shownPercent(cell, traced);
+            shownProduct(cell, traced) ??
+            shownSum(cell, traced) ??
+            shownExtension(cell, qty, traced) ??
+            shownPercent(cell, traced);
+          const sym = (moneyTokens(cell)[0].text.match(/[$£€¥]/) ?? [])[0];
+          if (sym) symbol = sym;
           if (shown !== null) {
-            sum += shown;
+            figures.push({ kind: "extended", value: shown });
+            quantities.push(qty);
             continue;
           }
-          if (tokens.length > 1 || !traced.has(Math.round(tokens[0].n * 100) / 100)) {
-            clean = false;
+          const figure = rowFigure(cell, rc[0] ?? "", traced);
+          if (!figure) {
+            figures.length = 0;
             break;
           }
-          const sym = tokens[0].text.match(/[$£€¥]/);
-          if (sym) symbol = sym[0];
-          sum += (qty !== null && qty > 1 ? qty : 1) * Math.round(tokens[0].n * 100) / 100;
+          figures.push(figure);
+          quantities.push(qty);
         }
-        sum = Math.round(sum * 100) / 100;
-        if (!clean || sum <= 0) continue;
+        if (!figures.length) continue;
+        const sum = columnSum(figures, quantities);
+        if (sum <= 0) continue;
         const money = `${symbol}${sum.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         const current = (cells[col.index] ?? "").trim();
         cells[col.index] = current ? `**${money}** ${current}` : `**${money}** (computed)`;
@@ -1216,13 +1262,18 @@ function stripInventedFigures(
   // ALREADY traced feed the sums — a sum must never launder an invention.
   for (const t of parseTables(draft)) {
     const qtyIdx = t.header ? t.header.findIndex((c) => QTY_LABEL_RE.test(headerName(c))) : -1;
-    const colSums = new Map<number, { plain: number; ext: number }>();
+    const cols = new Map<number, { figures: RowFigure[]; quantities: Array<number | null> }>();
+    const add = (idx: number, qty: number | null, figure: RowFigure) => {
+      const c = cols.get(idx) ?? { figures: [], quantities: [] };
+      c.figures.push(figure);
+      c.quantities.push(qty);
+      cols.set(idx, c);
+    };
     for (const cells of t.rows) {
       const qty = qtyIdx >= 0 ? toNumber((cells[qtyIdx] ?? "").replace(/[^\d.]/g, "")) : null;
       cells.forEach((cell, idx) => {
         // Working shown in the cell ("$12.50 × 40 = $500.00") is the document's
-        // own calculator output: trace the result and add it to the column, so
-        // the Total row it feeds is arithmetic too.
+        // own calculator output: trace the result and count it once.
         const shown =
           shownProduct(cell, traced) ??
           shownSum(cell, traced) ??
@@ -1230,28 +1281,23 @@ function stripInventedFigures(
           shownPercent(cell, traced);
         if (shown !== null) {
           traced.add(shown);
-          const s = colSums.get(idx) ?? { plain: 0, ext: 0 };
-          s.plain += shown;
-          s.ext += shown;
-          colSums.set(idx, s);
+          add(idx, qty, { kind: "extended", value: shown });
           return;
         }
         const nums = moneyIn(cell);
         if (nums.length !== 1) return;
         const v = Math.round(nums[0] * 100) / 100;
         if (!traced.has(v)) return;
-        const s = colSums.get(idx) ?? { plain: 0, ext: 0 };
-        s.plain += v;
-        // A line with a quantity extends price x quantity; a freight-style line
-        // (no quantity) is its own amount. Both are the document's arithmetic.
-        s.ext += (qty !== null && qty > 1 ? qty : 1) * v;
-        colSums.set(idx, s);
-        if (qty !== null && qty > 1) traced.add(Math.round(qty * v * 100) / 100);
+        add(idx, qty, rowFigure(cell, cells[0] ?? "", traced) ?? { kind: "amount", value: v });
       });
     }
-    for (const s of colSums.values()) {
-      traced.add(Math.round(s.plain * 100) / 100);
-      traced.add(Math.round(s.ext * 100) / 100);
+    // The column's total is the document's arithmetic too — counted once, with an
+    // extended row standing in for its own unit price rather than adding to it.
+    for (const c of cols.values()) {
+      const total = columnSum(c.figures, c.quantities);
+      if (total > 0) traced.add(total);
+      const plain = Math.round(c.figures.reduce((a, b) => a + b.value, 0) * 100) / 100;
+      if (plain > 0) traced.add(plain);
     }
   }
   const notes: string[] = [];
