@@ -2448,7 +2448,7 @@ export const durableBoard = {
           context: (input.context ?? "").trim(),
           constraints: (input.constraints ?? "").trim(),
           acceptance: (input.acceptance ?? "").trim(),
-          column: input.column ?? "inbox",
+          column: (input.tags?.includes("welcome") ? "inbox" : input.column) ?? "inbox",
           priority: input.priority ?? "p2",
           tags: input.tags ?? [],
           assigneeId: null,
