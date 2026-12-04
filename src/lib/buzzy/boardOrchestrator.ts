@@ -33,6 +33,16 @@
  * runs the build the board asks for with POST /api/buzzy/board-orchestrate.
  */
 import { chatCompletionStream } from "./llm";
+import { ORCH_TOOLS } from "./orchTools";
+
+/**
+ * The closed tool vocabulary the builder is handed (CR-35). It is the SAME table the
+ * validator checks and the Inspector's picker lists, so a tool card this model draws
+ * always names a real tool. Two groups, because the rule differs: what a step may run,
+ * and what acts outside BeeZilla (allowed only behind an approval card).
+ */
+const STEP_TOOLS = ORCH_TOOLS.filter((t) => t.runnable).map((t) => t.name);
+const OUTBOUND_TOOLS = ORCH_TOOLS.filter((t) => t.scope === "outbound").map((t) => t.name);
 
 /** The card types the model may add. "step" is an agent step (a skill card). */
 export const BUILD_TYPES = ["start", "step", "tool", "decision", "parallel", "loop", "approval", "trigger", "subflow", "end", "note"] as const;
@@ -230,7 +240,7 @@ You are shown the board as text. Every card has a short id (c1, c2…), what it 
 Card types you can add:
 - start: where a run begins, what the person hands it. One per orchestration.
 - step: one piece of work an AI agent does. Title: a short verb phrase ("Write the draft"). Detail: the instruction for the agent.
-- tool: one tool call, such as "Send the email" or "Search the web". Detail: which tool, with what.
+- tool: one tool call. Its Detail starts with the exact tool name, then what it does ("web_search — find this week's news"). The real names are: ${STEP_TOOLS.join(", ")}. A step that acts outside BeeZilla may only use one of: ${OUTBOUND_TOOLS.join(", ")} — and every path leading to it must pass an approval card's approved line. Never invent a tool name.
 - decision: a question. Every line out of it says its answer ("yes", "no", or a few words).
 - parallel: work at the same time. Lines out of it lead to the steps that run together; a second parallel card they all lead into joins them back.
 - loop: repeat work. The line from the loop to the first repeated step says "repeat"; the line from the last repeated step back to the loop says "again"; the line from the loop onwards says "done". Detail: until when, and at most how many times.
@@ -258,6 +268,7 @@ Rules:
 - Use what is already on the board: link to an existing card instead of adding a copy. To change a flow, add to it where it belongs. To put a card between two joined cards, add it, link the first card to it and it to the second, then unlink the first from the second.
 - Never draw a line back to an earlier step except through a loop.
 - Use edit only when the person asks to change a card. Use remove only when the person asks to remove or replace something, and only for flow cards (start, step, tool, decision, parallel, loop, approval, trigger, subflow, end): never pictures, files, notes, the core identity, who it serves or the conversation.
+- A tool card's Detail begins with the exact tool name from the list above. If no real tool fits what they want, draw a step card and say what the agent should do instead — never invent a tool name.
 - Never write keys, passwords or private details on a card.
 - If what they want is unclear, build your best guess and say what you assumed.
 - End with done.
@@ -272,7 +283,7 @@ add n3 step "Write the newsletter" | Write a friendly 300-word newsletter with a
 link n2 n3
 add n4 approval "You approve it" | Check the newsletter before it goes out.
 link n3 n4
-add n5 tool "Email the subscribers" | Send the approved newsletter to the mailing list.
+add n5 tool "Send the newsletter" | send_email — send the approved newsletter to the mailing list.
 link n4 n5 "approved"
 add n6 end "Newsletter sent" | The newsletter in every subscriber's inbox.
 link n5 n6
