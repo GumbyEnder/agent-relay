@@ -136,7 +136,9 @@ async function main() {
   const serverSrc = src("src/lib/buzzy/server.ts");
   check("server.ts imports the module", /import \{ asksToManageSchedule, manageSchedule \} from "\.\/scheduleJob"/.test(serverSrc));
   check("the ask is computed once, before one mode decides", /const scheduleJobAsk = asksToManageSchedule\(message\)/.test(serverSrc) && serverSrc.indexOf("const scheduleJobAsk =") < serverSrc.indexOf("const decided = nextStep(savedStep"));
-  check("a scheduling turn goes instead of offering the choice", /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc));
+  // CR-39 added runFlowAsk to the same expression: a turn that names a saved flow to run is
+  // also a go, so the "questions first?" choice is never offered for it either.
+  check("a scheduling turn goes instead of offering the choice", /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \|\| runFlowAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc));
   check("it keeps the document gate shut", /const goMakesSomething = [^;]*!scheduleAsk && !scheduleJobAsk;/.test(serverSrc));
   check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*scheduleJobAsk/.test(serverSrc));
   check(
