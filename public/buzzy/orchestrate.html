@@ -186,6 +186,14 @@
   dialog textarea { width: 100%; height: 260px; font: 12px/1.5 ui-monospace, monospace; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px; }
   dialog textarea:focus { outline: none; border-color: var(--honey); }
   .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  /* The empty-flow hint: a chip at the top of the canvas, out of the fitted
+     nodes' way (fit() leaves the top padding clear at every canvas height) and
+     never in the pointer path — a drop lands on #canvasWrap, not on this. */
+  #canvasHint { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2;
+    max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none; font-size: 12px; color: var(--muted);
+    background: rgba(18, 20, 24, .92); border: 1px solid var(--line-strong); }
+  #canvasHint[hidden] { display: none; }
   @media (max-width: 900px) {
     /* A phone: one column. The palette becomes a scrollable strip of node types
        above the canvas, the inspector and problems stack under it, and nothing is
@@ -276,6 +284,7 @@
             <g id="temp"></g>
           </g>
         </svg>
+        <div id="canvasHint" hidden>Drop a <b>.json</b> or <b>.mmd</b> file here, or use Import…</div>
         <svg id="minimap" viewBox="0 0 168 116" aria-hidden="true"><g id="miniWorld"></g><rect id="miniView" fill="none" stroke-width="1.5" rx="2"></rect></svg>
         <div id="zoomHud"><button id="zOut" aria-label="Zoom out">−</button><button id="zIn" aria-label="Zoom in">+</button><button id="zFit" class="ghost">Fit</button></div>
       </div>
@@ -303,9 +312,10 @@
 
 <dialog id="importDlg">
   <h3 style="margin:0 0 8px;font-size:16px">Import a flow</h3>
-  <p style="font-size:12px;margin:0 0 10px">Paste our Mermaid export (the <code>%% spec:</code> comment restores every field) or a JSON spec.</p>
+  <p style="font-size:12px;margin:0 0 10px">Paste our Mermaid export (the <code>%% spec:</code> comment restores every field) or a JSON spec — or choose a <code>.json</code> / <code>.mmd</code> file.</p>
   <textarea id="importText" placeholder="flowchart TD … or { &quot;schema&quot;: &quot;beezilla/orchestration&quot; … }"></textarea>
-  <div class="dlg-actions"><button id="importCancel">Cancel</button><button id="importGo" class="primary">Import</button></div>
+  <input type="file" id="importFile" accept=".json,.mmd,application/json,text/plain" hidden />
+  <div class="dlg-actions"><button id="importChoose">Choose file…</button><span class="spacer"></span><button id="importCancel">Cancel</button><button id="importGo" class="primary">Import</button></div>
 </dialog>
 
 <script src="/buzzy/orchestration.js"></script>
@@ -520,6 +530,17 @@
     });
 
     drawMinimap();
+    paintCanvasHint();
+  }
+
+  // A "blank" flow is the Start→End scaffold a new orchestration opens on (or a
+  // canvas whose nodes were all deleted). That is the state where a person needs to
+  // learn the canvas takes a dropped file; once there is real work the hint is noise.
+  function paintCanvasHint() {
+    var hint = $("#canvasHint");
+    if (!hint) return;
+    var blank = !spec || !Array.isArray(spec.nodes) || spec.nodes.every(function (n) { return n.type === "start" || n.type === "end"; });
+    hint.hidden = !blank;
   }
 
   function subtitle(n) {
@@ -685,7 +706,11 @@
   $("#canvasWrap").addEventListener("dragover", function (ev) { ev.preventDefault(); });
   $("#canvasWrap").addEventListener("drop", function (ev) {
     ev.preventDefault();
-    var type = ev.dataTransfer.getData("text/bz-node");
+    // A file from the desktop imports a flow; a palette item still places a node.
+    // Both land here because the palette drag and the file drag share one target.
+    var dt = ev.dataTransfer;
+    if (dt && dt.files && dt.files.length) { readImportFile(dt.files[0]); return; }
+    var type = dt ? dt.getData("text/bz-node") : "";
     if (type) addNode(type, toWorld(ev));
   });
 
@@ -1166,20 +1191,52 @@
   $("#btnLayout").addEventListener("click", autoLayout);
   $("#btnImport").addEventListener("click", function () { $("#importDlg").showModal(); });
   $("#importCancel").addEventListener("click", function () { $("#importDlg").close(); });
-  $("#importGo").addEventListener("click", function () {
-    var raw = $("#importText").value.trim();
-    if (!raw) return;
+
+  // One import path for paste, a picked file and a dropped file: a Mermaid export
+  // (the `%% spec:` line) or a JSON spec goes in, a validated spec comes out.
+  // Returns true when the canvas took it, so the caller knows to close a dialog.
+  function applyImport(raw) {
+    raw = String(raw == null ? "" : raw).trim();
+    if (!raw) return false;
     var next = null;
     if (raw.charAt(0) === "{") {
-      try { var v = validate(JSON.parse(raw)); if (!v.ok) { alert("That spec has blocking problems: " + v.issues.filter(function (i) { return i.severity === "error"; }).map(function (i) { return i.code; }).join(", ")); return; } next = v.spec; }
-      catch (e) { alert("That is not JSON."); return; }
+      try { var v = validate(JSON.parse(raw)); if (!v.ok) { alert("That spec has blocking problems: " + v.issues.filter(function (i) { return i.severity === "error"; }).map(function (i) { return i.code; }).join(", ")); return false; } next = v.spec; }
+      catch (e) { alert("That is not JSON."); return false; }
     } else {
       var r = fromMermaid(raw);
-      if (!r.ok) { alert(r.error); return; }
+      if (!r.ok) { alert(r.error); return false; }
       next = r.spec;
     }
     spec = next; history = []; redo = []; selected = []; commit(); fit();
+    return true;
+  }
+  $("#importGo").addEventListener("click", function () {
+    if (!applyImport($("#importText").value)) return;
     $("#importDlg").close(); $("#importText").value = "";
+  });
+
+  // A .json or .mmd file, whether chosen in the dialog or dropped on the canvas.
+  // Round trip: "Download this" on the Mermaid tab writes .mmd, JSON tab writes .json.
+  var IMPORT_FILE = /\.(json|mmd)$/i, IMPORT_MAX = 2 * 1024 * 1024;
+  function readImportFile(file) {
+    if (!file) return;
+    if (!IMPORT_FILE.test(file.name || "")) { alert("Choose a .json or .mmd file."); return; }
+    if (file.size > IMPORT_MAX) { alert("That file is too large for an orchestration spec."); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      if (!applyImport(reader.result)) return;
+      var dlg = $("#importDlg");
+      if (dlg.open) dlg.close();
+      $("#importText").value = "";
+    };
+    reader.onerror = function () { alert("Could not read that file."); };
+    reader.readAsText(file);
+  }
+  $("#importChoose").addEventListener("click", function () { $("#importFile").click(); });
+  $("#importFile").addEventListener("change", function () {
+    var file = this.files && this.files[0];
+    this.value = "";   // picking the same file twice must fire `change` again
+    if (file) readImportFile(file);
   });
 
   function autoLayout() {
