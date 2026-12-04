@@ -12,6 +12,8 @@ export type MeResponse = {
   user: { id: string; email: string | null } | null;
   role: OperatorRole | null;
   capabilities: Record<string, boolean>;
+  /** True when the signed-in operator is still waiting for onboarding to provision their first board. */
+  firstRun?: boolean;
 };
 
 /**
@@ -65,6 +67,15 @@ export function OperatorGate({ children }: { children: ReactNode }) {
 
   if (!user) {
     return <RedirectToSignIn />;
+  }
+
+  // First-run: onboarding is provisioning the welcome board — hide the admin shell.
+  if (me?.firstRun) {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-bg text-sm text-fg-muted">
+        Setting up your board…
+      </div>
+    );
   }
 
   return <>{children}</>;

@@ -1008,6 +1008,16 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /me — human session + role (agents ignore; no agent key required for same-origin)
     if (parts.length === 1 && parts[0] === "me" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
+      // First-run detection: admin with zero boards means onboarding hasn't finished.
+      let firstRun = false;
+      if (ctx.role === "admin" && ctx.user) {
+        const boards = await boardOps.listProjects({
+          ownerUserId: ctx.user.id,
+          includeShared: true,
+          admin: false,
+        });
+        firstRun = boards.length === 0;
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
@@ -1026,6 +1036,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 
