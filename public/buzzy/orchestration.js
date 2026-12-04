@@ -215,6 +215,16 @@ var BZOrchestration = (() => {
       runnable: false,
       withheldReason: "making an agent is something BeeZilla does on a turn where the person asks for one."
     },
+    {
+      // CR-38: it creates/lists/cancels one of the person's own scheduled jobs. A flow
+      // run has no one to confirm a cadence with, and a scheduled run that schedules
+      // itself is a loop nobody asked for — listed so a flow naming it is refused in
+      // words, never run.
+      name: "schedule_job",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "it sets up a repeating job from a conversation, and a run has no one to confirm the cadence with."
+    },
     // ── outbound — declared now, executable never in Phase 1 ─────────────
     // None of these four has a backend anywhere in the repo: the outbound approval
     // route records `not_sent` because no delivery channel is configured. They are

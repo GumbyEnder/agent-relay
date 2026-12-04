@@ -130,7 +130,15 @@ import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
-import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
+import {
+  cancelScheduledJob,
+  createScheduledJob,
+  dueScheduledJobs,
+  listScheduledJobs,
+  markScheduledRun,
+  normalizeCadence,
+  saveScheduledDraft,
+} from "./scheduled";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
@@ -2724,21 +2732,23 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const body = await event.req.json().then((b: any) => (b && typeof b === "object" ? b : {})).catch(() => ({}));
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
-    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 2000) : "";
-    const cadence = ["daily", "weekly", "monthly"].includes(body.cadence) ? body.cadence : "weekly";
+    // CR-38: the row is written by the same store function the Talk tool calls
+    // (`createScheduledJob`), so the two paths cannot drift. The route keeps its
+    // historical default for a cadence it does not recognise.
+    const cadence = normalizeCadence(body.cadence) ?? "weekly";
     const companyId = typeof body.companyId === "string" && isCompanyId(body.companyId) ? body.companyId : null;
-    if (!name || !prompt) {
-      setResponseStatus(event, 400);
-      return { error: "name and prompt are required", code: "bad_request" };
-    }
     const sql = await getSql();
-    const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-    await sql`
-      INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence)
-      VALUES (${id}, ${user.id}, ${companyId}, ${name}, ${prompt}, ${cadence})
-    `;
-    return { ok: true, scheduled: { id, name, cadence } };
+    const created = await createScheduledJob(sql, user.id, {
+      name: body.name,
+      prompt: body.prompt,
+      cadence,
+      companyId,
+    });
+    if (!created.ok) {
+      setResponseStatus(event, 400);
+      return { error: created.error, code: created.code };
+    }
+    return { ok: true, scheduled: { id: created.job.id, name: created.job.name, cadence: created.job.cadence } };
   }
   if (method === "GET" && path === "/api/buzzy/scheduled") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2747,11 +2757,7 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const rows = await sql`
-      SELECT id, name, prompt, cadence, next_run_at, last_result, enabled
-      FROM buzzy_scheduled_jobs WHERE user_id = ${user.id}
-      ORDER BY created_at DESC LIMIT 50
-    `;
+    const rows = await listScheduledJobs(sql, user.id);
     return { ok: true, scheduled: rows };
   }
   if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {
@@ -2761,8 +2767,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    await sql`DELETE FROM buzzy_scheduled_jobs WHERE id = ${path.slice("/api/buzzy/scheduled/".length)} AND user_id = ${user.id}`;
-    return { ok: true };
+    // CR-38: the same removal the `schedule_job` tool performs. An id that is not
+    // this account's is a no-op, exactly as before; `removed` says which it was.
+    const cancelled = await cancelScheduledJob(sql, user.id, path.slice("/api/buzzy/scheduled/".length));
+    return { ok: true, removed: cancelled.ok ? 1 : 0 };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {
