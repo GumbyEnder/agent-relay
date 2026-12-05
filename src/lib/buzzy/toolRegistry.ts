@@ -36,6 +36,7 @@ import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
 import { OPEN_ITEM_TOOL } from "./openItem";
 import { RUN_ORCHESTRATION_TOOL } from "./runOrchestration";
 import { SEARCH_MY_WORK_TOOL } from "./searchWork";
+import { READ_TABLE_TOOL } from "./tableRead";
 import { SCHEDULE_JOB_TOOL } from "./scheduleJob";
 import { WEB_SEARCH_TOOL } from "./search";
 import { READ_WEB_PAGE_TOOL } from "./webpage";
@@ -198,6 +199,20 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     offered: true,
     timeoutMs: 4000,
     maxResultBytes: 12_000,
+    cost: "free",
+    sideEffects: "read-only",
+  },
+  {
+    // CR-41 — "what's in this spreadsheet": the person's own CSV/XLSX in
+    // buzzy_assets, parsed into headers + rows by tableRead.ts. Read-only and
+    // free, no egress, no writes; `always` means registrable, while the SURFACE
+    // rule offers it only on a turn whose words ask for a table.
+    name: "read_table",
+    schema: READ_TABLE_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 4000,
+    maxResultBytes: 16_000,
     cost: "free",
     sideEffects: "read-only",
   },

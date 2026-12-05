@@ -98,6 +98,15 @@ var BZOrchestration = (() => {
       withheldReason: "it searches the person's own chats and documents, and a run has no conversation to search from."
     },
     {
+      // CR-41: reads a CSV/XLSX from the person's Library. A pre-approved flow step
+      // has no uploaded file chosen, so it is listed (a flow naming it is refused in
+      // words) and kept out of Phase 1's runnable nine.
+      name: "read_table",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it reads a spreadsheet the person uploaded, and a run has no file chosen yet."
+    },
+    {
       // CR-39: outbound by the table's own definition — it "starts work" and spends the
       // owner's model calls — but declared only: a run may not start another flow (that
       // is how a loop of runs is born), and it has no board or conversation to resolve a
