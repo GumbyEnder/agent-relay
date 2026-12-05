@@ -116,9 +116,34 @@ const CADENCE_ADVERB =
 /** "every Monday I write the report" narrates a habit; it does not ask for a job. */
 const CADENCE_NARRATION =
   /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:i|we|he|she|they|you)\b/i;
+/**
+ * …but the same cadence opens a REQUEST when the subject asks rather than
+ * narrates: "Every Monday I want you to draft the status update", "Each morning
+ * I need a summary of my inbox". The habit rule ate both — the word after "I"
+ * is what tells them apart, so `want`/`need` followed by anything but `to`
+ * (their own action: "every Monday I need to file the report" is a habit) and
+ * "I'd/would like" defeat it (CR-38d).
+ */
+const CADENCE_HABIT_REQUEST =
+  /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:i|we)\s+(?:(?:want|need)\s+(?!to\b)|(?:'d|would)\s+like\b|would\s+appreciate\b)/i;
 /** A verb that puts something on a schedule. */
 const CREATE_VERB =
   /\b(?:remind|reminder|schedule|set\s+up|create|add|make|start|draft|write|prepare|produce|put\s+together|send\s+me|give\s+me)\b/i;
+/**
+ * A first-person ask for a deliverable, with or without a create verb: "I need a
+ * summary of my inbox", "I want you to draft the status update". `to` is
+ * excluded — "I need to file the report" states the person's own task.
+ */
+const FIRST_PERSON_ASK = /\b(?:i|we)\s+(?:want|need)\s+(?!to\b)/i;
+/**
+ * "Send me a weekly summary of invoices", "Give me a daily digest of new
+ * tickets": a delivery verb plus a cadence ADJECTIVE is a standing order, not a
+ * document about a period — the CADENCE_ADVERB rule alone missed these because
+ * "weekly" modifies a noun. The determiner matters: "give me the weekly report"
+ * asks for a report that exists, so only "a/an" or no determiner counts (CR-38d).
+ */
+const DELIVER_ME_CADENCE =
+  /\b(?:send|give|shoot|email|mail|forward)\s+me\s+(?:an?\s+)?(?:daily|weekly|monthly)\b/i;
 /** "remind me what/when/…" is a recall question, not a new reminder. */
 const RECALL_FORM = /\bremind\s+me\s+(?:what|when|where|who|how|why|whether|if)\b/i;
 const CANCEL_VERB = /\b(?:cancel|delete|remove|stop|turn\s+off|disable|pause|get\s+rid\s+of)\b/i;
@@ -189,8 +214,14 @@ export function asksToManageSchedule(message: string): boolean {
   // "schedule a weekly job to …": the noun is what makes it a job, not a meeting.
   if (/\bschedule\b[^.!?\n]{0,30}\b(?:jobs?|tasks?|reminders?)\b/i.test(m)) return true;
   // "draft the weekly update every Friday", "run this every morning": a real
-  // frequency AND a verb, with recall and narration excluded.
-  if (interval && CREATE_VERB.test(m) && !RECALL_FORM.test(m) && !CADENCE_NARRATION.test(m)) return true;
+  // frequency AND a verb, with recall and narration excluded — but a cadence
+  // whose subject asks ("Every Monday I want you to…", "Each morning I need a…")
+  // is not narration, and a first-person ask needs no create verb of its own.
+  const narrationOnly = CADENCE_NARRATION.test(m) && !CADENCE_HABIT_REQUEST.test(m);
+  if (interval && (CREATE_VERB.test(m) || FIRST_PERSON_ASK.test(m)) && !RECALL_FORM.test(m) && !narrationOnly) return true;
+  // "Send me a weekly summary of invoices": a delivery verb plus a cadence
+  // adjective is a standing order even though the cadence is not an adverb.
+  if (DELIVER_ME_CADENCE.test(m)) return true;
   if (/\b(?:run|do|repeat)\s+(?:this|it|that)\b[^.!?\n]{0,40}/i.test(m) && interval) return true;
   return false;
 }
