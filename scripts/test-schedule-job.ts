@@ -47,6 +47,7 @@ import {
   SCHEDULE_DRAFT_NOTE,
   asksToManageSchedule,
   claimsScheduledJob,
+  claimsScheduledJobStrict,
   manageSchedule,
   repairScheduleReply,
 } from "@/lib/buzzy/scheduleJob";
@@ -203,6 +204,36 @@ async function main() {
   check("a list answer about existing rows is left alone", repairScheduleReply(listAnswer, { created: null, action: "list" }) === listAnswer);
   check("a list answer would otherwise look like a claim", claimsScheduledJob(listAnswer));
 
+  // ── 1d. an ordinary deliverable is not a scheduling claim (CR-38d fix) ──
+  // QA of 3d039b13: the guard ran on EVERY chat turn, so a bare cadence
+  // adjective or "reminder" in a normal reply was rewritten as a refusal.
+  const ordinary = [
+    "I've created your weekly report.",
+    "I've made a daily summary of your inbox.",
+    "I've added a reminder to the card.",
+  ];
+  for (const line of ordinary) {
+    check(`ordinary deliverable untouched: ${JSON.stringify(line)}`, repairScheduleReply(line, { created: null }) === line);
+    check(`and it is not strict-claimed: ${JSON.stringify(line)}`, !claimsScheduledJobStrict(line));
+    // The loose match still fires here — that is exactly why the no-row branch
+    // must not use it on a turn that did not ask to schedule.
+    check(`the loose match is what misfired: ${JSON.stringify(line)}`, claimsScheduledJob(line));
+  }
+  // The live false claim and the 13321 wording stay caught without any ask flag.
+  const liveClaim =
+    "I have scheduled a recurring task to draft your weekly status update every Monday morning. " +
+    "It will be ready for your review and final approval.";
+  const setClaim = "I have set a recurring task to check the invoices every Monday.";
+  for (const line of [liveClaim, setClaim]) {
+    check(`a real recurring claim is recognised: ${JSON.stringify(line)}`, claimsScheduledJobStrict(line));
+    const fixed = repairScheduleReply(line, { created: null });
+    check(`a real recurring claim is still removed: ${JSON.stringify(line)}`, !claimsScheduledJob(fixed) && /nothing was created/i.test(fixed), fixed);
+  }
+  // A turn that DID ask to schedule keeps the loose match: the model promised a
+  // weekly job and no row was written.
+  const askTurn = repairScheduleReply("I've created your weekly reminder.", { created: null, scheduleJobAsk: true });
+  check("a schedule ask with no row still loses the claim", /nothing was created/i.test(askTurn), askTurn);
+
   // ── 2. policy ─────────────────────────────────────────────────────────
   const pol = policyFor("schedule_job");
   check("the tool is registered", !!pol);
@@ -244,6 +275,9 @@ async function main() {
   // "I've created …" as a false Library claim and leaves only the trailer).
   check("the created row is captured for the reply guard", /done\.action === "create"[\s\S]{0,160}scheduledJobCreated = \{ name: done\.job\.name, cadence: done\.job\.cadence, nextRunAt: done\.job\.nextRunAt \}/.test(branch), branch.slice(0, 200));
   check("the reply is settled against the store", /repairScheduleReply\(finalReply, \{[\s\S]{0,120}created: scheduledJobCreated,[\s\S]{0,80}action: scheduledJobAction,/.test(serverSrc));
+  // CR-38d fix: the guard is told whether the person asked to schedule, so a
+  // normal chat turn cannot have an ordinary deliverable rewritten as a refusal.
+  check("the guard is told whether this turn asked to schedule", /repairScheduleReply\(finalReply, \{[\s\S]{0,300}scheduleJobAsk,/.test(serverSrc));
   check("the schedule action is recorded too", /scheduledJobAction = done\.action;/.test(branch));
   check("the schedule guard runs before the delivery claim guard", serverSrc.indexOf("repairScheduleReply(finalReply") > -1 && serverSrc.indexOf("repairScheduleReply(finalReply") < serverSrc.indexOf("claimsDelivery(finalReply)"));
   check("the reply may never claim a send", /never say a reminder or message was sent/.test(branch));

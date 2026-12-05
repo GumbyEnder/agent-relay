@@ -3870,6 +3870,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const scheduleSettled = repairScheduleReply(finalReply, {
     created: scheduledJobCreated,
     action: scheduledJobAction,
+    // Only a turn that asked to schedule trusts the loose claim match; every
+    // other turn must name a job outright, so an ordinary deliverable
+    // ("I've created your weekly report") is left alone.
+    scheduleJobAsk,
   });
   if (scheduleSettled !== finalReply) {
     console.warn(
