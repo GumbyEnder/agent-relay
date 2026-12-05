@@ -8006,6 +8006,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The button pressed under BeeZilla's last reply (oneMode.ts), if any.
           choice: sentChoice || undefined,
           attemptId: attemptId,
+          // The browser's own timezone, so a created job's first run is dated on the
+          // owner's calendar instead of the server's UTC one (7am Mon HKT is not Sunday).
+          timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (_) { return undefined; } })(),
           // The Talk bar's privacy slider: Lockdown turns off web lookups and outside makers.
           privacy: window.bzPrivacy ? window.bzPrivacy() : undefined,
           // The person's own edits to the process on the whiteboard (or a recipe they ran).

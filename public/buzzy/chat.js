@@ -31,6 +31,15 @@
     return n;
   }
 
+  // The owner's own timezone: the server dates a created job's first run in it, so a
+  // 7am Monday job is not printed as the Sunday before because the box runs on UTC.
+  function ownerTimeZone() {
+    try {
+      var tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return typeof tz === "string" && tz ? tz : undefined;
+    } catch (_) { return undefined; }
+  }
+
   function styled(root) {
     if (document.getElementById("bz-chat-css")) return;
     var s = document.createElement("style");
@@ -252,6 +261,8 @@
         if (pv === "advocate" || pv === "lockdown" || pv === "open") body.privacy = pv;
       } catch (_) { /* nothing to do */ }
       if (opts.jobId) body.jobId = opts.jobId;
+      var tz = ownerTimeZone();
+      if (tz) body.timeZone = tz;
       var sid = getSession();
       if (sid) body.sessionId = sid;
 

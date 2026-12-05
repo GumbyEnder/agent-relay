@@ -159,7 +159,7 @@ import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscove
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
 import { asksToOpenItem, openItem } from "./openItem";
 import { asksToSearchWork, searchMyWork } from "./searchWork";
-import { asksToManageSchedule, manageSchedule, repairScheduleReply } from "./scheduleJob";
+import { asksToManageSchedule, manageSchedule, normalizeTimeZone, repairScheduleReply } from "./scheduleJob";
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
@@ -374,6 +374,11 @@ export interface ChatRequest {
   customerMemoryBlock?: string;
   /** "voice" turns stream text + audio so speech starts on the first chunk. */
   surface?: "text" | "voice";
+  /**
+   * The browser's own IANA timezone, so a reply that names a created job's first
+   * run dates it on the owner's calendar instead of the server's (UTC).
+   */
+  timeZone?: string | null;
   /** Streaming sinks. Present only on the voice lane. */
   speech?: VoiceHandlers;
   /** Text deltas for the typed lane, so words appear at TTFT not at the end. */
@@ -700,8 +705,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // so latency and tool activity are visible to the owner, not just to us.
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
   // CR-38d: what `schedule_job` actually did this turn. The reply guard is
-  // settled against this, never against the model's prose.
-  let scheduledJobCreated: { name: string; cadence: string; nextRunAt: unknown } | null = null;
+  // settled against this, never against the model's prose. A list, because one
+  // turn can create more than one job and every created row is named (CR-38f).
+  const scheduledJobCreated: Array<{ name: string; cadence: string; nextRunAt: unknown }> = [];
   let scheduledJobAction: "create" | "list" | "cancel" | null = null;
   // What the bots said to each other this turn (agentTalk.ts), kept with the reply.
   const talks: AgentTalk[] = [];
@@ -3133,8 +3139,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 };
               }
               if (done.action === "create") {
-                // The one fact the reply guard is allowed to trust.
-                scheduledJobCreated = { name: done.job.name, cadence: done.job.cadence, nextRunAt: done.job.nextRunAt };
+                // The one fact the reply guard is allowed to trust. Every create
+                // is kept: a turn that makes two jobs must name both.
+                scheduledJobCreated.push({ name: done.job.name, cadence: done.job.cadence, nextRunAt: done.job.nextRunAt });
               }
               scheduledJobAction = done.action;
               const payload = clampResult("schedule_job", JSON.stringify(done));
@@ -3874,10 +3881,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // other turn must name a job outright, so an ordinary deliverable
     // ("I've created your weekly report") is left alone.
     scheduleJobAsk,
+    // The person's own calendar, so "first run" is their Monday, not UTC's Sunday.
+    timeZone: normalizeTimeZone(req.timeZone),
   });
   if (scheduleSettled !== finalReply) {
     console.warn(
-      scheduledJobCreated
+      scheduledJobCreated.length
         ? "[buzzy] schedule reply did not name the job the tool created — stated it from the row"
         : "[buzzy] reply claimed a scheduled job that no tool call created — removed the claim",
     );
