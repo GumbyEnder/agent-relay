@@ -37,12 +37,24 @@
 
 import type { Sql } from "@/lib/db";
 import {
+  WEEKDAY_LONG,
+  WEEKDAY_SHORT,
   cancelScheduledJob,
   createScheduledJob,
   listScheduledJobs,
+  localClock,
+  normalizeTimeZone,
+  type ScheduleAnchor,
   type ScheduleCadence,
   type ScheduledJobRow,
 } from "./scheduled";
+
+/**
+ * Kept exported from here because that is where callers have always imported it
+ * (server.ts, the chat route, the tests). The implementation lives beside the
+ * anchor maths that also needs it.
+ */
+export { normalizeTimeZone };
 
 /** What every run is: a draft waiting for approval, never an outbound action. */
 export const SCHEDULE_DRAFT_NOTE =
@@ -82,6 +94,16 @@ export const SCHEDULE_JOB_TOOL = {
           enum: ["daily", "weekly", "monthly"],
           description:
             "For create: how often. Required. 'every Monday' is weekly; keep 'Monday' in the name. If the person did not say, ask instead of picking one.",
+        },
+        day: {
+          type: "string",
+          description:
+            "For create, only when the person named it: the weekday of a weekly job (\"friday\") or the date of a monthly one (\"3\" or \"3rd\"). Omit when they named no day — do not choose one.",
+        },
+        time: {
+          type: "string",
+          description:
+            "For create, only when the person named it: the clock time a run should start, in their own zone, 24-hour HH:MM (\"09:00\", \"19:30\"). Omit when they named no time.",
         },
         job: {
           type: "string",
@@ -329,51 +351,47 @@ function scheduleCadenceWords(cadence: string): string {
   return cadence === "daily" ? "every day" : cadence === "monthly" ? "every month" : "every week";
 }
 
-/**
- * The owner's own IANA zone, as their browser reported it. Validated before it
- * is used, so a request cannot put arbitrary text into a formatted date; an
- * unusable or missing zone falls back to UTC (which is what the server's clock
- * is anyway).
- */
-export function normalizeTimeZone(raw: unknown): string | null {
-  const tz = String(raw ?? "").trim();
-  if (!tz || tz.length > 64 || !/^[A-Za-z][A-Za-z0-9_+\-/]*$/.test(tz)) return null;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
-    return tz;
-  } catch {
-    return null;
-  }
-}
-
-/** The calendar day a first run falls on, in the owner's zone. */
-function scheduleFirstRunDay(at: Date, timeZone?: string | null): string {
-  const zone = normalizeTimeZone(timeZone);
-  if (!zone) return at.toISOString().slice(0, 10);
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(at);
-    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-    return `${part("year")}-${part("month")}-${part("day")}`;
-  } catch {
-    return at.toISOString().slice(0, 10);
-  }
+/** "09:00" from a minute of the day. */
+function clockText(atMinute: number): string {
+  const hh = String(Math.floor(atMinute / 60)).padStart(2, "0");
+  const mm = String(atMinute % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
 }
 
 /**
- * "first run <day>", dated in the person's calendar. The row is a timestamptz,
- * so a 7am Monday job in HKT is Sunday 23:00 UTC — printing the UTC day named
- * the wrong day (CR-38f).
+ * "first run <date> <time> (<weekday>, <zone>)", dated in the person's calendar.
+ * The row is a timestamptz, so a 7am Monday job in HKT is Sunday 23:00 UTC —
+ * printing the UTC day named the wrong day (CR-38f). The time is printed too
+ * because a job that repeats at 09:00 has to say 09:00: the #631 follow-up found
+ * a weekly job that silently ignored "at 9am", and a date alone hid it.
  */
 function scheduleFirstRun(nextRunAt: unknown, timeZone?: string | null): string {
   if (!nextRunAt) return "";
   const at = nextRunAt instanceof Date ? nextRunAt : new Date(String(nextRunAt));
   if (Number.isNaN(at.getTime())) return "";
-  return `, first run ${scheduleFirstRunDay(at, timeZone)}`;
+  const p = localClock(at, timeZone);
+  const zone = normalizeTimeZone(timeZone);
+  const date = `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+  const where = `${WEEKDAY_SHORT[p.dow]}${zone ? ", " + zone : ""}`;
+  return `, first run ${date} ${clockText(p.hh * 60 + p.mm)} (${where})`;
+}
+
+/**
+ * The clock the row repeats on, in words: " on Friday at 09:00 (Asia/Hong_Kong)".
+ * A job with no anchor says nothing here and keeps the old cadence wording.
+ */
+function scheduleAnchorWords(row: ScheduleCreatedJob): string {
+  let out = "";
+  if (row.cadence === "weekly" && row.dayOfWeek != null && row.dayOfWeek >= 0 && row.dayOfWeek <= 6) {
+    out += ` on ${WEEKDAY_LONG[row.dayOfWeek]}`;
+  }
+  if (row.cadence === "monthly" && row.dayOfMonth != null) out += ` on day ${row.dayOfMonth}`;
+  if (row.atMinute != null) {
+    out += ` at ${clockText(row.atMinute)}`;
+    const zone = normalizeTimeZone(row.timeZone);
+    if (zone) out += ` (${zone})`;
+  }
+  return out;
 }
 
 /** One row the tool created this turn. */
@@ -381,6 +399,11 @@ export interface ScheduleCreatedJob {
   name: string;
   cadence: string;
   nextRunAt?: unknown;
+  /** The wall clock the store kept, when the person named one (#636 follow-up). */
+  dayOfWeek?: number | null;
+  dayOfMonth?: number | null;
+  atMinute?: number | null;
+  timeZone?: string | null;
 }
 
 // ── Sentence handling that survives real prose ────────────────────────────
@@ -427,6 +450,110 @@ const SCHEDULE_PROMISE =
 const DRAFT_TRAILER =
   /\b(?:(?:each|every)\s+run\b|nothing\s+is\s+sent|approval\s+queue)\b/i;
 
+// ── The day and time the person actually said (#636 follow-up) ────────────
+//
+// The model used to be the only source of the schedule: the tool took a cadence
+// and nothing else, so "every Friday at 9am" became "weekly, seven days from
+// now" and the reply never mentioned Friday. The words are the authority here —
+// the server reads the day and the clock straight out of the person's sentence,
+// so a model that forgets to pass `day`/`time` cannot silently drop them. The
+// tool's own `day`/`time` arguments are only a fallback for a follow-up turn
+// ("make it Tuesday instead") whose sentence carries no weekday.
+
+/** 0 = Sunday … 6 = Saturday, the same index the store uses. */
+const WEEKDAY_MATCH = /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/i;
+
+export interface ScheduleAnchorAsk {
+  dayOfWeek: number | null;
+  dayOfMonth: number | null;
+  atMinute: number | null;
+  /** Did they name a weekday or a date? */
+  namedDay: boolean;
+  /** Did they name a clock time? */
+  namedTime: boolean;
+}
+
+/** "every Friday at 9am" → Friday, 09:00. Empty fields when nothing was named. */
+export function parseScheduleAnchor(message: string): ScheduleAnchorAsk {
+  const m = String(message ?? "");
+  const out: ScheduleAnchorAsk = { dayOfWeek: null, dayOfMonth: null, atMinute: null, namedDay: false, namedTime: false };
+
+  // A weekday: "every Friday", "on Fridays", or simply "Friday" in a sentence the
+  // detector has already called a scheduling ask.
+  const w = m.match(WEEKDAY_MATCH);
+  if (w) {
+    out.dayOfWeek = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(
+      w[1].toLowerCase(),
+    );
+    out.namedDay = out.dayOfWeek >= 0;
+  }
+
+  // "on the 3rd", "on 21st" — a monthly date. Deliberately requires "on": a bare
+  // "the 3rd" also appears in ordinary prose ("review the 3rd quarter numbers"),
+  // and a schedule ask must not turn that into a run on the 3rd of the month.
+  const dom = m.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/i);
+  if (dom) {
+    const n = Number(dom[1]);
+    if (n >= 1 && n <= 31) {
+      out.dayOfMonth = n;
+      out.namedDay = true;
+    }
+  }
+
+  // A clock time: "at 9am", "at 09:00", "by 7pm", "around 6".
+  const clock = m.match(/\b(?:at|by|around|before|from)\s+(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?/i);
+  if (clock) {
+    const minute = clockHourToMinute(Number(clock[1]), clock[2], clock[3], m);
+    if (minute != null) {
+      out.atMinute = minute;
+      out.namedTime = true;
+    }
+  } else if (/\bnoon\b/i.test(m)) {
+    out.atMinute = 12 * 60;
+    out.namedTime = true;
+  } else if (/\bmidnight\b/i.test(m)) {
+    out.atMinute = 0;
+    out.namedTime = true;
+  } else {
+    // "9am" with no "at" in front of it — still a time they named.
+    const bare = m.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
+    if (bare) {
+      const minute = clockHourToMinute(Number(bare[1]), bare[2], bare[3], m);
+      if (minute != null) {
+        out.atMinute = minute;
+        out.namedTime = true;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * An hour, optional minutes and an optional am/pm, as a minute of the day.
+ * A bare "at 7 in the evening" is read as 19:00; a bare "at 7" stays 07:00 and
+ * the reply prints the clock time, so the person can see what was chosen.
+ */
+function clockHourToMinute(hour: number, minutes: string | undefined, meridiem: string | undefined, message: string): number | null {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  const mm = minutes == null ? 0 : Number(minutes);
+  const mer = String(meridiem ?? "").replace(/\./g, "").toLowerCase();
+  let h = hour;
+  if (mer === "am") h = hour === 12 ? 0 : hour;
+  else if (mer === "pm") h = hour === 12 ? 12 : hour + 12;
+  else if (h >= 1 && h <= 11 && /\b(?:in\s+the\s+)?(?:evening|afternoon|night)\b/i.test(message)) h += 12;
+  if (h > 23) return null;
+  return h * 60 + mm;
+}
+
+/** The words the reply uses when a named day or time could not be kept. */
+function describeAnchorAsk(ask: ScheduleAnchorAsk): string {
+  const bits: string[] = [];
+  if (ask.dayOfWeek != null) bits.push(WEEKDAY_LONG[ask.dayOfWeek]);
+  else if (ask.dayOfMonth != null) bits.push(`day ${ask.dayOfMonth}`);
+  if (ask.atMinute != null) bits.push(clockText(ask.atMinute));
+  return bits.length ? bits.join(" at ") : "that day and time";
+}
+
 export interface ScheduleTurnOutcome {
   /**
    * The row(s) the tool actually created this turn, or null when it created
@@ -454,6 +581,11 @@ export interface ScheduleTurnOutcome {
    * `normalizeTimeZone`; absent means UTC.
    */
   timeZone?: string | null;
+  /**
+   * The day and time the person named, when the turn asked to schedule. Used
+   * only to say plainly when one could not be kept (#636 follow-up).
+   */
+  anchorAsk?: ScheduleAnchorAsk | null;
 }
 
 /**
@@ -484,11 +616,23 @@ export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome 
       created
         .map(
           (row) =>
-            `Scheduled "${row.name}" — it repeats ${scheduleCadenceWords(row.cadence)}${scheduleFirstRun(row.nextRunAt, outcome.timeZone)}`,
+            `Scheduled "${row.name}" — it repeats ${scheduleCadenceWords(row.cadence)}${scheduleAnchorWords(row)}${scheduleFirstRun(row.nextRunAt, row.timeZone ?? outcome.timeZone)}`,
         )
         .join(". ") + ". Each run lands as a draft for your review; nothing is sent.";
+    // The person named a day or a time and the row did not keep one. Say so
+    // plainly rather than let "every week" stand in for "every Friday at 9am":
+    // that silence is exactly what the #631 follow-up caught. With the parser in
+    // `parseScheduleAnchor` this should not happen; if it ever does, the reply is
+    // still honest.
+    const ask = outcome.anchorAsk ?? null;
+    const missed = ask && (ask.namedDay || ask.namedTime)
+      ? created.filter((row) => row.atMinute == null && row.dayOfWeek == null && row.dayOfMonth == null)
+      : [];
+    const unpinned = missed.length
+      ? ` I couldn't pin ${describeAnchorAsk(ask!)} — it repeats from the first run above; say the day and time again and I'll set it exactly.`
+      : "";
     const kept = sentences.filter((sentence) => !claimsScheduledJob(sentence) && !DRAFT_TRAILER.test(sentence));
-    return [line, ...kept].join(" ").replace(/\s+/g, " ").trim();
+    return [line + unpinned, ...kept].join(" ").replace(/\s+/g, " ").trim();
   }
   if (!claimsScheduledJob(text)) return text;
   // The loose match fires on any cadence adjective ("I've created your weekly
@@ -533,7 +677,17 @@ export interface ScheduleJobInput {
   name?: unknown;
   prompt?: unknown;
   cadence?: unknown;
+  day?: unknown;
+  time?: unknown;
   job?: unknown;
+}
+
+/** What the server knows about the ask that the model never sees. */
+export interface ManageScheduleOptions {
+  /** The owner's IANA zone (the browser's), for the wall clock they named. */
+  timeZone?: string | null;
+  /** The day and time read from the person's own sentence — authoritative. */
+  anchor?: ScheduleAnchorAsk | null;
 }
 
 export interface ScheduledJobView {
@@ -543,13 +697,26 @@ export interface ScheduledJobView {
   enabled: boolean;
   nextRunAt: unknown;
   lastResult: string | null;
+  dayOfWeek?: number | null;
+  dayOfMonth?: number | null;
+  atMinute?: number | null;
+  timeZone?: string | null;
 }
 
 export type ScheduleJobResult =
   | {
       ok: true;
       action: "create";
-      job: { id: string; name: string; cadence: ScheduleCadence; nextRunAt: unknown };
+      job: {
+        id: string;
+        name: string;
+        cadence: ScheduleCadence;
+        nextRunAt: unknown;
+        dayOfWeek: number | null;
+        dayOfMonth: number | null;
+        atMinute: number | null;
+        timeZone: string | null;
+      };
       note: string;
     }
   | { ok: true; action: "list"; jobs: ScheduledJobView[]; note?: string }
@@ -579,17 +746,62 @@ function view(row: ScheduledJobRow): ScheduledJobView {
     enabled: row.enabled !== false,
     nextRunAt: row.next_run_at,
     lastResult: row.last_result ?? null,
+    // Only a job that named a clock time carries these; omitting the nulls keeps a
+    // 50-job list inside the tool's byte cap, which the four extra keys broke when
+    // every legacy row spelled out "dayOfWeek": null (test-schedule-job.ts 6j).
+    ...(row.day_of_week == null ? {} : { dayOfWeek: Number(row.day_of_week) }),
+    ...(row.day_of_month == null ? {} : { dayOfMonth: Number(row.day_of_month) }),
+    ...(row.at_minute == null ? {} : { atMinute: Number(row.at_minute) }),
+    ...(row.time_zone == null ? {} : { timeZone: String(row.time_zone) }),
   };
+}
+
+/** The tool's own `day` argument, when the sentence itself named none. */
+function toolDay(raw: unknown): { dayOfWeek: number | null; dayOfMonth: number | null } {
+  const t = String(raw ?? "").trim().toLowerCase();
+  if (!t) return { dayOfWeek: null, dayOfMonth: null };
+  const w = t.match(/^(sun|mon|tue|wed|thu|fri|sat)(?:day)?s?$/);
+  if (w) {
+    const at = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(w[1]);
+    return { dayOfWeek: at >= 0 ? at : null, dayOfMonth: null };
+  }
+  const d = t.match(/^(\d{1,2})(?:st|nd|rd|th)?$/);
+  if (d) {
+    const n = Number(d[1]);
+    return { dayOfWeek: null, dayOfMonth: n >= 1 && n <= 31 ? n : null };
+  }
+  return { dayOfWeek: null, dayOfMonth: null };
+}
+
+/** The tool's own `time` argument ("09:00", "9am", "7:30 pm"). */
+function toolTime(raw: unknown): number | null {
+  const t = String(raw ?? "").trim().toLowerCase();
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?$/);
+  if (!m) return null;
+  const hour = Number(m[1]);
+  if (!Number.isInteger(hour) || hour > 23) return null;
+  const mm = m[2] == null ? 0 : Number(m[2]);
+  const mer = String(m[3] ?? "").replace(/\./g, "");
+  const h = mer === "am" ? (hour === 12 ? 0 : hour) : mer === "pm" ? (hour === 12 ? 12 : hour + 12) : hour;
+  return h > 23 ? null : h * 60 + mm;
 }
 
 /**
  * The tool: validate, then run the SAME store functions the HTTP routes use.
  * `userId` comes from the session — the model supplies only words and choices.
+ *
+ * The day and time the person said are read from their sentence by the caller
+ * (`parseScheduleAnchor`) and passed in `opts.anchor`; the model's `day`/`time`
+ * arguments only fill a gap. That ordering is deliberate: the words are what the
+ * person actually asked for, and a model that omits the arguments must not be
+ * able to turn "every Friday at 9am" into "seven days from now".
  */
 export async function manageSchedule(
   sql: Sql,
   userId: string,
   input: ScheduleJobInput,
+  opts: ManageScheduleOptions = {},
 ): Promise<ScheduleJobResult> {
   const action = normalizeAction(input.action);
   if (!action) {
@@ -602,10 +814,19 @@ export async function manageSchedule(
 
   try {
     if (action === "create") {
+      const fromTool = toolDay(input.day);
+      // Per field: the person's words win, the tool argument fills a gap.
+      const anchor: ScheduleAnchor = {
+        dayOfWeek: opts.anchor?.dayOfWeek ?? fromTool.dayOfWeek,
+        dayOfMonth: opts.anchor?.dayOfMonth ?? fromTool.dayOfMonth,
+        atMinute: opts.anchor?.atMinute ?? toolTime(input.time),
+        timeZone: opts.timeZone ?? null,
+      };
       const created = await createScheduledJob(sql, userId, {
         name: input.name,
         prompt: input.prompt,
         cadence: input.cadence,
+        anchor,
       });
       if (!created.ok) return created;
       return { ok: true, action: "create", job: created.job, note: SCHEDULE_DRAFT_NOTE };

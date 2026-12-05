@@ -2742,12 +2742,22 @@ export default defineEventHandler(async (event) => {
     // historical default for a cadence it does not recognise.
     const cadence = normalizeCadence(body.cadence) ?? "weekly";
     const companyId = typeof body.companyId === "string" && isCompanyId(body.companyId) ? body.companyId : null;
+    // #636 follow-up: the route may pass the wall clock the person asked for, in
+    // their own zone. Absent fields mean the old cadence-step behaviour, exactly
+    // as before, so an older client keeps working.
+    const anchor = {
+      dayOfWeek: Number.isInteger(body.dayOfWeek) ? Number(body.dayOfWeek) : null,
+      dayOfMonth: Number.isInteger(body.dayOfMonth) ? Number(body.dayOfMonth) : null,
+      atMinute: Number.isInteger(body.atMinute) ? Number(body.atMinute) : null,
+      timeZone: normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null),
+    };
     const sql = await getSql();
     const created = await createScheduledJob(sql, user.id, {
       name: body.name,
       prompt: body.prompt,
       cadence,
       companyId,
+      anchor,
     });
     if (!created.ok) {
       setResponseStatus(event, 400);
@@ -2817,14 +2827,14 @@ export default defineEventHandler(async (event) => {
         });
         if (result.ok && result.reply) {
           const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job.id, "draft created: " + draftId, job.cadence);
+          await markScheduledRun(sql, job, "draft created: " + draftId);
           results.push({ id: job.id, draftId });
         } else {
-          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), job.cadence);
+          await markScheduledRun(sql, job, "run failed: " + (result.error ?? "unknown"));
           results.push({ id: job.id, error: result.error ?? "unknown" });
         }
       } catch (err) {
-        await markScheduledRun(sql, job.id, "run threw: " + String(err), job.cadence);
+        await markScheduledRun(sql, job, "run threw: " + String(err));
         results.push({ id: job.id, error: String(err) });
       }
     }

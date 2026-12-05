@@ -102,6 +102,7 @@
     "test:open-item": "npx tsx scripts/test-open-item.ts",
     "test:search-work": "npx tsx scripts/test-search-work.ts",
     "test:schedule-job": "npx tsx scripts/test-schedule-job.ts",
+    "test:schedule-anchor-http": "node scripts/test-schedule-anchor-http.mjs",
     "test:tools": "npx tsx scripts/test-tool-registry.ts && npx tsx scripts/test-webpage-routing.ts && npx tsx scripts/test-voice-tools.ts && npx tsx scripts/test-reply-guards.ts && npx tsx scripts/test-file-intent.ts",
     "test:video": "npx tsx scripts/test-video-intent.ts && npx tsx scripts/test-video-client.ts",
     "test:mode-colors": "node scripts/test-mode-colors.mjs",
