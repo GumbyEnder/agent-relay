@@ -1,0 +1,153 @@
+// The conversation card on a phone board (#618, buzzygrok 2026-12-04). The Idea Board
+// is the conversation's home now, so a reply has to land where it can be read: at
+// 360/390/430 the 360x480 card sat in board coordinates, right of the viewport and
+// half under the tool palette, so reading a reply meant panning sideways. `scrollWidth`
+// read 390 all along — the board clips its own overflow — which is why the CR-39 walk
+// went green over those shots. This probe measures the card's box against the canvas,
+// the palette and the viewport, with a message and a reply put in the thread by hand
+// (no model call, no network turn), at each phone width and at 1280 for parity.
+// usage: node scripts/probe-board-phone-reply.mjs [origin]
+//   Signed-in pages need a session: set BZ_PROBE_COOKIE to a "name=value" session
+//   cookie, or leave it unset against a local server and the probe signs a throwaway
+//   account in through the dev magic-link inbox (BZ_MAIL_LOG, default
+//   .data/outbound-mail.jsonl in the server's folder).
+import { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
+const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
+const SHOTS = process.env.BZ_PROBE_SHOTS || "";
+
+async function devSignIn() {
+  const email = `probe-phone-${Date.now().toString(36)}@test.local`;
+  const res = await fetch(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({ email, callbackURL: "/" }),
+  });
+  if (!res.ok) throw new Error(`magic-link request failed ${res.status}`);
+  for (let i = 0; i < 30; i++) {
+    if (existsSync(MAIL_LOG)) {
+      for (const line of readFileSync(MAIL_LOG, "utf8").trim().split("\n").reverse()) {
+        let mail;
+        try { mail = JSON.parse(line); } catch { continue; }
+        if (mail.to !== email) continue;
+        const link = mail.actionUrl || (mail.text || "").match(/https?:\/\/\S*magic-link\/verify\S*/)?.[0];
+        if (!link) continue;
+        const v = await fetch(link.replace(/&amp;/g, "&").replace(/^https?:\/\/[^/]+/, ORIGIN), { redirect: "manual" });
+        const cookie = (v.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).find((c) => c.includes("session_token"));
+        if (cookie) return cookie;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`no magic-link mail for ${email} in ${MAIL_LOG}`);
+}
+
+const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn());
+const eqAt = cookie.indexOf("=");
+const browser = process.env.BZ_PROBE_CDP
+  ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP)
+  : await chromium.launch({ args: ["--no-sandbox"] });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+await ctx.addCookies([{
+  name: cookie.slice(0, eqAt),
+  value: cookie.slice(eqAt + 1),
+  domain: new URL(ORIGIN).hostname,
+  path: "/",
+}]);
+
+let failures = 0;
+function check(name, cond, detail = "") {
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : "  — " + detail}`);
+  if (!cond) failures++;
+}
+const overlap = (a, b) => !!(a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
+const box = (x) => {
+  if (!x) return null;
+  const b = x.getBoundingClientRect();
+  return {
+    left: Math.round(b.left), right: Math.round(b.right),
+    top: Math.round(b.top), bottom: Math.round(b.bottom),
+    width: Math.round(b.width), height: Math.round(b.height),
+  };
+};
+
+for (const width of [360, 390, 430, 1280]) {
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+  await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
+  await page.waitForFunction(() => typeof window.bzOpenBoard === "function" && !!window.BeeZillaWhiteboard, null, { timeout: 15000 });
+  // The page's own open, with the thread: the same one the Idea Board button performs.
+  await page.evaluate(() => window.bzOpenBoard(true));
+  await page.waitForSelector("#obBoard .wb-k-chat", { state: "visible", timeout: 15000 });
+  await page.waitForFunction(() => !!document.getElementById("talkWsThread"));
+  // A message and a reply, put in by hand — the reply is what voice-stage syncs on.
+  const mounted = await page.evaluate(() => {
+    const thread = document.getElementById("talkWsThread");
+    const say = (cls, text) => {
+      const d = document.createElement("div");
+      d.className = "bubble" + (cls ? " " + cls : "");
+      d.textContent = text;
+      thread.appendChild(d);
+      return d;
+    };
+    say("me", "What should I pick up next?");
+    say("", "This reply has to be readable on this phone without panning the board.");
+    const board = window.BeeZillaWhiteboard.current();
+    if (!board) return "the board is not open";
+    return board.conversation();
+  });
+  check(`[${width}] the conversation card is up`, mounted === true, String(mounted));
+  await page.waitForTimeout(120);
+
+  const m = await page.evaluate(() => {
+    const canvas = document.querySelector("#obBoard .wb-canvas") || document.querySelector(".wb-canvas");
+    const thread = document.getElementById("talkWsThread");
+    const card = thread.closest(".wb-card") || thread;
+    const tools = (canvas.parentElement || canvas).querySelector(".wb-toolbar");
+    const b = (x) => {
+      if (!x) return null;
+      const r = x.getBoundingClientRect();
+      return {
+        left: Math.round(r.left), right: Math.round(r.right),
+        top: Math.round(r.top), bottom: Math.round(r.bottom),
+        width: Math.round(r.width), height: Math.round(r.height),
+      };
+    };
+    const bubbles = [...thread.querySelectorAll(".bubble")];
+    return {
+      canvas: b(canvas), card: b(card), tools: b(tools),
+      last: b(bubbles[bubbles.length - 1]),
+      vw: innerWidth, vh: innerHeight,
+    };
+  });
+
+  const { canvas, card, tools, last, vw, vh } = m;
+  console.log(`      [${width}] canvas ${JSON.stringify(canvas)} card ${JSON.stringify(card)} palette ${JSON.stringify(tools)}`);
+  check(`[${width}] the card is no wider than the canvas`, card.width <= canvas.width + 1, `${card.width} > ${canvas.width}`);
+  check(`[${width}] the card is inside the canvas (left/right)`, card.left >= canvas.left - 1 && card.right <= canvas.right + 1,
+    `card ${card.left}..${card.right} vs canvas ${canvas.left}..${canvas.right}`);
+  check(`[${width}] the card is inside the canvas (top/bottom)`, card.top >= canvas.top - 1 && card.bottom <= canvas.bottom + 1,
+    `card ${card.top}..${card.bottom} vs canvas ${canvas.top}..${canvas.bottom}`);
+  check(`[${width}] the card is clear of the tool palette`, !!tools && !overlap(card, tools),
+    `card ${JSON.stringify(card)} palette ${JSON.stringify(tools)}`);
+  check(`[${width}] the reply itself is inside the viewport`, last.left >= -1 && last.right <= vw + 1,
+    `bubble ${last.left}..${last.right} vs 0..${vw}`);
+  check(`[${width}] the card is on screen top to bottom`, card.top >= -1 && card.bottom <= vh + 1,
+    `card ${card.top}..${card.bottom} vs 0..${vh}`);
+  if (width !== 1280) {
+    check(`[${width}] phone layout: the card fits the canvas height`, card.bottom <= canvas.bottom + 1, `${card.bottom} > ${canvas.bottom}`);
+  } else {
+    check("[1280] desktop keeps the 360x480 card", card.width === 360 && card.height === 480, `${card.width}x${card.height}`);
+  }
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-phone-reply-${width}.png` });
+  await page.close();
+}
+
+await ctx.close();
+await browser.close();
+console.log(failures ? `FAIL — ${failures} check(s)` : "PASS — the conversation card lands where it can be read");
+process.exit(failures ? 1 : 0);
