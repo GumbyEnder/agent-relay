@@ -28,6 +28,7 @@ import type {
   Project,
 } from "./types";
 import { uid } from "./utils";
+import { countByColumn, laneCounts } from "./live-counts";
 import type { BoardData, EngineResult } from "./board-engine";
 import * as engine from "./board-engine";
 import {
@@ -1016,10 +1017,24 @@ export const durableBoard = {
         where agent_id is not null
       `) as Array<Record<string, unknown>>;
 
+      // Membership and keys are stored by board id. A legacy row that kept the
+      // slug instead still has to count as that board — otherwise the agent is
+      // live on the board and the counter stays 0.
+      const projectRows = (await sql`
+        select id, slug from ar_projects
+      `) as Array<{ id: string; slug: string | null }>;
+      const canonId = new Map<string, string>();
+      for (const p of projectRows) {
+        const id = String(p.id);
+        canonId.set(id, id);
+        if (p.slug) canonId.set(String(p.slug), id);
+      }
+      const canon = (pid: string) => canonId.get(pid) ?? pid;
+
       const byAgent = new Map<string, string[]>();
       for (const m of memberships) {
         const aid = String(m.agent_id);
-        const pid = String(m.project_id);
+        const pid = canon(String(m.project_id));
         if (allowed && !allowed.has(pid)) continue;
         const list = byAgent.get(aid) ?? [];
         if (!list.includes(pid)) list.push(pid);
@@ -1030,7 +1045,7 @@ export const durableBoard = {
       const tipsByAgent = new Map<string, AgentKeyTip[]>();
       for (const k of keyRows) {
         const aid = String(k.agent_id);
-        const pid = String(k.project_id);
+        const pid = canon(String(k.project_id));
         const revokedAt = ms(k.revoked_at);
         if (allowed && !allowed.has(pid)) continue;
         if (!revokedAt) {
@@ -2349,9 +2364,12 @@ export const durableBoard = {
         kind: "operator",
       }, "register agent");
       await persistBoard(sql, board, result.board, hist);
-      const projectId = input.projectId?.trim();
-      if (projectId) {
-        await ensureBoardAgent(sql, projectId, result.data.agent.id);
+      const rawProject = input.projectId?.trim();
+      if (rawProject) {
+        // Always the board id. A slug here fails the foreign key or, if it
+        // slipped through, never matches the selected board's id in the counters.
+        const projectId = await lookupProjectId(sql, rawProject);
+        if (projectId) await ensureBoardAgent(sql, projectId, result.data.agent.id);
       }
       return result;
     }),
@@ -2628,53 +2646,116 @@ export const durableBoard = {
     opts?: { allowedProjectIds?: string[] | null },
   ) => {
     const allBoards = !projectId || projectId === "all";
-    const board = await durableBoard.snapshot(allBoards ? null : projectId);
-    let history = await durableBoard.recentHistory(150, allBoards ? null : projectId);
-    let missions = board.missions;
-    let events = board.events;
-    let calls = board.calls;
     // Tenancy: null/undefined allowedProjectIds = unrestricted (open mode / admin-all).
     // [] = signed-in user with zero readable boards — MUST return empty, not all data.
-    // Non-empty = filter to those project ids only.
+    // Non-empty = those project ids only, for a single board and for all boards.
     // BUG (2026-08-05): `allowed && allowed.length > 0` failed open on [] and leaked
     // every private board to new operators (e.g. re-registered gumbyender@gmail.com).
+    // A later gap: the allow-list was applied only when scope was "all", so asking
+    // for one board outside the list still returned that board's missions, and the
+    // agent count was the caller's whole fleet rather than the selected board.
     const allowed = opts?.allowedProjectIds;
+    const scope = allBoards ? ("all" as const) : ("board" as const);
+    const empty = () => {
+      const byColumn: Record<string, number> = {};
+      return {
+        serverTime: Date.now(),
+        agents: [] as Agent[],
+        missions: [] as Mission[],
+        events: [] as MissionEvent[],
+        calls: [] as HumanCall[],
+        history: [] as MissionHistoryEntry[],
+        stats: {
+          missions: 0,
+          agents: 0,
+          openCalls: 0,
+          events: 0,
+          history: 0,
+          byColumn,
+          lanes: laneCounts(byColumn),
+          scope,
+        },
+      };
+    };
+    if (allBoards && allowed != null && allowed.length === 0) return empty();
+    if (!allBoards && projectId && allowed != null && !allowed.includes(projectId)) {
+      return empty();
+    }
+
+    let missions: Mission[] = [];
+    let events: MissionEvent[] = [];
+    let calls: HumanCall[] = [];
+    let history: MissionHistoryEntry[] = [];
+    // Load only boards this caller may see. snapshot(null) reads every tenant;
+    // a signed-in allow-list must not do that.
     if (allBoards && allowed != null) {
-      if (allowed.length === 0) {
-        missions = [];
-        events = [];
-        calls = [];
-        history = [];
-      } else {
-        const allow = new Set(allowed);
-        missions = missions.filter((m) => allow.has(m.projectId));
-        const mid = new Set(missions.map((m) => m.id));
-        events = events.filter(
-          (e) =>
-            (e.projectId != null && allow.has(e.projectId)) ||
-            (e.missionId != null && mid.has(e.missionId)),
-        );
-        calls = calls.filter(
-          (c) =>
-            (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
-        );
-        history = history.filter(
-          (h) =>
-            (h.projectId && allow.has(h.projectId)) ||
-            mid.has(h.missionId),
-        );
+      for (const id of allowed) {
+        const b = await durableBoard.snapshot(id);
+        missions.push(...b.missions);
+        events.push(...b.events);
+        calls.push(...b.calls);
+        history.push(...(await durableBoard.recentHistory(150, id)));
       }
+      history.sort((a, b) => b.at - a.at);
+      history = history.slice(0, 150);
+    } else {
+      const board = await durableBoard.snapshot(allBoards ? null : projectId);
+      missions = board.missions;
+      events = board.events;
+      calls = board.calls;
+      history = await durableBoard.recentHistory(150, allBoards ? null : projectId);
     }
-    let agents = board.agents;
+
     if (allowed != null) {
-      const fleet = await durableBoard.listFleetAgents(allowed);
       const allow = new Set(allowed);
-      agents = fleet.filter((a) => (a.boardIds ?? []).some((id) => allow.has(id)));
+      missions = missions.filter((m) => allow.has(m.projectId));
+      const mid = new Set(missions.map((m) => m.id));
+      events = events.filter(
+        (e) =>
+          (e.projectId != null && allow.has(e.projectId)) ||
+          (e.missionId != null && mid.has(e.missionId)),
+      );
+      calls = calls.filter(
+        (c) => (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
+      );
+      history = history.filter(
+        (h) => (h.projectId && allow.has(h.projectId)) || mid.has(h.missionId),
+      );
     }
-    const byColumn: Record<string, number> = {};
-    for (const m of missions) {
-      byColumn[m.column] = (byColumn[m.column] ?? 0) + 1;
+    const seenEvents = new Set<string>();
+    events = events.filter((e) => {
+      if (seenEvents.has(e.id)) return false;
+      seenEvents.add(e.id);
+      return true;
+    });
+    const seenCalls = new Set<string>();
+    calls = calls.filter((c) => {
+      if (seenCalls.has(c.id)) return false;
+      seenCalls.add(c.id);
+      return true;
+    });
+
+    const missionIds = new Set(missions.map((m) => m.id));
+    // One board → agents on that board only. All boards → agents on the allow-list
+    // (or the whole fleet in open mode). Never another tenant, never the other board.
+    let agentBoardIds: string[] | null = null;
+    if (!allBoards && projectId) {
+      agentBoardIds = [projectId];
+      const pr = await durableBoard.getProject(projectId);
+      if (pr?.slug && pr.slug !== projectId) agentBoardIds.push(pr.slug);
+    } else if (allowed != null) {
+      agentBoardIds = allowed;
     }
+    const fleet = await durableBoard.listFleetAgents(allowed ?? null);
+    const idSet = agentBoardIds ? new Set(agentBoardIds) : null;
+    const agents = fleet.filter((a) => {
+      if (a.isDemo) return false;
+      if (!idSet) return true;
+      if ((a.boardIds ?? []).some((id) => idSet.has(id))) return true;
+      return Boolean(a.currentMissionId && missionIds.has(a.currentMissionId));
+    });
+
+    const byColumn = countByColumn(missions);
     return {
       serverTime: Date.now(),
       agents,
@@ -2689,7 +2770,8 @@ export const durableBoard = {
         events: events.length,
         history: history.length,
         byColumn,
-        scope: allBoards ? ("all" as const) : ("board" as const),
+        lanes: laneCounts(byColumn),
+        scope,
       },
     };
   },

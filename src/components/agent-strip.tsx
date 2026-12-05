@@ -2,6 +2,7 @@ import { Bot, Circle } from "lucide-react";
 import { RelativeTime } from "@/components/relative-time";
 import type { Agent } from "@/lib/types";
 import { HARNESS_LABELS } from "@/lib/types";
+import { agentIsOnBoard } from "@/lib/live-counts";
 import { cn } from "@/lib/utils";
 
 const statusColor: Record<Agent["status"], string> = {
@@ -12,9 +13,13 @@ const statusColor: Record<Agent["status"], string> = {
   error: "var(--color-status-blocked)",
 };
 
-function agentOnBoard(agent: Agent, projectId: string | null | undefined): boolean {
+function agentOnBoard(
+  agent: Agent,
+  projectId: string | null | undefined,
+  missionIds: ReadonlySet<string>,
+): boolean {
   if (!projectId) return false;
-  return (agent.boardIds ?? []).includes(projectId);
+  return agentIsOnBoard(agent, new Set([projectId]), missionIds);
 }
 
 export function AgentStrip({
@@ -23,6 +28,7 @@ export function AgentStrip({
   onFilter,
   onOpenRoster,
   selectedProjectId = null,
+  boardMissionIds = [],
   boardName = null,
 }: {
   agents: Agent[];
@@ -31,10 +37,13 @@ export function AgentStrip({
   onOpenRoster: () => void;
   /** When a concrete board is selected, agents with membership are highlighted. */
   selectedProjectId?: string | null;
+  /** Missions on the selected board — an agent holding one of these is on the board. */
+  boardMissionIds?: readonly string[];
   /** Display name for the selected board (tooltip / badge). */
   boardName?: string | null;
 }) {
   const roster = agents.filter((a) => !a.isDemo);
+  const missionIds = new Set(boardMissionIds);
   const live = roster.filter((a) => a.status !== "offline").length;
   const boardScoped =
     Boolean(selectedProjectId) &&
@@ -46,15 +55,15 @@ export function AgentStrip({
   // Connected agents first so the highlight is obvious in a long fleet.
   const ordered = boardScoped
     ? [...roster].sort((a, b) => {
-        const ac = agentOnBoard(a, selectedProjectId) ? 0 : 1;
-        const bc = agentOnBoard(b, selectedProjectId) ? 0 : 1;
+        const ac = agentOnBoard(a, selectedProjectId, missionIds) ? 0 : 1;
+        const bc = agentOnBoard(b, selectedProjectId, missionIds) ? 0 : 1;
         if (ac !== bc) return ac - bc;
         return a.name.localeCompare(b.name);
       })
     : roster;
 
   const connectedCount = boardScoped
-    ? ordered.filter((a) => agentOnBoard(a, selectedProjectId)).length
+    ? ordered.filter((a) => agentOnBoard(a, selectedProjectId, missionIds)).length
     : 0;
 
   return (
@@ -90,7 +99,7 @@ export function AgentStrip({
           </span>
         )}
         {ordered.map((a) => {
-          const onBoard = boardScoped && agentOnBoard(a, selectedProjectId);
+          const onBoard = boardScoped && agentOnBoard(a, selectedProjectId, missionIds);
           const filtered = filterAgentId === a.id;
           return (
             <button

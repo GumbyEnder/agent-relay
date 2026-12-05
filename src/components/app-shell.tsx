@@ -57,6 +57,7 @@ import { agentApi } from "@/lib/api-client";
 import { UserButton } from "@/lib/auth/gates";
 import { useOperatorMe } from "@/components/operator-gate";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
+import { countLiveAgents } from "@/lib/live-counts";
 import { adminPublicUrl } from "@/lib/surface";
 import { listStaleMissions, DEFAULT_STALE_HEARTBEAT_MS } from "@/lib/stale-heartbeat";
 
@@ -173,8 +174,6 @@ export function AppShell({
     [state.missions, state.search, state.filterAgentId, state.filterPriority, state.filterTag],
   );
   const openCalls = calls.filter((c) => !c.resolvedAt).length;
-  const running = state.missions.filter((m) => m.column === "running").length;
-  const ready = state.missions.filter((m) => m.column === "ready").length;
 
   const sideOpen =
     panel === "mission" ||
@@ -312,6 +311,17 @@ export function AppShell({
           ...missions.filter((m) => m.column === "inbox"),
         ]
       : byColumn(id);
+  // Same numbers the column headers show, for the board that is selected now.
+  const running = laneMissions("running").length;
+  const ready = missions.filter((m) => m.column === "ready").length;
+  const inboxLane = laneMissions("inbox").length;
+  const selectedBoard = projects.find((p) => p.id === selectedProjectId);
+  const liveAgents = countLiveAgents(agents, {
+    projectIds: isAllBoardsScope(selectedProjectId) || !selectedProjectId
+      ? null
+      : [selectedProjectId, ...(selectedBoard?.slug && selectedBoard.slug !== selectedProjectId ? [selectedBoard.slug] : [])],
+    missionIds: new Set(missions.map((m) => m.id)),
+  });
 
   // KANBAN-A2: empty lanes collapse to a rail. State persists per board.
   const collapseKey = `ar.collapse.${selectedProjectId ?? "all"}`;
@@ -689,11 +699,17 @@ export function AppShell({
             );
           })}
           <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-fg-subtle">
+            <span className="tabular" title="Inbox column, including ready cards">
+              <span className="text-fg">{inboxLane}</span> inbox
+            </span>
             <span className="tabular">
               <span className="text-status-running">{running}</span> running
             </span>
             <span className="tabular">
               <span className="text-status-ready">{ready}</span> ready
+            </span>
+            <span className="tabular" title="Live agents on the selected board">
+              <span className="text-fg">{liveAgents}</span> agents
             </span>
             <span className="tabular">
               <span className="text-status-human">{openCalls}</span> calls
@@ -771,6 +787,7 @@ export function AppShell({
           onFilter={setFilterAgent}
           onOpenRoster={() => selectView("agents")}
           selectedProjectId={selectedProjectId}
+          boardMissionIds={missions.map((m) => m.id)}
           boardName={
             isAllBoardsScope(selectedProjectId)
               ? null
