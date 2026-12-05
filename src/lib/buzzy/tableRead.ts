@@ -393,3 +393,43 @@ export async function readTable(
     return { ok: false, code: "bad_format", error: "The file could not be parsed." };
   }
 }
+
+// ── The chat tool (CR-41 part 1, wired by the parent) ────────────────────
+// One read-only tool over the module above. `always` means registrable on any
+// turn; the SURFACE rule in server.ts is what offers it only when the words ask
+// for a table, because a non-empty tool list turns streaming off.
+
+export const READ_TABLE_TOOL = {
+  type: "function",
+  function: {
+    name: "read_table",
+    description:
+      "Read the rows of a CSV or Excel file the person already uploaded (a Library file or an attachment). " +
+      "Returns headers and up to 200 rows of values as data. Read-only; never writes and never fetches the web.",
+    parameters: {
+      type: "object",
+      properties: {
+        ref: {
+          type: "string",
+          description: "The file's name as the person said it, or its numeric asset id.",
+        },
+      },
+      required: ["ref"],
+    },
+  },
+} as const;
+
+/**
+ * Did the owner ask, in words, to read a table they already have?
+ *
+ * Narrow on purpose: a spreadsheet word alone is not enough ("put a table on the
+ * board"), and a making verb rules the turn out (that is a render, not a read).
+ */
+export function asksToReadTable(message: string): boolean {
+  const m = String(message || "").trim();
+  if (!m) return false;
+  if (/^\s*(?:make|create|render|draw|build|generate|export|add|put)\b/i.test(m)) return false;
+  if (!/\b(?:csv|xlsx|xls|spreadsheet|sheet|table)\b/i.test(m)) return false;
+  if (/\b(?:per\s+my|according\s+to)\b/i.test(m)) return true;
+  return /\b(?:read|open|look\s+at|check|parse|from|in|what(?:'s|\s+is)?\s+(?:in|on)|how\s+many|total|column|row|header|cell|value)\b/i.test(m);
+}

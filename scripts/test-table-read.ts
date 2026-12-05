@@ -26,6 +26,7 @@ import {
   TABLE_MAX_BYTES,
   TABLE_MAX_COLS,
   TABLE_MAX_ROWS,
+  asksToReadTable,
   readTable,
   parseTableBytes,
   type TableResult,
@@ -213,6 +214,21 @@ async function main() {
   await readTable(sql, USER, otherId);
   const after = await assetSnapshot(sql);
   check("assets unchanged: row count and created_at", before === after, `before=${before} after=${after}`);
+
+  // ── 11. The ask detector: a read is offered only when it is asked for ──
+  for (const yes of [
+    "what's in the quote spreadsheet",
+    "read the csv I uploaded",
+    "how many rows are in that sheet",
+    "open the price list.xlsx and tell me the total",
+    "what is the total in column C of the spreadsheet",
+  ]) check(`asks: ${yes}`, asksToReadTable(yes) === true);
+  for (const no of [
+    "make me a spreadsheet of the quotes",
+    "put a table on the board",
+    "render a sheet with three columns",
+    "send the sheet to my accountant",
+  ]) check(`asks not: ${no}`, asksToReadTable(no) === false);
 
   // ── result ───────────────────────────────────────────────────────────
   const total = 10;
