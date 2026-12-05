@@ -40,6 +40,12 @@ const BUILT =
   "Here is your launch plan: Home, Services, Booking, and a contact page.\n\n" +
   "What I assumed for you:\n- Four pages\n- Warm colours";
 
+// CR-41 (room 13696): a read_table answer ended with a Source line for a page
+// nobody opened, on a turn whose only tool was the person's own CSV.
+const TABLE =
+  "The file has 3 columns (name, amount, date) and 12 rows. Top row: Acme, 1200.00, 2026-11-02.\n\n" +
+  "Source: https://docs.python.org/3/library/csv.html";
+
 const model = createServer((req, res) => {
   if (req.method === "GET" && /\/models$/.test(req.url || "")) {
     res.writeHead(200, { "content-type": "application/json" });
@@ -62,9 +68,10 @@ const model = createServer((req, res) => {
     }
     const lastUser = [...(body.messages || [])].reverse().find((m) => m && m.role === "user");
     const ask = String(typeof lastUser?.content === "string" ? lastUser.content : "").toLowerCase();
-    const built = /\b(write|draft|build|make|design|create)\b/.test(ask);
-    const text = built ? BUILT : CITED;
-    console.log(`[stand-in] ${body.stream ? "stream" : "buffered"} -> ${built ? "BUILT" : "CITED"}`);
+    const table = /\bcsv\b|xlsx|spreadsheet/.test(ask);
+    const built = !table && /\b(write|draft|build|make|design|create)\b/.test(ask);
+    const text = table ? TABLE : built ? BUILT : CITED;
+    console.log(`[stand-in] ${body.stream ? "stream" : "buffered"} -> ${table ? "TABLE" : built ? "BUILT" : "CITED"}`);
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
@@ -151,6 +158,13 @@ try {
   console.log("\nreply to the build request:\n" + built.split("\n").map((l) => "  | " + l).join("\n") + "\n");
   check("a turn that did the work keeps its assumptions list", /what i assumed for you:/i.test(built), built);
   check("and that reply carries no marker either", !/CITE:/i.test(built), built);
+
+  // CR-41: the same reply shape as the QA of 337de917 — a table answer ending with
+  // a page nothing opened. The guard must remove the source line and keep the rows.
+  const table = await chat("What's in qa-table-2026-11-30.csv? Read the csv and tell me the columns.");
+  console.log("\nreply to the table question:\n" + table.split("\n").map((l) => "  | " + l).join("\n") + "\n");
+  check("a made-up source is not in the visible reply", !/docs\.python\.org/i.test(table), table);
+  check("the table answer itself survives", /3 columns/i.test(table), table);
 } catch (err) {
   check("the chat turn ran", false, err.message);
 }

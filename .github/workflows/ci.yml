@@ -245,6 +245,45 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/cite-guard-server.log; fi
           exit "$probe_rc"
 
+      # CR-45 (room 13696): a .docx downloaded from Talk did not carry the brand kit
+      # saved on Profile — the route re-rendered the stored version with no brand,
+      # while the branded bytes existed only behind the approval-gated job artifact.
+      # Unit tests of the renderer cannot catch a route that forgets to pass the kit,
+      # so this drives the real one: sign in, save a kit, make a document, download
+      # its own downloadUrl, unzip word/styles.xml. It FAILED on 337de917 and passes
+      # after the fix; a probe wired to nothing never fails anything, hence here.
+      - name: Probe — a downloaded .docx carries the saved brand kit (CR-45)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8260 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8260 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8260 \
+            BETTER_AUTH_SECRET=ci-brand-export-secret \
+            BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8261/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/brand-export-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8260/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" STAND_IN_PORT=8261 \
+            npm run test:brand-export -- http://127.0.0.1:8260
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/brand-export-server.log; fi
+          exit "$probe_rc"
+
       # The phone drawer handle. Its lane is `padding-left` on <html>, so it moves the page
       # and nothing that is position:fixed — the minimised feedback pill and the Hive window
       # both still started inside the rail, and feedback is CLOSED on a fresh sign-in, which

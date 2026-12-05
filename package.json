@@ -65,6 +65,7 @@
     "test:agent-hive": "node scripts/probe-agent-talk.mjs",
     "test:agent-talk": "node scripts/probe-agent-talk.mjs",
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",
+    "test:brand-export": "node scripts/probe-brand-export.mjs",
     "test:board-wheel": "node scripts/probe-board-wheel.mjs",
     "posttest:ci": "npm run test:board-nodes && npm run test:page-share && npm run test:cloud-sync",
     "test:cloud-sync": "npx tsx scripts/test-cloud-sync.ts && node scripts/test-cloud-sync-guard.mjs",
