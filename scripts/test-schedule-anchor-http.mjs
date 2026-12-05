@@ -48,6 +48,8 @@ const TOOL_ARGS = {
 const SCENARIOS = [
   { match: /monday and friday/i, name: "Weekday invoices" },
   { match: /tuesday 14:30/i, name: "Tuesday standup" },
+  // #638 review: the instruction names a second weekday; it must not become a run.
+  { match: /summarize friday/i, name: "Sales summary" },
 ];
 
 let BASE = "";
@@ -93,7 +95,14 @@ function startStub(port) {
         const messages = Array.isArray(body.messages) ? body.messages : [];
         // The user turn may arrive as a string or as content parts; stringify so a
         // scenario match does not depend on which shape this route sends.
-        const firstUser = JSON.stringify(messages.find((m) => m.role === "user")?.content ?? "");
+        const userTexts = messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content ?? ""));
+        // This conversation is one session, so the request carries its history. The
+        // turn being answered is the LAST user message that is neither the digest of
+        // the conversation so far nor the tool result handed back to the model.
+        const firstUser =
+          userTexts.filter((t) => !/Conversation so far|schedule_job result/.test(t)).pop() ??
+          userTexts[0] ??
+          "";
         const args = { ...TOOL_ARGS, name: SCENARIOS.find((s) => s.match.test(firstUser))?.name ?? TOOL_ARGS.name };
         const toolName = (body.tools ?? [])
           .map((t) => t?.function?.name)
@@ -420,6 +429,31 @@ async function suite() {
     "its first run is Tuesday 14:30 there",
     tzFirst.dow === 2 && tzFirst.hh === 14 && tzFirst.mm === 30,
     JSON.stringify({ next_run_at: tzRow?.next_run_at, tzFirst }),
+  );
+
+  // ── the #638 review (message 13533): a weekday in the instruction is not a run ──
+  const oneChat = await api(cookie, "POST", "/api/buzzy/chat", {
+    message: "Schedule a weekly job every Monday at 9am called Sales summary to summarize Friday's sales",
+    execute: true,
+    timeZone: ZONE,
+  });
+  const oneReply = String(oneChat.json?.reply ?? oneChat.json?.text ?? "");
+  check("the one-Monday ask answered", oneChat.status === 200 && Boolean(oneChat.json), oneChat.status + " " + oneChat.text.slice(0, 200));
+  check(
+    "the reply names Monday once and never Friday",
+    /on Monday at 09:00/.test(oneReply) && !/on Friday/.test(oneReply),
+    oneReply.slice(0, 500),
+  );
+  console.log("REPLY  one-Monday ask -> " + oneReply.replace(/\s+/g, " ").slice(0, 300));
+  const afterOne = await api(cookie, "GET", "/api/buzzy/scheduled");
+  const oneRows = (Array.isArray(afterOne.json?.scheduled) ? afterOne.json.scheduled : []).filter((r) =>
+    /^Sales summary/.test(String(r.name)),
+  );
+  check("exactly one job was created", oneRows.length === 1, JSON.stringify(oneRows).slice(0, 400));
+  check(
+    "it is Monday at 09:00 in the owner's zone",
+    Number(oneRows[0]?.day_of_week) === 1 && Number(oneRows[0]?.at_minute) === 540 && String(oneRows[0]?.time_zone) === ZONE,
+    JSON.stringify(oneRows).slice(0, 400),
   );
 }
 
