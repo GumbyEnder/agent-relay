@@ -122,10 +122,12 @@ const CADENCE_NARRATION =
  * I need a summary of my inbox". The habit rule ate both — the word after "I"
  * is what tells them apart, so `want`/`need` followed by anything but `to`
  * (their own action: "every Monday I need to file the report" is a habit) and
- * "I'd/would like" defeat it (CR-38d).
+ * "I'd/would like" defeat it (CR-38d). The contraction carries no space after
+ * the subject, which is why "Every Monday I'd like you to …" used to fall
+ * through to the narration rule (CR-38e).
  */
 const CADENCE_HABIT_REQUEST =
-  /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:i|we)\s+(?:(?:want|need)\s+(?!to\b)|(?:'d|would)\s+like\b|would\s+appreciate\b)/i;
+  /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:i|we)(?:\s+(?:(?:want|need)\s+(?!to\b)|would\s+like\b|would\s+appreciate\b)|['’]d\s+like\b)/i;
 /** A verb that puts something on a schedule. */
 const CREATE_VERB =
   /\b(?:remind|reminder|schedule|set\s+up|create|add|make|start|draft|write|prepare|produce|put\s+together|send\s+me|give\s+me)\b/i;
@@ -300,6 +302,46 @@ function scheduleFirstRun(nextRunAt: unknown): string {
   return `, first run ${at.toISOString().slice(0, 10)}`;
 }
 
+// ── Sentence handling that survives real prose ────────────────────────────
+// Live QA of f8870b96: "I've scheduled your weekly status update for SKYX
+// Platforms Corp. every Monday morning. The draft will …" split at "Corp.",
+// so only the head of the claim was removed. The tail ("every Monday morning.
+// The draft will be ready for your review") survived and still promised the
+// job, and the honest line was glued on without a full stop. Split on a
+// sentence end that is not a known abbreviation.
+
+/** A token that ends in a period but does not end the sentence. */
+const ABBREVIATION_END =
+  /(?:\b(?:corp|inc|ltd|llc|co|dr|mr|mrs|ms|prof|sr|jr|st|vs|etc|approx|dept|est|fig|no|vol|a\.m|p\.m|u\.s|e\.g|i\.e))\.$/i;
+
+/** Split into sentences, re-joining any break that fell on an abbreviation. */
+function scheduleSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const chunk of String(text).split(/(?<=[.!?])\s+/)) {
+    const prev = out[out.length - 1];
+    if (prev && ABBREVIATION_END.test(prev.trim())) out[out.length - 1] = `${prev} ${chunk}`;
+    else out.push(chunk);
+  }
+  return out;
+}
+
+/**
+ * A sentence that keeps promising the run itself ("The draft will focus on …
+ * and will be ready for your review"). On a no-row turn that promise is the
+ * same false claim in another shape, so it goes with the claim.
+ */
+const SCHEDULE_PROMISE =
+  /\b(?:drafts?|reports?|summar(?:y|ies)|jobs?|tasks?|reminders?)\b[^.!?\n]*\b(?:will|shall|'ll)\b|\b(?:will|shall)\b[^.!?\n]*\b(?:drafts?|repeat|scheduled?|land|be\s+ready)\b/i;
+
+/**
+ * The draft trailer in any wording. Our own line states it once; a second copy
+ * from the model ("Each run will produce a draft in your approval queue;
+ * nothing is sent.") is noise, so any sentence carrying the same fact is
+ * dropped rather than kept beside it.
+ */
+const DRAFT_TRAILER =
+  /\b(?:(?:each|every)\s+(?:run|time|repetition)\b|nothing\s+is\s+sent|approve\s+queue|approval\s+queue)\b/i;
+
 export interface ScheduleTurnOutcome {
   /** The row the tool actually created this turn, or null when it created none. */
   created?: { name: string; cadence: string; nextRunAt?: unknown } | null;
@@ -335,14 +377,12 @@ export interface ScheduleTurnOutcome {
 export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome = {}): string {
   const text = String(reply ?? "").trim();
   const created = outcome.created ?? null;
-  const sentences = text ? text.split(/(?<=[.!?])\s+/) : [];
+  const sentences = text ? scheduleSentences(text) : [];
   if (created) {
     const line =
       `Scheduled "${created.name}" — it repeats ${scheduleCadenceWords(created.cadence)}${scheduleFirstRun(created.nextRunAt)}. ` +
       "Each run lands as a draft for your review; nothing is sent.";
-    const kept = sentences.filter(
-      (sentence) => !claimsScheduledJob(sentence) && !/\beach\s+run\s+(?:lands|produces|becomes)\b/i.test(sentence),
-    );
+    const kept = sentences.filter((sentence) => !claimsScheduledJob(sentence) && !DRAFT_TRAILER.test(sentence));
     return [line, ...kept].join(" ").replace(/\s+/g, " ").trim();
   }
   if (!claimsScheduledJob(text)) return text;
@@ -356,11 +396,18 @@ export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome 
   // "your Monday reminder is scheduled weekly" are the answer, not a claim that
   // this turn created one.
   if (outcome.action === "list" || outcome.action === "cancel") return text;
-  const kept = sentences.filter((sentence) => !claims(sentence));
+  // Drop the claim AND anything that keeps promising the run, or the honest line
+  // ends up preceded by "every Monday morning. The draft will be ready …".
+  const kept = sentences.filter(
+    (sentence) => !claims(sentence) && !SCHEDULE_PROMISE.test(sentence) && !DRAFT_TRAILER.test(sentence),
+  );
   const honest =
     "I couldn't schedule that — nothing was created and nothing is repeating. " +
     "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.";
-  return (kept.length ? kept.join(" ").replace(/\s+/g, " ").trim() + " " : "") + honest;
+  const tail = kept.join(" ").replace(/\s+/g, " ").trim();
+  if (!tail) return honest;
+  // Never glue the honest line onto a sentence that lost its full stop.
+  return (/[.!?]$/.test(tail) ? `${tail} ` : `${tail}. `) + honest;
 }
 
 // ── The tool entry point ──────────────────────────────────────────────────
