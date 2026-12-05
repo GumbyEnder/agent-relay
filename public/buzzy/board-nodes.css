@@ -1,51 +1,11 @@
 /*
- * The Idea Board's "More" nodes (board-nodes.js, whiteboard.js): the More list, the two
- * kinds of card (API use, Browser use) and the window that sets each one up.
+ * The Idea Board's nodes (board-nodes.js, whiteboard.js): the two kinds of card (API use,
+ * Browser use, both under the Agent tools beside the rail) and the window that sets each one up.
  *
  * Same surface and layers as the rest of the board (whiteboard.css): the window sits in the
  * corner History uses (bottom right, above the zoom controls) and under the page's own
  * menus (z-index 48, like the editor). Nothing here closes on a click outside it.
  */
-
-/* ── More: the list beside the tools ─────────────────────────────────────── */
-.wb-more-btn.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
-.wb-more {
-  position: absolute;
-  z-index: 48;
-  width: min(340px, calc(100% - 100px));
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 14px;
-  background: #121418;
-  border: 1px solid #3a3f47;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-  color: #d9dde3;
-}
-.wb-more-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #eef1f4; }
-.wb-more-x { min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.8rem; }
-.wb-more-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  min-height: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid #343a42;
-  background: #1a1d22;
-  color: #d9dde3;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.wb-more-item:hover, .wb-more-item:focus-visible { border-color: var(--ob-yellow); outline: none; }
-.wb-more-ico { flex: 0 0 auto; width: 26px; height: 26px; margin-top: 1px; color: var(--ob-yellow); }
-.wb-more-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.wb-more-txt strong { color: #fff; font-size: 0.95rem; }
-.wb-more-txt span { color: var(--ob-muted); font-size: 0.8rem; line-height: 1.4; }
 
 /* ── The two kinds of card ───────────────────────────────────────────────── */
 .wb-k-api { border-left: 4px solid #4fc3c8; }
@@ -120,8 +80,8 @@
 .wb-nwin-ico { flex: 0 0 auto; width: 20px; height: 20px; color: var(--ob-yellow); }
 .wb-nwin-title { flex: 1 1 auto; font-size: 0.98rem; }
 .wb-nwin-name { flex: 1 1 160px; min-width: 120px; font-weight: 700; }
-.wb-nwin-x { min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.8rem; }
-.wb-nwin-x .wb-ico { width: 14px; height: 14px; }
+/* The window's X is the board's .wb-x (whiteboard.css): 40px, an icon alone in its hexagon. */
+.wb-nwin-x { margin-left: auto; }
 .wb-nwin-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
 .wb-nwin-browser .wb-nwin-body { overflow: hidden; gap: 8px; }
 /* The browser needs room for a readable page, and the board is only as tall as the screen
@@ -380,9 +340,8 @@ textarea.wb-nf-input.wb-nw-taskin { font-family: inherit; font-size: 0.9rem; min
 .wb-nd-files a { color: #cfe9d4; }
 
 @media (max-width: 760px) {
-  .wb-more { width: auto; }
-  /* The tools are a row across the top on a phone, and ten of them are wider than the
-     screen: they wrap, so every one (More too) can be reached. */
+  /* The tools are a row across the top on a phone: if they are ever wider than the screen
+     they wrap, so every one can be reached. */
   .wb-toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .wb-nwin { left: 8px; right: 8px; bottom: 8px; width: auto !important; max-width: none; max-height: calc(100% - 64px); }
   .wb-nwin-browser { top: 64px; height: auto !important; max-height: none; }

@@ -204,11 +204,15 @@ try {
   await page.waitForFunction(() => window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.current());
   await page.waitForTimeout(600);
 
-  console.log("A. The globe in the tools, dragged onto the board");
-  const globe = page.locator('.wb-tool[data-tool="browser"]');
-  check("the globe is in the board's tools", (await globe.count()) === 1 && /Browser/.test((await globe.getAttribute("aria-label")) || ""));
+  console.log("A. The globe in the Agent panel, dragged onto the board");
+  // The globe is the Browser skill option in the Agent panel now (the rail has seven group buttons);
+  // the panel has to stay open while it is dragged, and only a tool used on the board closes it.
+  await page.locator('.wb-tool[data-group="agent"]').click();
+  await page.locator(".wb-fly").waitFor({ state: "visible" });
+  const globe = page.locator('.wb-fly-item[data-tool="browser"]');
+  check("the globe is in the Agent panel", (await globe.count()) === 1 && /Browser skill/.test((await globe.innerText()) || ""));
   check("it drags", (await globe.getAttribute("draggable")) === "true");
-  check("it looks like a globe", /a9 9 0 100 18/.test(await globe.locator("svg path").getAttribute("d")));
+  check("it looks like a globe", /a9 9 0 100 18/.test(await globe.locator("svg path").first().getAttribute("d")));
   const canvas = page.locator(".wb-canvas");
   const cb = await canvas.boundingBox();
   await globe.dragTo(canvas, { targetPosition: { x: Math.round(cb.width * 0.45), y: Math.round(cb.height * 0.45) } });

@@ -842,7 +842,7 @@
       },
       {
         "file": "public/buzzy/whiteboard.js",
-        "symbol": "[\"upload\", \"Attach a file\", \"U\"]"
+        "symbol": "id: \"upload\", label: \"Attach a file\", name: \"Attach a file\", icon: \"attach\", key: \"U\""
       },
       {
         "file": "public/buzzy/whiteboard.js",
@@ -1174,11 +1174,15 @@
   {
     "id": "sk-054",
     "q": "How do I use the Idea Board's controls?",
-    "a": "Down the left side are the tools: Select (V), Move the board (H), Note (N), Core identity, who BeeZilla is here (A), Who it serves (P), Skill or step (K), Output, what you want at the end (O), Draw (D) and Upload (U). In the bottom-right corner: zoom out and in, the percentage (back to 100%), Fit everything (Alt/Option+1), History, and the keyboard button (F1) that lists every shortcut. Drag on empty board to select cards; drag a card to move it; double-click a card to edit it (Speak lets you say it instead of typing); double-click a drawing to draw on it; Delete removes; Ctrl/⌘+Z undoes. To connect two cards, drag the dot on a card's right edge onto another card. With cards selected, the bar above them has Create recipe, Make an area, Sell this orchestration and Remove. At the top are the Talk bar, Sell this orchestration and Fold away. Or just tell me what you want and I'll do it.",
+    "a": "Down the left side are the tools, in groups: press one and its options open beside it. Select (V) holds Select and three area tools, Rectangle area (M), Ellipse area (O) and Lasso area (L): mark part of the board, then make a picture there, merge the pictures in it, or select what's inside. Move the board (H) holds the Hand, Zoom (Z) and Fit everything. Text (N) holds Note, Text (T) and Heading (Shift+T). Agent (A) holds Core identity, Who it serves (P), Skill (K), Browser skill (B), API skill and End result (E). Draw (D) holds the pen, marker, eraser, line, arrow, rectangle, ellipse and words. Video (F) holds Make a video, Animate a picture and Add a video file. Attach a file (U) is last. In the bottom-right corner: zoom out and in, the percentage (back to 100%), Fit everything (Alt/Option+1), History, and the keyboard button (F1) that lists every shortcut. Drag on empty board to select cards; drag a card to move it; double-click a card to edit it; double-click a drawing to draw on it; Delete removes; Ctrl/⌘+Z undoes. To connect two cards, drag the dot on a card's right edge onto another card. With cards selected, the bar above them has Create recipe, Make an area, Sell this orchestration and Remove, and Merge when two or more of them are pictures. At the top are the Talk bar, Sell this orchestration and Fold away. Or just tell me what you want and I'll do it.",
     "sources": [
       {
         "file": "public/buzzy/whiteboard.js",
-        "symbol": "[\"agent\", \"Core identity — who BeeZilla is here\", \"A\"]"
+        "symbol": "label: \"Agent: who it is, who it serves, skills and the end result\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "[\"marquee\", \"Rectangle area\""
       },
       {
         "file": "public/buzzy/whiteboard.js",
@@ -1194,7 +1198,15 @@
       },
       {
         "file": "public/buzzy/whiteboard.js",
-        "symbol": "[\"sketch\", \"Draw — sketch on the board, then make it real\", \"D\"]"
+        "symbol": " pictures into one\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "{ id: \"draw\", label: \"Draw\", name: \"Draw\", icon: \"sketch\", key: \"D\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "{ id: \"video\", label: \"Video\", name: \"Video\", icon: \"video\", key: \"F\""
       }
     ],
     "surfaces": [

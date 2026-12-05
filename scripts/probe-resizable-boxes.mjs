@@ -348,7 +348,8 @@ await page.waitForTimeout(200);
 // 9b. the step editor: a note on the board opens it
 await page.keyboard.press("Escape");
 await page.waitForTimeout(150);
-await page.locator('.wb-tool[data-tool="note"]').click();
+await page.locator('.wb-tool[data-tool="note"]').click();             // takes up Note and opens the Text panel
+await page.locator('.wb-fly-item[data-tool="note"]').click();         // choosing closes the panel so the board click lands clear of it
 const canvasBox = await page.evaluate(() => { const r = document.querySelector(".wb-canvas").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width }; });
 await page.mouse.click(canvasBox.x + canvasBox.w * 0.45, canvasBox.y + 90);   // high on the board: the editor opens beside it, with room below
 await page.waitForSelector(".wb-editor", { timeout: 5000 });

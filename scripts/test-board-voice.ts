@@ -124,6 +124,29 @@ const commands: [string, string][] = [
   ["remove the drawing", "board:remove,t=the drawing"],
   ["connect who it serves to the poster step", "board:connect,t=who it serves,to=the poster step"],
   ["connect the photo to the poster step, then zoom in on the poster step", "board:connect,t=the photo,to=the poster step + board:focus,t=the poster step"],
+  // Merging pictures into one bigger picture (owner, 2026-12-05): no target = the pictures they have together.
+  ["okay, I'd like you to make that into one bigger image", "board:merge"],
+  ["make that into one bigger image", "board:merge"],
+  ["make these into one big picture", "board:merge"],
+  ["make them one image", "board:merge"],
+  ["turn these pictures into one picture", "board:merge"],
+  ["turn those 4 images into one 4K image", "board:merge"],
+  ["merge these pictures", "board:merge"],
+  ["merge the images", "board:merge"],
+  ["merge them", "board:merge"],
+  ["merge these 4 images into one", "board:merge"],
+  ["merge them into a 4k image", "board:merge"],
+  ["combine these pictures into one", "board:merge"],
+  ["combine them into one image", "board:merge"],
+  ["stitch these together", "board:merge"],
+  ["stitch the pictures together", "board:merge"],
+  ["join these pictures into one picture", "board:merge"],
+  ["put these pictures together into one image", "board:merge"],
+  ["make one big picture out of these", "board:merge"],
+  ["merge the cat picture and the dog picture", "board:merge,t=the cat picture and the dog picture"],
+  ["combine the cat and dog pictures into one image", "board:merge,t=the cat and dog pictures"],
+  ["make this bigger", "board:enlarge,t=this"],
+  ["make that bigger", "board:enlarge,t=that"],
 ];
 for (const [message, want] of commands) {
   const got = brief(planAppActions(message, null, { startingBoards: titles }));
@@ -159,6 +182,13 @@ const chat = [
   "I am a baker",
   "who is it for?",
   "make the logo real big",
+  "make the picture bigger",
+  "make a picture of a cat",
+  "make an image of a sunset",
+  "make me one big picture of a castle",
+  "merge the two notes",
+  "merge the steps",
+  "combine the notes into one",
 ];
 for (const message of chat) check(planAppActions(message, null, { startingBoards: titles }) === null, `chat stays chat: ${JSON.stringify(message)} (got ${brief(planAppActions(message, null, { startingBoards: titles }))})`);
 

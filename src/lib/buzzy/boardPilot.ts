@@ -20,7 +20,10 @@ export interface BoardStep {
   do: "board";
   /** The verb: fit, zoomIn, zoomOut, zoom100, focus, enlarge, note, step, agent, end, connect,
    *  disconnect, select, deselect, remove, rename, write, edit, duplicate, move, area,
-   *  sell, recipe, history, keys, undo, redo, find, start, browser, orchestrate, animations. */
+   *  sell, recipe, history, keys, undo, redo, find, start, browser, orchestrate, animations, merge.
+   *  merge: put several pictures on the board together into one bigger picture (no target: the
+   *  selected pictures, else those in a marked area, else the group sitting together; with a
+   *  target: the pictures it names). */
   value: string;
   /** The card(s) it works on, in the person's words ("the beach photo", "everything"). */
   target?: string;
@@ -94,6 +97,37 @@ const KIND_OF_FIND: Record<string, string> = {
   document: "file", documents: "file", doc: "file", file: "file", files: "file",
 };
 
+// ── Merging pictures: "make that into one bigger image", "merge these pictures" ──
+// (owner, 2026-12-05). Only pictures merge: "merge the two notes" is not this. A pronoun or a
+// bare group ("these 4 images") means the pictures they have together; named pictures ("the
+// cat picture and the dog picture") are the target. "make a picture of a cat" is art, no match.
+const PICN = "(?:pictures?|images?|photos?|pics?)";
+const MERGE_ONE = "(?:one|1|a single)";
+const MERGE_BIG = "(?:big|bigger|large|larger|huge|giant|single|\\d+k|hd|high[- ]?res\\w*|combined|merged)";
+const MERGE_TAIL =
+  `(?: together)? (?:in ?to|as) (?:${MERGE_ONE}(?:(?: [a-z0-9-]+){0,3}? ${PICN})?|an? (?=.*\\b${MERGE_BIG}\\b)(?:[a-z0-9-]+ ){0,3}${PICN})$`;
+const MERGE_PRONOUN = /^(?:that|these|those|them|it|this|these ones|those ones|the selection|what(?:'s| is) selected)$/;
+const MERGE_NOT_PICTURES = /\b(?:notes?|steps?|cards?|skills?|songs?|tracks?|music|videos?|clips?|documents?|docs?|files?|links?|areas?|boxes|box|drawings?|sketch(?:es)?|models?)\b/;
+function mergeStep(verb: string, rest: string): BoardStep | null {
+  const r = rest.replace(ON_BOARD, "").trim();
+  let obj: string | undefined;
+  let m: RegExpMatchArray | null;
+  if (verb === "make" && (m = r.match(new RegExp(`^${MERGE_ONE}(?: [a-z0-9-]+){0,3}? ${PICN} (?:out of|from) (.+)$`)))) obj = m[1];
+  else if ((verb === "make" || verb === "turn") && (m = r.match(new RegExp(`^(that|these|those|them|it|this) ${MERGE_ONE}(?: [a-z0-9-]+){0,2}? ${PICN}$`)))) obj = m[1];
+  else if ((m = r.match(new RegExp(`^(.+?)${MERGE_TAIL}`)))) obj = m[1];
+  else if (!/^(?:make|turn)$/.test(verb) && (m = r.match(/^(.+?) together$/))) obj = m[1];
+  else if (/^(?:merge|combine|stitch|fuse|blend|mash|glue)$/.test(verb)) obj = r;
+  if (!obj) return null;
+  obj = clean(obj);
+  if (!obj || MERGE_NOT_PICTURES.test(obj)) return null;
+  const say = "Merge the pictures into one";
+  if (MERGE_PRONOUN.test(obj)) return { do: "board", value: "merge", say };
+  const rest2 = obj.replace(/^(?:all (?:of )?)?(?:the |these |those |my |our )?(?:all )?(?:(?:selected|chosen|marked|highlighted|\d+|two|three|four|five|six|seven|eight|nine|ten|several|both|few) )*/, "");
+  if (new RegExp(`^${PICN}$`).test(rest2)) return { do: "board", value: "merge", say };
+  if (!new RegExp(`\\b${PICN}\\b`).test(obj)) return null;
+  return { do: "board", value: "merge", target: obj, say: `Merge ${quote(obj)} into one` };
+}
+
 const RULES: Rule[] = [
   // ── Seeing the board ─────────────────────────────────────────────────
   {
@@ -128,6 +162,10 @@ const RULES: Rule[] = [
     // change to that picture (pictureChange.ts).
     re: /^(?:make|show) (.+?) (?:bigger|larger)(?: on (?:the |my )?screen)?$/,
     make: (m) => { const t = clean(m[1]); return POINTED.test(t) ? { do: "board", value: "enlarge", target: t, say: "Show it bigger" } : null; },
+  },
+  {
+    re: /^(merge|combine|stitch|join|fuse|blend|mash|glue|put|make|turn)(?: (?:me|us))? (.+)$/,
+    make: (m) => mergeStep(m[1]!, m[2]!),
   },
   // ── Making cards ─────────────────────────────────────────────────────
   {
