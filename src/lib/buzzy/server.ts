@@ -162,6 +162,7 @@ import { asksToSearchWork, searchMyWork } from "./searchWork";
 import {
   asksToManageSchedule,
   manageSchedule,
+  namesCadence,
   normalizeTimeZone,
   parseScheduleAnchor,
   repairScheduleReply,
@@ -1296,6 +1297,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // it before it decides: a "remind me every Monday to…" turn is a go, not a
   // question, and it must not open the document gate.
   const scheduleJobAsk = asksToManageSchedule(message);
+  // Did their own words name how often it should repeat? The reply guard needs it
+  // to keep a refusal honest without asking for a cadence they already gave (#641).
+  const scheduleCadenceNamed = scheduleJobAsk && namesCadence(message);
   // #636 follow-up: the day and time in the person's own words ("every Friday at
   // 9am"). Read here, from the sentence, so the row cannot be created "weekly,
   // seven days from now" because the model left the day out of its arguments.
@@ -3914,6 +3918,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // other turn must name a job outright, so an ordinary deliverable
     // ("I've created your weekly report") is left alone.
     scheduleJobAsk,
+    // …and whether their own words already said how often, so the refusal does not
+    // ask a question they have answered (#641).
+    cadenceNamed: scheduleCadenceNamed,
     // The person's own calendar, so "first run" is their Monday, not UTC's Sunday.
     timeZone: normalizeTimeZone(req.timeZone),
     // …and the day and time they named, so a schedule that could not keep them

@@ -202,6 +202,65 @@ const INTERVAL_JOB =
   /\b(?:daily|weekly|monthly|every\s+(?:day|week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,24}\b(?:one|jobs?|tasks?|reminders?)\b/i;
 
 /**
+ * A cadence that OPENS the sentence: "Every Monday at 9am, …".
+ */
+const LEADING_CADENCE =
+  /^(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+
+/**
+ * What a narration or a question puts straight after the comma: the subject of
+ * somebody else's action, or an auxiliary. An instruction does not start with one.
+ */
+const CLAUSE_NOT_IMPERATIVE =
+  /^(?:please\s+)?(?:i|we|he|she|they|you|it|the|a|an|my|our|his|her|their|this|that|these|those|there|do|does|did|can|could|will|would|should|shall|is|are|was|were|has|have|had|what|when|where|who|why|how|whether|if|people|everyone|someone|nobody)\b/i;
+
+/**
+ * "Every Monday at 9am, summarize Friday's sales" — a cadence-led instruction
+ * with no create verb in it.
+ *
+ * This is the #638 QA sentence that produced a FALSE SUCCESS CLAIM: the detector
+ * needed a verb from CREATE_VERB, "summarize" is not one, so the turn opened no
+ * tool list, `schedule_job` never ran, and the model answered "I have configured
+ * a recurring task in your dashboard" with zero rows in the store (#641). A
+ * cadence at the head of a sentence is the ask; the comma is what separates it
+ * from what should happen.
+ *
+ * Kept narrow so it does not fire on narration or a question: what follows the
+ * comma must not open with a subject or an auxiliary ("Every Monday, I review the
+ * numbers", "Every Monday, the report goes out", "Every Monday, do you send it?")
+ * and must be more than a one-word label.
+ */
+export function isCadenceLedInstruction(message: string): boolean {
+  return String(message ?? "")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .some((sentence) => {
+      const s = sentence.trim();
+      if (!LEADING_CADENCE.test(s)) return false;
+      const comma = s.indexOf(",");
+      if (comma < 0) return false;
+      const clause = s.slice(comma + 1).trim();
+      if (!clause || clause.split(/\s+/).length < 2) return false;
+      return !CLAUSE_NOT_IMPERATIVE.test(clause);
+    });
+}
+
+/**
+ * Does the message itself name the cadence, so a refusal must not ask for it?
+ * Only consulted on a turn the detector already called a schedule ask, so a bare
+ * "daily|weekly|monthly" is their own word for the repeat — "send me a daily
+ * digest" names it just as plainly as "every day" does.
+ */
+export function namesCadence(message: string): boolean {
+  const m = String(message ?? "");
+  return (
+    CADENCE_STRONG.test(m) ||
+    CADENCE_ADVERB.test(m) ||
+    /\b(?:daily|weekly|monthly)\b/i.test(m) ||
+    isCadenceLedInstruction(m)
+  );
+}
+
+/**
  * Does this message ASK BEEZILLA TO SCHEDULE, LIST OR CANCEL something?
  *
  * Narrow on purpose: a non-empty tool list is what turns streaming off for the
@@ -253,6 +312,11 @@ export function asksToManageSchedule(message: string): boolean {
   // is not narration, and a first-person ask needs no create verb of its own.
   const narrationOnly = CADENCE_NARRATION.test(m) && !CADENCE_HABIT_REQUEST.test(m);
   if (interval && (CREATE_VERB.test(m) || FIRST_PERSON_ASK.test(m)) && !RECALL_FORM.test(m) && !narrationOnly) return true;
+  // "Every Monday at 9am, summarize Friday's sales": a cadence that leads the
+  // sentence and is followed by an instruction IS the ask, even with no create
+  // verb in it. This sentence used to fall through every rule above, so the turn
+  // opened no tool list and the model promised a job with no row behind it (#641).
+  if (isCadenceLedInstruction(m)) return true;
   // "Send me a weekly summary of invoices": a delivery verb plus a cadence
   // adjective is a standing order even though the cadence is not an adverb.
   if (DELIVER_ME_CADENCE.test(m)) return true;
@@ -279,11 +343,18 @@ const SCHEDULE_CLAIM = new RegExp(
   [
     // "I have scheduled / created / set up … a recurring job, a reminder, a weekly …"
     // "set" alone is here for the 13321 wording "I have set a recurring task …".
-    "\\b(?:i|we)(?:'ve|’ve|\\s+have)?\\s+(?:now\\s+)?(?:scheduled|created|added|made|started|set\\b)[^.!?\\n]{0,100}\\b(?:reminders?|scheduled|recurring|repeating|weekly|daily|monthly|every\\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b",
+    // "configured" is here because the #638 QA reply said "I have configured a
+    // recurring task in your dashboard" with no row in the store (#641): a verb the
+    // matcher did not know is a success claim that survives the guard untouched.
+    "\\b(?:i|we)(?:'ve|’ve|\\s+have)?\\s+(?:now\\s+)?(?:scheduled|created|added|made|started|configured|set\\s*up|set\\b)[^.!?\\n]{0,100}\\b(?:reminders?|scheduled|recurring|repeating|weekly|daily|monthly|every\\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b",
     // "Your weekly reminder has been set up", "the Monday job is scheduled"
-    "\\b(?:jobs?|tasks?|reminders?|schedule)\\b[^.!?\\n]{0,60}\\b(?:is|'s|’s|has\\s+been|was)\\s+(?:now\\s+)?(?:scheduled|set\\s+up|created|added|started|active)\\b",
-    // "It is now scheduled", "that has been set up"
-    "\\b(?:it|that|this)\\s+(?:is|'s|’s|has\\s+been)\\s+(?:now\\s+)?(?:scheduled|set\\s+up)\\b",
+    // "Your weekly reminder has been set up", "the Monday job is scheduled",
+    // "This automation is now active" — the last one is the pre-fix reply measured
+    // against main 3d1bb300: its subject was an "automation", so the shape never
+    // matched and the sentence survived beside the honest refusal (#641).
+    "\\b(?:jobs?|tasks?|reminders?|schedule|automations?)\\b[^.!?\\n]{0,60}\\b(?:is|'s|’s|has\\s+been|was)\\s+(?:now\\s+)?(?:scheduled|configured|set\\s+up|created|added|started|active)\\b",
+    // "It is now scheduled", "that has been set up", "it's configured"
+    "\\b(?:it|that|this)\\s+(?:is|'s|’s|has\\s+been)\\s+(?:now\\s+)?(?:scheduled|configured|set\\s+up)\\b",
   ].join("|"),
   "i",
 );
@@ -308,7 +379,7 @@ const SCHEDULE_JOB_EVIDENCE =
  * "the scheduled maintenance notice", "the every Monday meeting"), and requiring
  * the noun is the fix for the guard rewriting a normal deliverable (CR-38f).
  */
-const SCHEDULE_JOB_NOUN = /\b(?:jobs?|tasks?|reminders?)\b/i;
+const SCHEDULE_JOB_NOUN = /\b(?:jobs?|tasks?|reminders?|automations?)\b/i;
 
 /**
  * "scheduled for review" says a document is queued for someone — not that a job
@@ -841,6 +912,13 @@ export interface ScheduleTurnOutcome {
    */
   scheduleJobAsk?: boolean;
   /**
+   * Did their own message name a cadence ("every Monday", "weekly", "every Monday
+   * at 9am, …")? When it did, the honest no-row line must not ask which cadence
+   * they want: that answer was already given, and asking for it again is the
+   * "#638 QA: the ask is refused when it should work" third of the bug (#641).
+   */
+  cadenceNamed?: boolean;
+  /**
    * The owner's own IANA timezone (the browser's), so a created row's first run
    * is dated on their calendar rather than the server's UTC one. Validated by
    * `normalizeTimeZone`; absent means UTC.
@@ -922,7 +1000,12 @@ export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome 
   );
   const honest =
     "I couldn't schedule that — nothing was created and nothing is repeating. " +
-    "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.";
+    (outcome.cadenceNamed
+      ? // They already said how often. Asking again reads as refusing the ask they
+        // just made, which is what #638's QA saw on "Every Monday at 9am, summarize
+        // Friday's sales" (#641).
+        "Say it once more and I'll set it up."
+      : "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.");
   const tail = kept.join(" ").replace(/\s+/g, " ").trim();
   if (!tail) return honest;
   // Never glue the honest line onto a sentence that lost its full stop.

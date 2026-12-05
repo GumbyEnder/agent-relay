@@ -50,6 +50,7 @@ import {
   claimsScheduledJobStrict,
   claimsScheduledJobUnprompted,
   manageSchedule,
+  namesCadence,
   normalizeTimeZone,
   parseScheduleAnchor,
   repairScheduleReply,
@@ -125,6 +126,11 @@ async function main() {
     // the model promised the job in prose with no row behind it.
     "Every Monday I'd like you to draft the status update.",
     "Every Monday I’d like you to draft the status update.",
+    // #641 — the exact #638 QA sentence: a cadence-led instruction with NO create
+    // verb. It never opened the tool list, so the model answered "I have configured
+    // a recurring task" over an empty store.
+    "Every Monday at 9am, summarize Friday's sales",
+    "Every Monday at 9am, summarize Friday's sales. Call the job QA638 Sales",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
@@ -164,6 +170,11 @@ async function main() {
     "Every Monday I want to file the report",
     "each week I need to chase the supplier",
     "Every Monday I need to take the kids to school.",
+    // #641 — the same leading cadence is not an ask when it narrates someone
+    // else's action or asks a question.
+    "Every Monday, I review the numbers with the team.",
+    "Every Monday, the report goes out.",
+    "Every Monday, do you send the report?",
     "give me the weekly report",
     "Send me the weekly report.",
     "send me the report when it is ready",
@@ -195,6 +206,56 @@ async function main() {
   const repaired = repairScheduleReply(falseClaim, { created: null });
   check("a claim with no row is removed", !claimsScheduledJob(repaired) && !/I have scheduled/i.test(repaired), repaired);
   check("and the reply says nothing was created", /nothing was created/i.test(repaired), repaired);
+  // #641 — the verbatim #638 QA reply. "configured" was not one of the claim verbs,
+  // so this survived a turn in which schedule_job never ran and the job list was 0.
+  const configuredClaim =
+    "I have configured a recurring task in your dashboard to generate a sales summary report every Monday at 9:00 AM. " +
+    "This automation will pull the transaction logs and draft the summary for your review.";
+  check("the QA 'configured' claim is recognised", claimsScheduledJob(configuredClaim));
+  check(
+    "and recognised on a turn nobody called a schedule ask",
+    claimsScheduledJobUnprompted(configuredClaim),
+  );
+  const configuredFixed = repairScheduleReply(configuredClaim, {
+    created: null,
+    scheduleJobAsk: true,
+    cadenceNamed: true,
+  });
+  check(
+    "the configured claim is removed and replaced with the truth",
+    !claimsScheduledJob(configuredFixed) && /nothing was created/i.test(configuredFixed),
+    configuredFixed,
+  );
+  check(
+    "and the refusal does not ask for a cadence the person already gave",
+    !/tell me the cadence/i.test(configuredFixed) && /say it once more/i.test(configuredFixed),
+    configuredFixed,
+  );
+  check(
+    "a cadence-less ask still gets the cadence question",
+    /tell me the cadence/i.test(repairScheduleReply(configuredClaim, { created: null, scheduleJobAsk: true })),
+  );
+  // #641 — the OTHER pre-fix reply, measured against main 3d1bb300: the guard's
+  // honest refusal arrived but "This automation is now active and stored in your
+  // account library." survived beside it, because the subject was an "automation"
+  // and nothing in the claim shapes named one.
+  const automationClaim =
+    "This automation is now active and stored in your account library. " +
+    "I couldn't schedule that — nothing was created and nothing is repeating.";
+  check("an 'automation is now active' claim is recognised", claimsScheduledJob(automationClaim));
+  check(
+    "and removed even though the reply already carries a refusal",
+    !/automation is now active/i.test(
+      repairScheduleReply(automationClaim, { created: null, scheduleJobAsk: true }),
+    ),
+    repairScheduleReply(automationClaim, { created: null, scheduleJobAsk: true }),
+  );
+  check(
+    "the person's cadence is readable from their words",
+    namesCadence("Every Monday at 9am, summarize Friday's sales") &&
+      namesCadence("send me a daily digest of new tickets") &&
+      !namesCadence("summarize Friday's sales"),
+  );
   check("an honest refusal is untouched", repairScheduleReply("I couldn't schedule that — which cadence do you want: daily, weekly or monthly?", { created: null }) === "I couldn't schedule that — which cadence do you want: daily, weekly or monthly?");
   check("ordinary chat is untouched", repairScheduleReply("Here is the summary you asked for.", { created: null }) === "Here is the summary you asked for.");
   check("an ordinary task list is not a scheduling claim", !claimsScheduledJob("I added a task to my list of things to do."));
