@@ -30,7 +30,9 @@ list, don't use those words for it. Add a term here in the same pull request tha
 |---|---|---|
 | **Talk** | The header of every `/buzzy` page: the face, Talk to BeeZilla, the search bar, the places row | "chat bar", "chat page" |
 | **Idea Board** | Where BeeZilla's work is drawn as it happens; anything can be dragged onto it | "whiteboard", "canvas" (old names) |
-| **places row** | Inspiration, History, Library, Memory, Experts, Recipes, Sketch, Music studio, What BeeZilla can do, Download, Honey, Publish | "menu", "nav" in UI copy |
+| **places row** | Inspiration, History, Library, Memory, Experts, Recipes, Planner, Sketch, Music studio, What BeeZilla can do, Download, Honey, Publish | "menu", "nav" in UI copy |
+| **Planner** | The page (`/buzzy/planner`) that lists the person's scheduled jobs and lets them turn one off or delete it; one view over `buzzy_scheduled_jobs`, not a second scheduler | "scheduler", "automations" |
+| **scheduled job** | A repeating instruction BeeZilla runs for one person (daily, weekly or monthly); every run lands as a draft for approval, never a sent thing | "reminder" for the stored thing (a reminder is what the person asks for), "cron job" |
 | **job** | A piece of work BeeZilla keeps (`buzzy_jobs`): a conversation's project, a document, a coding project | "task" |
 | **Library** | Where finished work lives, every version kept | "Work tab" |
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |

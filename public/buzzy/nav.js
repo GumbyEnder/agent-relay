@@ -210,6 +210,9 @@
     { id: "memory", href: "/buzzy/memory", label: "Memory" },
     { id: "experts", href: "/buzzy/experts", label: "Experts" },
     { id: "recipes", href: "/buzzy/recipes", label: "Recipes" },
+    // CR-48: the Planner — the scheduled jobs a person can see, pause and
+    // remove. An extra place, not one of the owner's five main ones.
+    { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
     { id: "sketch", href: "/buzzy/sketch", label: "Sketch", more: true },
     { id: "orchestrate", href: "/buzzy/orchestrate", label: "Orchestrate", more: true },
     { id: "studio", href: "/buzzy/studio", label: "Music studio", more: true },

@@ -622,6 +622,12 @@ export interface ChatResponse {
    */
   actions?: AppAction[];
   /**
+   * CR-48: this turn listed the person's scheduled jobs, so Talk offers the
+   * Planner (`/buzzy/planner`) under the reply — the one place to see, pause and
+   * remove them. True only on a list turn; a plain chat reply never carries it.
+   */
+  openPlanner?: boolean;
+  /**
    * Animations made this turn (animateTurn.ts): per picture, the GIF, its frames as one PNG
    * sheet (the image sequence), the same inside the holder when asked, and the plan in words.
    */
@@ -4542,6 +4548,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     },
   };
   if (appPlan) response.actions = appPlan;
+  // CR-48: a turn that read the person's scheduled jobs offers the Planner under
+  // the reply, so "show my reminders" ends with a way into the place that can
+  // pause or remove them — the same rows, not a second list.
+  if (scheduledJobAction === "list") response.openPlanner = true;
   // The GIFs go on the board beside the pictures they came from (whiteboard.js act "animations").
   const animationStep = animationRun ? animationBoardStep(animationRun) : null;
   if (animationStep) response.actions = [...(response.actions ?? []), animationStep];
