@@ -65,6 +65,10 @@
   #status { color: var(--muted); font-size: 12px; min-width: 70px; }
   #status.bad { color: var(--bad); }
   #status.good { color: var(--ok); }
+  #runStatus { color: var(--muted); font-size: 12px; }
+  #runStatus.bad { color: var(--bad); }
+  #runStatus.good { color: var(--ok); }
+  #runStatus.waiting { color: var(--honey); }
   #verNote { color: var(--muted); font-size: 12px; }
   #verSel { font: inherit; font-size: 13px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 8px; min-height: 34px; background: var(--field); color: var(--ink); }
 
@@ -256,6 +260,9 @@
     <button id="btnExport" title="Download the JSON spec">Download</button>
     <button id="btnBoard" class="ghost" title="Put this flow on the Idea Board in Talk, card by card, where you can keep building it by talking">Put on the Idea Board</button>
     <button id="btnSend" class="primary" title="Hand the spec to Buzzy in Talk">Send to agent</button>
+    <button id="btnRun" class="primary" disabled title="Run the saved version of this flow">Run</button>
+    <button id="btnApprove" class="primary" title="Approve and let the run continue" style="display:none">Approve</button>
+    <span id="runStatus"></span>
   </div>
 
   <main>
@@ -1072,6 +1079,7 @@
     var next = validate(MOD.boardToSpec(board)).spec;
     graphId = ""; graphVersion = 0; $("#verSel").style.display = "none";
     syncDeleteBtn();
+    detachRun();
     spec = next; history = []; redo = []; selected = [];
     lastCanon = "";
     commit();
@@ -1192,6 +1200,167 @@
     } catch (e) { /* keep the current drawing */ }
   }
 
+  // ── run control (CR-43 slice 1) ─────────────────────────────────────
+  // A Run button, live status from GET /api/buzzy/runs/:id, approve-in-place when the
+  // run stops at an approval node, and a run id that survives a refresh (in the URL and
+  // in localStorage). Running is the existing CR-35b executor: the page only calls
+  // POST /api/buzzy/graphs/:id/run and GET/POST /api/buzzy/runs/:id(+/approve).
+  var currentRunId = "";
+  var runTimer = 0;
+  var runSel = $("#runStatus");
+  var btnRun = $("#btnRun");
+  var btnApprove = $("#btnApprove");
+
+  function syncRunBtn() {
+    btnRun.disabled = !graphId;
+    btnRun.title = graphId ? "Run the saved version of this flow" : "Save this flow first, then Run";
+  }
+
+  function detachRun() {
+    clearTimeout(runTimer);
+    runTimer = 0;
+    currentRunId = "";
+    try { localStorage.removeItem("bz_orch_active_run"); } catch (e) {}
+    var u = new URLSearchParams(location.search);
+    if (u.get("run")) {
+      u.delete("run");
+      var q = u.toString();
+      try { window.history.replaceState(null, "", "/buzzy/orchestrate" + (q ? "?" + q : "")); } catch (e) {}
+    }
+    runSel.textContent = "";
+    runSel.className = "";
+    btnApprove.style.display = "none";
+    btnRun.style.display = "";
+    btnRun.textContent = "Run";
+    syncRunBtn();
+  }
+
+  // The server's status, in plain words. `run` is what GET /api/buzzy/runs/:id returns;
+  // the step a run is waiting on is its still-awaiting result's title.
+  function statusWords(run) {
+    if (!run) return "";
+    if (run.status === "done") return "Done";
+    if (run.status === "failed") return "Failed" + (run.error ? ": " + run.error : "");
+    if (run.status === "awaiting_approval") {
+      var waiting = (run.results || []).filter(function (r) { return r.status === "awaiting_approval"; })[0];
+      var title = "";
+      if (waiting && waiting.output && typeof waiting.output === "object" && waiting.output.title) title = waiting.output.title;
+      else if (waiting && waiting.node_key) title = waiting.node_key;
+      return "Waiting for you to approve" + (title ? " \u2014 " + title : "");
+    }
+    if (run.status === "running") return "Running\u2026";
+    return String(run.status || "");
+  }
+
+  function paintRun(run) {
+    runSel.textContent = statusWords(run);
+    runSel.className = !run ? "" : run.status === "failed" ? "bad" : run.status === "done" ? "good" : run.status === "awaiting_approval" ? "waiting" : "";
+    var waiting = !!(run && run.status === "awaiting_approval");
+    var running = !!(run && run.status === "running");
+    btnApprove.style.display = waiting ? "" : "none";
+    btnRun.style.display = (waiting || running) ? "none" : "";
+    btnRun.textContent = run && run.status === "done" ? "Run again" : "Run";
+    syncRunBtn();
+  }
+
+  function rememberRun(runId) {
+    currentRunId = runId;
+    try { localStorage.setItem("bz_orch_active_run", JSON.stringify({ graphId: graphId, runId: runId })); } catch (e) {}
+    var u = new URLSearchParams(location.search);
+    u.set("graph", graphId);
+    u.set("run", runId);
+    try { window.history.replaceState(null, "", "/buzzy/orchestrate?" + u.toString()); } catch (e) {}
+  }
+
+  async function fetchRun() {
+    if (!currentRunId || !graphId) { detachRun(); return; }
+    try {
+      var res = await fetch("/api/buzzy/runs/" + encodeURIComponent(currentRunId), { credentials: "same-origin" });
+      var j = await res.json().catch(function () { return {}; });
+      if (!res.ok || !j.ok || !j.run) {
+        if (res.status === 404 || j.code === "not_found") { detachRun(); return; }
+        runSel.textContent = res.status === 401 ? "sign in to see this run" : "run unavailable";
+        runSel.className = "bad";
+        clearTimeout(runTimer);
+        runTimer = setTimeout(fetchRun, 3000);
+        return;
+      }
+      // A run opened under a different graph (a stale pointer) is not this run.
+      if (j.run.graph_id !== graphId) { detachRun(); return; }
+      paintRun(j.run);
+      if (j.run.status === "running" || j.run.status === "awaiting_approval") {
+        clearTimeout(runTimer);
+        runTimer = setTimeout(fetchRun, 1200);
+      } else {
+        clearTimeout(runTimer);
+        runTimer = 0;
+        try { localStorage.removeItem("bz_orch_active_run"); } catch (e) {}
+        var u = new URLSearchParams(location.search);
+        if (u.get("run")) {
+          u.delete("run");
+          var q = u.toString();
+          try { window.history.replaceState(null, "", "/buzzy/orchestrate" + (q ? "?" + q : "")); } catch (e) {}
+        }
+      }
+    } catch (e) {
+      clearTimeout(runTimer);
+      runTimer = setTimeout(fetchRun, 3000);
+    }
+  }
+
+  btnRun.addEventListener("click", runNow);
+  btnApprove.addEventListener("click", approveNow);
+
+  async function runNow() {
+    if (!graphId) return;
+    btnRun.disabled = true;
+    try {
+      var res = await fetch("/api/buzzy/graphs/" + encodeURIComponent(graphId) + "/run", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      var j = await res.json().catch(function () { return {}; });
+      if (!res.ok || !j.ok) {
+        runSel.textContent = res.status === 401 ? "sign in to run" : res.status === 400 ? (j.error || "this flow can't run") : (j.error || "run failed");
+        runSel.className = "bad";
+        syncRunBtn();
+        return;
+      }
+      var runId = j.runId || (j.run && j.run.id);
+      if (!runId) { runSel.textContent = "run failed"; runSel.className = "bad"; syncRunBtn(); return; }
+      rememberRun(runId);
+      paintRun(j.run || null);
+      clearTimeout(runTimer);
+      runTimer = setTimeout(fetchRun, 1200);
+    } catch (e) {
+      runSel.textContent = "run failed";
+      runSel.className = "bad";
+      syncRunBtn();
+    }
+  }
+
+  async function approveNow() {
+    if (!currentRunId) return;
+    btnApprove.disabled = true;
+    try {
+      var res = await fetch("/api/buzzy/runs/" + encodeURIComponent(currentRunId) + "/approve", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      var j = await res.json().catch(function () { return {}; });
+      if (!res.ok || !j.ok) {
+        runSel.textContent = res.status === 401 ? "sign in to approve" : (j.error || "couldn't approve");
+        runSel.className = "bad";
+        btnApprove.disabled = false;
+        return;
+      }
+      btnApprove.disabled = false;
+      paintRun(j.run || null);
+      clearTimeout(runTimer);
+      runTimer = setTimeout(fetchRun, 1500);
+    } catch (e) {
+      btnApprove.disabled = false;
+    }
+  }
+
   // ── toolbar ─────────────────────────────────────────────────────────
   $("#orchName").addEventListener("input", function () { spec.name = this.value; commit(false); });
   $("#btnNew").addEventListener("click", function () {
@@ -1199,6 +1368,7 @@
     graphId = ""; graphVersion = 0; $("#verSel").style.display = "none"; verNote("");
     try { window.history.replaceState(null, "", "/buzzy/orchestrate"); } catch (e) {}
     spec = starter(); history = []; redo = []; selected = []; commit();
+    detachRun();
     syncDeleteBtn();
   });
   // ── delete a saved orchestration ─────────────────────────────────────
@@ -1211,6 +1381,7 @@
     b.title = graphId
       ? "Delete this orchestration from your account"
       : "Open a saved orchestration to delete it";
+    syncRunBtn();
   }
   $("#btnDelete").addEventListener("click", async function () {
     if (!graphId) return;
@@ -1235,6 +1406,7 @@
       clearTimeout(saveTimer);
       try { localStorage.removeItem("bz_orch_spec"); } catch (e) {}
       dirty = false;
+      detachRun();
       statusEl.textContent = "deleted"; statusEl.className = "good";
     } catch (e) {
       statusEl.textContent = "delete failed"; statusEl.className = "bad";
@@ -1380,6 +1552,15 @@
   // ── boot ────────────────────────────────────────────────────────────
   var params = new URLSearchParams(location.search);
   var wantGraph = params.get("graph") || params.get("job") || "";
+  // A run id survives a refresh: it is in the URL, and it is also remembered per graph
+  // in localStorage, so returning to this graph without the URL still re-attaches.
+  var wantRun = params.get("run") || "";
+  if (!wantRun) {
+    try {
+      var savedRun = JSON.parse(localStorage.getItem("bz_orch_active_run") || "null");
+      if (savedRun && savedRun.runId && (!wantGraph || savedRun.graphId === wantGraph)) wantRun = savedRun.runId;
+    } catch (e) {}
+  }
   var booted = null;
   try {
     var raw = localStorage.getItem(wantGraph ? "bz_orch_spec:" + wantGraph : "bz_orch_spec");
@@ -1400,7 +1581,14 @@
   fit();
   paintInspector();
   syncDeleteBtn();
-  if (!takeFromBoard() && wantGraph) openGraph(wantGraph, booted);
+  if (!takeFromBoard() && wantGraph) {
+    openGraph(wantGraph, booted).then(function (opened) {
+      // openGraph just confirmed the graph is this account's. A run under another account
+      // answers 404 (the same shape as a graph that does not exist) and detaches itself.
+      if (opened && graphId && wantRun) { currentRunId = wantRun; fetchRun(); }
+      else if (wantRun) { detachRun(); }
+    });
+  }
 
   // Recover from an old working copy that no longer validates: keep it visible rather
   // than silently replacing a person's drawing.
