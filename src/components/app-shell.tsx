@@ -57,7 +57,7 @@ import { agentApi } from "@/lib/api-client";
 import { UserButton } from "@/lib/auth/gates";
 import { useOperatorMe } from "@/components/operator-gate";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
-import { countLiveAgents } from "@/lib/live-counts";
+import { countLiveAgentsOnBoards, scopeBoardIds } from "@/lib/live-counts";
 import { adminPublicUrl } from "@/lib/surface";
 import { listStaleMissions, DEFAULT_STALE_HEARTBEAT_MS } from "@/lib/stale-heartbeat";
 
@@ -315,13 +315,15 @@ export function AppShell({
   const running = laneMissions("running").length;
   const ready = missions.filter((m) => m.column === "ready").length;
   const inboxLane = laneMissions("inbox").length;
-  const selectedBoard = projects.find((p) => p.id === selectedProjectId);
-  const liveAgents = countLiveAgents(agents, {
-    projectIds: isAllBoardsScope(selectedProjectId) || !selectedProjectId
-      ? null
-      : [selectedProjectId, ...(selectedBoard?.slug && selectedBoard.slug !== selectedProjectId ? [selectedBoard.slug] : [])],
-    missionIds: new Set(missions.map((m) => m.id)),
-  });
+  const scopeIds = scopeBoardIds(
+    projects,
+    isAllBoardsScope(selectedProjectId) ? null : selectedProjectId,
+  );
+  const liveAgents = countLiveAgentsOnBoards(
+    agents,
+    scopeIds,
+    new Set(missions.map((m) => m.id)),
+  );
 
   // KANBAN-A2: empty lanes collapse to a rail. State persists per board.
   const collapseKey = `ar.collapse.${selectedProjectId ?? "all"}`;
