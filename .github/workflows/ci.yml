@@ -19,7 +19,13 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Measured on main, not guessed: 29m41s on 1e798e87 (#637, run 47530843160) and
+    # 25m13s on f7882b52 (#638, run 47539377524 attempt 2). At 30 the job is a coin
+    # flip — 47539377524 attempt 1 died at exactly 30m00s and read as CANCELLED, which
+    # looks like a cancelled run rather than a timeout, and the only fix was a re-run.
+    # Every probe added to this job costs another ~30-60s, so 60 leaves room for the
+    # suite to grow instead of re-cutting the limit with each landing.
+    timeout-minutes: 60
     env:
       # Never "production": npm skips devDependencies, which the test scripts need.
       NODE_ENV: development
