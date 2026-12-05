@@ -46,6 +46,13 @@ const TOOL_ARGS = {
  * that the server reads those from the person's own sentence.
  */
 const SCENARIOS = [
+  // #641: the same sentence with "Call the job …" — the ask that was refused with
+  // "Tell me the cadence" while the cadence was already in the sentence. It also
+  // matches the pattern below, so it must come first (find() takes the first hit).
+  { match: /call the job QA638 sales/i, name: "QA638 Sales" },
+  // #641: the verb-less QA sentence, matched before the #638 one below (both
+  // contain "summarize Friday's sales"; only this one carries the comma).
+  { match: /every monday at 9am, summarize/i, name: "QA641 Sales" },
   { match: /monday and friday/i, name: "Weekday invoices" },
   { match: /tuesday 14:30/i, name: "Tuesday standup" },
   // #638 review: the instruction names a second weekday; it must not become a run.
@@ -454,6 +461,74 @@ async function suite() {
     "it is Monday at 09:00 in the owner's zone",
     Number(oneRows[0]?.day_of_week) === 1 && Number(oneRows[0]?.at_minute) === 540 && String(oneRows[0]?.time_zone) === ZONE,
     JSON.stringify(oneRows).slice(0, 400),
+  );
+
+  // ── the #638 QA failure (message 13565): a cadence-led sentence with NO verb ──
+  // The signed-in walk typed exactly this and got tools=null, 0 rows, and "I have
+  // configured a recurring task in your dashboard". It must open schedule_job and
+  // land one Monday row, never a Friday run.
+  const seenBeforeQa = seen.length;
+  const qaChat = await api(cookie, "POST", "/api/buzzy/chat", {
+    message: "Every Monday at 9am, summarize Friday's sales",
+    execute: true,
+    timeZone: ZONE,
+  });
+  const qaReply = String(qaChat.json?.reply ?? qaChat.json?.text ?? "");
+  check("the verb-less cadence ask answered", qaChat.status === 200 && Boolean(qaChat.json), qaChat.status + " " + qaChat.text.slice(0, 200));
+  check(
+    "the model was given schedule_job on a verb-less cadence ask",
+    seen.slice(seenBeforeQa).some((s) => s.tools.includes("schedule_job")),
+    JSON.stringify(seen.slice(seenBeforeQa).map((s) => s.tools)),
+  );
+  check(
+    "the reply names Monday at 09:00 and never Friday",
+    /on Monday at 09:00/.test(qaReply) && !/on Friday/.test(qaReply),
+    qaReply.slice(0, 500),
+  );
+  check("nothing claims a schedule it did not create", !/I have configured a recurring task/i.test(qaReply), qaReply.slice(0, 500));
+  console.log("REPLY  verb-less cadence ask -> " + qaReply.replace(/\s+/g, " ").slice(0, 300));
+  const afterQa = await api(cookie, "GET", "/api/buzzy/scheduled");
+  const qaRows = (Array.isArray(afterQa.json?.scheduled) ? afterQa.json.scheduled : []).filter((r) =>
+    /^QA641 Sales/.test(String(r.name)),
+  );
+  check("exactly one job was created for the verb-less ask", qaRows.length === 1, JSON.stringify(qaRows).slice(0, 400));
+  check(
+    "it is Monday at 09:00 in the owner's zone",
+    Number(qaRows[0]?.day_of_week) === 1 && Number(qaRows[0]?.at_minute) === 540 && String(qaRows[0]?.time_zone) === ZONE,
+    JSON.stringify(qaRows).slice(0, 400),
+  );
+
+  // ── the same sentence with the name in it: the ask that was REFUSED ──────────
+  // QA 13565, second half: this one came back "I couldn't schedule that … Tell me
+  // the cadence" while the cadence was in the sentence. It must create the job.
+  const seenBeforeNamed = seen.length;
+  const namedChat = await api(cookie, "POST", "/api/buzzy/chat", {
+    message: "Every Monday at 9am, summarize Friday's sales. Call the job QA638 Sales",
+    execute: true,
+    timeZone: ZONE,
+  });
+  const namedReply = String(namedChat.json?.reply ?? namedChat.json?.text ?? "");
+  check("the named verb-less ask answered", namedChat.status === 200 && Boolean(namedChat.json), namedChat.status + " " + namedChat.text.slice(0, 200));
+  check(
+    "the model was given schedule_job on it too",
+    seen.slice(seenBeforeNamed).some((s) => s.tools.includes("schedule_job")),
+    JSON.stringify(seen.slice(seenBeforeNamed).map((s) => s.tools)),
+  );
+  check(
+    "the reply does not ask for a cadence it was given",
+    !/tell me the cadence/i.test(namedReply),
+    namedReply.slice(0, 500),
+  );
+  check("the reply names Monday at 09:00", /on Monday at 09:00/.test(namedReply), namedReply.slice(0, 500));
+  const afterNamed = await api(cookie, "GET", "/api/buzzy/scheduled");
+  const namedRows = (Array.isArray(afterNamed.json?.scheduled) ? afterNamed.json.scheduled : []).filter((r) =>
+    /^QA638 Sales/.test(String(r.name)),
+  );
+  check("the named job was created once", namedRows.length === 1, JSON.stringify(namedRows).slice(0, 400));
+  check(
+    "as a Monday 09:00 job in the owner's zone",
+    Number(namedRows[0]?.day_of_week) === 1 && Number(namedRows[0]?.at_minute) === 540 && String(namedRows[0]?.time_zone) === ZONE,
+    JSON.stringify(namedRows).slice(0, 400),
   );
 }
 
