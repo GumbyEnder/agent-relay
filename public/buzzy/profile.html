@@ -216,6 +216,7 @@
     function escapeAttr(s) {
       return String(s == null ? "" : s)
         .replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;")
         .replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
@@ -347,7 +348,10 @@
     // the quote or start a new declaration is dropped, not escaped.
     function cssFont(name, fallback) {
       const clean = String(name || "").replace(/[^A-Za-z0-9 \-]/g, "").trim();
-      return clean ? "'" + clean + "', " + fallback : fallback;
+      // Double quotes: the style attribute that carries this is single-quoted, so a
+      // single-quoted family name would close the attribute early and break the
+      // preview for every font with a space ("Helvetica Neue").
+      return clean ? '"' + clean + '", ' + fallback : fallback;
     }
 
     function logoUrlFor(id) {

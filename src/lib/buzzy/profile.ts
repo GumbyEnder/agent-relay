@@ -278,8 +278,8 @@ function cleanFont(raw: unknown): string | null {
   // characters and the punctuation that could break either, rather than
   // stripping it later in two different places.
   // eslint-disable-next-line no-control-regex
-  const v = raw
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+  const withoutControl = raw.replace(/[\u0000-\u001f\u007f]/g, " ");
+  const v = withoutControl
     .replace(/[<>"'`&;{}\\]/g, "")
     .trim()
     .slice(0, MAX_BRAND_FONT)
