@@ -86,7 +86,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations } from "./replyGuards";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
@@ -2433,6 +2433,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
+  // CR-41: every word a tool returned this turn. The reply guard treats a link as
+  // earned only if it appeared here, in the owner's words, or in the conversation
+  // so far — the tool result itself is gone by the time the reply settles.
+  const turnToolText: string[] = [];
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message, earlierAsks);
     webCitation = webCtx.citedUrl ?? null;
@@ -3805,6 +3809,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           last.code = out.errorCode;
         }
         followUpMessages.push({ role: "user", content: out.message });
+        // CR-41: a link the model quotes from a tool result is an earned citation.
+        turnToolText.push(out.message);
         await recordToolCall(sql, {
           userId, jobId, sessionId, turnId: req.attemptId ?? null,
           tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
@@ -4270,7 +4276,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   // A figure is only ever cited from the page this turn read: if the reply does not
   // name it, name it. Spoken turns skip this — the text is read aloud.
-  if (surface === "text") cleanReply = nameTheSource(cleanReply, webCitation);
+  // CR-41 first, in this order: a Source line the turn never earned is removed
+  // (room 13696 — a read_table answer ended with docs.python.org, a page nothing
+  // opened), THEN the page that was actually read is named if the reply omits it.
+  // Doing it the other way round would leave both lines in the bubble.
+  if (surface === "text") {
+    cleanReply = stripUnreadCitations(cleanReply, [
+      webCitation,
+      message,
+      // The owner's words and the conversation so far: a link they typed, or one
+      // that was already cited in an earlier turn, is not an invention.
+      ...history.filter((h) => h.role === "user" || h.role === "assistant").map((h) => String(h.content ?? "")),
+      ...turnToolText,
+    ]);
+    cleanReply = nameTheSource(cleanReply, webCitation);
+  }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this
   // reply with its buttons (a pending answer never stalls unrelated work).

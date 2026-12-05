@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/test-reply-guards.ts
  */
-import { stripCitationMarkers, nameTheSource } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -40,6 +40,55 @@ expect("a host alone counts as named", nameTheSource("See help.openai.com for th
 expect("nothing read, nothing added", nameTheSource("Plus gets banked resets.", null), "Plus gets banked resets.");
 expect("an unparseable URL adds nothing", nameTheSource("Answer.", "not a url"), "Answer.");
 expect("an empty reply becomes the citation alone", nameTheSource("", HELP), `Source: ${HELP}`);
+
+console.log("a citation the turn never earned is removed (CR-41):");
+const CSV = "https://docs.python.org/3/library/csv.html";
+expect(
+  "a made-up Source line after a table read is dropped",
+  stripUnreadCitations(`The file has three columns: name, amount, date.\n\nSource: ${CSV}`, []),
+  "The file has three columns: name, amount, date.",
+);
+expect(
+  "the same line survives when that page was read this turn",
+  stripUnreadCitations(`Plus gets banked resets.\n\nSource: ${HELP}`, [HELP]),
+  `Plus gets banked resets.\n\nSource: ${HELP}`,
+);
+expect(
+  "a link the person typed is allowed",
+  stripUnreadCitations(`Here is the page you sent.\n\nSource: ${HELP}`, [`have a look at ${HELP}`]),
+  `Here is the page you sent.\n\nSource: ${HELP}`,
+);
+expect(
+  "a link a tool returned is allowed",
+  stripUnreadCitations(`From the page.\n\nSource: ${HELP}`, [`{"url":"${HELP}","text":"…"}`]),
+  `From the page.\n\nSource: ${HELP}`,
+);
+expect(
+  "a Source line naming the person's own file (no link) is left alone",
+  stripUnreadCitations("The table holds 12 rows.\n\nSource: qa-table-2026.csv", []),
+  "The table holds 12 rows.\n\nSource: qa-table-2026.csv",
+);
+expect(
+  "a bare Sources list is dropped as one block",
+  stripUnreadCitations(`Rows are in order.\n\nSources:\n- ${CSV}\n- https://www.geeksforgeeks.org/x/`, []),
+  "Rows are in order.",
+);
+expect(
+  "a mixed list keeps only the link the turn earned",
+  stripUnreadCitations(`Rows are in order.\n\nSources:\n- ${HELP}\n- ${CSV}`, [HELP]),
+  `Rows are in order.\n\nSources:\n- ${HELP}`,
+);
+expect(
+  "an inline link mid-answer is not a citation block",
+  stripUnreadCitations(`Compare ${CSV} for the shape.\n\nThen read the rows.`, []),
+  `Compare ${CSV} for the shape.\n\nThen read the rows.`,
+);
+expect(
+  "a reply with no citation is untouched",
+  stripUnreadCitations("Three rows, all confirmed.", []),
+  "Three rows, all confirmed.",
+);
+expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 
 console.log("");
 if (failures > 0) {
