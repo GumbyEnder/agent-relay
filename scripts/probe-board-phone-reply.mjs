@@ -5,7 +5,10 @@
 // read 390 all along — the board clips its own overflow — which is why the CR-39 walk
 // went green over those shots. This probe measures the card's box against the canvas,
 // the palette and the viewport, with a message and a reply put in the thread by hand
-// (no model call, no network turn), at each phone width and at 1280 for parity.
+// (no model call, no network turn), at each phone width and at 1280x900 and 1280x800.
+// 1280x800 is the #623 case: the canvas ends at y=653 and the 480px card used to end at
+// 707. The dock checks are #625: the settings gear (nav.js #bzDock) floats over the
+// board's bottom-right corner and the card must end above it, not under it.
 // usage: node scripts/probe-board-phone-reply.mjs [origin]
 //   Signed-in pages need a session: set BZ_PROBE_COOKIE to a "name=value" session
 //   cookie, or leave it unset against a local server and the probe signs a throwaway
@@ -75,9 +78,9 @@ const box = (x) => {
   };
 };
 
-for (const width of [360, 390, 430, 1280]) {
+for (const [width, height] of [[360, 844], [390, 844], [430, 844], [1280, 900], [1280, 800]]) {
   const page = await ctx.newPage();
-  await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+  await page.setViewportSize({ width, height });
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
   await page.waitForFunction(() => typeof window.bzOpenBoard === "function" && !!window.BeeZillaWhiteboard, null, { timeout: 15000 });
   // The page's own open, with the thread: the same one the Idea Board button performs.
@@ -118,32 +121,43 @@ for (const width of [360, 390, 430, 1280]) {
       };
     };
     const bubbles = [...thread.querySelectorAll(".bubble")];
+    const dock = document.getElementById("bzDock");
+    const gear = document.getElementById("bzGear");
     return {
       canvas: b(canvas), card: b(card), tools: b(tools),
+      dock: b(dock), gear: b(gear),
       last: b(bubbles[bubbles.length - 1]),
       vw: innerWidth, vh: innerHeight,
     };
   });
 
-  const { canvas, card, tools, last, vw, vh } = m;
-  console.log(`      [${width}] canvas ${JSON.stringify(canvas)} card ${JSON.stringify(card)} palette ${JSON.stringify(tools)}`);
-  check(`[${width}] the card is no wider than the canvas`, card.width <= canvas.width + 1, `${card.width} > ${canvas.width}`);
-  check(`[${width}] the card is inside the canvas (left/right)`, card.left >= canvas.left - 1 && card.right <= canvas.right + 1,
+  const { canvas, card, tools, dock, gear, last, vw, vh } = m;
+  console.log(`      [${width}x${height}] canvas ${JSON.stringify(canvas)} card ${JSON.stringify(card)} palette ${JSON.stringify(tools)} dock ${JSON.stringify(dock)}`);
+  check(`[${width}x${height}] the card is no wider than the canvas`, card.width <= canvas.width + 1, `${card.width} > ${canvas.width}`);
+  check(`[${width}x${height}] the card is inside the canvas (left/right)`, card.left >= canvas.left - 1 && card.right <= canvas.right + 1,
     `card ${card.left}..${card.right} vs canvas ${canvas.left}..${canvas.right}`);
-  check(`[${width}] the card is inside the canvas (top/bottom)`, card.top >= canvas.top - 1 && card.bottom <= canvas.bottom + 1,
+  check(`[${width}x${height}] the card is inside the canvas (top/bottom)`, card.top >= canvas.top - 1 && card.bottom <= canvas.bottom + 1,
     `card ${card.top}..${card.bottom} vs canvas ${canvas.top}..${canvas.bottom}`);
-  check(`[${width}] the card is clear of the tool palette`, !!tools && !overlap(card, tools),
+  check(`[${width}x${height}] the card is clear of the tool palette`, !!tools && !overlap(card, tools),
     `card ${JSON.stringify(card)} palette ${JSON.stringify(tools)}`);
-  check(`[${width}] the reply itself is inside the viewport`, last.left >= -1 && last.right <= vw + 1,
+  // #625: nav.js puts the settings dock (gear + live-mic pill) at the document root, fixed
+  // in the bottom-right corner, over the board's own canvas. The card must end above it,
+  // not under it — this is the check the signed-in #619 QA found by eye.
+  check(`[${width}x${height}] the card is clear of the settings dock`, !dock || !overlap(card, dock),
+    `card ${JSON.stringify(card)} dock ${JSON.stringify(dock)}`);
+  check(`[${width}x${height}] the settings gear is clear of the card`, !gear || !overlap(card, gear),
+    `card ${JSON.stringify(card)} gear ${JSON.stringify(gear)}`);
+  check(`[${width}x${height}] the reply itself is inside the viewport`, last.left >= -1 && last.right <= vw + 1,
     `bubble ${last.left}..${last.right} vs 0..${vw}`);
-  check(`[${width}] the card is on screen top to bottom`, card.top >= -1 && card.bottom <= vh + 1,
+  check(`[${width}x${height}] the card is on screen top to bottom`, card.top >= -1 && card.bottom <= vh + 1,
     `card ${card.top}..${card.bottom} vs 0..${vh}`);
-  if (width !== 1280) {
-    check(`[${width}] phone layout: the card fits the canvas height`, card.bottom <= canvas.bottom + 1, `${card.bottom} > ${canvas.bottom}`);
-  } else {
-    check("[1280] desktop keeps the 360x480 card", card.width === 360 && card.height === 480, `${card.width}x${card.height}`);
+  // The card fits the visible room at every size now, not only on a phone: at 1280x800 the
+  // canvas ends at y=653 and the 480px card ended at 707 (#623).
+  check(`[${width}x${height}] the card fits the visible canvas height`, card.bottom <= canvas.bottom + 1, `${card.bottom} > ${canvas.bottom}`);
+  if (width === 1280 && height === 900) {
+    check("[1280x900] desktop keeps the 360x480 card", card.width === 360 && card.height === 480, `${card.width}x${card.height}`);
   }
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-phone-reply-${width}.png` });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-phone-reply-${width}x${height}.png` });
   await page.close();
 }
 
