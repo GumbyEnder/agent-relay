@@ -139,6 +139,7 @@ import {
   markScheduledRun,
   normalizeCadence,
   saveScheduledDraft,
+  setScheduledEnabled,
 } from "./scheduled";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
@@ -2774,6 +2775,37 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const rows = await listScheduledJobs(sql, user.id);
     return { ok: true, scheduled: rows };
+  }
+  // ── PATCH /api/buzzy/scheduled/:id — turn one job on or off ─────────
+  // CR-48 slice 1: the Planner's pause/resume switch. The same store function
+  // the page calls; the row is found by id AND the signed-in person, so an id
+  // belonging to another account changes nothing (404, never a cross-account
+  // write). The body is exactly `{ enabled: boolean }` — no other column can be
+  // changed through this route.
+  if (method === "PATCH" && path.startsWith("/api/buzzy/scheduled/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const body = await event.req.json().then((b: any) => (b && typeof b === "object" ? b : {})).catch(() => ({}));
+    if (typeof body.enabled !== "boolean") {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Say whether the job should be on: { enabled: true } or { enabled: false }." };
+    }
+    let jobId = "";
+    try {
+      jobId = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length));
+    } catch {
+      jobId = path.slice("/api/buzzy/scheduled/".length);
+    }
+    const sql = await getSql();
+    const changed = await setScheduledEnabled(sql, user.id, jobId, body.enabled);
+    if (!changed.ok) {
+      setResponseStatus(event, 404);
+      return { ok: false, code: changed.code, error: changed.error };
+    }
+    return { ok: true, job: changed.job };
   }
   if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
