@@ -1619,8 +1619,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       "with a short `name`, the `prompt` to run each time (their instruction, in their words) and the `cadence` " +
       "(daily, weekly or monthly). If their words do not say how often, ask them which — never choose for them. " +
       "Every run lands as a DRAFT for approval; nothing is sent, so say that plainly. For 'what reminders do I " +
-      "have?' use action list. To cancel one use action cancel with its id or name, and only when they named a " +
-      "job or a reminder — 'forget it' on its own cancels nothing. Never say a reminder was sent."
+      "have?' use action list. To cancel one use action cancel with its exact id or exact full name as printed in " +
+      "a list — never a partial name or a guess — and only when they named a job or a reminder — 'forget it' on its " +
+      "own cancels nothing. Never say a reminder was sent."
     : "";
   // CR-39: the same lesson once more. A run ask with no tool call is prose about a run
   // that does not exist; a run that stopped at a gate must be described as waiting.
@@ -3122,7 +3123,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                     "schedule_job",
                     done,
                     ["candidates"],
-                    "Say that plainly and ask only for what is missing; when candidates are given, name each with its id exactly as given and ask which one they mean — cancel or create nothing else; do not claim a reminder exists.",
+                    "Say that plainly and ask only for what is missing; a job is cancelled only by its exact id or exact full name, never a partial one. When candidates are given, name each with its id exactly as given and ask which one they mean — cancel or create nothing else; do not claim a reminder exists.",
                   ),
                   errorCode: done.code,
                 };
@@ -3134,7 +3135,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   "Quote exactly what was created, listed or removed — its name and cadence — and never say a reminder or message was sent. " +
                   "A created job's runs each land as a draft for review: say so. For a list, name each job with its cadence; when the list is empty, say there are none. " +
                   "After a cancel, `remaining` is how many jobs this account still has: use that number if you mention what is left, and never say the account has no jobs unless it is 0. " +
-                  "An `ambiguous` refusal removed nothing — name the candidates it returned and ask which one, do not cancel anything else.",
+                  "An `ambiguous` or `inexact` refusal removed nothing — when candidates are given, name each with its id exactly and ask which one they mean, do not cancel anything else.",
                 bytes: payload.length,
               };
             }

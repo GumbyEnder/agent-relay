@@ -1,12 +1,17 @@
 /**
  * CR-38 — create, list and cancel a scheduled job from Talk.
+ * CR-38c — the detector no longer fires on a cadence adjective or a bare
+ * "schedule", and a job is only cancelled by its EXACT id or EXACT full name:
+ * a partial name removes nothing and comes back with the candidates.
  *
  * What this proves, in the order the brief asked for it:
  *   1. the ask detector fires on a clear request to remind/schedule ("remind me
  *      every Monday to check invoices", "draft the weekly update every Friday",
  *      "run this every morning"), on list and cancel asks, and stays quiet on a
  *      recall question ("remind me what we decided…"), on a bare "forget it",
- *      and on ordinary chat;
+ *      on ordinary chat, and on the four CR-38c regressions ("Write my weekly
+ *      report", "Draft the monthly invoice summary", "What's on my schedule this
+ *      week?", "Delete the Monday slide");
  *   2. policy: registered on the always gate, offered on an ordinary turn's
  *      context, free, writes only the person's own account, no egress, kept in
  *      Lockdown, with a wall clock and a byte cap;
@@ -25,7 +30,10 @@
  *      unknown cadence is refused, never defaulted; list and cancel work and the
  *      reply can quote what changed; a second account can neither see nor cancel
  *      the first account's job (negative test); an ambiguous name is refused with
- *      the candidates; the name and prompt bounds hold; the per-account cap holds;
+ *      the candidates; a PARTIAL name (one match or several) removes nothing and is
+ *      refused with the candidates, while an exact id or exact name still cancels;
+ *      the id-only route refuses a name in the path; the name and prompt bounds
+ *      hold; the per-account cap holds;
  *   7. a due run still lands a DRAFT (the runner's contract), and the tool path
  *      can never send.
  *
@@ -44,6 +52,7 @@ import {
   SCHEDULE_NAME_MAX,
   SCHEDULE_PER_USER_MAX,
   SCHEDULE_PROMPT_MAX,
+  cancelScheduledJob,
   createScheduledJob,
   listScheduledJobs,
   normalizeCadence,
@@ -84,6 +93,10 @@ async function main() {
     "turn off the invoices reminder",
     "stop reminding me about the invoices",
     "delete the daily backup job",
+    // CR-38c: a cadence used as an adverb, or an interval that names a job.
+    "remind me weekly to check the invoices",
+    "schedule a weekly job to check the invoices",
+    "draft the update weekly please",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
@@ -102,6 +115,22 @@ async function main() {
     "send an email to the supplier",
     "write me a quote for the fit-out",
     "what's the plan for next week?",
+    // CR-38c — the four phrases from the DevBoard ticket. Each of these used to
+    // open the schedule tool: an adjective ("weekly report") counted as a cadence,
+    // a bare "schedule" counted as a job noun, and "the Monday slide" counted as
+    // "the Monday one". The document was never written, or a job was deleted.
+    "Write my weekly report",
+    "Draft the monthly invoice summary",
+    "What's on my schedule this week?",
+    "Delete the Monday slide",
+    // …and the same shapes in other clothes.
+    "write my monthly report for the board",
+    "draft the weekly summary",
+    "what's on my calendar today?",
+    "what's on my plate this morning?",
+    "remove the Friday slide",
+    "delete the Monday notes",
+    "every Monday I write my weekly report",
     "hello",
     "",
   ];
@@ -145,7 +174,9 @@ async function main() {
     "the call is forced on that turn",
     /scheduleJobAsk && !explicitDocumentRequest[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "schedule_job" \} \}/.test(serverSrc),
   );
-  const branch = (serverSrc.match(/tc\.name === "schedule_job"[\s\S]{0,1800}/) ?? [""])[0];
+  // The branch carries its refusal instruction too, so the window must hold the
+  // whole handler: it grew when CR-38c named exact-id-or-name in that sentence.
+  const branch = (serverSrc.match(/tc\.name === "schedule_job"[\s\S]{0,2600}/) ?? [""])[0];
   check("the executor runs manageSchedule", /if \(tc\.name === "schedule_job"\)/.test(serverSrc) && /manageSchedule\(sql, userId, \{/.test(branch));
   check("the person comes from the session, never the model", /action: content\.action/.test(branch) && !/content\.user/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
@@ -164,6 +195,9 @@ async function main() {
   check("the route creates with the signed-in user", /createScheduledJob\(sql, user\.id, \{/.test(routeSrc));
   check("the route lists with the signed-in user", /listScheduledJobs\(sql, user\.id\)/.test(routeSrc));
   check("the route cancels with the signed-in user", /cancelScheduledJob\(sql, user\.id,/.test(routeSrc));
+  // CR-38c: the route's path segment is an id and nothing else — a name is not an id.
+  check("the DELETE route cancels by id only", /cancelScheduledJob\(sql, user\.id, jobId, \{ by: "id" \}\)/.test(routeSrc));
+  check("the DELETE route decodes the id", /decodeURIComponent\(path\.slice\("\/api\/buzzy\/scheduled\/"\.length\)\)/.test(routeSrc));
   check("the route no longer carries its own INSERT", !/INSERT INTO buzzy_scheduled_jobs/.test(routeSrc));
   check("the route no longer carries its own list SQL", !/FROM buzzy_scheduled_jobs WHERE user_id/.test(routeSrc));
   check("the route keeps its historical cadence default", /normalizeCadence\(body\.cadence\) \?\? "weekly"/.test(routeSrc));
@@ -325,6 +359,44 @@ async function main() {
   // 6k. the store's route path keeps its shape.
   const routeCreated = await createScheduledJob(sql, USER, { name: "Route job", prompt: "Route prompt", cadence: normalizeCadence("weekly") ?? "weekly", companyId: null });
   check("the route's create returns id, name and cadence", routeCreated.ok && !!routeCreated.job.id && routeCreated.job.name === "Route job" && routeCreated.job.cadence === "weekly", JSON.stringify(routeCreated));
+
+  // 6l. CR-38c: only an exact id or exact full name deletes. A partial name that
+  // matches ONE job used to fall through to `name ILIKE '%needle%'` and delete it —
+  // no confirmation, on a model's reading of a casual sentence. It removes nothing now.
+  const exactUser = `cr38x_${run}`;
+  const only = await createScheduledJob(sql, exactUser, { name: "Monday invoices", prompt: "Check the invoices", cadence: "weekly" });
+  check("a job for the exact-match checks is created", only.ok, JSON.stringify(only));
+  const exactBefore = await countOf(exactUser);
+  const partialOne = await manageSchedule(sql, exactUser, { action: "cancel", job: "Monday" });
+  check("a partial name matching ONE job is refused, not deleted", !partialOne.ok && partialOne.code === "inexact", JSON.stringify(partialOne));
+  check(
+    "the inexact refusal names the one job it found",
+    !partialOne.ok && ((partialOne as { candidates?: string[] }).candidates ?? []).length === 1 &&
+      /Monday invoices/.test(((partialOne as { candidates?: string[] }).candidates ?? [])[0] ?? ""),
+    JSON.stringify(partialOne),
+  );
+  check("an inexact cancel removes nothing", (await countOf(exactUser)) === exactBefore, String(await countOf(exactUser)));
+  const partialWord = await manageSchedule(sql, exactUser, { action: "cancel", job: "invoices" });
+  check("a partial word is refused the same way", !partialWord.ok && partialWord.code === "inexact", JSON.stringify(partialWord));
+  check("still nothing removed", (await countOf(exactUser)) === exactBefore, String(await countOf(exactUser)));
+
+  // The HTTP route is id-only: a path segment that happens to be the job's name
+  // (or part of it) must not delete anything.
+  const routeByName = await cancelScheduledJob(sql, exactUser, "Monday invoices", { by: "id" });
+  check("DELETE /api/buzzy/scheduled/:x cannot cancel by name", !routeByName.ok && routeByName.code === "not_found", JSON.stringify(routeByName));
+  const routeByPartial = await cancelScheduledJob(sql, exactUser, "Mon", { by: "id" });
+  check("nor by a partial id", !routeByPartial.ok && routeByPartial.code === "not_found", JSON.stringify(routeByPartial));
+  check("the id-only route removed nothing", (await countOf(exactUser)) === exactBefore, String(await countOf(exactUser)));
+
+  const exactName = await manageSchedule(sql, exactUser, { action: "cancel", job: "monday invoices" });
+  check("the exact name still cancels (any case)", exactName.ok && exactName.action === "cancel" && exactName.removed.name === "Monday invoices", JSON.stringify(exactName));
+  check("and it reports the account is empty", exactName.ok && exactName.remaining === 0, JSON.stringify(exactName));
+
+  // 6m. the id the route does take still works.
+  const routeJob = await createScheduledJob(sql, exactUser, { name: "Daily backup", prompt: "Back up the files", cadence: "daily" });
+  const routeId = routeJob.ok ? routeJob.job.id : "";
+  const routeById = await cancelScheduledJob(sql, exactUser, routeId, { by: "id" });
+  check("DELETE /api/buzzy/scheduled/:id still cancels by id", routeById.ok && routeById.removed.id === routeId, JSON.stringify(routeById));
 
   // ── result ────────────────────────────────────────────────────────────
   console.log(failures === 0 ? "\nschedule-job: all checks passed" : `\nschedule-job: ${failures} failed`);

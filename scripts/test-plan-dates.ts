@@ -229,6 +229,13 @@ console.log("the trigger opens the surface only when the owner asks for the date
     "what did the contractor say about the panels?",
     "the invoice arrived this morning",
     "can you summarise my notes",
+    // CR-38c: a question about the week the person already has is not a request
+    // to work out dates for a plan. Forcing plan_dates answered it with a refusal.
+    "what's on my schedule this week?",
+    "what is on my schedule today",
+    "anything on my calendar tomorrow?",
+    "what's on my plate this morning?",
+    "my schedule for next week",
   ];
   notAsked.forEach((m) => check(`does not ask: "${m}"`, asksForSchedule(m) === false));
   check("an empty message never asks", asksForSchedule("  ") === false);

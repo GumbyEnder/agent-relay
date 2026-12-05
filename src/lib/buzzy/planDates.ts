@@ -407,6 +407,12 @@ export function todayLocalIso(now: Date = new Date()): string {
 export function asksForSchedule(message: string): boolean {
   const m = String(message || "").trim();
   if (!m) return false;
+  // "What's on my schedule this week?" asks what the week already holds, not when
+  // a plan will land: there are no steps to shape, and forcing plan_dates for it
+  // answered a plain calendar question with a tool refusal (CR-38c). The same
+  // sentence with steps in it ("work out the schedule for the fit-out") still asks.
+  if (/\b(?:what'?s|what\s+is|anything)\s+(?:on|in)\s+(?:my|the)\s+(?:schedule|calendar|agenda|week|plate)\b/i.test(m)) return false;
+  if (/\b(?:my|the)\s+(?:schedule|calendar|agenda)\s+for\s+(?:today|tomorrow|tonight|this\s+week|next\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(m)) return false;
   if (/\b(work out|figure out|sort out|map out|plan out)\b[^.!?\n]{0,40}\b(dates?|timeline|schedule|when)\b/i.test(m)) return true;
   if (/\b(what'?s|what is|give me|show me|make me|build me)\b[^.!?\n]{0,20}\b(timeline|schedule|plan with dates)\b/i.test(m)) return true;
   if (/\bwhen (will|would|can|could|should)\b[^.!?\n]{0,50}\b(done|finish|finished|start|happen|ready|land|be up)\b/i.test(m)) return true;

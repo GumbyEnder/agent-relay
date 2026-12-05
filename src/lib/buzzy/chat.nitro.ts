@@ -2769,8 +2769,23 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     // CR-38: the same removal the `schedule_job` tool performs. An id that is not
     // this account's is a no-op, exactly as before; `removed` says which it was.
-    const cancelled = await cancelScheduledJob(sql, user.id, path.slice("/api/buzzy/scheduled/".length));
-    return { ok: true, removed: cancelled.ok ? 1 : 0, ...(cancelled.ok ? { remaining: cancelled.remaining } : {}) };
+    // CR-38c: the path segment is an ID and nothing else (`by: "id"`). It used to
+    // reach the name matcher, so `DELETE /api/buzzy/scheduled/Monday` could remove
+    // a job whose name merely contained "Monday" — a deletion with no confirmation,
+    // driven by a URL anyone can type. A name is not an id; this route deletes by
+    // id, and a body-less cancel by name goes through the tool (exact match only).
+    let jobId = "";
+    try {
+      jobId = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length));
+    } catch {
+      jobId = path.slice("/api/buzzy/scheduled/".length);
+    }
+    const cancelled = await cancelScheduledJob(sql, user.id, jobId, { by: "id" });
+    return {
+      ok: true,
+      removed: cancelled.ok ? 1 : 0,
+      ...(cancelled.ok ? { remaining: cancelled.remaining } : { code: cancelled.code }),
+    };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {
