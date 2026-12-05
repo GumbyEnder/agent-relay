@@ -427,6 +427,41 @@ async function main() {
     JSON.stringify(parseScheduleAnchor("every Wednesday, Monday and Friday at 9am")),
   );
 
+  // ── 1l. only the schedule phrase makes a run (#638 review, message 13533) ──
+  // The instruction's weekday is the thing to work on, not a second job: this
+  // sentence must read as ONE Monday job, exactly as #637 makes it.
+  const oneMonday = parseScheduleAnchor("Every Monday at 9am, summarize Friday's sales");
+  check("a weekday in the instruction makes no second run", JSON.stringify(oneMonday.dayOfWeeks) === "[1]", JSON.stringify(oneMonday));
+  check("…it stays a single dayOfWeek", oneMonday.dayOfWeek === 1, JSON.stringify(oneMonday));
+  check("…and the schedule phrase's clock is kept", oneMonday.atMinute === 9 * 60 && oneMonday.namedTime, JSON.stringify(oneMonday));
+  check(
+    "the same sentence without the comma is still one run",
+    JSON.stringify(parseScheduleAnchor("Every Monday at 9am summarize Friday's sales").dayOfWeeks) === "[1]",
+    JSON.stringify(parseScheduleAnchor("Every Monday at 9am summarize Friday's sales")),
+  );
+  check(
+    "a weekday before the cadence is instruction too",
+    JSON.stringify(parseScheduleAnchor("I summarize Friday's sales every Monday at 9am").dayOfWeeks) === "[1]",
+    JSON.stringify(parseScheduleAnchor("I summarize Friday's sales every Monday at 9am")),
+  );
+  // The bare-clock read is held to the phrase as well: 14:30 belongs to the
+  // review, so Tuesday keeps the ask's own clock time and the reply prints it.
+  const clockInInstruction = parseScheduleAnchor("every Tuesday, prep notes for the 14:30 review");
+  check("a clock in the instruction is not the run time", clockInInstruction.atMinute === null, JSON.stringify(clockInInstruction));
+  check("…Tuesday is still read", clockInInstruction.dayOfWeek === 2 && clockInInstruction.namedDay, JSON.stringify(clockInInstruction));
+  check("…and it is not marked as a named time", clockInInstruction.namedTime === false, JSON.stringify(clockInInstruction));
+  // The list shapes the review asked for still keep every day.
+  check(
+    "a comma list after the cadence keeps every day",
+    JSON.stringify(parseScheduleAnchor("every Monday, Wednesday and Friday at 9am").dayOfWeeks) === "[1,3,5]",
+    JSON.stringify(parseScheduleAnchor("every Monday, Wednesday and Friday at 9am")),
+  );
+  check(
+    "an '&' list keeps every day",
+    JSON.stringify(parseScheduleAnchor("every Monday & Friday at 8am").dayOfWeeks) === "[1,5]",
+    JSON.stringify(parseScheduleAnchor("every Monday & Friday at 8am")),
+  );
+
   // (2) "Tuesdays 14:30" — a 24-hour clock with no "at" in front of it.
   const bare24 = parseScheduleAnchor("weekly standup Tuesdays 14:30");
   check(
@@ -448,6 +483,25 @@ async function main() {
     parseScheduleAnchor("remind me to chase the pest control quote").timeZone === null,
     String(parseScheduleAnchor("remind me to chase the pest control quote").timeZone),
   );
+  // An abbreviation that names more than one place is kept at its dominant
+  // meaning AND said in words, so a wrong reading is visible in the answer
+  // (#638 review).
+  const cstAsk = parseScheduleAnchor("remind me every Monday at 9am CST");
+  check("CST keeps its business meaning", cstAsk.timeZone === "America/Chicago", JSON.stringify(cstAsk));
+  check(
+    "…and the reading is stated for an ambiguous abbreviation",
+    /CST/.test(String(cstAsk.timeZoneNote)) && /America\/Chicago/.test(String(cstAsk.timeZoneNote)),
+    String(cstAsk.timeZoneNote),
+  );
+  check("an unambiguous abbreviation carries no note", parseScheduleAnchor("every Monday at 9am PST").timeZoneNote == null);
+  const cstReply = repairScheduleReply("", {
+    created: { name: "Monday invoices", cadence: "weekly", dayOfWeek: 1, atMinute: 9 * 60, timeZone: "America/Chicago", nextRunAt: "2026-12-07T15:00:00.000Z" },
+    action: "create",
+    scheduleJobAsk: true,
+    timeZone: "America/Chicago",
+    anchorAsk: cstAsk,
+  });
+  check("the reply says which zone it used", /at 09:00 \(America\/Chicago\)/.test(cstReply) && /Time zone: "CST" is read as America\/Chicago/.test(cstReply), cstReply);
 
   // ── 1i. a turn that creates two jobs names both (CR-38f) ──────────────
   const twoJobs = repairScheduleReply("Done.", {
@@ -878,6 +932,26 @@ async function main() {
   });
   check("the reply names both days", /on Monday at 09:00/.test(multiReply) && /on Friday at 09:00/.test(multiReply), multiReply);
   check("…and never claims one could not be pinned", !/couldn't pin/i.test(multiReply), multiReply);
+
+  // The #638 review sentence, against the real store: one Monday job, not two.
+  const oneUser = `cr38h_one_${run}`;
+  const oneAsk = parseScheduleAnchor("Every Monday at 9am, summarize Friday's sales");
+  const one = await manageSchedule(
+    sql,
+    oneUser,
+    { action: "create", name: "Sales summary", prompt: "Summarize Friday's sales", cadence: "weekly" },
+    { timeZone: "Asia/Hong_Kong", anchor: oneAsk },
+  );
+  const oneRows = (await sql`
+    SELECT name, day_of_week, at_minute FROM buzzy_scheduled_jobs
+    WHERE user_id = ${oneUser} ORDER BY day_of_week
+  `) as Array<{ name: string; day_of_week: unknown; at_minute: unknown }>;
+  check(
+    "a weekday in the instruction makes exactly one Monday job",
+    one.ok && oneRows.length === 1 && Number(oneRows[0]?.day_of_week) === 1 && Number(oneRows[0]?.at_minute) === 540,
+    JSON.stringify({ result: one, rows: oneRows }),
+  );
+  check("…named without a day suffix, because there is one day", oneRows.length === 1 && oneRows[0]?.name === "Sales summary", JSON.stringify(oneRows));
 
   // A model that answers "daily" for a two-weekday ask must not drop a day either:
   // the person's words ("every Monday and Friday") are weekly.
