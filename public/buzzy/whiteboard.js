@@ -2925,12 +2925,10 @@
     // behind the tool row, so reading it meant panning the board (buzzygrok, 2026-12-04).
     // Two rules fix that, and both are the board's own business (c.w/c.h still hold what
     // the person pulled them to): the card never draws larger than the part of the board
-    // on screen, and a reply puts it back where it can be read.
-    var PHONE_BOARD = 560;                  // canvas width at or below this is a phone board
-    function phoneBoard() {
-      var r = canvas.getBoundingClientRect();
-      return r.width > 0 && r.width <= PHONE_BOARD;
-    }
+    // on screen, and a reply puts it back where it can be read. Neither rule is keyed to a
+    // phone width any more — a short desk window clips the same 480px card (#623) and the
+    // dock's corner covers it on a phone (#625), so both ask the same question: does the
+    // card fit the room that is actually visible?
     // Where a card may sit, in CANVAS pixels — the space c.x/c.y are already in (a card
     // is drawn at c.x * z + view.x inside the canvas, never in viewport pixels). Two
     // edges are not the canvas's own: the palette (.wb-toolbar) is a sibling above the
@@ -2943,9 +2941,23 @@
       var pad = 8;
       var tools = canvas.parentElement && canvas.parentElement.querySelector(".wb-toolbar");
       var tr = tools && tools.getBoundingClientRect();
-      var top = tr && tr.bottom > b.top ? Math.min(tr.bottom, b.bottom) - b.top : 0;
+      // Only a BAR across the top takes height off the room. On a phone the palette is one
+      // row above the canvas (270-340 x 74-108); on a desk it is a vertical rail down the
+      // left (54 x 494), and subtracting its bottom used to be harmless only because the
+      // whole sum was skipped off a phone — read as a top edge it leaves 120px of height.
+      var bar = tr && tr.width > tr.height;
+      var top = bar && tr.bottom > b.top ? Math.min(tr.bottom, b.bottom) - b.top : 0;
       var vw = Math.min(b.width, Math.max(0, window.innerWidth - b.left));
       var vh = Math.min(b.height, Math.max(0, window.innerHeight - b.top));
+      // The settings dock (#bzDock: the gear and the live-mic pill, built by nav.js at the
+      // document root, outside this board's subtree) floats over the bottom-right corner.
+      // The canvas rect knows nothing about it, so on a phone — where the board runs to the
+      // fold — room.b reached under the gear and the conversation card's corner sat beneath
+      // it (buzzygrok, signed-in QA of #619, 2026-12-04). Stop the room at the dock's top
+      // edge. It is skipped when the dock is hidden, so nothing moves on pages without one.
+      var dock = document.getElementById("bzDock");
+      var dr = dock && dock.getBoundingClientRect();
+      if (dr && dr.height > 0 && dr.top > b.top) vh = Math.min(vh, dr.top - b.top);
       return {
         z: z, pad: pad,
         l: pad, t: top + pad,
@@ -2954,13 +2966,15 @@
         h: Math.max(120, Math.floor((vh - top - pad * 2) / z))
       };
     }
-    // The conversation card, back inside what a phone can see. Room is made by moving the
-    // card, never by panning the board (the person's view stays put); the view is left
-    // alone while they are steering it. A desk board is not touched: there the card fits
-    // where it is and reveal() pans for new work.
+    // The conversation card, back inside what the screen can see — on a phone, and on a desk
+    // window whose visible canvas is shorter than the card (at 1280x800 the canvas ends at
+    // y=653 while the 360x480 card ended at 707, so 54px of it and of the reply under the
+    // fold, #623). Room is made by moving the card, never by panning the board (the person's
+    // view stays put); the view is left alone while they are steering it. A card that already
+    // fits where it is does not move at all.
     function keepChatInView(c) {
       var n = nodes[c.id];
-      if (!n || !phoneBoard()) return;
+      if (!n) return;
       var room = chatRoom();
       if (room.r <= room.l || room.b <= room.t) return;
       sizeChat(c, n);
@@ -2980,10 +2994,12 @@
       if (!n) return;
       var w = Number(c.w) > 0 ? Math.max(CHAT_MIN_W, Math.round(Number(c.w))) : 360;
       var h = Number(c.h) > 0 ? Math.max(CHAT_MIN_H, Math.round(Number(c.h))) : 480;
-      if (phoneBoard()) {                   // a phone: what is on screen is the limit, not the desk
-        var room = chatRoom();
-        if (room.r > room.l) { w = Math.min(w, room.w); h = Math.min(h, room.h); }
-      }
+      // What is on screen is the limit, not the desk size: on a phone the card has to fit
+      // the board, and on a short desk window (1280x800) a 480px card is 54px taller than
+      // the canvas that is actually visible (#623). c.w/c.h still hold what the person
+      // pulled; this is the drawn size, and a person's own size is used wherever it fits.
+      var room = chatRoom();
+      if (room.r > room.l) { w = Math.min(w, room.w); h = Math.min(h, room.h); }
       n.style.width = w + "px";
       n.style.height = h + "px";
       if (n.bzSized) return;
