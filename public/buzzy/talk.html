@@ -7228,10 +7228,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       } else {
         opener = "I'm BeeZilla. Describe the job — what needs to be done. I'll capture the decisions as we go and turn it into a clear scope of work.";
       }
-      chatState.messages.push({
-        role: "assistant",
-        content: opener,
-      });
+      // The opener is the first thing this conversation says, so it has to occupy index 0
+      // (#624). A real turn can land while the transcript request is in flight — or after
+      // it timed out — and an opener appended here then read as a canned line *below* the
+      // answer. So: unshift when the thread already holds something, push when it is empty,
+      // and never add a second copy of the same opener on a reload that reaches this path.
+      var openerMsg = { role: "assistant", content: opener };
+      var hasOpener = false;
+      for (var oi = 0; oi < chatState.messages.length; oi++) {
+        var om = chatState.messages[oi];
+        if (om && om.role === "assistant" && om.content === opener) { hasOpener = true; break; }
+      }
+      if (!hasOpener) {
+        if (chatState.messages.length) chatState.messages.unshift(openerMsg);
+        else chatState.messages.push(openerMsg);
+      }
       renderChatMessages();
       renderSlotChecklist();
       // A ?job= arrival with no transcript yet (a job whose conversation holds only
