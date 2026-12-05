@@ -30,6 +30,14 @@
  *     runner's contract (`chat.nitro.ts` → `saveScheduledDraft`), unchanged here;
  *   - cadence is never invented: an unrecognised or missing cadence is refused
  *     with the three options, so the model asks the person instead of choosing;
+ *   - the day, the clock time and the zone are read out of the person's own
+ *     sentence (`parseScheduleAnchor`), because a model that omits `day`/`time`
+ *     must not be able to turn "every Friday at 9am" into "seven days from now".
+ *     EVERY weekday they name is kept: "every Monday and Friday at 9am" creates
+ *     two weekly rows, one per day, named with its day — the store keeps one
+ *     weekday per row, and keeping only the first while saying nothing was the
+ *     review's gap (buzzygrok, 2026-12-05). A zone they name ("9am PST") outranks
+ *     the browser's, and the reply prints the zone it kept;
  *   - the detector is tight on purpose (a tool list is what turns streaming off
  *     for the turn — see the SURFACE rule in `server.ts`), and a recall question
  *     ("remind me what we decided…") stays with search_my_work.
@@ -37,14 +45,16 @@
 
 import type { Sql } from "@/lib/db";
 import {
+  SCHEDULE_NAME_MAX,
+  SCHEDULE_PER_USER_MAX,
   WEEKDAY_LONG,
   WEEKDAY_SHORT,
   cancelScheduledJob,
   createScheduledJob,
   listScheduledJobs,
   localClock,
+  normalizeCadence,
   normalizeTimeZone,
-  type ScheduleAnchor,
   type ScheduleCadence,
   type ScheduledJobRow,
 } from "./scheduled";
@@ -460,38 +470,274 @@ const DRAFT_TRAILER =
 // tool's own `day`/`time` arguments are only a fallback for a follow-up turn
 // ("make it Tuesday instead") whose sentence carries no weekday.
 
-/** 0 = Sunday … 6 = Saturday, the same index the store uses. */
-const WEEKDAY_MATCH = /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/i;
+/** Every weekday in the sentence: 0 = Sunday … 6 = Saturday, the store's index. */
+const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+const DAY_WORD = "(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
+/**
+ * One weekday token, singular or plural, never a possessive: "Friday's sales"
+ * is a thing to summarize, not a day to run on. Shared by the phrase list and
+ * the no-cadence fallback so both read the same way.
+ */
+const WEEKDAY_TOKEN = new RegExp(`\\b(${DAY_WORD})(?:s)?\\b(?!['’])`, "gi");
+
+/**
+ * The weekday list the person named, in the order they said it (#638 review).
+ *
+ * The sentence is not all schedule: in "every Monday at 9am, summarize Friday's
+ * sales" the Friday is the thing to summarize, and reading every weekday in the
+ * message created a second job nobody asked for. So a weekday counts only in one
+ * of two shapes — a list right after the cadence ("every Monday and Friday", "on
+ * Wednesdays"), or a clause that opens with the day ("Friday at 9am, …"). The
+ * list separators are the ones people write: "and", ",", "&", "/" and "+".
+ */
+function weekdaysInPhrase(phrase: SchedulePhrase, message: string): number[] {
+  const found: number[] = [];
+  const push = (word: string) => {
+    const day = (WEEKDAY_NAMES as readonly string[]).indexOf(word.toLowerCase());
+    if (day >= 0 && !found.includes(day)) found.push(day);
+  };
+  const LIST = new RegExp(
+    `\\b(?:every|each|on)\\s+(?:(?:other|first|second|third|fourth|last)\\s+)?(?:the\\s+)?(${DAY_WORD})(?:s)?\\b` +
+      `(?:\\s*(?:,|&|\\+|/|and)\\s*(?:${DAY_WORD})(?:s)?\\b)*`,
+    "gi",
+  );
+  for (const hit of phrase.text.matchAll(LIST)) {
+    for (const w of hit[0].matchAll(new RegExp(`\\b(${DAY_WORD})(?:s)?\\b`, "gi"))) push(w[1]!);
+  }
+  if (found.length) return found;
+  // "Friday at 9am, do X" / "Mondays 14:30": the clause itself opens with the day.
+  const lead = new RegExp(`^\\s*(?:on\\s+)?(${DAY_WORD})(?:s)?\\b`, "i").exec(phrase.text);
+  if (lead) {
+    push(lead[1]!);
+    return found;
+  }
+  // No cadence word at all: the sentence names no schedule other than its day, so
+  // the weekday it mentions is the one they mean ("weekly standup Tuesdays 14:30").
+  if (!/\b(?:every|each)\b/i.test(message)) {
+    for (const w of phrase.text.matchAll(WEEKDAY_TOKEN)) push(w[1]!);
+  }
+  return found;
+}
+
+/**
+ * Where the person's schedule phrase sits in their sentence (#638 review).
+ *
+ * The phrase starts at the cadence ("every"/"each"), else at the first weekday,
+ * else at a cadence adverb, and runs to the end of that clause: a semicolon, a
+ * full stop, a newline, or a comma — except a comma that carries on a weekday
+ * list ("every Wednesday, Monday and Friday") or introduces the clock
+ * ("every Monday, at 9am"). "every Tuesday, prep notes for the 14:30 review"
+ * ends at the comma, so that 14:30 stays part of the review.
+ */
+const WEEKDAY_AFTER_COMMA = new RegExp(`^\\s*(?:and\\s+|&\\s*)?${DAY_WORD}\\b`, "i");
+const CLOCK_AFTER_COMMA =
+  /^\s*(?:(?:at|by|around|before|from)\s+(?:\d{1,2}|noon|midnight)|\d{1,2}(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?))/i;
+
+interface SchedulePhrase {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function schedulePhrase(message: string): SchedulePhrase {
+  const m = String(message ?? "");
+  const openers = [
+    /\b(?:every|each)\b/i.exec(m),
+    new RegExp(`\\b${DAY_WORD}`, "i").exec(m),
+    /\b(?:daily|weekly|monthly|weekdays?)\b/i.exec(m),
+  ].filter(Boolean) as RegExpExecArray[];
+  if (!openers.length) return { start: 0, end: m.length, text: m };
+  const anchor = Math.min(...openers.map((x) => x.index));
+  let start = 0;
+  for (let i = anchor - 1; i >= 0; i--) {
+    if (/[,;.!?\n]/.test(m[i]!)) {
+      start = i + 1;
+      break;
+    }
+  }
+  let end = m.length;
+  for (let i = anchor; i < m.length; i++) {
+    const ch = m[i]!;
+    if (/[;.!?\n]/.test(ch)) {
+      end = i;
+      break;
+    }
+    if (ch === ",") {
+      const rest = m.slice(i + 1);
+      if (WEEKDAY_AFTER_COMMA.test(rest) || CLOCK_AFTER_COMMA.test(rest)) continue;
+      end = i;
+      break;
+    }
+  }
+  return { start, end, text: m.slice(start, end) };
+}
+
+/**
+ * A zone the person named in their own words. An explicit zone is part of what
+ * they asked for: "9am PST" from someone in Hong Kong is 09:00 in California,
+ * not 09:00 HKT, and the browser's zone must not overrule it.
+ *
+ * Abbreviations carry their dominant English business meaning (CST = US Central,
+ * not China Standard Time; IST = India, not Ireland or Israel). The reply always
+ * prints the IANA zone it kept, so a mapping that is not what the person meant is
+ * visible in the answer and they can correct it — it is never silently wrong.
+ */
+const ZONE_BY_ABBREVIATION: Record<string, string> = {
+  pst: "America/Los_Angeles",
+  pdt: "America/Los_Angeles",
+  mst: "America/Denver",
+  mdt: "America/Denver",
+  cst: "America/Chicago",
+  cdt: "America/Chicago",
+  est: "America/New_York",
+  edt: "America/New_York",
+  akst: "America/Anchorage",
+  akdt: "America/Anchorage",
+  hst: "Pacific/Honolulu",
+  gmt: "UTC",
+  utc: "UTC",
+  bst: "Europe/London",
+  cet: "Europe/Paris",
+  cest: "Europe/Paris",
+  eet: "Europe/Athens",
+  eest: "Europe/Athens",
+  ist: "Asia/Kolkata",
+  hkt: "Asia/Hong_Kong",
+  sgt: "Asia/Singapore",
+  jst: "Asia/Tokyo",
+  kst: "Asia/Seoul",
+  gst: "Asia/Dubai",
+  aest: "Australia/Sydney",
+  aedt: "Australia/Sydney",
+  acst: "Australia/Adelaide",
+  awst: "Australia/Perth",
+  nzst: "Pacific/Auckland",
+  nzdt: "Pacific/Auckland",
+  sast: "Africa/Johannesburg",
+  brt: "America/Sao_Paulo",
+};
+/**
+ * The same zones written out ("9am Pacific time", "9am in Hong Kong"). Only the
+ * ones people actually type after a clock time; anything else falls back to the
+ * browser's zone, which is the behaviour every other ask already gets.
+ */
+const ZONE_BY_NAME: Array<[RegExp, string]> = [
+  [/\b(?:pacific|west\s+coast)\s+(?:standard\s+|daylight\s+)?time\b/i, "America/Los_Angeles"],
+  [/\b(?:eastern|east\s+coast)\s+(?:standard\s+|daylight\s+)?time\b/i, "America/New_York"],
+  [/\b(?:central)\s+(?:standard\s+|daylight\s+)?time\b/i, "America/Chicago"],
+  [/\b(?:mountain)\s+(?:standard\s+|daylight\s+)?time\b/i, "America/Denver"],
+  [/\b(?:uk|london)\s+time\b/i, "Europe/London"],
+  [/\b(?:hong\s+kong|hkt)\s+time\b/i, "Asia/Hong_Kong"],
+  [/\bsingapore\s+time\b/i, "Asia/Singapore"],
+  [/\btokyo\s+time\b/i, "Asia/Tokyo"],
+  [/\bsydney\s+time\b/i, "Australia/Sydney"],
+];
+/** An IANA name typed out in full: "America/New_York", "Asia/Hong_Kong". */
+const ZONE_IANA =
+  /\b((?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Za-z_]+(?:\/[A-Za-z_]+)?)\b/;
+
+/**
+ * Abbreviations that name more than one place. CST is US Central to this parser,
+ * but it is China Standard Time to someone in Shanghai, and IST is India,
+ * Ireland or Israel. The dominant English business meaning is kept — the reply
+ * says in words how the abbreviation was read, so a wrong reading is visible in
+ * the answer and can be corrected in one sentence.
+ */
+const AMBIGUOUS_ZONE_ABBREVIATIONS = new Set(["cst", "ist"]);
+
+const ZONE_ABBREVIATION =
+  /\b(PST|PDT|MST|MDT|CST|CDT|EST|EDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|EET|EEST|IST|HKT|SGT|JST|KST|GST|AEST|AEDT|ACST|AWST|NZST|NZDT|SAST|BRT)\b/i;
+
+/** The zone the person named, plus the words they used to name it. */
+function parseNamedTimeZoneSource(
+  message: string,
+): { zone: string; source: string; ambiguous: boolean } | null {
+  const m = String(message ?? "");
+  const iana = m.match(ZONE_IANA);
+  if (iana) {
+    const ok = normalizeTimeZone(iana[1]);
+    if (ok) return { zone: ok, source: iana[1], ambiguous: false };
+  }
+  for (const [re, zone] of ZONE_BY_NAME) {
+    const hit = re.exec(m);
+    if (hit) return { zone, source: hit[0], ambiguous: false };
+  }
+  const abbr = m.match(ZONE_ABBREVIATION);
+  if (!abbr) return null;
+  const key = abbr[1].toLowerCase();
+  const zone = ZONE_BY_ABBREVIATION[key];
+  return zone ? { zone, source: abbr[1].toUpperCase(), ambiguous: AMBIGUOUS_ZONE_ABBREVIATIONS.has(key) } : null;
+}
+
+/**
+ * The zone the person named, validated, or null when they named none (or named
+ * something that is not a zone — an unknown word is not a reason to guess).
+ */
+export function parseNamedTimeZone(message: string): string | null {
+  return parseNamedTimeZoneSource(message)?.zone ?? null;
+}
 
 export interface ScheduleAnchorAsk {
+  /** The first weekday they named (0 = Sunday … 6 = Saturday). */
   dayOfWeek: number | null;
+  /**
+   * EVERY weekday they named, in the order they said it: "every Monday and
+   * Friday" is [1, 5]. The store keeps one weekday per row, so the tool creates
+   * one row per day; dropping all but the first is the gap the #637 review
+   * found (buzzygrok, 2026-12-05).
+   */
+  dayOfWeeks: number[];
   dayOfMonth: number | null;
   atMinute: number | null;
   /** Did they name a weekday or a date? */
   namedDay: boolean;
   /** Did they name a clock time? */
   namedTime: boolean;
+  /** The IANA zone they named ("9am PST"), or null when they named none. */
+  timeZone: string | null;
+  /**
+   * How an AMBIGUOUS abbreviation was read, in words, so the reply can say it
+   * ("CST" is read as America/Chicago …). Null when the person named no zone,
+   * named an unambiguous one, or typed an IANA name.
+   */
+  timeZoneNote?: string | null;
 }
 
 /** "every Friday at 9am" → Friday, 09:00. Empty fields when nothing was named. */
 export function parseScheduleAnchor(message: string): ScheduleAnchorAsk {
   const m = String(message ?? "");
-  const out: ScheduleAnchorAsk = { dayOfWeek: null, dayOfMonth: null, atMinute: null, namedDay: false, namedTime: false };
+  // The schedule phrase, not the whole sentence: "every Monday at 9am, summarize
+  // Friday's sales" asks for ONE run, and only the phrase's words make it (#638).
+  const phrase = schedulePhrase(m);
+  const text = phrase.text;
+  const zone = parseNamedTimeZoneSource(m);
+  const out: ScheduleAnchorAsk = {
+    dayOfWeek: null,
+    dayOfWeeks: [],
+    dayOfMonth: null,
+    atMinute: null,
+    namedDay: false,
+    namedTime: false,
+    timeZone: zone?.zone ?? null,
+    timeZoneNote:
+      zone && zone.ambiguous
+        ? `"${zone.source}" is read as ${zone.zone} — say the zone another way if you meant a different one`
+        : null,
+  };
 
-  // A weekday: "every Friday", "on Fridays", or simply "Friday" in a sentence the
-  // detector has already called a scheduling ask.
-  const w = m.match(WEEKDAY_MATCH);
-  if (w) {
-    out.dayOfWeek = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(
-      w[1].toLowerCase(),
-    );
-    out.namedDay = out.dayOfWeek >= 0;
-  }
+  // A weekday: a list after "every"/"each"/"on" ("every Monday and Friday"), or the
+  // day that opens the clause. EVERY day of the list is kept: keeping only the
+  // first was the #637 review's gap. A weekday anywhere else in the sentence is
+  // the thing to work on, not a second run (#638 review).
+  const weekdays = weekdaysInPhrase(phrase, m);
+  out.dayOfWeeks = weekdays;
+  out.dayOfWeek = weekdays.length ? weekdays[0]! : null;
+  if (weekdays.length) out.namedDay = true;
 
   // "on the 3rd", "on 21st" — a monthly date. Deliberately requires "on": a bare
   // "the 3rd" also appears in ordinary prose ("review the 3rd quarter numbers"),
   // and a schedule ask must not turn that into a run on the 3rd of the month.
-  const dom = m.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/i);
+  const dom = text.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/i);
   if (dom) {
     const n = Number(dom[1]);
     if (n >= 1 && n <= 31) {
@@ -500,33 +746,52 @@ export function parseScheduleAnchor(message: string): ScheduleAnchorAsk {
     }
   }
 
-  // A clock time: "at 9am", "at 09:00", "by 7pm", "around 6".
-  const clock = m.match(/\b(?:at|by|around|before|from)\s+(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?/i);
+  // A clock time: "at 9am", "at 09:00", "by 7pm", "around 6" — read from the
+  // schedule phrase, so "every Tuesday, prep notes for the 14:30 review" keeps
+  // Tuesday at the ask's clock time instead of pinning 14:30 (#638 review).
+  const clock = text.match(/\b(?:at|by|around|before|from)\s+(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?/i);
   if (clock) {
-    const minute = clockHourToMinute(Number(clock[1]), clock[2], clock[3], m);
+    const minute = clockHourToMinute(Number(clock[1]), clock[2], clock[3], text);
     if (minute != null) {
       out.atMinute = minute;
       out.namedTime = true;
     }
-  } else if (/\bnoon\b/i.test(m)) {
+  } else if (/\bnoon\b/i.test(text)) {
     out.atMinute = 12 * 60;
     out.namedTime = true;
-  } else if (/\bmidnight\b/i.test(m)) {
+  } else if (/\bmidnight\b/i.test(text)) {
     out.atMinute = 0;
     out.namedTime = true;
   } else {
     // "9am" with no "at" in front of it — still a time they named.
-    const bare = m.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
+    const bare = text.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
     if (bare) {
-      const minute = clockHourToMinute(Number(bare[1]), bare[2], bare[3], m);
+      const minute = clockHourToMinute(Number(bare[1]), bare[2], bare[3], text);
       if (minute != null) {
         out.atMinute = minute;
         out.namedTime = true;
+      }
+    } else if (NAMED_CLOCK_CONTEXT.test(text)) {
+      // "weekly standup Tuesdays 14:30": a 24-hour clock with no "at". The colon
+      // and two-digit minutes are what make it a time rather than a count, and the
+      // sentence has to be a scheduling one (it named a day or a cadence) so a
+      // stray "3:1" in prose is never read as a clock.
+      const colon = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (colon) {
+        const minute = clockHourToMinute(Number(colon[1]), colon[2], undefined, text);
+        if (minute != null) {
+          out.atMinute = minute;
+          out.namedTime = true;
+        }
       }
     }
   }
   return out;
 }
+
+/** A sentence that names a day or a cadence — the context a bare "14:30" needs. */
+const NAMED_CLOCK_CONTEXT =
+  /\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|every\s+day|daily|weekdays?|weekly|monthly)\b/i;
 
 /**
  * An hour, optional minutes and an optional am/pm, as a minute of the day.
@@ -618,7 +883,12 @@ export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome 
           (row) =>
             `Scheduled "${row.name}" — it repeats ${scheduleCadenceWords(row.cadence)}${scheduleAnchorWords(row)}${scheduleFirstRun(row.nextRunAt, row.timeZone ?? outcome.timeZone)}`,
         )
-        .join(". ") + ". Each run lands as a draft for your review; nothing is sent.";
+        .join(". ") +
+      // An ambiguous abbreviation (CST, IST) is kept at its dominant meaning, so
+      // the answer says which zone that was: a wrong reading is visible here and
+      // the person corrects it in one sentence (#638 review).
+      (outcome.anchorAsk?.timeZoneNote ? `. Time zone: ${outcome.anchorAsk.timeZoneNote}` : "") +
+      ". Each run lands as a draft for your review; nothing is sent.";
     // The person named a day or a time and the row did not keep one. Say so
     // plainly rather than let "every week" stand in for "every Friday at 9am":
     // that silence is exactly what the #631 follow-up caught. With the parser in
@@ -703,20 +973,28 @@ export interface ScheduledJobView {
   timeZone?: string | null;
 }
 
+/** One created row, as the tool reports it. */
+export interface CreatedJobView {
+  id: string;
+  name: string;
+  cadence: ScheduleCadence;
+  nextRunAt: unknown;
+  dayOfWeek: number | null;
+  dayOfMonth: number | null;
+  atMinute: number | null;
+  timeZone: string | null;
+}
+
 export type ScheduleJobResult =
   | {
       ok: true;
       action: "create";
-      job: {
-        id: string;
-        name: string;
-        cadence: ScheduleCadence;
-        nextRunAt: unknown;
-        dayOfWeek: number | null;
-        dayOfMonth: number | null;
-        atMinute: number | null;
-        timeZone: string | null;
-      };
+      job: CreatedJobView;
+      /**
+       * Present only when one ask created more than one row: "every Monday and
+       * Friday" is two weekly jobs, and the reply must name both.
+       */
+      jobs?: CreatedJobView[];
       note: string;
     }
   | { ok: true; action: "list"; jobs: ScheduledJobView[]; note?: string }
@@ -773,6 +1051,18 @@ function toolDay(raw: unknown): { dayOfWeek: number | null; dayOfMonth: number |
   return { dayOfWeek: null, dayOfMonth: null };
 }
 
+/**
+ * One row of a multi-day ask: the person's own label plus the day that row keeps.
+ * The suffix is cut first so the day always survives the store's 80-character
+ * limit — a suffix lost to truncation would leave two rows with the same name,
+ * and an exact-name cancel could then never tell them apart.
+ */
+function perDayName(raw: unknown, day: number): string {
+  const suffix = ` (${WEEKDAY_LONG[day]})`;
+  const base = String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, SCHEDULE_NAME_MAX - suffix.length);
+  return base ? `${base}${suffix}` : "";
+}
+
 /** The tool's own `time` argument ("09:00", "9am", "7:30 pm"). */
 function toolTime(raw: unknown): number | null {
   const t = String(raw ?? "").trim().toLowerCase();
@@ -815,21 +1105,79 @@ export async function manageSchedule(
   try {
     if (action === "create") {
       const fromTool = toolDay(input.day);
-      // Per field: the person's words win, the tool argument fills a gap.
-      const anchor: ScheduleAnchor = {
-        dayOfWeek: opts.anchor?.dayOfWeek ?? fromTool.dayOfWeek,
+      // Per field: the person's words win, the tool argument fills a gap. EVERY
+      // weekday they named is kept; the model's `day` only supplies one when their
+      // sentence named none (a follow-up like "make it Tuesday instead").
+      const days = opts.anchor?.dayOfWeeks?.length
+        ? opts.anchor.dayOfWeeks
+        : fromTool.dayOfWeek != null
+          ? [fromTool.dayOfWeek]
+          : [];
+      const anchorTime = {
         dayOfMonth: opts.anchor?.dayOfMonth ?? fromTool.dayOfMonth,
         atMinute: opts.anchor?.atMinute ?? toolTime(input.time),
-        timeZone: opts.timeZone ?? null,
+        // A zone they named outranks the browser's: "9am PST" from Hong Kong is
+        // 09:00 in California, not 09:00 HKT.
+        timeZone: opts.anchor?.timeZone ?? opts.timeZone ?? null,
       };
-      const created = await createScheduledJob(sql, userId, {
-        name: input.name,
-        prompt: input.prompt,
-        cadence: input.cadence,
-        anchor,
-      });
-      if (!created.ok) return created;
-      return { ok: true, action: "create", job: created.job, note: SCHEDULE_DRAFT_NOTE };
+      const cadence = normalizeCadence(input.cadence);
+      // A weekday cannot repeat daily: "every Monday and Friday" is weekly, and a
+      // model that answers `daily` would drop Friday a second way. Their words win
+      // over the model's cadence here as they already do over day and time; a
+      // MISSING cadence is still refused by the store, so nothing is invented.
+      const effectiveCadence: ScheduleCadence | null =
+        cadence === "daily" && days.length ? "weekly" : cadence;
+      // The store keeps ONE weekday per row, so "every Monday and Friday" is two
+      // weekly rows, each named with the day it keeps. Keeping the first and
+      // silently dropping the rest is the gap the #637 review found; a multi-day
+      // column would need a migration and a runner change to say the same thing.
+      const perDay = effectiveCadence === "weekly" && days.length > 1;
+      if (perDay) {
+        const counted = (await sql`
+          SELECT count(*)::int AS n FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
+        `) as Array<{ n: number }>;
+        if (Number(counted[0]?.n ?? 0) + days.length > SCHEDULE_PER_USER_MAX) {
+          return {
+            ok: false,
+            code: "limit_reached",
+            error: `This account has too many scheduled jobs to add ${days.length} at once (the limit is ${SCHEDULE_PER_USER_MAX}). Cancel one before adding another.`,
+          };
+        }
+      }
+      const plans = perDay
+        ? days.map((day) => ({ name: perDayName(input.name, day), dayOfWeek: day }))
+        : [{ name: input.name, dayOfWeek: days[0] ?? null }];
+      const made: CreatedJobView[] = [];
+      for (const plan of plans) {
+        const created = await createScheduledJob(sql, userId, {
+          name: plan.name,
+          prompt: input.prompt,
+          cadence: effectiveCadence ?? input.cadence,
+          anchor: { dayOfWeek: plan.dayOfWeek, ...anchorTime },
+        });
+        if (!created.ok) {
+          // Part of a multi-day ask may already exist. Report the rows that do,
+          // and say what did not, rather than answer from nothing.
+          if (made.length) {
+            return {
+              ok: true,
+              action: "create",
+              job: made[0]!,
+              jobs: made,
+              note: `${SCHEDULE_DRAFT_NOTE} Only ${made.length} of ${plans.length} jobs were created: ${created.error}`,
+            };
+          }
+          return created;
+        }
+        made.push(created.job);
+      }
+      return {
+        ok: true,
+        action: "create",
+        job: made[0]!,
+        ...(made.length > 1 ? { jobs: made } : {}),
+        note: SCHEDULE_DRAFT_NOTE,
+      };
     }
 
     if (action === "list") {

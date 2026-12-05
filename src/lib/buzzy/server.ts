@@ -3162,16 +3162,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               }
               if (done.action === "create") {
                 // The one fact the reply guard is allowed to trust. Every create
-                // is kept: a turn that makes two jobs must name both.
-                scheduledJobCreated.push({
-                  name: done.job.name,
-                  cadence: done.job.cadence,
-                  nextRunAt: done.job.nextRunAt,
-                  dayOfWeek: done.job.dayOfWeek,
-                  dayOfMonth: done.job.dayOfMonth,
-                  atMinute: done.job.atMinute,
-                  timeZone: done.job.timeZone,
-                });
+                // is kept: a turn that makes two jobs (or two rows for one
+                // multi-day ask) must name all of them.
+                for (const job of done.jobs ?? [done.job]) {
+                  scheduledJobCreated.push({
+                    name: job.name,
+                    cadence: job.cadence,
+                    nextRunAt: job.nextRunAt,
+                    dayOfWeek: job.dayOfWeek,
+                    dayOfMonth: job.dayOfMonth,
+                    atMinute: job.atMinute,
+                    timeZone: job.timeZone,
+                  });
+                }
               }
               scheduledJobAction = done.action;
               const payload = clampResult("schedule_job", JSON.stringify(done));
