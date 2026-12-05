@@ -2433,13 +2433,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
-  // CR-41: every word a tool returned this turn. The reply guard treats a link as
-  // earned only if it appeared here, in the owner's words, or in the conversation
-  // so far — the tool result itself is gone by the time the reply settles.
-  const turnToolText: string[] = [];
+  // CR-41: every page this turn was actually given — the pre-pass block (search
+  // results the prompt tells the model to cite), and each tool result as it lands.
+  // The reply guard treats a link as earned only if it appeared here or in the
+  // owner's own words; the results themselves are gone by the time it settles.
+  const turnEvidenceText: string[] = [];
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message, earlierAsks);
     webCitation = webCtx.citedUrl ?? null;
+    if (webCtx.block) turnEvidenceText.push(String(webCtx.block));
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -3810,7 +3812,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         }
         followUpMessages.push({ role: "user", content: out.message });
         // CR-41: a link the model quotes from a tool result is an earned citation.
-        turnToolText.push(out.message);
+        turnEvidenceText.push(out.message);
         await recordToolCall(sql, {
           userId, jobId, sessionId, turnId: req.attemptId ?? null,
           tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
@@ -4276,7 +4278,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   // A figure is only ever cited from the page this turn read: if the reply does not
   // name it, name it. Spoken turns skip this — the text is read aloud.
-  // CR-41 first, in this order: a Source line the turn never earned is removed
+  // CR-41 first, in this order: a citation line the turn never earned is removed
   // (room 13696 — a read_table answer ended with docs.python.org, a page nothing
   // opened), THEN the page that was actually read is named if the reply omits it.
   // Doing it the other way round would leave both lines in the bubble.
@@ -4284,10 +4286,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     cleanReply = stripUnreadCitations(cleanReply, [
       webCitation,
       message,
-      // The owner's words and the conversation so far: a link they typed, or one
-      // that was already cited in an earlier turn, is not an invention.
-      ...history.filter((h) => h.role === "user" || h.role === "assistant").map((h) => String(h.content ?? "")),
-      ...turnToolText,
+      // The owner's own words, this turn's pre-pass block (the search results the
+      // prompt tells the model to cite), and this turn's tool output. A link from an
+      // earlier turn is deliberately absent: the model may have invented it then
+      // (room 13709), and repeating it is the same claim made twice.
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...turnEvidenceText,
     ]);
     cleanReply = nameTheSource(cleanReply, webCitation);
   }

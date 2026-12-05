@@ -63,6 +63,20 @@ expect(
   stripUnreadCitations(`From the page.\n\nSource: ${HELP}`, [`{"url":"${HELP}","text":"…"}`]),
   `From the page.\n\nSource: ${HELP}`,
 );
+// (a) room 13709: on a search-only pre-pass turn citedUrl is null, but the results
+// are in the prompt and the prompt tells the model to cite them.
+expect(
+  "a link from the search results the turn was given is allowed",
+  stripUnreadCitations(`Cheapest is the Standard plan.\n\nSource: https://vendor.example/pricing`, [
+    `Search results for "the vendor pricing": https://vendor.example/pricing (pricing page)`,
+  ]),
+  `Cheapest is the Standard plan.\n\nSource: https://vendor.example/pricing`,
+);
+expect(
+  "a link from an earlier turn is not earned (the model may have invented it there)",
+  stripUnreadCitations(`As I said.\n\nSource: ${CSV}`, []),
+  "As I said.",
+);
 expect(
   "a Source line naming the person's own file (no link) is left alone",
   stripUnreadCitations("The table holds 12 rows.\n\nSource: qa-table-2026.csv", []),
@@ -87,6 +101,34 @@ expect(
   "a reply with no citation is untouched",
   stripUnreadCitations("Three rows, all confirmed.", []),
   "Three rows, all confirmed.",
+);
+
+// (b) room 13709: only citation LINES go. Answer text beside and after them stays.
+expect(
+  "a question after the citation line survives",
+  stripUnreadCitations(`Total is 42.\nSource: https://made.up\nWant a chart of it too?`, []),
+  "Total is 42.\nWant a chart of it too?",
+);
+expect(
+  "a Sources list keeps its prose bullets and the line after it",
+  stripUnreadCitations(`Summary:\nSources:\n- https://made.up/x\n- point one\n- point two\nLet me know.`, []),
+  "Summary:\n- point one\n- point two\nLet me know.",
+);
+expect(
+  "a prose line that merely starts with Sources: is answer text and is left whole",
+  stripUnreadCitations(`Sources: I compared your sheet with https://made.up and the totals match.`, []),
+  `Sources: I compared your sheet with https://made.up and the totals match.`,
+);
+expect(
+  "a reply that is only a citation is never emptied",
+  stripUnreadCitations(`Source: https://made.up`, []),
+  `Source: https://made.up`,
+);
+// (c) room 13709: the file name in the same line is not a casualty.
+expect(
+  "a line naming the person's file keeps the file name",
+  stripUnreadCitations(`Rows are in order.\n\nSource: q3.csv and https://made.up`, []) ,
+  `Rows are in order.\n\nSource: q3.csv and https://made.up`,
 );
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 

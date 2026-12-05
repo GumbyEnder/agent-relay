@@ -10,7 +10,9 @@
  * make the outcome true even when a model ignores that:
  *   - stripCitationMarkers: the internal word never reaches the person;
  *   - nameTheSource: the page this turn actually read is named, because a figure may
- *     only be cited from a page someone read.
+ *     only be cited from a page someone read;
+ *   - stripUnreadCitations: a trailing citation LINE naming a page the turn never
+ *     had is removed — the same rule's second half.
  */
 
 /**
@@ -47,8 +49,8 @@ export function nameTheSource(text: string, url: string | null | undefined): str
  * Every http(s) URL in a piece of text, as written (no normalisation beyond
  * trailing punctuation that prose puts after a link).
  *
- * Used to build the allow-list for `stripUnreadCitations`: what the person typed
- * and what a tool actually returned are the two places a reply may quote a link from.
+ * Used to build the allow-list for `stripUnreadCitations`: the pages this turn was
+ * given, the owner's own words, and what a tool returned.
  */
 export function urlsIn(text: string | null | undefined): string[] {
   const found = String(text || "").match(/https?:\/\/[^\s<>"')\]]+/gi) ?? [];
@@ -59,21 +61,32 @@ export function urlsIn(text: string | null | undefined): string[] {
 const SOURCE_LINE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?sources?(?:\*\*|__)?\s*:\s*(.*)$/i;
 /** A line that is only a link, e.g. a bullet under a bare "Sources:". */
 const URL_LINE = /^\s*(?:[-*]\s+)?<?(https?:\/\/[^\s<>"']+)>?\s*$/i;
+/** Punctuation and glue that carry no meaning of their own between links. */
+const LIST_GLUE = /[\s,;]|\band\b|\bor\b/gi;
+const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
 
 /**
- * Drop a "Source:" block that names a page this turn never read (CR-41, room
- * 13696: a read_table answer ended `Source: https://docs.python.org/3/library/csv.html`
- * — a page nobody opened, on a turn whose only tool was the person's own file).
+ * Drop a citation LINE that names a page this turn never had (CR-41, room 13696: a
+ * read_table answer ended `Source: https://docs.python.org/3/library/csv.html` — a
+ * page nobody opened, on a turn whose only tool was the person's own CSV).
  *
  * The rule the product already states is "a figure may only be cited from a page
  * someone read"; `nameTheSource` enforces the other half of it (the page that WAS
  * read gets named). This is the half that removes an invented one.
  *
- * Narrow on purpose: only a trailing citation block is touched, only when every
- * link in it is outside `allowed`. A "Source: qa-table.csv" (a file, no URL), an
- * inline link mid-answer, and a link the person typed or a tool returned all
- * survive untouched. Callers pass the owner's own words and this turn's tool
- * output as `allowed`; a turn that read nothing strips its made-up source.
+ * Narrow on purpose, after a review of the first version (room 13709):
+ *   - only the last paragraph is looked at, and only a citation LINE goes: a
+ *     `Source:` line holding nothing but links, or a bare-link bullet under one;
+ *   - a line that starts `Source:` but carries prose ("Sources: I compared your
+ *     sheet with … and the totals match") is answer text — left exactly as written;
+ *   - lines after a citation line (a closing question, a bullet list) are kept, so a
+ *     reply is never truncated;
+ *   - a reply that would become empty is returned unchanged — the turn's own echo
+ *     guard asks the model for prose, and fabricating an answer here would be worse;
+ *   - a link is earned when the turn was given it: this turn's pre-pass block (the
+ *     search results the prompt tells the model to cite), the owner's own words, or
+ *     this turn's tool output. An earlier turn's link is NOT earned: the model may
+ *     have invented it then, and repeating it is the same claim made twice.
  */
 export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
   const body = String(text || "");
@@ -81,6 +94,9 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
   const norm = (u: string) => u.replace(/\/+$/, "").toLowerCase();
   const allow = new Set<string>();
   for (const a of allowed) for (const u of urlsIn(a)) allow.add(norm(u));
+  const earned = (u: string) => allow.has(norm(u));
+  /** The line's own words, once its links and the glue between them are removed. */
+  const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
 
   // Work on the last paragraph only: a Source line is an ending, never a middle.
   const split = body.lastIndexOf("\n\n");
@@ -99,30 +115,38 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
   const block = lines.slice(firstCited);
   if (!block.some((l) => urlsIn(l).length)) return body; // "Source: qa-table.csv" — no link to judge
 
-  // Drop line by line: a source the turn earned stays, an invented one goes. A
-  // header holding only invented links goes with them; a bare "Sources:" header
-  // goes when every link under it was removed.
   const kept: string[] = [];
   for (const line of block) {
     const m = line.match(SOURCE_LINE);
     if (m) {
-      const linkPart = m[1]!;
-      const urls = urlsIn(linkPart);
-      if (!urls.length) { kept.push(line); continue; } // bare "Sources:": its children decide
-      const earned = urls.filter((u) => allow.has(norm(u)));
-      if (!earned.length) continue;
-      kept.push(line.replace(linkPart, earned.join(", ")));
+      const rest = m[1]!;
+      if (!urlsIn(rest).length) { kept.push(line); continue; } // bare "Sources:" — its children decide
+      if (proseOf(rest) !== "") { kept.push(line); continue; } // prose with a link in it is answer text
+      if (urlsIn(rest).some(earned)) kept.push(line); // the turn had this page: leave it as written
       continue;
     }
     const um = line.match(URL_LINE);
-    if (um && !allow.has(norm(um[1]!))) continue;
-    kept.push(line);
+    if (um) {
+      if (earned(um[1]!)) kept.push(line);
+      continue;
+    }
+    kept.push(line); // answer text after the citation (a closing question, a bullet list)
   }
-  const blockStillCites = kept.some((l) => urlsIn(l).length > 0);
-  const keptBlock = blockStillCites ? kept : [];
+
+  // A "Sources:" header left holding no link at all is not a citation: drop it.
+  const dropEmptyHeaders = (ls: string[]) =>
+    ls.filter((l, i) => {
+      if (!SOURCE_LINE.test(l) || urlsIn(l).length > 0) return true;
+      return ls.slice(i + 1).some((n) => URL_LINE.test(n));
+    });
+  const keptBlock = dropEmptyHeaders(kept);
   if (keptBlock.length === block.length && keptBlock.every((l, i) => l === block[i])) return body;
 
-  const before = lines.slice(0, firstCited).join("\n").trimEnd();
-  const rest = [head.trimEnd(), before, keptBlock.join("\n")].filter((s) => s !== "").join("\n\n").trimEnd();
-  return rest;
+  // Rebuild in place: the lines before the citation keep their own line breaks, and
+  // so do the ones after it — only the citation line itself is gone.
+  const newTail = [...lines.slice(0, firstCited), ...keptBlock].join("\n").trimEnd();
+  const out = !newTail ? head.trimEnd() : head ? `${head.trimEnd()}\n\n${newTail}` : newTail;
+  // Never hand back an empty reply: a citation-only answer is left for the turn's
+  // own echo guard, which asks the model for prose.
+  return out.trim() === "" ? body : out;
 }
