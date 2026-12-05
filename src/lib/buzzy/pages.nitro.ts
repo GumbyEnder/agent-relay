@@ -54,7 +54,7 @@ const opSnippet = (host: string | undefined) =>
 // Every name here must have a file in public/buzzy — "form" was listed with no
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
-const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate", "options"]);
+const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate", "options", "planner"]);
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
@@ -334,6 +334,10 @@ export default defineEventHandler(async (event) => {
     '<a href="/buzzy/memory" data-nav="memory">Memory</a>',
     '<a href="/buzzy/experts" data-nav="experts">Experts</a>',
     '<a href="/buzzy/recipes" data-nav="recipes">Recipes</a>',
+    // CR-48: the Planner is where scheduled jobs are seen and controlled. It is
+    // an extra place (the owner's five main places are unchanged), reached from
+    // the row and from a Talk reply that lists reminders.
+    '<a href="/buzzy/planner" data-nav="planner">Planner</a>',
     // The extra places, same words as #bzPlaces on Talk: Sketch, Music studio,
     // What BeeZilla can do, Download, Honey, Publish.
     '<a href="/buzzy/sketch" data-nav="sketch">Sketch</a>',
