@@ -6,9 +6,13 @@
 
 import { inflateSync } from "node:zlib";
 import type { Sql } from "@/lib/db";
+import { isMeetingNotes, readMeeting, type MeetingKey } from "./meetingCapture";
 
 export const PAPER_KEYS = ["parties", "date", "amount", "asked", "due"] as const;
 export type PaperKey = (typeof PAPER_KEYS)[number];
+
+/** A paper's line kinds: the five money-paper keys, or the four meeting keys. */
+export type PaperLineKey = PaperKey | MeetingKey;
 
 const LABELS: Record<PaperKey, string> = {
   parties: "Who it's between",
@@ -21,7 +25,7 @@ const LABELS: Record<PaperKey, string> = {
 export type ReadStatus = "proposed" | "unknown";
 
 export interface ReadFact {
-  key: PaperKey;
+  key: PaperLineKey;
   label: string;
   value: string;
   status: ReadStatus;
@@ -204,6 +208,11 @@ export function textFromPdf(bytes: Uint8Array): string {
 }
 
 function kindOf(text: string): string {
+  // CR-47: meeting notes are detected FIRST — a transcript can mention an
+  // invoice, a quote or a notice, and the meeting markers are the strongest
+  // signal on the page. isMeetingNotes is conservative (two marker groups or
+  // a strong header), so a letter that says "we decided to…" stays a letter.
+  if (isMeetingNotes(text)) return "meeting";
   const head = text.slice(0, 600);
   if (/\binvoice\b/i.test(head)) return "invoice";
   if (/\b(quote|quotation|estimate)\b/i.test(head)) return "quote";
@@ -215,6 +224,7 @@ function kindOf(text: string): string {
 
 function noun(kind: string): string {
   if (kind === "paper") return "paper";
+  if (kind === "meeting") return "meeting notes";
   return kind;
 }
 
@@ -394,6 +404,31 @@ export function readPaper(input: {
   }
 
   const kind = kindOf(text);
+  // CR-47: meeting notes read into their own lines — attendees, decisions,
+  // actions and the next agenda, each ONLY when the source states it. There is
+  // no parties/date/amount/ask/due on a meeting, so the five money keys are
+  // not produced at all: the panel shows exactly what the notes said.
+  if (kind === "meeting") {
+    const meetingPlace = fileKind === "paste" || !filename ? "the notes you pasted" : `the file ${filename}`;
+    const meetingLines = readMeeting({ text, place: meetingPlace });
+    const facts: ReadFact[] = meetingLines.map((l) => ({
+      key: l.key,
+      label: l.label,
+      value: l.value,
+      status: l.status,
+      place: l.place,
+    }));
+    const sentence = "You'll get a short list of what these notes say. Each line stays proposed until you accept it.";
+    return {
+      kind,
+      place: meetingPlace,
+      sentence,
+      question: null,
+      gaps: [],
+      facts,
+      reply: `${sentence} Nothing is sent or filed from this.`,
+    };
+  }
   const sentence = `You'll get a short list of what this ${noun(kind)} says. Each line stays proposed until you accept it.`;
   const question = nameQuestion || amountQuestion;
   const values: Record<PaperKey, { value: string; status: ReadStatus }> = {
@@ -649,6 +684,7 @@ export async function acceptedPaperFacts(
 
 function jobTitleFor(read: PaperRead, filename: string): string {
   if (filename) return filename.slice(0, 120);
+  if (read.kind === "meeting") return "Meeting notes you dropped";
   if (read.kind === "invoice") return "Invoice you dropped";
   if (read.kind === "quote") return "Quote you dropped";
   if (read.kind === "letter") return "Letter you dropped";

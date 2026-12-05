@@ -15,6 +15,12 @@
  * (CR-22, so a Talk turn puts the cards there instead of describing them), and
  * it touches nothing but job.data.board.
  *
+ * CR-47 (#601) adds the meeting paper: its confirmed lines are attendees,
+ * decisions, actions and the next agenda (meetingCapture.ts reads them). An
+ * action is an obligation, so the tap writes one Waiting card per confirmed
+ * action through the SAME write_paper_cards path — append-only and idempotent
+ * like every other card it writes.
+ *
  * CR-23 adds clause quotes beside those facts: paperClauses.ts opens the stored
  * body once, after at least one line is confirmed, and returns exact stored
  * spans. A quote is what the page says; a fact is what the owner confirmed. They
@@ -38,6 +44,7 @@
 
 import type { Sql } from "@/lib/db";
 import { PAPER_KEYS, type PaperKey } from "./paper";
+import { MEETING_KEYS, MEETING_LABELS, type MeetingKey } from "./meetingCapture";
 import {
   CLAUSE_REPLY_MAX,
   clauseReplySentences,
@@ -58,28 +65,40 @@ export const INBOUND_NOTE =
 /**
  * An obligation the owner has to meet, or a plain fact about the paper.
  * asked/amount/due are what a paper asks of someone; parties/date are the
- * setting it comes in.
+ * setting it comes in. On a meeting paper, an action is the obligation and
+ * attendees/decisions/agenda are the setting.
  */
 export type InboundKind = "obligation" | "fact";
 
-const KIND: Record<PaperKey, InboundKind> = {
+/** A line kind the report may quote: the five money-paper keys or the four meeting keys. */
+export type InboundKey = PaperKey | MeetingKey;
+
+const KIND: Record<InboundKey, InboundKind> = {
   parties: "fact",
   date: "fact",
   amount: "obligation",
   asked: "obligation",
   due: "obligation",
+  attendees: "fact",
+  decision: "fact",
+  action: "obligation",
+  agenda: "fact",
 };
 
 /**
  * How a confirmed line is stated back. The owner's own words are quoted as they
  * confirmed them — nothing is re-worded, re-ordered or rounded.
  */
-const CONFIRMED: Record<PaperKey, (value: string) => string> = {
+const CONFIRMED: Record<InboundKey, (value: string) => string> = {
   parties: (v) => `You confirmed the parties: ${v}.`,
   date: (v) => `You confirmed the date: ${v}.`,
   amount: (v) => `You confirmed the amount: ${v}.`,
   asked: (v) => `You confirmed what's being asked: ${v}.`,
   due: (v) => `You confirmed the due date: ${v}.`,
+  attendees: (v) => `You confirmed who attended: ${v}.`,
+  decision: (v) => `You confirmed the decision: ${v}.`,
+  action: (v) => `You confirmed the action: ${v}.`,
+  agenda: (v) => `You confirmed the next agenda: ${v}.`,
 };
 
 /**
@@ -87,34 +106,46 @@ const CONFIRMED: Record<PaperKey, (value: string) => string> = {
  * says paper.ts stays untouched, and a gap has no fact row to borrow a label
  * from. Keys come from PAPER_KEYS, so a sixth key is a type error here.
  */
-const LABELS: Record<PaperKey, string> = {
+const LABELS: Record<InboundKey, string> = {
   parties: "Who it's between",
   date: "The date",
   amount: "The amount",
   asked: "What's being asked",
   due: "The due date",
+  attendees: MEETING_LABELS.attendees,
+  decision: MEETING_LABELS.decision,
+  action: MEETING_LABELS.action,
+  agenda: MEETING_LABELS.agenda,
 };
 
 /** A gap is about the confirmation, not about the page. */
-const GAP_SAID: Record<PaperKey, string> = {
+const GAP_SAID: Record<InboundKey, string> = {
   parties: "No parties are confirmed on this paper.",
   date: "No date is confirmed on this paper.",
   amount: "No amount is confirmed on this paper.",
   asked: "Nothing is confirmed about what this paper is asking for.",
   due: "No due date is confirmed on this paper.",
+  attendees: "No attendance is confirmed on this paper.",
+  decision: "No decision is confirmed on this paper.",
+  action: "No action is confirmed on this paper.",
+  agenda: "No next agenda is confirmed on this paper.",
 };
 
 /** The question a gap asks, once a confirmed line is there to stand on. */
-const GAP_QUESTION: Record<PaperKey, string> = {
+const GAP_QUESTION: Record<InboundKey, string> = {
   parties: "Who is it between?",
   date: "What date should the reply carry?",
   amount: "How much is owed?",
   asked: "What is it asking for?",
   due: "What date is it due?",
+  attendees: "Who attended — only if the notes record it?",
+  decision: "What decision do the notes record?",
+  action: "What action do the notes state, and who owns it?",
+  agenda: "What is on the next agenda, if the notes state one?",
 };
 
 export interface InboundFinding {
-  key: PaperKey;
+  key: InboundKey;
   label: string;
   kind: InboundKind;
   /** Exactly what the owner confirmed. Never a derived number or a guess. */
@@ -128,7 +159,7 @@ export interface InboundFinding {
 }
 
 export interface InboundGap {
-  key: PaperKey;
+  key: InboundKey;
   label: string;
   sentence: string;
 }
@@ -136,12 +167,12 @@ export interface InboundGap {
 export interface InboundQuestion {
   question: string;
   /** The missing line this question is about. */
-  about: PaperKey;
+  about: InboundKey;
   /**
    * The confirmed line the question stands on. Null when the question stands on
    * the gap itself (there is no confirmed line to lead with).
    */
-  fact: { key: PaperKey; value: string; place: string } | null;
+  fact: { key: InboundKey; value: string; place: string } | null;
 }
 
 export interface InboundReport {
@@ -160,7 +191,7 @@ export interface InboundReport {
    * for them. Should never happen (paper.ts always stores a place); it exists so
    * a missing place can never turn into a finding without one.
    */
-  uncited: Array<{ key: PaperKey; label: string; sentence: string }>;
+  uncited: Array<{ key: InboundKey; label: string; sentence: string }>;
   questions: InboundQuestion[];
   /** v0 issues no arithmetic verdict. Named null so nobody reads a silence as a pass. */
   arithmetic: null;
@@ -192,11 +223,11 @@ export type InboundCheckResult =
   | { ok: true; check: InboundReport }
   | { ok: false; status: number; code: string; error: string };
 
-function isPaperKey(k: string): k is PaperKey {
-  return (PAPER_KEYS as readonly string[]).includes(k);
+function isInboundKey(k: string): k is InboundKey {
+  return (PAPER_KEYS as readonly string[]).includes(k) || (MEETING_KEYS as readonly string[]).includes(k);
 }
 
-function tie(f: InboundFinding): { key: PaperKey; value: string; place: string } {
+function tie(f: InboundFinding): { key: InboundKey; value: string; place: string } {
   return { key: f.key, value: f.value, place: f.place };
 }
 
@@ -226,48 +257,61 @@ export function inboundReport(input: {
    */
   scan?: ClauseScan;
 }): InboundReport {
-  // One confirmed row per key; the first one read wins. A key we do not know is
-  // not a paper key (a later line kind), so it is not quoted here.
-  const byKey = new Map<PaperKey, InboundFactRow>();
+  // Every confirmed row, grouped by key, in the order the owner confirmed them.
+  // A key can legitimately repeat: a meeting confirms several actions, and each
+  // one is its own obligation with its own card. Collapsing to the first row per
+  // key silently dropped every action after the first (found in review on
+  // CR-47) — invoices and quotes still produce one row per key, so their report
+  // is unchanged. A key we do not know is not a paper key (a later line kind),
+  // so it is not quoted here.
+  const byKey = new Map<InboundKey, InboundFactRow[]>();
   for (const f of input.facts) {
-    if (!isPaperKey(f.fact_key)) continue;
+    if (!isInboundKey(f.fact_key)) continue;
     const value = String(f.value ?? "").trim();
     if (!value) continue;
-    if (!byKey.has(f.fact_key)) byKey.set(f.fact_key, { ...f, value });
+    const row = { ...f, value };
+    const rows = byKey.get(f.fact_key);
+    if (rows) rows.push(row);
+    else byKey.set(f.fact_key, [row]);
   }
 
+  // A meeting paper's lines are the four meeting keys; any other paper's are
+  // the five money keys. The other family is never quoted as a gap — a meeting
+  // has no "amount" to be missing, and an invoice has no "decision".
+  const relevantKeys: InboundKey[] = input.kind === "meeting" ? [...MEETING_KEYS] : [...PAPER_KEYS];
+
   const findings: InboundFinding[] = [];
-  const uncited: Array<{ key: PaperKey; label: string; sentence: string }> = [];
-  for (const key of PAPER_KEYS) {
-    const row = byKey.get(key);
-    if (!row) continue;
-    // A confirmed line with no recorded place cannot be cited: a finding without
-    // a place is exactly what this CR must never emit. It is named in `uncited`
-    // instead, never quoted.
-    const place = String(row.place ?? "").trim();
-    if (!place) {
-      uncited.push({
+  const uncited: Array<{ key: InboundKey; label: string; sentence: string }> = [];
+  for (const key of relevantKeys) {
+    for (const row of byKey.get(key) ?? []) {
+      // A confirmed line with no recorded place cannot be cited: a finding without
+      // a place is exactly what this CR must never emit. It is named in `uncited`
+      // instead, never quoted.
+      const place = String(row.place ?? "").trim();
+      const label = String(row.label || "").trim() || key;
+      if (!place) {
+        uncited.push({
+          key,
+          label,
+          sentence: `A line is confirmed for ${key}, but no place was recorded for it, so I can't quote it.`,
+        });
+        continue;
+      }
+      findings.push({
         key,
-        label: String(row.label || "").trim() || key,
-        sentence: `A line is confirmed for ${key}, but no place was recorded for it, so I can't quote it.`,
+        label,
+        kind: KIND[key],
+        value: row.value,
+        place,
+        sentence: CONFIRMED[key](row.value),
+        title: `${label}: ${row.value}`,
       });
-      continue;
     }
-    const label = String(row.label || "").trim() || key;
-    findings.push({
-      key,
-      label,
-      kind: KIND[key],
-      value: row.value,
-      place,
-      sentence: CONFIRMED[key](row.value),
-      title: `${label}: ${row.value}`,
-    });
   }
 
   // Gaps are keys with nothing confirmed at all. A key that IS confirmed but had
   // no place is in `uncited`, not here — "No amount is confirmed" would be false.
-  const gaps: InboundGap[] = PAPER_KEYS.filter((k) => !byKey.has(k)).map((k) => ({
+  const gaps: InboundGap[] = relevantKeys.filter((k) => !byKey.has(k)).map((k) => ({
     key: k,
     label: LABELS[k],
     sentence: GAP_SAID[k],
@@ -279,16 +323,22 @@ export function inboundReport(input: {
   // three questions do not all begin with the same line.
   const questions: InboundQuestion[] = [];
   let anchorAt = 0;
-  for (const gap of gaps) {
-    if (questions.length >= 3) break;
-    const anchor = findings[anchorAt % findings.length];
-    if (!anchor) continue;
-    anchorAt += 1;
-    questions.push({
-      question: `${anchor.sentence} ${GAP_QUESTION[gap.key]}`,
-      about: gap.key,
-      fact: tie(anchor),
-    });
+  // CR-47 (#601): a meeting paper asks no questions — its open items (an
+  // unconfirmed decision, an ownerless action) belong in the minutes document,
+  // where the guard names them, not as board cards. The board gets exactly the
+  // confirmed actions.
+  if (input.kind !== "meeting") {
+    for (const gap of gaps) {
+      if (questions.length >= 3) break;
+      const anchor = findings[anchorAt % findings.length];
+      if (!anchor) continue;
+      anchorAt += 1;
+      questions.push({
+        question: `${anchor.sentence} ${GAP_QUESTION[gap.key]}`,
+        about: gap.key,
+        fact: tie(anchor),
+      });
+    }
   }
 
   const replyParts = [
@@ -468,10 +518,11 @@ export const WRITE_PAPER_CARDS_TOOL = {
     name: "write_paper_cards",
     description:
       "Put this paper's cards on the job's board: one Waiting card per confirmed obligation (the amount, what is " +
-      "asked, the due date) and one Needs you card per question still open. Parties and the date are context, so " +
-      "they make no card; a gap makes no card. Safe to call twice — a second call changes nothing and never moves " +
-      "a card the owner has already moved. It writes the board only: no mission, no plan, no spend. Call it when " +
-      "the owner asks for the tickets or cards on the board, and never claim a card it did not return.",
+      "asked, the due date, or a meeting action) and one Needs you card per question still open. Parties, the date, " +
+      "attendance, decisions and the agenda are context, so they make no card; a gap makes no card. Safe to call " +
+      "twice — a second call changes nothing and never moves a card the owner has already moved. It writes the " +
+      "board only: no mission, no plan, no spend. Call it when the owner asks for the tickets or cards on the board, " +
+      "and never claim a card it did not return.",
     parameters: {
       type: "object",
       properties: {},
@@ -525,18 +576,36 @@ function clip(s: string, n: number): string {
 /**
  * The cards the tap writes onto job.data.board — built here, written by
  * inboundWriteCards() below:
- *   - a confirmed OBLIGATION (amount, asked, due) → Waiting. It is work the
- *     owner has to meet, so it starts where nothing has begun;
- *   - a fact (parties, date) → no card. Who a paper is between and when it is
- *     dated are the setting the obligation comes in, not work: a card for them
- *     would sit in Waiting forever and mean nothing (10628);
+ *   - a confirmed OBLIGATION (amount, asked, due, or a meeting action) →
+ *     Waiting. It is work the owner has to meet, so it starts where nothing
+ *     has begun;
+ *   - a fact (parties, date, attendance, decisions, agenda) → no card. Who a
+ *     paper is between and when it is dated are the setting the obligation
+ *     comes in, not work: a card for them would sit in Waiting forever and
+ *     mean nothing (10628);
  *   - a question the owner must answer → Needs you;
  *   - a gap → no card. A gap stays a gap; there is nothing to put on the board.
  */
 export function inboundCards(report: InboundReport): InboundCard[] {
   const cards: InboundCard[] = [];
+  // A meeting paper can confirm several actions; each gets its own Waiting
+  // card, numbered in the order the owner confirmed them. Deterministic: the
+  // same confirmed lines always make the same ids, so a second tap writes 0.
+  const actionCounts: Record<string, number> = {};
   for (const f of report.findings) {
     if (f.kind !== "obligation") continue;
+    if (f.key === "action") {
+      const n = (actionCounts.action ?? 0) + 1;
+      actionCounts.action = n;
+      cards.push({
+        id: `meeting:${report.paperId}:action:${n}`,
+        title: clip(f.title, 90),
+        note: f.sentence,
+        place: f.place,
+        column: "Waiting",
+      });
+      continue;
+    }
     cards.push({
       id: `inbound:${report.paperId}:${f.key}`,
       title: clip(f.title, 90),
@@ -647,7 +716,8 @@ export function inboundTapLine(result: { written: number; kept: number; cards: I
  *      four empty columns are created). A Sketch canvas or any other shape is
  *      refused by name and left byte-identical — savePaper does not create a
  *      board on an existing jobId, and neither does this tap overwrite one;
- *   5. upsert by the deterministic `inbound:…` ids: a card already in its column
+ *   5. upsert by the deterministic `inbound:…`/`meeting:…` ids: a card already
+ *      in its column
  *      is refreshed in place; a card the owner moved to Working/Done is left
  *      exactly where they put it; unrelated cards are never touched;
  *   6. no execution, mission, spend or Honey Drops key is written — only

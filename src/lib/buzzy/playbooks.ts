@@ -27,6 +27,13 @@ import {
   missingTermsCheck,
   recommendationGroundedCheck,
 } from "./quoteComparison";
+import {
+  MEETING_DISCOVERY,
+  attendanceSourcedCheck,
+  decisionsSourcedCheck,
+  actionsSourcedCheck,
+  actionsOwnedCheck,
+} from "./meetingCapture";
 
 export interface PlaybookQuestion {
   /** Slot id for memory (extends REQUIRED/DEEPENING slots for this job only). */
@@ -180,6 +187,21 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
       { id: "unsupported_guidance", label: "Unsafe guidance", run: unsupportedGuidanceCheck },
       { id: "credentials_not_written", label: "Credentials not written", run: credentialsNotWrittenCheck },
       { id: "handover_facts", label: "Handover facts", run: handoverFactsCheck },
+    ],
+  },
+  // CR-47 (#601): the meeting capture journey's own playbook. The four checks
+  // are the ones the starter promises in prose — executable and warning, they
+  // never block the owner's approval.
+  meeting: {
+    name: "meeting minutes",
+    extraQuestions: MEETING_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx minutes document: attendees only when the notes state them, decisions only what the notes record, actions each with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. No calendar, no email, no send.",
+    checks: [
+      { id: "attendance_sourced", label: "Attendance sourced", run: attendanceSourcedCheck },
+      { id: "decisions_sourced", label: "Decisions sourced", run: decisionsSourcedCheck },
+      { id: "actions_sourced", label: "Actions sourced", run: actionsSourcedCheck },
+      { id: "actions_owned", label: "Actions owned", run: actionsOwnedCheck },
     ],
   },
   invoice: {

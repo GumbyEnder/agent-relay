@@ -15,6 +15,7 @@ import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
+import { MEETING_DISCOVERY } from "./meetingCapture";
 
 export interface RecipeChecklist {
   output: string;
@@ -152,6 +153,42 @@ export const RECIPES: Recipe[] = [
     outputContract: ["summary", "decisions (recorded vs proposed)", "actions with owners and dates", "next agenda"],
     domainChecks: ["every action has an owner", "no attendance asserted absent from the source", "privacy: names only from the source"],
     boundary: "Never infers who attended, and never invents a decision nobody recorded.",
+    forbiddenClaims: [/\b(all attendees agreed|everyone present|unanimously approved)\b/i],
+    firstQuestion: "Whose notes are these, and what was decided?",
+  },
+  {
+    // CR-47 (#601): the executable journey #204 described. The sealed
+    // marketplace recipe above stays the parent (its C07–C09 rules remain the
+    // sealed contract); this recipe is the chat-loop journey with executable
+    // checks (meetingCapture.ts) and the paper confirm → board cards flow.
+    id: "meeting-capture",
+    name: "Meeting capture",
+    outcome: "Turn notes or a transcript into minutes you can correct, then put agreed actions on the board.",
+    playbook: "meeting",
+    discovery: MEETING_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: MEETING_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "Minutes: attendees, decisions, actions with owners and dates, next agenda",
+      audience: "The people who were in the room and those who weren't",
+      success:
+        "Every line traces to the notes or your confirmations; every action has a named owner; nothing invented",
+    },
+    permittedSources: ["the supplied notes or transcript", "the owner's confirmations"],
+    tools: ["render_document"],
+    outputContract: [
+      "attendees — only when the notes state them",
+      "decisions — only what the notes record",
+      "actions, each with the owner and date the notes state — never an ownerless action presented as agreed",
+      "next agenda when the notes state one",
+    ],
+    domainChecks: [
+      "no attendance asserted absent from the source",
+      "no decision recorded that the source does not state",
+      "no action recorded that the source does not state",
+      "every action has a stated owner",
+    ],
+    boundary:
+      "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
     forbiddenClaims: [/\b(all attendees agreed|everyone present|unanimously approved)\b/i],
     firstQuestion: "Whose notes are these, and what was decided?",
   },
