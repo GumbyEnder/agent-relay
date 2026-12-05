@@ -91,6 +91,7 @@ import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql } from "@/lib/db";
+import { getBrandKit, brandForRender, type RenderBrand } from "./profile";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -3646,8 +3647,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (["render_document", "render_presentation", "render_sheet"].includes(tc.name)) {
+              // The saved brand kit (CR-45) is applied to documents only. A kit
+              // that cannot be read must never fail the render: an un-branded
+              // document is the fallback, so the lookup's failure is silence.
+              let brand: RenderBrand | undefined;
+              if (tc.name === "render_document") {
+                try {
+                  brand = brandForRender(await getBrandKit(sql, userId));
+                } catch {
+                  brand = undefined;
+                }
+              }
               const result =
-                tc.name === "render_document" ? await renderDocument(content)
+                tc.name === "render_document" ? await renderDocument(content, { brand })
                 : tc.name === "render_presentation" ? await renderPresentation(content)
                 : await renderSheet(content);
               if (result.ok && result.bytes && result.filename) {

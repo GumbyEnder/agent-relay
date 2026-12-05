@@ -180,6 +180,7 @@ async function readLoose(sql: Sql, userId: string): Promise<{ loose: Loose[]; co
     LEFT JOIN buzzy_sessions s ON s.id = m.job_id AND s.user_id = m.user_id
     WHERE m.user_id = ${userId} AND m.value <> ''
       AND left(m.key, 1) <> '_'
+      AND left(m.key, 8) <> 'profile_'
     ORDER BY m.updated_at DESC
     LIMIT ${READ_MAX}
   `);
