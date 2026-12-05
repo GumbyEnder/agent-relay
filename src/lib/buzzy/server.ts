@@ -159,7 +159,7 @@ import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscove
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
 import { asksToOpenItem, openItem } from "./openItem";
 import { asksToSearchWork, searchMyWork } from "./searchWork";
-import { asksToManageSchedule, manageSchedule } from "./scheduleJob";
+import { asksToManageSchedule, manageSchedule, repairScheduleReply } from "./scheduleJob";
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
@@ -699,6 +699,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // What ran this turn, in order. The "what happened" strip is built from this,
   // so latency and tool activity are visible to the owner, not just to us.
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
+  // CR-38d: what `schedule_job` actually did this turn. The reply guard is
+  // settled against this, never against the model's prose.
+  let scheduledJobCreated: { name: string; cadence: string; nextRunAt: unknown } | null = null;
+  let scheduledJobAction: "create" | "list" | "cancel" | null = null;
   // What the bots said to each other this turn (agentTalk.ts), kept with the reply.
   const talks: AgentTalk[] = [];
 
@@ -3128,6 +3132,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   errorCode: done.code,
                 };
               }
+              if (done.action === "create") {
+                // The one fact the reply guard is allowed to trust.
+                scheduledJobCreated = { name: done.job.name, cadence: done.job.cadence, nextRunAt: done.job.nextRunAt };
+              }
+              scheduledJobAction = done.action;
               const payload = clampResult("schedule_job", JSON.stringify(done));
               return {
                 message:
@@ -3852,6 +3861,24 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // is in your Library." has no create/save verb at all, yet it is the exact
   // sentence a user saw while the Library held no audio.
   let finalReply = guardedReply;
+  // CR-38d: a schedule turn's reply is settled against the store. With no created
+  // row it must not claim one (the "I have scheduled …" with an empty job list);
+  // with a created row it must name what and when (the reply that was only the
+  // draft trailer because the delivery guard stripped "I've created …").
+  // Runs BEFORE the delivery claim check below, so a true "created" on this turn
+  // is not mistaken for a Library deliverable.
+  const scheduleSettled = repairScheduleReply(finalReply, {
+    created: scheduledJobCreated,
+    action: scheduledJobAction,
+  });
+  if (scheduleSettled !== finalReply) {
+    console.warn(
+      scheduledJobCreated
+        ? "[buzzy] schedule reply did not name the job the tool created — stated it from the row"
+        : "[buzzy] reply claimed a scheduled job that no tool call created — removed the claim",
+    );
+    finalReply = scheduleSettled;
+  }
   const DENIES_AUDIO_RE =
     /\b(can(?:no|')t|cannot|unable to|not able to)\b[^.\n]{0,40}\b(save|create|generate|make|produce|render)\b[^.\n]{0,30}\b(audio|music|song|track|mp3)\b/i;
   // A denied capability, while the audio sits attached to the same message: the
