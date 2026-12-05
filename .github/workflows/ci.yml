@@ -103,6 +103,18 @@ jobs:
           NODE_ENV: production
         run: npm run test:quote-comparison-http
 
+      # The ticket: "Schedule a weekly job every Friday at 9am" created a weekly job
+      # seven days after the ask (Saturday 19:11 HKT) and the reply never mentioned
+      # losing Friday 9am. The stand-in model calls `schedule_job` with a cadence and
+      # nothing else — exactly what the live model did — so the only way this passes
+      # is the server reading the day and clock from the person's sentence and the
+      # reply stating the next run. Wired here for the same reason as the others: a
+      # probe that is a file and nothing else never fails CI.
+      - name: Probe — a named day and time are the day and time it runs (#636 follow-up)
+        env:
+          NODE_ENV: production
+        run: npm run test:schedule-anchor-http
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and

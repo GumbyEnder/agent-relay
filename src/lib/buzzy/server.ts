@@ -159,7 +159,14 @@ import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscove
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
 import { asksToOpenItem, openItem } from "./openItem";
 import { asksToSearchWork, searchMyWork } from "./searchWork";
-import { asksToManageSchedule, manageSchedule, normalizeTimeZone, repairScheduleReply } from "./scheduleJob";
+import {
+  asksToManageSchedule,
+  manageSchedule,
+  normalizeTimeZone,
+  parseScheduleAnchor,
+  repairScheduleReply,
+  type ScheduleCreatedJob,
+} from "./scheduleJob";
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
@@ -707,7 +714,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // CR-38d: what `schedule_job` actually did this turn. The reply guard is
   // settled against this, never against the model's prose. A list, because one
   // turn can create more than one job and every created row is named (CR-38f).
-  const scheduledJobCreated: Array<{ name: string; cadence: string; nextRunAt: unknown }> = [];
+  const scheduledJobCreated: ScheduleCreatedJob[] = [];
   let scheduledJobAction: "create" | "list" | "cancel" | null = null;
   // What the bots said to each other this turn (agentTalk.ts), kept with the reply.
   const talks: AgentTalk[] = [];
@@ -1289,6 +1296,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // it before it decides: a "remind me every Monday to…" turn is a go, not a
   // question, and it must not open the document gate.
   const scheduleJobAsk = asksToManageSchedule(message);
+  // #636 follow-up: the day and time in the person's own words ("every Friday at
+  // 9am"). Read here, from the sentence, so the row cannot be created "weekly,
+  // seven days from now" because the model left the day out of its arguments.
+  // Only on a turn the detector called a scheduling ask, so a weekday mentioned in
+  // ordinary chat is never turned into a schedule.
+  const scheduleAnchorAsk = scheduleJobAsk ? parseScheduleAnchor(message) : null;
   // CR-39: did they ask, in words, to run or check one of their saved flows ("run my
   // weekly research flow")? Computed here with the schedule ask because one mode must
   // know it: starting a flow they named is a go, not a "questions first?" turn, and it
@@ -3117,13 +3130,22 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // functions the HTTP routes call (scheduled.ts). The person comes
               // from the session; the model supplies only words and the cadence,
               // and a cadence it invented is refused rather than defaulted.
-              const done = await manageSchedule(sql, userId, {
-                action: content.action,
-                name: content.name,
-                prompt: content.prompt,
-                cadence: content.cadence,
-                job: content.job,
-              });
+              const done = await manageSchedule(
+                sql,
+                userId,
+                {
+                  action: content.action,
+                  name: content.name,
+                  prompt: content.prompt,
+                  cadence: content.cadence,
+                  day: content.day,
+                  time: content.time,
+                  job: content.job,
+                },
+                // The person's words win over the model's arguments; the browser's
+                // zone is what makes 09:00 mean 09:00 where they are.
+                { timeZone: normalizeTimeZone(req.timeZone), anchor: scheduleAnchorAsk },
+              );
               if (!done.ok) {
                 // Same shape as run_orchestration: a duplicated job name is refused WITH
                 // its candidates (CR-38b), and those used to be dropped here, leaving the
@@ -3141,7 +3163,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               if (done.action === "create") {
                 // The one fact the reply guard is allowed to trust. Every create
                 // is kept: a turn that makes two jobs must name both.
-                scheduledJobCreated.push({ name: done.job.name, cadence: done.job.cadence, nextRunAt: done.job.nextRunAt });
+                scheduledJobCreated.push({
+                  name: done.job.name,
+                  cadence: done.job.cadence,
+                  nextRunAt: done.job.nextRunAt,
+                  dayOfWeek: done.job.dayOfWeek,
+                  dayOfMonth: done.job.dayOfMonth,
+                  atMinute: done.job.atMinute,
+                  timeZone: done.job.timeZone,
+                });
               }
               scheduledJobAction = done.action;
               const payload = clampResult("schedule_job", JSON.stringify(done));
@@ -3883,6 +3913,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     scheduleJobAsk,
     // The person's own calendar, so "first run" is their Monday, not UTC's Sunday.
     timeZone: normalizeTimeZone(req.timeZone),
+    // …and the day and time they named, so a schedule that could not keep them
+    // says so instead of quietly repeating "every week".
+    anchorAsk: scheduleAnchorAsk,
   });
   if (scheduleSettled !== finalReply) {
     console.warn(

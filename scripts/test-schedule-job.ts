@@ -51,6 +51,7 @@ import {
   claimsScheduledJobUnprompted,
   manageSchedule,
   normalizeTimeZone,
+  parseScheduleAnchor,
   repairScheduleReply,
 } from "@/lib/buzzy/scheduleJob";
 import {
@@ -60,8 +61,12 @@ import {
   cancelScheduledJob,
   createScheduledJob,
   listScheduledJobs,
+  localClock,
+  markScheduledRun,
+  nextAnchoredRun,
   normalizeCadence,
   normalizeScheduleName,
+  resolveAnchor,
 } from "@/lib/buzzy/scheduled";
 import { clampResult, offeredToolNames, policyFor, refusalFor } from "@/lib/buzzy/toolRegistry";
 
@@ -355,6 +360,56 @@ async function main() {
     normalizeTimeZone("Asia/Hong_Kong") === "Asia/Hong_Kong" && normalizeTimeZone("../../etc/passwd") === null && normalizeTimeZone("") === null,
   );
 
+  // ── 1j. the day and time the person named (#636 follow-up) ────────────
+  // The ticket verbatim: "Schedule a weekly job every Friday at 9am called X".
+  // It created a weekly job seven days from the ask (Saturday 19:11 HKT) and the
+  // reply never mentioned losing Friday 9am. The words are read here, separately
+  // from the model, so the day cannot be lost.
+  const fridayAsk = parseScheduleAnchor("Schedule a weekly job every Friday at 9am called X");
+  check("a weekday is read from the ask", fridayAsk.dayOfWeek === 5, JSON.stringify(fridayAsk));
+  check("a clock time is read from the ask", fridayAsk.atMinute === 9 * 60, JSON.stringify(fridayAsk));
+  check("both are marked as named", fridayAsk.namedDay && fridayAsk.namedTime, JSON.stringify(fridayAsk));
+  check("7pm is 19:00", parseScheduleAnchor("remind me every Monday at 7pm").atMinute === 19 * 60);
+  check("09:30 keeps its minutes", parseScheduleAnchor("every Friday at 09:30").atMinute === 9 * 60 + 30);
+  check("a bare 'at 7 in the evening' is 19:00", parseScheduleAnchor("remind me every Friday at 7 in the evening").atMinute === 19 * 60);
+  check("noon is 12:00", parseScheduleAnchor("remind me at noon every day").atMinute === 12 * 60);
+  check("midnight is 00:00", parseScheduleAnchor("every night at midnight").atMinute === 0);
+  check("'on the 3rd' is a monthly date", parseScheduleAnchor("every month on the 3rd at 9am").dayOfMonth === 3);
+  check(
+    "'the 3rd quarter' is not a date",
+    parseScheduleAnchor("every month review the 3rd quarter numbers").dayOfMonth === null,
+    JSON.stringify(parseScheduleAnchor("every month review the 3rd quarter numbers")),
+  );
+  const sayNothing = parseScheduleAnchor("remind me to check the invoices");
+  check("an ask that names no day or time reads as none", sayNothing.dayOfWeek === null && sayNothing.dayOfMonth === null && sayNothing.atMinute === null && !sayNothing.namedDay && !sayNothing.namedTime, JSON.stringify(sayNothing));
+
+  // The arithmetic. Saturday 19:11 HKT is the moment the ticket was written; the
+  // next Friday 09:00 HKT is 2026-12-11T01:00Z, not the following Tuesday.
+  const satAsk = new Date("2026-12-05T11:11:00Z");
+  const friAnchor = resolveAnchor("weekly", { dayOfWeek: 5, atMinute: 9 * 60, timeZone: "Asia/Hong_Kong" }, satAsk)!;
+  const friNext = nextAnchoredRun("weekly", friAnchor, satAsk)!;
+  check("Friday 9am from a Saturday ask lands on the next Friday", friNext.toISOString() === "2026-12-11T01:00:00.000Z", friNext.toISOString());
+  check("…and not seven days from the ask", !friNext.toISOString().startsWith("2026-12-12"), friNext.toISOString());
+  const sameFridayEarly = nextAnchoredRun("weekly", friAnchor, new Date("2026-12-11T00:00:00Z"))!;
+  check("asked before the clock time, today counts", sameFridayEarly.toISOString() === "2026-12-11T01:00:00.000Z", sameFridayEarly.toISOString());
+  const sameFridayLate = nextAnchoredRun("weekly", friAnchor, new Date("2026-12-11T02:00:00Z"))!;
+  check("asked after it, next week", sameFridayLate.toISOString() === "2026-12-18T01:00:00.000Z", sameFridayLate.toISOString());
+  // A weekly 09:00 job keeps 09:00 across a daylight-saving change: the local wall
+  // clock is what is kept, not "7 x 24 hours from the last run".
+  const nyAnchor = { dayOfWeek: 3, atMinute: 9 * 60, timeZone: "America/New_York", dayOfMonth: null } as const;
+  const beforeDst = nextAnchoredRun("weekly", { ...nyAnchor }, new Date("2027-03-08T12:00:00Z"))!;
+  const afterDst = nextAnchoredRun("weekly", { ...nyAnchor }, new Date("2027-03-10T15:00:00Z"))!;
+  check("a weekly 09:00 run is 14:00Z before DST", beforeDst.toISOString() === "2027-03-10T14:00:00.000Z", beforeDst.toISOString());
+  check("and 13:00Z after it — the local hour holds", afterDst.toISOString() === "2027-03-17T13:00:00.000Z", afterDst.toISOString());
+  check("a monthly date past a short month uses its last day", nextAnchoredRun("monthly", { dayOfWeek: null, dayOfMonth: 31, atMinute: 9 * 60, timeZone: "UTC" }, new Date("2027-01-31T10:00:00Z"))!.toISOString() === "2027-02-28T09:00:00.000Z", String(nextAnchoredRun("monthly", { dayOfWeek: null, dayOfMonth: 31, atMinute: 9 * 60, timeZone: "UTC" }, new Date("2027-01-31T10:00:00Z"))));
+  // A named day that the row did not keep is SAID, not swallowed.
+  const unpinned = repairScheduleReply("", {
+    created: { name: "Friday invoices", cadence: "weekly", nextRunAt: "2026-12-12T11:11:00.000Z" },
+    action: "create",
+    anchorAsk: fridayAsk,
+  });
+  check("a named day that could not be kept is said plainly", /couldn't pin Friday at 09:00/.test(unpinned), unpinned);
+
   // ── 1i. a turn that creates two jobs names both (CR-38f) ──────────────
   const twoJobs = repairScheduleReply("Done.", {
     created: [
@@ -394,8 +449,8 @@ async function main() {
   );
   // The branch carries its refusal instruction too, so the window must hold the
   // whole handler: it grew when CR-38c named exact-id-or-name in that sentence.
-  const branch = (serverSrc.match(/tc\.name === "schedule_job"[\s\S]{0,2600}/) ?? [""])[0];
-  check("the executor runs manageSchedule", /if \(tc\.name === "schedule_job"\)/.test(serverSrc) && /manageSchedule\(sql, userId, \{/.test(branch));
+  const branch = (serverSrc.match(/tc\.name === "schedule_job"[\s\S]{0,4200}/) ?? [""])[0];
+  check("the executor runs manageSchedule", /if \(tc\.name === "schedule_job"\)/.test(serverSrc) && /manageSchedule\(\s*sql,\s*userId,\s*\{/.test(branch));
   check("the person comes from the session, never the model", /action: content\.action/.test(branch) && !/content\.user/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
   check("the result is clamped by policy", /clampResult\("schedule_job"/.test(branch));
@@ -407,9 +462,18 @@ async function main() {
   // "I've created …" as a false Library claim and leaves only the trailer).
   check(
     "every created row is captured for the reply guard, not only the last",
-    /done\.action === "create"[\s\S]{0,200}scheduledJobCreated\.push\(\{ name: done\.job\.name, cadence: done\.job\.cadence, nextRunAt: done\.job\.nextRunAt \}\)/.test(branch),
+    /done\.action === "create"[\s\S]{0,600}scheduledJobCreated\.push\(\{[\s\S]{0,400}atMinute: done\.job\.atMinute/.test(branch),
     branch.slice(0, 200),
   );
+  // #636 follow-up: the day and time are read from the person's own sentence, so a
+  // model that leaves them out of its arguments cannot drop them.
+  check("the day and time are read from the sentence", /const scheduleAnchorAsk = scheduleJobAsk \? parseScheduleAnchor\(message\) : null/.test(serverSrc));
+  check(
+    "and handed to the tool with the browser's zone",
+    /manageSchedule\([\s\S]{0,900}anchor: scheduleAnchorAsk/.test(branch) && /timeZone: normalizeTimeZone\(req\.timeZone\)/.test(branch),
+  );
+  check("the reply guard is told what was named", /anchorAsk: scheduleAnchorAsk/.test(serverSrc));
+  check("the tool offers day and time", /day: \{[\s\S]{0,600}time: \{/.test(src("src/lib/buzzy/scheduleJob.ts")));
   // CR-38f: the reply dates a created job's first run on the owner's calendar.
   check("the guard is handed the owner's timezone", /timeZone: normalizeTimeZone\(req\.timeZone\)/.test(serverSrc));
   const nitroSrc = src("src/lib/buzzy/chat.nitro.ts");
@@ -425,7 +489,7 @@ async function main() {
   check("the reply is settled against the store", /repairScheduleReply\(finalReply, \{[\s\S]{0,120}created: scheduledJobCreated,[\s\S]{0,80}action: scheduledJobAction,/.test(serverSrc));
   // CR-38d fix: the guard is told whether the person asked to schedule, so a
   // normal chat turn cannot have an ordinary deliverable rewritten as a refusal.
-  check("the guard is told whether this turn asked to schedule", /repairScheduleReply\(finalReply, \{[\s\S]{0,300}scheduleJobAsk,/.test(serverSrc));
+  check("the guard is told whether this turn asked to schedule", /repairScheduleReply\(finalReply, \{[\s\S]{0,600}scheduleJobAsk,/.test(serverSrc));
   check("the schedule action is recorded too", /scheduledJobAction = done\.action;/.test(branch));
   check("the schedule guard runs before the delivery claim guard", serverSrc.indexOf("repairScheduleReply(finalReply") > -1 && serverSrc.indexOf("repairScheduleReply(finalReply") < serverSrc.indexOf("claimsDelivery(finalReply)"));
   check("the reply may never claim a send", /never say a reminder or message was sent/.test(branch));
@@ -641,6 +705,92 @@ async function main() {
   const routeId = routeJob.ok ? routeJob.job.id : "";
   const routeById = await cancelScheduledJob(sql, exactUser, routeId, { by: "id" });
   check("DELETE /api/buzzy/scheduled/:id still cancels by id", routeById.ok && routeById.removed.id === routeId, JSON.stringify(routeById));
+
+  // 6n. the day and time the person named are the day and time the job runs.
+  // #636 follow-up: "weekly" alone is not an answer to "every Friday at 9am".
+  const hkUser = `cr38h_${run}`;
+  const asDate = (v: unknown) => (v instanceof Date ? v : new Date(String(v)));
+  const fridayJob = await manageSchedule(
+    sql,
+    hkUser,
+    { action: "create", name: "Friday invoices", prompt: "Check the invoices", cadence: "weekly" },
+    {
+      timeZone: "Asia/Hong_Kong",
+      anchor: parseScheduleAnchor("Schedule a weekly job every Friday at 9am called Friday invoices"),
+    },
+  );
+  check("a job with a named day and time is created", fridayJob.ok && fridayJob.action === "create", JSON.stringify(fridayJob));
+  const fridayRow = fridayJob.ok && fridayJob.action === "create"
+    ? (await sql`
+        SELECT id, cadence, next_run_at, day_of_week, at_minute, time_zone
+        FROM buzzy_scheduled_jobs WHERE id = ${fridayJob.job.id}
+      `)[0]
+    : null;
+  check("the row keeps Friday and 09:00", Number(fridayRow?.day_of_week) === 5 && Number(fridayRow?.at_minute) === 540, JSON.stringify(fridayRow));
+  check("the row keeps the owner's zone", String(fridayRow?.time_zone) === "Asia/Hong_Kong", String(fridayRow?.time_zone));
+  const fridayFirst = localClock(asDate(fridayRow?.next_run_at), "Asia/Hong_Kong");
+  check("the first run is a Friday at 09:00 where they are", fridayFirst.dow === 5 && fridayFirst.hh === 9 && fridayFirst.mm === 0, JSON.stringify(fridayFirst));
+  const daysAhead = (asDate(fridayRow?.next_run_at).getTime() - Date.now()) / 86_400_000;
+  check("and it is the next Friday, not seven days from the ask", daysAhead > 0 && daysAhead <= 7.01, String(daysAhead));
+  const fridayReply = repairScheduleReply("Done.", {
+    created: fridayJob.ok && fridayJob.action === "create" ? fridayJob.job : null,
+    action: "create",
+    scheduleJobAsk: true,
+    timeZone: "Asia/Hong_Kong",
+  });
+  check("the reply names the day and time", /every week on Friday at 09:00 \(Asia\/Hong_Kong\)/.test(fridayReply), fridayReply);
+  check("and the first run carries its weekday", /first run \d{4}-\d{2}-\d{2} 09:00 \(Fri, Asia\/Hong_Kong\)/.test(fridayReply), fridayReply);
+  // After a run the row moves to the NEXT Friday at the same clock. The runner
+  // claims a due job by setting next_run_at to ~now first (dueScheduledJobs), so
+  // put the row in that state and mark the run, exactly as chat.nitro.ts does.
+  await sql`UPDATE buzzy_scheduled_jobs SET next_run_at = now() - interval '1 minute' WHERE id = ${String(fridayRow?.id)}`;
+  await markScheduledRun(
+    sql,
+    { id: String(fridayRow?.id), cadence: "weekly", day_of_week: 5, at_minute: 540, time_zone: "Asia/Hong_Kong" },
+    "ran",
+  );
+  const afterRun = (await sql`SELECT next_run_at FROM buzzy_scheduled_jobs WHERE id = ${String(fridayRow?.id)}`)[0];
+  const afterParts = localClock(asDate(afterRun?.next_run_at), "Asia/Hong_Kong");
+  check("the next run is still Friday 09:00", afterParts.dow === 5 && afterParts.hh === 9 && afterParts.mm === 0, JSON.stringify(afterParts));
+  const afterAhead = (asDate(afterRun?.next_run_at).getTime() - Date.now()) / 86_400_000;
+  check("and it is the next occurrence, within a week", afterAhead > 0 && afterAhead <= 7.01, String(afterAhead));
+
+  const dailyJob = await manageSchedule(
+    sql,
+    hkUser,
+    { action: "create", name: "Morning inbox", prompt: "Summarise the inbox", cadence: "daily" },
+    { timeZone: "Asia/Hong_Kong", anchor: parseScheduleAnchor("every morning at 7am") },
+  );
+  const dailyRow = dailyJob.ok && dailyJob.action === "create"
+    ? (await sql`SELECT next_run_at, at_minute FROM buzzy_scheduled_jobs WHERE id = ${dailyJob.job.id}`)[0]
+    : null;
+  const dailyFirst = localClock(asDate(dailyRow?.next_run_at), "Asia/Hong_Kong");
+  check("a daily job keeps the 07:00 clock", Number(dailyRow?.at_minute) === 420 && dailyFirst.hh === 7 && dailyFirst.mm === 0, JSON.stringify({ row: dailyRow, first: dailyFirst }));
+  const dailyAhead = (asDate(dailyRow?.next_run_at).getTime() - Date.now()) / 3_600_000;
+  check("and its first run is within a day", dailyAhead > 0 && dailyAhead <= 24.1, String(dailyAhead));
+
+  const monthlyJob = await manageSchedule(
+    sql,
+    hkUser,
+    { action: "create", name: "Monthly close", prompt: "Prepare the close pack", cadence: "monthly" },
+    { timeZone: "Asia/Hong_Kong", anchor: parseScheduleAnchor("every month on the 3rd at 9am") },
+  );
+  const monthlyRow = monthlyJob.ok && monthlyJob.action === "create"
+    ? (await sql`SELECT next_run_at, day_of_month, at_minute FROM buzzy_scheduled_jobs WHERE id = ${monthlyJob.job.id}`)[0]
+    : null;
+  const monthlyFirst = localClock(asDate(monthlyRow?.next_run_at), "Asia/Hong_Kong");
+  check("a monthly job keeps the 3rd at 09:00", Number(monthlyRow?.day_of_month) === 3 && Number(monthlyRow?.at_minute) === 540 && monthlyFirst.d === 3 && monthlyFirst.hh === 9, JSON.stringify({ row: monthlyRow, first: monthlyFirst }));
+  check("a monthly job's first run is within two months", (asDate(monthlyRow?.next_run_at).getTime() - Date.now()) / 86_400_000 <= 62, String(monthlyRow?.next_run_at));
+
+  // A job that named nothing is written exactly as before — the old shape is not
+  // broken by the new columns.
+  const plain = await manageSchedule(sql, hkUser, { action: "create", name: "Weekly review", prompt: "Review the week", cadence: "weekly" });
+  const plainRow = plain.ok && plain.action === "create"
+    ? (await sql`SELECT day_of_week, at_minute, next_run_at FROM buzzy_scheduled_jobs WHERE id = ${plain.job.id}`)[0]
+    : null;
+  check("a job with no named day keeps the cadence step", plainRow?.day_of_week == null && plainRow?.at_minute == null, JSON.stringify(plainRow));
+  check("and the old ~7-day first run", (asDate(plainRow?.next_run_at).getTime() - Date.now()) / 86_400_000 > 6.9, String(plainRow?.next_run_at));
+  check("the reply keeps the old wording for it", /every week, first run/.test(repairScheduleReply("", { created: plain.ok && plain.action === "create" ? plain.job : null })), "plain");
 
   // ── result ────────────────────────────────────────────────────────────
   console.log(failures === 0 ? "\nschedule-job: all checks passed" : `\nschedule-job: ${failures} failed`);

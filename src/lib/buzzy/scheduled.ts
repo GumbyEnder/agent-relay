@@ -13,6 +13,11 @@ export interface DueJob {
   name: string;
   prompt: string;
   cadence: string;
+  /** The wall clock the job runs on (#636-follow-up). Null: a cadence step. */
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  at_minute?: number | null;
+  time_zone?: string | null;
 }
 
 /** Jobs due to run now. */
@@ -27,19 +32,47 @@ export async function dueScheduledJobs(sql: any, limit = 5): Promise<DueJob[]> {
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
-    RETURNING job.id, job.user_id, job.company_id, job.name, job.prompt, job.cadence
+    RETURNING job.id, job.user_id, job.company_id, job.name, job.prompt, job.cadence,
+              job.day_of_week, job.day_of_month, job.at_minute, job.time_zone
   `) as DueJob[];
 }
 
 /** Bump the schedule after a run (or a failed attempt — retry next cadence). */
-export async function markScheduledRun(sql: any, id: string, resultSummary: string | null, cadence: string): Promise<void> {
+export async function markScheduledRun(
+  sql: any,
+  job: Pick<DueJob, "id" | "cadence"> &
+    Partial<Pick<DueJob, "day_of_week" | "day_of_month" | "at_minute" | "time_zone">>,
+  resultSummary: string | null,
+): Promise<void> {
+  // A job that named a day or a time runs on that wall clock again — not simply
+  // 7 x 24h later. The arithmetic is in the owner's zone, so a weekly job keeps
+  // its local hour across a daylight-saving change, and a monthly job on the 31st
+  // uses the last day of a short month.
+  const cadence = job.cadence as ScheduleCadence;
+  const anchor = resolveAnchor(cadence, {
+    dayOfWeek: job.day_of_week ?? null,
+    dayOfMonth: job.day_of_month ?? null,
+    atMinute: job.at_minute ?? null,
+    timeZone: job.time_zone ?? null,
+  });
+  const next = anchor ? nextAnchoredRun(cadence, anchor) : null;
+  if (next) {
+    await sql`
+      UPDATE buzzy_scheduled_jobs
+      SET next_run_at = ${next.toISOString()}::timestamptz,
+          last_result = ${resultSummary},
+          updated_at = now()
+      WHERE id = ${job.id}
+    `;
+    return;
+  }
   const days = cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
   await sql`
     UPDATE buzzy_scheduled_jobs
     SET next_run_at = now() + (${days} || ' days')::interval,
         last_result = ${resultSummary},
         updated_at = now()
-    WHERE id = ${id}
+    WHERE id = ${job.id}
   `;
 }
 
@@ -71,6 +104,10 @@ export interface ScheduledJobRow {
   next_run_at: unknown;
   last_result: string | null;
   enabled: boolean;
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  at_minute?: number | null;
+  time_zone?: string | null;
 }
 
 /** The person's own words for a cadence, or null when we cannot tell — never a default. */
@@ -102,14 +139,268 @@ function firstRunDays(cadence: ScheduleCadence): number {
   return cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
 }
 
+// ── The day and time the person named ────────────────────────────────────
+//
+// QA of #631 (buzzygrok, 2026-12-05): "Schedule a weekly job every Friday at
+// 9am" created a weekly job whose first run was seven days after the ask —
+// Saturday 19:11 HKT — and the reply never mentioned dropping Friday 9am.
+//
+// The store now keeps the wall clock (migration 0090) and computes the next run
+// in the owner's own zone, so "every Friday at 9am" is Friday at 09:00 where they
+// are. All the arithmetic happens on local calendar fields and is converted back
+// through the zone at the end, which is what keeps a weekly 09:00 job at 09:00
+// across a daylight-saving change instead of drifting an hour (adding 7 x 24h to
+// an instant does not).
+
+/** The weekday names in the index order below (0 = Sunday). */
+export const WEEKDAY_LONG = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+export const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** What the person named, or null fields when they named nothing. */
+export interface ScheduleAnchor {
+  /** 0 = Sunday … 6 = Saturday. */
+  dayOfWeek?: number | null;
+  /** 1..31, monthly only. */
+  dayOfMonth?: number | null;
+  /** Minute of the local day, 0..1439. */
+  atMinute?: number | null;
+  /** IANA zone the wall clock is read in; null/absent means UTC. */
+  timeZone?: string | null;
+}
+
+/** A validated anchor with every field the maths needs. */
+export interface ResolvedAnchor {
+  dayOfWeek: number | null;
+  dayOfMonth: number | null;
+  atMinute: number;
+  timeZone: string | null;
+}
+
+/**
+ * The owner's own IANA zone, as their browser reported it. Validated before it
+ * is used, so a request cannot put arbitrary text into a formatted date; an
+ * unusable or missing zone falls back to UTC (which is what the server's clock
+ * is anyway).
+ */
+export function normalizeTimeZone(raw: unknown): string | null {
+  const tz = String(raw ?? "").trim();
+  if (!tz || tz.length > 64 || !/^[A-Za-z][A-Za-z0-9_+\-/]*$/.test(tz)) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
+    return tz;
+  } catch {
+    return null;
+  }
+}
+
+export interface LocalParts {
+  y: number;
+  m: number;
+  d: number;
+  hh: number;
+  mm: number;
+  /** Weekday of that local calendar day (0 = Sunday). */
+  dow: number;
+}
+
+function utcParts(at: Date): LocalParts {
+  return {
+    y: at.getUTCFullYear(),
+    m: at.getUTCMonth() + 1,
+    d: at.getUTCDate(),
+    hh: at.getUTCHours(),
+    mm: at.getUTCMinutes(),
+    dow: at.getUTCDay(),
+  };
+}
+
+function zonedParts(at: Date, zone: string): LocalParts {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const num = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  const y = num("year");
+  const m = num("month");
+  const d = num("day");
+  return {
+    y,
+    m,
+    d,
+    hh: num("hour") % 24,
+    mm: num("minute"),
+    dow: new Date(Date.UTC(y, m - 1, d)).getUTCDay(),
+  };
+}
+
+/** The calendar and clock a moment falls on in a zone (UTC when unknown). */
+export function localClock(at: Date, timeZone?: string | null): LocalParts {
+  const zone = normalizeTimeZone(timeZone);
+  return zone ? zonedParts(at, zone) : utcParts(at);
+}
+
+function addLocalDays(day: LocalParts, k: number): LocalParts {
+  const t = new Date(Date.UTC(day.y, day.m - 1, day.d + k));
+  const y = t.getUTCFullYear();
+  const m = t.getUTCMonth() + 1;
+  const d = t.getUTCDate();
+  return { y, m, d, hh: day.hh, mm: day.mm, dow: t.getUTCDay() };
+}
+
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/**
+ * A local wall clock converted to an instant. `AT TIME ZONE` without a zone is
+ * UTC; with one, Postgres would apply the zone's rules at that wall time, and so
+ * does this — the offset is read at the guess and corrected twice, which settles
+ * for every zone except a wall time that does not exist (the hour a zone skips
+ * forward, where any answer is a compromise).
+ */
+function wallToInstant(y: number, m: number, d: number, hh: number, mm: number, zone: string | null): Date {
+  const target = Date.UTC(y, m - 1, d, hh, mm);
+  if (!zone) return new Date(target);
+  let guess = target;
+  for (let i = 0; i < 3; i++) {
+    const p = zonedParts(new Date(guess), zone);
+    const asIfUtc = Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm);
+    const delta = target - asIfUtc;
+    if (delta === 0) break;
+    guess += delta;
+  }
+  return new Date(guess);
+}
+
+function clampInt(raw: unknown, min: number, max: number): number | null {
+  // `Number(null)` is 0 — a job that named no day at all must not become
+  // "Sunday at midnight", so absent values are rejected before coercion.
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/**
+ * Turn what was asked into the clock the store keeps, or null when nothing was
+ * named (the legacy "one cadence step from now").
+ *
+ * A weekday without a time fires at the clock time of the ask; a time without a
+ * weekday (weekly) fires on the weekday of the ask. Both are stated in the reply,
+ * so the person can see what was chosen rather than discover it a week later.
+ */
+export function resolveAnchor(
+  cadence: ScheduleCadence,
+  raw?: ScheduleAnchor | null,
+  now: Date = new Date(),
+): ResolvedAnchor | null {
+  if (!raw) return null;
+  const zone = normalizeTimeZone(raw.timeZone);
+  const minute = clampInt(raw.atMinute, 0, 1439);
+  const dow = clampInt(raw.dayOfWeek, 0, 6);
+  const dom = clampInt(raw.dayOfMonth, 1, 31);
+  const local = zone ? zonedParts(now, zone) : utcParts(now);
+  const localMinute = local.hh * 60 + local.mm;
+
+  if (cadence === "weekly") {
+    const dayOfWeek = dow ?? (minute == null ? null : local.dow);
+    if (dayOfWeek == null) return null;
+    return { dayOfWeek, dayOfMonth: null, atMinute: minute ?? localMinute, timeZone: zone };
+  }
+  if (cadence === "monthly") {
+    const dayOfMonth = dom ?? (minute == null ? null : local.d);
+    if (dayOfMonth == null) return null;
+    return { dayOfWeek: null, dayOfMonth, atMinute: minute ?? localMinute, timeZone: zone };
+  }
+  // daily: only a time can be anchored; a weekday does not apply.
+  if (minute == null) return null;
+  return { dayOfWeek: null, dayOfMonth: null, atMinute: minute, timeZone: zone };
+}
+
+/**
+ * The first moment strictly after `from` that matches the anchor, in the
+ * anchor's zone. Weekly: the next matching weekday (today counts if its clock
+ * time is still ahead). Daily: today or tomorrow. Monthly: this month or one of
+ * the next three, with a short month using its last day.
+ */
+export function nextAnchoredRun(
+  cadence: ScheduleCadence,
+  anchor: ResolvedAnchor,
+  from: Date = new Date(),
+): Date | null {
+  const zone = anchor.timeZone;
+  const base = zone ? zonedParts(from, zone) : utcParts(from);
+  const hh = Math.floor(anchor.atMinute / 60);
+  const mm = anchor.atMinute % 60;
+  if (cadence === "weekly") {
+    for (let k = 0; k < 8; k++) {
+      const day = addLocalDays(base, k);
+      if (day.dow !== anchor.dayOfWeek) continue;
+      const at = wallToInstant(day.y, day.m, day.d, hh, mm, zone);
+      if (at.getTime() > from.getTime()) return at;
+    }
+    return null;
+  }
+  if (cadence === "monthly") {
+    for (let k = 0; k < 4; k++) {
+      const month = new Date(Date.UTC(base.y, base.m - 1 + k, 1));
+      const y = month.getUTCFullYear();
+      const m = month.getUTCMonth() + 1;
+      const d = Math.min(anchor.dayOfMonth ?? 1, daysInMonth(y, m));
+      const at = wallToInstant(y, m, d, hh, mm, zone);
+      if (at.getTime() > from.getTime()) return at;
+    }
+    return null;
+  }
+  for (let k = 0; k < 2; k++) {
+    const day = addLocalDays(base, k);
+    const at = wallToInstant(day.y, day.m, day.d, hh, mm, zone);
+    if (at.getTime() > from.getTime()) return at;
+  }
+  return null;
+}
+
+
 export type CreateScheduleResult =
-  | { ok: true; job: { id: string; name: string; cadence: ScheduleCadence; nextRunAt: unknown } }
+  | {
+      ok: true;
+      job: {
+        id: string;
+        name: string;
+        cadence: ScheduleCadence;
+        nextRunAt: unknown;
+        /** The wall clock the job repeats on, when one was named. */
+        dayOfWeek: number | null;
+        dayOfMonth: number | null;
+        atMinute: number | null;
+        timeZone: string | null;
+      };
+    }
   | { ok: false; code: "bad_name" | "bad_prompt" | "bad_cadence" | "limit_reached"; error: string };
 
 export async function createScheduledJob(
   sql: any,
   userId: string,
-  input: { name: unknown; prompt: unknown; cadence: unknown; companyId?: string | null },
+  input: {
+    name: unknown;
+    prompt: unknown;
+    cadence: unknown;
+    companyId?: string | null;
+    /** The day and time the person named, if any (see `resolveAnchor`). */
+    anchor?: ScheduleAnchor | null;
+  },
 ): Promise<CreateScheduleResult> {
   const name = normalizeScheduleName(input.name);
   const prompt = normalizeSchedulePrompt(input.prompt);
@@ -134,23 +425,47 @@ export async function createScheduledJob(
     };
   }
   const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  const days = firstRunDays(cadence);
-  const rows = await sql`
-    INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
-    VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
-            now() + (${days} || ' days')::interval)
-    RETURNING id, name, cadence, next_run_at
-  `;
+  // The day and time they named win over "one cadence step from now": that is the
+  // whole point of the columns in migration 0090. A job that named nothing is
+  // written exactly as before, so no existing shape changes.
+  const anchor = resolveAnchor(cadence, input.anchor);
+  const nextRunAt = anchor ? nextAnchoredRun(cadence, anchor) : null;
+  const rows = nextRunAt
+    ? await sql`
+        INSERT INTO buzzy_scheduled_jobs
+          (id, user_id, company_id, name, prompt, cadence, next_run_at,
+           day_of_week, day_of_month, at_minute, time_zone)
+        VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+                ${nextRunAt.toISOString()}::timestamptz,
+                ${anchor!.dayOfWeek}, ${anchor!.dayOfMonth}, ${anchor!.atMinute}, ${anchor!.timeZone})
+        RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
+      `
+    : await sql`
+        INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
+        VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+                now() + (${firstRunDays(cadence)} || ' days')::interval)
+        RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
+      `;
   const row = rows[0];
   return {
     ok: true,
-    job: { id: String(row.id), name: String(row.name), cadence: row.cadence as ScheduleCadence, nextRunAt: row.next_run_at },
+    job: {
+      id: String(row.id),
+      name: String(row.name),
+      cadence: row.cadence as ScheduleCadence,
+      nextRunAt: row.next_run_at,
+      dayOfWeek: row.day_of_week == null ? null : Number(row.day_of_week),
+      dayOfMonth: row.day_of_month == null ? null : Number(row.day_of_month),
+      atMinute: row.at_minute == null ? null : Number(row.at_minute),
+      timeZone: row.time_zone == null ? null : String(row.time_zone),
+    },
   };
 }
 
 export async function listScheduledJobs(sql: any, userId: string): Promise<ScheduledJobRow[]> {
   return (await sql`
-    SELECT id, name, prompt, cadence, next_run_at, last_result, enabled
+    SELECT id, name, prompt, cadence, next_run_at, last_result, enabled,
+           day_of_week, day_of_month, at_minute, time_zone
     FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
     ORDER BY created_at DESC LIMIT ${SCHEDULE_LIST_MAX}
   `) as ScheduledJobRow[];
