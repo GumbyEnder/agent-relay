@@ -2947,6 +2947,12 @@
       // whole sum was skipped off a phone — read as a top edge it leaves 120px of height.
       var bar = tr && tr.width > tr.height;
       var top = bar && tr.bottom > b.top ? Math.min(tr.bottom, b.bottom) - b.top : 0;
+      // A RAIL on the left takes width instead (#632-a). Dropping the phone gate put the
+      // room's left edge back at pad, so a card panned out of sight came back to x=8 with
+      // the rail over its first 58px and the start of every bubble (buzzygrok, signed-in
+      // QA of b4850cb6, 2026-12-05). The rail is inside the canvas, not a sibling of it.
+      var rail = tr && !bar && tr.right > b.left && tr.bottom > b.top && tr.top < b.bottom;
+      var left = rail ? Math.min(tr.right, b.right) - b.left + pad : pad;
       var vw = Math.min(b.width, Math.max(0, window.innerWidth - b.left));
       var vh = Math.min(b.height, Math.max(0, window.innerHeight - b.top));
       // The settings dock (#bzDock: the gear and the live-mic pill, built by nav.js at the
@@ -2958,12 +2964,20 @@
       var dock = document.getElementById("bzDock");
       var dr = dock && dock.getBoundingClientRect();
       if (dr && dr.height > 0 && dr.top > b.top) vh = Math.min(vh, dr.top - b.top);
+      // The zoom bar sits over the board's bottom-right corner. It is not room either, but
+      // subtracting its whole strip would shorten every card; keepChatInView() steps a card
+      // left of it instead, and only when the card would actually land under it.
+      var zr = typeof zoom !== "undefined" && zoom && zoom.getBoundingClientRect ? zoom.getBoundingClientRect() : null;
+      var zoomBar = zr && zr.width > 0 && zr.height > 0 && zr.bottom > b.top && zr.top < b.bottom
+        ? { l: zr.left - b.left, r: zr.right - b.left, t: zr.top - b.top, b: zr.bottom - b.top }
+        : null;
       return {
         z: z, pad: pad,
-        l: pad, t: top + pad,
+        l: left, t: top + pad,
         r: vw - pad, b: vh - pad,
-        w: Math.max(120, Math.floor((vw - pad * 2) / z)),
-        h: Math.max(120, Math.floor((vh - top - pad * 2) / z))
+        w: Math.max(120, Math.floor((vw - left - pad) / z)),
+        h: Math.max(120, Math.floor((vh - top - pad * 2) / z)),
+        zoomBar: zoomBar
       };
     }
     // The conversation card, back inside what the screen can see — on a phone, and on a desk
@@ -2984,11 +2998,20 @@
       var sx = c.x * room.z + view.x, sy = c.y * room.z + view.y;
       var nx = Math.min(Math.max(sx, room.l), Math.max(room.l, room.r - w));
       var ny = Math.min(Math.max(sy, room.t), Math.max(room.t, room.b - h));
-      if (Math.abs(nx - sx) < 1 && Math.abs(ny - sy) < 1) return;
+      // The zoom bar (#632-a). A card that would land under it goes to its left: a card
+      // tall enough to reach the bar is taller than the strip above it, and left is the
+      // side of the board the card came from. A card that misses the bar does not move.
+      var zb = room.zoomBar;
+      if (zb && nx < zb.r && nx + w > zb.l && ny < zb.b && ny + h > zb.t) nx = Math.max(room.l, zb.l - w);
+      if (Math.abs(nx - sx) < 1 && Math.abs(ny - sy) < 1) { checkLost(); return; }
       c.x = Math.round((nx - view.x) / room.z);
       c.y = Math.round((ny - view.y) / room.z);
       place(c);
       persist();
+      // The card is where it can be read again, so "Your card is out of sight" has to go.
+      // It used to stay up until the next pan or zoom, because place() never redraws the
+      // view and only applyView() asked (#632-a).
+      checkLost();
     }
     function sizeChat(c, n) {
       if (!n) return;

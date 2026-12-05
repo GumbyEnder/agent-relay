@@ -158,6 +158,74 @@ for (const [width, height] of [[360, 844], [390, 844], [430, 844], [1280, 900], 
     check("[1280x900] desktop keeps the 360x480 card", card.width === 360 && card.height === 480, `${card.width}x${card.height}`);
   }
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-phone-reply-${width}x${height}.png` });
+
+  // #632-a (buzzygrok, signed-in QA of b4850cb6): with the desk gate gone, a card panned
+  // out of sight came back to the room's left padding — under the vertical tool rail when
+  // it was lost to the left — or under the zoom bar when it was lost to the right, and the
+  // "out of sight" pill stayed up after it was back.
+  // Both directions are the same defect, so both are measured. A reply is reproduced the
+  // way voice-stage makes one: the transcript gains a bubble and the page's own
+  // conversation() runs, which is the call sync() makes on every transcript change.
+  if (width === 1280) {
+    for (const dir of [-1, 1]) {
+      const at = await page.evaluate(() => {
+        const c = document.querySelector("#obBoard .wb-canvas") || document.querySelector(".wb-canvas");
+        const r = c.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width * 0.5), y: Math.round(r.top + r.height * 0.4) };
+      });
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down({ button: "middle" });
+      for (let i = 1; i <= 12; i++) await page.mouse.move(at.x + Math.round((dir * 1600 * i) / 12), at.y + Math.round((120 * i) / 12));
+      await page.mouse.up({ button: "middle" });
+      await page.waitForTimeout(2000);   // past the 1.5s "their fingers, their view" guard
+      const away = await page.evaluate(() => {
+        const thread = document.getElementById("talkWsThread");
+        const card = (thread.closest(".wb-card") || thread).getBoundingClientRect();
+        const pill = document.querySelector(".wb-lost");
+        return { card: { left: Math.round(card.left), right: Math.round(card.right) }, vw: innerWidth, pill: !!pill && !pill.hidden };
+      });
+      check(`[${width}x${height} lost ${dir < 0 ? "left" : "right"}] the pan actually lost the card`,
+        away.card.right < 0 || away.card.left > away.vw, `card ${JSON.stringify(away.card)} vs 0..${away.vw}`);
+      check(`[${width}x${height} lost ${dir < 0 ? "left" : "right"}] the out-of-sight pill is up while the card is lost`,
+        away.pill, "pill hidden");
+      await page.evaluate(() => {
+        const thread = document.getElementById("talkWsThread");
+        const d = document.createElement("div");
+        d.className = "bubble";
+        d.textContent = "A reply landed while the board was panned away from the card.";
+        thread.appendChild(d);
+        const b = window.BeeZillaWhiteboard.current();
+        if (b && b.conversation) b.conversation();   // what voice-stage's sync() does
+      });
+      await page.waitForTimeout(500);
+      const back = await page.evaluate(() => {
+        const canvas = document.querySelector("#obBoard .wb-canvas") || document.querySelector(".wb-canvas");
+        const thread = document.getElementById("talkWsThread");
+        const cardEl = thread.closest(".wb-card") || thread;
+        const tools = (canvas.parentElement || canvas).querySelector(".wb-toolbar");
+        const zoom = document.querySelector(".wb-zoom");
+        const pill = document.querySelector(".wb-lost");
+        const b = (x) => {
+          if (!x) return null;
+          const r = x.getBoundingClientRect();
+          return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
+        };
+        return { card: b(cardEl), tools: b(tools), zoom: b(zoom), pill: pill ? !pill.hidden : false, vw: innerWidth, vh: innerHeight };
+      });
+      const ov = (a, b) => !!(a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
+      const tag = `[${width}x${height} lost ${dir < 0 ? "left" : "right"}]`;
+      check(`${tag} after a reply the card is clear of the rail`, !ov(back.card, back.tools),
+        `card ${JSON.stringify(back.card)} rail ${JSON.stringify(back.tools)}`);
+      check(`${tag} after a reply the card is clear of the zoom bar`, !ov(back.card, back.zoom),
+        `card ${JSON.stringify(back.card)} zoom ${JSON.stringify(back.zoom)}`);
+      check(`${tag} after a reply the card is back on screen`,
+        back.card.left >= -1 && back.card.right <= back.vw + 1 && back.card.top >= -1 && back.card.bottom <= back.vh + 1,
+        `card ${JSON.stringify(back.card)} vs ${back.vw}x${back.vh}`);
+      check(`${tag} the out-of-sight pill clears once the card is back`, !back.pill, "pill still up");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-632a-${width}x${height}-${dir < 0 ? "left" : "right"}.png` });
+    }
+  }
+
   await page.close();
 }
 
