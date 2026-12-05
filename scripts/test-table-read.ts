@@ -225,6 +225,7 @@ async function main() {
   ]) check(`asks: ${yes}`, asksToReadTable(yes) === true);
   for (const no of [
     "make me a spreadsheet of the quotes",
+    "save it in a spreadsheet",
     "put a table on the board",
     "render a sheet with three columns",
     "send the sheet to my accountant",

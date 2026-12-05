@@ -411,7 +411,7 @@ export const READ_TABLE_TOOL = {
       properties: {
         ref: {
           type: "string",
-          description: "The file's name as the person said it, or its numeric asset id.",
+          description: "The file's exact stored name (or its numeric asset id). Use the name as it appears in the Library; if you are unsure, ask which file.",
         },
       },
       required: ["ref"],
@@ -428,7 +428,7 @@ export const READ_TABLE_TOOL = {
 export function asksToReadTable(message: string): boolean {
   const m = String(message || "").trim();
   if (!m) return false;
-  if (/^\s*(?:make|create|render|draw|build|generate|export|add|put)\b/i.test(m)) return false;
+  if (/^\s*(?:make|create|render|draw|build|generate|export|add|put|save|store|keep)\b/i.test(m)) return false;
   if (!/\b(?:csv|xlsx|xls|spreadsheet|sheet|table)\b/i.test(m)) return false;
   if (/\b(?:per\s+my|according\s+to)\b/i.test(m)) return true;
   return /\b(?:read|open|look\s+at|check|parse|from|in|what(?:'s|\s+is)?\s+(?:in|on)|how\s+many|total|column|row|header|cell|value)\b/i.test(m);
