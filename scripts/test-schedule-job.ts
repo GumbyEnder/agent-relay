@@ -97,6 +97,16 @@ async function main() {
     "remind me weekly to check the invoices",
     "schedule a weekly job to check the invoices",
     "draft the update weekly please",
+    // CR-38d: a cadence whose subject ASKS is not a narrated habit, and a
+    // delivery verb plus a cadence adjective is a standing order even though the
+    // cadence never closes its clause. Both used to fall through the tighter
+    // detector, so the tool never reached chat and the model could promise a job
+    // that was never created.
+    "Every Monday I want you to draft the status update",
+    "Each morning I need a summary of my inbox",
+    "Send me a weekly summary of invoices",
+    "Give me a daily digest of new tickets",
+    "I'd like you to send me a monthly report on spend",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
@@ -131,6 +141,12 @@ async function main() {
     "remove the Friday slide",
     "delete the Monday notes",
     "every Monday I write my weekly report",
+    // CR-38d guards — the same words must not over-fire: a habit in the first
+    // person, a document that already exists, and the person's own task.
+    "Every Monday I want to file the report",
+    "each week I need to chase the supplier",
+    "give me the weekly report",
+    "send me the report when it is ready",
     "hello",
     "",
   ];
