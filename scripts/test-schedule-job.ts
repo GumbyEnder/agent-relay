@@ -46,7 +46,10 @@ import { getSql } from "@/lib/db";
 import {
   SCHEDULE_DRAFT_NOTE,
   asksToManageSchedule,
+  claimsScheduledJob,
+  claimsScheduledJobStrict,
   manageSchedule,
+  repairScheduleReply,
 } from "@/lib/buzzy/scheduleJob";
 import {
   SCHEDULE_NAME_MAX,
@@ -102,11 +105,14 @@ async function main() {
     // cadence never closes its clause. Both used to fall through the tighter
     // detector, so the tool never reached chat and the model could promise a job
     // that was never created.
-    "Every Monday I want you to draft the status update",
+    "Every Monday I want you to draft the status update.",
     "Each morning I need a summary of my inbox",
-    "Send me a weekly summary of invoices",
-    "Give me a daily digest of new tickets",
+    "Each week I need you to send the board a progress report.",
+    "Every Monday I want a status update in my inbox.",
+    "Send me a weekly summary of invoices.",
+    "Give me a daily digest of new tickets.",
     "I'd like you to send me a monthly report on spend",
+    "Give me a digest of new tickets every morning.",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
@@ -145,8 +151,11 @@ async function main() {
     // person, a document that already exists, and the person's own task.
     "Every Monday I want to file the report",
     "each week I need to chase the supplier",
+    "Every Monday I need to take the kids to school.",
     "give me the weekly report",
+    "Send me the weekly report.",
     "send me the report when it is ready",
+    "Give me a summary of the invoices.",
     "hello",
     "",
   ];
@@ -164,6 +173,67 @@ async function main() {
   check("a missing cadence is null", normalizeCadence(undefined) === null && normalizeCadence("  ") === null);
   check("a name is one line and bounded", normalizeScheduleName("  Monday\n  invoices  ") === "Monday invoices" && normalizeScheduleName("x".repeat(200)).length === SCHEDULE_NAME_MAX);
 
+  // ── 1c. the reply must match the store (CR-38d) ───────────────────────
+  // The live #626 failure, verbatim: the detector never fired, no row was
+  // written, and the reply still promised a job. Both halves are pinned here.
+  const falseClaim =
+    "I have scheduled a recurring task to draft your weekly status update every Monday morning. " +
+    "It will be ready for your review and final approval.";
+  check("the live false claim is recognised", claimsScheduledJob(falseClaim));
+  const repaired = repairScheduleReply(falseClaim, { created: null });
+  check("a claim with no row is removed", !claimsScheduledJob(repaired) && !/I have scheduled/i.test(repaired), repaired);
+  check("and the reply says nothing was created", /nothing was created/i.test(repaired), repaired);
+  check("an honest refusal is untouched", repairScheduleReply("I couldn't schedule that — which cadence do you want: daily, weekly or monthly?", { created: null }) === "I couldn't schedule that — which cadence do you want: daily, weekly or monthly?");
+  check("ordinary chat is untouched", repairScheduleReply("Here is the summary you asked for.", { created: null }) === "Here is the summary you asked for.");
+  check("an ordinary task list is not a scheduling claim", !claimsScheduledJob("I added a task to my list of things to do."));
+  check("the person's own diary is not a scheduling claim", !claimsScheduledJob("We scheduled the launch for Monday."));
+  const createdLine = repairScheduleReply("Each run lands as a draft for your review; nothing is sent.", {
+    created: { name: "Monday status update", cadence: "weekly", nextRunAt: "2026-12-12T09:00:00.000Z" },
+  });
+  check(
+    "a created job is named with its cadence and first run",
+    /Scheduled "Monday status update"/.test(createdLine) && /every week/.test(createdLine) && /first run 2026-12-12/.test(createdLine),
+    createdLine,
+  );
+  check("the draft contract is kept once", (createdLine.match(/Each run lands as a draft/g) ?? []).length === 1, createdLine);
+  const wrongCadence = repairScheduleReply("I've created a daily job called Monday status update.", {
+    created: { name: "Monday status update", cadence: "weekly", nextRunAt: null },
+  });
+  check("the model's wrong cadence is replaced by the row", /every week/.test(wrongCadence) && !/\bdaily\b/i.test(wrongCadence), wrongCadence);
+  const listAnswer = "Your Monday reminder is scheduled weekly; your daily digest is scheduled every morning.";
+  check("a list answer about existing rows is left alone", repairScheduleReply(listAnswer, { created: null, action: "list" }) === listAnswer);
+  check("a list answer would otherwise look like a claim", claimsScheduledJob(listAnswer));
+
+  // ── 1d. an ordinary deliverable is not a scheduling claim (CR-38d fix) ──
+  // QA of 3d039b13: the guard ran on EVERY chat turn, so a bare cadence
+  // adjective or "reminder" in a normal reply was rewritten as a refusal.
+  const ordinary = [
+    "I've created your weekly report.",
+    "I've made a daily summary of your inbox.",
+    "I've added a reminder to the card.",
+  ];
+  for (const line of ordinary) {
+    check(`ordinary deliverable untouched: ${JSON.stringify(line)}`, repairScheduleReply(line, { created: null }) === line);
+    check(`and it is not strict-claimed: ${JSON.stringify(line)}`, !claimsScheduledJobStrict(line));
+    // The loose match still fires here — that is exactly why the no-row branch
+    // must not use it on a turn that did not ask to schedule.
+    check(`the loose match is what misfired: ${JSON.stringify(line)}`, claimsScheduledJob(line));
+  }
+  // The live false claim and the 13321 wording stay caught without any ask flag.
+  const liveClaim =
+    "I have scheduled a recurring task to draft your weekly status update every Monday morning. " +
+    "It will be ready for your review and final approval.";
+  const setClaim = "I have set a recurring task to check the invoices every Monday.";
+  for (const line of [liveClaim, setClaim]) {
+    check(`a real recurring claim is recognised: ${JSON.stringify(line)}`, claimsScheduledJobStrict(line));
+    const fixed = repairScheduleReply(line, { created: null });
+    check(`a real recurring claim is still removed: ${JSON.stringify(line)}`, !claimsScheduledJob(fixed) && /nothing was created/i.test(fixed), fixed);
+  }
+  // A turn that DID ask to schedule keeps the loose match: the model promised a
+  // weekly job and no row was written.
+  const askTurn = repairScheduleReply("I've created your weekly reminder.", { created: null, scheduleJobAsk: true });
+  check("a schedule ask with no row still loses the claim", /nothing was created/i.test(askTurn), askTurn);
+
   // ── 2. policy ─────────────────────────────────────────────────────────
   const pol = policyFor("schedule_job");
   check("the tool is registered", !!pol);
@@ -179,7 +249,7 @@ async function main() {
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts imports the module", /import \{ asksToManageSchedule, manageSchedule \} from "\.\/scheduleJob"/.test(serverSrc));
+  check("server.ts imports the module", /import \{ asksToManageSchedule, manageSchedule, repairScheduleReply \} from "\.\/scheduleJob"/.test(serverSrc));
   check("the ask is computed once, before one mode decides", /const scheduleJobAsk = asksToManageSchedule\(message\)/.test(serverSrc) && serverSrc.indexOf("const scheduleJobAsk =") < serverSrc.indexOf("const decided = nextStep(savedStep"));
   // CR-39 added runFlowAsk to the same expression: a turn that names a saved flow to run is
   // also a go, so the "questions first?" choice is never offered for it either.
@@ -200,6 +270,16 @@ async function main() {
   // refusalWithData says it plainly and carries the candidates (test-refusal-data.ts);
   // this pins that the executor goes through it rather than building the text by hand.
   check("a refusal is spoken through refusalWithData", /refusalWithData\(\s*"schedule_job"/.test(branch));
+  // CR-38d: the row the tool created is the only fact the reply guard trusts, and
+  // the guard runs before the generic delivery claim check (which otherwise reads
+  // "I've created …" as a false Library claim and leaves only the trailer).
+  check("the created row is captured for the reply guard", /done\.action === "create"[\s\S]{0,160}scheduledJobCreated = \{ name: done\.job\.name, cadence: done\.job\.cadence, nextRunAt: done\.job\.nextRunAt \}/.test(branch), branch.slice(0, 200));
+  check("the reply is settled against the store", /repairScheduleReply\(finalReply, \{[\s\S]{0,120}created: scheduledJobCreated,[\s\S]{0,80}action: scheduledJobAction,/.test(serverSrc));
+  // CR-38d fix: the guard is told whether the person asked to schedule, so a
+  // normal chat turn cannot have an ordinary deliverable rewritten as a refusal.
+  check("the guard is told whether this turn asked to schedule", /repairScheduleReply\(finalReply, \{[\s\S]{0,300}scheduleJobAsk,/.test(serverSrc));
+  check("the schedule action is recorded too", /scheduledJobAction = done\.action;/.test(branch));
+  check("the schedule guard runs before the delivery claim guard", serverSrc.indexOf("repairScheduleReply(finalReply") > -1 && serverSrc.indexOf("repairScheduleReply(finalReply") < serverSrc.indexOf("claimsDelivery(finalReply)"));
   check("the reply may never claim a send", /never say a reminder or message was sent/.test(branch));
   check("the prompt carries the rule", /const scheduleJobRule = scheduleJobAsk/.test(serverSrc) && /audioRule \+ scheduleRule \+ scheduleJobRule/.test(serverSrc));
   check("TOOL_ECHO carries the name", /TOOL_ECHO = \/[^\n]*schedule_job/.test(serverSrc));

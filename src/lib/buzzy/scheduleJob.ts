@@ -226,6 +226,143 @@ export function asksToManageSchedule(message: string): boolean {
   return false;
 }
 
+// ── The reply guard (CR-38d) ──────────────────────────────────────────────
+//
+// A scheduled job exists only if `schedule_job` returned a created row. QA of
+// #626 found both halves of the opposite:
+//   - "Every Monday I want you to draft the status update" never opened the tool
+//     (the narration rule ate the ask), yet the reply said "I have scheduled a
+//     recurring task … every Monday morning." No row existed.
+//   - When a job WAS created ("Remind me every Monday…"), the reply was only the
+//     draft trailer: the generic delivery guard read "I've created …" as a false
+//     Library claim and stripped the opening sentence.
+// So the reply is settled against the store, not the model's prose. A claim with
+// no row is removed and replaced with the truth; a row names itself in the reply
+// (name, cadence and first run), so "what and when" is always answered.
+
+/** Nouns that make a sentence about a job rather than an ordinary artefact. */
+const SCHEDULE_CLAIM = new RegExp(
+  [
+    // "I have scheduled / created / set up … a recurring job, a reminder, a weekly …"
+    // "set" alone is here for the 13321 wording "I have set a recurring task …".
+    "\\b(?:i|we)(?:'ve|’ve|\\s+have)?\\s+(?:now\\s+)?(?:scheduled|created|added|made|started|set\\b)[^.!?\\n]{0,100}\\b(?:reminders?|scheduled|recurring|repeating|weekly|daily|monthly|every\\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b",
+    // "Your weekly reminder has been set up", "the Monday job is scheduled"
+    "\\b(?:jobs?|tasks?|reminders?|schedule)\\b[^.!?\\n]{0,60}\\b(?:is|'s|’s|has\\s+been|was)\\s+(?:now\\s+)?(?:scheduled|set\\s+up|created|added|started|active)\\b",
+    // "It is now scheduled", "that has been set up"
+    "\\b(?:it|that|this)\\s+(?:is|'s|’s|has\\s+been)\\s+(?:now\\s+)?(?:scheduled|set\\s+up)\\b",
+  ].join("|"),
+  "i",
+);
+
+/** A denial or a failure is already the truth; never rewrite it as one. */
+const SCHEDULE_DENIAL =
+  /\b(?:can'?t|cannot|couldn'?t|didn'?t|doesn'?t|don'?t|haven'?t|hasn'?t|nothing|never|no\s+(?:job|task|reminder)|not|unable|wasn'?t|isn'?t)\b/i;
+
+/**
+ * The words that can only mean a standing job. A bare cadence adjective
+ * ("your weekly report", "a daily summary") or the noun "reminder" names an
+ * ordinary deliverable, so it is NOT evidence on its own — that reading turned
+ * "I've created your weekly report." into "I couldn't schedule that".
+ */
+const SCHEDULE_JOB_EVIDENCE =
+  /\b(?:scheduled|recurring|repeating|every\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i;
+
+/** True when some sentence of the reply says a job now exists. */
+export function claimsScheduledJob(text: string): boolean {
+  return String(text ?? "")
+    .split(/(?<=[.!?])\s+/)
+    .some((sentence) => SCHEDULE_CLAIM.test(sentence) && !SCHEDULE_DENIAL.test(sentence));
+}
+
+/**
+ * The narrower form used when the person did NOT ask to schedule anything
+ * (a normal chat turn). Same claim shape, but it must also carry a word that
+ * can only be a job: scheduled / recurring / repeating / "every <unit>".
+ */
+export function claimsScheduledJobStrict(text: string): boolean {
+  return String(text ?? "")
+    .split(/(?<=[.!?])\s+/)
+    .some(
+      (sentence) =>
+        SCHEDULE_CLAIM.test(sentence) && SCHEDULE_JOB_EVIDENCE.test(sentence) && !SCHEDULE_DENIAL.test(sentence),
+    );
+}
+
+function scheduleCadenceWords(cadence: string): string {
+  return cadence === "daily" ? "every day" : cadence === "monthly" ? "every month" : "every week";
+}
+
+/** The first run's calendar day (UTC — the store's own timestamptz). */
+function scheduleFirstRun(nextRunAt: unknown): string {
+  if (!nextRunAt) return "";
+  const at = nextRunAt instanceof Date ? nextRunAt : new Date(String(nextRunAt));
+  if (Number.isNaN(at.getTime())) return "";
+  return `, first run ${at.toISOString().slice(0, 10)}`;
+}
+
+export interface ScheduleTurnOutcome {
+  /** The row the tool actually created this turn, or null when it created none. */
+  created?: { name: string; cadence: string; nextRunAt?: unknown } | null;
+  /**
+   * The action the tool completed this turn. A list or cancel reply describes
+   * rows that already existed ("your Monday reminder is scheduled weekly"), so
+   * its scheduling sentences are not claims about this turn and are left alone.
+   */
+  action?: "create" | "list" | "cancel" | null;
+  /**
+   * Did the person's message ask to schedule anything? Only then is the loose
+   * claim match trusted for a no-row turn; an ordinary chat turn uses the strict
+   * match, so "I've created your weekly report." is not read as a scheduling
+   * claim and rewritten as a refusal.
+   */
+  scheduleJobAsk?: boolean;
+}
+
+/**
+ * Make the reply agree with the store.
+ *
+ * `created` present: the created row is stated exactly (the model's own sentence
+ * may name the wrong cadence, so any scheduling claim is replaced rather than
+ * trusted), and the draft contract is kept once.
+ * `created` absent: every sentence claiming a job was scheduled is removed; if
+ * nothing truthful survives, the reply says plainly that nothing was created.
+ * On a turn that never asked to schedule (`scheduleJobAsk` false), only a
+ * sentence that names a job outright — scheduled / recurring / repeating /
+ * "every <unit>" — counts, so an ordinary "I've created your weekly report" is
+ * not rewritten as a refusal.
+ * A reply that never claimed anything is returned untouched.
+ */
+export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome = {}): string {
+  const text = String(reply ?? "").trim();
+  const created = outcome.created ?? null;
+  const sentences = text ? text.split(/(?<=[.!?])\s+/) : [];
+  if (created) {
+    const line =
+      `Scheduled "${created.name}" — it repeats ${scheduleCadenceWords(created.cadence)}${scheduleFirstRun(created.nextRunAt)}. ` +
+      "Each run lands as a draft for your review; nothing is sent.";
+    const kept = sentences.filter(
+      (sentence) => !claimsScheduledJob(sentence) && !/\beach\s+run\s+(?:lands|produces|becomes)\b/i.test(sentence),
+    );
+    return [line, ...kept].join(" ").replace(/\s+/g, " ").trim();
+  }
+  if (!claimsScheduledJob(text)) return text;
+  // The loose match fires on any cadence adjective ("I've created your weekly
+  // report"), so on a turn that did not ask to schedule it is only trusted when
+  // the sentence also names a job outright. Otherwise the paraphrase is a normal
+  // deliverable, not a false scheduling claim.
+  const claims = outcome.scheduleJobAsk ? claimsScheduledJob : claimsScheduledJobStrict;
+  if (!claims(text)) return text;
+  // A list or a cancel speaks about rows that already exist; sentences such as
+  // "your Monday reminder is scheduled weekly" are the answer, not a claim that
+  // this turn created one.
+  if (outcome.action === "list" || outcome.action === "cancel") return text;
+  const kept = sentences.filter((sentence) => !claims(sentence));
+  const honest =
+    "I couldn't schedule that — nothing was created and nothing is repeating. " +
+    "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.";
+  return (kept.length ? kept.join(" ").replace(/\s+/g, " ").trim() + " " : "") + honest;
+}
+
 // ── The tool entry point ──────────────────────────────────────────────────
 
 export type ScheduleAction = "create" | "list" | "cancel";
