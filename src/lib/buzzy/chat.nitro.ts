@@ -106,6 +106,8 @@ import {
   getBrandKit,
   saveBrandKit,
   getBrandKitLogo,
+  brandForRender,
+  type RenderBrand,
 } from "./profile";
 import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
@@ -151,7 +153,7 @@ import {
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
-import { renderDocument } from "./artifact";
+import { renderVersionDocx } from "./artifact";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
@@ -4494,32 +4496,22 @@ export default defineEventHandler(async (event) => {
         });
       }
       if (format === "docx") {
-        // Map canonical text to the typed renderer: markdown-ish headings are
-        // sections, everything else is paragraphs. Unsupported shapes are a
-        // useful error, never a silent empty file (QA-11).
-        const sections: Array<{ heading: string; paragraphs: string[] }> = [];
-        let current: { heading: string; paragraphs: string[] } = { heading: title, paragraphs: [] };
-        let hasHeading = false;
-        for (const raw of text.split("\n")) {
-          const h = raw.match(/^#{1,3}\s+(.*)$/);
-          if (h && h[1].trim()) {
-            if (current.paragraphs.length || hasHeading) sections.push(current);
-            current = { heading: h[1], paragraphs: [] };
-            hasHeading = true;
-          } else if (raw.trim()) {
-            current.paragraphs.push(raw.trim());
-          }
+        // CR-45: the export is the file the person actually downloads from Talk,
+        // so it carries the saved brand kit as well as the job artifact does. A
+        // kit that cannot be read must never fail the export — no brand is the
+        // fallback, exactly like an account with no kit.
+        let exportBrand: RenderBrand | undefined;
+        try {
+          exportBrand = brandForRender(await getBrandKit(sql, user.id));
+        } catch {
+          exportBrand = undefined;
         }
-        sections.push(current);
-        const shaped = sections.filter((s) => s.paragraphs.length || hasHeading)
-          .map((s) => s.paragraphs.length ? s : { ...s, paragraphs: [s.heading] });
-        if (!shaped.length) {
-          setResponseStatus(event, 422);
-          return { error: "That version has no readable text to put in a Word file — download the Markdown instead.", code: "empty_document" };
-        }
-        const rendered = await renderDocument({ title, sections: shaped }, { whole: true });
+        const rendered = await renderVersionDocx(title, text, exportBrand);
         if (!rendered.ok || !rendered.bytes) {
           setResponseStatus(event, 422);
+          if (rendered.error === "empty_document") {
+            return { error: "That version has no readable text to put in a Word file — download the Markdown instead.", code: "empty_document" };
+          }
           return { error: rendered.error ?? "The Word render failed — the Markdown download still works.", code: "render_failed" };
         }
         return new Response(rendered.bytes as unknown as BodyInit, {

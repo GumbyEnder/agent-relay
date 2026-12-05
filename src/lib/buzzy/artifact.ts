@@ -213,6 +213,47 @@ export async function renderDocument(
   }
 }
 
+/**
+ * A stored version's text as a Word file — the `/api/buzzy/documents/:id?format=docx`
+ * export the person downloads from Talk (BZ-F020).
+ *
+ * This lives beside `renderDocument` rather than inline in the route so the exact
+ * shape the export produces is the shape a test can call: `#`/`##`/`###` lines
+ * become section headings, every other non-empty line is a paragraph.
+ *
+ * The saved brand kit is applied here too (CR-45). The job artifact was the only
+ * branded file, and it is approval-gated; the export is the file people actually
+ * download, so a kit that stopped at the artifact is a kit they never see.
+ */
+export async function renderVersionDocx(
+  title: string,
+  text: string,
+  brand?: DocumentBrand,
+): Promise<RenderResult> {
+  // Map canonical text to the typed renderer: markdown-ish headings are
+  // sections, everything else is paragraphs. Unsupported shapes are a useful
+  // error, never a silent empty file (QA-11).
+  const sections: Array<{ heading: string; paragraphs: string[] }> = [];
+  let current: { heading: string; paragraphs: string[] } = { heading: title, paragraphs: [] };
+  let hasHeading = false;
+  for (const raw of text.split("\n")) {
+    const h = raw.match(/^#{1,3}\s+(.*)$/);
+    if (h && h[1].trim()) {
+      if (current.paragraphs.length || hasHeading) sections.push(current);
+      current = { heading: h[1], paragraphs: [] };
+      hasHeading = true;
+    } else if (raw.trim()) {
+      current.paragraphs.push(raw.trim());
+    }
+  }
+  sections.push(current);
+  const shaped = sections
+    .filter((s) => s.paragraphs.length || hasHeading)
+    .map((s) => (s.paragraphs.length ? s : { ...s, paragraphs: [s.heading] }));
+  if (!shaped.length) return { ok: false, error: "empty_document" };
+  return renderDocument({ title, sections: shaped }, { whole: true, brand });
+}
+
 /** JSON schema for the render_document tool (passed to chatCompletionFull). */
 export const RENDER_DOCUMENT_TOOL = {
   type: "function",

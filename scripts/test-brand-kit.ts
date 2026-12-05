@@ -31,7 +31,7 @@ import {
   EMPTY_BRAND_KIT,
   type BrandKit,
 } from "../src/lib/buzzy/profile";
-import { renderDocument } from "../src/lib/buzzy/artifact";
+import { renderDocument, renderVersionDocx } from "../src/lib/buzzy/artifact";
 
 let pass = 0;
 let fail = 0;
@@ -283,6 +283,47 @@ async function partText(bytes: Uint8Array, name: string): Promise<string> {
       "the body text is unchanged:",
     );
     truthy((await stableParts(branded.bytes!)) !== (await stableParts(plain.bytes!)), "the branded file is a different file");
+  });
+
+  await ok("the docx export of a saved version carries the kit (Talk's Download link)", async () => {
+    // The exact QA case from room 13696: save #a1b2c3 + #123abc, Merriweather
+    // headings and Georgia body, then download a document made after that save.
+    // This is the same function the /api/buzzy/documents/:id?format=docx route
+    // calls — the route used to re-render with no brand, so the export was
+    // byte-identical to an un-branded file while the (approval-gated) job
+    // artifact was branded.
+    const saved = await saveBrandKit(sql, userA, {
+      colors: ["#a1b2c3", "#123abc"],
+      headingFont: "Merriweather",
+      bodyFont: "Georgia",
+    });
+    if (!saved.ok) throw new Error(saved.error);
+    const brand = brandForRender(await getBrandKit(sql, userA));
+    const versionText = "# What we are doing next\n\nA paragraph of body text.\n";
+    const exported = await renderVersionDocx("Quarterly plan", versionText, brand);
+    truthy(exported.ok, exported.ok ? "" : `the export renders: ${exported.error}`);
+    const styles = await partText(exported.bytes!, "word/styles.xml");
+    truthy(/a1b2c3/i.test(styles), "the title colour is in the export");
+    truthy(/123abc/i.test(styles), "the heading colour is in the export");
+    truthy(/Merriweather/.test(styles), "the heading font is in the export");
+    truthy(/Georgia/.test(styles), "the body font is in the export");
+    // No kit saved: the export is the un-branded file it always was.
+    const plain = await renderVersionDocx("Quarterly plan", versionText);
+    truthy(plain.ok, "the un-branded export renders");
+    truthy(
+      !/a1b2c3|123abc|Merriweather/i.test(await partText(plain.bytes!, "word/styles.xml")),
+      "no brand leaks into an export on an account with no kit",
+    );
+    // Put the fuller kit back for the clearing test at the end.
+    const back = await saveBrandKit(sql, userA, {
+      logoAssetId: logoA,
+      colors: ["#1F6FEB", "#E8622C", "#101010"],
+      headingFont: "Georgia",
+      bodyFont: "Inter",
+      voice: "Warm and plain.",
+    });
+    if (!back.ok) throw new Error(back.error);
+    savedKit = back.kit;
   });
 
   await ok("a font-only kit still styles headings (not thrown away)", async () => {
