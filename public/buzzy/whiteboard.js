@@ -2920,10 +2920,72 @@
     // bigger"). Its size is part of the card, so it is saved with the board, goes through
     // undo, and a double-click on a strip puts it back at 360 x 480.
     var CHAT_MIN_W = 260, CHAT_MIN_H = 220;
+    // A phone board is narrower than the conversation's desk width, and the card lives in
+    // board coordinates: at 360/390/430 a new reply landed right of the viewport and half
+    // behind the tool row, so reading it meant panning the board (buzzygrok, 2026-12-04).
+    // Two rules fix that, and both are the board's own business (c.w/c.h still hold what
+    // the person pulled them to): the card never draws larger than the part of the board
+    // on screen, and a reply puts it back where it can be read.
+    var PHONE_BOARD = 560;                  // canvas width at or below this is a phone board
+    function phoneBoard() {
+      var r = canvas.getBoundingClientRect();
+      return r.width > 0 && r.width <= PHONE_BOARD;
+    }
+    // Where a card may sit, in CANVAS pixels — the space c.x/c.y are already in (a card
+    // is drawn at c.x * z + view.x inside the canvas, never in viewport pixels). Two
+    // edges are not the canvas's own: the palette (.wb-toolbar) is a sibling above the
+    // canvas in .wb-body, and on a phone the canvas runs past the fold, so only the part
+    // of it on screen is room. Getting this wrong is how a "fix" put the card below the
+    // visible board instead of in it.
+    function chatRoom() {
+      var b = canvas.getBoundingClientRect();
+      var z = view.z > 0 ? view.z : 1;
+      var pad = 8;
+      var tools = canvas.parentElement && canvas.parentElement.querySelector(".wb-toolbar");
+      var tr = tools && tools.getBoundingClientRect();
+      var top = tr && tr.bottom > b.top ? Math.min(tr.bottom, b.bottom) - b.top : 0;
+      var vw = Math.min(b.width, Math.max(0, window.innerWidth - b.left));
+      var vh = Math.min(b.height, Math.max(0, window.innerHeight - b.top));
+      return {
+        z: z, pad: pad,
+        l: pad, t: top + pad,
+        r: vw - pad, b: vh - pad,
+        w: Math.max(120, Math.floor((vw - pad * 2) / z)),
+        h: Math.max(120, Math.floor((vh - top - pad * 2) / z))
+      };
+    }
+    // The conversation card, back inside what a phone can see. Room is made by moving the
+    // card, never by panning the board (the person's view stays put); the view is left
+    // alone while they are steering it. A desk board is not touched: there the card fits
+    // where it is and reveal() pans for new work.
+    function keepChatInView(c) {
+      var n = nodes[c.id];
+      if (!n || !phoneBoard()) return;
+      var room = chatRoom();
+      if (room.r <= room.l || room.b <= room.t) return;
+      sizeChat(c, n);
+      var w = n.offsetWidth * room.z, h = n.offsetHeight * room.z;
+      if (w > room.r - room.l || h > room.b - room.t) return;   // cannot fit at this zoom
+      if (steeredAt && Date.now() - steeredAt < 1500) return;   // their fingers, their view
+      var sx = c.x * room.z + view.x, sy = c.y * room.z + view.y;
+      var nx = Math.min(Math.max(sx, room.l), Math.max(room.l, room.r - w));
+      var ny = Math.min(Math.max(sy, room.t), Math.max(room.t, room.b - h));
+      if (Math.abs(nx - sx) < 1 && Math.abs(ny - sy) < 1) return;
+      c.x = Math.round((nx - view.x) / room.z);
+      c.y = Math.round((ny - view.y) / room.z);
+      place(c);
+      persist();
+    }
     function sizeChat(c, n) {
       if (!n) return;
-      n.style.width = Number(c.w) > 0 ? Math.max(CHAT_MIN_W, Math.round(Number(c.w))) + "px" : "";
-      n.style.height = Number(c.h) > 0 ? Math.max(CHAT_MIN_H, Math.round(Number(c.h))) + "px" : "";
+      var w = Number(c.w) > 0 ? Math.max(CHAT_MIN_W, Math.round(Number(c.w))) : 360;
+      var h = Number(c.h) > 0 ? Math.max(CHAT_MIN_H, Math.round(Number(c.h))) : 480;
+      if (phoneBoard()) {                   // a phone: what is on screen is the limit, not the desk
+        var room = chatRoom();
+        if (room.r > room.l) { w = Math.min(w, room.w); h = Math.min(h, room.h); }
+      }
+      n.style.width = w + "px";
+      n.style.height = h + "px";
       if (n.bzSized) return;
       n.bzSized = true;
       // While it is pulled, the board is busy like it is for any drag: an update from the
@@ -6313,6 +6375,9 @@
         if (c) {
           var nb = nodes[c.id] && nodes[c.id].querySelector(".wb-chat-body");
           if (nb && side.parentNode !== nb) nb.appendChild(side);
+          // A reply just landed (voice-stage syncs on every bubble): on a phone board put
+          // the card back where it can be read before anyone has to pan for it.
+          keepChatInView(c);
           return true;
         }
         var r = canvas.getBoundingClientRect();
@@ -6327,6 +6392,7 @@
         // must not move the view out from under it (the steps follow on its right).
         if (made) state.viewSet = true;
         if (made && b) reveal(made);
+        if (made) keepChatInView(made);
         return !!made;
       },
       /** A drop that landed somewhere else (the drop strip): onto a free spot in view. */
