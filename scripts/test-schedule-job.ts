@@ -113,6 +113,11 @@ async function main() {
     "Give me a daily digest of new tickets.",
     "I'd like you to send me a monthly report on spend",
     "Give me a digest of new tickets every morning.",
+    // CR-38e: the contraction carries no space after the subject, so this was
+    // read as narration ("every Monday I write…") and never opened the tool —
+    // the model promised the job in prose with no row behind it.
+    "Every Monday I'd like you to draft the status update.",
+    "Every Monday I’d like you to draft the status update.",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
@@ -233,6 +238,38 @@ async function main() {
   // weekly job and no row was written.
   const askTurn = repairScheduleReply("I've created your weekly reminder.", { created: null, scheduleJobAsk: true });
   check("a schedule ask with no row still loses the claim", /nothing was created/i.test(askTurn), askTurn);
+
+  // ── 1e. the whole claim goes, not just its head (CR-38e) ──────────────
+  // Live f8870b96, verbatim shape: the sentence split fell on "Corp." and left
+  // "every Monday morning. The draft will … ready for your review" promising the
+  // job, with the honest line glued on and no full stop.
+  const CORP_CLAIM =
+    "I've scheduled your weekly status update for SKYX Platforms Corp. every Monday morning. " +
+    "The draft will focus on progress regarding the ceiling plug-in safety standard and will be ready for your review";
+  const HONEST_LINE =
+    "I couldn't schedule that — nothing was created and nothing is repeating. " +
+    "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.";
+  for (const ask of [true, false]) {
+    const fixed = repairScheduleReply(CORP_CLAIM, { created: null, scheduleJobAsk: ask });
+    check(`the tail of an abbreviated claim does not survive (ask=${ask})`, !/every Monday morning/i.test(fixed), fixed);
+    check(`a leftover draft promise does not survive (ask=${ask})`, !/The draft will/i.test(fixed), fixed);
+    check(`the honest line stands alone and is punctuated (ask=${ask})`, fixed === HONEST_LINE, fixed);
+  }
+  // The abbreviation is only a split problem: the claim is still caught.
+  check("a claim containing an abbreviation is still a strict claim", claimsScheduledJobStrict(CORP_CLAIM));
+
+  // ── 1f. the draft trailer is stated once, whatever wording the model used ──
+  const trailerTurn = repairScheduleReply(
+    "Scheduled it for you. Each run will produce a draft in your approval queue; nothing is sent.",
+    { created: { name: "Monday status update", cadence: "weekly", nextRunAt: null }, action: "create" },
+  );
+  check(
+    "the draft trailer appears exactly once",
+    (trailerTurn.match(/nothing is sent/gi) || []).length === 1,
+    trailerTurn,
+  );
+  check("the create reply still leads with the row", trailerTurn.startsWith('Scheduled "Monday status update"'), trailerTurn);
+  check("and it still says when it repeats", /every week/.test(trailerTurn), trailerTurn);
 
   // ── 2. policy ─────────────────────────────────────────────────────────
   const pol = policyFor("schedule_job");
