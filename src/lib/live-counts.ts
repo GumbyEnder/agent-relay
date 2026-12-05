@@ -88,3 +88,54 @@ export function countLiveAgents(
   }
   return n;
 }
+
+/**
+ * Board ids a board scope covers: one board → its id and slug; all boards →
+ * every id and slug in the catalog.
+ *
+ * The catalog is the caller's readable boards, i.e. the same allow-list the
+ * server counts with. Pass it for All boards; an empty catalog means an empty
+ * scope, not "unrestricted" — the fleet list also carries agents that belong
+ * to no board at all.
+ */
+export function scopeBoardIds(
+  boards: readonly { id: string; slug?: string | null }[],
+  projectId?: string | null,
+): string[] {
+  const ids: string[] = [];
+  const add = (id: string | null | undefined) => {
+    if (id && !ids.includes(id)) ids.push(id);
+  };
+  if (projectId) {
+    add(projectId);
+    const board = boards.find((b) => b.id === projectId || b.slug === projectId);
+    add(board?.slug);
+    return ids;
+  }
+  for (const b of boards) {
+    add(b.id);
+    add(b.slug);
+  }
+  return ids;
+}
+
+/**
+ * Live agents on a known set of boards. Unlike countLiveAgents, an empty set
+ * counts zero, so an account whose catalog has not loaded (or has no readable
+ * boards) cannot fall back to every registered agent.
+ */
+export function countLiveAgentsOnBoards(
+  agents: readonly LiveAgentRef[],
+  boardIds: readonly string[],
+  missionIds?: ReadonlySet<string> | null,
+): number {
+  if (!boardIds.length) return 0;
+  const ids = new Set(boardIds);
+  let n = 0;
+  for (const a of agents) {
+    if (a.isDemo) continue;
+    if (a.status === "offline") continue;
+    if (agentIsOnBoard(a, ids, missionIds ?? null)) n += 1;
+  }
+  return n;
+}

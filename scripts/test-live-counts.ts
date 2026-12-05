@@ -13,7 +13,12 @@ process.env.AGENT_RELAY_HUMAN_AUTH = "1";
 
 import { durableBoard, ensureBoardReady } from "../src/lib/board-store.server";
 import { handleAgentApiRequest } from "../src/lib/agent-api.server";
-import { laneCounts } from "../src/lib/live-counts";
+import {
+  countLiveAgents,
+  countLiveAgentsOnBoards,
+  laneCounts,
+  scopeBoardIds,
+} from "../src/lib/live-counts";
 import { getSql } from "../src/lib/db";
 import type { MissionColumn } from "../src/lib/types";
 
@@ -82,6 +87,42 @@ async function main() {
   assert(lanes.inbox === 3, `inbox lane is ready+inbox, got ${lanes.inbox}`);
   assert(lanes.running === 4, "running lane is the running column");
   assert(lanes.ready === 2, "ready stays available as the claimable subset");
+
+  // All boards is a set of boards, not "the whole fleet". The fleet also lists
+  // agents that belong to no board (legacy/just registered), so an unscoped
+  // count shows every agent in the account while the snapshot shows the ones
+  // on the selected boards — the tile disagreed with the snapshot in QA of #627.
+  const fleetModel = [
+    { status: "idle", boardIds: ["b1"] },
+    ...Array.from({ length: 6 }, () => ({
+      status: "idle",
+      boardIds: [] as string[],
+    })),
+    { isDemo: true, boardIds: ["b1"] },
+  ];
+  const catalogModel = [{ id: "b1", slug: "one" }];
+  const scopeModel = scopeBoardIds(catalogModel, null);
+  assert(scopeModel.includes("b1") && scopeModel.includes("one"), "all-boards scope carries id and slug");
+  assert(
+    countLiveAgentsOnBoards(fleetModel, scopeModel) === 1,
+    "all-boards tile counts the agent on the board, not the six with none",
+  );
+  assert(
+    countLiveAgents(fleetModel, { projectIds: null }) === 7,
+    "the unscoped fleet count is what the tile used to show (7 agents, 1 on a board)",
+  );
+  assert(
+    countLiveAgentsOnBoards(fleetModel, []) === 0,
+    "an empty catalog counts zero, never the whole fleet",
+  );
+  assert(
+    countLiveAgentsOnBoards(
+      [{ status: "idle", boardIds: [], currentMissionId: "m1" }],
+      scopeModel,
+      new Set(["m1"]),
+    ) === 1,
+    "an agent holding a mission on a visible board still counts",
+  );
 
   await ensureBoardReady();
   const stamp = Date.now().toString(36);
@@ -156,6 +197,14 @@ async function main() {
     projectId: boardB.id,
   });
   assert(alpha.ok && beta.ok && foreign.ok, "agents registered on their own boards");
+  // Legacy / just-registered agents can have no board at all. They belong to
+  // the fleet, not to any board's count.
+  const orphan = await durableBoard.registerAgent({
+    name: `live-orphan-${stamp}`,
+    harness: "custom",
+    role: "client",
+  });
+  assert(orphan.ok, "an agent with no board still registers");
 
   const headersA = await sessionHeaders(userA.id);
   const headersB = await sessionHeaders(userB.id);
@@ -246,6 +295,30 @@ async function main() {
   );
   assert(statsOf(all.body).lanes.running === 4, "all-boards running is A1+A2");
   assert(statsOf(all.body).lanes.inbox === 3, "all-boards inbox lane is only A1's");
+
+  // The Live tile must agree with the snapshot it sits next to, even though the
+  // board store's fleet also holds agents that belong to no board.
+  const catalog = [
+    { id: boardA1.id, slug: boardA1.slug },
+    { id: boardA2.id, slug: boardA2.slug },
+  ];
+  const fleet = await durableBoard.listFleetAgents([boardA1.id, boardA2.id]);
+  const tileIds = scopeBoardIds(catalog, null);
+  const tileMissions = new Set(allMissions.map((m) => m.id));
+  const tileCount = countLiveAgentsOnBoards(fleet, tileIds, tileMissions);
+  assert(
+    tileCount === allAgents.length,
+    `all-boards tile ${tileCount} must equal the snapshot's ${allAgents.length} agents`,
+  );
+  assert(
+    fleet.some((a) => a.id === orphan.data.agent.id),
+    "the fleet still lists the agent with no board (the Agents tab needs it)",
+  );
+  assert(
+    countLiveAgents(fleet, { projectIds: null, missionIds: tileMissions }) === tileCount + 1,
+    "the unscoped fleet count is one higher — the extra is the agent with no board",
+  );
+  assert(countLiveAgentsOnBoards(fleet, []) === 0, "an empty board catalog counts no agents");
 
   const denied = await read(`/admin?project=${encodeURIComponent(boardB.id)}`, headersA);
   assert(denied.status === 404, `A asking for B's board is 404, got ${denied.status}`);

@@ -28,8 +28,9 @@ import { useBoard } from "@/lib/store";
 import {
   BOARD_LANES,
   countByColumn,
-  countLiveAgents,
+  countLiveAgentsOnBoards,
   laneCount,
+  scopeBoardIds,
 } from "@/lib/live-counts";
 import { cn, formatTime } from "@/lib/utils";
 import {
@@ -324,8 +325,12 @@ export function AdminPortal({
     const apiMissions = (data?.missions ?? []).filter((m) => inScope(m.projectId));
     const missions = storeMissions.length ? storeMissions : apiMissions;
     const missionIds = new Set(missions.map((m) => m.id));
-    const storeAgents = countLiveAgents(store.agents, { projectIds, missionIds });
-    const apiAgents = countLiveAgents(data?.agents ?? [], { projectIds, missionIds });
+    // All boards is still a set of boards: the catalog the caller can read.
+    // The fleet list also carries agents that belong to no board, so counting
+    // it unscoped reported every registered agent in the account (QA of #627).
+    const scopeIds = scopeBoardIds(boards, pid);
+    const storeAgents = countLiveAgentsOnBoards(store.agents, scopeIds, missionIds);
+    const apiAgents = countLiveAgentsOnBoards(data?.agents ?? [], scopeIds, missionIds);
     const calls = (store.calls.length ? store.calls : (data?.calls ?? [])).filter(
       (c) => !c.resolvedAt && (inScope(c.projectId) || missionIds.has(c.missionId)),
     );
@@ -333,7 +338,9 @@ export function AdminPortal({
     return {
       byColumn,
       missions: missions.length,
-      agents: storeAgents || apiAgents,
+      // Without a catalog (standalone mount) the server-scoped payload is the
+      // only source that knows membership; the store cannot be scoped.
+      agents: scopeIds.length ? storeAgents || apiAgents : apiAgents,
       openCalls: calls.length,
       events: data?.events?.length ?? data?.stats.events ?? 0,
     };
