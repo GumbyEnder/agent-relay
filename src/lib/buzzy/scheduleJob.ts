@@ -13,8 +13,10 @@
  *     also what `POST /api/buzzy/scheduled` calls, so the two cannot drift.
  *   - `list`: the person's own jobs, newest first (the same 50 the route lists),
  *     so "what reminders do I have?" is answered from rows, not memory.
- *   - `cancel`: remove one job by id or by name. A partial name matching more
- *     than one job is refused WITH the candidates — never "the first one".
+ *   - `cancel`: remove one job named exactly — its id or its full name. A partial
+ *     name is refused WITH the candidates and nothing is deleted: a wrong
+ *     deletion is not undoable, and "the close one" must resolve to a row the
+ *     person actually chose.
  *
  * Rules that make it safe to offer a model:
  *   - every statement is scoped to `user_id = the signed-in person` (the id comes
@@ -95,23 +97,71 @@ export const SCHEDULE_JOB_TOOL = {
 
 // ── The ask detector ──────────────────────────────────────────────────────
 
-/** A repeating interval in the person's words. */
-const CADENCE_WORD =
-  /\b(?:every\s+(?:day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning)|daily|weekly|monthly|each\s+(?:day|week|month))\b/i;
+/** A weekday name, as the person types it. */
+const WEEKDAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+
+/**
+ * An explicit REPEAT PHRASE: "every Monday", "each week", "every morning", or
+ * daily/weekly/monthly standing as an adverb at the end of a clause ("send it
+ * weekly").
+ *
+ * A cadence ADJECTIVE in front of a document noun is NOT a repeat phrase. "Write
+ * my weekly report for the board", "Draft the monthly invoice summary", "Create
+ * a weekly meal plan" describe a document, not a job that repeats: the earlier
+ * rule (any cadence word + any verb) opened `schedule_job` on them and closed
+ * the document gate, so the person got a scheduled job instead of their report.
+ * "Monday" as a deadline ("…the weekly status update for Monday standup") is not
+ * a cadence either — only "every Monday" / "each Monday" is.
+ */
+const REPEAT_PHRASE = new RegExp(
+  "\\b(?:every|each)\\s+(?:day|week|month|morning|weekday|" +
+    WEEKDAY +
+    ")\\b|\\b(?:daily|weekly|monthly)\\b(?=\\s*(?:[.!?,;]|$))",
+  "i",
+);
 /** A verb that puts something on a schedule. */
 const CREATE_VERB =
   /\b(?:remind|reminder|schedule|set\s+up|create|add|make|start|draft|write|prepare|produce|put\s+together|send\s+me|give\s+me)\b/i;
 /** "remind me what/when/…" is a recall question, not a new reminder. */
 const RECALL_FORM = /\bremind\s+me\s+(?:what|when|where|who|how|why|whether|if)\b/i;
 const CANCEL_VERB = /\b(?:cancel|delete|remove|stop|turn\s+off|disable|pause|get\s+rid\s+of)\b/i;
+/** The objects that are actually scheduled jobs — a bare "schedule" is not one. */
 const SCHEDULE_NOUN =
-  /\b(?:reminders?|scheduled\s+jobs?|recurring\s+jobs?|repeating\s+jobs?|recurring\s+tasks?|repeating\s+tasks?|schedule)\b/i;
+  /\b(?:reminders?|scheduled\s+jobs?|recurring\s+jobs?|repeating\s+jobs?|recurring\s+tasks?|repeating\s+tasks?)\b/i;
 const LIST_FORM = /\b(?:what|which|any|list|show|see|have)\b/i;
 /** A reminder that is a document to write, not a schedule to keep. */
 const REMINDER_ARTIFACT = /\breminders?\s+(?:letter|email|e-mail|notice|message|note|card|document|draft)\b/i;
-/** A named interval standing in for the job itself ("cancel the Monday one"). */
-const NAMED_INTERVAL =
-  /\b(?:daily|weekly|monthly|every\s+(?:day|week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+one)?\b/i;
+/**
+ * A named interval standing in for the job itself — but ONLY with "one":
+ * "cancel the Monday one". A bare "the Monday slide" / "the daily standup card"
+ * is a board card being removed, not a scheduled job, so an interval alone must
+ * never make a delete a job cancel.
+ */
+const INTERVAL_ONE = new RegExp(
+  "\\b(?:daily|weekly|monthly|" + WEEKDAY + ")\\s+one\\b",
+  "i",
+);
+/**
+ * "delete the daily backup job": an interval describing a job noun. Still
+ * requires the word `job`, so "Remove the daily standup card from the board"
+ * stays a board operation.
+ */
+const CADENCE_JOB = new RegExp(
+  "\\b(?:daily|weekly|monthly|" +
+    WEEKDAY +
+    "|every\\s+(?:day|week|month|morning|weekday|" +
+    WEEKDAY +
+    "))\\b[^.!?\\n]{0,30}\\bjobs?\\b",
+  "i",
+);
+
+/**
+ * "put the invoices on a weekly schedule": a cadence AND the word schedule, with
+ * a verb that puts something there. The bare noun is only refused for LIST asks
+ * (a calendar question); here the person is plainly asking for a repeating job.
+ */
+const ON_SCHEDULE =
+  /\b(?:put|add|set|move|change|switch)\b[^.!?\n]{0,40}\b(?:a|an|the|my)?\s*(?:daily|weekly|monthly|recurring)\s+schedule\b/i;
 
 /**
  * Does this message ASK BEEZILLA TO SCHEDULE, LIST OR CANCEL something?
@@ -119,14 +169,20 @@ const NAMED_INTERVAL =
  * Narrow on purpose: a non-empty tool list is what turns streaming off for the
  * turn (`server.ts`), so only a message that is really about a scheduled job may
  * open the surface.
- *   - create: "remind me to …", "remind me every Monday …", "set up a weekly …",
- *     "draft the weekly update every Friday", "run this every morning";
- *   - list: "what reminders do I have?", "show me my scheduled jobs";
- *   - cancel: cancel/delete/remove/stop/turn off + a reminder/schedule noun, or
+ *   - create: "remind me to …", "remind me every Monday …", "set up a weekly
+ *     reminder …", "draft the weekly update every Friday" (an explicit repeat
+ *     phrase), "run this every morning";
+ *   - list: "what reminders do I have?", "show me my scheduled jobs" — the object
+ *     must be reminders or jobs; "what's on my schedule this week?" is a
+ *     calendar question and stays a plain chat turn;
+ *   - cancel: cancel/delete/remove/stop/turn off + a reminder/job/task noun, or
  *     "cancel the Monday one", or "stop reminding me".
  * NOT: "remind me what we decided about the lease" (a recall question — that is
- * search_my_work), "forget it" / "never mind" (no job named), or an ordinary
- * statement that happens to contain a weekday.
+ * search_my_work), "write my weekly report" / "draft the monthly invoice
+ * summary" (a cadence adjective on a document, not a repeat phrase), "remove the
+ * daily standup card from the board" (a board operation), "forget it" / "never
+ * mind" (no job named), or an ordinary statement that happens to contain a
+ * weekday.
  */
 export function asksToManageSchedule(message: string): boolean {
   const m = String(message || "").trim();
@@ -135,12 +191,18 @@ export function asksToManageSchedule(message: string): boolean {
   // Cancel and list are read first: "cancel the weekly report" must not be
   // taken for a request to create one.
   if (/\bstop\s+reminding\s+me\b/i.test(m)) return true;
-  if (CANCEL_VERB.test(m) && (SCHEDULE_NOUN.test(m) || NAMED_INTERVAL.test(m))) return true;
-  if (SCHEDULE_NOUN.test(m) && LIST_FORM.test(m) && !CADENCE_WORD.test(m)) return true;
+  if (
+    CANCEL_VERB.test(m) &&
+    !REMINDER_ARTIFACT.test(m) &&
+    (SCHEDULE_NOUN.test(m) || CADENCE_JOB.test(m) || INTERVAL_ONE.test(m))
+  ) {
+    return true;
+  }
+  if (SCHEDULE_NOUN.test(m) && LIST_FORM.test(m)) return true;
 
-  // Create.
-  if (/\bremind\s+me\s+to\b/i.test(m)) return true;
-  if (/\bremind\s+me\b/i.test(m) && CADENCE_WORD.test(m) && !RECALL_FORM.test(m)) return true;
+  // Create. "remind me …" is the clearest form there is; the recall question
+  // ("remind me what we decided") stays with search_my_work.
+  if (/\bremind\s+me\b/i.test(m) && !RECALL_FORM.test(m)) return true;
   if (/\b(?:set\s+up|create|add|make|start)\b[^.!?\n]{0,40}\b(?:scheduled\s+job|recurring\s+(?:job|task)|repeating\s+(?:job|task))\b/i.test(m)) {
     return true;
   }
@@ -149,10 +211,13 @@ export function asksToManageSchedule(message: string): boolean {
   if (/\b(?:set\s+up|create|add|make|start)\b[^.!?\n]{0,30}\breminders?\b/i.test(m) && !REMINDER_ARTIFACT.test(m)) {
     return true;
   }
-  // "draft the weekly update every Friday", "run this every morning": an
-  // interval AND a verb, with the recall form excluded.
-  if (CADENCE_WORD.test(m) && CREATE_VERB.test(m) && !RECALL_FORM.test(m)) return true;
-  if (/\b(?:run|do|repeat)\s+(?:this|it|that)\b[^.!?\n]{0,40}/i.test(m) && CADENCE_WORD.test(m)) return true;
+  // "draft the weekly update every Friday", "send me the numbers weekly": an
+  // explicit REPEAT PHRASE and a verb that could start the job. A bare cadence
+  // adjective is not enough — that is how "Write my weekly report" became a job.
+  if (REPEAT_PHRASE.test(m) && CREATE_VERB.test(m) && !RECALL_FORM.test(m)) return true;
+  // "put the invoices on a weekly schedule" — a cadence and the word schedule.
+  if (ON_SCHEDULE.test(m) && !RECALL_FORM.test(m)) return true;
+  if (/\b(?:run|do|repeat)\s+(?:this|it|that)\b[^.!?\n]{0,40}/i.test(m) && REPEAT_PHRASE.test(m)) return true;
   return false;
 }
 

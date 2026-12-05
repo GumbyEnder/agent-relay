@@ -2766,10 +2766,26 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { error: "Sign in required", code: "signed_out" };
     }
+    // CR-38 regression: a DELETE over HTTP is exact-id only. The raw segment used
+    // to be passed straight into `cancelScheduledJob`, which accepted a partial
+    // name — so a REST caller could remove "the close one" without ever seeing
+    // which row that was. A name-shaped segment deletes nothing; Talk's
+    // `schedule_job` tool still accepts an exact full name.
+    const raw = path.slice("/api/buzzy/scheduled/".length);
+    let jobId = "";
+    try {
+      jobId = decodeURIComponent(raw);
+    } catch {
+      jobId = "";
+    }
+    if (!/^sch_[A-Za-z0-9]{1,64}$/.test(jobId)) {
+      setResponseStatus(event, 404);
+      return { error: "No scheduled job on this account has that id.", code: "not_found" };
+    }
     const sql = await getSql();
-    // CR-38: the same removal the `schedule_job` tool performs. An id that is not
-    // this account's is a no-op, exactly as before; `removed` says which it was.
-    const cancelled = await cancelScheduledJob(sql, user.id, path.slice("/api/buzzy/scheduled/".length));
+    // The same removal the `schedule_job` tool performs. An id that is not this
+    // account's is a no-op, exactly as before; `removed` says which it was.
+    const cancelled = await cancelScheduledJob(sql, user.id, jobId);
     return { ok: true, removed: cancelled.ok ? 1 : 0, ...(cancelled.ok ? { remaining: cancelled.remaining } : {}) };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.

@@ -83,12 +83,17 @@ async function main() {
     "cancel my weekly reminder",
     "turn off the invoices reminder",
     "stop reminding me about the invoices",
+    "stop reminding me",
     "delete the daily backup job",
+    "set up a weekly reminder to check invoices",
+    "remind me every Monday to check invoices",
+    "put the invoices on a weekly schedule",
   ];
   for (const m of asks) check(`ask: ${JSON.stringify(m)}`, asksToManageSchedule(m));
 
   const notAsks = [
     "remind me what we decided about the cafe lease",
+    "remind me what we decided about the lease",
     "remind me when the lease ends",
     "forget it",
     "never mind",
@@ -104,6 +109,18 @@ async function main() {
     "what's the plan for next week?",
     "hello",
     "",
+    // CR-38 regression: a cadence ADJECTIVE on a document is not a schedule.
+    // Each of these used to open `schedule_job` and close the document gate.
+    "Write my weekly report for the board",
+    "Draft the monthly invoice summary",
+    "Create a weekly meal plan",
+    "Prepare the weekly status update for Monday standup",
+    // A generic calendar question is not a request for the job list.
+    "What's on my schedule this week?",
+    // A board/document delete is not a job cancel: an interval or a bare
+    // weekday must not make a delete a schedule operation.
+    "Remove the daily standup card from the board",
+    "Delete the Monday slide",
   ];
   for (const m of notAsks) check(`no ask: ${JSON.stringify(m)}`, !asksToManageSchedule(m));
 
@@ -166,6 +183,21 @@ async function main() {
   check("the route no longer carries its own list SQL", !/FROM buzzy_scheduled_jobs WHERE user_id/.test(routeSrc));
   check("the route keeps its historical cadence default", /normalizeCadence\(body\.cadence\) \?\? "weekly"/.test(routeSrc));
   check("a due run still saves a DRAFT", /saveScheduledDraft\(sql, job, result\.reply\)/.test(routeSrc) && /'Draft ready'/.test(src("src/lib/buzzy/scheduled.ts")));
+  // CR-38 regression: a REST DELETE is exact-id only — the raw path segment must
+  // never reach the store, or a caller could delete by partial name.
+  check(
+    "the REST delete takes a sch_ id only",
+    /if \(!\/\^sch_\[A-Za-z0-9\]\{1,64\}\$\/\.test\(jobId\)\)/.test(routeSrc) &&
+      !/cancelScheduledJob\(sql, user\.id, path\.slice/.test(routeSrc) &&
+      /cancelScheduledJob\(sql, user\.id, jobId\)/.test(routeSrc),
+  );
+  // CR-38 regression: the per-account cap is one statement, not count-then-insert.
+  check(
+    "the cap is enforced inside the insert",
+    /WHERE \(SELECT count\(\*\) FROM buzzy_scheduled_jobs WHERE user_id = \$\{userId\}\) < \$\{SCHEDULE_PER_USER_MAX\}/.test(
+      src("src/lib/buzzy/scheduled.ts"),
+    ),
+  );
 
   // ── 5. the module's own promises ──────────────────────────────────────
   const moduleSrc = src("src/lib/buzzy/scheduleJob.ts");
@@ -323,6 +355,37 @@ async function main() {
   // 6k. the store's route path keeps its shape.
   const routeCreated = await createScheduledJob(sql, USER, { name: "Route job", prompt: "Route prompt", cadence: normalizeCadence("weekly") ?? "weekly", companyId: null });
   check("the route's create returns id, name and cadence", routeCreated.ok && !!routeCreated.job.id && routeCreated.job.name === "Route job" && routeCreated.job.cadence === "weekly", JSON.stringify(routeCreated));
+
+  // 6l. a partial name never deletes: it is a question, with candidates.
+  // CR-38 regression — the loose ILIKE branch used to DELETE on a single partial
+  // hit, so "cancel the close one" removed whichever row happened to contain
+  // "close", with no confirmation anywhere in the path.
+  const partUser = `cr38p_${run}`;
+  const closeJob = await manageSchedule(sql, partUser, { action: "create", name: "Monthly close", prompt: "Prepare the close pack", cadence: "monthly" });
+  check("a job exists whose name contains the searched word", closeJob.ok, JSON.stringify(closeJob));
+  const beforePartial = await countOf(partUser);
+  const closeCancel = await manageSchedule(sql, partUser, { action: "cancel", job: "close" });
+  check("a single partial match is refused, never deleted", !closeCancel.ok && closeCancel.code === "ambiguous", JSON.stringify(closeCancel));
+  check(
+    "the single-partial refusal names the candidate",
+    !closeCancel.ok && ((closeCancel as { candidates?: string[] }).candidates ?? []).length === 1,
+    JSON.stringify(closeCancel),
+  );
+  check("nothing was deleted by the partial name", (await countOf(partUser)) === beforePartial, String(await countOf(partUser)));
+  const stillThere = await manageSchedule(sql, partUser, { action: "cancel", job: "Monthly close" });
+  check("the exact full name still cancels it", stillThere.ok && stillThere.action === "cancel", JSON.stringify(stillThere));
+
+  // 6m. a literal % in the needle cannot wildcard-match another job.
+  await manageSchedule(sql, partUser, { action: "create", name: "Discount 20%", prompt: "Check the discount", cadence: "weekly" });
+  await manageSchedule(sql, partUser, { action: "create", name: "Discount 200", prompt: "Check the discount", cadence: "weekly" });
+  const wildcard = await manageSchedule(sql, partUser, { action: "cancel", job: "20%" });
+  const wildcardCandidates = !wildcard.ok ? (wildcard as { candidates?: string[] }).candidates ?? [] : [];
+  check(
+    "a % in the needle matches only the literal name",
+    !wildcard.ok && wildcard.code === "ambiguous" && wildcardCandidates.length === 1,
+    JSON.stringify(wildcard),
+  );
+  check("both discount jobs survive", (await countOf(partUser)) === 2, String(await countOf(partUser)));
 
   // ── result ────────────────────────────────────────────────────────────
   console.log(failures === 0 ? "\nschedule-job: all checks passed" : `\nschedule-job: ${failures} failed`);

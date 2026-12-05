@@ -362,6 +362,16 @@ check("F035 B scheduled list excludes A's", !(r.json?.scheduled ?? []).some((s) 
 await api(cookieB, "DELETE", `/api/buzzy/scheduled/${schId}`);
 r = await api(cookieA, "GET", "/api/buzzy/scheduled");
 check("F035 B DELETE scheduled is a no-op", (r.json?.scheduled ?? []).some((s) => s.id === schId));
+// CR-38: a REST DELETE is exact-id only. A partial name used to reach the store
+// and delete whichever row matched; now it is a 404 and nothing is removed.
+r = await api(cookieA, "DELETE", `/api/buzzy/scheduled/${encodeURIComponent("QA35")}`);
+check("CR-38 a partial name over REST → 404", r.status === 404, `got ${r.status}`);
+r = await api(cookieA, "GET", "/api/buzzy/scheduled");
+check("CR-38 the partial-name delete removed nothing", (r.json?.scheduled ?? []).some((s) => s.id === schId));
+r = await api(cookieA, "DELETE", `/api/buzzy/scheduled/${schId}`);
+check("CR-38 the owner still deletes its own job by id", r.status === 200 && r.json?.removed === 1, `${r.status} ${JSON.stringify(r.json)}`);
+r = await api(cookieA, "GET", "/api/buzzy/scheduled");
+check("CR-38 the id delete removed that row", !(r.json?.scheduled ?? []).some((s) => s.id === schId));
 
 r = await api(cookieA, "POST", "/api/buzzy/connections", { kind: "email", scope: "read" });
 check("A connects email (read)", r.status === 200 && r.json?.ok === true, JSON.stringify(r.json));

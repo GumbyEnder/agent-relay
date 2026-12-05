@@ -123,25 +123,26 @@ export async function createScheduledJob(
       error: "cadence must be daily, weekly or monthly — ask the person which one; do not choose for them.",
     };
   }
-  const count = await sql`
-    SELECT count(*)::int AS n FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
+  const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const days = firstRunDays(cadence);
+  // The cap is enforced INSIDE the insert, not by a count-then-insert: two turns
+  // racing on the last slot could both read 49 and both write, leaving 51 jobs.
+  // Zero rows come back exactly when the account is at the cap.
+  const rows = await sql`
+    INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
+    SELECT ${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+           now() + (${days} || ' days')::interval
+    WHERE (SELECT count(*) FROM buzzy_scheduled_jobs WHERE user_id = ${userId}) < ${SCHEDULE_PER_USER_MAX}
+    RETURNING id, name, cadence, next_run_at
   `;
-  if (Number(count[0]?.n ?? 0) >= SCHEDULE_PER_USER_MAX) {
+  const row = rows[0];
+  if (!row) {
     return {
       ok: false,
       code: "limit_reached",
       error: `This account already has ${SCHEDULE_PER_USER_MAX} scheduled jobs. Cancel one before adding another.`,
     };
   }
-  const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  const days = firstRunDays(cadence);
-  const rows = await sql`
-    INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
-    VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
-            now() + (${days} || ' days')::interval)
-    RETURNING id, name, cadence, next_run_at
-  `;
-  const row = rows[0];
   return {
     ok: true,
     job: { id: String(row.id), name: String(row.name), cadence: row.cadence as ScheduleCadence, nextRunAt: row.next_run_at },
@@ -161,10 +162,10 @@ export type CancelScheduleResult =
   | { ok: false; code: "bad_job" | "not_found" | "ambiguous"; error: string; candidates?: string[] };
 
 /**
- * Remove one of the person's own jobs, by id (exact) or by name. A partial name
- * that matches two jobs is refused with the candidates — never "the first one",
- * because a wrong deletion is not undoable. Another account's id is `not_found`,
- * the same answer as an id that does not exist.
+ * Remove one of the person's own jobs. A DELETE must name the job exactly: its
+ * id, or its full name (case-insensitive). Anything looser is refused WITH the
+ * candidates and nothing is removed — "the close one" is not a licence to delete
+ * a row, and a wrong deletion is not undoable.
  *
  * CR-38b: TWO jobs sharing one exact name are `ambiguous` too, not `not_found`.
  * The exact-match query asks for two rows precisely so it can tell that case
@@ -172,6 +173,13 @@ export type CancelScheduleResult =
  * length 2, `row` stayed null, and the loose branch was skipped because it only
  * ran on `length === 0` — so the person was told the job did not exist while two
  * of them did. An exact duplicate is the most ambiguous match there is.
+ *
+ * CR-38 regression: the loose `name ILIKE '%needle%'` branch used to DELETE on a
+ * single partial match. A model asked to "cancel the close one" therefore
+ * removed whichever job happened to contain "close" — silently, from a REST call
+ * with no human in the loop. The partial branch survives only to explain the
+ * refusal and offer the candidates; `%` and `_` in the needle are escaped so a
+ * literal wildcard cannot widen the match.
  *
  * The result also carries `remaining`, because a caller that only receives
  * `removed` has nothing to count from and will tell the person "no jobs left"
@@ -194,22 +202,28 @@ export async function cancelScheduledJob(sql: any, userId: string, job: unknown)
       candidates: exact.map((r) => `${r.name} (${r.id})`),
     };
   }
-  let row = exact.length === 1 ? exact[0] : null;
+  const row = exact.length === 1 ? exact[0] : null;
   if (!row) {
+    // No exact id or name: look for near matches ONLY to report them. This
+    // branch never deletes — a partial name is a question, not an instruction.
+    const escaped = needle.replace(/[\\%_]/g, (c) => "\\" + c);
     const loose = (await sql`
       SELECT id, name, cadence FROM buzzy_scheduled_jobs
-      WHERE user_id = ${userId} AND name ILIKE ${"%" + needle + "%"}
+      WHERE user_id = ${userId} AND name ILIKE ${"%" + escaped + "%"} ESCAPE '\\'
       LIMIT 6
     `) as Array<{ id: string; name: string; cadence: string }>;
-    if (loose.length > 1) {
+    if (loose.length) {
       return {
         ok: false,
         code: "ambiguous",
-        error: "More than one scheduled job matches that name. Ask which one, and pass its id or full name.",
+        error:
+          (loose.length === 1
+            ? "One scheduled job partly matches that name, so nothing was removed. "
+            : "More than one scheduled job matches that name, so nothing was removed. ") +
+          "Ask which one they mean, and pass its id or its exact full name.",
         candidates: loose.map((r) => `${r.name} (${r.id})`),
       };
     }
-    row = loose[0] ?? null;
   }
   if (!row) {
     return { ok: false, code: "not_found", error: "No scheduled job on this account has that id or name." };
