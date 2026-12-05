@@ -269,11 +269,33 @@ const SCHEDULE_DENIAL =
 const SCHEDULE_JOB_EVIDENCE =
   /\b(?:scheduled|recurring|repeating|every\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i;
 
+/**
+ * The words that can only name THIS tool's object. A turn that did not ask to
+ * schedule is allowed to lose a sentence only when it names one of these: a
+ * cadence adjective or "reminder" is ordinary prose too ("recurring revenue",
+ * "the scheduled maintenance notice", "the every Monday meeting"), and requiring
+ * the noun is the fix for the guard rewriting a normal deliverable (CR-38f).
+ */
+const SCHEDULE_JOB_NOUN = /\b(?:jobs?|tasks?|reminders?)\b/i;
+
+/**
+ * "scheduled for review" says a document is queued for someone — not that a job
+ * now repeats. Excluded from every claim shape, on every turn, because the tell
+ * is in the phrase and nowhere else.
+ */
+const SCHEDULE_QUEUED_ARTIFACT =
+  /\b(?:scheduled|set\s+up|queued|pending)\s+for\s+(?:review|approval|publication|release|delivery|editing|signature)\b/i;
+
+/** One sentence that claims a job now exists: claim shape, not queued, not a denial. */
+function claimSentence(sentence: string): boolean {
+  return SCHEDULE_CLAIM.test(sentence) && !SCHEDULE_QUEUED_ARTIFACT.test(sentence) && !SCHEDULE_DENIAL.test(sentence);
+}
+
 /** True when some sentence of the reply says a job now exists. */
 export function claimsScheduledJob(text: string): boolean {
   return String(text ?? "")
     .split(/(?<=[.!?])\s+/)
-    .some((sentence) => SCHEDULE_CLAIM.test(sentence) && !SCHEDULE_DENIAL.test(sentence));
+    .some(claimSentence);
 }
 
 /**
@@ -284,9 +306,22 @@ export function claimsScheduledJob(text: string): boolean {
 export function claimsScheduledJobStrict(text: string): boolean {
   return String(text ?? "")
     .split(/(?<=[.!?])\s+/)
+    .some((sentence) => claimSentence(sentence) && SCHEDULE_JOB_EVIDENCE.test(sentence));
+}
+
+/**
+ * The form used on a turn nobody asked to schedule anything on. Same claim
+ * shape, but the sentence must also NAME the job (job / task / reminder):
+ * "I've added the recurring revenue figures" and "It is now scheduled for
+ * review" are a spreadsheet and a queue position, and the guard must leave both
+ * alone (CR-38f, QA of f8870b96).
+ */
+export function claimsScheduledJobUnprompted(text: string): boolean {
+  return String(text ?? "")
+    .split(/(?<=[.!?])\s+/)
     .some(
       (sentence) =>
-        SCHEDULE_CLAIM.test(sentence) && SCHEDULE_JOB_EVIDENCE.test(sentence) && !SCHEDULE_DENIAL.test(sentence),
+        claimSentence(sentence) && SCHEDULE_JOB_NOUN.test(sentence) && SCHEDULE_JOB_EVIDENCE.test(sentence),
     );
 }
 
@@ -294,12 +329,58 @@ function scheduleCadenceWords(cadence: string): string {
   return cadence === "daily" ? "every day" : cadence === "monthly" ? "every month" : "every week";
 }
 
-/** The first run's calendar day (UTC — the store's own timestamptz). */
-function scheduleFirstRun(nextRunAt: unknown): string {
+/**
+ * The owner's own IANA zone, as their browser reported it. Validated before it
+ * is used, so a request cannot put arbitrary text into a formatted date; an
+ * unusable or missing zone falls back to UTC (which is what the server's clock
+ * is anyway).
+ */
+export function normalizeTimeZone(raw: unknown): string | null {
+  const tz = String(raw ?? "").trim();
+  if (!tz || tz.length > 64 || !/^[A-Za-z][A-Za-z0-9_+\-/]*$/.test(tz)) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
+    return tz;
+  } catch {
+    return null;
+  }
+}
+
+/** The calendar day a first run falls on, in the owner's zone. */
+function scheduleFirstRunDay(at: Date, timeZone?: string | null): string {
+  const zone = normalizeTimeZone(timeZone);
+  if (!zone) return at.toISOString().slice(0, 10);
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(at);
+    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * "first run <day>", dated in the person's calendar. The row is a timestamptz,
+ * so a 7am Monday job in HKT is Sunday 23:00 UTC — printing the UTC day named
+ * the wrong day (CR-38f).
+ */
+function scheduleFirstRun(nextRunAt: unknown, timeZone?: string | null): string {
   if (!nextRunAt) return "";
   const at = nextRunAt instanceof Date ? nextRunAt : new Date(String(nextRunAt));
   if (Number.isNaN(at.getTime())) return "";
-  return `, first run ${at.toISOString().slice(0, 10)}`;
+  return `, first run ${scheduleFirstRunDay(at, timeZone)}`;
+}
+
+/** One row the tool created this turn. */
+export interface ScheduleCreatedJob {
+  name: string;
+  cadence: string;
+  nextRunAt?: unknown;
 }
 
 // ── Sentence handling that survives real prose ────────────────────────────
@@ -343,8 +424,13 @@ const DRAFT_TRAILER =
   /\b(?:(?:each|every)\s+(?:run|time|repetition)\b|nothing\s+is\s+sent|approve\s+queue|approval\s+queue)\b/i;
 
 export interface ScheduleTurnOutcome {
-  /** The row the tool actually created this turn, or null when it created none. */
-  created?: { name: string; cadence: string; nextRunAt?: unknown } | null;
+  /**
+   * The row(s) the tool actually created this turn, or null when it created
+   * none. A turn can create more than one (a model that calls the tool twice),
+   * and every one of them is named — naming only the last left the first job
+   * unmentioned and unverified (CR-38f).
+   */
+  created?: ScheduleCreatedJob | ScheduleCreatedJob[] | null;
   /**
    * The action the tool completed this turn. A list or cancel reply describes
    * rows that already existed ("your Monday reminder is scheduled weekly"), so
@@ -358,39 +444,54 @@ export interface ScheduleTurnOutcome {
    * claim and rewritten as a refusal.
    */
   scheduleJobAsk?: boolean;
+  /**
+   * The owner's own IANA timezone (the browser's), so a created row's first run
+   * is dated on their calendar rather than the server's UTC one. Validated by
+   * `normalizeTimeZone`; absent means UTC.
+   */
+  timeZone?: string | null;
 }
 
 /**
  * Make the reply agree with the store.
  *
- * `created` present: the created row is stated exactly (the model's own sentence
- * may name the wrong cadence, so any scheduling claim is replaced rather than
- * trusted), and the draft contract is kept once.
+ * `created` present: every created row is stated exactly (the model's own
+ * sentence may name the wrong cadence, so any scheduling claim is replaced
+ * rather than trusted), and the draft contract is kept once.
  * `created` absent: every sentence claiming a job was scheduled is removed; if
  * nothing truthful survives, the reply says plainly that nothing was created.
  * On a turn that never asked to schedule (`scheduleJobAsk` false), only a
- * sentence that names a job outright — scheduled / recurring / repeating /
- * "every <unit>" — counts, so an ordinary "I've created your weekly report" is
- * not rewritten as a refusal.
+ * sentence that NAMES the job — job / task / reminder — counts. A cadence
+ * adjective there is ordinary prose ("recurring revenue", "the every Monday
+ * meeting") and a queue position is not a job ("scheduled for review"), so the
+ * loose match must not touch either.
  * A reply that never claimed anything is returned untouched.
  */
 export function repairScheduleReply(reply: string, outcome: ScheduleTurnOutcome = {}): string {
   const text = String(reply ?? "").trim();
-  const created = outcome.created ?? null;
+  const created = outcome.created
+    ? Array.isArray(outcome.created)
+      ? outcome.created.filter(Boolean)
+      : [outcome.created]
+    : [];
   const sentences = text ? scheduleSentences(text) : [];
-  if (created) {
+  if (created.length) {
     const line =
-      `Scheduled "${created.name}" — it repeats ${scheduleCadenceWords(created.cadence)}${scheduleFirstRun(created.nextRunAt)}. ` +
-      "Each run lands as a draft for your review; nothing is sent.";
+      created
+        .map(
+          (row) =>
+            `Scheduled "${row.name}" — it repeats ${scheduleCadenceWords(row.cadence)}${scheduleFirstRun(row.nextRunAt, outcome.timeZone)}`,
+        )
+        .join(". ") + ". Each run lands as a draft for your review; nothing is sent.";
     const kept = sentences.filter((sentence) => !claimsScheduledJob(sentence) && !DRAFT_TRAILER.test(sentence));
     return [line, ...kept].join(" ").replace(/\s+/g, " ").trim();
   }
   if (!claimsScheduledJob(text)) return text;
   // The loose match fires on any cadence adjective ("I've created your weekly
   // report"), so on a turn that did not ask to schedule it is only trusted when
-  // the sentence also names a job outright. Otherwise the paraphrase is a normal
+  // the sentence also names the job itself. Otherwise the paraphrase is a normal
   // deliverable, not a false scheduling claim.
-  const claims = outcome.scheduleJobAsk ? claimsScheduledJob : claimsScheduledJobStrict;
+  const claims = outcome.scheduleJobAsk ? claimsScheduledJob : claimsScheduledJobUnprompted;
   if (!claims(text)) return text;
   // A list or a cancel speaks about rows that already exist; sentences such as
   // "your Monday reminder is scheduled weekly" are the answer, not a claim that

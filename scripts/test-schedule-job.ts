@@ -48,7 +48,9 @@ import {
   asksToManageSchedule,
   claimsScheduledJob,
   claimsScheduledJobStrict,
+  claimsScheduledJobUnprompted,
   manageSchedule,
+  normalizeTimeZone,
   repairScheduleReply,
 } from "@/lib/buzzy/scheduleJob";
 import {
@@ -249,14 +251,32 @@ async function main() {
   const HONEST_LINE =
     "I couldn't schedule that — nothing was created and nothing is repeating. " +
     "Tell me the cadence you want (daily, weekly or monthly) and I'll set it up.";
-  for (const ask of [true, false]) {
-    const fixed = repairScheduleReply(CORP_CLAIM, { created: null, scheduleJobAsk: ask });
-    check(`the tail of an abbreviated claim does not survive (ask=${ask})`, !/every Monday morning/i.test(fixed), fixed);
-    check(`a leftover draft promise does not survive (ask=${ask})`, !/The draft will/i.test(fixed), fixed);
-    check(`the honest line stands alone and is punctuated (ask=${ask})`, fixed === HONEST_LINE, fixed);
-  }
+  // On a turn that DID ask to schedule the loose match is trusted, so the whole
+  // abbreviated claim and its promise go and the honest line stands alone.
+  const fixedCorp = repairScheduleReply(CORP_CLAIM, { created: null, scheduleJobAsk: true });
+  check("the tail of an abbreviated claim does not survive", !/every Monday morning/i.test(fixedCorp), fixedCorp);
+  check("a leftover draft promise does not survive", !/The draft will/i.test(fixedCorp), fixedCorp);
+  check("the honest line stands alone and is punctuated", fixedCorp === HONEST_LINE, fixedCorp);
   // The abbreviation is only a split problem: the claim is still caught.
   check("a claim containing an abbreviation is still a strict claim", claimsScheduledJobStrict(CORP_CLAIM));
+  // On a turn nobody asked to schedule, the same shape is only touched when it
+  // NAMES the job (CR-38f): "your weekly status update" is an artefact, so that
+  // turn is left alone.
+  check(
+    "an abbreviated claim that names no job is left alone on a normal turn",
+    repairScheduleReply(CORP_CLAIM, { created: null, scheduleJobAsk: false }) === CORP_CLAIM,
+  );
+  // With the job named, the abbreviated tail and its promise go on both kinds of
+  // turn — the abbreviation-safe split is what makes that possible.
+  const CORP_NAMED =
+    "I've scheduled a recurring task for SKYX Platforms Corp. every Monday morning. " +
+    "The draft will be ready for your review";
+  for (const ask of [true, false]) {
+    const fixed = repairScheduleReply(CORP_NAMED, { created: null, scheduleJobAsk: ask });
+    check(`a named claim's abbreviated tail does not survive (ask=${ask})`, !/every Monday morning/i.test(fixed), fixed);
+    check(`a named claim's draft promise does not survive (ask=${ask})`, !/The draft will/i.test(fixed), fixed);
+    check(`a named claim leaves the honest line alone (ask=${ask})`, fixed === HONEST_LINE, fixed);
+  }
 
   // ── 1f. the draft trailer is stated once, whatever wording the model used ──
   const trailerTurn = repairScheduleReply(
@@ -270,6 +290,59 @@ async function main() {
   );
   check("the create reply still leads with the row", trailerTurn.startsWith('Scheduled "Monday status update"'), trailerTurn);
   check("and it still says when it repeats", /every week/.test(trailerTurn), trailerTurn);
+
+  // ── 1g. a normal turn is never rewritten (CR-38f) ─────────────────────
+  // QA of f8870b96: the strict match still fired on a cadence ADJECTIVE, so a
+  // spreadsheet, a maintenance notice, a meeting summary and a digest queued for
+  // review were each answered with "I couldn't schedule that".
+  const adjectiveTurns = [
+    "I've added the recurring revenue figures to the sheet.",
+    "We have created the scheduled maintenance notice.",
+    "I've created a summary of every Monday meeting this month.",
+    "I've created your daily digest. It is now scheduled for review.",
+  ];
+  for (const line of adjectiveTurns) {
+    check(
+      `a normal turn is not rewritten: ${JSON.stringify(line)}`,
+      repairScheduleReply(line, { created: null, scheduleJobAsk: false }) === line,
+      repairScheduleReply(line, { created: null, scheduleJobAsk: false }),
+    );
+    check(`and nothing in it names a job: ${JSON.stringify(line)}`, !claimsScheduledJobUnprompted(line));
+  }
+  // Still caught on a normal turn: a sentence that NAMES the job it invented.
+  const namedClaim = "I've scheduled a recurring task to check the invoices every Monday.";
+  check("a claim that names a task is caught on a normal turn", claimsScheduledJobUnprompted(namedClaim));
+  check(
+    "and removed on a normal turn",
+    /nothing was created/i.test(repairScheduleReply(namedClaim, { created: null, scheduleJobAsk: false })),
+    repairScheduleReply(namedClaim, { created: null, scheduleJobAsk: false }),
+  );
+
+  // ── 1h. the first run is dated on the owner's calendar (CR-38f) ────────
+  // 07:00 Monday in Hong Kong. The row is 23:00 Sunday UTC, and the reply used
+  // to print the UTC day — the wrong Monday.
+  const runAt = "2026-12-06T23:00:00.000Z";
+  const firstRun = (timeZone?: string | null) =>
+    repairScheduleReply("", { created: { name: "Monday invoices", cadence: "weekly", nextRunAt: runAt }, timeZone });
+  check("with no timezone the first run is UTC", /first run 2026-12-06/.test(firstRun()), firstRun());
+  check("the owner's timezone dates the day they see", /first run 2026-12-07/.test(firstRun("Asia/Hong_Kong")), firstRun("Asia/Hong_Kong"));
+  check("a western zone dates the day it is there", /first run 2026-12-06/.test(firstRun("America/Los_Angeles")), firstRun("America/Los_Angeles"));
+  check("a nonsense timezone falls back to UTC", /first run 2026-12-06/.test(firstRun("Not/AZone")), firstRun("Not/AZone"));
+  check(
+    "the timezone is validated, never echoed",
+    normalizeTimeZone("Asia/Hong_Kong") === "Asia/Hong_Kong" && normalizeTimeZone("../../etc/passwd") === null && normalizeTimeZone("") === null,
+  );
+
+  // ── 1i. a turn that creates two jobs names both (CR-38f) ──────────────
+  const twoJobs = repairScheduleReply("Done.", {
+    created: [
+      { name: "Monday invoices", cadence: "weekly", nextRunAt: "2026-12-07T09:00:00.000Z" },
+      { name: "Daily digest", cadence: "daily", nextRunAt: "2026-12-06T09:00:00.000Z" },
+    ],
+  });
+  check("both created jobs are named", /Monday invoices/.test(twoJobs) && /Daily digest/.test(twoJobs), twoJobs);
+  check("each keeps its own cadence", /Monday invoices[^.]*every week/.test(twoJobs) && /Daily digest[^.]*every day/.test(twoJobs), twoJobs);
+  check("the draft contract is stated once", (twoJobs.match(/Each run lands as a draft/g) ?? []).length === 1, twoJobs);
 
   // ── 2. policy ─────────────────────────────────────────────────────────
   const pol = policyFor("schedule_job");
@@ -286,7 +359,7 @@ async function main() {
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts imports the module", /import \{ asksToManageSchedule, manageSchedule, repairScheduleReply \} from "\.\/scheduleJob"/.test(serverSrc));
+  check("server.ts imports the module", /import \{[^}]*asksToManageSchedule[^}]*manageSchedule[^}]*repairScheduleReply[^}]*\} from "\.\/scheduleJob"/.test(serverSrc));
   check("the ask is computed once, before one mode decides", /const scheduleJobAsk = asksToManageSchedule\(message\)/.test(serverSrc) && serverSrc.indexOf("const scheduleJobAsk =") < serverSrc.indexOf("const decided = nextStep(savedStep"));
   // CR-39 added runFlowAsk to the same expression: a turn that names a saved flow to run is
   // also a go, so the "questions first?" choice is never offered for it either.
@@ -310,7 +383,23 @@ async function main() {
   // CR-38d: the row the tool created is the only fact the reply guard trusts, and
   // the guard runs before the generic delivery claim check (which otherwise reads
   // "I've created …" as a false Library claim and leaves only the trailer).
-  check("the created row is captured for the reply guard", /done\.action === "create"[\s\S]{0,160}scheduledJobCreated = \{ name: done\.job\.name, cadence: done\.job\.cadence, nextRunAt: done\.job\.nextRunAt \}/.test(branch), branch.slice(0, 200));
+  check(
+    "every created row is captured for the reply guard, not only the last",
+    /done\.action === "create"[\s\S]{0,200}scheduledJobCreated\.push\(\{ name: done\.job\.name, cadence: done\.job\.cadence, nextRunAt: done\.job\.nextRunAt \}\)/.test(branch),
+    branch.slice(0, 200),
+  );
+  // CR-38f: the reply dates a created job's first run on the owner's calendar.
+  check("the guard is handed the owner's timezone", /timeZone: normalizeTimeZone\(req\.timeZone\)/.test(serverSrc));
+  const nitroSrc = src("src/lib/buzzy/chat.nitro.ts");
+  check(
+    "the chat route reads the browser's timezone",
+    /const timeZone = normalizeTimeZone\(typeof body\.timeZone === "string" \? body\.timeZone : null\)/.test(nitroSrc) && /timeZone,\n\s+jobContext,/.test(nitroSrc),
+  );
+  check(
+    "Talk sends the browser's timezone",
+    /timeZone: \(function \(\) \{ try \{ return Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/.test(src("public/buzzy/talk.html")),
+  );
+  check("the mountable chat sends it too", /body\.timeZone = tz/.test(src("public/buzzy/chat.js")));
   check("the reply is settled against the store", /repairScheduleReply\(finalReply, \{[\s\S]{0,120}created: scheduledJobCreated,[\s\S]{0,80}action: scheduledJobAction,/.test(serverSrc));
   // CR-38d fix: the guard is told whether the person asked to schedule, so a
   // normal chat turn cannot have an ordinary deliverable rewritten as a refusal.

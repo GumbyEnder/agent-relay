@@ -54,6 +54,7 @@
 
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
+import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
@@ -1965,6 +1966,9 @@ export default defineEventHandler(async (event) => {
     const sessionId: string | null = typeof body.sessionId === "string" ? body.sessionId : null;
     const message: string = typeof body.message === "string" ? body.message : "";
     const model: string | undefined = typeof body.model === "string" ? body.model : undefined;
+    // The browser's own IANA timezone. Only used to date a created job's first run
+    // on the owner's calendar; validated in scheduleJob.ts, UTC when absent.
+    const timeZone = normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null);
     const attemptId: string | null = typeof body.attemptId === "string" && body.attemptId.trim()
       ? body.attemptId.trim().slice(0, 80)
       : null;
@@ -2193,6 +2197,7 @@ export default defineEventHandler(async (event) => {
         message,
         model,
         attemptId,
+        timeZone,
         jobContext,
         execute,
         choice,
