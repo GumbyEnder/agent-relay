@@ -49,6 +49,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces | "Hive" (the old window, removed 2026-11-30) |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
+| **brand kit** | Your logo (a picture already in the Library), one to four colours, and heading and body font names, saved once per account and used whenever BeeZilla writes a document (`src/lib/buzzy/profile.ts`) | "theme", "style guide", "brand profile" |
 | **look first** | Searching what already exists — the person's earlier work and BeeZilla's archive, then the wider world — before building anything | "research phase" |
 | **animation** | A looping GIF BeeZilla makes from one of the person's pictures by moving the picture's own parts (`docs/beezilla/ANIMATE.md`) | "video" (that is the video maker's) |
 | **image sequence** | An animation's frames, kept as one PNG sheet in the Library beside its GIF | "sprite sheet" in UI copy |

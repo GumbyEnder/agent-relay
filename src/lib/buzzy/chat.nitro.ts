@@ -98,7 +98,15 @@ import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
 import { assetResponsePolicy } from "./assetPolicy";
-import { getProfile, saveProfile, reuseDefaults, PROFILE_FIELDS } from "./profile";
+import {
+  getProfile,
+  saveProfile,
+  reuseDefaults,
+  PROFILE_FIELDS,
+  getBrandKit,
+  saveBrandKit,
+  getBrandKitLogo,
+} from "./profile";
 import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
 import { MODEL_POLICY_VERSION } from "./modelPolicy";
@@ -3377,7 +3385,12 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const profile = await getProfile(sql, user.id);
-    return { fields: PROFILE_FIELDS, profile };
+    // The brand kit (CR-45) rides on the same account row set as the profile.
+    // The logo is returned with a served address only if the asset is still
+    // this account's image; a deleted asset reads as "no logo", not an error.
+    const brand = await getBrandKit(sql, user.id);
+    const logo = await getBrandKitLogo(sql, user.id, brand);
+    return { fields: PROFILE_FIELDS, profile, brand, logo };
   }
 
   // ── PUT /api/buzzy/profile — save profile fields (closed key set) ──────
@@ -3399,9 +3412,27 @@ export default defineEventHandler(async (event) => {
         ? (body.fields as Record<string, unknown>)
         : {};
     const sql = await getSql();
+    // A brand kit (CR-45) is validated as a whole and refused as a whole: one
+    // bad colour must not leave the other four fields half-saved.
+    let brand: Awaited<ReturnType<typeof getBrandKit>> | undefined;
+    let logo: Awaited<ReturnType<typeof getBrandKitLogo>> | null | undefined;
+    if (body.brand !== undefined) {
+      const result = await saveBrandKit(sql, user.id, body.brand);
+      if (!result.ok) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: result.error, code: "invalid_brand" };
+      }
+      brand = result.kit;
+      logo = await getBrandKitLogo(sql, user.id, result.kit);
+    }
     const { saved, rejected } = await saveProfile(sql, user.id, values);
     const profile = await getProfile(sql, user.id);
-    return { saved, rejected, profile };
+    return {
+      saved,
+      rejected,
+      profile,
+      ...(brand === undefined ? {} : { brand, logo: logo ?? null }),
+    };
   }
 
   // ── POST /api/buzzy/profile/reuse — copy chosen defaults into a job ─────

@@ -99,6 +99,30 @@
        a checkbox in a flex row would stretch and push its own label away. */
     .mp-opt input { width: auto; flex: 0 0 auto; margin: 0.18rem 0 0; }
     .mp-opt .hint { display: block; color: #777; font-weight: 400; font-size: 0.8rem; margin-top: 0.1rem; }
+    /* Brand kit (CR-45): the colours are one row of four, each with a swatch,
+       and the preview is the document the renderer would produce. */
+    select {
+      width: 100%; font: inherit; color: #E8E8E8; background: var(--bz-col);
+      border: 1px solid #333; border-radius: 4px; padding: 0.55rem 0.7rem; font-size: 0.9rem;
+    }
+    select:focus { outline: none; border-color: var(--bz-yellow); }
+    .bk-colours { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+    .bk-col { display: flex; flex-direction: column; gap: 0.3rem; }
+    /* At phone widths four hex boxes in one row clip the value they hold
+       ("#1f6f"), so they become two rows of two. */
+    @media (max-width: 560px) {
+      .bk-colours { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .bk-col input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+    .bk-swatch { height: 10px; border-radius: 3px; border: 1px solid #333; background: #222; }
+    .bk-preview { margin-top: 1rem; padding: 1rem; border: 1px solid #2A2A2A; border-radius: 4px; background: #101010; }
+    .bk-preview .bk-eyebrow { color: #777; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.6rem; }
+    .bk-preview .bk-title { font-size: 1.3rem; font-weight: 700; margin: 0 0 0.4rem; }
+    .bk-preview .bk-heading { font-size: 1rem; font-weight: 600; margin: 0.8rem 0 0.3rem; }
+    .bk-preview p { margin: 0 0 0.5rem; color: #C8C8C8; }
+    .bk-preview .bk-logo { max-height: 40px; max-width: 160px; display: block; margin-bottom: 0.6rem; }
+    .bk-chips { display: flex; gap: 0.35rem; margin-top: 0.7rem; flex-wrap: wrap; }
+    .bk-chip { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #333; }
   </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -166,6 +190,12 @@
 
     let FIELDS = [];
     let PROFILE = { fields: {}, hasProfile: false };
+    // Brand kit (CR-45): the saved kit, its logo as a served address, and the
+    // account's Library pictures the picker offers. All three come from the
+    // same account rows as the profile — there is no second store.
+    let BRAND = { logoAssetId: null, colors: [], headingFont: null, bodyFont: null, voice: null };
+    let LOGO = null;
+    let IMAGES = [];
     // The seven model controls (#124–#130): loaded from /api/buzzy/model-prefs,
     // which answers with exactly what the next chat turn will read. Null until
     // the first load, so the card renders as a short "could not load" line
@@ -303,6 +333,178 @@
       MODEL = { prefs: data.prefs || {}, controls: data.controls || [] };
     }
 
+    // ── Brand kit (CR-45) ──────────────────────────────────────────────────
+    // Saved once here, read by the document renderer. The picker offers only
+    // pictures already in the Library: a brand kit never makes a logo.
+    const FONT_CHOICES = ["Inter", "Georgia", "Helvetica", "Arial", "Times New Roman",
+      "Roboto", "Merriweather", "Source Sans 3", "IBM Plex Sans", "Playfair Display"];
+
+    function hexOr(v) {
+      return /^#[0-9a-fA-F]{6}$/.test(String(v || "").trim()) ? String(v).trim() : "";
+    }
+
+    // A font name goes inside a style attribute, so anything that could close
+    // the quote or start a new declaration is dropped, not escaped.
+    function cssFont(name, fallback) {
+      const clean = String(name || "").replace(/[^A-Za-z0-9 \-]/g, "").trim();
+      return clean ? "'" + clean + "', " + fallback : fallback;
+    }
+
+    function logoUrlFor(id) {
+      if (!id) return "";
+      if (LOGO && String(LOGO.id) === String(id)) return LOGO.url;
+      return "/api/buzzy/assets/" + encodeURIComponent(String(id));
+    }
+
+    function brandCard() {
+      const b = BRAND || {};
+      const colors = b.colors || [];
+      const logoOpts = "<option value=''>No logo</option>" + IMAGES.map(function (a) {
+        return "<option value='" + escapeAttr(String(a.id)) + "'" +
+          (String(b.logoAssetId || "") === String(a.id) ? " selected" : "") + ">" +
+          escapeHtml(a.filename) + "</option>";
+      }).join("");
+      const colorInputs = [1, 2, 3, 4].map(function (i) {
+        const v = colors[i - 1] || "";
+        return "<span class='bk-col'><input id='bk_c" + i + "' value='" + escapeAttr(v) +
+          "' placeholder='#RRGGBB' maxlength='7' aria-label='Colour " + i + "' />" +
+          "<span class='bk-swatch' id='bk_sw" + i + "'></span></span>";
+      }).join("");
+      return "<div class='card'><h2>Brand kit</h2>" +
+        "<p class='muted'>Your logo, colours and fonts, saved once. A document BeeZilla writes for you uses them when they are here; with nothing saved it looks exactly as it does today.</p>" +
+        "<label>Logo <span class='hint'>Pick a picture already in your Library. BeeZilla never makes one.</span>" +
+        "<select id='bk_logo'>" + logoOpts + "</select></label>" +
+        (IMAGES.length ? "" : "<div class='origin'>No pictures in your Library yet — the logo is optional, the colours and fonts are enough.</div>") +
+        "<label>Colours <span class='hint'>One to four, written as #RRGGBB. The first is the title, the second the headings.</span></label>" +
+        "<div class='bk-colours'>" + colorInputs + "</div>" +
+        "<label>Heading font <span class='hint'>The font name your headings use, e.g. Georgia.</span>" +
+        "<input id='bk_headingFont' list='bk_fonts' value='" + escapeAttr(b.headingFont || "") + "' maxlength='80' placeholder='Inter' /></label>" +
+        "<label>Body font <span class='hint'>The font name your paragraphs use.</span>" +
+        "<input id='bk_bodyFont' list='bk_fonts' value='" + escapeAttr(b.bodyFont || "") + "' maxlength='80' placeholder='Georgia' /></label>" +
+        "<datalist id='bk_fonts'>" + FONT_CHOICES.map(function (f) {
+          return "<option value='" + escapeAttr(f) + "'></option>";
+        }).join("") + "</datalist>" +
+        "<label>How you sound <span class='hint'>One short line, optional.</span>" +
+        "<textarea id='bk_voice' maxlength='280' placeholder='Warm and plain. No exclamation marks.'>" +
+        escapeHtml(b.voice || "") + "</textarea></label>" +
+        "<div class='bk-preview' id='bkPreview'></div>" +
+        "<div class='row'><button id='saveBrand'>Save brand kit</button>" +
+        "<button id='clearBrand' class='secondary'>Remove brand kit</button></div>" +
+        "<div class='status' id='brandStatus'></div></div>";
+    }
+
+    function readBrandForm() {
+      const colors = [];
+      for (let i = 1; i <= 4; i++) {
+        const el = document.getElementById("bk_c" + i);
+        const v = el ? el.value.trim() : "";
+        if (v) colors.push(v);
+      }
+      const logoEl = document.getElementById("bk_logo");
+      const hf = document.getElementById("bk_headingFont");
+      const bf = document.getElementById("bk_bodyFont");
+      const vo = document.getElementById("bk_voice");
+      return {
+        logoAssetId: logoEl && logoEl.value ? logoEl.value : null,
+        colors: colors,
+        headingFont: hf ? hf.value.trim() : "",
+        bodyFont: bf ? bf.value.trim() : "",
+        voice: vo ? vo.value.trim() : "",
+      };
+    }
+
+    function brandPreviewHtml(v) {
+      const c1 = hexOr(v.colors[0]) || "#E8E8E8";
+      const c2 = hexOr(v.colors[1]) || c1;
+      const hf = cssFont(v.headingFont, "var(--bz-font)");
+      const bf = cssFont(v.bodyFont, "var(--bz-font)");
+      const url = logoUrlFor(v.logoAssetId);
+      const chips = v.colors.map(function (c) {
+        return "<span class='bk-chip' style='background:" + escapeAttr(hexOr(c) || "#222") + "'></span>";
+      }).join("");
+      return "<div class='bk-eyebrow'>How a document will look</div>" +
+        (url ? "<img class='bk-logo' src='" + escapeAttr(url) + "' alt='Your logo' />" : "") +
+        "<div class='bk-title' style='color:" + escapeAttr(c1) + ";font-family:" + escapeAttr(hf) + "'>Quarterly plan</div>" +
+        "<div class='bk-heading' style='color:" + escapeAttr(c2) + ";font-family:" + escapeAttr(hf) + "'>What we are doing next</div>" +
+        "<p style='font-family:" + escapeAttr(bf) + "'>This is how your words look in a document BeeZilla writes for you.</p>" +
+        (chips ? "<div class='bk-chips'>" + chips + "</div>" : "");
+    }
+
+    function updateBrandPreview() {
+      for (let i = 1; i <= 4; i++) {
+        const el = document.getElementById("bk_c" + i);
+        const sw = document.getElementById("bk_sw" + i);
+        if (sw && el) sw.style.background = hexOr(el.value) || "transparent";
+      }
+      const host = document.getElementById("bkPreview");
+      if (host) host.innerHTML = brandPreviewHtml(readBrandForm());
+    }
+
+    function bindBrandCard() {
+      const saveBtn = document.getElementById("saveBrand");
+      if (saveBtn) saveBtn.onclick = function () { saveBrand(false); };
+      const clearBtn = document.getElementById("clearBrand");
+      if (clearBtn) clearBtn.onclick = function () { saveBrand(true); };
+      const logo = document.getElementById("bk_logo");
+      if (logo) logo.onchange = updateBrandPreview;
+      ["bk_c1", "bk_c2", "bk_c3", "bk_c4", "bk_headingFont", "bk_bodyFont", "bk_voice"].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.oninput = updateBrandPreview;
+      });
+      updateBrandPreview();
+    }
+
+    function brandStatus(text, cls) {
+      const el = document.getElementById("brandStatus");
+      if (!el) return;
+      el.className = "status" + (cls ? " " + cls : "");
+      el.textContent = text;
+    }
+
+    async function saveBrand(reset) {
+      const payload = reset ? {} : readBrandForm();
+      if (!reset) {
+        for (let i = 0; i < payload.colors.length; i++) {
+          if (!hexOr(payload.colors[i])) {
+            brandStatus("\u201C" + payload.colors[i] + "\u201D is not a colour like #1F6FEB.", "err");
+            return;
+          }
+        }
+      }
+      brandStatus("Saving\u2026", "");
+      try {
+        const r = await fetch("/api/buzzy/profile", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ brand: payload }),
+        });
+        const data = await r.json();
+        if (!r.ok || data.ok === false) throw new Error(data.error || "Save failed");
+        BRAND = data.brand || { logoAssetId: null, colors: [], headingFont: null, bodyFont: null, voice: null };
+        LOGO = data.logo || null;
+        render(); // the saved kit is what the cards show after a refresh, too
+        brandStatus(reset ? "Brand kit removed \u2014 documents use the usual look." :
+          "Saved. Documents BeeZilla writes use this brand.", "ok");
+      } catch (e) {
+        brandStatus(e.message || "Save failed", "err");
+      }
+    }
+
+    async function loadBrandImages() {
+      // The Library's own list; the picker filters it to pictures. A failure
+      // leaves the picker with "No logo" rather than hiding the whole card.
+      const r = await fetch("/api/buzzy/assets?limit=300&order=newest", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      IMAGES = (data.items || []).filter(function (a) {
+        return a && /^image\//.test(String(a.content_type || ""));
+      }).map(function (a) { return { id: String(a.id), filename: a.filename }; });
+    }
+
     function render() {
       const saved = PROFILE.fields;
       const hasAny = Object.keys(saved).length > 0;
@@ -341,6 +543,7 @@
         "<div class='card'><h2>Your details</h2>" + form +
         "<div class='row'><button id='save'>Save</button><button id='skip' class='secondary'>Skip for now</button></div>" +
         "<div class='status' id='saveStatus'></div></div>" +
+        brandCard() +
         "<div class='card'><h2>Reuse these on a new job</h2>" +
         "<p class='muted'>Pick which saved details to copy into a job. Each shows where it came from. Copying is a snapshot — editing these later won't change a job you already started.</p>" +
         reuseItems +
@@ -360,6 +563,7 @@
       if (saveModel) saveModel.onclick = function () { saveModelSettings(false); };
       const resetModel = document.getElementById("resetModel");
       if (resetModel) resetModel.onclick = function () { saveModelSettings(true); };
+      bindBrandCard();
     }
 
     async function loadProfile() {
@@ -368,6 +572,8 @@
       const data = await r.json();
       FIELDS = data.fields || [];
       PROFILE = data.profile || { fields: {}, hasProfile: false };
+      BRAND = data.brand || { logoAssetId: null, colors: [], headingFont: null, bodyFont: null, voice: null };
+      LOGO = data.logo || null;
     }
 
     async function saveProfile() {
@@ -452,6 +658,7 @@
     Promise.all([
       loadProfile(),
       loadModelPrefs().catch(function () { MODEL = null; }),
+      loadBrandImages().catch(function () { IMAGES = []; }),
     ])
       .then(render)
       .catch(function (e) {

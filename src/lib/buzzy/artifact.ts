@@ -15,6 +15,7 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  type IStylesOptions,
 } from "docx";
 import { withoutPlaceholderExamples } from "./placeholderText";
 
@@ -38,6 +39,21 @@ export interface RenderResult {
   bytes?: Uint8Array;
   filename?: string;
   contentType?: string;
+}
+
+/**
+ * The person's saved brand (CR-45), already validated by `saveBrandKit`.
+ *
+ * This is the one place a document learns what the business looks like. The
+ * renderer applies colours and font names only — a logo in the file is a later
+ * consumer — and it applies NOTHING when this is absent, so an un-branded
+ * document stays byte-identical to the pre-CR-45 output.
+ */
+export interface DocumentBrand {
+  /** 1–4 `#rrggbb`; the first is the title colour, the second headings. */
+  colors: string[];
+  headingFont: string | null;
+  bodyFont: string | null;
 }
 
 /** Deterministic validation — not an LLM judgment call. */
@@ -76,6 +92,35 @@ function validateDocumentContent(raw: unknown, whole = false): { ok: true; conte
     });
   }
   return { ok: true, content: { title: obj.title.trim().slice(0, 200), sections } };
+}
+
+/**
+ * The docx style block a saved kit turns into.
+ *
+ * docx wants hex without the `#`, so `#1F6FEB` becomes `1F6FEB` here and only
+ * here. The first colour is the title, the second the section headings; a kit
+ * with one colour uses it for both. A font name with no colour still styles
+ * the headings, so a font-only kit is not thrown away.
+ */
+function documentBrandStyles(brand: DocumentBrand): NonNullable<IStylesOptions["default"]> {
+  const hex = (c: string | undefined) => (c ? c.replace(/^#/, "") : undefined);
+  const primary = hex(brand.colors[0]);
+  const accent = hex(brand.colors[1]) ?? primary;
+  const headingFont = brand.headingFont ?? undefined;
+  const bodyFont = brand.bodyFont ?? undefined;
+  const styles: {
+    document?: { run: { font: string } };
+    title?: { run: { font?: string; color?: string } };
+    heading1?: { run: { font?: string; color?: string } };
+  } = {};
+  if (bodyFont) styles.document = { run: { font: bodyFont } };
+  if (primary || headingFont) {
+    styles.title = { run: { ...(headingFont ? { font: headingFont } : {}), ...(primary ? { color: primary } : {}) } };
+  }
+  if (accent || headingFont) {
+    styles.heading1 = { run: { ...(headingFont ? { font: headingFont } : {}), ...(accent ? { color: accent } : {}) } };
+  }
+  return styles;
 }
 
 /** Sanitize a title into a safe download filename. */
@@ -120,7 +165,10 @@ export function documentToMarkdown(
   return { ok: true, title, markdown: parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
 }
 
-export async function renderDocument(raw: unknown, options?: { whole?: boolean }): Promise<RenderResult> {
+export async function renderDocument(
+  raw: unknown,
+  options?: { whole?: boolean; brand?: DocumentBrand },
+): Promise<RenderResult> {
   const v = validateDocumentContent(raw, options?.whole === true);
   if (!v.ok) return { ok: false, error: v.error };
 
@@ -135,9 +183,16 @@ export async function renderDocument(raw: unknown, options?: { whole?: boolean }
     }
   }
 
+  const brand = options?.brand;
+  const hasBrand = !!brand && (brand.colors.length > 0 || !!brand.headingFont || !!brand.bodyFont);
+  const brandStyles = hasBrand ? documentBrandStyles(brand!) : undefined;
+
   const doc = new Document({
     creator: "BeeZilla",
     title,
+    // A style block exists ONLY when there is a kit: adding an empty one would
+    // change styles.xml and break the byte-for-byte fallback.
+    ...(brandStyles ? { styles: { default: brandStyles } } : {}),
     sections: [{ children }],
   });
 
