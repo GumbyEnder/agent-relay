@@ -338,6 +338,85 @@ async function loadBoard(sql: Sql, projectId?: string | null): Promise<BoardData
   };
 }
 
+/**
+ * Missions, events, calls and history for many boards in one round trip.
+ * `projectIds` is the caller's allow-list (already ids). Nothing outside that
+ * list is selected: a null project_id only comes back when its mission is on
+ * one of these boards.
+ */
+async function loadScopedBoards(sql: Sql, projectIds: string[]): Promise<{
+  missions: Mission[];
+  events: MissionEvent[];
+  calls: HumanCall[];
+  history: MissionHistoryEntry[];
+}> {
+  if (projectIds.length === 0) {
+    return { missions: [], events: [], calls: [], history: [] };
+  }
+  const [missionRows, eventRows, callRows, historyRows] = await Promise.all([
+    sql.query(
+      `select * from ar_missions
+        where project_id = any($1::text[])
+        order by updated_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_events
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 2000`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_calls
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by created_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_mission_history
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 150`,
+      [projectIds],
+    ),
+  ]);
+  const allow = new Set(projectIds);
+  const missions = missionRows
+    .map((r) => rowMission(r))
+    .filter((m) => allow.has(m.projectId));
+  const mid = new Set(missions.map((m) => m.id));
+  const events = eventRows
+    .map((r) => rowEvent(r))
+    .filter(
+      (e) =>
+        (e.projectId != null && allow.has(e.projectId)) ||
+        (e.missionId != null && mid.has(e.missionId)),
+    );
+  const calls = callRows
+    .map((r) => rowCall(r))
+    .filter(
+      (c) =>
+        (c.projectId != null && allow.has(c.projectId)) || mid.has(c.missionId),
+    );
+  const history = historyRows
+    .map((r) => rowHistory(r))
+    .filter(
+      (h) =>
+        (h.projectId != null && allow.has(h.projectId)) || mid.has(h.missionId),
+    );
+  return { missions, events, calls, history };
+}
+
 async function insertAgent(sql: Sql, a: Agent) {
   // Name-unique table: upsert by name so a re-seed / re-register with a fresh
   // id can't trip ar_agents_name_key.
@@ -984,6 +1063,13 @@ export const durableBoard = {
       return loadBoard(sql, projectId);
     }),
 
+  /** One locked read of every board in an allow-list. Ids only; caller resolved slugs. */
+  snapshotAllowed: (projectIds: string[]) =>
+    withLock(async () => {
+      const sql = await getSql();
+      return loadScopedBoards(sql, projectIds);
+    }),
+
   /**
    * Full client-agent fleet for the operator UI.
    * Includes non-demo agents that:
@@ -1017,24 +1103,13 @@ export const durableBoard = {
         where agent_id is not null
       `) as Array<Record<string, unknown>>;
 
-      // Membership and keys are stored by board id. A legacy row that kept the
-      // slug instead still has to count as that board — otherwise the agent is
-      // live on the board and the counter stays 0.
-      const projectRows = (await sql`
-        select id, slug from ar_projects
-      `) as Array<{ id: string; slug: string | null }>;
-      const canonId = new Map<string, string>();
-      for (const p of projectRows) {
-        const id = String(p.id);
-        canonId.set(id, id);
-        if (p.slug) canonId.set(String(p.slug), id);
-      }
-      const canon = (pid: string) => canonId.get(pid) ?? pid;
-
+      // Board ids only. ar_board_agents.project_id and ar_api_keys.project_id
+      // reference ar_projects.id, so a slug is resolved once on the request
+      // (lookupProjectId) rather than by reading every project on each poll.
       const byAgent = new Map<string, string[]>();
       for (const m of memberships) {
         const aid = String(m.agent_id);
-        const pid = canon(String(m.project_id));
+        const pid = String(m.project_id);
         if (allowed && !allowed.has(pid)) continue;
         const list = byAgent.get(aid) ?? [];
         if (!list.includes(pid)) list.push(pid);
@@ -1045,7 +1120,7 @@ export const durableBoard = {
       const tipsByAgent = new Map<string, AgentKeyTip[]>();
       for (const k of keyRows) {
         const aid = String(k.agent_id);
-        const pid = canon(String(k.project_id));
+        const pid = String(k.project_id);
         const revokedAt = ms(k.revoked_at);
         if (allowed && !allowed.has(pid)) continue;
         if (!revokedAt) {
@@ -2354,6 +2429,22 @@ export const durableBoard = {
   ) =>
     withLock(async () => {
       const sql = await getSql();
+      const rawProject = input.projectId?.trim();
+      let projectId: string | null = null;
+      if (rawProject) {
+        // Resolve before any write. An unknown id or slug used to skip
+        // membership and still return success, so the agent looked registered
+        // and then counted as zero on every board.
+        projectId = await lookupProjectId(sql, rawProject);
+        if (!projectId) {
+          return {
+            ok: false as const,
+            status: 404,
+            error: `Unknown board "${rawProject}"`,
+            code: "not_found",
+          };
+        }
+      }
       // Full agent list for uniqueness check
       const board = await loadBoard(sql, null);
       const result = engine.registerAgent(board, input);
@@ -2364,13 +2455,7 @@ export const durableBoard = {
         kind: "operator",
       }, "register agent");
       await persistBoard(sql, board, result.board, hist);
-      const rawProject = input.projectId?.trim();
-      if (rawProject) {
-        // Always the board id. A slug here fails the foreign key or, if it
-        // slipped through, never matches the selected board's id in the counters.
-        const projectId = await lookupProjectId(sql, rawProject);
-        if (projectId) await ensureBoardAgent(sql, projectId, result.data.agent.id);
-      }
+      if (projectId) await ensureBoardAgent(sql, projectId, result.data.agent.id);
       return result;
     }),
 
@@ -2655,6 +2740,13 @@ export const durableBoard = {
     // for one board outside the list still returned that board's missions, and the
     // agent count was the caller's whole fleet rather than the selected board.
     const allowed = opts?.allowedProjectIds;
+    // A slug is resolved once, with `where id = $ref or slug = $ref`, before
+    // the allow-list (which stores ids) is consulted. An unknown ref is empty,
+    // not a scan of every board.
+    let resolvedId: string | null = null;
+    if (!allBoards && projectId) {
+      resolvedId = await durableBoard.resolveProjectId(projectId);
+    }
     const scope = allBoards ? ("all" as const) : ("board" as const);
     const empty = () => {
       const byColumn: Record<string, number> = {};
@@ -2678,7 +2770,7 @@ export const durableBoard = {
       };
     };
     if (allBoards && allowed != null && allowed.length === 0) return empty();
-    if (!allBoards && projectId && allowed != null && !allowed.includes(projectId)) {
+    if (!allBoards && (!resolvedId || (allowed != null && !allowed.includes(resolvedId)))) {
       return empty();
     }
 
@@ -2686,28 +2778,28 @@ export const durableBoard = {
     let events: MissionEvent[] = [];
     let calls: HumanCall[] = [];
     let history: MissionHistoryEntry[] = [];
-    // Load only boards this caller may see. snapshot(null) reads every tenant;
-    // a signed-in allow-list must not do that.
-    if (allBoards && allowed != null) {
-      for (const id of allowed) {
-        const b = await durableBoard.snapshot(id);
-        missions.push(...b.missions);
-        events.push(...b.events);
-        calls.push(...b.calls);
-        history.push(...(await durableBoard.recentHistory(150, id)));
-      }
-      history.sort((a, b) => b.at - a.at);
-      history = history.slice(0, 150);
+    // Signed-in allow-list: one query per table, scoped to those ids.
+    // Open mode (allowed null) keeps the single unscoped snapshot.
+    if (allowed != null) {
+      const ids = allBoards ? allowed : [resolvedId!];
+      const packed = await durableBoard.snapshotAllowed(ids);
+      missions = packed.missions;
+      events = packed.events;
+      calls = packed.calls;
+      history = packed.history;
     } else {
-      const board = await durableBoard.snapshot(allBoards ? null : projectId);
+      const board = await durableBoard.snapshot(allBoards ? null : resolvedId);
       missions = board.missions;
       events = board.events;
       calls = board.calls;
-      history = await durableBoard.recentHistory(150, allBoards ? null : projectId);
+      history = await durableBoard.recentHistory(150, allBoards ? null : resolvedId);
     }
 
     if (allowed != null) {
-      const allow = new Set(allowed);
+      // One board stays that board. The allow-list only decides whether the
+      // caller may open it; it must not pull their other boards into the count.
+      const scopeIds = allBoards ? allowed : [resolvedId!];
+      const allow = new Set(scopeIds);
       missions = missions.filter((m) => allow.has(m.projectId));
       const mid = new Set(missions.map((m) => m.id));
       events = events.filter(
@@ -2739,10 +2831,8 @@ export const durableBoard = {
     // One board → agents on that board only. All boards → agents on the allow-list
     // (or the whole fleet in open mode). Never another tenant, never the other board.
     let agentBoardIds: string[] | null = null;
-    if (!allBoards && projectId) {
-      agentBoardIds = [projectId];
-      const pr = await durableBoard.getProject(projectId);
-      if (pr?.slug && pr.slug !== projectId) agentBoardIds.push(pr.slug);
+    if (!allBoards && resolvedId) {
+      agentBoardIds = [resolvedId];
     } else if (allowed != null) {
       agentBoardIds = allowed;
     }
