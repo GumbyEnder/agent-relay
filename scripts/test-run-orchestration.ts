@@ -145,7 +145,9 @@ async function main() {
   check("the prompt rides with the persona", /scheduleJobRule \+ runFlowRule/.test(serverSrc));
   check("the executor runs the tool", /if \(tc\.name === "run_orchestration"\)/.test(serverSrc));
   check("the executor clamps its result", /clampResult\("run_orchestration"/.test(serverSrc));
-  check("the executor refuses in plain words", /run_orchestration refused/.test(serverSrc));
+  // The refusal text is built by refusalWithData (with the candidates it refused with);
+  // scripts/test-refusal-data.ts pins the words, this pins that this executor uses it.
+  check("the executor refuses through refusalWithData", /refusalWithData\(\s*"run_orchestration"/.test(serverSrc));
   check("the result is framed as the owner's own data", /run_orchestration result \(the owner's own saved flows/.test(serverSrc));
   check("TOOL_ECHO carries the name", /TOOL_ECHO = \/[^\n]*run_orchestration/.test(serverSrc));
   check("the board card is named", /run_orchestration: "Run a saved flow"/.test(serverSrc));
