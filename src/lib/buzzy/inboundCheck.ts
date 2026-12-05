@@ -257,14 +257,22 @@ export function inboundReport(input: {
    */
   scan?: ClauseScan;
 }): InboundReport {
-  // One confirmed row per key; the first one read wins. A key we do not know is
-  // not a paper key (a later line kind), so it is not quoted here.
-  const byKey = new Map<InboundKey, InboundFactRow>();
+  // Every confirmed row, grouped by key, in the order the owner confirmed them.
+  // A key can legitimately repeat: a meeting confirms several actions, and each
+  // one is its own obligation with its own card. Collapsing to the first row per
+  // key silently dropped every action after the first (found in review on
+  // CR-47) — invoices and quotes still produce one row per key, so their report
+  // is unchanged. A key we do not know is not a paper key (a later line kind),
+  // so it is not quoted here.
+  const byKey = new Map<InboundKey, InboundFactRow[]>();
   for (const f of input.facts) {
     if (!isInboundKey(f.fact_key)) continue;
     const value = String(f.value ?? "").trim();
     if (!value) continue;
-    if (!byKey.has(f.fact_key)) byKey.set(f.fact_key, { ...f, value });
+    const row = { ...f, value };
+    const rows = byKey.get(f.fact_key);
+    if (rows) rows.push(row);
+    else byKey.set(f.fact_key, [row]);
   }
 
   // A meeting paper's lines are the four meeting keys; any other paper's are
@@ -275,30 +283,30 @@ export function inboundReport(input: {
   const findings: InboundFinding[] = [];
   const uncited: Array<{ key: InboundKey; label: string; sentence: string }> = [];
   for (const key of relevantKeys) {
-    const row = byKey.get(key);
-    if (!row) continue;
-    // A confirmed line with no recorded place cannot be cited: a finding without
-    // a place is exactly what this CR must never emit. It is named in `uncited`
-    // instead, never quoted.
-    const place = String(row.place ?? "").trim();
-    if (!place) {
-      uncited.push({
+    for (const row of byKey.get(key) ?? []) {
+      // A confirmed line with no recorded place cannot be cited: a finding without
+      // a place is exactly what this CR must never emit. It is named in `uncited`
+      // instead, never quoted.
+      const place = String(row.place ?? "").trim();
+      const label = String(row.label || "").trim() || key;
+      if (!place) {
+        uncited.push({
+          key,
+          label,
+          sentence: `A line is confirmed for ${key}, but no place was recorded for it, so I can't quote it.`,
+        });
+        continue;
+      }
+      findings.push({
         key,
-        label: String(row.label || "").trim() || key,
-        sentence: `A line is confirmed for ${key}, but no place was recorded for it, so I can't quote it.`,
+        label,
+        kind: KIND[key],
+        value: row.value,
+        place,
+        sentence: CONFIRMED[key](row.value),
+        title: `${label}: ${row.value}`,
       });
-      continue;
     }
-    const label = String(row.label || "").trim() || key;
-    findings.push({
-      key,
-      label,
-      kind: KIND[key],
-      value: row.value,
-      place,
-      sentence: CONFIRMED[key](row.value),
-      title: `${label}: ${row.value}`,
-    });
   }
 
   // Gaps are keys with nothing confirmed at all. A key that IS confirmed but had

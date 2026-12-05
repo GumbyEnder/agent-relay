@@ -22,6 +22,7 @@ import { getSql } from "@/lib/db";
 import { readPaper, savePaper, updatePaperLine } from "@/lib/buzzy/paper";
 import {
   inboundCheck,
+  inboundReport,
   inboundWriteCards,
   inboundCards,
   newestPaperId,
@@ -415,6 +416,34 @@ async function main() {
     "the card title names the action",
     board1 && String((board1.Waiting[0] as { title?: unknown }).title ?? "").includes("Dana"),
     JSON.stringify(board1?.Waiting),
+  );
+
+  // ── two confirmed actions are two obligations, not one ──────────────────
+  // Regression: inboundReport used to keep only the first row per fact_key, so
+  // only the first action survived into findings and the board got one card.
+  const twoActions = inboundReport({
+    paperId: paper!.id,
+    jobId,
+    kind: "meeting",
+    filename: "",
+    place: "note",
+    facts: [
+      { fact_key: "action", label: "Action", value: "Dana sends the quote by Friday", place: "line 4" },
+      { fact_key: "action", label: "Action", value: "Sam books the kickoff for Tuesday", place: "line 5" },
+    ],
+  });
+  check(
+    "two confirmed actions become two findings",
+    twoActions.findings.filter((f: { key: string }) => f.key === "action").length === 2,
+    JSON.stringify(twoActions.findings.map((f: { key: string }) => f.key)),
+  );
+  const twoCards = inboundCards(twoActions);
+  check(
+    "two confirmed actions become two cards with distinct ids",
+    twoCards.length === 2 &&
+      twoCards[0].id === `meeting:${paper!.id}:action:1` &&
+      twoCards[1].id === `meeting:${paper!.id}:action:2`,
+    JSON.stringify(twoCards.map((c: { id: string }) => c.id)),
   );
 
   // ── (c) a second run does not blindly duplicate ────────────────────────

@@ -15,7 +15,7 @@
  *   3. confirming ONE action, then the tap, puts exactly one card on the
  *      job's board; a second tap writes nothing (idempotent);
  *   4. another account cannot read the first's paper (404);
- *   5. in a real browser (Playwright + chromium) at 1280x900 and 390x844:
+ *   5. in a real browser (Playwright + chromium) at 1280x900, 360x800, 390x844 and 430x932:
  *      paste the notes, see the proposed lines, click "That's right" on the
  *      action, and the card is on the job's board.
  *
