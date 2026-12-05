@@ -158,33 +158,60 @@ export async function listScheduledJobs(sql: any, userId: string): Promise<Sched
 
 export type CancelScheduleResult =
   | { ok: true; removed: { id: string; name: string; cadence: string }; remaining: number }
-  | { ok: false; code: "bad_job" | "not_found" | "ambiguous"; error: string; candidates?: string[] };
+  | {
+      ok: false;
+      code: "bad_job" | "not_found" | "ambiguous" | "inexact";
+      error: string;
+      candidates?: string[];
+    };
 
 /**
- * Remove one of the person's own jobs, by id (exact) or by name. A partial name
- * that matches two jobs is refused with the candidates — never "the first one",
- * because a wrong deletion is not undoable. Another account's id is `not_found`,
- * the same answer as an id that does not exist.
+ * Remove one of the person's own jobs — by its EXACT id or its EXACT full name,
+ * and by nothing else.
  *
- * CR-38b: TWO jobs sharing one exact name are `ambiguous` too, not `not_found`.
- * The exact-match query asks for two rows precisely so it can tell that case
- * apart, and the first cut then dropped the pair on the floor: `LIMIT 2` gave
- * length 2, `row` stayed null, and the loose branch was skipped because it only
- * ran on `length === 0` — so the person was told the job did not exist while two
- * of them did. An exact duplicate is the most ambiguous match there is.
+ * CR-38c (DevBoard msn_op48n6ynhopv): this used to fall back to `name ILIKE
+ * '%needle%'` and delete the single match, so "delete the Monday slide" or any
+ * half-remembered name removed a real job with no confirmation. A deletion is
+ * not undoable and it is triggered by a language model reading the person's
+ * casual words, so a partial name now removes NOTHING:
+ *   - one partial match  -> `inexact`, with that job as a candidate to confirm;
+ *   - several            -> `ambiguous`, with all of them;
+ *   - no match at all    -> `not_found`.
+ * Only an exact id or an exact (case-insensitive) name deletes, and two rows
+ * sharing that exact name are `ambiguous` too (CR-38b) — an exact duplicate is
+ * the most ambiguous match there is.
+ *
+ * `by: "id"` narrows it further for the HTTP route: `DELETE
+ * /api/buzzy/scheduled/:id` takes an id and nothing else, so a path segment
+ * that happens to look like a name can never remove a row.
  *
  * The result also carries `remaining`, because a caller that only receives
  * `removed` has nothing to count from and will tell the person "no jobs left"
  * while others sit in the table (seen in the production CR-38 proof).
  */
-export async function cancelScheduledJob(sql: any, userId: string, job: unknown): Promise<CancelScheduleResult> {
+export async function cancelScheduledJob(
+  sql: any,
+  userId: string,
+  job: unknown,
+  opts: { by?: "id" | "id-or-name" } = {},
+): Promise<CancelScheduleResult> {
+  const by = opts.by ?? "id-or-name";
   const needle = String(job ?? "").trim().slice(0, 200);
-  if (!needle) return { ok: false, code: "bad_job", error: "Name the job to cancel: its id or its name." };
-  const exact = (await sql`
-    SELECT id, name, cadence FROM buzzy_scheduled_jobs
-    WHERE user_id = ${userId} AND (id = ${needle} OR lower(name) = lower(${needle}))
-    LIMIT 2
-  `) as Array<{ id: string; name: string; cadence: string }>;
+  if (!needle) return { ok: false, code: "bad_job", error: "Name the job to cancel: its id or its exact name." };
+
+  // Exact id, and (unless the caller is the id-only route) an exact name.
+  const exact = (by === "id"
+    ? await sql`
+        SELECT id, name, cadence FROM buzzy_scheduled_jobs
+        WHERE user_id = ${userId} AND id = ${needle}
+        LIMIT 2
+      `
+    : await sql`
+        SELECT id, name, cadence FROM buzzy_scheduled_jobs
+        WHERE user_id = ${userId} AND (id = ${needle} OR lower(name) = lower(${needle}))
+        LIMIT 2
+      `) as Array<{ id: string; name: string; cadence: string }>;
+
   if (exact.length > 1) {
     return {
       ok: false,
@@ -194,24 +221,39 @@ export async function cancelScheduledJob(sql: any, userId: string, job: unknown)
       candidates: exact.map((r) => `${r.name} (${r.id})`),
     };
   }
-  let row = exact.length === 1 ? exact[0] : null;
+  const row = exact.length === 1 ? exact[0] : null;
+
+  // The id-only route never looks past an exact id, and never matches a name.
+  if (!row && by === "id") {
+    return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
+  }
+
   if (!row) {
-    const loose = (await sql`
+    // A near miss is a question, not a deletion. The row that contains those
+    // words is offered back so the model can confirm it with the person.
+    const looseRows = await sql`
       SELECT id, name, cadence FROM buzzy_scheduled_jobs
       WHERE user_id = ${userId} AND name ILIKE ${"%" + needle + "%"}
       LIMIT 6
-    `) as Array<{ id: string; name: string; cadence: string }>;
+    `;
+    const loose = looseRows as Array<{ id: string; name: string; cadence: string }>;
     if (loose.length > 1) {
       return {
         ok: false,
         code: "ambiguous",
-        error: "More than one scheduled job matches that name. Ask which one, and pass its id or full name.",
+        error: "More than one scheduled job matches those words, so nothing was removed. Ask which one, and pass its exact id.",
         candidates: loose.map((r) => `${r.name} (${r.id})`),
       };
     }
-    row = loose[0] ?? null;
-  }
-  if (!row) {
+    if (loose.length === 1) {
+      return {
+        ok: false,
+        code: "inexact",
+        error:
+          `Nothing was removed: "${needle}" is not the exact name of a scheduled job. One job contains those words — read it back and ask, then cancel by its id or its exact full name.`,
+        candidates: loose.map((r) => `${r.name} (${r.id})`),
+      };
+    }
     return { ok: false, code: "not_found", error: "No scheduled job on this account has that id or name." };
   }
   const removed = await sql`

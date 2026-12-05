@@ -13,8 +13,9 @@
  *     also what `POST /api/buzzy/scheduled` calls, so the two cannot drift.
  *   - `list`: the person's own jobs, newest first (the same 50 the route lists),
  *     so "what reminders do I have?" is answered from rows, not memory.
- *   - `cancel`: remove one job by id or by name. A partial name matching more
- *     than one job is refused WITH the candidates — never "the first one".
+ *   - `cancel`: remove one job by its exact id or its exact full name. A partial
+ *     name removes nothing: it is refused WITH the candidates so the model asks,
+ *     because a wrong deletion is not undoable (CR-38c).
  *
  * Rules that make it safe to offer a model:
  *   - every statement is scoped to `user_id = the signed-in person` (the id comes
@@ -54,7 +55,7 @@ export const SCHEDULE_JOB_TOOL = {
     description:
       "Create, list or cancel one of the person's own scheduled jobs (a reminder or a job that repeats). " +
       "Use action `create` when they ask to be reminded or to have something done on a repeating basis — supply a short `name`, the `prompt` to run each time (their instruction, in their words) and the `cadence` (daily, weekly or monthly). " +
-      "Use action `list` for \"what reminders do I have?\". Use action `cancel` with the job's id or name to remove one. " +
+      "Use action `list` for \"what reminders do I have?\". Use action `cancel` with the job's exact id or exact full name as shown by a previous list — never a guessed or partial name. " +
       "A scheduled run always produces a DRAFT for approval — never a sent message, email or post — so say that plainly and never claim anything was sent. " +
       "Never invent a cadence: daily, weekly and monthly are the only ones, and if their words do not say which, ask. " +
       "It reaches only this person's rows: another account's job can be neither listed nor cancelled.",
@@ -84,7 +85,8 @@ export const SCHEDULE_JOB_TOOL = {
         },
         job: {
           type: "string",
-          description: "For cancel: the job's id (sch_…) or the name shown when it was created or listed.",
+          description:
+            "For cancel: the job's exact id (sch_…) or exact full name, copied from a list — never a partial name or a guess. A partial name is refused with the candidates; ask which one, then pass its id.",
         },
       },
       required: ["action"],
@@ -95,23 +97,50 @@ export const SCHEDULE_JOB_TOOL = {
 
 // ── The ask detector ──────────────────────────────────────────────────────
 
-/** A repeating interval in the person's words. */
-const CADENCE_WORD =
-  /\b(?:every\s+(?:day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning)|daily|weekly|monthly|each\s+(?:day|week|month))\b/i;
+/**
+ * A repeating interval in the person's words, stated as a frequency: "every
+ * Monday", "each week". Unambiguous — the word itself is the cadence.
+ */
+const CADENCE_STRONG =
+  /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+/**
+ * "daily" / "weekly" / "monthly" used as an ADVERB ("draft the update weekly"),
+ * never as an adjective in front of a noun. "Write my weekly report" and "Draft
+ * the monthly invoice summary" are documents about a period, not a schedule to
+ * keep; the old detector fired on both and forced schedule_job over the
+ * document the person actually asked for (CR-38c). A cadence only counts when
+ * it closes its clause — end, punctuation, "please", "from now on", or "every".
+ */
+const CADENCE_ADVERB =
+  /\b(?:daily|weekly|monthly)\b(?=\s*(?:[,.!?;:]|$|\bplease\b|\bfrom\s+now\s+on\b|\bgoing\s+forward\b|\bevery\b))/i;
+/** "every Monday I write the report" narrates a habit; it does not ask for a job. */
+const CADENCE_NARRATION =
+  /\b(?:every|each)\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:i|we|he|she|they|you)\b/i;
 /** A verb that puts something on a schedule. */
 const CREATE_VERB =
   /\b(?:remind|reminder|schedule|set\s+up|create|add|make|start|draft|write|prepare|produce|put\s+together|send\s+me|give\s+me)\b/i;
 /** "remind me what/when/…" is a recall question, not a new reminder. */
 const RECALL_FORM = /\bremind\s+me\s+(?:what|when|where|who|how|why|whether|if)\b/i;
 const CANCEL_VERB = /\b(?:cancel|delete|remove|stop|turn\s+off|disable|pause|get\s+rid\s+of)\b/i;
-const SCHEDULE_NOUN =
-  /\b(?:reminders?|scheduled\s+jobs?|recurring\s+jobs?|repeating\s+jobs?|recurring\s+tasks?|repeating\s+tasks?|schedule)\b/i;
+/**
+ * The things this tool owns. A bare "schedule" is NOT one of them: "what's on
+ * my schedule this week?" is a question about the person's week — opening the
+ * scheduled-jobs tool for it answered a calendar question with a job list
+ * (CR-38c). Only a named job noun opens the surface.
+ */
+const JOB_NOUN =
+  /\b(?:reminders?|scheduled\s+jobs?|recurring\s+(?:jobs?|tasks?)|repeating\s+(?:jobs?|tasks?))\b/i;
 const LIST_FORM = /\b(?:what|which|any|list|show|see|have)\b/i;
 /** A reminder that is a document to write, not a schedule to keep. */
 const REMINDER_ARTIFACT = /\breminders?\s+(?:letter|email|e-mail|notice|message|note|card|document|draft)\b/i;
-/** A named interval standing in for the job itself ("cancel the Monday one"). */
-const NAMED_INTERVAL =
-  /\b(?:daily|weekly|monthly|every\s+(?:day|week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+one)?\b/i;
+/**
+ * A named interval standing in for the job itself: "cancel the Monday one",
+ * "delete the daily backup job". It must name a job-ish thing — "delete the
+ * Monday slide" is a document, and the old detector opened the schedule tool
+ * for it and deleted a job instead (CR-38c).
+ */
+const INTERVAL_JOB =
+  /\b(?:daily|weekly|monthly|every\s+(?:day|week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,24}\b(?:one|jobs?|tasks?|reminders?)\b/i;
 
 /**
  * Does this message ASK BEEZILLA TO SCHEDULE, LIST OR CANCEL something?
@@ -125,34 +154,44 @@ const NAMED_INTERVAL =
  *   - cancel: cancel/delete/remove/stop/turn off + a reminder/schedule noun, or
  *     "cancel the Monday one", or "stop reminding me".
  * NOT: "remind me what we decided about the lease" (a recall question — that is
- * search_my_work), "forget it" / "never mind" (no job named), or an ordinary
- * statement that happens to contain a weekday.
+ * search_my_work), "forget it" / "never mind" (no job named), an ordinary
+ * statement that happens to contain a weekday, or any of the CR-38c regressions:
+ * "Write my weekly report", "Draft the monthly invoice summary", "What's on my
+ * schedule this week?", "Delete the Monday slide".
  */
 export function asksToManageSchedule(message: string): boolean {
   const m = String(message || "").trim();
   if (!m) return false;
+  const interval = CADENCE_STRONG.test(m) || CADENCE_ADVERB.test(m);
 
   // Cancel and list are read first: "cancel the weekly report" must not be
   // taken for a request to create one.
   if (/\bstop\s+reminding\s+me\b/i.test(m)) return true;
-  if (CANCEL_VERB.test(m) && (SCHEDULE_NOUN.test(m) || NAMED_INTERVAL.test(m))) return true;
-  if (SCHEDULE_NOUN.test(m) && LIST_FORM.test(m) && !CADENCE_WORD.test(m)) return true;
+  if (CANCEL_VERB.test(m) && !REMINDER_ARTIFACT.test(m) && (JOB_NOUN.test(m) || INTERVAL_JOB.test(m))) return true;
+  if (JOB_NOUN.test(m) && LIST_FORM.test(m) && !interval) return true;
 
   // Create.
   if (/\bremind\s+me\s+to\b/i.test(m)) return true;
-  if (/\bremind\s+me\b/i.test(m) && CADENCE_WORD.test(m) && !RECALL_FORM.test(m)) return true;
-  if (/\b(?:set\s+up|create|add|make|start)\b[^.!?\n]{0,40}\b(?:scheduled\s+job|recurring\s+(?:job|task)|repeating\s+(?:job|task))\b/i.test(m)) {
+  // "remind me weekly to check the invoices", "remind me every Monday about X":
+  // the cadence sits between "remind me" and what it is about.
+  if (/\bremind\s+me\s+(?:daily|weekly|monthly|every\s+(?:day|week|month|morning|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b[^.!?\n]{0,24}\b(?:to|about|that)\b/i.test(m)) {
+    return true;
+  }
+  if (/\bremind\s+me\b/i.test(m) && interval && !RECALL_FORM.test(m)) return true;
+  if (/\b(?:set\s+up|create|add|make|start|schedule)\b[^.!?\n]{0,40}\b(?:scheduled\s+job|recurring\s+(?:job|task)|repeating\s+(?:job|task))\b/i.test(m)) {
     return true;
   }
   // "set up a reminder to check invoices" — but NOT "write a reminder letter",
   // which names a document to draft, not a schedule to keep.
-  if (/\b(?:set\s+up|create|add|make|start)\b[^.!?\n]{0,30}\breminders?\b/i.test(m) && !REMINDER_ARTIFACT.test(m)) {
+  if (/\b(?:set\s+up|create|add|make|start|schedule)\b[^.!?\n]{0,30}\breminders?\b/i.test(m) && !REMINDER_ARTIFACT.test(m)) {
     return true;
   }
-  // "draft the weekly update every Friday", "run this every morning": an
-  // interval AND a verb, with the recall form excluded.
-  if (CADENCE_WORD.test(m) && CREATE_VERB.test(m) && !RECALL_FORM.test(m)) return true;
-  if (/\b(?:run|do|repeat)\s+(?:this|it|that)\b[^.!?\n]{0,40}/i.test(m) && CADENCE_WORD.test(m)) return true;
+  // "schedule a weekly job to …": the noun is what makes it a job, not a meeting.
+  if (/\bschedule\b[^.!?\n]{0,30}\b(?:jobs?|tasks?|reminders?)\b/i.test(m)) return true;
+  // "draft the weekly update every Friday", "run this every morning": a real
+  // frequency AND a verb, with recall and narration excluded.
+  if (interval && CREATE_VERB.test(m) && !RECALL_FORM.test(m) && !CADENCE_NARRATION.test(m)) return true;
+  if (/\b(?:run|do|repeat)\s+(?:this|it|that)\b[^.!?\n]{0,40}/i.test(m) && interval) return true;
   return false;
 }
 
@@ -206,6 +245,7 @@ export type ScheduleJobResult =
         | "limit_reached"
         | "not_found"
         | "ambiguous"
+        | "inexact"
         | "read_failed";
       error: string;
       candidates?: string[];
