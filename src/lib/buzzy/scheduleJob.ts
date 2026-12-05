@@ -419,9 +419,13 @@ const SCHEDULE_PROMISE =
  * from the model ("Each run will produce a draft in your approval queue;
  * nothing is sent.") is noise, so any sentence carrying the same fact is
  * dropped rather than kept beside it.
+ *
+ * Narrow on purpose: only the CONTRACT wording counts. A general cadence
+ * ("every time", "each repetition") is ordinary prose — "I'll ping you every
+ * time a contact replies." — and must survive a create turn.
  */
 const DRAFT_TRAILER =
-  /\b(?:(?:each|every)\s+(?:run|time|repetition)\b|nothing\s+is\s+sent|approve\s+queue|approval\s+queue)\b/i;
+  /\b(?:(?:each|every)\s+run\b|nothing\s+is\s+sent|approval\s+queue)\b/i;
 
 export interface ScheduleTurnOutcome {
   /**

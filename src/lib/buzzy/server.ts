@@ -3886,7 +3886,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   });
   if (scheduleSettled !== finalReply) {
     console.warn(
-      scheduledJobCreated
+      scheduledJobCreated.length
         ? "[buzzy] schedule reply did not name the job the tool created — stated it from the row"
         : "[buzzy] reply claimed a scheduled job that no tool call created — removed the claim",
     );

@@ -290,6 +290,28 @@ async function main() {
   );
   check("the create reply still leads with the row", trailerTurn.startsWith('Scheduled "Monday status update"'), trailerTurn);
   check("and it still says when it repeats", /every week/.test(trailerTurn), trailerTurn);
+  // The filter must match the CONTRACT, not any cadence word. Pinned BOTH ways,
+  // or the check proves only half (buzzygrok 13366): an ordinary "every time"
+  // sentence survives a create turn, AND the contract sentence is still dropped.
+  const pingTurn = repairScheduleReply(
+    "Scheduled it for you. I'll ping you every time a contact replies.",
+    { created: { name: "Monday status update", cadence: "weekly", nextRunAt: null }, action: "create" },
+  );
+  check(
+    "an 'every time' sentence survives a create turn",
+    /I'll ping you every time a contact replies\./.test(pingTurn),
+    pingTurn,
+  );
+  check("and the create reply still leads with the row", pingTurn.startsWith('Scheduled "Monday status update"'), pingTurn);
+  const everyRunTurn = repairScheduleReply(
+    "Each run will produce a draft in your approval queue; nothing is sent.",
+    { created: { name: "Monday status update", cadence: "weekly", nextRunAt: null }, action: "create" },
+  );
+  check(
+    "the every-run contract sentence is still de-duped to exactly one trailer",
+    (everyRunTurn.match(/nothing is sent/gi) || []).length === 1 && !/approval queue/i.test(everyRunTurn),
+    everyRunTurn,
+  );
 
   // ── 1g. a normal turn is never rewritten (CR-38f) ─────────────────────
   // QA of f8870b96: the strict match still fired on a cadence ADJECTIVE, so a
