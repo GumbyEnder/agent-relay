@@ -55,6 +55,12 @@ import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
  * diagram: the draft gate AND an explicit ask for a diagram/flow/map on this turn. It shares
  * the deliverable gate but is narrower: a sketch is never drawn for a turn that did not ask
  * for one, so an ordinary conversational turn can never reach it.
+ * schedule: the turn's words ask to create, list or cancel a scheduled job
+ * (scheduleJob.asksToManageSchedule). NOT `always`: that meant any turn with a tool
+ * surface open for another reason — a completed brief, a browser node, a paper question —
+ * also offered a tool that writes a job, so a narration ("Every Monday, I review the
+ * sales numbers with my team") was scheduled from a turn whose words never asked for one
+ * (room 13641, QA of d01458d6). A write tool must ride the ask, not the surface.
  * paper: only while a paper is on the job — the confirmed-lines check (CR-21) and the
  * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
  * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
@@ -63,7 +69,7 @@ import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
  * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
  * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
  */
-export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code";
+export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code" | "schedule";
 export type ToolCost = "free" | "metered";
 /**
  * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
@@ -200,14 +206,16 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     // scheduled jobs (buzzy_scheduled_jobs, migration 0027) through the SAME
     // create/list/cancel functions the HTTP routes call (scheduled.ts). It writes
     // only the person's own rows — nothing outbound, no money, no plan, no
-    // calendar — and every RUN still lands as a draft for approval. `always` here
-    // means registrable on any turn; the SURFACE rule in server.ts is what offers
-    // it only on a turn whose words ask to schedule, list or cancel
-    // (asksToManageSchedule), because a non-empty tool list is what turns
-    // streaming off.
+    // calendar — and every RUN still lands as a draft for approval. The gate is
+    // the ASK, not the surface: `always` meant every turn that had a tool list for
+    // any reason (a completed brief, a browser node, a paper question) could also
+    // create a job, so "Every Monday, I review the sales numbers with my team" was
+    // scheduled from a turn whose words never asked for one (room 13641). A turn
+    // with no schedule ask does not offer this tool, and a model that calls it
+    // anyway is refused by name (refusalFor), so no row can be written from prose.
     name: "schedule_job",
     schema: SCHEDULE_JOB_TOOL,
-    gate: "always",
+    gate: "schedule",
     offered: true,
     timeoutMs: 5000,
     maxResultBytes: 8_000,
@@ -587,6 +595,14 @@ export interface ToolContext {
   diagram?: boolean;
   /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
   paper?: boolean;
+  /**
+   * The turn's words ask to create, list or cancel a scheduled job
+   * (scheduleJob.asksToManageSchedule). Without it `schedule_job` is not offered at
+   * all — not even on a turn whose surface is open for another reason — because it
+   * writes the person's account (room 13641: a narrated Monday routine was
+   * scheduled as a job from a draft-gated turn).
+   */
+  schedule?: boolean;
   /** The tools one bot asks another with (and make_agent) this turn is offered. Absent or false: none, which is every ordinary turn. */
   hive?: HiveFlags;
 }
@@ -597,6 +613,7 @@ function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
   if (p.gate === "browser") return !!ctx.browser;
   if (p.gate === "diagram") return ctx.draftGateOpen && !!ctx.diagram;
   if (p.gate === "paper") return !!ctx.paper;
+  if (p.gate === "schedule") return ctx.schedule === true;
   if (p.gate === "hive") return Boolean(p.hiveFlag && ctx.hive?.[p.hiveFlag]);
   return ctx.draftGateOpen;
 }
@@ -664,6 +681,12 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   }
   if (policy.gate === "paper" && !ctx.paper) {
     return `${name} is not offered in this turn — ${policy.withheldReason ?? "there is no paper on this job."}`;
+  }
+  if (policy.gate === "schedule" && !ctx.schedule) {
+    // The model reaching for this on a turn whose words never asked is the #641
+    // QA failure: it is told there is nothing to schedule here, so it answers as
+    // chat instead of inventing a job.
+    return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked to schedule, list or cancel a job."}`;
   }
   if (ctx.documentsOnly && policy.gate === "draft" && policy.egress) {
     return `${name} runs when the owner asks for it — this turn only writes documents.`;
