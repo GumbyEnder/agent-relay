@@ -102,7 +102,7 @@ import {
 import { materializeDraft, documentIdForJob } from "./documents";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
-import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult } from "./toolRegistry";
+import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
 import {
   isCodeTurn,
@@ -3114,8 +3114,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 job: content.job,
               });
               if (!done.ok) {
+                // Same shape as run_orchestration: a duplicated job name is refused WITH
+                // its candidates (CR-38b), and those used to be dropped here, leaving the
+                // model to name ids it never received.
                 return {
-                  message: `schedule_job refused (${done.code}): ${done.error} Say that plainly and ask only for what is missing; do not claim a reminder exists.`,
+                  message: refusalWithData(
+                    "schedule_job",
+                    done,
+                    ["candidates"],
+                    "Say that plainly and ask only for what is missing; when candidates are given, name each with its id exactly as given and ask which one they mean — cancel or create nothing else; do not claim a reminder exists.",
+                  ),
                   errorCode: done.code,
                 };
               }
@@ -3141,10 +3149,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 run: content.run,
               });
               if (!done.ok) {
+                // CR-39 follow-up (buzzygrok, 2026-12-04): the candidates/available the
+                // refusal was made with used to be dropped here, so the model asked
+                // "which one?" with nothing to ask about and invented ids ("ID: 8829"
+                // for graph_qacr39_…). They travel with the refusal now.
                 return {
-                  message:
-                    `run_orchestration refused (${done.code}): ${done.error} Say that plainly; ` +
-                    "do not describe a flow as started, running or finished, and do not start a different one.",
+                  message: refusalWithData(
+                    "run_orchestration",
+                    done,
+                    ["candidates", "available"],
+                    "Name every candidate with its title and id exactly as given and ask which one they mean; " +
+                      "when a list of what the account holds is given, say what is on it instead of inventing a flow. " +
+                      "Say that plainly; do not describe a flow as started, running or finished, and do not start a different one.",
+                  ),
                   errorCode: done.code,
                 };
               }

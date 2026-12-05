@@ -150,7 +150,9 @@ async function main() {
   check("the person comes from the session, never the model", /action: content\.action/.test(branch) && !/content\.user/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
   check("the result is clamped by policy", /clampResult\("schedule_job"/.test(branch));
-  check("a refusal is spoken plainly", /schedule_job refused/.test(branch));
+  // refusalWithData says it plainly and carries the candidates (test-refusal-data.ts);
+  // this pins that the executor goes through it rather than building the text by hand.
+  check("a refusal is spoken through refusalWithData", /refusalWithData\(\s*"schedule_job"/.test(branch));
   check("the reply may never claim a send", /never say a reminder or message was sent/.test(branch));
   check("the prompt carries the rule", /const scheduleJobRule = scheduleJobAsk/.test(serverSrc) && /audioRule \+ scheduleRule \+ scheduleJobRule/.test(serverSrc));
   check("TOOL_ECHO carries the name", /TOOL_ECHO = \/[^\n]*schedule_job/.test(serverSrc));
