@@ -2623,6 +2623,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     browser: browserTurn,
     diagram: diagramIntent,
     paper: paperOnJob,
+    // The schedule tool rides the ASK, never the surface (room 13641): a turn whose
+    // tool list is open for another reason (a completed brief, a browser node) must
+    // not be able to create a job out of a narrated routine.
+    schedule: scheduleJobAsk,
     hive,
   };
   // Only a turn that can actually produce something gets a tool surface. An

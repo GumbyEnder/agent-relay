@@ -12,9 +12,10 @@
  *      on ordinary chat, and on the four CR-38c regressions ("Write my weekly
  *      report", "Draft the monthly invoice summary", "What's on my schedule this
  *      week?", "Delete the Monday slide");
- *   2. policy: registered on the always gate, offered on an ordinary turn's
- *      context, free, writes only the person's own account, no egress, kept in
- *      Lockdown, with a wall clock and a byte cap;
+ *   2. policy: registered on its own schedule gate (the ask, never the surface),
+ *      offered only on a turn whose words ask to schedule/list/cancel, free,
+ *      writes only the person's own account, no egress, kept in Lockdown, with a
+ *      wall clock and a byte cap;
  *   3. server wiring: the ask opens the tool surface, the call is forced on that
  *      turn, the tool is told in the prompt, the executor takes the person from
  *      the session and only the words from the model, the result is framed as
@@ -578,15 +579,34 @@ async function main() {
   // ── 2. policy ─────────────────────────────────────────────────────────
   const pol = policyFor("schedule_job");
   check("the tool is registered", !!pol);
-  check("on the always gate (the surface rule is server-side)", pol?.gate === "always", JSON.stringify(pol?.gate));
+  // #13641: NOT `always`. On `always` every turn whose tool list was open for
+  // another reason (a completed brief, a browser node) also offered a tool that
+  // writes a job — QA of d01458d6 scheduled "Every Monday, I review the sales
+  // numbers with my team" from a turn whose words the detector had already
+  // refused. The gate is the ask.
+  check("on its own schedule gate", pol?.gate === "schedule", JSON.stringify(pol?.gate));
   check("offered: true", pol?.offered === true);
   check("free", pol?.cost === "free");
   check("it writes only the owner's own account", pol?.sideEffects === "writes-account", String(pol?.sideEffects));
   check("no egress", !pol?.egress);
   check("a wall clock and a byte cap", (pol?.timeoutMs ?? 0) > 0 && (pol?.maxResultBytes ?? 0) > 0, JSON.stringify({ t: pol?.timeoutMs, b: pol?.maxResultBytes }));
-  check("offered on an ordinary turn's context", offeredToolNames({ draftGateOpen: false }).includes("schedule_job"));
-  check("still offered in Lockdown (nothing leaves BeeZilla)", offeredToolNames({ draftGateOpen: false, lockdown: true }).includes("schedule_job"));
-  check("never withheld, so there is no refusal to explain", !pol?.withheldReason && refusalFor("schedule_job", { draftGateOpen: false }) === null);
+  // The hole, in one assertion each: a surface open for ANY other reason must
+  // not carry the write tool.
+  check("not offered on an ordinary turn's context", !offeredToolNames({ draftGateOpen: false }).includes("schedule_job"), offeredToolNames({ draftGateOpen: false }).join(","));
+  check("not offered with the draft gate open (a brief is not an ask)", !offeredToolNames({ draftGateOpen: true }).includes("schedule_job"), offeredToolNames({ draftGateOpen: true }).join(","));
+  check(
+    "not offered on a browser turn or a paper turn",
+    !offeredToolNames({ draftGateOpen: true, browser: true }).includes("schedule_job") &&
+      !offeredToolNames({ draftGateOpen: true, paper: true }).includes("schedule_job"),
+  );
+  check("offered only when the turn's words ask", offeredToolNames({ draftGateOpen: false, schedule: true }).includes("schedule_job"));
+  check("still offered in Lockdown when asked (nothing leaves BeeZilla)", offeredToolNames({ draftGateOpen: false, lockdown: true, schedule: true }).includes("schedule_job"));
+  check(
+    "refused by name on a turn that did not ask",
+    /not offered in this turn/.test(String(refusalFor("schedule_job", { draftGateOpen: true }))) &&
+      refusalFor("schedule_job", { draftGateOpen: true, schedule: true }) === null,
+    String(refusalFor("schedule_job", { draftGateOpen: true })),
+  );
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
@@ -597,6 +617,13 @@ async function main() {
   check("a scheduling turn goes instead of offering the choice", /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \|\| runFlowAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc));
   check("it keeps the document gate shut", /const goMakesSomething = [^;]*!scheduleAsk && !scheduleJobAsk;/.test(serverSrc));
   check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*scheduleJobAsk/.test(serverSrc));
+  // …and it is the ONLY way the tool is offered: the turn context carries the ask,
+  // and the registry's schedule gate reads it. Without this wiring the gate is shut
+  // on every turn, including a real one.
+  check(
+    "the turn context carries the ask into the registry",
+    /paper: paperOnJob,[\s\S]{0,400}schedule: scheduleJobAsk,/.test(serverSrc),
+  );
   check(
     "the call is forced on that turn",
     /scheduleJobAsk && !explicitDocumentRequest[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "schedule_job" \} \}/.test(serverSrc),
