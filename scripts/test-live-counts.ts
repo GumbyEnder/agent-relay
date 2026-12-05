@@ -284,6 +284,100 @@ async function main() {
     "empty allow-list does not fail open",
   );
 
+  // A slug in the request, ids in the allow-list.
+  const bySlug = await durableBoard.adminSnapshot(boardA1.slug, {
+    allowedProjectIds: [boardA1.id, boardA2.id],
+  });
+  assert(
+    bySlug.missions.length === 5 && bySlug.missions.every((m) => m.projectId === boardA1.id),
+    "slug request resolves to A1 only",
+  );
+  assert(bySlug.stats.lanes.inbox === 3 && bySlug.stats.byColumn.running === 1, "slug request keeps A1's counts");
+  assert(
+    bySlug.agents.some((a) => a.id === alpha.data.agent.id) &&
+      !bySlug.agents.some((a) => a.id === beta.data.agent.id || a.id === foreign.data.agent.id),
+    "slug request counts only A1's agent",
+  );
+  const foreignBySlug = await durableBoard.adminSnapshot(boardB.slug, {
+    allowedProjectIds: [boardA1.id, boardA2.id],
+  });
+  assert(
+    foreignBySlug.missions.length === 0 &&
+      !foreignBySlug.agents.some((a) => a.id === foreign.data.agent.id),
+    "another account's slug is not resolved into this allow-list",
+  );
+  const httpSlug = await read(`/admin?project=${encodeURIComponent(boardA1.slug)}`, headersA);
+  assert(httpSlug.status === 200, `A admin by slug → 200, got ${httpSlug.status}`);
+  assert(
+    missionsOf(httpSlug.body).every((m) => m.projectId === boardA1.id) &&
+      statsOf(httpSlug.body).lanes.inbox === 3,
+    "HTTP slug request is A1's counts",
+  );
+  const httpForeignSlug = await read(`/admin?project=${encodeURIComponent(boardB.slug)}`, headersA);
+  assert(httpForeignSlug.status === 404, `A admin by B's slug is 404, got ${httpForeignSlug.status}`);
+
+  // Unknown board must not quietly skip membership.
+  const missingName = `live-missing-${stamp}`;
+  const missingBoard = `missing-board-${stamp}`;
+  const bad = await durableBoard.registerAgent({
+    name: missingName,
+    harness: "custom",
+    role: "client",
+    projectId: missingBoard,
+  });
+  assert(bad.ok === false, "registering onto an unknown board is an error");
+  if (!bad.ok) {
+    assert(bad.status === 404, `unknown board status ${bad.status}`);
+    assert(/unknown board/i.test(bad.error), bad.error);
+  }
+  const sql = await getSql();
+  const created = await sql`select id from ar_agents where name = ${missingName}`;
+  assert(created.length === 0, "unknown board did not create the agent");
+  const httpBad = await handleAgentApiRequest(
+    new Request("http://localhost:8090/api/agent/agents", {
+      method: "POST",
+      headers: { ...headersA, "content-type": "application/json" },
+      body: JSON.stringify({
+        name: `live-missing-http-${stamp}`,
+        harness: "custom",
+        role: "client",
+        project: missingBoard,
+        issueKey: false,
+      }),
+    }),
+  );
+  const httpBadBody = (await httpBad.json()) as Body;
+  assert(httpBad.status === 404, `POST /agents unknown board → 404, got ${httpBad.status} ${JSON.stringify(httpBadBody)}`);
+  assert(
+    typeof httpBadBody.error === "string" && /unknown board/i.test(httpBadBody.error),
+    `response should name the unknown board, got ${JSON.stringify(httpBadBody)}`,
+  );
+
+  // 50 boards, one allow-list read. Before this change the same machine took 88ms
+  // (one snapshot per board, plus a full project-table read on the agent fleet).
+  const manyOwner = `live-many-${stamp}`;
+  const manyIds: string[] = [];
+  for (let i = 0; i < 50; i++) {
+    const b = await durableBoard.createProject({
+      name: `Many ${i} ${stamp}`,
+      slug: `many-${i}-${stamp}`,
+      ownerUserId: manyOwner,
+    });
+    manyIds.push(b.id);
+    await seed(b.id, "ready", `many-${i}-${stamp}`);
+  }
+  const t0 = Date.now();
+  const many = await durableBoard.adminSnapshot("all", { allowedProjectIds: manyIds });
+  const ms = Date.now() - t0;
+  assert(many.stats.missions === 50, `50-board snapshot missions ${many.stats.missions}`);
+  assert(
+    many.missions.every((m) => manyIds.includes(m.projectId)),
+    "50-board snapshot stays inside that allow-list",
+  );
+  assert(!many.missions.some((m) => m.projectId === boardB.id), "50-board snapshot excludes the other account");
+  assert(ms < 2000, `50-board snapshot took ${ms}ms`);
+  console.log(`✓ 50-board snapshot ${ms}ms (before: 88ms, one snapshot per board)`);
+
   console.log("✓ live counters match the selected board and stay inside the account");
 }
 
