@@ -121,6 +121,7 @@ import {
 import { askedForBudget, money } from "./budget";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
+import { reconcileMeetingDraft, meetingSourceText } from "./meetingCapture";
 import { asksForPaperChanges, readPaperChanges } from "./paperChanges";
 import { asksForPaperDates, readTimeCheck } from "./timeCheck";
 import { asksForPaperParties, readPaperParties } from "./paperParties";
@@ -843,6 +844,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let proposalJob = false;
   let handoverJob = false;
   let quoteJob = false;
+  let meetingJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -870,6 +872,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     proposalJob = journey === "customer-proposal";
     handoverJob = journey === "team-handover";
     quoteJob = journey === "quote-comparison";
+    meetingJob = journey === "meeting-capture";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -1525,7 +1528,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const proposalRecipe = proposalJob ? getRecipe("customer-proposal") : undefined;
   const handoverRecipe = handoverJob ? getRecipe("team-handover") : undefined;
   const quoteRecipe = quoteJob ? getRecipe("quote-comparison") : undefined;
-  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe;
+  const meetingRecipe = meetingJob ? getRecipe("meeting-capture") : undefined;
+  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe ?? meetingRecipe;
   const journeyGuidance = journeyRecipe
     ? {
         name: journeyRecipe.name,
@@ -1544,7 +1548,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // #202: a comparison may never invent a figure, a term or a
               // supplier, and it may never claim an order or a guarantee.
               ? "Never state a price, a unit, a term, a supplier or a quote that is not in the answers above. Never claim a guaranteed or best price, that a supplier has confirmed anything, or that an order was placed — nothing is ordered and no supplier is contacted."
-              : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
+              : meetingRecipe
+                // CR-47 (#601): the minutes may never invent who attended, what
+                // was decided, or an action — and an action without its stated
+                // owner is an open question, never a done deal.
+                ? "Never state attendance, a decision, an action, an owner or a date that is not in the answers above. An action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar."
+                : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
       }
     : undefined;
   const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
@@ -1593,7 +1602,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         : "") +
       ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview;
+  // CR-47 (#601): meeting capture is not an interview — the owner pastes the
+  // notes or drops the transcript, the paper panel proposes the lines, and the
+  // owner confirms each. The minutes are built from the confirmed lines and the
+  // notes only; nothing is invented, and nothing is sent.
+  const meetingInterview = meetingJob && !hasExistingDraft
+    ? `\n\nThis work item is meeting capture: notes or a transcript become minutes, then confirmed actions become board cards. If the notes or transcript are not on the job yet, ask for them in ONE ask — do not run a long interview. When they arrive, the paper panel proposes the lines (attendees, decisions, actions, next agenda) and the owner confirms each. Produce the minutes from the confirmed lines and the notes only: attendees only when the notes state them, decisions only what the notes record, actions with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
@@ -4219,6 +4235,31 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       if (settled.text !== cleanReply) {
         cleanReply = settled.text;
         console.warn("[buzzy/quote] repaired the note:", settled.settled.join(", "));
+      }
+    }
+  }
+  // CR-47 (#601): an attendee, decision or action the notes never stated is not
+  // left in the minutes, and an action with no stated owner is marked as the
+  // open question it is. Same shape as #200/#201/#202, on the rendered document
+  // first — checking only the chat note let an invented line live in the file
+  // the owner actually exports. The source is the notes on the job plus the
+  // owner's confirmations, never the draft itself.
+  if (meetingJob) {
+    const meetingOwnerText = await meetingSourceText(sql, userId, jobId, [
+      message,
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+    ]);
+    if (renderedDocText) {
+      const settled = reconcileMeetingDraft(renderedDocText, meetingOwnerText);
+      if (settled.text !== renderedDocText) {
+        renderedDocText = settled.text;
+        console.warn("[buzzy/meeting] repaired the deliverable:", settled.settled.join(", "));
+      }
+    } else {
+      const settled = reconcileMeetingDraft(cleanReply, meetingOwnerText);
+      if (settled.text !== cleanReply) {
+        cleanReply = settled.text;
+        console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
     }
   }

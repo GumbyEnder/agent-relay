@@ -161,6 +161,7 @@ import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
 import { teamHandoverChecks } from "./teamHandover";
 import { quoteComparisonChecks } from "./quoteComparison";
+import { meetingChecks, meetingSourceText } from "./meetingCapture";
 import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
@@ -4352,6 +4353,7 @@ export default defineEventHandler(async (event) => {
     let proposalChecks: ReturnType<typeof customerProposalChecks> | undefined;
     let handoverChecks: ReturnType<typeof teamHandoverChecks> | undefined;
     let quoteChecks: ReturnType<typeof quoteComparisonChecks> | undefined;
+    let meetingChecksOut: ReturnType<typeof meetingChecks> | undefined;
     if (hasApproved && body.approved === true) {
       const jr = await sql`SELECT data FROM buzzy_jobs WHERE id = ${id} AND user_id = ${user.id} LIMIT 1`;
       const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
@@ -4380,6 +4382,14 @@ export default defineEventHandler(async (event) => {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
         quoteChecks = quoteComparisonChecks(approvedDraft, ownerWordsFromJobData(jd));
       }
+      // CR-47 (#601): the meeting journey's four checks also run on approval,
+      // against the approved draft and the source: the notes on the job, the
+      // owner's confirmations, and the persisted answers. Warnings only.
+      if (jd.starter === "meeting-capture" || jd.recipe === "meeting-capture") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        const source = await meetingSourceText(sql, user.id, id, [ownerWordsFromJobData(jd)]);
+        meetingChecksOut = meetingChecks(approvedDraft, source);
+      }
     }
     return {
       job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
@@ -4388,6 +4398,7 @@ export default defineEventHandler(async (event) => {
       ...(proposalChecks ? { proposalChecks } : {}),
       ...(handoverChecks ? { handoverChecks } : {}),
       ...(quoteChecks ? { quoteChecks } : {}),
+      ...(meetingChecksOut ? { meetingChecks: meetingChecksOut } : {}),
     };
   }
 
@@ -5624,7 +5635,13 @@ export default defineEventHandler(async (event) => {
       const rows = await sql`
         SELECT data FROM buzzy_jobs WHERE id = ${jobRef} AND user_id = ${user.id} LIMIT 1
       `;
-      if (rows.length) ownerText = ownerWordsFromJobData(rows[0].data);
+      if (rows.length) {
+        // CR-47 (#601): the meeting journey's source is the notes on the job
+        // plus the owner's confirmations, not only the persisted answers.
+        ownerText = recipe.id === "meeting-capture"
+          ? await meetingSourceText(sql, user.id, jobRef, [ownerWordsFromJobData(rows[0].data)])
+          : ownerWordsFromJobData(rows[0].data);
+      }
     }
     // BZ-J01/J02: each configured journey's own domain checks are pure
     // (draft, ownerText) warnings. The ownerText may be handed in directly;
@@ -5638,7 +5655,9 @@ export default defineEventHandler(async (event) => {
           ? teamHandoverChecks(draft, ownerText)
           : recipe.id === "quote-comparison"
             ? quoteComparisonChecks(draft, ownerText)
-            : [];
+            : recipe.id === "meeting-capture"
+              ? meetingChecks(draft, ownerText)
+              : [];
     const hits = boundaryViolations(recipe, draft);
     return {
       ok: true,

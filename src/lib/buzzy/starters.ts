@@ -13,6 +13,7 @@ import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
 import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
+import { MEETING_DISCOVERY } from "./meetingCapture";
 
 export interface Starter {
   id: string;
@@ -51,6 +52,9 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   // (the browse pane's Start) and through the starter door, and both must persist
   // answers under the same five ids.
   if (id === "quote-comparison") return QUOTE_DISCOVERY;
+  // CR-47 (#601): the meeting journey arrives through either door and persists
+  // its answers under the same five ids.
+  if (id === "meeting-capture") return MEETING_DISCOVERY;
   return [];
 }
 
@@ -150,6 +154,29 @@ export const STARTERS: Starter[] = [
     ],
     boundary: "Never invents a price or a term. No supplier is contacted and nothing is ordered.",
     firstQuestion: "Which quotes are you comparing, and what do you need them judged on?",
+  },
+  {
+    // CR-47 (#601): the executable journey #204 described. The sealed
+    // marketplace recipe (meeting-action-pack) stays the parent; this starter
+    // is the chat-loop journey with executable checks (meetingCapture.ts).
+    id: "meeting-capture",
+    name: "Meeting capture",
+    outcome: "Turn notes or a transcript into minutes you can correct, then put agreed actions on the board.",
+    playbook: "meeting",
+    discovery: MEETING_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "Minutes: attendees, decisions, actions with owners and dates, next agenda",
+      "Action cards on the board for the confirmed actions",
+    ],
+    requiredChecks: [
+      "No attendance asserted absent from the notes",
+      "No decision recorded that the notes do not state",
+      "No action recorded that the notes do not state",
+      "Every action has a stated owner",
+    ],
+    boundary:
+      "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
+    firstQuestion: "Whose notes are these, and what was decided?",
   },
 ];
 
