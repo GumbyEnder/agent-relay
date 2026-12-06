@@ -211,20 +211,23 @@
     { id: "experts", href: "/buzzy/experts", label: "Experts" },
     { id: "recipes", href: "/buzzy/recipes", label: "Recipes" },
     // CR-48: the Planner — the scheduled jobs a person can see, pause and
-    // remove. An extra place, not one of the owner's five main ones.
+    // remove. An extra place, not one of the owner's five main ones, and the one
+    // extra that stays under "More" only: Talk's places row is a phone row and
+    // seven is what it holds (the eighth wrapped to another line at 390 — room
+    // 14002). `more` puts a link under "More"; `places` also puts it in the row.
     { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
-    { id: "sketch", href: "/buzzy/sketch", label: "Sketch", more: true },
-    { id: "orchestrate", href: "/buzzy/orchestrate", label: "Orchestrate", more: true },
-    { id: "studio", href: "/buzzy/studio", label: "Music studio", more: true },
-    { id: "capabilities", href: "/buzzy/capabilities", label: "What BeeZilla can do", more: true },
+    { id: "sketch", href: "/buzzy/sketch", label: "Sketch", more: true, places: true },
+    { id: "orchestrate", href: "/buzzy/orchestrate", label: "Orchestrate", more: true, places: true },
+    { id: "studio", href: "/buzzy/studio", label: "Music studio", more: true, places: true },
+    { id: "capabilities", href: "/buzzy/capabilities", label: "What BeeZilla can do", more: true, places: true },
     // The installer is a place in the product, not a README footnote: a person
     // who arrives wanting the desktop app should not have to open "More" to
     // find it. It sits in the row with the other places (and in #bzPlaces).
     { id: "download", href: "/buzzy/download", label: "Download" },
     // "Honey", not "Honey Drops": #bzPlaces says Honey, and this label is what an
     // anchor looks like on a page that did not hand-write one.
-    { id: "wallet", href: "/buzzy/wallet", label: "Honey", more: true },
-    { id: "publish", href: "/buzzy/upload", label: "Publish", more: true },
+    { id: "wallet", href: "/buzzy/wallet", label: "Honey", more: true, places: true },
+    { id: "publish", href: "/buzzy/upload", label: "Publish", more: true, places: true },
   ];
 
   function section(pathname) {
@@ -2264,7 +2267,10 @@
     // LINKS lives in the chrome IIFE above; read it through the one export rather
     // than re-declaring a second list here.
     var links = (window.BeeZillaChrome && window.BeeZillaChrome.links) || [];
-    var wanted = links.filter(function (l) { return l.more === true || l.id === "download"; });
+    // `places`, not `more`: "More" is reachability and can grow, the row is chrome
+    // and cannot (an eighth anchor wrapped to a new line at 390). Download is in by
+    // id because it belongs in the row without living under "More".
+    var wanted = links.filter(function (l) { return l.places === true || l.id === "download"; });
     Array.prototype.forEach.call(list.querySelectorAll("a[data-place]"), function (a) {
       var id = a.getAttribute("data-place");
       var keep = wanted.some(function (l) { return l.id === id; });

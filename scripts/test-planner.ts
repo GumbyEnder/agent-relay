@@ -54,7 +54,14 @@ async function main() {
   check("NAV_ROW carries the Planner anchor", /data-nav="planner"/.test(pagesSrc) && /href="\/buzzy\/planner"/.test(pagesSrc));
   check("nav.js LINKS carries the Planner", /\{ id: "planner", href: "\/buzzy\/planner", label: "Planner"[^}]*\}/.test(navSrc));
   check("the page knows which place it is", /data-bz-active="planner"/.test(plannerHtml));
-  check("Talk's places row carries the Planner", /data-place="planner"/.test(src("public/buzzy/talk.html")));
+  // The Planner is an extra place, so it lives under "More": it must NOT spend a line
+  // of Talk's phone chrome. Seven anchors is what that row holds — an eighth wrapped
+  // to another line at 390 (measured, room 14002) — so the row is `places: true` and
+  // the Planner is `more: true` only.
+  check("nav.js puts the Planner under More", /\{ id: "planner"[^}]*\bmore: true\b/.test(navSrc));
+  check("the Planner does not spend a line of Talk's places row", !/\bplaces: true\b/.test(/\{ id: "planner"[^}]*\}/.exec(navSrc)?.[0] ?? ""));
+  check("Talk's places row does not carry the Planner", !/data-place="planner"/.test(src("public/buzzy/talk.html")));
+  check("Talk's nav row still carries the Planner", /data-nav="planner"/.test(src("public/buzzy/talk.html")));
 
   // ── 2. inline scripts parse (`vite build` does not check them) ─────────
   let parsed = 0;

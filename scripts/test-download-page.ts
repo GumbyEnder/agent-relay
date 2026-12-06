@@ -80,7 +80,7 @@ assert(navRowLinks.length >= 6, `NAV_ROW parsed to only ${navRowLinks.length} li
 const linksSrc = /var LINKS = \[([\s\S]*?)\n {2}\];/.exec(navJs)?.[1] ?? "";
 assert(linksSrc, "nav.js no longer declares LINKS");
 const navLinks = [...linksSrc.matchAll(/\{\s*id: "([a-z-]+)",\s*href: "([^"]+)",\s*label: "([^"]+)"([^}]*)\}/g)].map(
-  (m) => ({ id: m[1], href: m[2], label: m[3], more: /\bmore:\s*true\b/.test(m[4]) }),
+  (m) => ({ id: m[1], href: m[2], label: m[3], more: /\bmore:\s*true\b/.test(m[4]), places: /\bplaces:\s*true\b/.test(m[4]) }),
 );
 assert(navLinks.length === navRowLinks.length, `LINKS has ${navLinks.length} entries, NAV_ROW has ${navRowLinks.length}`);
 
@@ -96,13 +96,19 @@ for (const l of navLinks) {
   assert(row.label === l.label, `NAV_ROW label for "${l.id}" is "${row.label}", LINKS says "${l.label}"`);
 }
 
-// The places row is the nav's extras: everything after the main places (the ones
-// before the first `more: true` entry), in nav order. Download is one of those
-// places even though it is not collapsed under "More".
+// The places row is a SUBSET of the nav's extras: `more: true` puts a link under
+// "More", `places: true` also puts it in Talk's row. The row is chrome and holds
+// seven — an eighth anchor wrapped to another line at 390 (room 14002) — so an
+// extra joins "More" first and the row only when something leaves it. Download is
+// in the row by id even though it is not collapsed under "More".
 const firstExtra = navLinks.findIndex((l) => l.more);
 assert(firstExtra > 0, "nav.js LINKS marks no entry `more: true` — there are no extras to place");
 const mainIds = navLinks.slice(0, firstExtra).map((l) => l.id);
-const expectedPlaces = navLinks.map((l) => l.id).filter((id) => !mainIds.includes(id))
+assert(
+  navLinks.every((l) => !l.places || l.more),
+  "nav.js LINKS marks a `places: true` entry that is not also `more: true` — it would be in the row but not under More",
+);
+const expectedPlaces = navLinks.filter((l) => l.places || l.id === "download").map((l) => l.id)
   // Defensive: LINKS order and NAV_ROW order already agree, but read the row's
   // order from NAV_ROW so this holds even if someone reorders only one of them.
   .sort((a, b) => navRowLinks.findIndex((r) => r.id === a) - navRowLinks.findIndex((r) => r.id === b));
@@ -134,8 +140,8 @@ assert(
   "nav.js has no buildPlacesRow() — #bzPlaces is back to whichever anchors the markup shipped",
 );
 assert(
-  /var wanted = links\.filter\(function \(l\) \{ return l\.more === true \|\| l\.id === "download"; \}\);/.test(navJs),
-  "nav.js buildPlacesRow does not select LINKS' `more: true` entries plus download",
+  /var wanted = links\.filter\(function \(l\) \{ return l\.places === true \|\| l\.id === "download"; \}\);/.test(navJs),
+  "nav.js buildPlacesRow does not select LINKS' `places: true` entries plus download",
 );
 assert(
   /function paintPlacesRow\(\) \{\s*buildPlacesRow\(\);/.test(navJs),
@@ -146,9 +152,11 @@ assert(
   "a direct load of Talk never calls paintPlacesRow() — the row would stay whatever the markup shipped",
 );
 
-// Exactly the seven the row can hold, in nav order: the six `more: true` places
-// plus Download. The five main places are #bzTabs tabs, not place anchors.
-const builtPlaces = navLinks.filter((l) => l.more || l.id === "download").map((l) => l.id);
+// Exactly the seven the row can hold, in nav order: the six `places: true` extras
+// plus Download. The five main places are #bzTabs tabs, not place anchors, and an
+// extra that is only `more: true` (the Planner) is reachable under More and does
+// not spend a line of phone chrome.
+const builtPlaces = navLinks.filter((l) => l.places || l.id === "download").map((l) => l.id);
 assert(
   builtPlaces.length === 7,
   `buildPlacesRow would put ${builtPlaces.length} places in the row (${builtPlaces.join(",")}), not 7`,
