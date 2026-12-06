@@ -568,6 +568,63 @@ async function main() {
       repaired.text,
     );
   }
+  // ── room 13985: a slash-joined gap label is still one label ─────────────
+  // Live QA on 8c513f13 at 390: the model wrote the gap as two roles joined by
+  // a slash — "* [Name/Role] to chase the landlord about parking." — and the
+  // bracket read as a stranger's name ("name" and "role" are not in the notes),
+  // so the guard deleted the notes' own line and raised a false "the notes do
+  // not record this action" question. A joined pair is one placeholder, with or
+  // without the colon, and it takes the same open marker as "[Name needed]".
+  for (const [label, line] of [
+    ["[Name/Role] no colon", "- [Name/Role] to chase the landlord about parking."],
+    ["[Name/Role] colon", "- [Name/Role]: chase the landlord about parking."],
+    ["[Owner/Assignee] no colon", "- [Owner/Assignee] to chase the landlord about parking."],
+    ["[Owner/Assignee] colon", "- [Owner/Assignee]: chase the landlord about parking."],
+    ["[Name / Owner] no colon", "- [Name / Owner] to chase the landlord about parking."],
+    ["[Name / Owner] colon", "- [Name / Owner]: chase the landlord about parking."],
+    ["[Owner or Assignee] no colon", "- [Owner or Assignee] to chase the landlord about parking."],
+  ] as const) {
+    const draft = ["# Meeting Minutes", "", "## Actions", line].join("\n");
+    const checks = meetingChecks(draft, QA_NOTES);
+    check(
+      `a slash gap label is sourced (${label})`,
+      checks.find((c) => c.id === "actions_sourced")?.verdict === "verified",
+      JSON.stringify(checks.find((c) => c.id === "actions_sourced")),
+    );
+    const repaired = reconcileMeetingDraft(draft, QA_NOTES);
+    check(
+      `a slash gap label is kept and marked open (${label})`,
+      /chase the landlord about parking\.? — \[Owner to confirm\]/i.test(repaired.text),
+      repaired.text,
+    );
+    check(
+      `a slash gap label raises no false question (${label})`,
+      !/The notes do not record this action/.test(repaired.text),
+      repaired.text,
+    );
+  }
+  // The other direction, with the same slash shapes: widening the vocabulary
+  // must not turn a gap label into a licence for an invented action.
+  const slashInvention = meetingChecks(
+    ["## Actions", "- [Name/Role] to chase the plumber about the boiler."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "a slash gap label does not make an invented action traceable",
+    slashInvention.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(slashInvention.find((c) => c.id === "actions_sourced")),
+  );
+  const slashRepaired = reconcileMeetingDraft(
+    ["## Actions", "- [Name/Role] to chase the plumber about the boiler."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "an invented action behind a slash gap label is still pulled into a question",
+    /The notes do not record this action/.test(slashRepaired.text) &&
+      !/\[Owner to confirm\]/.test(slashRepaired.text),
+    slashRepaired.text,
+  );
+
   // The other direction: a bracket is not a licence to hide a real name. A
   // person in brackets is a name like any other and an invented one is caught.
   const bracketedName = meetingChecks(

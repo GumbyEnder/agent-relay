@@ -476,11 +476,20 @@ const NUMERIC_DATE_RE =
  * `GAP_ROLE` is the role alone ("[Assignee]", "[Owner]") or the role plus what
  * it is missing ("[Name needed]", "[Owner required]", "[Assignee TBD]").
  */
-const GAP_ROLE = "(?:assignee|owner|name|person|someone|somebody|anyone|whoever)";
+const GAP_ROLE = "(?:assignee|owner|name|role|person|someone|somebody|anyone|whoever)";
 const GAP_NEEDED =
   "(?:needed|required|missing|pending|tbd|tbc|tba|unassigned|unowned|unknown" +
   "|to\\s+be\\s+(?:determined|confirmed|decided|assigned))";
-const GAP_LABEL = `(?:${GAP_ROLE}(?:\\s+${GAP_NEEDED})?|${GAP_NEEDED})`;
+/**
+ * Two gap roles joined by a slash or "or": "[Name/Role]", "[Name / Owner]",
+ * "[Owner or Assignee]". The live defect (room 13985, 390): the model wrote
+ * "* [Name/Role] to chase the landlord about parking." and the bracket read as
+ * a stranger's name — "name" and "role" are not in the notes, so the trace
+ * failed, the notes' own line was deleted and a false "the notes do not record
+ * this action" question was raised. A joined pair is still one gap label.
+ */
+const GAP_PAIR = `${GAP_ROLE}(?:\\s*(?:\\/|\\bor\\b)\\s*${GAP_ROLE})+`;
+const GAP_LABEL = `(?:${GAP_PAIR}(?:\\s+${GAP_NEEDED})?|${GAP_ROLE}(?:\\s+${GAP_NEEDED})?|${GAP_NEEDED})`;
 
 const PLACEHOLDER_WORD =
   "(?:unassigned|unowned|no\\s+owner|owner\\s*(?:tbd|tbc)|tbd|tbc|tbu"
