@@ -65,6 +65,28 @@ async function main(): Promise<void> {
   const plainMd = documentToMarkdown({ title: "Overdue reminder", sections: [{ heading: "", paragraphs: [plain] }] });
   check("an untitled intro emits no empty markdown heading", plainMd.ok && !plainMd.markdown.includes("## "), plainMd.ok ? plainMd.markdown : "");
 
+  // A heading with nothing directly under it is a normal minutes shape: the
+  // "## Action items" line followed straight by "### Priya" sub-headings, or a
+  // trailing heading. The shaping keeps such a section with `paragraphs: []`,
+  // and the validator used to reject it — every such export answered 422.
+  // The renderer prints the heading alone; there is no [heading] filler.
+  const nested = await renderVersionDocx(
+    "T",
+    "# T\n## Action items\n### Priya\n- fixed the gate\n### Tomas\n- reviewed the diff\n## Empty",
+  );
+  check("a heading-only section still makes a Word file", nested.ok && (nested.bytes?.length ?? 0) > 0, nested.error ?? "");
+  if (nested.ok) {
+    const nestedZip = await JSZip.loadAsync(nested.bytes!);
+    const nestedXml = (await nestedZip.file("word/document.xml")!.async("string")) ?? "";
+    check("a heading-only section prints its heading", nestedXml.includes("Action items") && nestedXml.includes("Empty"));
+    check("no [heading] filler is printed", !nestedXml.includes("[Action items]") && !nestedXml.includes("[Empty]"));
+    check("the text under the following sub-headings survives", nestedXml.includes("Priya") && nestedXml.includes("reviewed the diff"));
+  }
+  // The typed render_document path keeps its contract: body text is required,
+  // so a malformed tool call still gets a useful error rather than a bare heading.
+  const typedEmpty = documentToMarkdown({ title: "Minutes", sections: [{ heading: "Action items", paragraphs: [] }] });
+  check("the typed tool path still rejects a paragraph-less section", typedEmpty.ok === false);
+
   // A turn that produces no valid document must say so rather than inventing text.
   check("rejects an empty document", documentToMarkdown({}).ok === false);
   check("rejects non-object input", documentToMarkdown("just a sentence").ok === false);

@@ -82,8 +82,16 @@ function validateDocumentContent(raw: unknown, whole = false): { ok: true; conte
       return { ok: false, error: "section.heading must be a string" };
     }
     const paras = so.paragraphs;
-    if (!Array.isArray(paras) || paras.length === 0 ||
+    if (!Array.isArray(paras) ||
         !paras.every((p) => typeof p === "string" && p.trim())) {
+      return { ok: false, error: "section.paragraphs must be a non-empty array of strings" };
+    }
+    // A heading with nothing directly under it is a real shape in minutes:
+    // "## Action items" followed straight by "### Priya"/"### Tomas", or a
+    // trailing heading. The export (whole) renders the heading on its own — no
+    // [heading] filler paragraph. The typed tool path still demands body text,
+    // so a malformed render_document call stays a useful error.
+    if (paras.length === 0 && (!whole || !so.heading.trim())) {
       return { ok: false, error: "section.paragraphs must be a non-empty array of strings" };
     }
     sections.push({
