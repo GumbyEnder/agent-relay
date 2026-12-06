@@ -91,6 +91,11 @@ const PLACEHOLDER_MINUTES_REPLY = [
   "- Priya will book the courier by Friday.",
   "- [Unassigned]: Chase the landlord about parking.",
   "- [Name of person] needs to update the delivery sheet by Monday.",
+  // room 13985 (390): a slash-joined gap label is one placeholder, with or
+  // without a colon — the guard used to read it as a stranger's name, delete
+  // the notes' own line and raise a false "the notes do not record this action".
+  "- [Name/Role] to update the delivery sheet by Monday",
+  "- [Name / Owner]: book the courier by Friday.",
   "- [Unassigned]: Chase the plumber about the boiler.",
 ].join("\n");
 
@@ -447,6 +452,24 @@ async function suite() {
     "an action the notes never state is still removed (B1a control)",
     !/^- (?:\[Unassigned\]: )?Chase the plumber about the boiler\.?/m.test(placeholderReply) &&
       /To confirm \(action\): the minutes said “[^”]*plumber/i.test(placeholderReply),
+    placeholderReply,
+  );
+  // room 13985: the slash-joined label the model wrote at 390 is a placeholder
+  // like any other — the line stays, the marker is added, no false question.
+  check(
+    "a [Name/Role] subject label is kept and marked open (13985)",
+    /^- \[Name\/Role\] to update the delivery sheet by Monday — \[Owner to confirm\]$/m.test(placeholderReply),
+    placeholderReply,
+  );
+  check(
+    "a [Name / Owner] label with a colon is stripped and marked open (13985)",
+    /^- book the courier by Friday\. — \[Owner to confirm\]$/m.test(placeholderReply),
+    placeholderReply,
+  );
+  const actionQuestions = placeholderReply.split("\n").filter((l) => /To confirm \(action\)/.test(l));
+  check(
+    "a slash gap label raises no false question (13985)",
+    actionQuestions.length === 1 && /plumber/i.test(actionQuestions[0]),
     placeholderReply,
   );
 
