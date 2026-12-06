@@ -80,6 +80,19 @@ async function main() {
     "the settings gear carries the Planner",
     /data-bzs="planner"/.test(settingsPanel) && /href="\/buzzy\/planner"/.test(settingsPanel),
   );
+  // …and only to someone who has jobs. QA of 8a81b5ec (room 14107 §1 nit a) saw the
+  // gear offer "Planner — Open" signed out while account, plan, cloud and honey were
+  // hidden by the same function; the Planner section was the one it missed.
+  check(
+    "the gear's Planner section is hidden when signed out",
+    /function showSignedIn\(on\)\s*\{[\s\S]*?sec\("planner"\)\.hidden = !on;[\s\S]*?\n {4}\}/.test(navSrc),
+  );
+  // A resumed job runs at its own next scheduled time; "next check" promised a poll
+  // that no longer exists (room 14107 §1 nit b).
+  check(
+    "the resume toast says the scheduled time, not 'next check'",
+    !/next check/.test(plannerHtml) && /next scheduled time/.test(plannerHtml),
+  );
   // A source check is what let this ship in the first place. The rendered proof lives
   // in scripts/probe-planner-entry.mjs (talk + planner at 1280 and 390, signed-in
   // chrome stubbed); this only proves the probe exists and CI runs it.
