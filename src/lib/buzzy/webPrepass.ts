@@ -35,10 +35,18 @@ const RESEARCH_WORDS =
 /**
  * Wording that asks the live web for something, even in a turn that also reads a file.
  * Deliberately about the ASK, not about nouns: "price" is a column in a CSV and a
- * question about the world, and only verbs and recency words tell them apart.
+ * question about the world, and only verbs tell them apart.
+ *
+ * Recency words ("current", "latest", "today", "right now") are NOT on this list, and
+ * that is the trap this pass exists to close (room 14002): they are column headers and
+ * file provenance — "list every row with its current price", "read today's orders.csv",
+ * "the latest quote.xlsx" — so treating them as a web ask re-armed the pre-pass on the
+ * owner's own file and handed the model a page to cite. A genuine world question does
+ * not need them here: it is not a file read, so `needsWebLookup` below still sees
+ * "current"/"today" and searches, with its real source.
  */
 const ASKS_THE_WEB =
-  /\b(?:search|google|look\s*(?:it|that|this)?\s*up|find\s+out|research|browse|online|on\s+the\s+web|internet|website|url|cite|sources?|latest|current|today|right\s+now|news|up\s+to\s+date|exchange\s+rate|going\s+rate)\b|https?:\/\//i;
+  /\b(?:search|google|look\s*(?:it|that|this)?\s*up|find\s+out|research|browse|online|on\s+the\s+web|internet|website|url|cite|sources?|news|exchange\s+rate|going\s+rate)\b|https?:\/\//i;
 
 /** Did the owner ask, in words, to read a table or an item they already have? */
 export function readsOwnFileThisTurn(message: string): boolean {
