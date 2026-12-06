@@ -219,6 +219,33 @@ for (const [name, sentence] of [
   expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
 }
 
+// ── Re-stamp review, room 14107 §2: three shapes the guard got wrong ──────────
+// (a) A month prefix with no word boundary is not a month. "dec" swallowed
+//     "declined"/"decreased" and "mar" swallowed "markets", taking the first digits
+//     of a real reading with them, so the figure test had nothing left to find.
+// (b) An honest hedge ("I don't have live data, but …") was rewritten as if it were
+//     a claim, turning a truthful sentence into a different one.
+// (c) A bare "the table" counted as the person's file, so a made-up price could be
+//     dressed up as theirs without a file anywhere in the turn.
+console.log("");
+console.log("room 14107 — words that begin like a month, honest hedges, and 'the table':");
+for (const [name, sentence] of [
+  ["(a) 'declined 4,000' is a reading, not a date", "Bitcoin declined 4,000 today."],
+  ["(a) 'decreased 1.2%' is a reading, not a date", "Gold decreased 1.2% today."],
+  ["(a) 'markets rose 400 points' is a reading", "Markets rose 400 points right now."],
+  ["(c) 'the table' names no file the turn read", "Per the table, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+for (const [name, sentence] of [
+  ["(b) \"I don't have live data\" is already honest", "I don't have live data, but gold was around $2,000 today."],
+  ["(b) the same hedge written out stays too", "I do not have current pricing, but silver is near $48.20 today."],
+  ["(c) their own table is still their table", "Per your table, gold is currently $3,795."],
+  ["(c) a named file behind 'the table' still counts", "Per the table in gold.csv, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
 // A list of claims is rewritten per line, not swallowed whole (QA 14074).
 const listOfClaims = "Gold is $3,795.54 as of today.\nSilver is $48.20 as of today.\nAnything else?";
 const listOut = rewriteUnverifiedLiveFigures(listOfClaims, { searchedThisTurn: false });

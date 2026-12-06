@@ -175,9 +175,20 @@ export interface LiveFigureOptions {
 /** Something whose value changes between turns. Column headings do not appear in replies. */
 const LIVE_SUBJECT =
   /\b(gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\s+market|markets?|index|indices|s&p(?:\s*500)?|nasdaq|dow(?:\s+jones)?|ftse|nikkei|dax|exchange\s+rate|interest\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\b/i;
+/**
+ * A month name, whole. Spelled out because a prefix followed by `[a-z]*` is not a
+ * month: "dec" + "lined" matched "declined", "dec" + "reased" matched "decreased"
+ * and "mar" + "kets" matched "markets", so "Bitcoin declined 4,000 today." lost its
+ * "4" to the date stripper and was left with ",000 today" — no figure, no guard
+ * (re-stamp review, room 14107 §2a). Anchored names only; "sept" is still a month.
+ */
+const MONTH =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 /** "as of today", "as of December 6, 2026", "right now", "currently". */
-const LIVE_RECENCY =
-  /\b(?:as\s+of\s+(?:today|now|tonight|this\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+\w+\s+\d{4})|right\s+now|currently|today|tonight)\b/i;
+const LIVE_RECENCY = new RegExp(
+  `\\b(?:as\\s+of\\s+(?:today|now|tonight|this\\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:${MONTH})\\.?\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+\\w+\\s+\\d{4})|right\\s+now|currently|today|tonight)\\b`,
+  "i",
+);
 /**
  * A number stated as fact: a currency amount, a thousands group, a decimal, or a
  * count with a unit ("points", "%", "per ounce").
@@ -195,22 +206,33 @@ const LIVE_FIGURE =
  * NAME — removed before the figure test, so "as of December 6, 2026",
  * "as it was in 2022" and "the S&P 500 is closed" are not readings.
  */
-const YEAR_OR_INDEX =
-  /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:\s+(?:19|20)\d{2})?|\b\d{1,2}\/\d{1,2}\/(?:\d{2}|(?:19|20)\d{2})\b|\b(?:19|20)\d{2}-\d{1,2}-\d{1,2}\b|\b(?:s\s*&\s*p|ftse|nikkei|russell|nasdaq|dow(?:\s+jones)?)\s*(?:500|100|225|2000|100)?\b/gi;
+const YEAR_OR_INDEX = new RegExp(
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
+  "gi",
+);
 /** The sentence with years, dates and index names taken out — what is left to judge. */
 function withoutNamesAndDates(sentence: string): string {
   return sentence.replace(YEAR_OR_INDEX, " ");
 }
-/** The reply already says it could not check: never rewrite honesty into a different honesty. */
+/**
+ * The reply already says it could not check: never rewrite honesty into a different
+ * honesty. "I don't have live data, but gold was around $2,000 today" is the honest
+ * half of that question and was being replaced by the guard's own sentence (room
+ * 14107 §2b), so the hedge — don't/do not have live|current|real-time — counts here.
+ */
 const ALREADY_HONEST =
-  /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b/i;
+  /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b|\b(?:don'?t|do not|doesn'?t|does not)\s+have\s+(?:live|current|real[\s-]?time)\b/i;
 /**
  * The number came out of the owner's own file — the only other real source. A file
  * name anywhere in the paragraph counts (see rewriteUnverifiedLiveFigures), and so
  * does a row of it: "Row 3 shows gold at 3,795.54" is the file talking.
+ *
+ * "the table" alone is NOT a file (room 14107 §2c): "Per the table, gold is currently
+ * $3,795." names no file the turn read, and a bare definite article is how a made-up
+ * price gets dressed up. A named file, or their/your own table, is what counts.
  */
 const ATTRIBUTED_TO_THEIR_FILE =
-  /\b(?:your|the|my)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export)\b|\brows?\s+(?:\d+|shows?|says?|reads?|lists?|has|had)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
+  /\b(?:your|their|my)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export)\b|\brows?\s+(?:\d+|shows?|says?|reads?|lists?|has|had)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
 /** What the person reads instead of an unverified number. */
 export const UNVERIFIED_LIVE_FIGURE =
   "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
