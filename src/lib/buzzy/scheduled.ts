@@ -471,6 +471,42 @@ export async function listScheduledJobs(sql: any, userId: string): Promise<Sched
   `) as ScheduledJobRow[];
 }
 
+export type SetScheduleEnabledResult =
+  | { ok: true; job: { id: string; name: string; enabled: boolean } }
+  | { ok: false; code: "not_found"; error: string };
+
+/**
+ * Turn one of the person's own jobs on or off — and nothing else.
+ *
+ * CR-48 slice 1: the Planner lets a person pause a job without deleting it.
+ * The row is found by (id, user_id) together, so an id from another account is
+ * a `not_found` and never a cross-account write. Pausing does not touch
+ * `next_run_at`: a job turned back on is due at its next check, exactly as if it
+ * had stayed on, which is what "turn it back on" means to a person.
+ */
+export async function setScheduledEnabled(
+  sql: any,
+  userId: string,
+  jobId: unknown,
+  enabled: boolean,
+): Promise<SetScheduleEnabledResult> {
+  const id = String(jobId ?? "").trim().slice(0, 200);
+  if (!id) return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
+  const rows = (await sql`
+    UPDATE buzzy_scheduled_jobs
+    SET enabled = ${Boolean(enabled)}, updated_at = now()
+    WHERE id = ${id} AND user_id = ${userId}
+    RETURNING id, name, enabled
+  `) as Array<{ id: string; name: string; enabled: boolean }>;
+  if (!rows.length) {
+    return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
+  }
+  return {
+    ok: true,
+    job: { id: String(rows[0].id), name: String(rows[0].name), enabled: Boolean(rows[0].enabled) },
+  };
+}
+
 export type CancelScheduleResult =
   | { ok: true; removed: { id: string; name: string; cadence: string }; remaining: number }
   | {

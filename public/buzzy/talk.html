@@ -1631,6 +1631,7 @@
       <a href="/buzzy/memory" data-nav="memory">Memory</a>
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
+      <a href="/buzzy/planner" data-nav="planner">Planner</a>
       <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/orchestrate" data-nav="orchestrate">Orchestrate</a>
       <a href="/buzzy/studio" data-nav="studio">Music studio</a>
@@ -3464,6 +3465,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             : '<a class="bz-what" href="#code=' + encodeURIComponent(m.codeProject.jobId) + '">Open Code Monkey\'s workshop</a>';
         }
         if (m.timings) bubble += renderWhatHappened(m);
+        // CR-48: a reply that read their scheduled jobs opens the Planner.
+        if (m.planner) bubble += '<a class="bz-what" href="/buzzy/planner">Open your Planner</a>';
         // One mode (oneMode.ts): the quick choice, or a question's suggested answer.
         // Only under the newest reply: once they answer, the buttons have done their job.
         if (m.choice && m === chatState.messages[chatState.messages.length - 1]) bubble += renderChoice(m.choice);
@@ -8195,6 +8198,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           talks: Array.isArray(data.talks) && data.talks.length ? data.talks : null,
           // Buttons under this reply: the one quick choice, or a suggested answer.
           choice: data.choice || null,
+          // CR-48: the reply read their scheduled jobs, so it carries the way into
+          // the Planner — the one place to see, pause and remove them.
+          planner: data.openPlanner === true,
         };
         chatState.messages.push(replyMsg);
         announceChatReply(data.reply);
