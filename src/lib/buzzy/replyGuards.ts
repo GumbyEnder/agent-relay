@@ -178,15 +178,39 @@ const LIVE_SUBJECT =
 /** "as of today", "as of December 6, 2026", "right now", "currently". */
 const LIVE_RECENCY =
   /\b(?:as\s+of\s+(?:today|now|tonight|this\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+\w+\s+\d{4})|right\s+now|currently|today|tonight)\b/i;
-/** A number stated as fact: a currency amount, a percentage, a decimal, or 2+ digits. */
+/**
+ * A number stated as fact: a currency amount, a thousands group, a decimal, or a
+ * count with a unit ("points", "%", "per ounce").
+ *
+ * NOT a bare integer. QA of 61ff0e30 (room 14074) ran twelve ordinary sentences
+ * through this backstop and all twelve were rewritten, because `\b\d{2,}\b` counts
+ * a date, a year, a row number, an index name and a room number as a market figure.
+ * A market figure is written the way a market writes it — "$3,795.54", "48.20",
+ * "1.2%", "210 points", "per ounce" — and "12" is never one.
+ */
 const LIVE_FIGURE =
-  /[$€£]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?|\b\d+\.\d+|\b\d{2,}\b|\b\d+\s*(?:%|per\s?cent|points?|dollars?|cents?)/i;
+  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:%|per\s?cent|points?|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
+/**
+ * A year (1900–2099), a calendar date, or an index whose number is part of its
+ * NAME — removed before the figure test, so "as of December 6, 2026",
+ * "as it was in 2022" and "the S&P 500 is closed" are not readings.
+ */
+const YEAR_OR_INDEX =
+  /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:\s+(?:19|20)\d{2})?|\b\d{1,2}\/\d{1,2}\/(?:\d{2}|(?:19|20)\d{2})\b|\b(?:19|20)\d{2}-\d{1,2}-\d{1,2}\b|\b(?:s\s*&\s*p|ftse|nikkei|russell|nasdaq|dow(?:\s+jones)?)\s*(?:500|100|225|2000|100)?\b/gi;
+/** The sentence with years, dates and index names taken out — what is left to judge. */
+function withoutNamesAndDates(sentence: string): string {
+  return sentence.replace(YEAR_OR_INDEX, " ");
+}
 /** The reply already says it could not check: never rewrite honesty into a different honesty. */
 const ALREADY_HONEST =
   /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b/i;
-/** The sentence says the number came out of the owner's own file: that is a real source. */
+/**
+ * The number came out of the owner's own file — the only other real source. A file
+ * name anywhere in the paragraph counts (see rewriteUnverifiedLiveFigures), and so
+ * does a row of it: "Row 3 shows gold at 3,795.54" is the file talking.
+ */
 const ATTRIBUTED_TO_THEIR_FILE =
-  /\b(?:your|the)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
+  /\b(?:your|the|my)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export)\b|\brows?\s+(?:\d+|shows?|says?|reads?|lists?|has|had)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
 /** What the person reads instead of an unverified number. */
 export const UNVERIFIED_LIVE_FIGURE =
   "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
@@ -196,7 +220,7 @@ function isUnverifiedLiveClaim(sentence: string): boolean {
   if (!sentence.trim()) return false;
   if (!LIVE_SUBJECT.test(sentence)) return false;
   if (!LIVE_RECENCY.test(sentence)) return false;
-  if (!LIVE_FIGURE.test(sentence)) return false;
+  if (!LIVE_FIGURE.test(withoutNamesAndDates(sentence))) return false;
   if (ALREADY_HONEST.test(sentence)) return false;
   if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
   return true;
@@ -221,13 +245,26 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
     .split(/(\n{2,})/)
     .map((para, i) => {
       if (i % 2 === 1) return para; // the blank line between paragraphs
-      const pieces = para.split(/(?<=[.!?])(\s+)/);
-      for (let j = 0; j < pieces.length; j += 2) {
-        if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
-        pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
-        used = true;
-      }
-      return pieces.join("");
+      // A file named anywhere in the paragraph is the source for every sentence in
+      // it (QA of 61ff0e30, room 14074): "I read quote.csv. BTC is listed at
+      // $95,000.00 as of today." quoted a real row, and rewriting sentence 2 threw
+      // the answer away.
+      if (ATTRIBUTED_TO_THEIR_FILE.test(para)) return para;
+      // Lines are sentence boundaries too. Splitting only on .!? made a list of
+      // rows one giant "sentence", so the whole list was replaced by one line.
+      return para
+        .split(/(\n+)/)
+        .map((line, k) => {
+          if (k % 2 === 1) return line; // the newline itself
+          const pieces = line.split(/(?<=[.!?])(\s+)/);
+          for (let j = 0; j < pieces.length; j += 2) {
+            if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
+            pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
+            used = true;
+          }
+          return pieces.join("");
+        })
+        .join("");
     })
     .join("");
   if (!used) return body;

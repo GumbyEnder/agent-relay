@@ -185,6 +185,50 @@ expect(
   "The latest value in gold.csv is 3,795.54 per ounce, as of today.",
 );
 
+// ── QA of 61ff0e30 (room 14074): the backstop must not fire on ordinary prose ──
+// Twelve sentences from real replies, every one of which the first cut rewrote.
+console.log("");
+console.log("QA 14074 — sentences that are NOT unverified live figures stay as written:");
+const MUST_NOT_FIRE: Array<[string, string]> = [
+  ["a date is not a reading", "As of December 6, 2026, the stock market is closed."],
+  ["an index name is not a reading", "The S&P 500 is closed today."],
+  ["a year is not a reading", "Gold is as it was in 2022, and quiet today."],
+  ["a count of years is not a price", "Silver has been money for over 5000 years and it still is today."],
+  ["a bare number is a room, not a quote", "The meeting is at 10 in room 12 today."],
+  ["a file named earlier in the paragraph sources the lot", "I read quote.csv. BTC is listed at $95,000.00 as of today."],
+  ["a row of their file is their file", "Row 3 shows gold at 3,795.54, as of today."],
+  ["a list of their rows is their file", "Here are the rows from quote.csv:\nGold 3,795.54 as of today\nSilver 48.20 as of today"],
+  ["an index at its high is still an index name", "The S&P 500 is at its 2026 high today."],
+  ["a year alone carries no figure", "Bitcoin halved in 2022 and is quiet today."],
+  ["a rate unchanged since a year is not a new number", "Interest rates are unchanged as of today from where they were in 2023."],
+  ["the quantifier 'over' is not a price", "Oil has been traded for over 100 years and is quiet today."],
+];
+for (const [name, sentence] of MUST_NOT_FIRE) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+console.log("");
+console.log("…and the figures it exists for are still caught:");
+for (const [name, sentence] of [
+  ["a currency amount", "Gold is trading at $3,795.54 today."],
+  ["a decimal with a unit", "Gold is 3,795.54 per ounce as of today."],
+  ["a percentage", "The index is up 1.2% today."],
+  ["a worded currency", "Bitcoin is at 95,000 dollars today."],
+  ["a named index WITH a reading", "The S&P 500 is at 6,912.30 right now."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+
+// A list of claims is rewritten per line, not swallowed whole (QA 14074).
+const listOfClaims = "Gold is $3,795.54 as of today.\nSilver is $48.20 as of today.\nAnything else?";
+const listOut = rewriteUnverifiedLiveFigures(listOfClaims, { searchedThisTurn: false });
+expect(
+  "one honest sentence for a list of claims, and the rest of the list survives",
+  listOut,
+  `${UNVERIFIED_LIVE_FIGURE}\n\nAnything else?`,
+);
+expect("…and it says 'nothing came back' exactly once", (listOut.match(/couldn't check that live figure/g) ?? []).length, 1);
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);

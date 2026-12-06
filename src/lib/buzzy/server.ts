@@ -2482,6 +2482,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Whether a search came back with sources this turn. The reply guard uses it: a
   // live figure is only rewritten when the turn had nothing to read it from.
   let searchedWithSources = false;
+  // A tool whose result IS the live web. A link in one of these results is a source
+  // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
+  const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message, earlierAsks);
     webCitation = webCtx.citedUrl ?? null;
@@ -3856,6 +3859,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           last.code = out.errorCode;
         }
         followUpMessages.push({ role: "user", content: out.message });
+        // CR-41 pass 5 QA (room 14074): a search or a page read that happens IN the
+        // reply is a source for this turn too. The flag used to be set only by the
+        // pre-pass, so a turn whose own web_search/read_web_page came back with
+        // links still had its sourced answer rewritten as if it had read nothing.
+        if (WEB_EVIDENCE_TOOLS.has(tc.name) && urlsIn(out.message).length > 0) searchedWithSources = true;
         // CR-41: a link the model quotes from a tool result is an earned citation.
         turnEvidenceText.push(out.message);
         await recordToolCall(sql, {
