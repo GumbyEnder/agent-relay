@@ -442,6 +442,22 @@
   white-space: nowrap;
 }
 .wb-selbar.wb-quiet { visibility: hidden; }
+/* Room 13880 (phone QA): the bar's buttons are wider than a phone's board, so on a phone the
+   bar is the width of the board and the buttons wrap onto a second row instead of running
+   off the right edge (whiteboard.js positionSelbar adds this class). */
+.wb-selbar.wb-selbar-phone {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: 4px;
+  white-space: normal;
+}
+.wb-selbar.wb-selbar-phone .wb-selbtn { white-space: nowrap; }
+.wb-selbar.wb-selbar-phone .wb-selcount { flex: 0 0 auto; }
+/* Naming a recipe on a phone: the field takes the row it needs and the two buttons fit beside
+   it, instead of the row running past the board's right edge (room 13880). */
+.wb-selbar.wb-selbar-phone .wb-namer { flex: 1 1 100%; min-width: 0; }
+.wb-selbar.wb-selbar-phone .wb-namer-in { width: auto; flex: 1 1 auto; min-width: 0; }
 .wb-selcount { padding: 0 8px; color: var(--ob-muted); font-size: 0.8rem; }
 .wb-selbtn {
   display: inline-flex;
@@ -1035,7 +1051,7 @@
 .wb-fly-item.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 .wb-fly-ico { flex: 0 0 auto; width: 24px; height: 24px; }
 .wb-fly-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.wb-fly-txt strong { color: inherit; font-size: 1rem; }
+.wb-fly-txt strong { color: inherit; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-fly-txt span { color: #aab0b8; font-size: 0.82rem; line-height: 1.35; }
 .wb-fly-item:hover .wb-fly-txt span, .wb-fly-item:focus-visible .wb-fly-txt span { color: #d0d5db; }
 .wb-fly-item.on .wb-fly-txt span { color: #3b3200; }
@@ -1044,13 +1060,40 @@
   font: 700 0.8rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 .wb-fly-item.on .wb-fly-key { background: rgba(0, 0, 0, 0.16); color: var(--bz-accent-ink); }
-/* The Draw group's options are a name each: two to a row. */
-.wb-fly-tight .wb-fly-list { display: grid; grid-template-columns: 1fr 1fr; }
-.wb-fly-tight .wb-fly-item { min-height: 46px; }
+/* The Draw group's options are a name each: two to a row. `minmax(0, 1fr)` so a long name
+   never widens a column past the list (room 13880: at 1280 the two tracks measured 131 and
+   245 and the second ran off the list's right edge). */
+.wb-fly-tight .wb-fly-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-fly-tight .wb-fly-item { min-height: 46px; gap: 8px; min-width: 0; }
+.wb-fly-tight .wb-fly-ico { width: 20px; height: 20px; }
+/* One to a row when two cannot carry the longest name whole — a name is never cut. */
+.wb-fly-one .wb-fly-list { display: flex; flex-direction: column; }
+.wb-fly-one .wb-fly-item { min-width: 0; }
+/* Even one to a row cannot hold it (a phone narrower than any the walk covered, a wider system
+   font): the name wraps onto a second line rather than shrinking to an ellipsis. Wrapped names
+   are set a touch smaller and closer so the list still ends above the zoom controls. */
+.wb-fly-wrap .wb-fly-txt strong { white-space: normal; overflow: visible; text-overflow: clip; font-size: 0.95rem; line-height: 1.15; }
+.wb-fly-wrap .wb-fly-item { min-height: 34px; }
+.wb-fly-dense.wb-fly-wrap .wb-fly-item { min-height: 24px; padding-block: 0; }
 /* A short window: the options' names alone (whiteboard.js fitFly), so none is out of sight. */
 .wb-fly-compact { gap: 6px; }
 .wb-fly-compact .wb-fly-txt span { display: none; }
 .wb-fly-compact .wb-fly-item { min-height: 42px; padding-block: 4px; }
+/* Room 13880 (phone QA): at 360x740 the Draw list was 311px of content in a 292px box, so
+   two rows still did not fit. This last step takes the air out; the names stay whole. */
+.wb-fly-dense { padding: 4px; gap: 4px; }
+.wb-fly-dense .wb-fly-head { padding-left: 0; }
+.wb-fly-dense .wb-fly-title { font-size: 0.92rem; }
+.wb-fly-dense .wb-fly-list { gap: 0; }
+.wb-fly-dense .wb-fly-item { min-height: 30px; padding-block: 1px; gap: 6px; }
+/* A phone has no keyboard: the letter badges are decoration there, and at phone widths they are
+   what collided with the names (room 13880: "D key label overlaps Pen"). The icon costs 32px of a
+   192px name column, which is what cut "Words on the drawing" under CI's wider system font, so on
+   a phone it goes once the list is dense — the names are the list. */
+@media (max-width: 760px) {
+  .wb-fly .wb-fly-key { display: none; }
+  .wb-fly-dense .wb-fly-ico { display: none; }
+}
 
 /* An exit: an X alone in its hexagon, 40px, the same on every pop-up of the board. */
 .wb-x {

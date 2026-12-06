@@ -188,10 +188,34 @@
   function limits(ctx, kind) {
     var d = SIZES[kind];
     if (kind === "browser") {
-      var top = Math.max(12, ctx.host.getBoundingClientRect().top);
+      var top = phoneNow() ? browserTop(ctx) : Math.max(12, ctx.host.getBoundingClientRect().top);
       return { maxW: Math.max(d.minW, window.innerWidth - 24 - 64), maxH: Math.max(d.minH, window.innerHeight - top - 12) };
     }
     return { maxW: Math.max(d.minW, ctx.host.clientWidth - 90), maxH: Math.max(d.minH, ctx.host.clientHeight - 72) };
+  }
+  function phoneNow() { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); }
+  // The page's own header (nav, company chip) sits over the board on a phone, and its height
+  // changes with the nav row, so it is measured rather than assumed. Room 13880: the browser
+  // window was pinned at 64px while the header ran to 75px, so its X sat under the header and
+  // could not be tapped (a phone has no Esc).
+  function chromeBottom() {
+    // nav.js pins #bzHead directly under the chrome head at the measured height, so its foot is
+    // the first row the window may use. Falls back to the published height, then the header.
+    var head = document.getElementById("bzHead");
+    var r = head ? head.getBoundingClientRect() : null;
+    if (r && r.height) return Math.max(0, Math.round(r.bottom));
+    var v = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--bz-chrome-h")) || 0;
+    if (v) return Math.round(v);
+    var c = document.getElementById("bzChrome");
+    var cr = c ? c.getBoundingClientRect() : null;
+    return cr && cr.height ? Math.max(0, Math.round(cr.bottom)) : 0;
+  }
+  function browserTop(ctx) {
+    // Fixed to the screen, so only the header matters: the board's own host can sit far down a
+    // scrolled phone page (measured: y 1150), and that put the whole window off screen.
+    var top = Math.max(12, chromeBottom() + 8);
+    var hi = Math.max(12, Math.round(window.innerHeight * 0.4));
+    return Math.min(top, hi);
   }
   function shell(ctx, kind, label, titleText) {
     var root = el("section", "wb-nwin wb-node-pop wb-nwin-" + kind);
@@ -243,6 +267,9 @@
     function fit() {
       var lim = limits(ctx, kind);
       var s = savedSize(kind);
+      // On a phone the browser window starts under the page's header, measured: a fixed 64px
+      // put its X under the header (room 13880).
+      if (kind === "browser") root.style.top = phoneNow() ? browserTop(ctx) + "px" : "";
       root.style.width = clamp(s ? s.w : (kind === "browser" ? Math.min(1180, lim.maxW) : d.w), d.minW, lim.maxW) + "px";
       root.style.height = clamp(s ? s.h : (kind === "browser" ? lim.maxH : d.h), d.minH, lim.maxH) + "px";
       if (root.onresized) root.onresized();

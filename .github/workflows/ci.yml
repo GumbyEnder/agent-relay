@@ -613,6 +613,42 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-tool-groups-server.log; fi
           exit "$probe_rc"
 
+      # The board on a phone (#656, from the live QA of #650): the selection bar was pinned
+      # at the board's right edge and off-screen at every phone width, the Browser skill
+      # window's X sat under the page header with no Esc on a phone, and at 360 the Draw
+      # list clipped "Rectangle" and put the gear over the last option. All three are
+      # measured geometry over the built bytes, so Chromium against the built server is the
+      # only honest check — and a probe wired to nothing never fails anything, which is why
+      # this runs here and not only by hand. The probe checks 1280 as well, so a desktop
+      # board that moved fails it too.
+      - name: "Probe — the board on a phone: selection bar on screen, X below the header, Draw fits 360 (#656)"
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8262 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8262 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8262 \
+            BETTER_AUTH_SECRET=ci-board-phone-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/board-phone-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8262/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-board-phone.mjs http://127.0.0.1:8262
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-phone-server.log; fi
+          exit "$probe_rc"
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

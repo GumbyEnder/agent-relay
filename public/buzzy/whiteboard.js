@@ -2403,35 +2403,60 @@
       return { top: top, bottom: Math.max(top + 160, bottom) };
     }
     function phone() { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); }
+    // The foot of the board that a list may reach: a list that runs to the board's own foot sits
+    // under the zoom controls on a phone (room 13880: the gear covered the bottom-right option).
+    function seenFloor() {
+      var br = body.getBoundingClientRect(), foot = seenBody().bottom;
+      var zr = zoom && zoom.offsetParent ? zoom.getBoundingClientRect() : null;
+      if (zr && zr.top - br.top < foot) foot = zr.top - br.top;
+      return foot;
+    }
     function placeFly() {
       if (fly.hidden || !flyFor) return;
-      var btn = toolBtns[flyFor], seen = seenBody();
+      var btn = toolBtns[flyFor], seen = seenBody(), floor = seenFloor();
       if (!phone()) {
         fly.style.right = "";
         fly.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
-        fly.style.maxHeight = Math.max(160, seen.bottom - seen.top - 16) + "px";
+        fly.style.maxHeight = Math.max(160, floor - seen.top - 16) + "px";
         fitFly();
         var top = (bar.offsetTop || 12) + (btn ? btn.offsetTop : 0) - 6;
-        fly.style.top = clamp(top, seen.top + 8, Math.max(seen.top + 8, seen.bottom - fly.offsetHeight - 8)) + "px";
+        fly.style.top = clamp(top, seen.top + 8, Math.max(seen.top + 8, floor - fly.offsetHeight - 8)) + "px";
       } else {
         // On a phone the tools are a row across the top: the list opens under it.
         var under = (bar.offsetTop || 8) + bar.offsetHeight + 8;
         fly.style.left = "8px";
         fly.style.right = "8px";
         fly.style.top = under + "px";
-        fly.style.maxHeight = Math.max(160, seen.bottom - under - 8) + "px";
+        fly.style.maxHeight = Math.max(160, floor - under - 8) + "px";
         fitFly();
       }
     }
     // Every option in sight, never one hidden below a scroll (at the owner's usual zoom the Agent
     // list ran past the board's edge and End result was out of sight): on a short window the
-    // options show their names alone (the line about each is its tooltip), then two to a row.
+    // options show their names alone (the line about each is its tooltip), then two to a row,
+    // then without the air between them (room 13880: the Draw list at 360x740).
     function fitFly() {
       fly.classList.remove("wb-fly-compact");
+      fly.classList.remove("wb-fly-dense");
+      fly.classList.remove("wb-fly-one");
+      fly.classList.remove("wb-fly-wrap");
       if (flyFor !== "draw") fly.classList.remove("wb-fly-tight");
       var over = function () { return fly.scrollHeight > fly.clientHeight + 1; };
       if (over()) fly.classList.add("wb-fly-compact");
       if (over()) fly.classList.add("wb-fly-tight");
+      // Whether two columns can carry the longest name is measured on the laid-out labels, not
+      // predicted from their widths: a fudge factor for the icon and the gaps held on this machine
+      // and cut "Words on the drawing" in CI's Chromium at 360 (the probe caught it, #657). A name
+      // is never cut — one to a row, and if even that cannot hold it, the name wraps.
+      var cutName = function () {
+        return flyItems().some(function (b) {
+          var s = b.querySelector(".wb-fly-txt strong");
+          return !!s && s.scrollWidth > s.clientWidth + 1;
+        });
+      };
+      if (fly.classList.contains("wb-fly-tight") && cutName()) fly.classList.add("wb-fly-one");
+      if (cutName()) fly.classList.add("wb-fly-wrap");
+      if (over()) fly.classList.add("wb-fly-dense");
       var compact = fly.classList.contains("wb-fly-compact");
       flyItems().forEach(function (b) {
         var t = toolInfo[b.getAttribute("data-tool")];
@@ -3737,12 +3762,37 @@
       if (!b) return;
       var cr = canvas.getBoundingClientRect(), br = body.getBoundingClientRect();
       var ox = cr.left - br.left, oy = cr.top - br.top;
+      var seen = seenBody(), bh = selbar.offsetHeight || 46;
+      // Room 13880 (phone QA): at 390 the bar's natural width is ~975px and the board is
+      // 373px, so the clamp pinned it at the board's right edge (x 375-1350) and its buttons
+      // could not be seen or tapped. On a phone the bar is the width of the board and its
+      // buttons wrap (`.wb-selbar-phone`), placed across the foot of what can be seen.
+      if (phone()) {
+        selbar.classList.add("wb-selbar-phone");
+        selbar.style.left = "8px";
+        selbar.style.right = "8px";
+        bh = selbar.offsetHeight || bh;
+        var zrP = zoom && zoom.offsetParent ? zoom.getBoundingClientRect() : null;
+        var floorP = zrP && zrP.top - br.top < seen.bottom ? zrP.top - br.top : seen.bottom;
+        // The page's own header floats over the board on a phone: the bar never goes under it
+        // (room 13880 — the board can be scrolled so its top is behind the chrome).
+        var topLimit = seen.top + 8;
+        var chrome = document.querySelector("header.bz-chrome-head") || document.getElementById("bzChrome");
+        if (chrome) {
+          var cbr = chrome.getBoundingClientRect();
+          if (cbr.height) topLimit = Math.max(topLimit, cbr.bottom - br.top + 8);
+        }
+        var belowCards = b.y2 * view.z + view.y + oy + 10;
+        selbar.style.top = clamp(belowCards, topLimit, Math.max(topLimit, floorP - bh - 8)) + "px";
+        return;
+      }
+      selbar.classList.remove("wb-selbar-phone");
+      selbar.style.right = "";
       var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
       var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, br.width - selbar.offsetWidth - 12));
       var y = b.y1 * view.z + view.y + oy - 50;
       // No room above them (cards at the top of what can be seen, as after Fit everything): the
       // bar goes under them rather than over their titles, when there is room there.
-      var seen = seenBody(), bh = selbar.offsetHeight || 46;
       if (y < seen.top + 8) {
         var under = b.y2 * view.z + view.y + oy + 10;
         var zr = zoom && zoom.offsetParent ? zoom.getBoundingClientRect() : null;
