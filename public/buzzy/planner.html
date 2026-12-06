@@ -156,14 +156,23 @@
     var time = j.at_minute != null && j.at_minute >= 0 && j.at_minute < 1440 ? " at " + clock(j.at_minute) : "";
     return base + day + time;
   }
-  function whenWords(value) {
+  // The next run is stated in the job's OWN zone, and the zone is named. The
+  // repeat clock ("at 9:00 am") is the wall clock the job was created on, so
+  // rendering the instant in the device's zone put "12:00 PM" beside "at 9:00 am"
+  // on a New York browser for a Hong Kong job (room 14074, P3). A job with no zone
+  // was anchored in UTC (scheduled.ts), so it is shown in UTC rather than in a
+  // local time that no column in the store agrees with.
+  function whenWords(value, zone) {
     var t = Date.parse(String(value || ""));
     if (isNaN(t)) return "";
     try {
       return new Date(t).toLocaleString(undefined, {
         weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+        timeZone: zone || "UTC", timeZoneName: "short",
       });
-    } catch (e) { return new Date(t).toLocaleString(); }
+    } catch (e) {
+      try { return new Date(t).toLocaleString(); } catch (e2) { return ""; }
+    }
   }
   // The store keeps a short machine note in last_result. Show what happened in
   // plain words, never the raw text: a failure line can name an internal error.
@@ -192,7 +201,7 @@
     li.setAttribute("data-bz-card", JSON.stringify({
       kind: "note",
       title: j.name,
-      body: cadenceWords(j) + ". Next: " + (j.enabled ? (whenWords(j.next_run_at) || "not scheduled") : "paused") + ". " + lastWords(j.last_result) + ".",
+      body: cadenceWords(j) + ". Next: " + (j.enabled ? (whenWords(j.next_run_at, j.time_zone) || "not scheduled") : "paused") + ". " + lastWords(j.last_result) + ".",
     }));
     li.addEventListener("dragstart", function (e) {
       try {
@@ -221,7 +230,7 @@
       facts.appendChild(dt); facts.appendChild(dd);
     }
     fact("Repeats", cadenceWords(j));
-    fact("Next run", j.enabled ? (whenWords(j.next_run_at) || "Not scheduled yet") : "Paused — nothing runs until you turn it back on");
+    fact("Next run", j.enabled ? (whenWords(j.next_run_at, j.time_zone) || "Not scheduled yet") : "Paused — nothing runs until you turn it back on");
     fact("Last result", lastWords(j.last_result));
     li.appendChild(facts);
 

@@ -137,6 +137,16 @@ jobs:
       - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
         run: node scripts/probe-sketch-tools.mjs
 
+      # CR-48 QA (room 14074, P1/P3). The Planner shipped with its only link under
+      # "More", and "More" lives in a row that is hidden on every page with the
+      # website's header — so at 1280 and 390 it had no visible door at all. The
+      # page also read its next run in the DEVICE's zone. Neither could fail a test:
+      # test-planner.ts only checked source text. This one drives Talk and the
+      # Planner in Chromium at three widths, with the browser forced to New York and
+      # a job anchored to Hong Kong, and needs no server and no account.
+      - name: Probe — the Planner has a visible door, and its clock is the job's own (CR-48 QA)
+        run: node scripts/probe-planner-entry.mjs
+
       - name: Probe — the address names the job it is in (CR-14c)
         env:
           # The server leg must be production: dev mode turns off Better Auth rate

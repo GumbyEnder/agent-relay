@@ -49,13 +49,16 @@ export async function markScheduledRun(
   // its local hour across a daylight-saving change, and a monthly job on the 31st
   // uses the last day of a short month.
   const cadence = job.cadence as ScheduleCadence;
-  const anchor = resolveAnchor(cadence, {
-    dayOfWeek: job.day_of_week ?? null,
-    dayOfMonth: job.day_of_month ?? null,
-    atMinute: job.at_minute ?? null,
-    timeZone: job.time_zone ?? null,
-  });
-  const next = anchor ? nextAnchoredRun(cadence, anchor) : null;
+  const next = nextRunFrom(
+    cadence,
+    {
+      dayOfWeek: job.day_of_week ?? null,
+      dayOfMonth: job.day_of_month ?? null,
+      atMinute: job.at_minute ?? null,
+      timeZone: job.time_zone ?? null,
+    },
+    new Date(),
+  );
   if (next) {
     await sql`
       UPDATE buzzy_scheduled_jobs
@@ -472,8 +475,32 @@ export async function listScheduledJobs(sql: any, userId: string): Promise<Sched
 }
 
 export type SetScheduleEnabledResult =
-  | { ok: true; job: { id: string; name: string; enabled: boolean } }
+  | { ok: true; job: { id: string; name: string; enabled: boolean; nextRunAt?: string | null } }
   | { ok: false; code: "not_found"; error: string };
+
+/**
+ * The next moment a job runs, from `now` — the SAME arithmetic the runner uses
+ * after a run (`markScheduledRun`). One function, so a resumed job and a finished
+ * job cannot disagree about the clock.
+ */
+function nextRunFrom(
+  cadence: ScheduleCadence,
+  cols: {
+    dayOfWeek?: number | null;
+    dayOfMonth?: number | null;
+    atMinute?: number | null;
+    timeZone?: string | null;
+  },
+  now: Date,
+): Date | null {
+  const anchor = resolveAnchor(cadence, {
+    dayOfWeek: cols.dayOfWeek ?? null,
+    dayOfMonth: cols.dayOfMonth ?? null,
+    atMinute: cols.atMinute ?? null,
+    timeZone: cols.timeZone ?? null,
+  });
+  return anchor ? nextAnchoredRun(cadence, anchor, now) : null;
+}
 
 /**
  * Turn one of the person's own jobs on or off — and nothing else.
@@ -481,8 +508,14 @@ export type SetScheduleEnabledResult =
  * CR-48 slice 1: the Planner lets a person pause a job without deleting it.
  * The row is found by (id, user_id) together, so an id from another account is
  * a `not_found` and never a cross-account write. Pausing does not touch
- * `next_run_at`: a job turned back on is due at its next check, exactly as if it
- * had stayed on, which is what "turn it back on" means to a person.
+ * `next_run_at`.
+ *
+ * CR-48 QA (room 14074, P2): resuming used to leave a stale `next_run_at` in
+ * place, so a job turned back on after its next run had passed fired at the very
+ * next tick — "turn it back on" reading as "run it now". A resume whose clock is
+ * in the past rolls forward to the next anchored run (the same arithmetic a
+ * finished run uses); a resume with a future clock is left exactly where it was,
+ * so turning a job off and on again does not move its schedule.
  */
 export async function setScheduledEnabled(
   sql: any,
@@ -492,18 +525,100 @@ export async function setScheduledEnabled(
 ): Promise<SetScheduleEnabledResult> {
   const id = String(jobId ?? "").trim().slice(0, 200);
   if (!id) return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
-  const rows = (await sql`
-    UPDATE buzzy_scheduled_jobs
-    SET enabled = ${Boolean(enabled)}, updated_at = now()
+
+  // ── Pause: one statement, no clock arithmetic, nothing to get wrong ──────
+  if (!enabled) {
+    const paused = (await sql`
+      UPDATE buzzy_scheduled_jobs
+      SET enabled = false, updated_at = now()
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, name, enabled, next_run_at
+    `) as Array<{ id: string; name: string; enabled: boolean; next_run_at: unknown }>;
+    if (!paused.length) {
+      return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
+    }
+    return {
+      ok: true,
+      job: {
+        id: String(paused[0].id),
+        name: String(paused[0].name),
+        enabled: Boolean(paused[0].enabled),
+        nextRunAt: paused[0].next_run_at == null ? null : new Date(String(paused[0].next_run_at)).toISOString(),
+      },
+    };
+  }
+
+  // ── Resume: read the clock, then decide whether it has to move ───────────
+  const found = (await sql`
+    SELECT id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
+    FROM buzzy_scheduled_jobs
     WHERE id = ${id} AND user_id = ${userId}
-    RETURNING id, name, enabled
-  `) as Array<{ id: string; name: string; enabled: boolean }>;
+  `) as Array<{
+    id: string;
+    name: string;
+    cadence: string;
+    next_run_at: unknown;
+    day_of_week: number | null;
+    day_of_month: number | null;
+    at_minute: number | null;
+    time_zone: string | null;
+  }>;
+  if (!found.length) {
+    return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
+  }
+  const row = found[0];
+  const now = new Date();
+  const current = row.next_run_at == null ? NaN : Date.parse(String(row.next_run_at));
+  const stale = !Number.isFinite(current) || current <= now.getTime();
+  const cadence = (normalizeCadence(row.cadence) ?? "weekly") as ScheduleCadence;
+  const cols = {
+    dayOfWeek: row.day_of_week == null ? null : Number(row.day_of_week),
+    dayOfMonth: row.day_of_month == null ? null : Number(row.day_of_month),
+    atMinute: row.at_minute == null ? null : Number(row.at_minute),
+    timeZone: row.time_zone == null ? null : String(row.time_zone),
+  };
+  const rolled = stale ? nextRunFrom(cadence, cols, now) : null;
+
+  // Three shapes, and each one is a single statement:
+  //   rolled    — a stale anchored job: next anchored run in its own zone;
+  //   stale     — a stale job that named no wall clock: one cadence step out
+  //               (exactly what a finished run does when it has no anchor);
+  //   !stale    — the clock is still ahead: leave it alone.
+  let rows: Array<{ id: string; name: string; enabled: boolean; next_run_at: unknown }>;
+  if (rolled) {
+    rows = (await sql`
+      UPDATE buzzy_scheduled_jobs
+      SET enabled = true, next_run_at = ${rolled.toISOString()}::timestamptz, updated_at = now()
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, name, enabled, next_run_at
+    `) as typeof rows;
+  } else if (stale) {
+    const days = cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
+    rows = (await sql`
+      UPDATE buzzy_scheduled_jobs
+      SET enabled = true, next_run_at = now() + (${days} || ' days')::interval, updated_at = now()
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, name, enabled, next_run_at
+    `) as typeof rows;
+  } else {
+    rows = (await sql`
+      UPDATE buzzy_scheduled_jobs
+      SET enabled = true, updated_at = now()
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, name, enabled, next_run_at
+    `) as typeof rows;
+  }
   if (!rows.length) {
     return { ok: false, code: "not_found", error: "No scheduled job on this account has that id." };
   }
   return {
     ok: true,
-    job: { id: String(rows[0].id), name: String(rows[0].name), enabled: Boolean(rows[0].enabled) },
+    job: {
+      id: String(rows[0].id),
+      name: String(rows[0].name),
+      enabled: Boolean(rows[0].enabled),
+      nextRunAt: rows[0].next_run_at == null ? null : new Date(String(rows[0].next_run_at)).toISOString(),
+    },
   };
 }
 
