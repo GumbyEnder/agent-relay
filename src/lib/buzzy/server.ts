@@ -86,7 +86,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn } from "./replyGuards";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
@@ -2479,10 +2479,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
   const turnEvidenceText: string[] = [];
+  // Whether a search came back with sources this turn. The reply guard uses it: a
+  // live figure is only rewritten when the turn had nothing to read it from.
+  let searchedWithSources = false;
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message, earlierAsks);
     webCitation = webCtx.citedUrl ?? null;
     if (webCtx.block) turnEvidenceText.push(String(webCtx.block));
+    searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -4340,6 +4344,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ...turnEvidenceText,
     ]);
     cleanReply = nameTheSource(cleanReply, webCitation);
+    // CR-41 fifth pass (room 14060, case G): no page read and no search returned
+    // sources, so any sentence quoting a live market/world figure "as of today/now"
+    // is the model answering from memory. Say so instead of quoting it.
+    cleanReply = rewriteUnverifiedLiveFigures(cleanReply, { sourceUrl: webCitation, searchedThisTurn: searchedWithSources });
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this

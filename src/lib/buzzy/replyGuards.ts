@@ -150,3 +150,86 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
   // own echo guard, which asks the model for prose.
   return out.trim() === "" ? body : out;
 }
+
+/**
+ * A live number the turn never checked (CR-41 fifth pass, room 14060).
+ *
+ * Signed-in QA of the #661 landing, case G — "Read my quote.csv and compare it against
+ * BTC now." — replied:
+ *
+ *   "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026"
+ *
+ * with no URL and no search. The routing fix above is what makes that turn search in
+ * the first place; this is the backstop for every route nobody has thought of yet:
+ * whatever the model does, a reply may not state a live market/world figure "as of
+ * today/now" when the turn read no page and ran no search. It becomes one honest
+ * sentence instead, and the rest of the reply is left exactly as written.
+ */
+export interface LiveFigureOptions {
+  /** The page this turn actually read — the only source a live figure may come from. */
+  sourceUrl?: string | null;
+  /** A web search returned sources this turn, so the model had something to cite. */
+  searchedThisTurn?: boolean;
+}
+
+/** Something whose value changes between turns. Column headings do not appear in replies. */
+const LIVE_SUBJECT =
+  /\b(gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\s+market|markets?|index|indices|s&p(?:\s*500)?|nasdaq|dow(?:\s+jones)?|ftse|nikkei|dax|exchange\s+rate|interest\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\b/i;
+/** "as of today", "as of December 6, 2026", "right now", "currently". */
+const LIVE_RECENCY =
+  /\b(?:as\s+of\s+(?:today|now|tonight|this\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+\w+\s+\d{4})|right\s+now|currently|today|tonight)\b/i;
+/** A number stated as fact: a currency amount, a percentage, a decimal, or 2+ digits. */
+const LIVE_FIGURE =
+  /[$€£]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?|\b\d+\.\d+|\b\d{2,}\b|\b\d+\s*(?:%|per\s?cent|points?|dollars?|cents?)/i;
+/** The reply already says it could not check: never rewrite honesty into a different honesty. */
+const ALREADY_HONEST =
+  /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b/i;
+/** The sentence says the number came out of the owner's own file: that is a real source. */
+const ATTRIBUTED_TO_THEIR_FILE =
+  /\b(?:your|the)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
+/** What the person reads instead of an unverified number. */
+export const UNVERIFIED_LIVE_FIGURE =
+  "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
+
+/** Is this sentence a live figure with nothing behind it? */
+function isUnverifiedLiveClaim(sentence: string): boolean {
+  if (!sentence.trim()) return false;
+  if (!LIVE_SUBJECT.test(sentence)) return false;
+  if (!LIVE_RECENCY.test(sentence)) return false;
+  if (!LIVE_FIGURE.test(sentence)) return false;
+  if (ALREADY_HONEST.test(sentence)) return false;
+  if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
+  return true;
+}
+
+/**
+ * Rewrite the live figures a turn could not have checked. Sentence-level, in place:
+ * a reply that also answers the file keeps that part; only the unevidenced claim goes,
+ * and only once does the honest sentence replace it. Returns the text unchanged when
+ * a page was read, a search returned sources, the reply carries a URL, or no sentence
+ * made the claim.
+ */
+export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptions = {}): string {
+  const body = String(text || "");
+  if (!body.trim()) return body;
+  if (opts.sourceUrl) return body;
+  if (opts.searchedThisTurn) return body;
+  if (/https?:\/\//i.test(body)) return body;
+
+  let used = false;
+  const out = body
+    .split(/(\n{2,})/)
+    .map((para, i) => {
+      if (i % 2 === 1) return para; // the blank line between paragraphs
+      const pieces = para.split(/(?<=[.!?])(\s+)/);
+      for (let j = 0; j < pieces.length; j += 2) {
+        if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
+        pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
+        used = true;
+      }
+      return pieces.join("");
+    })
+    .join("");
+  if (!used) return body;
+  return out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+}

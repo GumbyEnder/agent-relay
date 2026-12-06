@@ -394,6 +394,46 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   expect("a file called gold.csv is not a price", text("What's in my gold.csv? List every row with its latest value."), false);
 }
 
+// CR-41, fifth pass (room 14060, from devboardsgrok's 14051): two halves of the same
+// word problem, measured signed-in on the #661 landing.
+//   False searches: a COLUMN HEADER wearing a world noun — "its current stock level"
+//   ("stock"), "each room's current temperature", "the latest index value it lists",
+//   "summarize the news section", "the current price for each line". Each searched the
+//   web for a question the owner's own file answered.
+//   Missed searches: "the S&P 500 right now" (the index names were not in the list),
+//   "what gold is trading at" (no recency word), and case G — "Read my quote.csv and
+//   compare it against BTC now" — where asksTheLiveWorldThisTurn was true but
+//   needsWebLookup was false (a name with no question shape and no search verb), so
+//   nothing searched and the reply quoted "$95,000.00, as of December 6, 2026" from
+//   memory with no URL. needsWebPrepass now trusts the world test on its own.
+{
+  const { needsWebPrepass, readsOwnFileThisTurn } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+
+  console.log("CR-41 pass 5: a column header is not the world, even when it is a world noun:");
+  expect("inventory.csv, its current stock level", text("What's in my inventory.csv? Show its current stock level for each item."), false);
+  expect("sensors.csv, each room's current temperature", text("Read sensors.csv and give me each room's current temperature."), false);
+  expect("report.pdf, the latest index value it lists", text("What does report.pdf say? Show me the latest index value it lists."), false);
+  expect("notes.txt, summarize the news section", text("Read notes.txt and now summarize the news section."), false);
+  expect("budget.xlsx, the current price for each line", text("What's in budget.xlsx? Show the current price for each line."), false);
+  expect("…and each of those is still a file read", readsOwnFileThisTurn("Read notes.txt and now summarize the news section."), true);
+
+  console.log("CR-41 pass 5: the live number with no recency word, and the index names, still search:");
+  expect("the S&P 500 right now", text("Read trades.csv and compare it with the S&P 500 right now."), true);
+  expect("what gold is trading at", text("Read quote.csv and tell me what gold is trading at."), true);
+  expect("G: quote.csv against BTC now", text("Read my quote.csv and compare it against BTC now."), true);
+  expect("…and G is not a file read in the end", readsOwnFileThisTurn("Read my quote.csv and compare it against BTC now."), false);
+  expect("Nasdaq and the Dow", text("Read trades.csv and tell me where the Nasdaq and the Dow closed today."), true);
+
+  console.log("CR-41 pass 5: the controls — a market number beside a file still searches:");
+  expect("the current spot price beside trades.csv", text("Open my trades.csv and compare the prices with the current spot price."), true);
+  expect("the current market price beside holdings.xlsx", text("What's in my holdings.xlsx? Update each with the current market price."), true);
+  expect("their own price column is still a column", text("What's in my invoices.csv? List every row with its current price."), false);
+  expect("today's gold prices, no file", text("What are today's gold prices?"), true);
+  expect("a file named gold.csv is still not the price", text("What's in my gold.csv? List every row with its latest value."), false);
+}
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);

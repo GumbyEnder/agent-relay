@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/test-reply-guards.ts
  */
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -131,6 +131,59 @@ expect(
   `Rows are in order.\n\nSource: q3.csv and https://made.up`,
 );
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
+
+console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");
+const G = "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026";
+expect(
+  "case G: a made-up BTC price with no source becomes one honest sentence",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the file's own rows survive beside it",
+  rewriteUnverifiedLiveFigures(`Three rows in your quote.csv.\n\n${G}`, { searchedThisTurn: false }),
+  `Three rows in your quote.csv.\n\n${UNVERIFIED_LIVE_FIGURE}`,
+);
+expect(
+  "a page read this turn is the source, so nothing is rewritten",
+  rewriteUnverifiedLiveFigures(G, { sourceUrl: "https://example.com/btc", searchedThisTurn: true }),
+  G,
+);
+expect(
+  "a search that returned sources means the model had something to cite",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true }),
+  G,
+);
+expect(
+  "a URL anywhere in the reply counts as a source",
+  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://example.com/btc`, { searchedThisTurn: false }),
+  `${G}\n\nSource: https://example.com/btc`,
+);
+expect(
+  "a number attributed to their own file is theirs, not the market's",
+  rewriteUnverifiedLiveFigures("Your quote.csv lists BTC at $95,000.00 as of today.", { searchedThisTurn: false }),
+  "Your quote.csv lists BTC at $95,000.00 as of today.",
+);
+expect(
+  "a reply with no live claim is untouched",
+  rewriteUnverifiedLiveFigures("Your total is $4,200 and the file has three rows.", { searchedThisTurn: false }),
+  "Your total is $4,200 and the file has three rows.",
+);
+expect(
+  "a reply that already says it could not check is left alone",
+  rewriteUnverifiedLiveFigures("I couldn't check the live gold price this turn.", { searchedThisTurn: false }),
+  "I couldn't check the live gold price this turn.",
+);
+expect(
+  "two fabricated figures cost one honest sentence, not two",
+  rewriteUnverifiedLiveFigures(`Gold is $3,795.54 as of today. The S&P 500 is at 6,912.30 right now.`, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the live-world guard leaves gold prices in a file question alone when the file is named",
+  rewriteUnverifiedLiveFigures("The latest value in gold.csv is 3,795.54 per ounce, as of today.", { searchedThisTurn: false }),
+  "The latest value in gold.csv is 3,795.54 per ounce, as of today.",
+);
 
 console.log("");
 if (failures > 0) {
