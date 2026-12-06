@@ -2024,6 +2024,10 @@
       sec("account").hidden = !on;
       sec("plan").hidden = !on;
       sec("honey").hidden = !on;
+      // A signed-out visitor has no jobs, so an "Open" into an empty Planner is a
+      // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
+      // sections were hidden here and this one was missed).
+      sec("planner").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {

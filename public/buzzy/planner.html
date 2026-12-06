@@ -285,7 +285,10 @@
         say(r.error || "That didn't change. Nothing was lost — try again.", "bad");
         return;
       }
-      say(enabled ? "It will run on its next check." : "Paused. It is still here whenever you want it back.", "good");
+      // A resumed job is next run by its own schedule; the old wording promised a
+      // check that no longer exists (room 14107 §1 nit b — scheduled.ts recomputes
+      // the next run from now on enable).
+      say(enabled ? "It's back on — it runs at its next scheduled time." : "Paused. It is still here whenever you want it back.", "good");
       load();
     });
   }
