@@ -335,6 +335,33 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   expect("a spoken turn keeps the pre-pass (no tools on that lane)", needsWebPrepass({ surface: "voice", lockdown: false, orchestrating: false, message: CSV, wantsLibraryFile: false }), true);
 }
 
+// CR-41, third pass (room 14002): the guard still let a recency word re-arm the
+// pre-pass. "current", "latest", "today" and "right now" were on the same list as
+// "search" and "look up", so
+//   "What's in my invoices.csv? List every row with its current price."
+//   "Read today's orders.csv and list every row with its price."
+//   "What's in the latest price list.csv?"
+// were all file reads that still searched the web — the same fake citation the second
+// pass fixed, wearing a column header. In a file question those words describe the
+// file's columns and its name, never an ask for the live web. A real world question
+// still searches, because it is not a file read at all: needsWebLookup sees "current"
+// and "today" there. This block is that control.
+{
+  const { needsWebPrepass } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+
+  console.log("CR-41: a recency word in a question about their own file is a column, not a web ask:");
+  expect("a current price column in their own csv", text("What's in my invoices.csv? List every row with its current price."), false);
+  expect("a file named for today", text("Read today's orders.csv and list every row with its price."), false);
+  expect("the latest copy of their own file", text("What's in the latest price list.csv?"), false);
+
+  console.log("CR-41: the same recency wording with no file (the control) still searches:");
+  expect("today's gold prices, no file named", text("What are today's gold prices?"), true);
+  expect("their quote compared against a live world price", text("Compare my quote.csv with today's gold price."), true);
+  expect("the latest news, no file named", text("What's the latest news on OpenAI pricing?"), true);
+}
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
