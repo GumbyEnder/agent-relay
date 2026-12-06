@@ -305,6 +305,36 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   }
 }
 
+// CR-41, second pass (room 13752): a question the person's own file answers is not a
+// web lookup. Live on main 57eddf3c, signed in, Pro QA account, 1280 and 390:
+// "What's in qa648-table-<ts>.csv? Read the csv and list every row with its qty and
+// price." listed the rows correctly and then ended
+// "Source: https://www.geeksforgeeks.org/pandas/reading-csv-files-in-python/" — the
+// pre-pass matched "price" (a column name) and searched the web for a question about
+// the owner's own CSV. Without "price" the same ask cited nothing.
+{
+  const { needsWebPrepass, readsOwnFileThisTurn } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+  const CSV = "What's in qa648-table-1754520000.csv? Read the csv and list every row with its qty and price.";
+  const CSV_CONTROL = "What's in qa648-table-1754520000.csv? Read the csv and list every row.";
+
+  console.log("CR-41: the person's own file answers the turn, so nothing is searched:");
+  expect("the QA wording with a price column", text(CSV), false);
+  expect("the same ask without the word price (the control)", text(CSV_CONTROL), false);
+  expect("it is recognised as a file read", readsOwnFileThisTurn(CSV), true);
+  expect("qty and how much, both column words", text("Read the csv and total how much the qty costs."), false);
+  expect("a stored item read, price clause", text("Open the supplier contract and tell me what the price clause says."), false);
+
+  console.log("CR-41: a real lookup keeps its pre-pass and its source:");
+  expect("a product's current price", text("What is the current price of the Raspberry Pi 5 8GB?"), true);
+  expect("a file read that also asks for the live web", text("Read my quote spreadsheet and look up today's gold price."), true);
+  expect("a note written from research", text("Save the current price of gold to a spreadsheet.", { wantsLibraryFile: true }), true);
+  expect("a search-only turn is untouched", text("Search the web for the newest chatgpt plan and cite the source."), true);
+  expect("lockdown still means nothing leaves", text("What is the current price of the Raspberry Pi 5 8GB?", { lockdown: true }), false);
+  expect("a spoken turn keeps the pre-pass (no tools on that lane)", needsWebPrepass({ surface: "voice", lockdown: false, orchestrating: false, message: CSV, wantsLibraryFile: false }), true);
+}
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);

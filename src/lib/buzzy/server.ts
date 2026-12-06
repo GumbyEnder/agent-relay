@@ -129,7 +129,8 @@ import { asksForPaperMoney, readPaperMoney } from "./paperMoney";
 import { webSearch } from "./search";
 import { readWebPage } from "./webpage";
 import { recordToolCall } from "./toolTelemetry";
-import { buildVoiceWebContext, needsWebLookup } from "./voiceTools";
+import { buildVoiceWebContext } from "./voiceTools";
+import { needsWebPrepass } from "./webPrepass";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
@@ -2425,11 +2426,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   //     wrote "78 cents" into a saved document the day USPS's page said 82.
   // So when the request is a lookup, the harness does it and hands the model
   // what it read, with the URLs. The model cannot skip the research.
-  const researchIntent = /\b(research|look ?up|find out|check|verify|current|latest|today|right now|how much|price|cost|deadline|hours)\b/i.test(message);
+  // CR-41 (room 13752): NOT when the turn asks to read the person's own table or
+  // item — "list every row with its qty and price" is a column name, and the
+  // pre-pass searched the web for a question about their own CSV and handed back a
+  // page to cite. The whole decision lives in webPrepass.ts, where a test pins it.
   // Their last two turns: "no, I mean the cheapest one" is looked up with the question it corrects.
   const earlierAsks = history.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content));
-  // A turn that builds on the board answers in one sentence: nothing to look up.
-  const runWebPrepass = !lockdown && !orchestrating && (surface === "voice" || (surface === "text" && (needsWebLookup(message, earlierAsks) || (wantsLibraryFile && researchIntent))));
+  const runWebPrepass = needsWebPrepass({ surface, lockdown, orchestrating, message, earlierAsks, wantsLibraryFile });
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
