@@ -2696,13 +2696,32 @@
     }
   }
 
+  // The analytics snippet is served at the end of EVERY page, and analytics belongs to
+  // the DOCUMENT, not the page. A soft navigation re-ran it, which appended a second
+  // op1.js to a document whose op1.js had already initialised; the second load
+  // re-inits onto the first and throws "Cannot read properties of undefined (reading
+  // '1')" at op1.js:1:9293 (console, room 14119a: gear > Planner Open, then gear >
+  // Cloud Open — a direct load of either page is clean). Dropping it loses nothing:
+  // the first load owns the queue, the page-view and window.op. A page's own
+  // op('track', …) call is not this tag and is left alone.
+  function isAnalyticsTag(s) {
+    var src = s.getAttribute("src") || "";
+    if (/openpanel\.dev/.test(src)) return true;
+    return !src && /typeof window\.op\s*!==\s*['"]function['"]/.test(s.textContent || "");
+  }
+  function analyticsInstalled() {
+    if (document.querySelector('script[src*="openpanel.dev"]')) return true;
+    return typeof window.op === "function";
+  }
+
   function runScripts(root, quiet) {
     var scripts = Array.prototype.slice.call(root.querySelectorAll("script"));
     // Talk fetched only for its header on another page is not a visit to Talk: its
-    // analytics snippet (a page view) stays out.
-    if (quiet) {
+    // analytics snippet (a page view) stays out. And a page loaded into a document
+    // that already runs analytics adds no second loader.
+    if (quiet || analyticsInstalled()) {
       scripts = scripts.filter(function (s) {
-        var drop = /openpanel\.dev/.test(s.getAttribute("src") || "") || /window\.op\s*=|window\.op\(/.test(s.textContent || "");
+        var drop = isAnalyticsTag(s);
         if (drop) s.remove();
         return !drop;
       });
