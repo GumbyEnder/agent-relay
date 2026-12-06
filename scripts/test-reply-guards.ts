@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/test-reply-guards.ts
  */
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -131,6 +131,130 @@ expect(
   `Rows are in order.\n\nSource: q3.csv and https://made.up`,
 );
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
+
+console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");
+const G = "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026";
+expect(
+  "case G: a made-up BTC price with no source becomes one honest sentence",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the file's own rows survive beside it",
+  rewriteUnverifiedLiveFigures(`Three rows in your quote.csv.\n\n${G}`, { searchedThisTurn: false }),
+  `Three rows in your quote.csv.\n\n${UNVERIFIED_LIVE_FIGURE}`,
+);
+expect(
+  "a page read this turn is the source, so nothing is rewritten",
+  rewriteUnverifiedLiveFigures(G, { sourceUrl: "https://example.com/btc", searchedThisTurn: true }),
+  G,
+);
+expect(
+  "a search that returned sources means the model had something to cite",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true }),
+  G,
+);
+expect(
+  "a URL anywhere in the reply counts as a source",
+  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://example.com/btc`, { searchedThisTurn: false }),
+  `${G}\n\nSource: https://example.com/btc`,
+);
+expect(
+  "a number attributed to their own file is theirs, not the market's",
+  rewriteUnverifiedLiveFigures("Your quote.csv lists BTC at $95,000.00 as of today.", { searchedThisTurn: false }),
+  "Your quote.csv lists BTC at $95,000.00 as of today.",
+);
+expect(
+  "a reply with no live claim is untouched",
+  rewriteUnverifiedLiveFigures("Your total is $4,200 and the file has three rows.", { searchedThisTurn: false }),
+  "Your total is $4,200 and the file has three rows.",
+);
+expect(
+  "a reply that already says it could not check is left alone",
+  rewriteUnverifiedLiveFigures("I couldn't check the live gold price this turn.", { searchedThisTurn: false }),
+  "I couldn't check the live gold price this turn.",
+);
+expect(
+  "two fabricated figures cost one honest sentence, not two",
+  rewriteUnverifiedLiveFigures(`Gold is $3,795.54 as of today. The S&P 500 is at 6,912.30 right now.`, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the live-world guard leaves gold prices in a file question alone when the file is named",
+  rewriteUnverifiedLiveFigures("The latest value in gold.csv is 3,795.54 per ounce, as of today.", { searchedThisTurn: false }),
+  "The latest value in gold.csv is 3,795.54 per ounce, as of today.",
+);
+
+// ── QA of 61ff0e30 (room 14074): the backstop must not fire on ordinary prose ──
+// Twelve sentences from real replies, every one of which the first cut rewrote.
+console.log("");
+console.log("QA 14074 — sentences that are NOT unverified live figures stay as written:");
+const MUST_NOT_FIRE: Array<[string, string]> = [
+  ["a date is not a reading", "As of December 6, 2026, the stock market is closed."],
+  ["an index name is not a reading", "The S&P 500 is closed today."],
+  ["a year is not a reading", "Gold is as it was in 2022, and quiet today."],
+  ["a count of years is not a price", "Silver has been money for over 5000 years and it still is today."],
+  ["a bare number is a room, not a quote", "The meeting is at 10 in room 12 today."],
+  ["a file named earlier in the paragraph sources the lot", "I read quote.csv. BTC is listed at $95,000.00 as of today."],
+  ["a row of their file is their file", "Row 3 shows gold at 3,795.54, as of today."],
+  ["a list of their rows is their file", "Here are the rows from quote.csv:\nGold 3,795.54 as of today\nSilver 48.20 as of today"],
+  ["an index at its high is still an index name", "The S&P 500 is at its 2026 high today."],
+  ["a year alone carries no figure", "Bitcoin halved in 2022 and is quiet today."],
+  ["a rate unchanged since a year is not a new number", "Interest rates are unchanged as of today from where they were in 2023."],
+  ["the quantifier 'over' is not a price", "Oil has been traded for over 100 years and is quiet today."],
+];
+for (const [name, sentence] of MUST_NOT_FIRE) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+console.log("");
+console.log("…and the figures it exists for are still caught:");
+for (const [name, sentence] of [
+  ["a currency amount", "Gold is trading at $3,795.54 today."],
+  ["a decimal with a unit", "Gold is 3,795.54 per ounce as of today."],
+  ["a percentage", "The index is up 1.2% today."],
+  ["a worded currency", "Bitcoin is at 95,000 dollars today."],
+  ["a named index WITH a reading", "The S&P 500 is at 6,912.30 right now."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+
+// ── Re-stamp review, room 14107 §2: three shapes the guard got wrong ──────────
+// (a) A month prefix with no word boundary is not a month. "dec" swallowed
+//     "declined"/"decreased" and "mar" swallowed "markets", taking the first digits
+//     of a real reading with them, so the figure test had nothing left to find.
+// (b) An honest hedge ("I don't have live data, but …") was rewritten as if it were
+//     a claim, turning a truthful sentence into a different one.
+// (c) A bare "the table" counted as the person's file, so a made-up price could be
+//     dressed up as theirs without a file anywhere in the turn.
+console.log("");
+console.log("room 14107 — words that begin like a month, honest hedges, and 'the table':");
+for (const [name, sentence] of [
+  ["(a) 'declined 4,000' is a reading, not a date", "Bitcoin declined 4,000 today."],
+  ["(a) 'decreased 1.2%' is a reading, not a date", "Gold decreased 1.2% today."],
+  ["(a) 'markets rose 400 points' is a reading", "Markets rose 400 points right now."],
+  ["(c) 'the table' names no file the turn read", "Per the table, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+for (const [name, sentence] of [
+  ["(b) \"I don't have live data\" is already honest", "I don't have live data, but gold was around $2,000 today."],
+  ["(b) the same hedge written out stays too", "I do not have current pricing, but silver is near $48.20 today."],
+  ["(c) their own table is still their table", "Per your table, gold is currently $3,795."],
+  ["(c) a named file behind 'the table' still counts", "Per the table in gold.csv, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+// A list of claims is rewritten per line, not swallowed whole (QA 14074).
+const listOfClaims = "Gold is $3,795.54 as of today.\nSilver is $48.20 as of today.\nAnything else?";
+const listOut = rewriteUnverifiedLiveFigures(listOfClaims, { searchedThisTurn: false });
+expect(
+  "one honest sentence for a list of claims, and the rest of the list survives",
+  listOut,
+  `${UNVERIFIED_LIVE_FIGURE}\n\nAnything else?`,
+);
+expect("…and it says 'nothing came back' exactly once", (listOut.match(/couldn't check that live figure/g) ?? []).length, 1);
 
 console.log("");
 if (failures > 0) {

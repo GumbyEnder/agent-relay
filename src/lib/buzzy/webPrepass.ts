@@ -66,7 +66,7 @@ const ASKS_THE_WEB =
  * price"; the market's is "the latest price").
  */
 const WORLD_NOUN =
-  "(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|spot\\s+price|spot|index|indices|exchange\\s+rate|fx\\s+rate|interest\\s+rate|mortgage\\s+rate|inflation|consumer\\s+price\\s+index|cpi|gdp|unemployment|weather|temperature|forecast|news)";
+  "(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|spot\\s+price|spot|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse(?:\\s*100)?|nikkei(?:\\s*225)?|russell\\s*2000|vix|exchange\\s+rate|fx\\s+rate|interest\\s+rate|mortgage\\s+rate|inflation|consumer\\s+price\\s+index|cpi|gdp|unemployment|weather|temperature|forecast|news)";
 const RECENCY_WORD =
   "(?:current|currently|now|today'?s?|tonight|latest|live|right\\s+now|this\\s+(?:morning|afternoon|evening|week|month))";
 /** Up to four words between them: "today's gold price", "the current market price". */
@@ -76,27 +76,107 @@ const RECENT_WORLD_NOUN = new RegExp(
 );
 /** A file's own name is never a world noun: "stocks.csv" is not the stock market. */
 const FILE_NAME = /\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/gi;
+/** The same file-name test without the /g flag: `.test` on a global regex moves its cursor. */
+const HAS_FILE_NAME = new RegExp(FILE_NAME.source, "i");
+
+/**
+ * Fifth pass (room 14060, devboardsgrok's 14051): the world-noun list was still
+ * matching COLUMN HEADERS in a question about the owner's own file.
+ *
+ *   "inventory.csv … its current stock level"        ("stock")
+ *   "sensors.csv … each room's current temperature"  ("temperature")
+ *   "report.pdf … the latest index value it lists"   ("index")
+ *   "notes.txt and now summarize the news section"   ("news")
+ *   "budget.xlsx? Show the current price for each line"  ("the current price")
+ *
+ * In a turn that names a file (or asks to read a table/item), a world noun that
+ * follows a possessive ("its", "each room's") or is followed by a structural word
+ * ("level", "value", "section") is a column, and a "current price … for each line"
+ * is one per row. Both are read out of the file; neither is the market. The file
+ * context is required: "what's the current temperature" with no file is still the
+ * world, and "the news section" of a website is still news.
+ */
+const COLUMN_NOUN = "(?:level|levels|column|columns|section|sections|value|values|count|counts|qty|quantity|field|fields|header|headers|category|categories|status|figure|figures)";
+/** "stock level", "index value", "news section" — the noun names a column, not the world. */
+const WORLD_NOUN_THEN_COLUMN = new RegExp(`\\b${WORLD_NOUN}\\b\\s+${COLUMN_NOUN}\\b`, "gi");
+/** "its current stock", "each room's current temperature" — a cell, not the market. */
+const WORLD_NOUN_WITH_COLUMN_CUE = new RegExp(
+  `(?:\\b(?:its|their)\\b|\\b(?:each|every|per)\\s+[\\w'’-]+'?s?\\b)(?:\\s+${RECENCY_WORD})?\\s+${WORLD_NOUN}\\b`,
+  "gi",
+);
+/** "the current price for each line": one figure per row of their file, not a live one. */
+const THE_RECENT_PRICE_IS_A_COLUMN =
+  /\bthe\s+(?:current|latest|today'?s?|live)\s+price\s+(?:for|of|on|per)\s+(?:each|every|all|the)\s+(?:line|lines|row|rows|item|items|entry|entries|record|records)\b/i;
+/**
+ * A figure being quoted FROM the world needs no recency word: "what gold is
+ * trading at" (devboardsgrok's 14051) asks the live market as plainly as "today's
+ * gold price" does. The verb is the tell, and the noun has to be a world noun.
+ */
+const TRADING_AT =
+  /\b(?:trading|trades|selling|sells|going|quoted|priced)\s+(?:at|for|around|near)\b|\bwhat(?:'s| is)?\s+\w+\s+worth\b/i;
+/** The noun list on its own, for "is this sentence about the world at all?". */
+const WORLD_NOUN_ONLY = new RegExp(`\\b${WORLD_NOUN}\\b`, "i");
+/** Verbs that say "read what I already have" when the turn names the file. */
+const READS_A_NAMED_FILE =
+  /\b(?:read|open|show|list|summari[sz]e|tell me|give me|what does|what'?s in|whats in|go through|walk me through|explain)\b/i;
+
 /** The market's number, not a column: "against the latest price". */
 const THE_RECENT_PRICE = /\bthe\s+(?:current|latest|today'?s?|live)\s+price\b/i;
 /** …unless it is the file's own name: "What's in the latest price list.csv?" */
 const THE_RECENT_PRICE_IS_A_FILE =
   /\bthe\s+(?:current|latest|today'?s?|live)\s+price\s+(?:[A-Za-z0-9_.&%-]+\s+){0,3}[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf)\b/i;
 
+/**
+ * The turn's words with file names — and, in a turn that names a file or asks to read
+ * a table/item, its column headers — removed. One form of the turn, so the world test
+ * and the "did they ask the web" test judge the same words.
+ */
+function judgedText(m: string): string {
+  let judged = m.replace(FILE_NAME, " ");
+  if (HAS_FILE_NAME.test(m) || asksToReadTable(m) || asksToOpenItem(m)) {
+    judged = judged.replace(WORLD_NOUN_THEN_COLUMN, " ").replace(WORLD_NOUN_WITH_COLUMN_CUE, " ");
+  }
+  return judged;
+}
+
 /** Did the turn ask about something in the world whose value changes, right now? */
 export function asksTheLiveWorldThisTurn(message: string): boolean {
   const m = String(message || "");
   if (!m.trim()) return false;
-  // Judge the words, not the file names: a file called stocks.csv asks nothing of the market.
-  if (RECENT_WORLD_NOUN.test(m.replace(FILE_NAME, " "))) return true;
-  return THE_RECENT_PRICE.test(m) && !THE_RECENT_PRICE_IS_A_FILE.test(m);
+  // Judge the words, not the file names: a file called stocks.csv asks nothing of the
+  // market, and in a question about a file they already have a world noun beside a
+  // possessive or a structural word is a column header (fifth pass, room 14060).
+  const judged = judgedText(m);
+  if (RECENT_WORLD_NOUN.test(judged)) return true;
+  // "what gold is trading at" — a live number without a recency word.
+  if (TRADING_AT.test(judged) && WORLD_NOUN_ONLY.test(judged)) return true;
+  return (
+    THE_RECENT_PRICE.test(judged) &&
+    // Both exceptions read the words as typed: the file's own name is only visible
+    // before FILE_NAME is blanked ("the latest price list.csv").
+    !THE_RECENT_PRICE_IS_A_FILE.test(m) &&
+    !THE_RECENT_PRICE_IS_A_COLUMN.test(m)
+  );
 }
 
 /** Did the owner ask, in words, to read a table or an item they already have? */
 export function readsOwnFileThisTurn(message: string): boolean {
   const m = String(message || "");
   if (!m.trim()) return false;
-  if (ASKS_THE_WEB.test(m)) return false;
-  if (!(asksToReadTable(m) || asksToOpenItem(m))) return false;
+  // "summarize the news section" of their own notes is not "search the news": the
+  // ask-the-web test reads the same column-stripped words as the world test, or
+  // "news" alone would answer "yes, browse" for a heading in their file.
+  if (ASKS_THE_WEB.test(judgedText(m))) return false;
+  // A named file counts as theirs when the turn also says what to do with it.
+  // Fifth pass (room 14060, devboardsgrok's 14051): "What does report.pdf say? Show me
+  // the latest index value it lists" and "Read notes.txt and now summarize the news
+  // section" name the file and read it, but neither says "read the table" or "open
+  // the item" in the shapes tableRead/openItem look for — so the file guard missed
+  // them and `needsWebLookup` searched the web on "latest index value" and "news".
+  // "Compare" is deliberately NOT a read verb: "compare report.pdf with the S&P 500"
+  // is a file read plus a world question, and the world half must keep its lookup.
+  const namedFileRead = HAS_FILE_NAME.test(m) && READS_A_NAMED_FILE.test(m);
+  if (!(namedFileRead || asksToReadTable(m) || asksToOpenItem(m))) return false;
   // A file read that also asks the world for a number is not answered by the file.
   return !asksTheLiveWorldThisTurn(m);
 }
@@ -120,6 +200,14 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (opts.surface !== "text") return false;
   // The file answers this turn: nothing was opened but the person's own table or item.
   if (readsOwnFileThisTurn(opts.message)) return false;
+  // A world ask is a lookup on its own, whatever `needsWebLookup` thinks of the
+  // wording. Fifth pass (room 14060): "Read my quote.csv and compare it against BTC
+  // now" read as a file turn to `readsOwnFileThisTurn` (no) and as nothing at all to
+  // `needsWebLookup` — "BTC" is a name, but "compare" is not a question shape and
+  // "now" alone is not a search intent, so the turn searched nothing and the reply
+  // quoted a BTC price from memory. `asksTheLiveWorldThisTurn` already knows the
+  // turn is about a changing number; it should not need the other gate to agree.
+  if (asksTheLiveWorldThisTurn(opts.message)) return true;
   return (
     needsWebLookup(opts.message, opts.earlierAsks ?? []) ||
     (opts.wantsLibraryFile && RESEARCH_WORDS.test(opts.message))

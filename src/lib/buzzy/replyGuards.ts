@@ -150,3 +150,145 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
   // own echo guard, which asks the model for prose.
   return out.trim() === "" ? body : out;
 }
+
+/**
+ * A live number the turn never checked (CR-41 fifth pass, room 14060).
+ *
+ * Signed-in QA of the #661 landing, case G — "Read my quote.csv and compare it against
+ * BTC now." — replied:
+ *
+ *   "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026"
+ *
+ * with no URL and no search. The routing fix above is what makes that turn search in
+ * the first place; this is the backstop for every route nobody has thought of yet:
+ * whatever the model does, a reply may not state a live market/world figure "as of
+ * today/now" when the turn read no page and ran no search. It becomes one honest
+ * sentence instead, and the rest of the reply is left exactly as written.
+ */
+export interface LiveFigureOptions {
+  /** The page this turn actually read — the only source a live figure may come from. */
+  sourceUrl?: string | null;
+  /** A web search returned sources this turn, so the model had something to cite. */
+  searchedThisTurn?: boolean;
+}
+
+/** Something whose value changes between turns. Column headings do not appear in replies. */
+const LIVE_SUBJECT =
+  /\b(gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\s+market|markets?|index|indices|s&p(?:\s*500)?|nasdaq|dow(?:\s+jones)?|ftse|nikkei|dax|exchange\s+rate|interest\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\b/i;
+/**
+ * A month name, whole. Spelled out because a prefix followed by `[a-z]*` is not a
+ * month: "dec" + "lined" matched "declined", "dec" + "reased" matched "decreased"
+ * and "mar" + "kets" matched "markets", so "Bitcoin declined 4,000 today." lost its
+ * "4" to the date stripper and was left with ",000 today" — no figure, no guard
+ * (re-stamp review, room 14107 §2a). Anchored names only; "sept" is still a month.
+ */
+const MONTH =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+/** "as of today", "as of December 6, 2026", "right now", "currently". */
+const LIVE_RECENCY = new RegExp(
+  `\\b(?:as\\s+of\\s+(?:today|now|tonight|this\\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:${MONTH})\\.?\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+\\w+\\s+\\d{4})|right\\s+now|currently|today|tonight)\\b`,
+  "i",
+);
+/**
+ * A number stated as fact: a currency amount, a thousands group, a decimal, or a
+ * count with a unit ("points", "%", "per ounce").
+ *
+ * NOT a bare integer. QA of 61ff0e30 (room 14074) ran twelve ordinary sentences
+ * through this backstop and all twelve were rewritten, because `\b\d{2,}\b` counts
+ * a date, a year, a row number, an index name and a room number as a market figure.
+ * A market figure is written the way a market writes it — "$3,795.54", "48.20",
+ * "1.2%", "210 points", "per ounce" — and "12" is never one.
+ */
+const LIVE_FIGURE =
+  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:%|per\s?cent|points?|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
+/**
+ * A year (1900–2099), a calendar date, or an index whose number is part of its
+ * NAME — removed before the figure test, so "as of December 6, 2026",
+ * "as it was in 2022" and "the S&P 500 is closed" are not readings.
+ */
+const YEAR_OR_INDEX = new RegExp(
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
+  "gi",
+);
+/** The sentence with years, dates and index names taken out — what is left to judge. */
+function withoutNamesAndDates(sentence: string): string {
+  return sentence.replace(YEAR_OR_INDEX, " ");
+}
+/**
+ * The reply already says it could not check: never rewrite honesty into a different
+ * honesty. "I don't have live data, but gold was around $2,000 today" is the honest
+ * half of that question and was being replaced by the guard's own sentence (room
+ * 14107 §2b), so the hedge — don't/do not have live|current|real-time — counts here.
+ */
+const ALREADY_HONEST =
+  /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b|\b(?:don'?t|do not|doesn'?t|does not)\s+have\s+(?:live|current|real[\s-]?time)\b/i;
+/**
+ * The number came out of the owner's own file — the only other real source. A file
+ * name anywhere in the paragraph counts (see rewriteUnverifiedLiveFigures), and so
+ * does a row of it: "Row 3 shows gold at 3,795.54" is the file talking.
+ *
+ * "the table" alone is NOT a file (room 14107 §2c): "Per the table, gold is currently
+ * $3,795." names no file the turn read, and a bare definite article is how a made-up
+ * price gets dressed up. A named file, or their/your own table, is what counts.
+ */
+const ATTRIBUTED_TO_THEIR_FILE =
+  /\b(?:your|their|my)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export)\b|\brows?\s+(?:\d+|shows?|says?|reads?|lists?|has|had)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
+/** What the person reads instead of an unverified number. */
+export const UNVERIFIED_LIVE_FIGURE =
+  "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
+
+/** Is this sentence a live figure with nothing behind it? */
+function isUnverifiedLiveClaim(sentence: string): boolean {
+  if (!sentence.trim()) return false;
+  if (!LIVE_SUBJECT.test(sentence)) return false;
+  if (!LIVE_RECENCY.test(sentence)) return false;
+  if (!LIVE_FIGURE.test(withoutNamesAndDates(sentence))) return false;
+  if (ALREADY_HONEST.test(sentence)) return false;
+  if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
+  return true;
+}
+
+/**
+ * Rewrite the live figures a turn could not have checked. Sentence-level, in place:
+ * a reply that also answers the file keeps that part; only the unevidenced claim goes,
+ * and only once does the honest sentence replace it. Returns the text unchanged when
+ * a page was read, a search returned sources, the reply carries a URL, or no sentence
+ * made the claim.
+ */
+export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptions = {}): string {
+  const body = String(text || "");
+  if (!body.trim()) return body;
+  if (opts.sourceUrl) return body;
+  if (opts.searchedThisTurn) return body;
+  if (/https?:\/\//i.test(body)) return body;
+
+  let used = false;
+  const out = body
+    .split(/(\n{2,})/)
+    .map((para, i) => {
+      if (i % 2 === 1) return para; // the blank line between paragraphs
+      // A file named anywhere in the paragraph is the source for every sentence in
+      // it (QA of 61ff0e30, room 14074): "I read quote.csv. BTC is listed at
+      // $95,000.00 as of today." quoted a real row, and rewriting sentence 2 threw
+      // the answer away.
+      if (ATTRIBUTED_TO_THEIR_FILE.test(para)) return para;
+      // Lines are sentence boundaries too. Splitting only on .!? made a list of
+      // rows one giant "sentence", so the whole list was replaced by one line.
+      return para
+        .split(/(\n+)/)
+        .map((line, k) => {
+          if (k % 2 === 1) return line; // the newline itself
+          const pieces = line.split(/(?<=[.!?])(\s+)/);
+          for (let j = 0; j < pieces.length; j += 2) {
+            if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
+            pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
+            used = true;
+          }
+          return pieces.join("");
+        })
+        .join("");
+    })
+    .join("");
+  if (!used) return body;
+  return out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+}
