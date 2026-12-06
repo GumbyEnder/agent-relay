@@ -67,7 +67,9 @@ async function main() {
   // that is VISIBLE. QA of d42f05cc (room 14074, P1): signed in at 1280 and 390 there
   // was no Planner link anywhere — the row (and its More) is hidden on every page with
   // the website's header, so the only ways in were a typed URL or a Talk reply.
-  const accountMenu = /function fillMenu\(m\)[\s\S]*?\n    \}/.exec(navSrc)?.[0] ?? "";
+  // `\n {4}\}` — four spaces written as a quantifier: eslint's no-regex-spaces blocks
+  // literal runs of two or more spaces in a pattern, and this one cost a CI run.
+  const accountMenu = /function fillMenu\(m\)[\s\S]*?\n {4}\}/.exec(navSrc)?.[0] ?? "";
   check(
     "the account menu (the header's own menu) carries the Planner",
     /className = "am-link"/.test(accountMenu) && /href = "\/buzzy\/planner"/.test(accountMenu),
