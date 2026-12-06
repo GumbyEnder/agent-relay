@@ -490,6 +490,12 @@
       "#bzChrome .account-menu .am-name{font-weight:600;color:#fff;font-size:.9rem}",
       "#bzChrome .account-menu .am-email{font-size:.75rem;color:#888;margin:.15rem 0 .6rem;word-break:break-all}",
       "#bzChrome .account-menu .am-plan{font-size:.74rem;color:#b9b9b9;line-height:1.35;margin:0 0 .6rem;padding-top:.5rem;border-top:1px solid #2a2a2a}",
+      // CR-48: the Planner's way in, in the header's own menu. It used to live only
+      // under "More", and the link row is hidden on every page that carries the
+      // website's header (html.bz-has-head #bzNav) — so "More" was a menu nobody
+      // could open and the Planner had no visible door at all (room 14074).
+      "#bzChrome .account-menu .am-link{display:block;margin:0 0 .6rem;color:var(--bzag-text,var(--bz-accent));font-size:.82rem;font-weight:600;text-decoration:none;white-space:nowrap}",
+      "#bzChrome .account-menu .am-link:hover{text-decoration:underline}",
       "#bzChrome .account-menu .am-signout{width:100%;font-size:.8rem;padding:.4rem .6rem;background:#1b1b1b;color:#e8e8e8;border:1px solid #333;border-radius:6px;cursor:pointer}",
       ".bz-chrome-scroll::-webkit-scrollbar{display:none}",
       // ── Phone width (≤640px) ─────────────────────────────────────────────
@@ -936,6 +942,14 @@
         var pl = document.createElement("div"); pl.className = "am-plan"; pl.textContent = planText;
         m.appendChild(pl);
       }
+      // CR-48: the Planner, one click from the header on every page. The link row
+      // (and its "More") is hidden wherever this chrome has the website's header,
+      // so this menu is the door the person can actually see (room 14074).
+      var planner = document.createElement("a");
+      planner.className = "am-link";
+      planner.href = "/buzzy/planner";
+      planner.textContent = "Planner — what BeeZilla repeats";
+      m.appendChild(planner);
       var out = document.createElement("button");
       out.type = "button"; out.className = "am-signout"; out.textContent = "Log out";
       out.addEventListener("click", signOut);
@@ -1913,6 +1927,14 @@
       '<div class="bzs-sec" data-bzs="honey">',
       '<div class="bzs-h" role="heading" aria-level="3">Honey Drops</div>',
       '<div class="bzs-row"><span class="bzs-honey"></span><a class="bzs-link" href="/buzzy/wallet">Open wallet</a></div>',
+      "</div>",
+      // CR-48: the Planner from the gear, where a thumb can reach it on a phone.
+      // "More" is inside the link row, and that row is hidden on every page with the
+      // website's header, so the Planner needs a door in the visible chrome
+      // (room 14074). Same place the owner's other personal things live.
+      '<div class="bzs-sec" data-bzs="planner">',
+      '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
+      '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
       "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
