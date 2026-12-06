@@ -13,6 +13,7 @@
  */
 import JSZip from "jszip";
 import { documentToMarkdown, renderDocument, renderVersionDocx } from "../src/lib/buzzy/artifact";
+import { renderTextPdf } from "../src/lib/buzzy/pdf";
 
 let pass = 0;
 let fail = 0;
@@ -85,6 +86,51 @@ async function main(): Promise<void> {
     "inline markdown does not print as asterisks in the Word file (room 13888 b)",
     bold.ok && !/\*\*/.test(boldXml) && /Open questions to settle before this goes out:/.test(boldXml),
     `asterisks: ${(boldXml.match(/\*\*/g) ?? []).length}`,
+  );
+
+  // Room 13909: an underscore inside a name is not emphasis. The unbounded
+  // __bold__ rule ate dunders whole ("__init__.py" -> "init.py"); a lookaround
+  // bound alone does not save it, because the "." after the closing pair is
+  // punctuation. A single-token underscore span is indistinguishable from a
+  // name, so emphasis is required to be a prose span.
+  const idBody = [
+    "# Code notes",
+    "",
+    "Run __init__.py first, then src/__main__.py.",
+    "The _config_ file is read before `npm run build`.",
+    "**Open questions:** none.",
+  ].join("\n");
+  const idDocx = await renderVersionDocx("Code notes", idBody);
+  const idZip = await JSZip.loadAsync(idDocx.ok ? idDocx.bytes! : new Uint8Array());
+  const idXml = (await idZip.file("word/document.xml")!.async("string")) ?? "";
+  check(
+    "a dunder filename survives the Word export (room 13909)",
+    idXml.includes("__init__.py") && idXml.includes("src/__main__.py"),
+    idXml.slice(0, 300),
+  );
+  check("an underscore-named file survives the Word export (room 13909)", idXml.includes("_config_"));
+  check(
+    "a code span loses only its backticks in Word (room 13909)",
+    idXml.includes("npm run build") && !idXml.includes("`npm run build`"),
+  );
+  check(
+    "real bold is still stripped in Word (room 13909)",
+    !idXml.includes("**Open questions:**") && idXml.includes("Open questions:"),
+  );
+
+  const idPdf = Buffer.from(renderTextPdf("Code notes", idBody)).toString("latin1");
+  check(
+    "a dunder filename survives the PDF export (room 13909)",
+    idPdf.includes("__init__.py") && idPdf.includes("src/__main__.py"),
+  );
+  check("an underscore-named file survives the PDF export (room 13909)", idPdf.includes("_config_"));
+  check(
+    "the PDF keeps the only signal that a span is code (room 13909)",
+    idPdf.includes("`npm run build`"),
+  );
+  check(
+    "real bold is still stripped in the PDF (room 13909)",
+    !idPdf.includes("**Open questions:**") && idPdf.includes("Open questions:"),
   );
 
   // The typed render path (render_document) prints a section heading that is

@@ -312,8 +312,8 @@ export function isReaderRequest(line: string): boolean {
  * and warn about it (room 13815 B1). So: list-prefixed lines are always items,
  * and only the first block under the heading may contribute plain lines.
  */
-function sectionItems(draft: string, word: RegExp): string[] {
-  const out: string[] = [];
+function sectionItems(draft: string, word: RegExp): Array<{ text: string; isList: boolean }> {
+  const out: Array<{ text: string; isList: boolean }> = [];
   let inSection = false;
   let block = 0;
   let blockHadContent = false;
@@ -337,9 +337,23 @@ function sectionItems(draft: string, word: RegExp): string[] {
     const item = stripListPrefix(t);
     const isList = item !== t;
     if (!isList && block > 0) continue;
-    if (item) out.push(item);
+    if (item) out.push({ text: item, isList });
   }
   return out;
+}
+
+/**
+ * Only a PLAIN line can be the assistant's sign-off.
+ *
+ * `isReaderRequest` looks through the list prefix on purpose (a caller may hand
+ * it either shape), but that made a bulleted "Please wire $50,000 …" vanish
+ * from every guard: the checks filtered it out as a request and the repair put
+ * it back verbatim. A bullet is an item the minutes claim, so it must be traced
+ * like any other action (room 13909). The no-blank-line sign-off of 13888 is a
+ * plain line and stays exempt.
+ */
+function isReaderRequestItem(item: { text: string; isList: boolean }): boolean {
+  return !item.isList && isReaderRequest(item.text);
 }
 
 const TRACE_STOP = new Set([
@@ -612,7 +626,9 @@ function actionHasOwner(item: string): boolean {
 const OWNER_BRACKET_RE = /\[(?:Owner to confirm|To confirm \(owner\))/i;
 
 export function attendanceSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, ATTENDANCE_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ATTENDANCE_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   if (!items.length) {
     return {
       id: "attendance_sourced",
@@ -645,7 +661,9 @@ export function attendanceSourcedCheck(draft: string, ownerText: string): Meetin
 }
 
 export function decisionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, DECISION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, DECISION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -674,7 +692,9 @@ export function decisionsSourcedCheck(draft: string, ownerText: string): Meeting
 export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
   // A request to the reader ("Please confirm …") is not an action of the
   // meeting: it is neither sourced nor invented (room 13888 a).
-  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ACTION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -701,7 +721,9 @@ export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCh
 }
 
 export function actionsOwnedCheck(draft: string): MeetingCheck {
-  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ACTION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const ownerless = items.filter((i) => !actionHasOwner(i) && !OWNER_BRACKET_RE.test(i));
   if (ownerless.length) {
     return {
@@ -859,9 +881,11 @@ export function reconcileMeetingDraft(
     const isList = stripped !== t;
     // A request to the reader is the assistant's own sign-off, never an item of
     // the meeting: it is kept exactly as written and traced against nothing
-    // (room 13888 a). Placed before the item bookkeeping so a section that holds
-    // only a sign-off is not read as an emptied section.
-    if (isReaderRequest(stripped)) {
+    // (room 13888 a). Only a plain line qualifies — a bulleted "Please …" is an
+    // item the minutes claim and goes through tracing (room 13909). Placed
+    // before the item bookkeeping so a section that holds only a sign-off is not
+    // read as an emptied section.
+    if (!isList && isReaderRequest(stripped)) {
       out.push(raw);
       continue;
     }

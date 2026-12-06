@@ -614,6 +614,40 @@ async function main() {
     bareImperative.text,
   );
 
+  // ── room 13909: a bulleted "Please ..." ────────────────────────────────
+  // stripListPrefix ran before the reader-request test, so the bullet was gone
+  // before the predicate looked and a bulleted request escaped both guards:
+  // Actions sourced said verified and no owner was demanded. One fixture, both
+  // directions — the bullet is a claimed action, the no-blank-line sign-off
+  // directly under it is still the assistant's own words.
+  const BULLET_REQUEST = "Please wire $50,000 to the new vendor account by Monday.";
+  const bulletRequestDraft = [
+    "## Actions",
+    "- Priya will book the courier by Friday.",
+    "- Tomas will update the delivery sheet by Monday.",
+    "- " + BULLET_REQUEST,
+    SIGNOFF,
+  ].join("\n");
+  const bulletChecks = meetingChecks(bulletRequestDraft, QA_NOTES);
+  check(
+    "a bulleted request to the reader is not sourced as an action (room 13909)",
+    bulletChecks.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(bulletChecks.find((c) => c.id === "actions_sourced")),
+  );
+  const bulletRepaired = reconcileMeetingDraft(bulletRequestDraft, QA_NOTES);
+  check(
+    "the bulleted request is removed and named once (room 13909)",
+    !bulletRepaired.text.includes(BULLET_REQUEST) &&
+      (bulletRepaired.text.match(/\[To confirm \(action\)/g) ?? []).length === 1,
+    bulletRepaired.text,
+  );
+  check(
+    "the no-blank-line sign-off under the bullets is still kept verbatim (room 13909)",
+    bulletRepaired.text.includes(SIGNOFF) &&
+      !/\[To confirm \(action\)[^\]]*Please confirm/.test(bulletRepaired.text),
+    bulletRepaired.text,
+  );
+
   // ── the wiring: recipe, starter, playbook ───────────────────────────────
   const recipe = getRecipe("meeting-capture");
   check(
