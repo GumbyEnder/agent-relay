@@ -65,8 +65,22 @@ const ASKS_THE_WEB =
  * price" / "the latest price" with no file name after it (a column is "its current
  * price"; the market's is "the latest price").
  */
-const WORLD_NOUN =
+const WORLD_NOUN_CORE =
   "(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|spot\\s+price|spot|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse(?:\\s*100)?|nikkei(?:\\s*225)?|russell\\s*2000|vix|exchange\\s+rate|fx\\s+rate|interest\\s+rate|mortgage\\s+rate|inflation|consumer\\s+price\\s+index|cpi|gdp|unemployment|weather|temperature|forecast|news)";
+/**
+ * Sixth pass (room 14141 §b): a world noun followed by a structural word is a column,
+ * a card or a board in the person's own work, not the world.
+ *
+ *   "Today I moved 3.5 points of effort into the index card column."
+ *   "Your markets section has 1,200 entries today."
+ *
+ * The first armed the live-world test through "index", the second through "markets";
+ * both are board talk and both forced a needless lookup. A market index is the S&P,
+ * the Nasdaq, "the index is up" — never an index CARD.
+ */
+const STRUCTURAL_AFTER =
+  "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders))";
+const WORLD_NOUN = `${WORLD_NOUN_CORE}${STRUCTURAL_AFTER}`;
 const RECENCY_WORD =
   "(?:current|currently|now|today'?s?|tonight|latest|live|right\\s+now|this\\s+(?:morning|afternoon|evening|week|month))";
 /** Up to four words between them: "today's gold price", "the current market price". */
@@ -98,7 +112,11 @@ const HAS_FILE_NAME = new RegExp(FILE_NAME.source, "i");
  */
 const COLUMN_NOUN = "(?:level|levels|column|columns|section|sections|value|values|count|counts|qty|quantity|field|fields|header|headers|category|categories|status|figure|figures)";
 /** "stock level", "index value", "news section" — the noun names a column, not the world. */
-const WORLD_NOUN_THEN_COLUMN = new RegExp(`\\b${WORLD_NOUN}\\b\\s+${COLUMN_NOUN}\\b`, "gi");
+// Built on the CORE noun list, not the structural-filtered one: its whole job is to
+// recognise "news section", "index value", "stock level" so they can be taken OUT of
+// the words the world/ask-the-web tests judge. The filter above already stops them
+// reading as the world; this stops them reading as "news" or "the index" either.
+const WORLD_NOUN_THEN_COLUMN = new RegExp(`\\b${WORLD_NOUN_CORE}\\b\\s+${COLUMN_NOUN}\\b`, "gi");
 /** "its current stock", "each room's current temperature" — a cell, not the market. */
 const WORLD_NOUN_WITH_COLUMN_CUE = new RegExp(
   `(?:\\b(?:its|their)\\b|\\b(?:each|every|per)\\s+[\\w'’-]+'?s?\\b)(?:\\s+${RECENCY_WORD})?\\s+${WORLD_NOUN}\\b`,
@@ -111,9 +129,15 @@ const THE_RECENT_PRICE_IS_A_COLUMN =
  * A figure being quoted FROM the world needs no recency word: "what gold is
  * trading at" (devboardsgrok's 14051) asks the live market as plainly as "today's
  * gold price" does. The verb is the tell, and the noun has to be a world noun.
+ *
+ * Sixth pass (room 14141 §b, frodo's 14153 measurement): `going` is not the market's
+ * verb. "how is the market going for our launch" and "how is the market going at
+ * launch" are pep talk about a launch, and both forced a lookup. A real ask that uses
+ * "going" still searches through the world noun + recency pair ("how is bitcoin going
+ * today"), so deleting the verb costs no recall.
  */
 const TRADING_AT =
-  /\b(?:trading|trades|selling|sells|going|quoted|priced)\s+(?:at|for|around|near)\b|\bwhat(?:'s| is)?\s+\w+\s+worth\b/i;
+  /\b(?:trading|trades|traded|selling|sells|sold|quoted|priced)\s+(?:at|for|around|near)\b|\bwhat(?:'s| is)?\s+\w+\s+worth\b/i;
 /** The noun list on its own, for "is this sentence about the world at all?". */
 const WORLD_NOUN_ONLY = new RegExp(`\\b${WORLD_NOUN}\\b`, "i");
 /** Verbs that say "read what I already have" when the turn names the file. */

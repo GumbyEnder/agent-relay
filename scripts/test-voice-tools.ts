@@ -300,6 +300,23 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
     const empty = await buildVoiceWebContext(SPOKEN_3, [SPOKEN_1, SPOKEN_2]);
     expect("an empty search is said plainly", /returned nothing usable/i.test(empty.block), true);
     expect("and the question is not answered from memory", /from memory/i.test(empty.block), true);
+    // CR-41 pass 6, case G (room 14141 §a/§c): the pre-pass admits the turn on the world
+    // test, then buildVoiceWebContext re-asks needsWebLookup, gets "no", and returns no
+    // block — so the turn quoted $95,000 from memory. The verdict the turn was admitted
+    // on is passed in so the inner gate cannot overrule it, and the query is the world's
+    // question rather than the whole sentence.
+    braveResults = [{ title: "Bitcoin price today", url: "https://help.openai.com/en/articles/20001498", description: "BTC price now" }];
+    scopedResults = [];
+    asked.length = 0;
+    read.length = 0;
+    const G = "Read my quote.csv and compare it against BTC now.";
+    expect("G: the wording alone is not a lookup", needsWebLookup(G), false);
+    const ungated = await buildVoiceWebContext(G);
+    expect("G: without the world verdict nothing searches", ungated.calls.length, 0);
+    const gated = await buildVoiceWebContext(G, [], { worldAsk: true });
+    expect("G: the world verdict admits the turn", gated.calls.some((c: { tool: string }) => c.tool === "web_search"), true);
+    expect("G: the query is the market's question", asked[0], "BTC price");
+    expect("G: the live results reach the model", /LIVE WEB RESULTS/.test(gated.block), true);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -432,6 +449,30 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   expect("their own price column is still a column", text("What's in my invoices.csv? List every row with its current price."), false);
   expect("today's gold prices, no file", text("What are today's gold prices?"), true);
   expect("a file named gold.csv is still not the price", text("What's in my gold.csv? List every row with its latest value."), false);
+}
+
+// CR-41 pass 6 (room 14141 §b, frodo's 14153 rows): "going" was the verb that made a
+// launch conversation a market lookup, and bare "today" made every board sentence one.
+// The world noun + recency pair still carries the real asks, so removing the verb and
+// the bare day costs no recall.
+{
+  const { needsWebPrepass, asksTheLiveWorldThisTurn } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+
+  console.log("CR-41 pass 6: frodo's measured prepass rows — pep talk is not the market:");
+  expect("how is the market going for our launch", text("how is the market going for our launch"), false);
+  expect("how is the market going at launch", text("how is the market going at launch"), false);
+  expect("how is the launch going / ticket sales", text("how is the launch going / ticket sales"), false);
+  expect("the 3.5-points index card prompt", text("I moved 3.5 points of effort into the index card column today — summarize that in one sentence."), false);
+
+  console.log("CR-41 pass 6: the real asks keep their pre-pass:");
+  expect("how is bitcoin going today", text("how is bitcoin going today"), true);
+  expect("what is gold trading at", text("what is gold trading at"), true);
+  expect("read my quote.csv and compare it against BTC now", text("Read my quote.csv and compare it against BTC now."), true);
+  expect("what is the latest price of bitcoin", text("what is the latest price of bitcoin"), true);
+  expect("what's the price of gold right now", text("what's the price of gold right now"), true);
+  expect("…and the world verdict is what admitted it", asksTheLiveWorldThisTurn("how is bitcoin going today"), true);
 }
 
 console.log("");

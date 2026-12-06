@@ -130,7 +130,7 @@ import { webSearch } from "./search";
 import { readWebPage } from "./webpage";
 import { recordToolCall } from "./toolTelemetry";
 import { buildVoiceWebContext } from "./voiceTools";
-import { needsWebPrepass } from "./webPrepass";
+import { needsWebPrepass, asksTheLiveWorldThisTurn } from "./webPrepass";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
@@ -2486,7 +2486,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
   if (runWebPrepass) {
-    const webCtx = await buildVoiceWebContext(message, earlierAsks);
+    const webCtx = await buildVoiceWebContext(message, earlierAsks, {
+      // The pre-pass asked two questions and the second one won (room 14141): case G
+      // reached here because the world test said "look it up", then needsWebLookup
+      // inside buildVoiceWebContext said no and the turn searched nothing. Pass the
+      // verdict the turn was admitted on, so the inner gate cannot overrule it.
+      worldAsk: asksTheLiveWorldThisTurn(message),
+    });
     webCitation = webCtx.citedUrl ?? null;
     if (webCtx.block) turnEvidenceText.push(String(webCtx.block));
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;

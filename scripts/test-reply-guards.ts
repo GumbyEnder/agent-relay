@@ -267,6 +267,49 @@ for (const [name, sentence] of [
   expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
 }
 
+// CR-41 pass 6 (room 14141 §a/§d, frodo's 14150 measurements): the guard judged the
+// whole sentence, so a world noun anywhere plus a figure anywhere was a claim. The
+// app's own nouns — index card, markets section, stock column — then deleted correct
+// board replies. A subject only counts when its OWN figure follows it; a world noun
+// followed by a structural word is a place in the product, not the market.
+console.log("");
+console.log("room 14141 §a — board language survives (frodo's 8):");
+for (const sentence of [
+  "Today I moved 3.5 points of effort into the index card column.",
+  "Your markets section has 1,200 entries today.",
+  "Today the stock column shows 1,200 units.",
+  "Our index card deck grew by 3.5 points today.",
+  "Today I put 3.5 hours of effort into the index card column.",
+  "The index card column has 12 items today.",
+  "I added 2 cards to the market column today.",
+  "Sales are up 1.2% today in the launch column.",
+]) expect(`board kept: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+
+console.log("room 14141 §a — market language is still a claim (frodo's 6):");
+for (const sentence of [
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026.",
+  "Gold is $3,795.54 per troy ounce as of today.",
+  "Silver is $48.20 as of today.",
+  "The Dow is up 210 points today.",
+  "Bitcoin declined 4,000 today.",
+  "Markets rose 400 points right now.",
+]) expect(`market rewritten: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+
+console.log("room 14141 §d — a temperature is a reading (frodo's 2):");
+for (const sentence of ["The weather today is 72 degrees.", "Temperature is 72°F right now."])
+  expect(`weather rewritten: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+
+console.log("room 14141 §c — a paragraph's file credits the sentence that reports it, not a market claim beside it:");
+const G_LIVE =
+  "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026. " +
+  "Your quoted price is $91,080.00 lower than the current Bitcoin price.";
+expect(
+  "the file row and the arithmetic stay, the BTC claim goes",
+  rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: false }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE} Your quoted price is $91,080.00 lower than the current Bitcoin price.`,
+);
+
 // A list of claims is rewritten per line, not swallowed whole (QA 14074).
 const listOfClaims = "Gold is $3,795.54 as of today.\nSilver is $48.20 as of today.\nAnything else?";
 const listOut = rewriteUnverifiedLiveFigures(listOfClaims, { searchedThisTurn: false });
