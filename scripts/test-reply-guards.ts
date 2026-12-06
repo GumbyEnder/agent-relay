@@ -219,6 +219,27 @@ for (const [name, sentence] of [
   expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
 }
 
+// ── Room 14136, non-blocking nit: the day-first date branch had no \b ─────────
+// YEAR_OR_INDEX read "12 dec" out of "12 decimal" / "12 jun" out of "12 junior"
+// and deleted it, so the figure test never saw "12 … points" and an unchecked
+// movement was quoted as written. The month token now has to be whole, and
+// LIVE_FIGURE lets one qualifier sit between the number and its unit ("12
+// decimal points" is a reading; a bare "12" still is not).
+console.log("");
+console.log("room 14136 — a month-like word after a day number is still a reading:");
+for (const [name, sentence] of [
+  ["'12 decimal points' is a reading, not a date", "Gold rose 12 decimal points today."],
+  ["'12 junior points' is a reading, not a date", "Silver is up 12 junior points right now."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+for (const [name, sentence] of [
+  ["a real day-first date is still a date", "Gold's note is dated 12 December 2025 and quiet today."],
+  ["a bare day and month carries no figure", "The gold note is dated 12 Dec and quiet today."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
 // ── Re-stamp review, room 14107 §2: three shapes the guard got wrong ──────────
 // (a) A month prefix with no word boundary is not a month. "dec" swallowed
 //     "declined"/"decreased" and "mar" swallowed "markets", taking the first digits

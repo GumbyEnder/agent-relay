@@ -200,14 +200,14 @@ const LIVE_RECENCY = new RegExp(
  * "1.2%", "210 points", "per ounce" — and "12" is never one.
  */
 const LIVE_FIGURE =
-  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:%|per\s?cent|points?|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
+  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
 /**
  * A year (1900–2099), a calendar date, or an index whose number is part of its
  * NAME — removed before the figure test, so "as of December 6, 2026",
  * "as it was in 2022" and "the S&P 500 is closed" are not readings.
  */
 const YEAR_OR_INDEX = new RegExp(
-  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?\\b(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
   "gi",
 );
 /** The sentence with years, dates and index names taken out — what is left to judge. */
