@@ -55,6 +55,16 @@ async function main(): Promise<void> {
   const hits = (xml.match(/Meeting Minutes/g) ?? []).length;
   check("the docx prints the title once (room 13815)", rendered.ok && hits === 1, `found ${hits}`);
 
+  // Plain text with no headings is a normal version (the overdue reminder's
+  // reply is one). The untitled intro must validate and render with the title
+  // above the body — rejecting an empty section heading here was a 422 on every
+  // Word export of a plain-text version.
+  const plain = "Dear Acme Ltd,\n\nOur invoice INV-1042 for £940.00 was due on 14 November 2026.";
+  const plainRender = await renderVersionDocx("Overdue reminder", plain);
+  check("a plain-text version makes a Word file", plainRender.ok && (plainRender.bytes?.length ?? 0) > 0, plainRender.error ?? "");
+  const plainMd = documentToMarkdown({ title: "Overdue reminder", sections: [{ heading: "", paragraphs: [plain] }] });
+  check("an untitled intro emits no empty markdown heading", plainMd.ok && !plainMd.markdown.includes("## "), plainMd.ok ? plainMd.markdown : "");
+
   // A turn that produces no valid document must say so rather than inventing text.
   check("rejects an empty document", documentToMarkdown({}).ok === false);
   check("rejects non-object input", documentToMarkdown("just a sentence").ok === false);

@@ -73,8 +73,13 @@ function validateDocumentContent(raw: unknown, whole = false): { ok: true; conte
   for (const s of obj.sections) {
     if (!s || typeof s !== "object") return { ok: false, error: "section is not an object" };
     const so = s as Record<string, unknown>;
-    if (typeof so.heading !== "string" || !so.heading.trim()) {
-      return { ok: false, error: "section.heading must be a non-empty string" };
+    // An empty heading is the untitled intro: renderVersionDocx puts text that
+    // sits above the first real heading (and after the title H1, which is
+    // dropped) into such a section. The renderer prints no heading for it —
+    // the TITLE paragraph already carries the words (room 13815). Rejecting ""
+    // here turned every plain-text Word export into a 422.
+    if (typeof so.heading !== "string") {
+      return { ok: false, error: "section.heading must be a string" };
     }
     const paras = so.paragraphs;
     if (!Array.isArray(paras) || paras.length === 0 ||
@@ -159,7 +164,10 @@ export function documentToMarkdown(
   const { title, sections } = v.content;
   const parts: string[] = [`# ${title}`];
   for (const s of sections) {
-    parts.push("", `## ${s.heading}`, "");
+    // The untitled intro has no heading to print; emitting "## " would put an
+    // empty markdown heading in the persisted text.
+    if (s.heading.trim()) parts.push("", `## ${s.heading}`, "");
+    else parts.push("");
     for (const p of s.paragraphs) parts.push(p, "");
   }
   return { ok: true, title, markdown: parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
@@ -249,7 +257,6 @@ export async function renderVersionDocx(
   const titleNorm = norm(title);
   const sections: Array<{ heading: string; paragraphs: string[] }> = [];
   let current: { heading: string; paragraphs: string[] } = { heading: "", paragraphs: [] };
-  let hasHeading = false;
   for (const raw of text.split("\n")) {
     const h = raw.match(/^#{1,3}\s+(.*)$/);
     if (h && h[1].trim()) {
@@ -257,12 +264,10 @@ export async function renderVersionDocx(
         // The title line: keep any words written above it, then start afresh.
         if (current.paragraphs.length) sections.push(current);
         current = { heading: "", paragraphs: [] };
-        hasHeading = true;
         continue;
       }
       if (current.paragraphs.length || current.heading) sections.push(current);
       current = { heading: h[1].trim(), paragraphs: [] };
-      hasHeading = true;
     } else if (raw.trim()) {
       current.paragraphs.push(raw.trim());
     }
