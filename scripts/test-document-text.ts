@@ -11,7 +11,8 @@
  * This proves the transform. It does not prove the wiring end to end; that needs a
  * live turn with a rendering model and is what the SOW gate re-run covers.
  */
-import { documentToMarkdown } from "../src/lib/buzzy/artifact";
+import JSZip from "jszip";
+import { documentToMarkdown, renderVersionDocx } from "../src/lib/buzzy/artifact";
 
 let pass = 0;
 let fail = 0;
@@ -40,9 +41,25 @@ if (out.ok) {
   check("no runs of blank lines", !/\n{3,}/.test(out.markdown));
 }
 
-// A turn that produces no valid document must say so rather than inventing text.
-check("rejects an empty document", documentToMarkdown({}).ok === false);
-check("rejects non-object input", documentToMarkdown("just a sentence").ok === false);
+// Live QA (room 13815): the exported minutes opened with their own title three
+// times — TITLE, first section heading, and that section's only paragraph. The
+// document's H1 is the title, so it is printed once.
+async function main(): Promise<void> {
+  const rendered = await renderVersionDocx(
+    "Meeting Minutes",
+    "# Meeting Minutes\n\n## Attendees\n- Priya\n- Tomas\n",
+  );
+  const bytes = rendered.ok ? rendered.bytes! : new Uint8Array();
+  const zip = await JSZip.loadAsync(bytes);
+  const xml = (await zip.file("word/document.xml")!.async("string")) ?? "";
+  const hits = (xml.match(/Meeting Minutes/g) ?? []).length;
+  check("the docx prints the title once (room 13815)", rendered.ok && hits === 1, `found ${hits}`);
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail > 0) process.exit(1);
+  // A turn that produces no valid document must say so rather than inventing text.
+  check("rejects an empty document", documentToMarkdown({}).ok === false);
+  check("rejects non-object input", documentToMarkdown("just a sentence").ok === false);
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (fail > 0) process.exit(1);
+}
+void main();

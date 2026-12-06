@@ -3540,6 +3540,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var paperLoad = 0;
     var paperBusy = false;
 
+    // The sheet's name for a paper with no filename. It used to say "Pasted
+    // letter" for everything, so a block of meeting notes was announced as a
+    // letter (room 13815). Name the kind the reader detected.
+    function paperLabel(paper) {
+      if (paper && paper.filename) return paper.filename;
+      var kind = (paper && paper.kind) || "";
+      if (kind === "meeting") return "Pasted meeting notes";
+      if (kind === "invoice") return "Pasted invoice";
+      if (kind === "quote") return "Pasted quote";
+      if (kind === "letter") return "Pasted letter";
+      if (kind === "notice") return "Pasted notice";
+      if (kind === "form") return "Pasted form";
+      return "Pasted paper";
+    }
     function renderPaper(paper) {
       chatState.paper = paper || null;
       var panel = document.getElementById("paperPanel");
@@ -3598,7 +3612,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         panel.innerHTML =
           '<div class="paper-head">' +
             "<div><h3>The paper</h3>" +
-            "<p>" + esc(paper.filename || "Pasted letter") + "</p>" +
+            "<p>" + esc(paperLabel(paper)) + "</p>" +
             where + "</div>" +
             '<button type="button" id="paperDismiss" class="paper-x" aria-label="Hide this paper" title="Hide this paper">&#10005;</button>' +
           "</div>" +

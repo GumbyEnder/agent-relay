@@ -371,6 +371,126 @@ async function main() {
     reconcileMeetingDraft(CLEAN_DRAFT, TRANSCRIPT).text === CLEAN_DRAFT,
   );
 
+  // ── CR-47 B1 (room 13815): the guard agrees with the notes it was given ──
+  // The live failure: the prompt had the notes (B1, #647) but the guard deleted
+  // the decision the notes plainly record ("starting January" for "from
+  // January"), deleted the unowned landlord line, marked every owned action
+  // "[Owner to confirm]", and deleted the minutes' own closing sentence.
+  const QA_MINUTES = [
+    "# Meeting Minutes",
+    "",
+    "## Attendees",
+    "- Priya",
+    "- Tomas",
+    "",
+    "## Decisions",
+    "- Switch courier to Northline starting January.",
+    "",
+    "## Actions",
+    "- Priya will book the courier by Friday.",
+    "- Tomas will update the delivery sheet by Monday.",
+    "- Chase the landlord about the parking issue.",
+    "",
+    "Thanks — please confirm if these lines are accurate before this goes out to everyone on the team.",
+  ].join("\n");
+  const qaChecks = meetingChecks(QA_MINUTES, QA_NOTES);
+  check(
+    "a one-word paraphrase is still the decision the notes record (B1)",
+    qaChecks.find((c) => c.id === "decisions_sourced")?.verdict === "verified",
+    JSON.stringify(qaChecks.find((c) => c.id === "decisions_sourced")),
+  );
+  check(
+    "the notes' own actions are sourced (B1)",
+    qaChecks.find((c) => c.id === "actions_sourced")?.verdict === "verified",
+    JSON.stringify(qaChecks.find((c) => c.id === "actions_sourced")),
+  );
+  check(
+    "only the ownerless landlord line is marked (B1)",
+    qaChecks.find((c) => c.id === "actions_owned")?.verdict === "warning" &&
+      /landlord/i.test(qaChecks.find((c) => c.id === "actions_owned")!.detail),
+    JSON.stringify(qaChecks.find((c) => c.id === "actions_owned")),
+  );
+  const qaRepaired = reconcileMeetingDraft(QA_MINUTES, QA_NOTES);
+  check(
+    "the decision survives the repair (B1)",
+    /^- Switch courier to Northline starting January\.$/m.test(qaRepaired.text),
+    qaRepaired.text,
+  );
+  check(
+    "the owned actions survive the repair (B1)",
+    /Priya will book the courier by Friday/.test(qaRepaired.text) &&
+      /Tomas will update the delivery sheet by Monday/.test(qaRepaired.text),
+    qaRepaired.text,
+  );
+  check(
+    "the landlord line is kept and marked unassigned (B1)",
+    /Chase the landlord about the parking issue\. — \[Owner to confirm\]/.test(qaRepaired.text),
+    qaRepaired.text,
+  );
+  check(
+    "the minutes' own closing sentence is not an action (B1)",
+    /Thanks — please confirm if these lines are accurate before this goes out to everyone on the team\./.test(
+      qaRepaired.text,
+    ) && !/\[To confirm \(action\): the minutes said “Thanks/.test(qaRepaired.text),
+    qaRepaired.text,
+  );
+  check(
+    "the B1 repair is idempotent",
+    reconcileMeetingDraft(qaRepaired.text, QA_NOTES).text === qaRepaired.text,
+  );
+
+  // The guard must still catch what the notes do NOT say.
+  const changedDate = meetingChecks(
+    ["## Decisions", "- Move the launch to March"].join("\n"),
+    ["Attendees: Dana, Marcus", "We decided to move the launch to April."].join("\n"),
+  );
+  check(
+    "a changed month is still an invented decision",
+    changedDate.find((c) => c.id === "decisions_sourced")?.verdict === "warning",
+    JSON.stringify(changedDate.find((c) => c.id === "decisions_sourced")),
+  );
+  const inventedDate = meetingChecks(
+    ["## Actions", "- Priya will send the rate card by 2026-12-14"].join("\n"),
+    ["Priya will send the rate card by Monday"].join("\n"),
+  );
+  check(
+    "a date the notes never state is still an invented action",
+    inventedDate.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(inventedDate.find((c) => c.id === "actions_sourced")),
+  );
+  const nameFirst = meetingChecks(
+    ["## Actions", "- Priya: send the rate card by Monday", "- Tomas — confirm the windows by Wednesday"].join(
+      "\n",
+    ),
+    QA_NOTES,
+  );
+  check(
+    "'Name: action' and 'Name — action' both count as owned",
+    nameFirst.find((c) => c.id === "actions_owned")?.verdict === "verified",
+    JSON.stringify(nameFirst.find((c) => c.id === "actions_owned")),
+  );
+  const plainLines = reconcileMeetingDraft(
+    [
+      "## Actions",
+      "Priya will book the courier by Friday",
+      "Chase the landlord about parking",
+      "",
+      "Please confirm these lines are accurate.",
+    ].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "a plain-line actions section still marks the unowned line",
+    /Chase the landlord about parking — \[Owner to confirm\]/.test(plainLines.text),
+    plainLines.text,
+  );
+  check(
+    "a closing paragraph after plain lines is untouched",
+    /Please confirm these lines are accurate\./.test(plainLines.text) &&
+      !/\[To confirm \(action\): the minutes said “Please/.test(plainLines.text),
+    plainLines.text,
+  );
+
   // ── the wiring: recipe, starter, playbook ───────────────────────────────
   const recipe = getRecipe("meeting-capture");
   check(
@@ -450,6 +570,11 @@ async function main() {
   check(
     "readPaper proposes the meeting lines",
     read.facts.some((f) => f.key === "action"),
+  );
+  check(
+    "pasted meeting notes are not called a letter (room 13815)",
+    /notes you pasted/.test(readPaper({ text: QA_NOTES, fileKind: "paste" }).place),
+    readPaper({ text: QA_NOTES, fileKind: "paste" }).place,
   );
 
   // Confirm exactly ONE action, then tap: exactly one card on the board.

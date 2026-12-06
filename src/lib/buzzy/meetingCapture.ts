@@ -95,6 +95,22 @@ const NOT_A_NAME = new Set([
   "there",
   "who",
   "whoever",
+  // Labels that can lead a line ("Note: …", "Date: …") but never name a person.
+  "note",
+  "notes",
+  "agenda",
+  "action",
+  "actions",
+  "decision",
+  "decisions",
+  "attendee",
+  "attendees",
+  "owner",
+  "date",
+  "summary",
+  "minutes",
+  "meeting",
+  "next",
 ]);
 
 /**
@@ -234,7 +250,14 @@ const ATTENDANCE_SECTION_RE = /\battend(?:ee|ees|ance|ed)\b/i;
 const DECISION_SECTION_RE = /\b(?:decision|decisions|decided|agreed|resolved)\b/i;
 const ACTION_SECTION_RE = /\b(?:action|actions|to[- ]?do|next\s+steps?|follow[- ]?up)\b/i;
 
-/** A heading-like line: short, no sentence punctuation, not a bullet. */
+/**
+ * A heading-like line: short, no sentence punctuation, not a bullet.
+ *
+ * Word count matters: minutes written as plain lines ("Priya will send the rate
+ * card by Monday", no full stop) used to read as headings, which closed the
+ * section they belonged to and left every item unsourced (room 13815 B1). A
+ * real heading is a label, not a sentence.
+ */
 function isHeadingLike(line: string): boolean {
   const text = line
     .replace(/^#{1,6}\s*/, "")
@@ -243,25 +266,55 @@ function isHeadingLike(line: string): boolean {
   if (!text || text.length > 60) return false;
   if (/[.!?]$/.test(text)) return false;
   if (/^[-*•]/.test(text)) return false;
-  return true;
+  if (/^#{1,6}\s*/.test(line.trim())) return true;
+  // A label ending in a colon is a heading however long it is ("Open questions
+  // to settle before this goes out:"). Without this, a second repair pass read
+  // the open-questions list as more action items and changed the text again.
+  if (/[:：]$/.test(text)) return true;
+  return text.split(/\s+/).length <= 4 && text.length <= 40;
 }
 
-/** The bullet items under the first section whose heading matches `word`. */
+function stripListPrefix(line: string): string {
+  return line
+    .replace(/^[-*•]\s+/, "")
+    .replace(/^\d+[.)]\s+/, "")
+    .trim();
+}
+
+/**
+ * The items under the first section whose heading matches `word`.
+ *
+ * Two shapes are real minutes: a bullet list, and plain lines under a heading.
+ * A prose paragraph AFTER the list ("Thanks — please confirm …") is not an
+ * item — treating it as one made the guard delete the owner's own closing line
+ * and warn about it (room 13815 B1). So: list-prefixed lines are always items,
+ * and only the first block under the heading may contribute plain lines.
+ */
 function sectionItems(draft: string, word: RegExp): string[] {
   const out: string[] = [];
   let inSection = false;
+  let block = 0;
+  let blockHadContent = false;
   for (const raw of draft.split(/\n/)) {
     const t = raw.trim();
-    if (!t) continue;
+    if (!t) {
+      if (blockHadContent) {
+        block++;
+        blockHadContent = false;
+      }
+      continue;
+    }
     if (isHeadingLike(t)) {
       inSection = word.test(t);
+      block = 0;
+      blockHadContent = false;
       continue;
     }
     if (!inSection) continue;
-    const item = t
-      .replace(/^[-*•]\s+/, "")
-      .replace(/^\d+[.)]\s+/, "")
-      .trim();
+    blockHadContent = true;
+    const item = stripListPrefix(t);
+    const isList = item !== t;
+    if (!isList && block > 0) continue;
     if (item) out.push(item);
   }
   return out;
@@ -331,16 +384,78 @@ function contentWords(text: string): string[] {
 }
 
 /**
- * A line is traced when every one of its content words appears in the owner's
- * own words. "Move the launch to March" is traced for notes that say "we
- * decided to move the launch to March"; "Marcus to redesign the website" is
- * not, for notes that never mention Marcus, a redesign or a website.
+ * A word matches when the owner's text contains it or its stem: "switching"
+ * matches "switch", "approved" matches "approve". The minutes may inflect a
+ * verb the notes stated; it may not replace it.
+ */
+function matchesOwnerWord(word: string, owner: string): boolean {
+  if (owner.includes(word)) return true;
+  const stem = word.replace(/(?:ing|ed|es|s)$/, "");
+  return stem.length >= 4 && owner.includes(stem);
+}
+
+/** Months, weekdays and years/dates are facts: they match verbatim or not at all. */
+const HARD_MONTH = new Set([
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
+const NUMERIC_DATE_RE =
+  /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{4}|\d{1,2}(?:st|nd|rd|th))\b/g;
+
+/**
+ * A line is traced when the notes state it.
+ *
+ * Every name, month, weekday, date and number in the line must appear in the
+ * owner's own words — a changed date or a stranger is the invention the guard
+ * exists to catch. Ordinary words may be inflected, and ONE ordinary word may
+ * be paraphrased: the model wrote "Switch courier to Northline starting
+ * January" for notes that said "switch the courier to Northline from January",
+ * and an all-words-literal trace deleted a decision the notes plainly record
+ * (room 13815 B1).
  */
 function traced(text: string, ownerText: string): boolean {
   const words = contentWords(text);
   if (!words.length) return true;
   const owner = ownerText.toLowerCase();
-  return words.every((w) => owner.includes(w));
+  // A capitalised word that is not the line's first word is a name: it is
+  // hard evidence. The first word is capitalised by the sentence, not the name.
+  const firstWord = (text.trim().match(/^[A-Za-z][A-Za-z0-9-]*/) ?? [""])[0].toLowerCase();
+  const names = new Set(
+    namesIn(text)
+      .map((n) => n.toLowerCase())
+      .filter((n) => n !== firstWord)
+      .filter((n) => !n.includes(" ")),
+  );
+  let softMisses = 0;
+  for (const w of words) {
+    const hard = HARD_MONTH.has(w) || names.has(w);
+    if (!matchesOwnerWord(w, owner)) {
+      if (hard) return false;
+      softMisses++;
+      if (softMisses > 1) return false;
+    }
+  }
+  for (const d of text.match(NUMERIC_DATE_RE) ?? []) {
+    if (!owner.includes(d.toLowerCase())) return false;
+  }
+  return true;
 }
 
 const NAME_STOP = new Set([
@@ -416,8 +531,17 @@ const OWNER_MARKER_RE =
 const DASH_OWNER_RE = /(?:—|–|@)\s*[A-Z][a-z]+/;
 
 /** An action names its owner when a person leads it ("Dana to send…", "Dana will…"). */
+const LEAD_OWNER_RE = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s*(?::|—|–|\s-\s)\s*\S/;
+
 function actionHasOwner(item: string): boolean {
-  return ownerLedAction(item) || OWNER_MARKER_RE.test(item) || DASH_OWNER_RE.test(item);
+  if (ownerLedAction(item) || OWNER_MARKER_RE.test(item) || DASH_OWNER_RE.test(item)) return true;
+  // Minutes very often put the owner first: "Priya: send the rate card by
+  // Monday" / "Priya — send the rate card". Without this the guard marked every
+  // owned action as "no stated owner" (room 13815 B1).
+  const m = item.match(LEAD_OWNER_RE);
+  if (!m) return false;
+  const first = (m[1].split(/\s+/)[0] ?? "").toLowerCase();
+  return first.length > 1 && !NOT_A_NAME.has(first);
 }
 
 /** A bracket already names the missing owner — the repair's own marker. */
@@ -622,6 +746,10 @@ export function reconcileMeetingDraft(
   let sectionStart = -1;
   let sectionHadItems = false;
   let sectionKeptAny = false;
+  // Which block of the section we are in: 0 is the line(s) directly under the
+  // heading; a later block is prose unless it is list-prefixed.
+  let block = 0;
+  let blockHadContent = false;
 
   const closeSection = () => {
     // A section whose every item was removed is not a section: drop the
@@ -639,6 +767,10 @@ export function reconcileMeetingDraft(
     const t = raw.trim();
     if (!t) {
       out.push(raw);
+      if (section && blockHadContent) {
+        block++;
+        blockHadContent = false;
+      }
       continue;
     }
     if (isHeadingLike(t)) {
@@ -647,6 +779,8 @@ export function reconcileMeetingDraft(
       sectionStart = out.length;
       sectionHadItems = false;
       sectionKeptAny = false;
+      block = 0;
+      blockHadContent = false;
       out.push(raw);
       continue;
     }
@@ -654,10 +788,17 @@ export function reconcileMeetingDraft(
       out.push(raw);
       continue;
     }
-    const item = t
-      .replace(/^[-*•]\s+/, "")
-      .replace(/^\d+[.)]\s+/, "")
-      .trim();
+    blockHadContent = true;
+    const stripped = stripListPrefix(t);
+    const isList = stripped !== t;
+    // A prose paragraph after the list is the owner's own writing, not an item:
+    // leave it alone. Treating the minutes' closing line as an action deleted it
+    // and opened a false question (room 13815 B1).
+    if (!isList && block > 0) {
+      out.push(raw);
+      continue;
+    }
+    const item = stripped;
     if (!item) {
       out.push(raw);
       continue;
@@ -673,7 +814,7 @@ export function reconcileMeetingDraft(
       const untraced = namesIn(item).filter((n) => !owner.includes(n.toLowerCase()));
       if (untraced.length) {
         record(
-          `- [To confirm (attendance): the minutes said “${clip(item, 100)}”. The notes do not record this attendance — confirm who attended before this goes out.]`,
+          `- [To confirm (attendance): the minutes said “${clip(item.replace(/[.;]+$/, ""), 100)}”. The notes do not record this attendance — confirm who attended before this goes out.]`,
           "attendance",
         );
         continue;
@@ -689,7 +830,7 @@ export function reconcileMeetingDraft(
         continue;
       }
       record(
-        `- [To confirm (decision): the minutes said “${clip(item, 100)}”. The notes do not record this decision — confirm it before this goes out.]`,
+        `- [To confirm (decision): the minutes said “${clip(item.replace(/[.;]+$/, ""), 100)}”. The notes do not record this decision — confirm it before this goes out.]`,
         "decision",
       );
       continue;
@@ -702,7 +843,7 @@ export function reconcileMeetingDraft(
         continue;
       }
       record(
-        `- [To confirm (owner): “${clip(item, 100)}” has no stated owner — name who owns it before this goes out.]`,
+        `- [To confirm (owner): “${clip(item.replace(/[.;]+$/, ""), 100)}” has no stated owner — name who owns it before this goes out.]`,
         "owner",
       );
       sectionKeptAny = true;
@@ -710,7 +851,7 @@ export function reconcileMeetingDraft(
       continue;
     }
     record(
-      `- [To confirm (action): the minutes said “${clip(item, 100)}”. The notes do not record this action — confirm it before this goes out.]`,
+      `- [To confirm (action): the minutes said “${clip(item.replace(/[.;]+$/, ""), 100)}”. The notes do not record this action — confirm it before this goes out.]`,
       "action",
     );
   }
@@ -731,37 +872,43 @@ function paperText(body: string): string {
 }
 
 /**
- * The owner's own words for a meeting job: the newest paper's notes text, the
- * confirmed lines, and whatever the caller adds (the turn's message, the
- * persisted discovery answers). The draft is deliberately absent — a draft must
- * never become its own evidence.
+ * The owner's own words for a meeting job, from the state the prompt is built
+ * from: the notes text, the confirmed lines, and whatever the caller adds (the
+ * turn's message, the chat history). The draft is deliberately absent — a draft
+ * must never become its own evidence.
+ *
+ * This is the ONE evidence builder. The prompt (meetingPaperState +
+ * meetingPromptBlock) and the guard (reconcileMeetingDraft / meetingChecks)
+ * must read the same object, because the live defect was exactly the two
+ * disagreeing: the prompt had the notes, the guard did not (room 13815 B1).
+ */
+export function meetingEvidenceText(
+  state: MeetingPaperState | null,
+  extra: string[] = [],
+): string {
+  const parts: string[] = extra.filter((p) => String(p ?? "").trim());
+  if (state?.notes) parts.push(state.notes);
+  for (const c of state?.confirmed ?? []) {
+    if (c.value.trim()) parts.push(c.value);
+  }
+  return parts.join("\n");
+}
+
+/**
+ * The guard's evidence string for a stored job: the newest paper's notes, the
+ * confirmed lines, plus whatever the caller adds. Reads through
+ * meetingPaperState so a job-scoped call and a session-scoped call can never
+ * see different papers.
  */
 export async function meetingSourceText(
   sql: Sql,
   userId: string,
   jobId: string | null,
   extra: string[] = [],
+  sessionId: string | null = null,
 ): Promise<string> {
-  const parts: string[] = [...extra];
-  if (jobId) {
-    const papers = await sql<{ body: string }>`
-      SELECT body FROM buzzy_papers
-      WHERE user_id = ${userId} AND job_id = ${jobId}
-      ORDER BY created_at DESC, id DESC LIMIT 1
-    `;
-    if (papers.length) {
-      const text = paperText(String(papers[0].body ?? ""));
-      if (text.trim()) parts.push(text);
-    }
-    const facts = await sql<{ value: string }>`
-      SELECT value FROM buzzy_paper_facts
-      WHERE user_id = ${userId} AND job_id = ${jobId}
-        AND status = 'confirmed' AND btrim(value) <> ''
-      ORDER BY updated_at ASC
-    `;
-    for (const f of facts) parts.push(String(f.value ?? ""));
-  }
-  return parts.join("\n");
+  const state = await meetingPaperState(sql, userId, jobId, sessionId);
+  return meetingEvidenceText(state, extra);
 }
 
 // ── the notes the chat turn must see (CR-47 B1) ──────────────────────────
@@ -886,6 +1033,10 @@ export function meetingPromptBlock(state: MeetingPaperState): string {
   }
   parts.push(
     "When the owner asks for the minutes, write them from these notes and these confirmed lines now. Never add attendance, a decision, an action, an owner or a date they do not state.",
+    // Room 13815: "by Monday" became 2026-12-14 (a week out), "January" became
+    // January 2027, a Date: line appeared, and a weekday was invented. The date
+    // is copied; it is never computed.
+    "Copy every date, day and month exactly as the notes write it: 'by Monday' stays 'by Monday' and 'from January' stays 'from January'. Never convert it to a calendar date, add a year, add a weekday, or add a 'Date:' line of your own.",
   );
   return parts.join("\n");
 }

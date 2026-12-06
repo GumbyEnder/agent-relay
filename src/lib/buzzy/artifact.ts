@@ -177,7 +177,12 @@ export async function renderDocument(
     new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
   ];
   for (const s of sections) {
-    children.push(new Paragraph({ text: s.heading, heading: HeadingLevel.HEADING_1 }));
+    // An untitled intro section (the export's title block) prints no heading:
+    // the TITLE paragraph above already says it. Printing it again is how the
+    // minutes opened with their own title three times (room 13815).
+    if (s.heading.trim()) {
+      children.push(new Paragraph({ text: s.heading, heading: HeadingLevel.HEADING_1 }));
+    }
     for (const p of s.paragraphs) {
       children.push(new Paragraph({ children: [new TextRun(p)] }));
     }
@@ -233,23 +238,37 @@ export async function renderVersionDocx(
   // Map canonical text to the typed renderer: markdown-ish headings are
   // sections, everything else is paragraphs. Unsupported shapes are a useful
   // error, never a silent empty file (QA-11).
+  //
+  // The document's own H1 IS the title: the renderer prints the title once, as
+  // the TITLE paragraph. A "# Meeting Minutes" line is therefore dropped, and
+  // text before the first real heading becomes an untitled intro section (which
+  // renders no heading). Live QA (room 13815) read the minutes as the title
+  // three times: once as TITLE, once as the first section heading, once as that
+  // section's only paragraph.
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const titleNorm = norm(title);
   const sections: Array<{ heading: string; paragraphs: string[] }> = [];
-  let current: { heading: string; paragraphs: string[] } = { heading: title, paragraphs: [] };
+  let current: { heading: string; paragraphs: string[] } = { heading: "", paragraphs: [] };
   let hasHeading = false;
   for (const raw of text.split("\n")) {
     const h = raw.match(/^#{1,3}\s+(.*)$/);
     if (h && h[1].trim()) {
-      if (current.paragraphs.length || hasHeading) sections.push(current);
-      current = { heading: h[1], paragraphs: [] };
+      if (norm(h[1]) === titleNorm) {
+        // The title line: keep any words written above it, then start afresh.
+        if (current.paragraphs.length) sections.push(current);
+        current = { heading: "", paragraphs: [] };
+        hasHeading = true;
+        continue;
+      }
+      if (current.paragraphs.length || current.heading) sections.push(current);
+      current = { heading: h[1].trim(), paragraphs: [] };
       hasHeading = true;
     } else if (raw.trim()) {
       current.paragraphs.push(raw.trim());
     }
   }
-  sections.push(current);
-  const shaped = sections
-    .filter((s) => s.paragraphs.length || hasHeading)
-    .map((s) => (s.paragraphs.length ? s : { ...s, paragraphs: [s.heading] }));
+  if (current.paragraphs.length || current.heading) sections.push(current);
+  const shaped = sections.filter((s) => s.heading || s.paragraphs.length);
   if (!shaped.length) return { ok: false, error: "empty_document" };
   return renderDocument({ title, sections: shaped }, { whole: true, brand });
 }

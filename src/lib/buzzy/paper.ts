@@ -241,11 +241,16 @@ export function readPaper(input: {
 }): PaperRead {
   const filename = (input.filename || "").trim();
   const fileKind = input.fileKind || "paste";
+  // The label names what this actually is. A pasted block of meeting notes was
+  // labelled "the letter you pasted" on the sheet (room 13815): the place is
+  // built from the detected kind, so the owner reads the word for their own
+  // document.
+  const pastedNoun = noun(kindOf(String(input.text || "")));
   const basePlace =
     fileKind === "photo"
       ? "the photo you dropped"
       : fileKind === "paste" || !filename
-        ? "the letter you pasted"
+        ? `the ${pastedNoun} you pasted`
         : `the file ${filename}`;
 
   const unread = input.unreadable || fileKind === "photo" || !String(input.text || "").trim();

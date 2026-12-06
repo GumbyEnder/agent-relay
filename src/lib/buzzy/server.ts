@@ -121,7 +121,7 @@ import {
 import { askedForBudget, money } from "./budget";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
-import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, isCommandAnswer } from "./meetingCapture";
+import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
 import { asksForPaperChanges, readPaperChanges } from "./paperChanges";
 import { asksForPaperDates, readTimeCheck } from "./timeCheck";
 import { asksForPaperParties, readPaperParties } from "./paperParties";
@@ -4287,10 +4287,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // first — checking only the chat note let an invented line live in the file
   // the owner actually exports. The source is the notes on the job plus the
   // owner's confirmations, never the draft itself.
+  //
+  // B1 (room 13815): the evidence is the SAME `meetingPaper` the prompt was
+  // built from, not a second read of the job. This turn already loaded it, and
+  // the live failure was the prompt seeing the notes while the guard did not.
   if (meetingJob) {
-    const meetingOwnerText = await meetingSourceText(sql, userId, jobId, [
+    const meetingOwnerText = meetingEvidenceText(meetingPaper, [
       message,
       ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...Object.values(jobDiscovery),
     ]);
     if (renderedDocText) {
       const settled = reconcileMeetingDraft(renderedDocText, meetingOwnerText);
