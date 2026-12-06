@@ -54,3 +54,33 @@ export function sanitizeMemoryText(text: string): string {
   }
   return kept.join("\n");
 }
+
+/**
+ * Fields that are ours, not the owner's words: a reply must never carry them.
+ * Deliberately much shorter than NEVER_INCLUDE — see sanitizeReplyText.
+ */
+const REPLY_NEVER_INCLUDE = new Set(["model_id", "token_count"]);
+
+/**
+ * Sanitize the reply the owner reads.
+ *
+ * CR-47 B3: the visible reply used to go through sanitizeMemoryText, which
+ * redacts every line containing "transcript" (a word the meeting product's own
+ * prompt uses) and "wallet" (a surface the product sells). A memory row and a
+ * reply are different documents: the first must not hoard a transcript, the
+ * second must be able to say the word. Only internal identifiers are redacted
+ * here; a line with nothing private in it is returned byte-identical.
+ */
+export function sanitizeReplyText(text: string): string {
+  if (!REPLY_NEVER_INCLUDE.size) return text;
+  let changed = false;
+  const kept = text.split("\n").map((line) => {
+    const lower = line.toLowerCase();
+    if ([...REPLY_NEVER_INCLUDE].some((key) => lower.includes(key))) {
+      changed = true;
+      return "[redacted]";
+    }
+    return line;
+  });
+  return changed ? kept.join("\n") : text;
+}

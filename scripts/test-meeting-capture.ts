@@ -26,6 +26,7 @@ import {
   inboundWriteCards,
   inboundCards,
   newestPaperId,
+  asksForPaperCards,
 } from "@/lib/buzzy/inboundCheck";
 import {
   MEETING_KEYS,
@@ -36,7 +37,12 @@ import {
   hasMeetingWarning,
   reconcileMeetingDraft,
   meetingSourceText,
+  meetingPaperState,
+  meetingPromptBlock,
+  ownerLedAction,
+  isCommandAnswer,
 } from "@/lib/buzzy/meetingCapture";
+import { sanitizeMemoryText, sanitizeReplyText } from "@/lib/buzzy/sanitizer";
 import { getRecipe, validateRecipe } from "@/lib/buzzy/recipes";
 import { getStarter, discoveryFor } from "@/lib/buzzy/starters";
 import { TYPE_PLAYBOOKS, playbookChecks } from "@/lib/buzzy/playbooks";
@@ -169,6 +175,70 @@ async function main() {
     JSON.stringify(lines),
   );
   check("no agenda line when the notes state none", !lines.some((l) => l.key === "agenda"));
+
+  // ── CR-47 B5: a sentence nobody owns is not an owned action ─────────────
+  // Live QA (room 13733): "Someone needs to chase the landlord about parking."
+  // was offered as an Action with a "That's right" button, because
+  // ACTION_SENTENCE_RE had /i and [A-Z] therefore matched any word.
+  const QA_NOTES = [
+    "Attendees: Priya, Tomas",
+    "We decided to switch the courier to Northline from January",
+    "Priya will book the courier by Friday",
+    "Tomas will update the delivery sheet by Monday",
+    "Sam will tell the warehouse by Tuesday",
+    "Someone needs to chase the landlord about parking.",
+  ].join("\n");
+  const qaLines = readMeeting({ text: QA_NOTES, place: "the notes you pasted" });
+  check(
+    "an ownerless sentence is not proposed as an action (B5)",
+    !qaLines.some((l) => l.key === "action" && /landlord/i.test(l.value)),
+    JSON.stringify(qaLines),
+  );
+  check(
+    "the three named actions are still proposed (B5)",
+    qaLines.filter((l) => l.key === "action").length === 3,
+    JSON.stringify(qaLines),
+  );
+  check("a named person leading the line is an owned action", ownerLedAction("Priya will book the courier by Friday"));
+  check("a pronoun-led line is not an owned action", !ownerLedAction("Someone needs to chase the landlord"));
+  check("'The team will…' is not an owned action", !ownerLedAction("The team will chase the landlord"));
+  const qaOwnerless = meetingChecks(
+    ["## Actions", "- Someone needs to chase the landlord about parking."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "an ownerless action in the minutes still warns (B5)",
+    qaOwnerless.find((c) => c.id === "actions_owned")?.verdict === "warning",
+    JSON.stringify(qaOwnerless),
+  );
+
+  // ── CR-47 B2: "the confirmed actions on the board" is the card ask ─────
+  check(
+    "the QA wording opens the card tool (B2)",
+    asksForPaperCards("Put the confirmed actions on the board."),
+  );
+  check("the cards wording still opens it", asksForPaperCards("Put the confirmed actions on the board as cards."));
+  check(
+    "a question about the board still does not (B2 control)",
+    !asksForPaperCards("How do I put cards on the board?"),
+  );
+
+  // ── CR-47 B3: the reply may say "transcript" ───────────────────────────
+  const transcriptReply = "I read the transcript and built the minutes from it. The transcript names Priya and Tomas.";
+  check("the reply keeps the word transcript (B3)", sanitizeReplyText(transcriptReply) === transcriptReply);
+  check(
+    "the memory row still redacts a transcript line (B3 control)",
+    /\[redacted\]/.test(sanitizeMemoryText("Full transcript: Priya and Tomas spoke about the courier.")),
+  );
+  check(
+    "the reply still redacts an internal model id (B3)",
+    /\[redacted\]/.test(sanitizeReplyText("model_id: qwen/qwen3.8-max")),
+  );
+
+  // ── CR-47 B4: a command is not a discovery answer ──────────────────────
+  check("a card command is not a meeting answer (B4)", isCommandAnswer("Put the confirmed actions on the board"));
+  check("a minutes command is not a meeting answer (B4)", isCommandAnswer("Build the minutes from these notes."));
+  check("a stated action is still an answer (B4 control)", !isCommandAnswer("Priya will book the courier by Friday"));
   check(
     "every proposed line is one of the four meeting keys",
     lines.every((l) => (MEETING_KEYS as readonly string[]).includes(l.key)),
@@ -494,6 +564,35 @@ async function main() {
     "the source carries the confirmed line",
     /Dana will send the invoice by Friday/.test(source),
     source.slice(0, 120),
+  );
+
+  // ── CR-47 B1: the notes and the confirmed lines reach the prompt ────────
+  // The live defect: chatLoop never read the paper, so the model asked for
+  // notes the job already held. The state is what the prompt is built from.
+  const paperState = await meetingPaperState(sql, USER, jobId);
+  check(
+    "the prompt state carries the notes (B1)",
+    Boolean(paperState) && /move the launch to march/i.test(paperState!.notes),
+    JSON.stringify(paperState)?.slice(0, 200),
+  );
+  check(
+    "the prompt state carries the confirmed line (B1)",
+    Boolean(paperState) && paperState!.confirmed.some((c) => /Dana will send the invoice by Friday/i.test(c.value)),
+    JSON.stringify(paperState?.confirmed),
+  );
+  check(
+    "an unconfirmed line is not presented as confirmed (B1)",
+    Boolean(paperState) && !paperState!.confirmed.some((c) => /move the launch to march/i.test(c.value)),
+    JSON.stringify(paperState?.confirmed),
+  );
+  const promptBlock = paperState ? meetingPromptBlock(paperState) : "";
+  check("the prompt carries the notes text (B1)", /move the launch to march/i.test(promptBlock), promptBlock.slice(0, 300));
+  check("the prompt fences the notes as data (B1)", /--- BEGIN NOTES ---/.test(promptBlock) && /--- END NOTES ---/.test(promptBlock));
+  check("the prompt forbids asking for the notes again (B1)", /Do not ask the owner to provide the notes/i.test(promptBlock));
+  check("the prompt names the confirmed line (B1)", /Dana will send the invoice by Friday/.test(promptBlock), promptBlock.slice(0, 300));
+  check(
+    "a job with no paper has no meeting block (B1 control)",
+    (await meetingPaperState(sql, USER, `job_${run}nopaper`)) === null,
   );
 
   // The tool gate: write_paper_cards is still the paper-gated tap, and a

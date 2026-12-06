@@ -85,7 +85,7 @@ import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
-import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
+import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations } from "./replyGuards";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -121,7 +121,7 @@ import {
 import { askedForBudget, money } from "./budget";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
-import { reconcileMeetingDraft, meetingSourceText } from "./meetingCapture";
+import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, isCommandAnswer } from "./meetingCapture";
 import { asksForPaperChanges, readPaperChanges } from "./paperChanges";
 import { asksForPaperDates, readTimeCheck } from "./timeCheck";
 import { asksForPaperParties, readPaperParties } from "./paperParties";
@@ -884,6 +884,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       };
       collect(data.discovery, jobDiscovery);
       collect(data.statements, jobStatements);
+      // CR-47 B4: a command is not a discovery answer. A job written by the old
+      // extractor carries "Put the confirmed actions on the board" as its
+      // meeting_actions; that slot is evidence the meeting guard traces against,
+      // so a command there would become the meeting's own record of its actions.
+      // Drop it on read so the existing bad row heals too.
+      if (meetingJob) {
+        for (const [k, v] of Object.entries(jobDiscovery)) {
+          if (k.startsWith("meeting_") && isCommandAnswer(v)) delete jobDiscovery[k];
+        }
+      }
       Object.assign(discoveryValues, jobDiscovery);
     }
   }
@@ -1040,12 +1050,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   await persistJourneyData();
 
+  // A command turn ("Build the minutes", "Put the cards on the board") is not
+  // answering a discovery question; for a meeting job the extractor used to fill
+  // meeting_actions with the command itself (CR-47 B4). No questions, no answers.
+  const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
     slotValues,
     ownerTurns,
-    journeyDiscovery.length ? journeyDiscovery : undefined,
+    journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1053,7 +1067,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     for (const [slotId, val] of Object.entries(found)) {
       // A discovery answer belongs to this work item, not to account-wide memory.
       if (!SLOT_IDS.includes(slotId)) {
-        if (journeyDiscovery.length && discoveryIds.has(slotId) && val) discoveryValues[slotId] = val;
+        if (
+          journeyDiscovery.length &&
+          discoveryIds.has(slotId) &&
+          val &&
+          // CR-47 B4: "Put the confirmed actions on the board" is a command, not
+          // the meeting's record of its actions. Never persist it as one.
+          !(meetingJob && isCommandAnswer(val))
+        ) {
+          discoveryValues[slotId] = val;
+        }
         continue;
       }
       if (!slotValues[slotId]) {
@@ -1525,6 +1548,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // overdue reminder this replaces the invoice playbook's tax / due-date /
   // late-fee questions — `late_fee` is the invented-penalty trap. The customer
   // proposal owns the proposal playbook the same way.
+  // CR-47 B1: the notes and the confirmed lines ARE the job's evidence, and the
+  // chat turn must carry them. Before this, the prompt held the job title and the
+  // discovery answers only, so the model asked for notes the paper panel had
+  // already saved on the job (room 13733). Read once, used by both the journey
+  // rules and the system prompt below.
+  const meetingPaper = meetingJob
+    ? await meetingPaperState(sql, userId, jobId || null, sessionId || null)
+    : null;
+  const meetingNotesSection = meetingPaper ? meetingPromptBlock(meetingPaper) : "";
   const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
   const proposalRecipe = proposalJob ? getRecipe("customer-proposal") : undefined;
   const handoverRecipe = handoverJob ? getRecipe("team-handover") : undefined;
@@ -1608,7 +1640,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // owner confirms each. The minutes are built from the confirmed lines and the
   // notes only; nothing is invented, and nothing is sent.
   const meetingInterview = meetingJob && !hasExistingDraft
-    ? `\n\nThis work item is meeting capture: notes or a transcript become minutes, then confirmed actions become board cards. If the notes or transcript are not on the job yet, ask for them in ONE ask — do not run a long interview. When they arrive, the paper panel proposes the lines (attendees, decisions, actions, next agenda) and the owner confirms each. Produce the minutes from the confirmed lines and the notes only: attendees only when the notes state them, decisions only what the notes record, actions with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar.`
+    ? `\n\nThis work item is meeting capture: notes or a transcript become minutes, then confirmed actions become board cards. ${meetingPaper ? "The notes are already on this job — never ask for them again." : "If the notes or transcript are not on the job yet, ask for them in ONE ask — do not run a long interview."} Once the notes are on the job, the paper panel proposes the lines (attendees, decisions, actions, next agenda) and the owner confirms each. Produce the minutes from the confirmed lines and the notes only: attendees only when the notes state them, decisions only what the notes record, actions with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview;
 
@@ -1921,7 +1953,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection;
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this
@@ -3948,7 +3980,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   });
 
   // ── Sanitize reply ─────────────────────────────────────────────────
-  const sanitizedReply = sanitizeMemoryText(reply.content);
+  const sanitizedReply = sanitizeReplyText(reply.content);
   // User-visible reply has decision markers removed; slots parse the raw
   // sanitized text (markers are how the model reports decisions) — dogfood B1.
   // BZ-F042: a model must never tell the owner the product cannot save files —

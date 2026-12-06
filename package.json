@@ -126,6 +126,7 @@
     "test:team-handover-http": "node scripts/test-team-handover-http.mjs",
     "test:quote-comparison": "npx tsx scripts/test-quote-comparison.ts",
     "test:quote-comparison-http": "node scripts/test-quote-comparison-http.mjs",
+    "test:meeting-notes-http": "node scripts/test-meeting-notes-http.mjs",
     "test:wallet": "npx tsx scripts/test-wallet.ts",
     "test:board-orchestrate": "npx tsx scripts/test-board-orchestrate.ts",
     "test:resizable-boxes": "npx tsx scripts/test-resizable-boxes.ts",

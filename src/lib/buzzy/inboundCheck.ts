@@ -551,7 +551,10 @@ export function asksForPaperCards(message: string): boolean {
   if (/\b(how (do|can|should|would) i|what'?s the best way)\b/i.test(m)) return false;
   if (!/\b(board|waiting column|needs you|to-?do list)\b/i.test(m)) return false;
   if (!/\b(put|add|place|make|create|write|drop|stick|move|send)\b/i.test(m)) return false;
-  return /\b(cards?|tickets?|to-?dos?|tasks?|obligations?|them|those|these|it)\b/i.test(m);
+  // "actions" is here because of the meeting journey (CR-47 B2): "Put the
+  // confirmed actions on the board" is the same request as "…as cards", and it
+  // wrote nothing while the model asked for the notes again.
+  return /\b(cards?|tickets?|to-?dos?|tasks?|obligations?|actions?|follow[- ]?ups?|them|those|these|it)\b/i.test(m);
 }
 
 /** The four columns already on a Talk job (talk.html emptyJob / goBoard, and savePaper's new job). */
