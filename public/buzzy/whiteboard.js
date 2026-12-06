@@ -107,12 +107,30 @@
     person: "M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21c.6-3.6 3.7-6 7.5-6s6.9 2.4 7.5 6",
     mic: "M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3",
     spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
-    // More nodes: three dots, two arrows swapping (an API call), a browser window.
-    more: "M5 12h.01M12 12h.01M19 12h.01",
+    // The API skill: two arrows swapping (a call and its answer).
     api: "M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4",
     // Browser use is a globe (owner, 2026-11-23: "It should look like a globe icon").
     browser: "M12 3a9 9 0 100 18 9 9 0 000-18zM3.6 9h16.8M3.6 15h16.8M12 3c2.3 2.5 3.5 5.5 3.5 9s-1.2 6.5-3.5 9c-2.3-2.5-3.5-5.5-3.5-9s1.2-6.5 3.5-9z",
+    // The tool groups (owner, 2026-12-05): an agent's face for everything about agents, the area
+    // tools (a rectangle, an ellipse, a lasso), zoom, text and a heading, the drawing tools, video.
+    bot: "M12 2.5v3M6 6.5h12a2.5 2.5 0 012.5 2.5v7a2.5 2.5 0 01-2.5 2.5H6A2.5 2.5 0 013.5 16V9A2.5 2.5 0 016 6.5zM9 11v2M15 11v2M9.5 15.5h5M1.5 10.5v4M22.5 10.5v4",
+    marquee: "M3 5h3M9 5h6M18 5h3v3M21 11v2M21 16v3h-3M15 19H9M6 19H3v-3M3 13v-2M3 8V5",
+    ellipseArea: "M3 12a9 6.5 0 1018 0a9 6.5 0 10-18 0",
+    lasso: "M8 17.3C5 16.3 3 14.2 3 11.5 3 7.4 7 4.5 12 4.5s9 2.9 9 7-4 7-9 7c-1.4 0-2.7-.2-3.9-.6M8 17.3c-1.4.9-2 2-1.7 3.2",
+    zoomIn: "M10.5 3a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM21 21l-5.2-5.2M10.5 7.5v6M7.5 10.5h6",
+    text: "M5 5h14M12 5v14M9 19h6",
+    heading: "M4 5v14M13 5v14M4 12h9M17.5 10l2.5-2v11",
+    merge: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
+    marker: "M15.5 3.5l5 5L12 17l-5-5zM7 12l-2.5 6.5L11 16M3 21h8",
+    eraser: "M9 20h11M5.7 15.3l8.6-8.6a2 2 0 012.8 0l2.2 2.2a2 2 0 010 2.8L12 19H8.5zM9.7 11.3l5 5",
+    line: "M5 19L19 5",
+    arrow: "M5 19L19 5M10 5h9v9",
+    rect: "M4 6h16v12H4z",
+    ellipse: "M3 12a9 6.5 0 1018 0a9 6.5 0 10-18 0",
+    animate: "M3 6h12v10H3zM3 13.5l3.5-3.5 3 3 2-2 3.5 3.5M18.5 8v8M21.5 10v4",
   };
+  // Dashed, like a selection's marching edge: the ellipse area.
+  var ICON_DASH = { ellipseArea: "3 2.6" };
   function icon(name, cls) {
     var s = document.createElementNS(SVGNS, "svg");
     s.setAttribute("viewBox", "0 0 24 24");
@@ -120,6 +138,7 @@
     s.setAttribute("class", "wb-ico" + (cls ? " " + cls : ""));
     var p = document.createElementNS(SVGNS, "path");
     p.setAttribute("d", ICONS[name] || ICONS.file);
+    if (ICON_DASH[name]) p.setAttribute("stroke-dasharray", ICON_DASH[name]);
     s.appendChild(p);
     return s;
   }
@@ -151,14 +170,15 @@
   //
   // How much one wheel step zooms. A trackpad pinch arrives as many small steps of
   // −100·ln(scale) (Chromium; Firefox is close), so exp(−step/100) follows the fingers
-  // exactly; a mouse wheel's notches are big steps (100 or so), about 28% each. (It
+  // exactly; a mouse wheel's notches are big steps (100 or so), about 15% each. (It
   // was 0.012 a step under 30 and 0.0025 over: a slow pinch ran ahead of the fingers
-  // and a quick one fell four times behind them.)
+  // and a quick one fell four times behind them. Then 28% a notch, until the owner,
+  // 2026-12-05: "I feel the board is too sensitive.")
   function zoomFactor(dy, mode) {
     dy = Number(dy) || 0;
     if (mode === 1) dy *= 33;              // lines (Firefox's mouse wheel)
     else if (mode === 2) dy *= 400;        // pages
-    var f = Math.abs(dy) < 50 ? Math.exp(-dy / 100) : Math.exp(-clamp(dy, -400, 400) * 0.0025);
+    var f = Math.abs(dy) < 50 ? Math.exp(-dy / 100) : Math.exp(-clamp(dy, -400, 400) * 0.0014);
     return clamp(f, 0.5, 2);
   }
   // Cards far from the rest of the board (or with broken numbers) come back beside it,
@@ -459,7 +479,7 @@
   var KIND_LABEL = {
     agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Conversation", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
-    area: "Area", sketch: "Drawing", person: "Who it serves", api: "API use", browser: "Browser use",
+    area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
   };
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
@@ -1908,6 +1928,9 @@
       saveTimer = 0;
       // Put away: this copy may be stale now. Late results go through settleCard.
       if (gone) return;
+      // A marked area's bar counts what is inside it now: a card moved in or out after it was
+      // marked changes what it offers. Here, once a change settles, not on every wheel step.
+      if (areaSel && !areaBar.hidden) { paintAreaBar(); positionAreaBar(); }
       var sig = sigOf(state);
       if (sig !== eng.lastSig) {
         eng.lastSig = sig;
@@ -1985,54 +2008,120 @@
     var bar = el("div", "wb-toolbar");
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Board tools");
-    var TOOLS = [
-      ["select", "Select", "V"], ["hand", "Move the board", "H"], ["note", "Note", "N"],
-      // "Output" said nothing (owner, 2026-11-20: "It's not clear what output means"): the
-      // card says what you want to have at the end. The branch renames agent to Core
-      // identity and adds Who it serves and a drawing tool; both sides are kept.
-      ["agent", "Core identity — who BeeZilla is here", "A"], ["person", "Who it serves — the person BeeZilla works for", "P"],
-      ["skill", "Skill — one step", "K"],
-      // The globe (owner, 2026-11-23): drag it onto the board, or press it and click where it goes.
-      // Joined to a skill, BeeZilla does that step in its own browser.
-      ["browser", "Browser — BeeZilla does a job in its own browser. Drag it onto the board, or press it then click", "B"],
-      ["output", "End result — what you want at the end", "E"],
-      ["sketch", "Draw — sketch on the board, then make it real", "D"],
-      // Attach a file lives here now, not on the Talk bar (owner, 2026-12-02: "why don't we move the
+    bar.setAttribute("aria-orientation", "vertical");
+    // ── The tools, in groups, like Photoshop's (owner, 2026-12-05) ─────────────
+    // "When you click on a tool like that, it should do similar as Photoshop and give you
+    // multiple options of that tool. And one of them should be the area select tool." The
+    // rail holds one button per group. Pressing it takes up the group's tool (the one used
+    // last) and opens the group's options beside the rail; a tool's key takes it up without
+    // the list. Select holds the area tools; the Hand moves around the board; the Note is
+    // everything to do with writing; the agent's face holds who BeeZilla is, who it serves,
+    // the skills (browser and API skills are skills too) and the end result; Draw holds the
+    // drawing tools; Video everything video. Seven buttons instead of twelve, so the pencil is
+    // never below the bottom of a short screen (it was, at the owner's own zoom).
+    // A tool: [id, name, what it does, key ("" for none), "act" when it does a thing at once
+    // instead of waiting for a click on the board]. Before this the agent kinds were each a
+    // button of their own and API/Browser use sat under More (owner, 2026-11-21).
+    var GROUPS = [
+      { id: "select", label: "Select and area tools", name: "Select", icon: "select", key: "V", tools: [
+        ["select", "Select", "Pick a card, or drag on empty board to pick several", "V"],
+        ["marquee", "Rectangle area", "Drag over part of the board, then make a picture there, merge the pictures in it, and more", "M"],
+        ["ellipse", "Ellipse area", "Drag a round area. Hold Shift for a circle", "O"],
+        ["lasso", "Lasso area", "Draw around anything, any shape", "L"],
+      ] },
+      { id: "hand", label: "Move the board: hand and zoom", name: "Move the board", icon: "hand", key: "H", tools: [
+        ["hand", "Hand", "Drag anywhere to move around the board. Holding Space does it too", "H"],
+        ["zoom", "Zoom", "Click to zoom in there. Alt/Option + click zooms out", "Z"],
+        ["fit", "Fit everything", "Show the whole board", "Alt+1", "act"],
+      ] },
+      { id: "text", label: "Text: note, text and heading", name: "Text", icon: "note", key: "N", tools: [
+        ["note", "Note", "A sticky note. Click the board to put one down", "N"],
+        ["text", "Text", "Words on the board, with no card around them", "T"],
+        ["heading", "Heading", "A big title for part of the board", "Shift+T"],
+      ] },
+      { id: "agent", label: "Agent: who it is, who it serves, skills and the end result", name: "Agent", icon: "bot", key: "A", tools: [
+        ["agent", "Core identity", "Who BeeZilla is here, and how it works", "A"],
+        ["person", "Who it serves", "The person BeeZilla works for: you, your business, your customers", "P"],
+        ["skill", "Skill", "One step of the work", "K"],
+        // The globe (owner, 2026-11-23): drag it onto the board, or press it and click where it goes.
+        // Joined to a skill, BeeZilla does that step in its own browser.
+        ["browser", "Browser skill", "BeeZilla does a job in its own browser. Drag it onto the board, or press it then click", "B"],
+        ["api", "API skill", "Call an address on the internet, and use what comes back", ""],
+        // "Output" said nothing (owner, 2026-11-20): the card says what you want at the end.
+        ["output", "End result", "What you want to have at the end", "E"],
+      ] },
+      { id: "draw", label: "Draw", name: "Draw", icon: "sketch", key: "D", tools: [
+        ["sketch:pen", "Pen", "", "D"], ["sketch:marker", "Marker", "", ""], ["sketch:eraser", "Eraser", "", ""],
+        ["sketch:line", "Line", "", ""], ["sketch:arrow", "Arrow", "", ""], ["sketch:rect", "Rectangle", "", ""],
+        ["sketch:ellipse", "Ellipse", "", ""], ["sketch:text", "Words on the drawing", "", ""],
+      ] },
+      { id: "video", label: "Video", name: "Video", icon: "video", key: "F", tools: [
+        ["makeVideo", "Make a video", "Say what it's about, and BeeZilla makes it", "", "act"],
+        ["animate", "Animate a picture", "Pick a picture on the board, then press this", "", "act"],
+        ["videoFile", "Add a video file", "From your computer, onto the board", "", "act"],
+      ] },
+      // Attach a file lives here, not on the Talk bar (owner, 2026-12-02: "why don't we move the
       // attach a file thing to the left menu? … when they click that, it plops down on the board right
       // where they can see it. And they can upload from there.").
-      ["upload", "Attach a file", "U"],
+      { id: "upload", label: "Attach a file", name: "Attach a file", icon: "attach", key: "U", tools: [["upload", "Attach a file", "", "U", "act"]] },
     ];
-    var toolBtns = {};
-    TOOLS.forEach(function (t) {
+    // The picture on each option, where it isn't the tool's own name.
+    var TOOL_ICON = {
+      marquee: "marquee", ellipse: "ellipseArea", lasso: "lasso", zoom: "zoomIn", "sketch:pen": "sketch", "sketch:marker": "marker",
+      "sketch:eraser": "eraser", "sketch:line": "line", "sketch:arrow": "arrow", "sketch:rect": "rect", "sketch:ellipse": "ellipse",
+      "sketch:text": "text", makeVideo: "video", animate: "animate", videoFile: "upload", upload: "attach",
+    };
+    var AREA_TOOLS = { marquee: 1, ellipse: 1, lasso: 1 };
+    var PLACING = { note: 1, text: 1, heading: 1, agent: 1, person: 1, skill: 1, browser: 1, api: 1, output: 1, sketch: 1 };
+    var toolBtns = {};          // the rail's buttons, by group
+    var groupOf = {};           // a tool's group
+    var toolInfo = {};          // a tool's line in GROUPS
+    var groupById = {};
+    var current = {};           // what each group takes up when pressed: the last of its tools used
+    var sketchPen = "pen";      // the drawing tool a new drawing starts with (Draw's options)
+    GROUPS.forEach(function (g) {
+      groupById[g.id] = g;
+      g.tools.forEach(function (t) { groupOf[t[0]] = g; toolInfo[t[0]] = t; });
+      current[g.id] = g.tools[0][0];
       var b = el("button", "wb-tool");
       b.type = "button";
-      b.setAttribute("data-tool", t[0]);
-      b.setAttribute("aria-label", t[1] + " (" + t[2] + ")");
-      b.title = t[1] + " — " + t[2];
-      b.appendChild(icon(t[0] === "upload" ? "attach" : t[0]));
-      b.appendChild(el("span", "wb-key", t[2]));
-      b.addEventListener("click", function () {
-        if (t[0] === "upload") { openAttach(); return; }
-        setTool(t[0]);
-      });
-      if (t[0] === "upload") {
+      b.setAttribute("data-group", g.id);
+      // The tool a press takes up first (the probes find the rail by it).
+      b.setAttribute("data-tool", g.id === "draw" ? "sketch" : g.id === "video" ? "video" : g.tools[0][0]);
+      b.appendChild(icon(g.icon));
+      b.appendChild(el("span", "wb-key", g.key));
+      if (g.id === "upload") {
         b.setAttribute("aria-haspopup", "dialog");
-        b.setAttribute("aria-expanded", "false");
-      }
-      if (t[0] === "browser") {
-        // Everything drags onto the board (docs/BEEZILLA-SCREEN-RULES.md): the globe is a card to be.
-        b.draggable = true;
-        b.classList.add("wb-tool-globe");
-        b.addEventListener("dragstart", function (e) {
-          if (!e.dataTransfer) return;
-          e.dataTransfer.effectAllowed = "copy";
-          e.dataTransfer.setData(TYPE, JSON.stringify({ kind: "browser", title: "Browser job" }));
-          e.dataTransfer.setData("text/plain", "Browser job");
+        b.addEventListener("click", function () { closeFly(); openAttach(); });
+      } else {
+        b.setAttribute("aria-haspopup", "menu");
+        b.addEventListener("click", function () {
+          if (flyFor === g.id) { closeFly(); return; }
+          var t = current[g.id];
+          if (toolInfo[t] && toolInfo[t][4] !== "act") setTool(t);
+          openFly(g.id);
         });
       }
+      b.setAttribute("aria-expanded", "false");
       bar.appendChild(b);
-      toolBtns[t[0]] = b;
+      toolBtns[g.id] = b;
+      paintRailBtn(g.id);
     });
+    // The rail's own words: the group, the tool it is on, and its key.
+    function paintRailBtn(gid) {
+      var b = toolBtns[gid], g = groupById[gid];
+      if (!b || !g) return;
+      var t = toolInfo[current[gid]];
+      var key = (t && t[3]) || g.key;
+      var keyEl = b.querySelector(".wb-key");
+      // The group's own letter stays on its button, under its own picture, whichever of its tools
+      // was used last (the owner asked for an agent picture on A, a video picture for video):
+      // the open list shows which tool a press takes up.
+      if (keyEl) keyEl.textContent = g.key;
+      var label = g.label + (g.tools.length > 1 && t && t[4] !== "act" ? " — " + t[1] : "") + " (" + key + ")";
+      b.setAttribute("aria-label", label);
+      b.title = label + (g.tools.length > 1 ? ". Press to see all of them" : "");
+    }
     var picker = el("input");
     picker.type = "file";
     picker.multiple = true;
@@ -2114,7 +2203,7 @@
     });
     function attachEsc(e) { if (e.key === "Escape" && !attachBox.hidden) closeAttach(); }
     function attachSay(words) { attachMsg.textContent = words || ""; }
-    // Only its X or Esc closes it: pressing Attach a file again (or opening More) leaves it, and
+    // Only its X or Esc closes it: pressing Attach a file again (or opening a tool's options) leaves it, and
     // what was pasted, where it is (docs/BEEZILLA-SCREEN-RULES.md).
     function openAttach() {
       closeEditor();
@@ -2201,87 +2290,222 @@
       attachSay("On the board as a note");
     }
 
-    // ── More: the nodes that don't have a tool of their own ───────────────────
-    // Owner, 2026-11-21: "add a node under more for API use and add another one for
-    // browser use." The list closes with Esc or its Close, or when a choice is made —
-    // never on a click outside it.
-    var MORE_ITEMS = [
-      ["api", "API use", "Call an address on the internet and see what comes back. BeeZilla can use that answer."],
-      ["browser", "Browser use", "BeeZilla does a job in its own browser: tell it what to do, or record it once and it follows that exactly."],
-    ];
-    var moreBtn = el("button", "wb-tool wb-more-btn");
-    moreBtn.type = "button";
-    moreBtn.setAttribute("aria-label", "More nodes: API use, Browser use (M)");
-    moreBtn.setAttribute("aria-haspopup", "dialog");
-    moreBtn.setAttribute("aria-expanded", "false");
-    moreBtn.title = "More nodes — M";
-    moreBtn.appendChild(icon("more"));
-    moreBtn.appendChild(el("span", "wb-key", "M"));
-    moreBtn.addEventListener("click", function () { toggleMore(); });
-    bar.appendChild(moreBtn);
-    var more = el("div", "wb-more wb-node-pop");
-    more.hidden = true;
-    more.setAttribute("role", "dialog");
-    more.setAttribute("aria-label", "More nodes");
-    var moreHead = el("div", "wb-more-head");
-    moreHead.appendChild(el("strong", null, "More nodes"));
-    var moreX = el("button", "wb-btn wb-more-x", "Close");
-    moreX.type = "button";
-    moreX.addEventListener("click", function () { closeMore(); moreBtn.focus({ preventScroll: true }); });
-    moreHead.appendChild(moreX);
-    more.appendChild(moreHead);
-    MORE_ITEMS.forEach(function (it) {
-      var b = el("button", "wb-more-item");
+    // ── A group's options, beside the rail (Photoshop's tool flyout) ──────────
+    // Owner, 2026-12-05: "when you click on a tool like that, it should do similar as Photoshop
+    // and give you multiple options of that tool." It closes when an option is chosen, when its
+    // group's button is pressed again, with Esc or its X, and when the tool it gave is put to
+    // work on the board (using a tool is choosing it). Nothing is typed in it, so nothing can be
+    // lost; a press anywhere else leaves it open (docs/BEEZILLA-SCREEN-RULES.md).
+    var fly = el("div", "wb-fly");
+    fly.hidden = true;
+    fly.setAttribute("role", "menu");
+    var flyHead = el("div", "wb-fly-head");
+    var flyTitle = el("strong", "wb-fly-title");
+    flyHead.appendChild(flyTitle);
+    var flyX = el("button", "wb-x wb-fly-x");
+    flyX.type = "button";
+    flyX.setAttribute("aria-label", "Close the tool options");
+    flyX.title = "Close (Esc)";
+    flyX.appendChild(icon("close"));
+    flyX.addEventListener("click", function () { var g = flyFor; closeFly(); if (g && toolBtns[g]) toolBtns[g].focus({ preventScroll: true }); });
+    flyHead.appendChild(flyX);
+    fly.appendChild(flyHead);
+    var flyList = el("div", "wb-fly-list");
+    fly.appendChild(flyList);
+    var flyFor = null;          // the group whose options are open
+    function flyItems() { return Array.prototype.slice.call(flyList.querySelectorAll(".wb-fly-item")); }
+    fly.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.stopPropagation(); var g = flyFor; closeFly(); if (g && toolBtns[g]) toolBtns[g].focus({ preventScroll: true }); return; }
+      var items = flyItems(), i = items.indexOf(document.activeElement);
+      var to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
+      if (to !== null && items.length) { e.preventDefault(); e.stopPropagation(); items[(to + items.length) % items.length].focus({ preventScroll: true }); return; }
+      // Space and Enter press the option (not the board's Space-to-move); a tool's letter still takes it up.
+      if (e.key === " " || e.key === "Enter") e.stopPropagation();
+    });
+    // Esc closes it wherever focus is.
+    function flyEsc(e) { if (e.key === "Escape" && !fly.hidden) closeFly(); }
+    function toolOn(id) { return /^sketch:/.test(id) ? tool === "sketch" && "sketch:" + sketchPen === id : tool === id; }
+    function flyItem(t) {
+      var id = t[0], act = t[4] === "act";
+      var b = el("button", "wb-fly-item");
       b.type = "button";
-      b.setAttribute("data-node", it[0]);
-      b.appendChild(icon(it[0], "wb-more-ico"));
-      var txt = el("span", "wb-more-txt");
-      txt.appendChild(el("strong", null, it[1]));
-      txt.appendChild(el("span", null, it[2]));
+      b.setAttribute("data-tool", id);
+      b.setAttribute("role", act ? "menuitem" : "menuitemradio");
+      b.appendChild(icon(TOOL_ICON[id] || id, "wb-fly-ico"));
+      var txt = el("span", "wb-fly-txt");
+      txt.appendChild(el("strong", null, t[1]));
+      if (t[2]) txt.appendChild(el("span", null, t[2]));
       b.appendChild(txt);
-      b.addEventListener("click", function () { closeMore(); addNode(it[0]); });
-      more.appendChild(b);
-    });
-    // Keys inside the list are the list's; Esc closes it.
-    more.addEventListener("keydown", function (e) {
-      e.stopPropagation();
-      if (e.key === "Escape") { closeMore(); moreBtn.focus({ preventScroll: true }); }
-    });
-    // Esc closes the list wherever focus is (Esc or its Close are the only ways out).
-    function moreEsc(e) { if (e.key === "Escape" && !more.hidden) closeMore(); }
-    function toggleMore() { if (more.hidden) openMore(); else closeMore(); }
-    function openMore() {
-      // Not closeNodes(): opening this list used to close the node window, and closing a
-      // browser node ends its server browser (DELETE /api/buzzy/nodes/browser/<id>) — so
-      // pressing M while a job was recording stopped the recording and left it billing.
-      // The owner's rule is that only Esc or an X closes a pop-up (2026-11-21); a menu
-      // being opened is not a reason to end someone's browser.
-      closeEditor(); hist.hidden = true; keyList.hidden = true; closeSell();
-      more.hidden = false;
-      document.addEventListener("keydown", moreEsc);
-      moreBtn.classList.add("on");
-      moreBtn.setAttribute("aria-expanded", "true");
-      var narrow = window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
-      if (!narrow) {
-        more.style.right = "";
-        more.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
-        var top = (bar.offsetTop || 12) + moreBtn.offsetTop - 6;
-        more.style.top = Math.max(8, Math.min(top, body.clientHeight - more.offsetHeight - 8)) + "px";
-      } else {
-        // On a phone the tools are a row across the top: the list opens under it.
-        more.style.left = "8px";
-        more.style.right = "8px";
-        more.style.top = ((bar.offsetTop || 8) + bar.offsetHeight + 8) + "px";
+      if (t[3]) b.appendChild(el("kbd", "wb-fly-key", t[3]));
+      b.addEventListener("click", function () { pickTool(id); });
+      if (id === "browser") {
+        // Everything drags onto the board (docs/BEEZILLA-SCREEN-RULES.md): the globe is a card to be.
+        b.draggable = true;
+        b.classList.add("wb-tool-globe");
+        b.addEventListener("dragstart", function (e) {
+          if (!e.dataTransfer) return;
+          e.dataTransfer.effectAllowed = "copy";
+          e.dataTransfer.setData(TYPE, JSON.stringify({ kind: "browser", title: "Browser job" }));
+          e.dataTransfer.setData("text/plain", "Browser job");
+        });
       }
-      var first = more.querySelector(".wb-more-item");
+      return b;
+    }
+    function paintFly() {
+      flyItems().forEach(function (b) {
+        var id = b.getAttribute("data-tool");
+        if (!toolInfo[id] || toolInfo[id][4] === "act") return;
+        var on = toolOn(id);
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    }
+    function openFly(gid) {
+      var g = groupById[gid];
+      if (!g || gid === "upload") return;
+      closeEditor(); hist.hidden = true; keyList.hidden = true; closeSell();
+      flyFor = gid;
+      flyTitle.textContent = g.name;
+      fly.setAttribute("aria-label", g.name + " tools");
+      fly.classList.toggle("wb-fly-tight", gid === "draw");
+      flyList.textContent = "";
+      g.tools.forEach(function (t) { flyList.appendChild(flyItem(t)); });
+      paintFly();
+      fly.hidden = false;
+      document.addEventListener("keydown", flyEsc);
+      Object.keys(toolBtns).forEach(function (k) {
+        if (k === "upload") return;
+        toolBtns[k].setAttribute("aria-expanded", k === gid ? "true" : "false");
+        toolBtns[k].classList.toggle("wb-open", k === gid);
+      });
+      placeFly();
+      var first = flyList.querySelector(".wb-fly-item.on") || flyList.querySelector(".wb-fly-item");
       if (first) first.focus({ preventScroll: true });
     }
-    function closeMore() {
-      if (more.hidden) return;
-      more.hidden = true;
-      document.removeEventListener("keydown", moreEsc);
-      moreBtn.classList.remove("on");
-      moreBtn.setAttribute("aria-expanded", "false");
+    function closeFly() {
+      if (fly.hidden) return;
+      fly.hidden = true;
+      flyFor = null;
+      document.removeEventListener("keydown", flyEsc);
+      Object.keys(toolBtns).forEach(function (k) {
+        if (k === "upload") return;
+        toolBtns[k].setAttribute("aria-expanded", "false");
+        toolBtns[k].classList.remove("wb-open");
+      });
+    }
+    // The part of the board's body that is on screen: a short window shows only the top of a
+    // tall board, and what opens beside the tools has to open where it can be seen.
+    function seenBody() {
+      var br = body.getBoundingClientRect();
+      // Not above the window's top, and not under the board's own header row.
+      var top = Math.max(0, -br.top, head.getBoundingClientRect().bottom - br.top);
+      var bottom = Math.min(br.height, (window.innerHeight || br.height) - br.top);
+      return { top: top, bottom: Math.max(top + 160, bottom) };
+    }
+    function phone() { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); }
+    function placeFly() {
+      if (fly.hidden || !flyFor) return;
+      var btn = toolBtns[flyFor], seen = seenBody();
+      if (!phone()) {
+        fly.style.right = "";
+        fly.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
+        fly.style.maxHeight = Math.max(160, seen.bottom - seen.top - 16) + "px";
+        fitFly();
+        var top = (bar.offsetTop || 12) + (btn ? btn.offsetTop : 0) - 6;
+        fly.style.top = clamp(top, seen.top + 8, Math.max(seen.top + 8, seen.bottom - fly.offsetHeight - 8)) + "px";
+      } else {
+        // On a phone the tools are a row across the top: the list opens under it.
+        var under = (bar.offsetTop || 8) + bar.offsetHeight + 8;
+        fly.style.left = "8px";
+        fly.style.right = "8px";
+        fly.style.top = under + "px";
+        fly.style.maxHeight = Math.max(160, seen.bottom - under - 8) + "px";
+        fitFly();
+      }
+    }
+    // Every option in sight, never one hidden below a scroll (at the owner's usual zoom the Agent
+    // list ran past the board's edge and End result was out of sight): on a short window the
+    // options show their names alone (the line about each is its tooltip), then two to a row.
+    function fitFly() {
+      fly.classList.remove("wb-fly-compact");
+      if (flyFor !== "draw") fly.classList.remove("wb-fly-tight");
+      var over = function () { return fly.scrollHeight > fly.clientHeight + 1; };
+      if (over()) fly.classList.add("wb-fly-compact");
+      if (over()) fly.classList.add("wb-fly-tight");
+      var compact = fly.classList.contains("wb-fly-compact");
+      flyItems().forEach(function (b) {
+        var t = toolInfo[b.getAttribute("data-tool")];
+        if (compact && t && t[2]) b.title = t[2]; else b.removeAttribute("title");
+      });
+    }
+    // An option chosen: a tool is taken up, or a thing is done at once.
+    function pickTool(id) {
+      var t = toolInfo[id], g = groupOf[id];
+      if (!t) return;
+      closeFly();
+      if (t[4] === "act") {
+        doTool(id);
+        // Done at once (Fit everything, say): focus was on the option that just closed, so it
+        // goes back to the group's button, where the board's keys still work.
+        var f = document.activeElement;
+        if (g && toolBtns[g.id] && (!f || f === document.body || fly.contains(f))) toolBtns[g.id].focus({ preventScroll: true });
+        return;
+      }
+      if (/^sketch:/.test(id) && drawing) {
+        // A drawing is open: it changes pen, and the board keeps its tool.
+        drawing.tool = id.slice(7);
+        sketchPen = drawing.tool;
+        current.draw = id;
+        paintRailBtn("draw");
+        paintStrip();
+        return;
+      }
+      setTool(id);
+      if (g && toolBtns[g.id]) toolBtns[g.id].focus({ preventScroll: true });
+    }
+    // A video file from the computer: onto the board, like any file, and into the Library.
+    var videoPicker = el("input");
+    videoPicker.type = "file";
+    videoPicker.accept = "video/*";
+    videoPicker.multiple = true;
+    videoPicker.hidden = true;
+    videoPicker.addEventListener("change", function () {
+      var list = Array.prototype.slice.call(videoPicker.files || []);
+      videoPicker.value = "";
+      if (!list.length) return;
+      var made = uploadFiles(list, attachSpot());
+      if (made && made[0]) reveal(made[0]);
+    });
+    bar.appendChild(videoPicker);
+    // The words go in the Talk box, for the person to send or change: nothing is made, and
+    // nothing is spent, until they send it.
+    // What the person had already typed there stays: our words go first ("Make a video about "
+    // + what they typed reads as one ask), never over it.
+    function askTalk(words) {
+      var box = document.getElementById("chatInput") || dock.querySelector("textarea, input[type='text']");
+      if (!box) return false;
+      var had = String(box.value || "").trim(), w = words.trim();
+      // Pressed twice: the box already starts with these words, so it keeps what it has.
+      var text = !had ? words : had.indexOf(w) === 0 ? (had === w ? words : had) : /\s$/.test(words) ? words + had : words + ", " + had;
+      if (typeof window.bzPrompt === "function" && box.id === "chatInput") { window.bzPrompt(text); return true; }
+      box.value = text;
+      box.focus();
+      return true;
+    }
+    function doTool(id) {
+      if (id === "fit") { world.classList.add("wb-glide"); fit(); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); return; }
+      if (id === "upload") { openAttach(); return; }
+      if (id === "videoFile") { videoPicker.click(); return; }
+      if (id === "makeVideo") {
+        say(askTalk("Make a video about ") ? "Say or type what the video is about, then send it." : "Ask in the Talk box: “Make a video about …”", 5200);
+        return;
+      }
+      if (id === "animate") {
+        var pics = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "image" && c.url; });
+        if (!pics.length) { say("Click a picture on the board first, then press Animate a picture.", 5200); return; }
+        var ask = pics.length === 1 ? "Animate this picture" : "Animate these " + pics.length + " pictures";
+        say(askTalk(ask) ? "Send it, and BeeZilla animates " + (pics.length === 1 ? "it" : "them") + "." : "Ask in the Talk box: “" + ask + "”", 4200);
+      }
     }
     // What each kind starts with. A node's window (board-nodes.js) fills the rest in.
     // `at`: where it goes (a drop, a click with the globe); `init`: what it starts with (a job
@@ -2324,7 +2548,7 @@
       var N = window.BeeZillaBoardNodes;
       if (!N || !N.open) { say("This part is still loading. Try again in a moment."); return; }
       closeEditor();
-      closeMore();
+      closeFly();
       N.open(c, nodeCtx);
     }
     function closeNodes() { var N = window.BeeZillaBoardNodes; if (N && N.closeAll) N.closeAll(); }
@@ -2439,10 +2663,15 @@
     keyList.hidden = true;
     keyList.setAttribute("role", "dialog");
     keyList.setAttribute("aria-label", "Keyboard shortcuts");
-    [["V", "Select"], ["H or Space", "Move the board"], ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
-     ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"], ["N / A / P / K / E / D", "Note / core identity / who it serves / skill / end result / drawing"], ["Drag on empty board", "Select an area"],
-     ["U", "Attach a file"], ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
-     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"], ["B", "Browser: BeeZilla does a job in its own browser (or drag the globe in)"], ["M", "More nodes: API use, Browser use"]]
+    [["V", "Select"], ["M / O / L", "Rectangle / ellipse / lasso area: mark part of the board, then make a picture there, merge the pictures in it, and more"],
+     ["H or Space", "Move the board"], ["Z", "Zoom: click to zoom in, Alt/Option + click to zoom out"],
+     ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
+     ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"],
+     ["N / T / Shift + T", "Note / text / heading"], ["A / P / K / B / E", "Core identity / who it serves / skill / browser skill / end result"],
+     ["D", "Draw"], ["F", "Video tools"], ["U", "Attach a file"], ["Drag on empty board", "Select several cards"],
+     ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
+     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"],
+     ["Press a tool on the left", "See all its options"]]
       .forEach(function (k) {
         var row = el("div", "wb-keyrow");
         row.appendChild(el("kbd", null, k[0]));
@@ -2515,6 +2744,18 @@
       if (made) { say("Area made. Drag its label to move everything inside; double-click the label to name it.", 4200); }
     });
     selbar.appendChild(areaBtn);
+    // Two or more pictures selected: one press joins them into one 4K picture (owner, 2026-12-05).
+    // The one yellow button in the bar while it is offered: the action he asked for, easy to see.
+    var mergeBtn = el("button", "wb-selbtn wb-primary wb-merge-btn");
+    mergeBtn.type = "button";
+    mergeBtn.appendChild(icon("merge"));
+    mergeBtn.appendChild(el("span", null, "Merge into one picture"));
+    mergeBtn.title = "Join the selected pictures into one 4K picture, laid out the way they sit on the board";
+    mergeBtn.hidden = true;
+    mergeBtn.addEventListener("click", function () {
+      mergePictures(state.cards.filter(function (c) { return selected[c.id] && isPicture(c); }));
+    });
+    selbar.appendChild(mergeBtn);
     var selSellBtn = el("button", "wb-selbtn wb-selsell-btn");
     selSellBtn.type = "button";
     selSellBtn.appendChild(icon("sell"));
@@ -2584,7 +2825,7 @@
     body.appendChild(keyList);
     body.appendChild(hist);
     body.appendChild(sell);
-    body.appendChild(more);
+    body.appendChild(fly);
     body.appendChild(attachBox);
     body.appendChild(selbar);
     body.appendChild(toast);
@@ -2728,6 +2969,7 @@
       zlabel.textContent = Math.round(view.z * 100) + "%";
       positionSelbar();
       positionStrip();
+      positionAreaBar();
       checkLost();
     }
     function toWorld(cx, cy) {
@@ -2735,6 +2977,7 @@
       return { x: (cx - r.left - view.x) / view.z, y: (cy - r.top - view.y) / view.z };
     }
     function zoomAt(cx, cy, z) {
+      stopGlide();   // a wheel's glide still under way would carry on from the new view
       var r = canvas.getBoundingClientRect();
       var nz = clamp(Number(z) || view.z, ZMIN, ZMAX);
       var px = cx - r.left, py = cy - r.top;
@@ -2753,15 +2996,26 @@
       steeredAt = Date.now();
       world.classList.remove("wb-glide");
     }
+    // The part of the board's canvas on screen, top to bottom, in canvas pixels. A short
+    // window shows only the top of a tall board (the page scrolls under it), and the board's
+    // header row can sit over its top edge. A board mostly off screen counts as all of it.
+    function seenCanvas() {
+      var r = canvas.getBoundingClientRect();
+      var top = Math.max(0, -r.top, head.getBoundingClientRect().bottom - r.top);
+      var bottom = Math.min(r.height, (window.innerHeight || r.height) - r.top);
+      if (bottom - top < 160) return { top: 0, bottom: r.height, all: true };
+      return { top: top, bottom: bottom, all: bottom >= r.height - 1 && top <= 0 };
+    }
     // Is any card in sight? (A board not on screen yet counts as yes: nothing to fix.)
     function anyInView() {
       var r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return true;
+      var seen = seenCanvas();
       return state.cards.some(function (c) {
         var n = nodes[c.id];
         var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
         var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
-        return x < r.width && x + w > 0 && y < r.height && y + h > 0;
+        return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
       });
     }
     var lostAsk = 0;
@@ -2772,7 +3026,11 @@
         var n = state.cards.length;
         var out = n > 0 && !anyInView();
         lost.hidden = !out;
-        if (out) lost.textContent = n === 1 ? "Your card is out of sight. Show it" : "Your " + n + " cards are out of sight. Show them";
+        if (!out) return;
+        lost.textContent = n === 1 ? "Your card is out of sight. Show it" : "Your " + n + " cards are out of sight. Show them";
+        // In the middle of what is on screen, so it is never below the bottom of the window.
+        var seen = seenCanvas();
+        lost.style.top = Math.round(seen.top + (seen.bottom - seen.top) * 0.46) + "px";
       });
     }
 
@@ -2855,20 +3113,29 @@
       return b;
     }
     // The part of the board you can actually see: not under the tools on the left,
-    // the conversation on the right, or the zoom bar at the bottom.
+    // the conversation on the right, or the zoom bar at the bottom, and not below the
+    // bottom of the window. Owner, 2026-12-05: "when I click your 4 cards are out of view,
+    // show them, it doesn't center. But when I click the fit everything, it does." On a
+    // short window the board runs on below the window's edge: the pill (at the top) framed
+    // the cards in the whole board, half of it off screen, while Fit (reached by scrolling
+    // down to the zoom bar) had the whole board on screen. Both frame what is seen now.
     function openArea() {
       var r = canvas.getBoundingClientRect();
+      var seen = seenCanvas();
+      // The zoom bar sits on the board's bottom edge: room for it only when that edge is on screen.
+      var foot = seen.bottom >= r.height - 1 ? 64 : 16;
       if (r.width <= 760) {
         // Phone: the tools are a row along the top, the conversation sits below.
-        var top = (bar.offsetTop || 8) + (bar.offsetHeight || 40) + 12;
-        var bottom = r.height - (sideOpen && sideWrap.offsetHeight ? sideWrap.offsetHeight + 70 : 64);
+        var top = Math.max(seen.top, (bar.offsetTop || 8) + (bar.offsetHeight || 40)) + 12;
+        var bottom = Math.min(seen.bottom, r.height - (sideOpen && sideWrap.offsetHeight ? sideWrap.offsetHeight + 70 : 64)) - (foot === 16 ? 12 : 0);
         return { x: 12, y: top, w: Math.max(120, r.width - 24), h: Math.max(120, bottom - top) };
       }
       var left = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 16;
       var right = r.width - (sideOpen && sideWrap.offsetWidth ? sideWrap.offsetWidth + 24 : 16);
-      return { x: left, y: 16, w: Math.max(120, right - left), h: Math.max(120, r.height - 16 - 64) };
+      return { x: left, y: seen.top + 16, w: Math.max(120, right - left), h: Math.max(120, seen.bottom - seen.top - 16 - foot) };
     }
     function frame(list, maxZ) {
+      stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
       var b = bounds(list);
       var r = canvas.getBoundingClientRect();
       if (!b || !r.width) { view.x = 80; view.y = 40; view.z = 1; applyView(); persist(); return; }
@@ -3056,7 +3323,10 @@
       holder.appendChild(side);
       // Inside the conversation, the pointer reads and selects words, and the wheel
       // scrolls it; the board moves only from the bar on top.
-      holder.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      holder.addEventListener("pointerdown", function (e) {
+        if (tool === "hand" || spaceDown || e.button === 1 || AREA_TOOLS[tool] || tool === "zoom") return;   // the hand, an area or the zoom work from here too
+        e.stopPropagation();
+      });
       holder.addEventListener("dblclick", function (e) { e.stopPropagation(); });
       holder.addEventListener("wheel", function (e) {
         if (e.ctrlKey || e.metaKey) return;          // zooming the board still works
@@ -3073,8 +3343,12 @@
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
       n.textContent = "";
       var k = kindOf(c);
+      if (k === "note" && (c.style === "text" || c.style === "heading")) { fillWords(n, c, keep); return; }
+      // A picture as wide as it was made (a merged picture, one made to fill an area); others keep the card's own width.
+      var wide = k === "image" && Number(c.w) > 0;
+      n.style.width = wide ? Math.round(clamp(Number(c.w), 160, 1600)) + "px" : "";
       var reg = c.region === "red" || c.region === "blue" ? c.region : "";      // a note from a painted area (model-paint.js)
-      n.className = "wb-card wb-k-" + k + " wb-r-" + roleOf(k) + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "") + (reg ? " wb-reg-" + reg : "");
+      n.className = "wb-card wb-k-" + k + " wb-r-" + roleOf(k) + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "") + (reg ? " wb-reg-" + reg : "") + (wide ? " wb-wide" : "");
       var top = el("div", "wb-ctop");
       top.appendChild(icon(NODE_KINDS[k] ? k : k === "track" ? "play" : k === "model" ? "cube" : k === "image" ? "image" : k === "video" ? "video" :
         k === "memory" ? "memory" : (k === "agent" || k === "skill" || k === "note" || k === "person") ? k : "doc", "wb-cico"));
@@ -3098,7 +3372,10 @@
       if (k === "image" && c.url) {
         var img = el("img", "wb-img");
         img.src = c.url; img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
+        img.addEventListener("load", onGrown);
         n.appendChild(img);
+      } else if (k === "image" && c.state === "running") {
+        n.appendChild(el("span", "wb-progress", c.body || "Making the picture…"));
       } else if (k === "track") {
         var waveBox = el("div", "wb-wave");
         if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
@@ -3160,6 +3437,29 @@
         n.appendChild(portDot(c));
       }
       n.setAttribute("aria-label", (KIND_LABEL[k] || "Card") + ": " + (c.title || "Untitled"));
+    }
+    // ── Words on the board: text and headings (the Text tools, owner 2026-12-05) ──
+    // "Note tool should be everything to do with text writing." A note with a style: the
+    // words alone, with no card around them. BeeZilla reads them as a note.
+    function fillWords(n, c, keep) {
+      var isHead = c.style === "heading";
+      n.className = "wb-card wb-k-note wb-r-note wb-words wb-words-" + c.style + (selected[c.id] ? " wb-on" : "");
+      n.style.width = "";
+      var words = isHead ? String(c.title || "") : String(c.body || "");
+      var t = el(isHead ? "h3" : "p", "wb-words-t" + (words ? "" : " wb-empty"), words || (isHead ? "Heading: double-click to write it" : "Text: double-click to write it"));
+      n.appendChild(t);
+      keep.forEach(function (x) { n.appendChild(x); });
+      if (!keep.length) {
+        var rm = el("button", "wb-rm");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.setAttribute("aria-label", "Remove " + (isHead ? "the heading" : "the text"));
+        rm.title = "Remove";
+        rm.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); removeCards([c.id]); });
+        n.appendChild(rm);
+        n.appendChild(portDot(c));
+      }
+      n.setAttribute("aria-label", (isHead ? "Heading" : "Text") + ": " + (words || "empty"));
     }
     // ── A node's face: what it does and whether it works, at a glance ──────────
     function paintNode(n, c) {
@@ -3376,6 +3676,8 @@
       if (card.state) c.state = card.state;
       if (card.user) c.user = true;
       if (card.region === "red" || card.region === "blue") c.region = card.region;     // the brush a note came from
+      if (c.kind === "note" && (card.style === "text" || card.style === "heading")) c.style = card.style;   // words with no card around them
+      if (c.style === "heading" && !card.title) c.title = "";   // a new heading is empty (its words are its title), never "Untitled"
       if (card.taskId) c.taskId = String(card.taskId);
       if (card.thumb) c.thumb = String(card.thumb);
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
@@ -3421,6 +3723,9 @@
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
       selCount.textContent = n === 1 ? "1 card" : n + " cards";
       areaBtn.hidden = !state.cards.some(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
+      var pics = state.cards.filter(function (c) { return selected[c.id] && isPicture(c); }).length;
+      mergeBtn.hidden = pics < 2;
+      if (pics >= 2) mergeBtn.lastChild.textContent = "Merge " + pics + " pictures into one";
       // Shown when what is selected is part of a flow (a step joined to an approval counts).
       orchBtn.hidden = !n || !flowAround(withAreaContents(state.cards.filter(function (c) { return selected[c.id]; }))).some(function (c) { return FLOW[kindOf(c)]; });
       positionSelbar();
@@ -3431,11 +3736,47 @@
       var b = bounds(list);
       if (!b) return;
       var cr = canvas.getBoundingClientRect(), br = body.getBoundingClientRect();
-      var x = b.x1 * view.z + view.x + (cr.left - br.left);
-      var y = b.y1 * view.z + view.y + (cr.top - br.top) - 50;
+      var ox = cr.left - br.left, oy = cr.top - br.top;
       var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
-      selbar.style.left = clamp(x, minX, Math.max(minX, br.width - selbar.offsetWidth - 12)) + "px";
-      selbar.style.top = clamp(y, 8, Math.max(8, br.height - 50)) + "px";
+      var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, br.width - selbar.offsetWidth - 12));
+      var y = b.y1 * view.z + view.y + oy - 50;
+      // No room above them (cards at the top of what can be seen, as after Fit everything): the
+      // bar goes under them rather than over their titles, when there is room there.
+      var seen = seenBody(), bh = selbar.offsetHeight || 46;
+      if (y < seen.top + 8) {
+        var under = b.y2 * view.z + view.y + oy + 10;
+        var zr = zoom && zoom.offsetParent ? zoom.getBoundingClientRect() : null;
+        var floor = zr && zr.top - br.top < seen.bottom ? zr.top - br.top : seen.bottom;
+        var bw = selbar.offsetWidth;
+        // There it would cut off the foot of a card beside them (the four pictures a merged one
+        // was made from): it is nudged on below that card when there is room, a bar's height at
+        // most, so it stays next to what it belongs to. Not below a card they sit on or in (an
+        // area round them).
+        var sx1 = b.x1 * view.z + view.x + ox, sx2 = b.x2 * view.z + view.x + ox;
+        var sy1 = b.y1 * view.z + view.y + oy, sy2 = b.y2 * view.z + view.y + oy;
+        var under0 = under, near = [];
+        state.cards.forEach(function (c) {
+          var n = nodes[c.id];
+          if (selected[c.id] || !n || kindOf(c) === "area") return;
+          var l = c.x * view.z + view.x + ox, t = c.y * view.z + view.y + oy;
+          var r = l + n.offsetWidth * view.z, foot = t + n.offsetHeight * view.z;
+          if (l < sx2 && sx1 < r && t < sy2 && sy1 < foot) return;
+          if (l < x + bw && x < r) near.push({ t: t, foot: foot });
+        });
+        for (var pass = 0, nudged = true; nudged && pass < 5; pass++) {
+          nudged = false;
+          for (var i = 0; i < near.length; i++) {
+            var k = near[i];
+            if (k.t < under && k.foot > under && k.foot + 8 <= under0 + bh + 16 && k.foot + 8 + bh <= floor - 8) { under = k.foot + 8; nudged = true; }
+          }
+        }
+        if (under + bh <= floor - 8) y = under;
+      }
+      selbar.style.left = x + "px";
+      // Always where it can be seen: on a tall board with the page scrolled, the body's own top
+      // and foot are off the window.
+      var lo = Math.max(8, seen.top + 8), hi = Math.min(br.height - 50, seen.bottom - bh - 8);
+      selbar.style.top = clamp(y, lo, Math.max(lo, hi)) + "px";
     }
     function select(id, add) {
       if (!add) selected = {};
@@ -3445,6 +3786,570 @@
       paintSelection();
     }
     function clearSelection() { selected = {}; selectedLink = null; drawLinks(); paintSelection(); }
+
+    // ── Area tools: mark part of the board, then do something there ───────────
+    // Owner, 2026-12-05: "the area select tool should allow you to set an area and do
+    // something in that area. For example, create an image… they should also be able to
+    // select an ellipse area. Lots of different options for them." Drag out a rectangle (M),
+    // an ellipse (O; Shift makes a square or a circle) or any shape (L, the lasso). The area
+    // stays marked, with a bar of things to do there, until Esc, its X, one of those things,
+    // or a new area (a click with an area tool, without dragging, clears it). Pressing the
+    // board with another tool leaves it, and anything typed in its bar, where it is.
+    var areaSel = null;          // { shape: "rect"|"ellipse"|"lasso", x, y, w, h, pts } in board units
+    var areaSvg = document.createElementNS(SVGNS, "svg");
+    areaSvg.setAttribute("class", "wb-areasel");
+    areaSvg.setAttribute("aria-hidden", "true");
+    areaSvg.style.display = "none";
+    var areaUnder = document.createElementNS(SVGNS, "path");
+    areaUnder.setAttribute("class", "wb-areasel-under");
+    var areaLine = document.createElementNS(SVGNS, "path");
+    areaLine.setAttribute("class", "wb-areasel-line");
+    areaSvg.appendChild(areaUnder);
+    areaSvg.appendChild(areaLine);
+    world.appendChild(areaSvg);
+    var AREA_NAME = { rect: "Rectangle area", ellipse: "Ellipse area", lasso: "Lasso area" };
+    function areaBox(a) {
+      var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      a.pts.forEach(function (p) { x1 = Math.min(x1, p[0]); y1 = Math.min(y1, p[1]); x2 = Math.max(x2, p[0]); y2 = Math.max(y2, p[1]); });
+      a.x = x1; a.y = y1; a.w = x2 - x1; a.h = y2 - y1;
+    }
+    // The area's outline, with its top-left corner at (ox, oy).
+    function areaPath(a, ox, oy) {
+      if (a.shape === "ellipse") {
+        var rx = a.w / 2, ry = a.h / 2;
+        return "M" + ox + "," + (oy + ry) + " a" + rx + "," + ry + " 0 1,0 " + a.w + ",0 a" + rx + "," + ry + " 0 1,0 " + (-a.w) + ",0 Z";
+      }
+      if (a.shape === "lasso") {
+        return "M" + a.pts.map(function (p) { return (p[0] - a.x + ox).toFixed(1) + "," + (p[1] - a.y + oy).toFixed(1); }).join(" L") + " Z";
+      }
+      return "M" + ox + "," + oy + " h" + a.w + " v" + a.h + " h" + (-a.w) + " Z";
+    }
+    function paintArea() {
+      var a = areaSel;
+      if (!a) { areaSvg.style.display = "none"; return; }
+      areaSvg.style.display = "";
+      areaSvg.style.left = a.x + "px";
+      areaSvg.style.top = a.y + "px";
+      areaSvg.setAttribute("width", String(Math.max(1, a.w)));
+      areaSvg.setAttribute("height", String(Math.max(1, a.h)));
+      var d = areaPath(a, 0, 0);
+      areaUnder.setAttribute("d", d);
+      areaLine.setAttribute("d", d);
+    }
+    // Is the point inside the marked area? (Not inArea, at the top, which asks whether a card is
+    // inside an area card: a second inArea here would hide that one from the whole board.)
+    function inMark(a, x, y) {
+      if (x < a.x || y < a.y || x > a.x + a.w || y > a.y + a.h) return false;
+      if (a.shape === "ellipse") {
+        var ex = (x - a.x - a.w / 2) / (a.w / 2), ey = (y - a.y - a.h / 2) / (a.h / 2);
+        return ex * ex + ey * ey <= 1;
+      }
+      if (a.shape === "lasso") {
+        var inside = false, p = a.pts;
+        for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+          if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / ((p[j][1] - p[i][1]) || 1e-9) + p[i][0]) inside = !inside;
+        }
+        return inside;
+      }
+      return true;
+    }
+    // What is in the area: every card whose middle is inside it (never the conversation).
+    function cardsInArea(a) {
+      if (!a) return [];
+      return state.cards.filter(function (c) {
+        if (c.id === CHAT_ID || kindOf(c) === "area") return false;
+        var n = nodes[c.id], w = n ? n.offsetWidth : 180, h = n ? n.offsetHeight : 120;
+        return inMark(a, c.x + w / 2, c.y + h / 2);
+      });
+    }
+    function startArea(e) {
+      var shape = tool === "ellipse" ? "ellipse" : tool === "lasso" ? "lasso" : "rect";
+      var p0 = toWorld(e.clientX, e.clientY);
+      var sel = { shape: shape, x: p0.x, y: p0.y, w: 0, h: 0, pts: shape === "lasso" ? [[p0.x, p0.y]] : null };
+      var was = areaSel;
+      var moved = false;
+      var mv = function (ev) {
+        if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 4) return;
+        if (!moved) { moved = true; hideAreaBar(); }
+        var p = toWorld(ev.clientX, ev.clientY);
+        if (shape === "lasso") {
+          var last = sel.pts[sel.pts.length - 1];
+          if (Math.abs(p.x - last[0]) + Math.abs(p.y - last[1]) < 3 / view.z || sel.pts.length >= 1500) return;
+          sel.pts.push([Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]);
+          areaBox(sel);
+        } else {
+          var dx = p.x - p0.x, dy = p.y - p0.y;
+          if (ev.shiftKey) { var m = Math.max(Math.abs(dx), Math.abs(dy)); dx = dx < 0 ? -m : m; dy = dy < 0 ? -m : m; }
+          sel.x = Math.min(p0.x, p0.x + dx); sel.y = Math.min(p0.y, p0.y + dy);
+          sel.w = Math.abs(dx); sel.h = Math.abs(dy);
+        }
+        areaSel = sel;
+        paintArea();
+      };
+      var up = function () {
+        // A click without a drag clears the marked area, as in Photoshop.
+        if (!moved || sel.w < 8 / view.z || sel.h < 8 / view.z || (shape === "lasso" && sel.pts.length < 3)) { clearArea(); return; }
+        areaSel = sel;
+        paintArea();
+        showAreaBar();
+      };
+      follow(canvas, e.pointerId, mv, up, function () {
+        areaSel = was;
+        paintArea();
+        if (was) showAreaBar(); else hideAreaBar();
+      });
+    }
+
+    // The marked area's own bar: what can be done there.
+    var areaBar = el("div", "wb-areabar");
+    areaBar.hidden = true;
+    areaBar.setAttribute("role", "toolbar");
+    areaBar.setAttribute("aria-label", "Marked area");
+    var areaHead = el("div", "wb-areabar-row");
+    var areaTitle = el("strong", "wb-areabar-title", "");
+    areaHead.appendChild(areaTitle);
+    function areaAct(iconName, label, tip, fn) {
+      var b = el("button", "wb-selbtn wb-area-act");
+      b.type = "button";
+      b.appendChild(icon(iconName));
+      b.appendChild(el("span", null, label));
+      b.title = tip;
+      b.addEventListener("click", function () {
+        fn();
+        // The bar has gone with the button in it: the board keeps the keys (Esc, the tools' letters).
+        var f = document.activeElement;
+        if (areaBar.hidden && (!f || f === document.body || areaBar.contains(f))) canvas.focus({ preventScroll: true });
+      });
+      areaHead.appendChild(b);
+      return b;
+    }
+    areaAct("spark", "Make a picture here", "BeeZilla makes a picture that fills this area: say what it should show", function () { openAreaAsk(); });
+    var areaMergeBtn = areaAct("merge", "Merge the pictures", "Join the pictures in this area into one 4K picture, laid out the way they are", function () {
+      var list = cardsInArea(areaSel).filter(isPicture);
+      clearArea();
+      mergePictures(list);
+    });
+    var areaPickBtn = areaAct("select", "Select what's inside", "Select the cards in this area, to move, remove or group them", function () {
+      var list = cardsInArea(areaSel);
+      clearArea();
+      selectOnly(list);
+      canvas.focus({ preventScroll: true });
+    });
+    areaAct("sketch", "Draw here", "A drawing the size of this area", function () {
+      var a = areaSel;
+      clearArea();
+      var c = addSketch({ x: Math.round(a.x), y: Math.round(a.y) });
+      if (!c) return;
+      c.w = Math.max(240, Math.round(a.w));
+      c.h = Math.max(160, Math.round(a.h) - SKETCH_HEAD);
+      fillCard(nodes[c.id], c);
+      persist();
+      paintStrip();
+    });
+    areaAct("text", "Write here", "Words in this area, with no card around them", function () {
+      var a = areaSel;
+      clearArea();
+      var c = addCard({ kind: "note", style: "text", title: "Text", user: true, exact: true }, { x: Math.round(a.x + 8), y: Math.round(a.y + 8) });
+      if (c) { select(c.id, false); openEditor(c); }
+    });
+    areaAct("area", "Make an area", "A named frame around this part of the board, to move, connect, save or share what is in it", function () {
+      var a = areaSel;
+      clearArea();
+      if (state.cards.length >= MAX_CARDS) { say("The board is full — remove a few cards first."); return; }
+      snapshot();
+      var c = addCard({ kind: "area", user: true, exact: true, title: "My area" }, { x: Math.round(a.x), y: Math.round(a.y) }, true);
+      if (!c) return;
+      c.w = Math.max(200, Math.round(a.w));
+      c.h = Math.max(140, Math.round(a.h));
+      fillCard(nodes[c.id], c);
+      sizeArea(c, nodes[c.id]);
+      selectOnly([c]);
+      persist();
+      say("Area made. Drag its label to move everything inside; double-click the label to name it.", 4200);
+    });
+    var areaX = el("button", "wb-x wb-areabar-x");
+    areaX.type = "button";
+    areaX.setAttribute("aria-label", "Close the marked area");
+    areaX.title = "Close (Esc)";
+    areaX.appendChild(icon("close"));
+    areaX.addEventListener("click", function () { clearArea(); canvas.focus({ preventScroll: true }); });
+    areaHead.appendChild(areaX);
+    areaBar.appendChild(areaHead);
+    // "Make a picture here" asks what it should show, in words typed or said.
+    var areaAsk = el("form", "wb-areaask");
+    areaAsk.hidden = true;
+    var areaAskIn = el("input", "wb-areaask-in");
+    areaAskIn.type = "text";
+    areaAskIn.maxLength = 600;
+    areaAskIn.placeholder = "What should the picture show?";
+    areaAskIn.setAttribute("aria-label", "What should the picture show?");
+    var areaAskSpeak = el("button", "wb-selbtn wb-ed-speak");
+    areaAskSpeak.type = "button";
+    areaAskSpeak.appendChild(icon("mic"));
+    areaAskSpeak.appendChild(el("span", null, "Speak"));
+    areaAskSpeak.title = "Say it instead of typing";
+    areaAskSpeak.addEventListener("click", function () { dictateInto(areaAskIn, areaAskSpeak); areaAskIn.focus(); });
+    var areaAskGo = el("button", "wb-selbtn wb-primary", "Make it");
+    areaAskGo.type = "submit";
+    areaAsk.appendChild(areaAskIn);
+    areaAsk.appendChild(areaAskSpeak);
+    areaAsk.appendChild(areaAskGo);
+    areaBar.appendChild(areaAsk);
+    body.appendChild(areaBar);
+    areaAsk.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var words = areaAskIn.value.replace(/^\s+|\s+$/g, "");
+      if (!words) { areaAskIn.focus(); return; }
+      var a = areaSel;
+      if (!a) return;
+      stopDictation();
+      areaAskIn.value = "";
+      clearArea();
+      canvas.focus({ preventScroll: true });
+      pictureInArea(a, words);
+    });
+    // Keys in the bar are the bar's (a letter typed in the box must not pick a board tool); Esc closes it.
+    areaBar.addEventListener("keydown", function (e) {
+      e.stopPropagation();
+      if (e.key === "Escape") { clearArea(); canvas.focus({ preventScroll: true }); }
+    });
+    function areaEsc(e) { if (e.key === "Escape" && areaSel) clearArea(); }
+    function openAreaAsk() {
+      areaAsk.hidden = false;
+      positionAreaBar();
+      areaAskIn.focus({ preventScroll: true });
+    }
+    // What the bar offers follows what is inside the area now: cards moved in or out after it
+    // was marked change it (writeNow() calls this once each change to the board settles).
+    function paintAreaBar() {
+      var a = areaSel;
+      if (!a) return;
+      var inside = cardsInArea(a);
+      var pics = inside.filter(isPicture);
+      areaTitle.textContent = AREA_NAME[a.shape] || "Area";
+      areaMergeBtn.hidden = pics.length < 2;
+      areaMergeBtn.lastChild.textContent = "Merge the " + pics.length + " pictures";
+      areaPickBtn.hidden = !inside.length;
+      areaPickBtn.lastChild.textContent = inside.length === 1 ? "Select the card inside" : "Select the " + inside.length + " cards inside";
+    }
+    function showAreaBar() {
+      if (!areaSel) return;
+      paintAreaBar();
+      areaAsk.hidden = true;
+      if (areaBar.hidden) document.addEventListener("keydown", areaEsc);
+      areaBar.hidden = false;
+      positionAreaBar();
+    }
+    function hideAreaBar() {
+      if (areaBar.hidden) return;
+      stopDictation();
+      areaBar.hidden = true;
+      document.removeEventListener("keydown", areaEsc);
+    }
+    function clearArea() {
+      areaSel = null;
+      paintArea();
+      hideAreaBar();
+    }
+    // Under the area (above it when there is no room below), inside what is on screen.
+    function positionAreaBar() {
+      if (!areaSel || areaBar.hidden) return;
+      var a = areaSel;
+      var cr = canvas.getBoundingClientRect(), br = body.getBoundingClientRect();
+      var seen = seenBody();
+      var x = a.x * view.z + view.x + (cr.left - br.left);
+      var right = (a.x + a.w) * view.z + view.x + (cr.left - br.left);
+      var top = a.y * view.z + view.y + (cr.top - br.top);
+      var bottom = (a.y + a.h) * view.z + view.y + (cr.top - br.top);
+      var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
+      var maxR = br.width - 12;
+      // Measured from the left edge: where it sat last time would squeeze its width.
+      areaBar.style.left = "0px";
+      areaBar.style.maxWidth = "";
+      var bh = areaBar.offsetHeight || 48;
+      // Never over the zoom bar at the board's foot (nor the page's own button in the corner below it).
+      var zr = zoom.offsetParent ? zoom.getBoundingClientRect() : null;
+      var floor = zr && zr.top - br.top < seen.bottom ? zr.top - br.top : seen.bottom;
+      var y = bottom + 10;
+      if (y + bh > floor - 8) {
+        if (top - bh - 10 >= seen.top + 8) y = top - bh - 10;
+        else if (!phone()) {
+          // No room above it or below it (a tall area in a short window): beside it, so it
+          // covers none of what was marked, its buttons in as many rows as that takes.
+          var roomR = maxR - (right + 10), roomL = x - 10 - minX;
+          var room = Math.max(roomR, roomL);
+          if (room >= 260) {
+            areaBar.style.maxWidth = Math.floor(room) + "px";
+            if (areaBar.offsetHeight <= floor - seen.top - 16) {
+              x = roomR >= roomL ? right + 10 : x - 10 - areaBar.offsetWidth;
+              y = Math.max(top, seen.top + 8);
+            } else areaBar.style.maxWidth = "";   // too tall beside it as well: back over its foot
+            bh = areaBar.offsetHeight;
+          }
+        }
+      }
+      areaBar.style.left = clamp(x, minX, Math.max(minX, maxR - areaBar.offsetWidth)) + "px";
+      areaBar.style.top = clamp(y, seen.top + 8, Math.max(seen.top + 8, floor - bh - 8)) + "px";
+    }
+
+    // ── A picture made to fill the marked area ───────────────────────────────
+    // The picture maker makes it from the words; it is then cut to the area's shape (an
+    // ellipse or a lasso shape keeps only what is inside, the rest see-through), saved to
+    // the Library, and put on the board where the area was, as wide as the area.
+    function pictureInArea(a, words) {
+      if (state.cards.length >= MAX_CARDS) { say("The board is full — remove a few cards first."); return Promise.resolve({ ok: false, note: "The board is full — remove a few cards first." }); }
+      var shape = { shape: a.shape, x: a.x, y: a.y, w: a.w, h: a.h, pts: a.pts ? a.pts.slice() : null };
+      var wide = shape.w / Math.max(1, shape.h);
+      snapshot();
+      var c = addCard({ kind: "image", title: words.slice(0, 80), body: "Making the picture…", state: "running", contentType: "image/png", user: true, exact: true },
+        { x: Math.round(shape.x), y: Math.round(shape.y), exact: true }, true);
+      if (!c) return Promise.resolve({ ok: false, note: "The board is full — remove a few cards first." });
+      c.w = Math.round(clamp(shape.w, 160, 1600));
+      fillCard(nodes[c.id], c);
+      persist();
+      say("Making the picture…", 4000);
+      var frame = wide > 1.25 ? "a wide picture, about " + (wide > 1.6 ? "16:9" : "4:3") + ", landscape" : wide < 0.8 ? "a tall picture, about " + (wide < 0.62 ? "9:16" : "3:4") + ", portrait" : "a square picture";
+      var prompt = words + "\n\nMake it " + frame + (shape.shape === "ellipse" ? ", with the subject in the middle (it is shown in an oval)" : "") + ".";
+      return fetch("/api/buzzy/art", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "render", prompt: prompt }),
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.j || !res.j.image || !res.j.image.url) throw new Error((res.j && res.j.error) || "The picture maker didn't answer.");
+          var made = res.j.image.url;
+          return loadPicture(made).then(function (img) { return cutToArea(img, shape); }).then(function (blob) {
+            return uploadBlob(blob, "picture-" + shape.shape + (blob.type === "image/jpeg" ? ".jpg" : ".png")).then(function (u) { return { url: u, type: blob.type }; });
+          }).catch(function () { return { url: made, type: "" }; });     // couldn't cut or keep it: the picture as it came
+        })
+        .then(function (got) {
+          var cur = cardById(c.id);
+          if (!cur) return { ok: true, note: "The picture is in your Library." };
+          cur.url = got.url;
+          if (got.type) cur.contentType = got.type;
+          cur.state = "";
+          cur.body = "";
+          if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+          persist();
+          reveal(cur);
+          return { ok: true, note: "The picture is on the board, in the area you marked." };
+        })
+        .catch(function (err) {
+          var cur = cardById(c.id);
+          var why = String((err && err.message) || "The picture couldn't be made.");
+          if (cur) { cur.state = "failed"; cur.err = why.slice(0, 160); cur.body = ""; if (nodes[cur.id]) fillCard(nodes[cur.id], cur); persist(); }
+          say(why, 5000);
+          return { ok: false, note: why };
+        });
+    }
+    // The picture cut to the area: filled to its size (cropped, never squashed), and
+    // see-through outside an ellipse or a lasso shape. At most 2048 pixels on the long side.
+    function cutToArea(img, a) {
+      var long = Math.min(2048, Math.max(img.naturalWidth || 1024, img.naturalHeight || 1024));
+      var k = long / Math.max(a.w, a.h);
+      var W = Math.max(1, Math.round(a.w * k)), H = Math.max(1, Math.round(a.h * k));
+      var cv = document.createElement("canvas");
+      cv.width = W; cv.height = H;
+      var g = cv.getContext("2d");
+      if (!g) return Promise.reject(new Error("canvas"));
+      if (a.shape !== "rect") {
+        var path = new Path2D(areaPath({ shape: a.shape, x: 0, y: 0, w: W, h: H, pts: a.pts ? a.pts.map(function (p) { return [(p[0] - a.x) * k, (p[1] - a.y) * k]; }) : null }, 0, 0));
+        g.clip(path);
+      }
+      var iw = img.naturalWidth || W, ih = img.naturalHeight || H;
+      var s = Math.max(W / iw, H / ih);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+      // A rectangle has nothing see-through: a JPEG is a tenth of the size.
+      return a.shape === "rect" ? canvasBlob(cv, "image/jpeg", 0.92) : canvasBlob(cv, "image/png");
+    }
+
+    // ── Merge pictures into one 4K picture (owner, 2026-12-05) ───────────────
+    // "To position 4 images together and merge them together into one 4K image by just
+    // moving them together… they say, okay, I'd like you to make that into one bigger
+    // image." Asked in words (boardPilot.ts "merge"), with Merge on the selection bar, or
+    // in a marked area. The pictures are joined the way they sit on the board: rows from
+    // top to bottom, left to right in each row, each row scaled to one height so nothing is
+    // cut off and no gap is left, 3840 pixels across (or 3840 tall, for a tall layout). The
+    // new picture goes beside them and into the Library; the pictures it came from stay.
+    var MERGE_PX = 3840, MERGE_MAX = 16;
+    var merging = false;
+    var lastMoved = { ids: [], at: 0 };    // the cards the person moved last (pictures put together)
+    function isPicture(c) { return !!c && kindOf(c) === "image" && !!c.url && c.state !== "running" && c.state !== "failed"; }
+    // A card's edges on the board (not boxOf, further down, which gives x, y, w, h).
+    function edgesOf(c) {
+      var n = nodes[c.id];
+      return { x1: c.x, y1: c.y, x2: c.x + (n ? n.offsetWidth : 240), y2: c.y + (n ? n.offsetHeight : 240) };
+    }
+    // The pictures in rows, top to bottom, each row left to right.
+    function rowsOf(list) {
+      var items = list.map(function (c) { var b = edgesOf(c); return { c: c, cx: (b.x1 + b.x2) / 2, cy: (b.y1 + b.y2) / 2, h: b.y2 - b.y1 }; });
+      items.sort(function (p, q) { return p.cy - q.cy; });
+      var rows = [];
+      items.forEach(function (it) {
+        var row = rows[rows.length - 1];
+        if (row && Math.abs(it.cy - row.cy) < Math.min(it.h, row.h) / 2) {
+          row.items.push(it);
+          row.cy = row.items.reduce(function (s, x) { return s + x.cy; }, 0) / row.items.length;
+          row.h = Math.max(row.h, it.h);
+        } else rows.push({ cy: it.cy, h: it.h, items: [it] });
+      });
+      return rows.map(function (r) { return r.items.sort(function (p, q) { return p.cx - q.cx; }).map(function (it) { return it.c; }); });
+    }
+    // Where each picture goes in the merged one.
+    function mergeLayout(rows, imgs) {
+      function aspect(c) { var im = imgs[c.id]; return (im.naturalWidth || 1) / Math.max(1, im.naturalHeight || 1); }
+      var sums = rows.map(function (r) { return r.reduce(function (s, c) { return s + aspect(c); }, 0); });
+      var tall = sums.reduce(function (s, a) { return s + MERGE_PX / a; }, 0);
+      var W = tall > MERGE_PX ? Math.max(1, Math.round(MERGE_PX * MERGE_PX / tall)) : MERGE_PX;
+      var parts = [], y = 0;
+      rows.forEach(function (r, i) {
+        var h = Math.max(1, Math.round(W / sums[i])), x = 0;
+        r.forEach(function (c, j) {
+          var w = j === r.length - 1 ? W - x : Math.max(1, Math.round(aspect(c) * h));
+          parts.push({ id: c.id, x: x, y: y, w: w, h: h });
+          x += w;
+        });
+        y += h;
+      });
+      return { w: W, h: y, parts: parts };
+    }
+    function loadPicture(url) {
+      return new Promise(function (resolve, reject) {
+        var img = new Image();
+        var abs;
+        try { abs = new URL(url, location.href); } catch (_) { reject(new Error("load")); return; }
+        if (abs.origin !== location.origin) img.crossOrigin = "anonymous";
+        // A picture that never arrives must not hold up merging for good: 30 seconds, then it fails.
+        var late = setTimeout(function () { reject(new Error("load")); img.src = ""; }, 30000);
+        img.onload = function () { clearTimeout(late); resolve(img); };
+        img.onerror = function () { clearTimeout(late); reject(new Error("load")); };
+        img.src = abs.href;
+      });
+    }
+    function canvasBlob(cv, type, quality) {
+      return new Promise(function (resolve, reject) {
+        try { cv.toBlob(function (b) { if (b) resolve(b); else reject(new Error("encode")); }, type, quality); }
+        catch (_) { reject(new Error("tainted")); }    // a picture from another website the browser won't let us read
+      });
+    }
+    // A finished picture into the Library, like a file attached from the computer.
+    function uploadBlob(blob, name) {
+      return fetch("/api/buzzy/assets", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": blob.type || "application/octet-stream", "x-bz-path": String(name).replace(/[^\x20-\x7E]/g, "_").slice(0, 380) },
+        body: blob,
+      }).then(function (r) { return r.json().catch(function () { return { ok: false, error: "status " + r.status }; }); })
+        .then(function (j) {
+          if (!j || !j.ok || !j.id) throw new Error("save:" + ((j && j.error) || "it wasn't accepted"));
+          return "/api/buzzy/assets/" + encodeURIComponent(j.id);
+        });
+    }
+    // Pictures sitting together on the board: each group holds pictures that touch or
+    // nearly touch (within 80), and has at least two.
+    function pictureGroups() {
+      var pics = state.cards.filter(isPicture);
+      var gap = 80;
+      function near(p, q) {
+        var A = edgesOf(p), B = edgesOf(q);
+        return A.x1 - gap < B.x2 && B.x1 - gap < A.x2 && A.y1 - gap < B.y2 && B.y1 - gap < A.y2;
+      }
+      var seen = {}, groups = [];
+      pics.forEach(function (p) {
+        if (seen[p.id]) return;
+        var g = [p];
+        seen[p.id] = true;
+        for (var i = 0; i < g.length; i++) pics.forEach(function (q) { if (!seen[q.id] && near(g[i], q)) { seen[q.id] = true; g.push(q); } });
+        if (g.length > 1) groups.push(g);
+      });
+      return groups;
+    }
+    // "that", "these", "them": the pictures selected, else those in the marked area, else
+    // the group of pictures the person pointed at, moved last, or has in front of them.
+    function picturesMeant() {
+      var sel = state.cards.filter(function (c) { return selected[c.id] && isPicture(c); });
+      if (sel.length >= 2) return sel;
+      if (areaSel) {
+        var inside = cardsInArea(areaSel).filter(isPicture);
+        if (inside.length >= 2) return inside;
+      }
+      var groups = pictureGroups();
+      if (groups.length <= 1) return groups[0] || [];
+      var f = focusCard();
+      var hit = f ? groups.filter(function (g) { return g.indexOf(f) >= 0; })[0] : null;
+      if (hit) return hit;
+      if (Date.now() - lastMoved.at < 10 * 60000) {
+        hit = groups.filter(function (g) { return g.some(function (c) { return lastMoved.ids.indexOf(c.id) >= 0; }); })[0];
+        if (hit) return hit;
+      }
+      var r = canvas.getBoundingClientRect(), oa = openArea();
+      var mid = toWorld(r.left + oa.x + oa.w / 2, r.top + oa.y + oa.h / 2);
+      function far(g) { var b = bounds(g); return Math.hypot((b.x1 + b.x2) / 2 - mid.x, (b.y1 + b.y2) / 2 - mid.y); }
+      return groups.slice().sort(function (p, q) { return far(p) - far(q); })[0];
+    }
+    function mergePictures(list) {
+      list = (list || []).filter(isPicture);
+      var no = function (note) { say(note, 5200); return Promise.resolve({ ok: false, note: note }); };
+      if (list.length < 2) return no(list.length ? "Put at least two pictures together first, then merge them." : "There are no pictures to merge there. Put two or more pictures next to each other first.");
+      if (list.length > MERGE_MAX) return no("That's " + list.length + " pictures: merge up to " + MERGE_MAX + " at a time.");
+      if (merging) return no("Still merging the last pictures. One moment.");
+      if (state.cards.length >= MAX_CARDS) return no("The board is full — remove a few cards first.");
+      var rows = rowsOf(list);
+      var b = bounds(list);
+      merging = true;
+      lightUp(list);
+      say("Merging " + list.length + " pictures into one 4K picture…", 8000);
+      return Promise.all(list.map(function (c) {
+        return loadPicture(c.url).then(function (img) { return { id: c.id, img: img }; }, function () { throw new Error("load:" + nameOf(c)); });
+      })).then(function (got) {
+        var imgs = {};
+        got.forEach(function (x) { imgs[x.id] = x.img; });
+        var lay = mergeLayout(rows, imgs);
+        var cv = document.createElement("canvas");
+        cv.width = lay.w;
+        cv.height = lay.h;
+        var g = cv.getContext("2d");
+        if (!g) throw new Error("canvas");
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, lay.w, lay.h);
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = "high";
+        lay.parts.forEach(function (p) { g.drawImage(imgs[p.id], p.x, p.y, p.w, p.h); });
+        return canvasBlob(cv, "image/jpeg", 0.92).then(function (blob) {
+          return uploadBlob(blob, "merged-picture-" + lay.w + "x" + lay.h + ".jpg").then(function (url) { return { url: url, lay: lay }; });
+        });
+      }).then(function (r) {
+        merging = false;
+        if (gone || !root.isConnected) return { ok: true, note: "Merged. The new picture is in your Library." };
+        var w = Math.round(clamp(b.x2 - b.x1, 320, 960));
+        var h = Math.round(w * r.lay.h / r.lay.w) + 44;
+        // A clear gap from the pictures it was made from, so it never counts as one of their group.
+        var spot = freeSpot(b.x2 + COL_GAP, b.y1, w, h);
+        snapshot();
+        var c = addCard({ kind: "image", title: "Merged picture (4K)", url: r.url, contentType: "image/jpeg", exact: true }, { x: spot.x, y: spot.y, exact: true }, true);
+        if (!c) return no("The board is full, so the merged picture is only in your Library. Remove a few cards to put it on the board.");
+        c.w = w;
+        fillCard(nodes[c.id], c);
+        persist();
+        selectOnly([c]);
+        reveal(c);
+        var note = "Merged " + list.length + " pictures into one 4K picture (" + r.lay.w + " × " + r.lay.h + " pixels). It's next to them on the board and in your Library.";
+        say(note, 6000);
+        return { ok: true, note: note };
+      }).catch(function (err) {
+        merging = false;
+        var m = String((err && err.message) || "");
+        var note = /^load:/.test(m) ? "Couldn't open the picture " + m.slice(5) + ", so nothing was merged."
+          : m === "tainted" ? "One of the pictures comes from another website that doesn't allow it to be copied, so they can't be merged."
+          : /^save:/.test(m) ? "The merged picture couldn't be saved to your Library: " + m.slice(5)
+          : "Couldn't merge the pictures. Try again in a moment.";
+        say(note, 6000);
+        return { ok: false, note: note };
+      });
+    }
 
     // ── Pointer: cards ───────────────────────────────────────────────────
     // A drag follows the one pointer that started it (on a touch screen a second finger
@@ -3496,7 +4401,7 @@
     }
     function wireCard(n, c) {
       n.addEventListener("pointerdown", function (e) {
-        if (e.button !== 0 || spaceDown || tool === "hand") return; // the board pans
+        if (e.button !== 0 || spaceDown || tool === "hand" || AREA_TOOLS[tool] || tool === "zoom") return; // the board's: it pans, marks an area or zooms
         if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
         e.stopPropagation();
         var handle = e.target.closest ? e.target.closest(".wb-handle") : null;
@@ -3548,7 +4453,11 @@
         var upm = function () {
           n.classList.remove("wb-moving");
           selbar.classList.remove("wb-quiet");
-          if (moved) persist();
+          if (moved) {
+            persist();
+            // Pictures just put together are what "make that into one picture" means.
+            lastMoved = { ids: orig.map(function (o) { return o.c.id; }), at: Date.now() };
+          }
         };
         var moveDrag = follow(n, e.pointerId, mv, upm, function () {
           // Taken back: every card where it was, and the selection as it was.
@@ -3588,9 +4497,11 @@
       if (NODE_KINDS[k]) { openNode(c); return; }
       editor = el("form", "wb-editor");
       editor.setAttribute("role", "dialog");
-      editor.setAttribute("aria-label", "Edit " + (KIND_LABEL[k] || "card"));
+      var words = k === "note" && (c.style === "text" || c.style === "heading") ? c.style : "";
+      var label = words === "heading" ? "Heading" : words === "text" ? "Text" : (KIND_LABEL[k] || "card");
+      editor.setAttribute("aria-label", "Edit " + label);
       var h = el("div", "wb-ed-head");
-      h.appendChild(el("strong", null, "Edit " + (KIND_LABEL[k] || "card").toLowerCase()));
+      h.appendChild(el("strong", null, "Edit " + label.toLowerCase()));
       var x = el("button", "wb-btn", "Close");
       x.type = "button";
       h.appendChild(x);
@@ -3611,13 +4522,16 @@
         roleOf(k) === "output" ? "What you want to have at the end — the finished thing." : "Anything.";
       b.setAttribute("aria-label", "Text");
       if (k === "area") { b.hidden = true; t.placeholder = "Name this area"; }
+      // A heading is its title alone; text is its words alone.
+      if (words === "heading") { b.hidden = true; t.placeholder = "The heading"; t.setAttribute("aria-label", "Heading"); }
+      if (words === "text") { t.hidden = true; b.placeholder = "Write here."; }
       editor.appendChild(b);
       var row = el("div", "wb-ed-row");
       var go = el("button", "wb-selbtn wb-primary", "Save");
       go.type = "submit";
       row.appendChild(go);
       // Speak: what you say goes into the field you were in (owner, 2026-11-20).
-      var lastField = c.body || k === "sketch" || k === "skill" || k === "note" || k === "person" || k === "agent" ? b : t;
+      var lastField = words === "heading" ? t : words === "text" || c.body || k === "sketch" || k === "skill" || k === "note" || k === "person" || k === "agent" ? b : t;
       t.addEventListener("focus", function () { lastField = t; });
       b.addEventListener("focus", function () { lastField = b; });
       var speak = el("button", "wb-selbtn wb-ed-speak");
@@ -3655,7 +4569,7 @@
       var minE = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
       editor.style.left = clamp(r.right - br.left + 12, minE, Math.max(minE, br.width - 340)) + "px";
       editor.style.top = clamp(r.top - br.top, 8, Math.max(8, br.height - 320)) + "px";
-      (c.body ? b : t).focus();
+      (words === "heading" ? t : words === "text" || c.body ? b : t).focus();
     }
     function closeEditor(keepId) {
       stopDictation();
@@ -4153,14 +5067,28 @@
 
     // ── Pointer: the board itself (pan, box-select, place a new card) ────────
     var spaceDown = false;
+    // A tool is taken up: its group's button on the rail is lit and remembers it (the next
+    // press of that button takes it up again). "sketch:marker" is the Draw tool with the
+    // marker as the pen a new drawing starts with.
     function setTool(t) {
+      t = String(t || "select");
+      if (/^sketch:/.test(t)) { sketchPen = t.slice(7) || "pen"; t = "sketch"; }
+      if (!toolInfo[t] && t !== "sketch") t = "select";
       tool = t;
+      var id = t === "sketch" ? "sketch:" + sketchPen : t;
+      var g = groupOf[id];
+      if (g && toolInfo[id][4] !== "act") { current[g.id] = id; paintRailBtn(g.id); }
       Object.keys(toolBtns).forEach(function (k) {
-        toolBtns[k].classList.toggle("on", k === t);
-        toolBtns[k].setAttribute("aria-pressed", k === t ? "true" : "false");
+        if (k === "upload") return;          // Attach a file is a card, not a tool: lit while it is open
+        var on = !!g && k === g.id;
+        toolBtns[k].classList.toggle("on", on);
+        toolBtns[k].setAttribute("aria-pressed", on ? "true" : "false");
       });
-      canvas.classList.toggle("wb-hand", t === "hand");
-      canvas.classList.toggle("wb-placing", t === "note" || t === "agent" || t === "skill" || t === "output" || t === "person" || t === "sketch" || t === "browser");
+      canvas.classList.toggle("wb-hand", t === "hand" || spaceDown);
+      canvas.classList.toggle("wb-zoomtool", t === "zoom");
+      canvas.classList.toggle("wb-areatool", !!AREA_TOOLS[t]);
+      canvas.classList.toggle("wb-placing", !!PLACING[t]);
+      paintFly();
     }
     setTool("select");
 
@@ -4227,16 +5155,25 @@
     }, true);
 
     canvas.addEventListener("pointerdown", function (e) {
-      if (e.target.closest && (e.target.closest(".wb-card") || e.target.closest(".wb-hit") || e.target.closest(".wb-lost"))) return;
+      // The hand (or Space, or the middle button) moves the board from anywhere on it, the
+      // cards included (owner, 2026-12-05: "the hand tool should allow people to move around
+      // the board"); every other tool leaves a press on a card to the card.
+      var pan = e.button === 1 || spaceDown || tool === "hand";
+      // An area or the zoom tool works over the cards too: it never moves one.
+      var overAll = pan || (e.button === 0 && (!!AREA_TOOLS[tool] || tool === "zoom"));
+      if (e.target.closest && e.target.closest(".wb-lost")) return;
+      if (!overAll && e.target.closest && (e.target.closest(".wb-card") || e.target.closest(".wb-hit"))) return;
       canvas.focus({ preventScroll: true });
       stopDrawing();
       // Nothing closes on a click outside it (owner, 2026-11-21): the editor stays until
       // Esc or its Close, so what was typed in it is only ever lost on purpose.
-      var pan = e.button === 1 || spaceDown || tool === "hand";
       if (e.button !== 0 && e.button !== 1) return;
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
+      // A tool put to work on the board is a tool chosen: its options beside the rail close.
+      closeFly();
       if (pan) {
+        stopGlide();
         var sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y;
         canvas.classList.add("wb-panning");
         steer();
@@ -4248,25 +5185,38 @@
         follow(canvas, e.pointerId, mv, up, function () { canvas.classList.remove("wb-panning"); });
         return;
       }
+      // The zoom tool: a click zooms in there, Alt/Option + click zooms out.
+      if (tool === "zoom") {
+        steer();
+        zoomAt(e.clientX, e.clientY, view.z * (e.altKey ? 1 / 1.5 : 1.5));
+        return;
+      }
+      // An area tool: drag out a rectangle, an ellipse or any shape, then act on it.
+      if (AREA_TOOLS[tool]) { startArea(e); return; }
       if (tool === "sketch") {
         var sp = toWorld(e.clientX, e.clientY);
         setTool("select");
         addSketch({ x: sp.x - 40, y: sp.y - 30 });
         return;
       }
-      if (tool === "browser") {
+      if (tool === "browser" || tool === "api") {
         var gp = toWorld(e.clientX, e.clientY);
+        var nodeKind = tool;
         setTool("select");
-        addNode("browser", { x: gp.x - 110, y: gp.y - 40 });
+        addNode(nodeKind, { x: gp.x - 110, y: gp.y - 40 });
         return;
       }
-      if (tool === "note" || tool === "agent" || tool === "skill" || tool === "output" || tool === "person") {
+      if (tool === "note" || tool === "text" || tool === "heading" || tool === "agent" || tool === "skill" || tool === "output" || tool === "person") {
         var p = toWorld(e.clientX, e.clientY);
+        var words = tool === "text" || tool === "heading";
         var made = addCard({
-          kind: tool === "output" ? "document" : tool,
-          title: tool === "agent" ? "Core identity" : tool === "person" ? "Who it serves" : tool === "skill" ? "New skill" : tool === "output" ? "End result" : "Note",
+          kind: tool === "output" ? "document" : words ? "note" : tool,
+          style: words ? tool : "",
+          title: tool === "agent" ? "Core identity" : tool === "person" ? "Who it serves" : tool === "skill" ? "New skill" : tool === "output" ? "End result" :
+            tool === "heading" ? "" : tool === "text" ? "Text" : "Note",
           user: true,
-        }, { x: p.x - 90, y: p.y - 30 });
+          exact: words,
+        }, words ? { x: p.x - 8, y: p.y - (tool === "heading" ? 26 : 16) } : { x: p.x - 90, y: p.y - 30 });
         setTool("select");
         if (made) { select(made.id, false); openEditor(made); }
         return;
@@ -4314,10 +5264,48 @@
       }
       e.preventDefault();
       steer();
-      view.x -= e.deltaX; view.y -= e.deltaY;
-      applyView();
-      persist();
+      wheelPan(e);
     }, { passive: false });
+    // ── The wheel moves the board gently ──────────────────────────────────
+    // Owner, 2026-12-05: "I feel the board is too sensitive. When I scroll up and down, it
+    // goes so fast." A mouse wheel's notch (100 pixels or more a click, or lines in Firefox)
+    // threw the board its whole step at once. Now a notch moves it 60% as far, gliding there
+    // over a few frames, and a fast spin can't fling it more than 240 pixels a click. A
+    // trackpad's small steps still follow the fingers one for one.
+    var WHEEL_NOTCH = 0.6;
+    var wheelGlide = { x: 0, y: 0, ask: 0 };
+    var calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    function wheelPan(e) {
+      var k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(200, canvas.clientHeight * 0.8) : 1;
+      var dx = (Number(e.deltaX) || 0) * k, dy = (Number(e.deltaY) || 0) * k;
+      var notch = e.deltaMode !== 0 || Math.abs(dx) >= 50 || Math.abs(dy) >= 50;
+      if (!notch) { stopGlide(); view.x -= dx; view.y -= dy; applyView(); persist(); return; }
+      dx = clamp(dx, -400, 400) * WHEEL_NOTCH;
+      dy = clamp(dy, -400, 400) * WHEEL_NOTCH;
+      if (calm || typeof requestAnimationFrame !== "function") { view.x -= dx; view.y -= dy; applyView(); persist(); return; }
+      wheelGlide.x += dx;
+      wheelGlide.y += dy;
+      if (!wheelGlide.ask) wheelGlide.ask = requestAnimationFrame(glideStep);
+    }
+    function glideStep() {
+      wheelGlide.ask = 0;
+      var sx = Math.abs(wheelGlide.x) < 1 ? wheelGlide.x : wheelGlide.x * 0.35;
+      var sy = Math.abs(wheelGlide.y) < 1 ? wheelGlide.y : wheelGlide.y * 0.35;
+      wheelGlide.x -= sx;
+      wheelGlide.y -= sy;
+      view.x -= sx;
+      view.y -= sy;
+      applyView();
+      if (Math.abs(wheelGlide.x) >= 0.5 || Math.abs(wheelGlide.y) >= 0.5) wheelGlide.ask = requestAnimationFrame(glideStep);
+      else { wheelGlide.x = 0; wheelGlide.y = 0; persist(); }
+    }
+    function stopGlide() {
+      if (!wheelGlide) return;   // a view set before the wheel's state is (while the board is built)
+      if (wheelGlide.ask) cancelAnimationFrame(wheelGlide.ask);
+      wheelGlide.ask = 0;
+      wheelGlide.x = 0;
+      wheelGlide.y = 0;
+    }
     // Zooming is the board's wherever the pointer is on it — the cards, the top bar
     // with the Talk box, the tools, the zoom buttons, a panel — and never the web
     // page's. A pinch (Ctrl/⌘ + scroll) over the top bar or the tools used to zoom the
@@ -4420,6 +5408,9 @@
       // there must never remove the selected card).
       if (a.closest && a.closest(".wb-editor, .wb-node-pop")) return;
       var mod = e.ctrlKey || e.metaKey;
+      // In an open tool list only a tool's letter reaches the board: Backspace or Delete there
+      // is not "remove the selected cards", and Ctrl/⌘ keys do nothing to the board.
+      if (fly.contains(a) && (mod || e.key === "Delete" || e.key === "Backspace")) return;
       if (e.key === " " && !spaceDown) { spaceDown = true; canvas.classList.add("wb-hand"); e.preventDefault(); return; }
       if (mod && (e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y") && pointerBusy) { e.preventDefault(); return; }
       if (mod && (e.key === "z" || e.key === "Z")) {
@@ -4434,7 +5425,7 @@
       if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); duplicateSelected(); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && drawing) { e.preventDefault(); return; }   // drawing: never removes the card
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
-      if (e.key === "Escape") { stopDrawing(); closeEditor(); closeMore(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
+      if (e.key === "Escape") { stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
       // Miro's keys: Alt/Option+1 fits everything, Alt/Option+2 zooms to the
       // selection, Ctrl/⌘+0 goes back to 100%, F1 lists the shortcuts.
       if ((e.altKey || e.shiftKey) && e.code === "Digit1") { e.preventDefault(); fit(); return; }
@@ -4460,10 +5451,13 @@
       }
       if (mod || e.altKey) return;
       var k = e.key.toLowerCase();
-      var map = { v: "select", h: "hand", n: "note", a: "agent", p: "person", k: "skill", e: "output", o: "output", d: "sketch", b: "browser" };
+      // Each tool's own letter takes it up without opening its group's options (Photoshop's way).
+      var map = { v: "select", m: "marquee", o: "ellipse", l: "lasso", h: "hand", z: "zoom", n: "note", t: e.shiftKey ? "heading" : "text",
+        a: "agent", p: "person", k: "skill", e: "output", b: "browser" };
       if (map[k]) { e.preventDefault(); setTool(map[k]); return; }
+      if (k === "d") { e.preventDefault(); setTool("sketch:" + sketchPen); return; }
+      if (k === "f") { e.preventDefault(); openFly("video"); return; }
       if (k === "u") { e.preventDefault(); openAttach(); return; }
-      if (k === "m") { e.preventDefault(); toggleMore(); return; }
       if (k === "+" || k === "=") { e.preventDefault(); zoomBy(1.25); return; }
       if (k === "-") { e.preventDefault(); zoomBy(1 / 1.25); return; }
     }
@@ -4835,11 +5829,25 @@
     var SKETCH_TOOLS = [["pen", "Pen"], ["marker", "Marker"], ["eraser", "Eraser"], ["line", "Line"], ["arrow", "Arrow"],
       ["rect", "Rectangle"], ["ellipse", "Ellipse"], ["text", "Text"]];
     var stripBtns = {};
+    // Pictures, like the Draw options beside the rail (each says its name when pointed at or
+    // read out): the strip fits in two rows instead of three.
+    var SK_ICON = { pen: "sketch", marker: "marker", eraser: "eraser", line: "line", arrow: "arrow", rect: "rect", ellipse: "ellipse", text: "text" };
     SKETCH_TOOLS.forEach(function (t) {
-      var b = el("button", "wb-sk-tool", t[1]);
+      var b = el("button", "wb-sk-tool");
       b.type = "button";
       b.setAttribute("data-sk", t[0]);
-      b.addEventListener("click", function () { if (drawing) { drawing.tool = t[0]; paintStrip(); } });
+      b.setAttribute("aria-label", t[1]);
+      b.title = t[1];
+      b.appendChild(icon(SK_ICON[t[0]]));
+      b.addEventListener("click", function () {
+        if (!drawing) return;
+        drawing.tool = t[0];
+        // The Draw button on the rail remembers it: the next drawing starts with it.
+        sketchPen = t[0];
+        current.draw = "sketch:" + t[0];
+        paintRailBtn("draw");
+        paintStrip();
+      });
       sketchStrip.appendChild(b);
       stripBtns[t[0]] = b;
     });
@@ -5038,7 +6046,10 @@
     }
     function paintStrip() {
       if (!drawing) return;
-      Object.keys(stripBtns).forEach(function (k) { stripBtns[k].classList.toggle("on", k === drawing.tool); });
+      Object.keys(stripBtns).forEach(function (k) {
+        stripBtns[k].classList.toggle("on", k === drawing.tool);
+        stripBtns[k].setAttribute("aria-pressed", k === drawing.tool ? "true" : "false");
+      });
       Array.prototype.forEach.call(sketchStrip.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("on", b.getAttribute("data-ink") === drawing.color); });
       Array.prototype.forEach.call(sketchStrip.querySelectorAll(".wb-sk-size"), function (b) { b.classList.toggle("on", b.getAttribute("data-size") === drawing.size); });
       positionStrip();
@@ -5050,11 +6061,17 @@
       var r = n.getBoundingClientRect(), br = body.getBoundingClientRect();
       var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
       sketchStrip.style.left = clamp(r.left - br.left, minX, Math.max(minX, br.width - sketchStrip.offsetWidth - 12)) + "px";
-      sketchStrip.style.top = clamp(r.top - br.top - sketchStrip.offsetHeight - 10, 8, Math.max(8, br.height - 60)) + "px";
+      // Above the drawing, else below it, and always where it can be seen whole: it used to
+      // sit under the board's top edge, cutting off the top of its buttons and their yellow
+      // rings (owner, 2026-12-05: "the yellow is cut off from the edge of the button").
+      var seen = seenBody(), sh = sketchStrip.offsetHeight || 48;
+      var above = r.top - br.top - sh - 10, below = r.bottom - br.top + 10;
+      var y = above >= seen.top + 8 ? above : below + sh <= seen.bottom - 8 ? below : seen.top + 8;
+      sketchStrip.style.top = clamp(y, seen.top + 8, Math.max(seen.top + 8, seen.bottom - sh - 8)) + "px";
     }
     function startDrawing(c) {
       if (drawing && drawing.card !== c) stopDrawing();
-      drawing = { card: c, tool: (drawing && drawing.tool) || "pen", color: (drawing && drawing.color) || INK[0], size: (drawing && drawing.size) || "m" };
+      drawing = { card: c, tool: (drawing && drawing.tool) || sketchPen || "pen", color: (drawing && drawing.color) || INK[0], size: (drawing && drawing.size) || "m" };
       selected = {}; selected[c.id] = true;
       paintSelection();
       fillCard(nodes[c.id], c);
@@ -5989,6 +7006,15 @@
           world.classList.add("wb-glide"); frame(r.cards, 2.5); setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
           lightUp(r.cards);
           return ok(r.cards.length === 1 ? "Here's " + nameOf(r.cards[0]) + ", bigger." : "Here they are, bigger.");
+        // "make that into one bigger image": the pictures put together become one 4K picture.
+        case "merge":
+          if (a.target) {
+            r = findCards(a.target);
+            list = withAreaContents(r.cards).filter(isPicture);
+            if (list.length < 2) return no(r.cards.length ? "Those aren't two or more pictures, so there's nothing to merge." : notFound(r, a.target));
+          } else list = picturesMeant();
+          if (list.length >= 2) bring(list);
+          return mergePictures(list);
         // Making cards
         case "note":
           c = made({ kind: "note", title: a.title || "Note", body: a.text || "", user: true });
@@ -6352,7 +7378,67 @@
       drawLinks();
       if (state.cards.length && (!state.viewSet || back.length || !anyInView())) { fit(); state.viewSet = true; }
     });
-    if (window.ResizeObserver) new ResizeObserver(function () { positionSelbar(); }).observe(canvas);
+    // The room the board has on screen changed (the window, or the page scrolled under it):
+    // the rail, what opens beside it, and the bars over the board stay where they can be seen.
+    var roomAsk = 0;
+    function onRoom() {
+      if (roomAsk || typeof requestAnimationFrame !== "function") return;
+      roomAsk = requestAnimationFrame(function () {
+        roomAsk = 0;
+        if (!root.isConnected) return;
+        fitRail();
+        placeFly();
+        clearGear();
+        positionSelbar();
+        positionStrip();
+        positionAreaBar();
+        checkLost();
+      });
+    }
+    // The page's settings gear is fixed in the window's bottom-right corner: with the board's
+    // foot scrolled down to the window's, it sat on the zoom bar's last button. While they
+    // would meet, the zoom bar steps left of it.
+    function clearGear() {
+      zoom.style.marginRight = "";
+      var g = document.getElementById("bzGear");
+      if (!g || !zoom.offsetParent) return;
+      var gr = g.getBoundingClientRect(), zr = zoom.getBoundingClientRect();
+      if (!gr.width || !gr.height) return;
+      if (gr.left < zr.right + 6 && gr.right > zr.left - 6 && gr.top < zr.bottom + 6 && gr.bottom > zr.top - 6) {
+        zoom.style.marginRight = Math.ceil(zr.right - gr.left + 8) + "px";
+      }
+    }
+    // A picture that finishes loading makes its card taller: the lines to it and the bars over
+    // the board follow. (Right after a merge, the bar sat over the new picture, placed while the
+    // card was still only its title.)
+    var grownAsk = 0;
+    function onGrown() {
+      if (grownAsk || typeof requestAnimationFrame !== "function") return;
+      grownAsk = requestAnimationFrame(function () {
+        grownAsk = 0;
+        if (!root.isConnected) return;
+        drawLinks();
+        positionSelbar();
+        positionAreaBar();
+      });
+    }
+    if (window.ResizeObserver) new ResizeObserver(onRoom).observe(canvas);
+    window.addEventListener("resize", onRoom);
+    window.addEventListener("scroll", onRoom, true);
+    // The rail always fits the board on screen (owner, 2026-12-05: "the pencil icon cannot be
+    // found because it's too far down… at least the main zoom for me"): it starts below the
+    // top of what is seen, and on a window too short for one column its buttons go into two.
+    function fitRail() {
+      if (phone()) { bar.style.top = ""; bar.style.removeProperty("--wb-rows"); bar.classList.remove("wb-cols"); return; }
+      var seen = seenBody();
+      var top = Math.max(12, Math.round(seen.top + 12));
+      bar.style.top = top + "px";
+      var n = bar.querySelectorAll(".wb-tool").length;
+      var rows = Math.max(2, Math.min(n, Math.floor((seen.bottom - top - 24) / 44)));
+      bar.style.setProperty("--wb-rows", String(rows));
+      bar.classList.toggle("wb-cols", rows < n);
+    }
+    fitRail();
 
     function pointerDown() { pointerBusy = true; }
     function pointerDone() { pointerBusy = false; }
@@ -6460,11 +7546,16 @@
         document.removeEventListener("dragend", dragFinished);
         document.removeEventListener("drop", dragFinished);
         document.removeEventListener("pointerdown", pressedOffBoard, true);
+        window.removeEventListener("resize", onRoom);
+        window.removeEventListener("scroll", onRoom, true);
+        document.removeEventListener("keydown", flyEsc);
+        document.removeEventListener("keydown", areaEsc);
         document.removeEventListener("visibilitychange", onVisibility);
         window.removeEventListener("pagehide", leaving);
         window.removeEventListener("pointerup", pointerDone, true);
         window.removeEventListener("pointercancel", pointerDone, true);
         stopBuild();   // folded away mid-build: what is up is saved now, nothing more arrives
+        stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
         writeNow();
         gone = true;
         if (eng.live && eng.live.state === state) eng.live = null;

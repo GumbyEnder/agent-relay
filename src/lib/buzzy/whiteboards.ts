@@ -84,7 +84,10 @@ const CARD_FIELDS: Record<string, Field> = {
   shareAt: { kind: "text", max: 40 },
   // A drawing (kind "sketch"): its marks, as small vectors (whiteboard.js marksOf).
   drawing: { kind: "text", max: 150_000 },
-  // A node from "More" (kind "api" or "browser"): its details as JSON text. cleanCard
+  // Words on the board with no card around them (a note from the Text tools: "text" or
+  // "heading", whiteboard.js fillWords). w above is also a picture's width (a merged one).
+  style: { kind: "text", max: 16 },
+  // A node (kind "api" or "browser", from the Agent tools): its details as JSON text. cleanCard
   // re-checks it (boardNodes.ts) and keeps no key, token or password.
   node: { kind: "text", max: NODE_TEXT_MAX },
 };

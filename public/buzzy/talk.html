@@ -9169,22 +9169,37 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 (function () {
   // Dictation is now the #micBtn control (talk → listen → respond), wired in
   // initVoice(). This block only handles draft notifications.
-  if ("Notification" in window && Notification.permission === "default") {
-    var askOnce = sessionStorage.getItem("bzNotifAsked");
-    if (!askOnce) {
-      sessionStorage.setItem("bzNotifAsked", "1");
-      Notification.requestPermission().then(function (perm) {
-        if (perm !== "granted") return;
-        fetch("/api/buzzy/notifications", { credentials: "include" })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (d) {
-            if (d && d.ok && d.pendingDrafts > 0 && d.newest) {
-              new Notification("BeeZilla: " + d.pendingDrafts + " draft" + (d.pendingDrafts === 1 ? "" : "s") + " waiting", { body: d.newest.title });
-            }
-          }).catch(function () {});
-      });
-    }
+  // Owner, 2026-12-05: "I'd like the notification pop-up to only happen after you
+  // do something rather than before." So the browser's permission prompt is never
+  // asked on page load; it is asked once, from inside the first real gesture:
+  // pressing Talk (#micBtn), pressing Send (#chatSend) or Enter in #chatInput.
+  // Capture-phase listeners run synchronously, so it is still a user gesture.
+  var notifAsked = false;
+  function askNotifyAfterAction() {
+    if (notifAsked) return;
+    if (!("Notification" in window) || Notification.permission !== "default") return;
+    if (sessionStorage.getItem("bzNotifAsked")) return;
+    notifAsked = true;
+    sessionStorage.setItem("bzNotifAsked", "1");
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") return;
+      fetch("/api/buzzy/notifications", { credentials: "include" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.ok && d.pendingDrafts > 0 && d.newest) {
+            new Notification("BeeZilla: " + d.pendingDrafts + " draft" + (d.pendingDrafts === 1 ? "" : "s") + " waiting", { body: d.newest.title });
+          }
+        }).catch(function () {});
+    });
   }
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (t && t.closest && t.closest("#micBtn, #chatSend")) askNotifyAfterAction();
+  }, true);
+  document.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (e.key === "Enter" && !e.shiftKey && t && t.id === "chatInput") askNotifyAfterAction();
+  }, true);
 })();
 </script>
 <script src="/buzzy/experts-data.js"></script>

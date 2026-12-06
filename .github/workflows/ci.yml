@@ -578,6 +578,41 @@ jobs:
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/digest-switch-server.log; fi
           exit "$probe_rc"
 
+      # The Idea Board's tools come in groups (select, hand, text, agent, draw, video, upload):
+      # a press on a rail button opens that group's list, every list fits on a laptop screen,
+      # the area tools mark a rectangle, ellipse or lasso and act on what is inside it, and
+      # four pictures pushed together become one 3840-wide picture, from the area bar or from
+      # the spoken board step. All of it is pointer, focus and layout behaviour over the built
+      # bytes, so Chromium against the built server is the only honest check. The art service
+      # is stubbed inside the probe, so no model is needed.
+      - name: Probe — the board tools come in groups, area tools act inside, four pictures merge into one
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8260 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8260 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8260 \
+            BETTER_AUTH_SECRET=ci-board-tool-groups-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/board-tool-groups-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8260/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-board-tool-groups.mjs http://127.0.0.1:8260
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-tool-groups-server.log; fi
+          exit "$probe_rc"
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

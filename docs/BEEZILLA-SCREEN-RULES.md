@@ -319,10 +319,34 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
    the box touches, Ctrl/⌘ + A for all, Esc for none.
 4. A small floating bar over a selection holds what can be done with it — here
    Create recipe and Remove — and hides while you drag so it never blocks a neighbour.
-5. Single-letter tools: V select, H hand (a thumb and four fingers), N note, plus
-   BeeZilla's own A agent.md, K skill, E end result (what you want at the end; it was
-   called "output", which said nothing), U upload. Undo/redo, duplicate (Ctrl/⌘ + D),
-   arrow-key nudge.
+5. Tools come in groups, the way Photoshop's do (owner, 2026-12-05;
+   [decision](decisions/the-board-tools-come-in-groups.md)). The rail holds seven group
+   buttons: Select (V), Move the board (H), Text (N), Agent (A, the agent face), Draw (D),
+   Video (F), Attach a file (U). A small corner mark says a group has more tools.
+   Pressing a group takes up the tool last used in it and opens a panel of all its options
+   beside the rail. The options and their keys:
+   - Select: Select (V), Rectangle area (M), Ellipse area (O, Shift for a circle), Lasso area (L).
+   - Move the board: Hand (H, drags the board even over cards; Space does too), Zoom (Z; click
+     zooms in, Alt/Option + click zooms out), Fit everything (Alt/Option + 1, done at once).
+   - Text: Note (N), Text (T, words with no card around them), Heading (Shift + T, a big title).
+   - Agent: Core identity (A), Who it serves (P), Skill (K), Browser skill (B, the globe),
+     API skill (no key), End result (E; it was called "output", which said nothing).
+   - Draw: pen, marker, eraser, line, arrow, rectangle, ellipse, words on the drawing.
+   - Video: Make a video, Animate a picture, Add a video file (all done at once).
+   - Attach a file (U) opens the attach card as before.
+   Each tool's own letter takes it up without opening the panel; F opens the Video panel and
+   U opens Attach. The old "More nodes" button and its M key are gone. Undo/redo, duplicate
+   (Ctrl/⌘ + D), arrow-key nudge. A window too short for one column puts the rail in two,
+   so the last button is never below the edge.
+   A group's options panel is a menu: it closes when an option is chosen, with its X, with
+   Esc, when its group button is pressed again, or when the tool it gave is used on the
+   board. It never closes on a click outside it (it holds nothing typed, but the house rule
+   is the same everywhere: nothing closes on an outside click). The X is an icon-only
+   40px hexagon.
+   The area tools (Rectangle, Ellipse, Lasso) mark an area with marching ants and show a
+   small bar over it (Make a picture here, Merge the pictures (when it holds two or more), Select the cards inside, Draw
+   here, Write here, Make an area, and an X). Esc or the X takes the mark away; an outside
+   click does not.
 6. Connect by dragging from a card's handle to another card; lines are curved.
 7. A template comes from a selection ("Save as template"); in BeeZilla that is
    Create recipe, and Recipes runs it or puts it back on the board to change.

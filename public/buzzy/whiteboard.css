@@ -197,7 +197,7 @@
   justify-content: center;
   cursor: pointer;
 }
-.wb-tool:hover, .wb-tool:focus-visible { background: #262b33; color: #fff; outline: none; }
+.wb-tool:hover, .wb-tool:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #121418); color: #fff; outline: none; }
 .wb-tool.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 /* The key to press sits INSIDE the hexagon, under the icon: shapes.css cuts every tool into a
    hexagon, and the old bottom-right corner is cut away with it (owner, 2026-12-02: "the hexagonal
@@ -811,7 +811,10 @@
   min-height: 0; height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent;
   background: transparent; color: #e6e9ed; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
 }
-.wb-sk-tool:hover, .wb-sk-size:hover, .wb-sk-act:hover, .wb-sk-tool:focus-visible, .wb-sk-size:focus-visible, .wb-sk-act:focus-visible { background: #262b33; outline: none; }
+/* border-color too: Talk's page-wide button:hover gave these a 1px yellow edge, and the hexagon
+   cut it off at its points (owner, 2026-12-05: "in the hover state, the yellow is cut off from
+   the edge of the button"). */
+.wb-sk-tool:hover, .wb-sk-size:hover, .wb-sk-act:hover, .wb-sk-tool:focus-visible, .wb-sk-size:focus-visible, .wb-sk-act:focus-visible { background: #262b33; border-color: transparent; outline: none; }
 .wb-sk-tool.on, .wb-sk-size.on { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
 .wb-sk-swatches { display: inline-flex; gap: 3px; padding: 0 4px; }
 .wb-sk-ink { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #3a3f47; cursor: pointer; }
@@ -968,4 +971,166 @@
 .wb-attach-read:disabled { opacity: 0.45; cursor: default; }
 @media (max-width: 760px) {
   .wb-attach { width: auto; }
+}
+/* ── The tools in groups, like Photoshop's (whiteboard.js GROUPS; owner, 2026-12-05) ──────
+   One hexagon per group: pressing it takes up the group's tool and opens all its options
+   beside the rail (.wb-fly). On a window too short for one column the buttons go into two
+   (whiteboard.js fitRail sets --wb-rows), so the last of them is never below the edge. */
+@media (min-width: 761px) {
+  .wb-toolbar { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--wb-rows, 7), 40px); grid-auto-columns: 40px; }
+}
+/* A group with more tools in it wears a small corner mark, as in Photoshop. */
+.wb-tool[aria-haspopup="menu"]::after {
+  content: ""; position: absolute; right: 9px; bottom: 10px; width: 0; height: 0;
+  border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: 0.75; pointer-events: none;
+}
+.wb-tool.wb-open:not(.on) { background: #313741; color: #fff; }
+.wb-canvas.wb-areatool, .wb-canvas.wb-areatool .wb-card { cursor: crosshair; }
+.wb-canvas.wb-zoomtool, .wb-canvas.wb-zoomtool .wb-card { cursor: zoom-in; }
+.wb-canvas.wb-hand .wb-card { cursor: grab; }
+.wb-canvas.wb-panning .wb-card { cursor: grabbing; }
+
+/* A group's options, beside the rail. It closes with its X, Esc, the group's button, or a
+   choice; nothing is typed in it. */
+.wb-fly {
+  position: absolute;
+  z-index: 48;
+  width: min(340px, calc(100% - 90px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #d9dde3;
+  overflow: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wb-fly[hidden] { display: none; }
+.wb-fly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 6px; }
+.wb-fly-title { color: #eef1f4; font-size: 1.02rem; }
+.wb-fly-list { display: flex; flex-direction: column; gap: 4px; }
+.wb-fly-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding-block: 6px;
+  border: 0;
+  background: #1c2026;
+  color: #e6e9ed;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* Pointed at or reached by keys: a clear amber, not a shade of grey (an outline or an inset
+   ring would be cut at the hexagon's points, so the fill carries it). */
+.wb-fly-item:hover, .wb-fly-item:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #1c2026); color: #fff; outline: none; }
+.wb-fly-item:not(.on):hover .wb-fly-ico, .wb-fly-item:not(.on):focus-visible .wb-fly-ico { color: var(--ob-yellow); }
+.wb-fly-item.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-fly-ico { flex: 0 0 auto; width: 24px; height: 24px; }
+.wb-fly-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.wb-fly-txt strong { color: inherit; font-size: 1rem; }
+.wb-fly-txt span { color: #aab0b8; font-size: 0.82rem; line-height: 1.35; }
+.wb-fly-item:hover .wb-fly-txt span, .wb-fly-item:focus-visible .wb-fly-txt span { color: #d0d5db; }
+.wb-fly-item.on .wb-fly-txt span { color: #3b3200; }
+.wb-fly-key {
+  flex: 0 0 auto; padding: 4px 7px; border-radius: 6px; background: #2c313a; color: #f2f4f6;
+  font: 700 0.8rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wb-fly-item.on .wb-fly-key { background: rgba(0, 0, 0, 0.16); color: var(--bz-accent-ink); }
+/* The Draw group's options are a name each: two to a row. */
+.wb-fly-tight .wb-fly-list { display: grid; grid-template-columns: 1fr 1fr; }
+.wb-fly-tight .wb-fly-item { min-height: 46px; }
+/* A short window: the options' names alone (whiteboard.js fitFly), so none is out of sight. */
+.wb-fly-compact { gap: 6px; }
+.wb-fly-compact .wb-fly-txt span { display: none; }
+.wb-fly-compact .wb-fly-item { min-height: 42px; padding-block: 4px; }
+
+/* An exit: an X alone in its hexagon, 40px, the same on every pop-up of the board. */
+.wb-x {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: #262b33;
+  color: #f2f4f6;
+  cursor: pointer;
+}
+.wb-x:hover, .wb-x:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); outline: none; }
+.wb-x .wb-ico { width: 16px; height: 16px; stroke-width: 2.4; }
+
+/* ── A marked area (the Select group's area tools) and what can be done there ────────── */
+.wb-areasel { position: absolute; overflow: visible; pointer-events: none; z-index: 40; }
+.wb-areasel-under { fill: color-mix(in srgb, var(--bz-accent) 9%, transparent); stroke: rgba(0, 0, 0, 0.7); stroke-width: 4; vector-effect: non-scaling-stroke; }
+.wb-areasel-line { fill: none; stroke: var(--ob-yellow); stroke-width: 2; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; animation: wbAnts 0.9s linear infinite; }
+@keyframes wbAnts { to { stroke-dashoffset: -28; } }
+@media (prefers-reduced-motion: reduce) { .wb-areasel-line { animation: none; } }
+.wb-areabar {
+  position: absolute;
+  z-index: 47;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(780px, calc(100% - 90px));
+  padding: 6px 54px 6px 6px;      /* room on the right for its X */
+  border-radius: 12px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+.wb-areabar[hidden] { display: none; }
+.wb-areabar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; user-select: none; -webkit-user-select: none; }
+.wb-areabar-title { padding: 0 6px 0 8px; color: #eef1f4; font-size: 0.88rem; white-space: nowrap; }
+/* The X always at the top right, where exits are, however the buttons wrap. */
+.wb-areabar-x { position: absolute; top: 6px; right: 6px; }
+.wb-areaask { display: flex; align-items: center; gap: 6px; }
+.wb-areaask[hidden] { display: none; }
+.wb-areaask-in {
+  flex: 1 1 auto; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: 10px;
+  border: 1px solid #3a3f47; background: #0e1013; color: #eef1f4; font: inherit; font-size: 1rem;
+}
+.wb-areaask-in:focus { outline: none; border-color: var(--ob-yellow); }
+/* Its buttons keep their words on one line ("Make it" broke into "Make / it", squeezed). */
+.wb-areaask .wb-selbtn { flex: none; white-space: nowrap; }
+
+/* ── Words on the board: text and headings (the Text group) ─────────────────────────── */
+/* As wide as its words (a card at the board's edge was squeezed to 90px, and "Big title" stood
+   as "Big / titl / e"), wrapping only past 560px, and then between words. */
+.wb-card.wb-k-note.wb-words {
+  width: max-content; min-width: 90px; max-width: 560px; padding: 4px 10px;
+  background: transparent; border: 1px dashed transparent; box-shadow: none; color: #f2f2f2;
+}
+.wb-card.wb-words:hover { border-color: #4a515b; }
+.wb-card.wb-words.wb-on, .wb-card.wb-words:focus-visible { border: 1px solid var(--ob-yellow); box-shadow: none; }
+.wb-words-t { margin: 0; color: #f4f5f7; white-space: pre-wrap; overflow-wrap: break-word; }
+.wb-words-text .wb-words-t { font-size: 1.2rem; line-height: 1.45; font-weight: 500; }
+.wb-words-heading .wb-words-t { font-size: 2.2rem; line-height: 1.15; font-weight: 800; letter-spacing: -0.01em; }
+.wb-words-t.wb-empty { color: #9aa1aa; font-style: italic; font-size: 1rem; font-weight: 500; }
+
+/* A picture as wide as it was made (a merged picture, or one made to fill an area): all of it shows. */
+.wb-card.wb-k-image.wb-wide .wb-img { max-height: none; object-fit: contain; }
+
+/* The drawing strip's tools are pictures; the one in use is filled yellow (not an outline
+   that the strip's edge could cut). */
+.wb-sk-tool { width: 38px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.wb-sk-tool .wb-ico { width: 19px; height: 19px; }
+.wb-sk-tool.on, .wb-sk-size.on { border-color: transparent; background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-sk-tool.on:hover, .wb-sk-size.on:hover { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-sk-size, .wb-sk-act { height: 34px; }
+
+@media (max-width: 760px) {
+  .wb-fly { width: auto; }
+  .wb-areabar { left: 8px !important; right: 8px; max-width: none; }
+  .wb-tool[aria-haspopup="menu"]::after { right: 6px; bottom: 7px; border-left-width: 4px; border-bottom-width: 4px; }
 }

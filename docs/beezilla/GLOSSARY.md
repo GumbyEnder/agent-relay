@@ -54,6 +54,13 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **animation** | A looping GIF BeeZilla makes from one of the person's pictures by moving the picture's own parts (`docs/beezilla/ANIMATE.md`) | "video" (that is the video maker's) |
 | **image sequence** | An animation's frames, kept as one PNG sheet in the Library beside its GIF | "sprite sheet" in UI copy |
 | **holder** | A picture with an empty screen other pictures go into, like the blank BeeZilla head; kept as it is, never animated with the faces | "template", "frame" |
+| **tool group** | One button on the Idea Board's left rail that holds several tools, like Photoshop's: Select, Move the board, Text, Agent, Draw, Video, Attach a file. Pressing it takes up the last tool used and opens a panel of the others; the panel closes on a choice, its X, Esc or its button, never on an outside click (`docs/decisions/the-board-tools-come-in-groups.md`) | "toolbar", "menu" for the rail |
+| **area tools** | Rectangle area (M), Ellipse area (O) and Lasso area (L), in the Select group: mark a part of the board and do something in it, such as make a picture | "selection box" |
+| **area bar** | The small bar over a marked area: Make a picture here, Merge the pictures (when it holds two or more), Select the cards inside, Draw here, Write here, Make an area, and an X | "area menu" |
+| **Merge into one picture** | Join two or more pictures on the board into one 4K picture (3840 pixels across), laid out as they sat on the board, saved to the Library and placed beside them; the originals stay | "combine", "stitch" |
+| **Text and Heading** | Tools in the Text group: Text (T) is words on the board with no card around them, Heading (Shift + T) is a big title. A Note (N) is the sticky card | "label", "caption" |
+| **Browser skill** | The globe node under Agent (B): BeeZilla's own browser doing a job. Internally still kind `browser` (`docs/beezilla/MORE-NODES.md`) | "Browser use" (old name), "More nodes" |
+| **API skill** | The node under Agent that calls a web service. Internally still kind `api` | "API use" (old name), "More nodes" |
 
 ## Code Monkey's workshop (coding projects)
 

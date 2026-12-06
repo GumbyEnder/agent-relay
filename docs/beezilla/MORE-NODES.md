@@ -1,4 +1,13 @@
-# The Idea Board's "More" nodes: API use and Browser use (the globe)
+# The Idea Board's API skill and Browser skill nodes (the globe)
+
+**Current state (2026-12-05):** these two nodes are now called **API skill** and **Browser skill**
+and live under the **Agent** group (key **A**) of the tool rail, next to Core identity, Who it
+serves, Skill and End result. The old **More (M)** button and its M key are gone, and so are the
+names "API use" and "Browser use" (the windows and card badges say "API skill" and "Browser
+skill"). The Browser skill's key is **B** (the globe); the API skill has no key. Internally the
+kinds are still `api` and `browser`. Everything below is the history and the detail; where it says
+"More", "Browser use" or "API use", read the new names. See
+[the board tools come in groups](../decisions/the-board-tools-come-in-groups.md).
 
 Owner, 2026-11-21: "On Beezilla, you should be able to add a node and connect nodes. But add
 a node under more for API use and add another one for browser use. And you should be able to
@@ -18,7 +27,7 @@ the sound and send it elsewhere."
 ## The globe: BeeZilla's own browser, doing the job
 
 - **The globe** is in the board's tools (key **B**). Drag it onto the board, or press it and click
-  where it goes; it is also under More → Browser use. A browser node is a card with a globe on it.
+  where it goes; it is also under Agent → Browser skill (it was More → Browser use until 2026-12-05). A browser node is a card with a globe on it.
 - A node does one of two things (tabs in its window):
   - **Do this** — the job in words ("Go to mureka.ai/create, type the song idea, press Create, wait
     for the song, then download it"). BeeZilla does it itself in its browser, one step at a time
@@ -103,16 +112,17 @@ minutes). A song it downloads plays in BeeZilla's reply.
 
 ## What a person sees
 
-- **More** (the dots at the bottom of the tools on the left, or the **M** key) opens a short
-  list: **API use** and **Browser use**. It closes with Esc, its Close, or a choice — never on a
-  click outside it.
+- **Agent** (the agent face on the tools at the left, or the **A** key) opens a panel that holds
+  **API skill** and **Browser skill** with the other agent tools. (Until 2026-12-05 these were under
+  **More**, key **M**, as **API use** and **Browser use**.) It closes with Esc, its X, or a choice —
+  never on a click outside it.
 - Choosing one puts a card on the board and opens its window. A node is an ordinary card: drag
   it, drag its dot onto a step to join it (that means "use this here"), duplicate it, undo it,
   put it in an area or a recipe.
-- **API use.** Method, address, headers, keys, a body, and what it is for. **Try it** makes the
+- **API skill.** Method, address, headers, keys, a body, and what it is for. **Try it** makes the
   call from BeeZilla's server (so the answer is the one BeeZilla itself would get) and keeps
   the status, time and the start of the answer on the card.
-- **Browser use.** **Record** opens a real browser on a server, shown in the window as pictures
+- **Browser skill.** **Record** opens a real browser on a server, shown in the window as pictures
   you can click and type into. Every click, line typed, key and scroll becomes a step in plain
   words. **Watch it run** plays the steps back. **Just look** opens the browser without
   recording, to see a page the way the AI would.

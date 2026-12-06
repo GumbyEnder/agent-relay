@@ -14,7 +14,9 @@ ctx.openEditor(cards.b);
 assert.equal(cards.a.body,'unfinished text');assert.equal(cards.a.user,true);assert.equal(persisted,1);
 console.log('opening another card commits the actual editor draft');
 ctx.openEditor(cards.a); elements.filter(e=>e.cls==='wb-ed-body').at(-1).value='draft before More';
-Object.assign(ctx,{hist:{},keyList:{},closeSell(){},more:{hidden:true,style:{},offsetHeight:50,querySelector(){return null}},document:{addEventListener(){}},moreEsc(){},moreBtn:{classList:{add(){}},setAttribute(){},offsetTop:0},window:{},});
-vm.runInContext(s.slice(s.indexOf('    function openMore()'),s.indexOf('    function closeMore()')),ctx);ctx.openMore();
-assert.equal(cards.a.body,'draft before More');assert.equal(ctx.more.hidden,false);
-console.log('opening More commits the actual editor draft');
+// The More list became the tool groups' options beside the rail (2026-12-05): opening a group's
+// options is the same moment, and must commit the draft the same way.
+Object.assign(ctx,{hist:{},keyList:{},closeSell(){},groupById:{agent:{id:'agent',name:'Agent',tools:[]}},flyTitle:{},fly:{hidden:true,style:{},classList:{toggle(){}},setAttribute(){}},flyList:{textContent:'',appendChild(){},querySelector(){return null}},flyItem(){return {}},paintFly(){},flyEsc(){},toolBtns:{},placeFly(){},document:{addEventListener(){}},window:{},});
+vm.runInContext(s.slice(s.indexOf('    function openFly('),s.indexOf('    function closeFly()')),ctx);ctx.openFly('agent');
+assert.equal(cards.a.body,'draft before More');assert.equal(ctx.fly.hidden,false);
+console.log("opening a tool group's options commits the actual editor draft");

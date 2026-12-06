@@ -83,13 +83,14 @@ try {
     const fits = r.left >= cx - half && r.right <= cx + half && r.top >= br.top && r.bottom <= br.bottom;
     return { k: k.textContent, fits, letter: [Math.round(r.left - br.left), Math.round(r.top - br.top), Math.round(r.width), Math.round(r.height)], half: Math.round(half), visible: getComputedStyle(k).display !== "none" && parseFloat(getComputedStyle(k).opacity) > 0.5 };
   }).filter(Boolean));
-  check("every tool's key shows inside its hexagon", keys.length >= 10 && keys.every((k) => k.fits && k.visible), keys);
+  check("every tool's key shows inside its hexagon (the rail is seven group buttons: V H N A D F U)", keys.map((k) => k.k).join("") === "VHNADFU" && keys.every((k) => k.fits && k.visible), keys);
   await page.click('.wb-tool[data-tool="upload"]');
   await page.waitForSelector(".wb-attach:not([hidden])", { timeout: 5000 });
   const card = await page.evaluate(() => { const a = document.querySelector(".wb-attach"), b = document.querySelector(".wb-body").getBoundingClientRect(), r = a.getBoundingClientRect(); return { top: r.top - b.top, left: r.left, text: a.innerText }; });
   check("Attach a file opens a card at the top of the board, beside the tools", card.top < 40 && /Drop a file here, or anywhere on the board/.test(card.text) && /Choose a file/.test(card.text), card);
-  await page.click(".wb-more-btn");
-  check("opening More leaves the card open", await page.locator(".wb-attach:not([hidden])").count() === 1);
+  await page.click('.wb-tool[data-group="agent"]');
+  check("opening the Agent panel leaves the card open", await page.locator(".wb-attach:not([hidden])").count() === 1);
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await page.click('.wb-tool[data-tool="upload"]');
   const input = await page.$(".wb-toolbar input[type=file]");

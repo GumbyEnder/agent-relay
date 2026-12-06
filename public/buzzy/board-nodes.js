@@ -201,8 +201,12 @@
     head.appendChild(icon(kind, "wb-nwin-ico"));
     var title = el("strong", "wb-nwin-title", titleText);
     head.appendChild(title);
-    var x = button("wb-btn wb-nwin-x", "Close", "close");
+    // An X alone, as big as the board's other exits: the word "Close" squeezed inside the
+    // close hexagon was cut off at both ends (owner, 2026-12-05: "the close button on the top
+    // right in its hexagonal view is not very good on the browser skill").
+    var x = button("wb-x wb-nwin-x", "", "close");
     x.setAttribute("aria-label", "Close " + label);
+    x.title = "Close (Esc)";
     head.appendChild(x);
     root.appendChild(head);
     var body = el("div", "wb-nwin-body");
@@ -267,7 +271,8 @@
       last: spec.last || null
     };
     var snapped = false;
-    var win = shell(ctx, "api", "API use", "API use");
+    // Named as the Agent tools name it (owner, 2026-12-05: "the browser skill").
+    var win = shell(ctx, "api", "API skill", "API skill");
     var root = win.root, body = win.body;
     var saveSoon = debounce(commit, 450);
 
@@ -621,7 +626,7 @@
       signIns: false,
       fill: {}                // the words for this run's blanks ("Filled in each time" steps)
     };
-    var win = shell(ctx, "browser", "Browser use", "Browser use");
+    var win = shell(ctx, "browser", "Browser skill", "Browser skill");
     var root = win.root;
     var snapped = false;
     var lastRun = spec.lastRun || null;
