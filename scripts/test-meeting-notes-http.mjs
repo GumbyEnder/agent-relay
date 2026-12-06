@@ -71,6 +71,28 @@ const MINUTES_REPLY = [
   "Thanks — please confirm if these lines are accurate before this goes out to everyone on the team.",
 ].join("\n");
 const MINUTES_ASK = "Write the meeting minutes as a document.";
+const MINUTES_AGAIN = "Write the minutes again from the same notes.";
+
+// Room 13859 B1a: the model states the gap the notes leave as a placeholder —
+// a label at 1280, a subject at 390 — and invents one action outright. The
+// guard must keep the two placeholder lines and mark them open, and still drop
+// the invented one.
+const PLACEHOLDER_MINUTES_REPLY = [
+  "# Meeting Minutes: QA ops sync",
+  "",
+  "## Attendees",
+  "- Priya",
+  "- Tomas",
+  "",
+  "## Decisions",
+  "- Switch courier to Northline starting January.",
+  "",
+  "## Actions",
+  "- Priya will book the courier by Friday.",
+  "- [Unassigned]: Chase the landlord about parking.",
+  "- [Name of person] needs to update the delivery sheet by Monday.",
+  "- [Unassigned]: Chase the plumber about the boiler.",
+].join("\n");
 
 let BASE = "";
 let MAIL_LOG = "";
@@ -112,7 +134,11 @@ function startStub(port) {
           return;
         }
 
-        const replyText = /Write the meeting minutes as a document/i.test(user) ? MINUTES_REPLY : REPLAY_TEXT;
+        const replyText = /Write the meeting minutes as a document/i.test(user)
+          ? MINUTES_REPLY
+          : /Write the minutes again/i.test(user)
+            ? PLACEHOLDER_MINUTES_REPLY
+            : REPLAY_TEXT;
         seen.push({ kind: "reply", system, user: user.slice(0, 160), tools: toolNames, askedCards });
 
         if (askedCards && toolNames.includes("write_paper_cards") && !sawToolResult) {
@@ -392,6 +418,36 @@ async function suite() {
     /please confirm if these lines are accurate/i.test(minutesReply) &&
       !/\[To confirm \(action\): the minutes said “Thanks/.test(minutesReply),
     minutesReply,
+  );
+
+  // ── B1a (13859): the model's no-owner placeholder is not a name ──────────
+  seen.length = 0;
+  r = await api(cookie, "POST", "/api/buzzy/chat", {
+    jobId, sessionId: "sess_" + run, message: MINUTES_AGAIN, attemptId: "probe-" + run + "-4",
+  });
+  const placeholderReply = String(r.json?.reply ?? "");
+  check("the placeholder minutes turn answers", r.status === 200 && r.json?.ok === true, r.text.slice(0, 300));
+  check(
+    "the [Unassigned] line is kept and marked open, not called invented (B1a)",
+    /^- Chase the landlord about parking\. — \[Owner to confirm\]$/m.test(placeholderReply) &&
+      !/the minutes said “[^”]*landlord/i.test(placeholderReply),
+    placeholderReply,
+  );
+  check(
+    "the [Unassigned] label does not reach the minutes (B1a)",
+    !/^- \[Unassigned\]/m.test(placeholderReply),
+    placeholderReply,
+  );
+  check(
+    "the [Name of person] subject line is kept and marked open (B1a)",
+    /needs to update the delivery sheet by Monday\. — \[Owner to confirm\]$/m.test(placeholderReply),
+    placeholderReply,
+  );
+  check(
+    "an action the notes never state is still removed (B1a control)",
+    !/^- (?:\[Unassigned\]: )?Chase the plumber about the boiler\.?/m.test(placeholderReply) &&
+      /To confirm \(action\): the minutes said “[^”]*plumber/i.test(placeholderReply),
+    placeholderReply,
   );
 
   console.log("\n" + passed + " passed, " + failures + " failed");

@@ -12,7 +12,7 @@
  * live turn with a rendering model and is what the SOW gate re-run covers.
  */
 import JSZip from "jszip";
-import { documentToMarkdown, renderVersionDocx } from "../src/lib/buzzy/artifact";
+import { documentToMarkdown, renderDocument, renderVersionDocx } from "../src/lib/buzzy/artifact";
 
 let pass = 0;
 let fail = 0;
@@ -54,6 +54,64 @@ async function main(): Promise<void> {
   const xml = (await zip.file("word/document.xml")!.async("string")) ?? "";
   const hits = (xml.match(/Meeting Minutes/g) ?? []).length;
   check("the docx prints the title once (room 13815)", rendered.ok && hits === 1, `found ${hits}`);
+
+  // Room 13859 B1b: the title said "Meeting Minutes - QA ops sync" and the
+  // model's own first line said "Meeting Minutes: QA ops sync" — one separator
+  // apart. The exact-match guard missed it and the docx printed the title twice.
+  const nearTitle = await renderVersionDocx(
+    "Meeting Minutes - QA ops sync",
+    "# Meeting Minutes: QA ops sync\n\n## Attendees\n- Priya\n- Tomas\n",
+  );
+  const nearZip = await JSZip.loadAsync(nearTitle.ok ? nearTitle.bytes! : new Uint8Array());
+  const nearXml = (await nearZip.file("word/document.xml")!.async("string")) ?? "";
+  const nearHits = (nearXml.match(/Meeting Minutes/g) ?? []).length;
+  check(
+    "the title printed once when only the separator differs (room 13859 B1b)",
+    nearTitle.ok && nearHits === 1,
+    `found ${nearHits}`,
+  );
+  check("the body survives that shaping", /Attendees/.test(nearXml) && /Tomas/.test(nearXml));
+
+  // The typed render path (render_document) prints a section heading that is
+  // the title — again with a separator apart — as the title twice (room 13859
+  // B1b). Same rule, one title.
+  const typed = await renderDocument({
+    title: "Meeting Minutes - QA ops sync",
+    sections: [{ heading: "Meeting Minutes: QA ops sync", paragraphs: ["Attendees: Priya, Tomas."] }],
+  });
+  const typedZip = await JSZip.loadAsync(typed.ok ? typed.bytes! : new Uint8Array());
+  const typedXml = (await typedZip.file("word/document.xml")!.async("string")) ?? "";
+  const typedHits = (typedXml.match(/Meeting Minutes/g) ?? []).length;
+  check("the typed render prints that title once too (room 13859 B1b)", typed.ok && typedHits === 1, `found ${typedHits}`);
+  check("the typed render keeps the body", /Attendees: Priya, Tomas\./.test(typedXml));
+
+  // The same title as a plain first line (no "#") is the title as text.
+  const plainTitle = await renderVersionDocx(
+    "Overdue reminder",
+    "Overdue reminder\n\nDear Acme Ltd,\n\nOur invoice INV-1042 for £940.00 was due on 14 November 2026.",
+  );
+  const plainTitleZip = await JSZip.loadAsync(plainTitle.ok ? plainTitle.bytes! : new Uint8Array());
+  const plainTitleXml = (await plainTitleZip.file("word/document.xml")!.async("string")) ?? "";
+  check(
+    "a title written as the first plain line prints once",
+    plainTitle.ok && (plainTitleXml.match(/Overdue reminder/g) ?? []).length === 1,
+    `found ${(plainTitleXml.match(/Overdue reminder/g) ?? []).length}`,
+  );
+  check("the letter body survives that shaping", /INV-1042/.test(plainTitleXml));
+
+  // The plain-line rule is exact on purpose: a letter whose opening line begins
+  // with the title's words is the letter's own words, not a second title.
+  const opening = await renderVersionDocx(
+    "Invoice INV-1042",
+    "Invoice INV-1042 for £940.00 was due on 14 November 2026.",
+  );
+  const openingZip = await JSZip.loadAsync(opening.ok ? opening.bytes! : new Uint8Array());
+  const openingXml = (await openingZip.file("word/document.xml")!.async("string")) ?? "";
+  check(
+    "a first line that merely starts with the title is kept",
+    opening.ok && /for £940\.00 was due on 14 November 2026/.test(openingXml),
+    opening.ok ? "body missing" : opening.error,
+  );
 
   // Plain text with no headings is a normal version (the overdue reminder's
   // reply is one). The untitled intro must validate and render with the title

@@ -484,6 +484,52 @@ async function main() {
     /Chase the landlord about parking — \[Owner to confirm\]/.test(plainLines.text),
     plainLines.text,
   );
+  // ── room 13859 B1a: the model's no-owner placeholder is not a name ──────
+  // The notes say "Someone needs to chase the landlord about parking."; the
+  // model wrote the gap as a label at 1280 ("[Unassigned]: Chase the landlord
+  // about parking.") and as a subject at 390 ("[Name of person] needs to chase
+  // the landlord about parking."). The guard read the bracket as a stranger's
+  // name, deleted the note's own line and told the owner the notes never
+  // recorded it.
+  for (const [label, line] of [
+    ["[Unassigned] label", "- [Unassigned]: Chase the landlord about parking."],
+    ["[Name of person] subject", "- [Name of person] needs to chase the landlord about parking."],
+  ] as const) {
+    const draft = ["# Meeting Minutes", "", "## Actions", line].join("\n");
+    const checks = meetingChecks(draft, QA_NOTES);
+    check(
+      `the placeholder line is sourced, not invented (${label})`,
+      checks.find((c) => c.id === "actions_sourced")?.verdict === "verified",
+      JSON.stringify(checks.find((c) => c.id === "actions_sourced")),
+    );
+    const repaired = reconcileMeetingDraft(draft, QA_NOTES);
+    check(
+      `the placeholder line is kept and marked open (${label})`,
+      /chase the landlord about parking\. — \[Owner to confirm\]/i.test(repaired.text),
+      repaired.text,
+    );
+    check(
+      `the guard does not claim the notes lack it (${label})`,
+      !/The notes do not record this action/.test(repaired.text),
+      repaired.text,
+    );
+  }
+  check(
+    "the [Unassigned] label does not survive into the minutes",
+    !/\[Unassigned\]/.test(
+      reconcileMeetingDraft("# Minutes\n\n## Actions\n- [Unassigned]: Chase the landlord about parking.", QA_NOTES).text,
+    ),
+  );
+  const inventedWithPlaceholder = meetingChecks(
+    ["## Actions", "- [Unassigned]: Chase the plumber about the boiler"].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "an invented action with a placeholder is still caught",
+    inventedWithPlaceholder.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(inventedWithPlaceholder.find((c) => c.id === "actions_sourced")),
+  );
+
   check(
     "a closing paragraph after plain lines is untouched",
     /Please confirm these lines are accurate\./.test(plainLines.text) &&

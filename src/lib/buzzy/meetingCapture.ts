@@ -420,6 +420,46 @@ const NUMERIC_DATE_RE =
   /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{4}|\d{1,2}(?:st|nd|rd|th))\b/g;
 
 /**
+ * The no-owner placeholder a model writes when the notes said "Someone needs
+ * to chase the landlord about parking":
+ *
+ *   [Unassigned]: Chase the landlord about parking.
+ *   [Name of person] needs to chase the landlord about parking.
+ *
+ * The bracket is the model marking the gap — not a name, and not part of the
+ * action's words. Left in, it read as a stranger's name, so the guard deleted
+ * the note's own line and told the owner the notes never recorded it (room
+ * 13859 B1a). It is stripped before tracing, and it never counts as an owner.
+ */
+const PLACEHOLDER_WORD =
+  "(?:unassigned|unowned|no\\s+owner|owner\\s*(?:tbd|tbc)|tbd|tbc|tbu" +
+  "|to\\s+be\\s+(?:determined|confirmed|decided|assigned)" +
+  "|name\\s+of\\s+(?:the\\s+)?(?:person|owner)|name|person|someone|somebody|anyone|whoever" +
+  "|unknown|unspecified|not\\s+specified|n/?a|none|nobody|\\?{2,}|x{2,}|…|\\.\\.\\.)";
+const PLACEHOLDER_BRACKET_RE = new RegExp(`[\\[<({]\\s*${PLACEHOLDER_WORD}\\s*[\\]>)}]`, "gi");
+/** A leading placeholder used as a label: "[Unassigned]: Chase …" / "TBD — Chase …". */
+const PLACEHOLDER_HEAD_RE = new RegExp(
+  `^\\s*(?:[\\[<({]\\s*${PLACEHOLDER_WORD}\\s*[\\]>)}]|${PLACEHOLDER_WORD})\\s*[:–—-]\\s*`,
+  "i",
+);
+
+/** The line with every owner placeholder taken out, so only its own words remain. */
+function withoutOwnerPlaceholder(text: string): string {
+  return text.replace(PLACEHOLDER_BRACKET_RE, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The line with a leading placeholder *label* taken off — "[Unassigned]:
+ * Chase the landlord about parking." reads as "Chase the landlord about
+ * parking.". A placeholder in the subject role ("[Name of person] needs to
+ * chase …") is part of the sentence and stays; the open marker says the rest.
+ */
+function withoutPlaceholderLabel(text: string): string {
+  const m = text.match(PLACEHOLDER_HEAD_RE);
+  return m ? text.slice(m[0].length).trim() : text;
+}
+
+/**
  * A line is traced when the notes state it.
  *
  * Every name, month, weekday, date and number in the line must appear in the
@@ -431,6 +471,8 @@ const NUMERIC_DATE_RE =
  * (room 13815 B1).
  */
 function traced(text: string, ownerText: string): boolean {
+  // The model's no-owner placeholder is not evidence: trace the line's own words.
+  text = withoutOwnerPlaceholder(text);
   const words = contentWords(text);
   if (!words.length) return true;
   const owner = ownerText.toLowerCase();
@@ -843,11 +885,15 @@ export function reconcileMeetingDraft(
         continue;
       }
       record(
-        `- [To confirm (owner): “${clip(item.replace(/[.;]+$/, ""), 100)}” has no stated owner — name who owns it before this goes out.]`,
+        `- [To confirm (owner): “${clip(withoutPlaceholderLabel(item).replace(/[.;]+$/, ""), 100)}” has no stated owner — name who owns it before this goes out.]`,
         "owner",
       );
       sectionKeptAny = true;
-      out.push(`${raw} — [Owner to confirm]`);
+      // A leading placeholder label is not the action's words: "[Unassigned]:
+      // Chase the landlord about parking." goes out as "Chase the landlord
+      // about parking. — [Owner to confirm]" (room 13859 B1a).
+      const kept = withoutPlaceholderLabel(item);
+      out.push(`${kept === item ? raw : raw.replace(item, kept)} — [Owner to confirm]`);
       continue;
     }
     record(

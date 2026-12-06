@@ -181,6 +181,39 @@ export function documentToMarkdown(
   return { ok: true, title, markdown: parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
 }
 
+/**
+ * A separator is not a difference. Live QA (room 13859 B1b) downloaded minutes
+ * whose TITLE read "Meeting Minutes - QA ops sync" and whose own first heading
+ * read "Meeting Minutes: QA ops sync" — the same title, and the file printed it
+ * twice. Comparing with separators and punctuation dropped catches it.
+ */
+function comparableTitle(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[-–—:|·]/g, " ")
+    .replace(/[^\p{L}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * True when a line is the document's own title: the same words, or (for a
+ * heading, which is a label) the title shortened — "Meeting Minutes" under
+ * "Meeting Minutes - QA ops sync". A short label is never a title, and a plain
+ * first line must match exactly: "Invoice INV-1042 for £940" opens a letter
+ * whose title is "Invoice INV-1042", and that line is the letter's own words.
+ */
+export function isDocumentTitleLine(line: string, title: string, exactOnly = false): boolean {
+  const n = comparableTitle(line);
+  const t = comparableTitle(title);
+  if (!n || !t) return false;
+  if (n === t) return true;
+  if (exactOnly) return false;
+  const [short, long] = n.length <= t.length ? [n, t] : [t, n];
+  return short.length >= 12 && long.startsWith(`${short} `);
+}
+
 export async function renderDocument(
   raw: unknown,
   options?: { whole?: boolean; brand?: DocumentBrand },
@@ -195,8 +228,10 @@ export async function renderDocument(
   for (const s of sections) {
     // An untitled intro section (the export's title block) prints no heading:
     // the TITLE paragraph above already says it. Printing it again is how the
-    // minutes opened with their own title three times (room 13815).
-    if (s.heading.trim()) {
+    // minutes opened with their own title three times (room 13815). A heading
+    // that is the title with a different separator is the same mistake (room
+    // 13859 B1b).
+    if (s.heading.trim() && !isDocumentTitleLine(s.heading, title)) {
       children.push(new Paragraph({ text: s.heading, heading: HeadingLevel.HEADING_1 }));
     }
     for (const p of s.paragraphs) {
@@ -261,14 +296,19 @@ export async function renderVersionDocx(
   // renders no heading). Live QA (room 13815) read the minutes as the title
   // three times: once as TITLE, once as the first section heading, once as that
   // section's only paragraph.
-  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
-  const titleNorm = norm(title);
+  //
+  // Room 13859 B1b: the model's title line said "Meeting Minutes: QA ops sync"
+  // while the title said "Meeting Minutes - QA ops sync". A separator is not a
+  // difference — isDocumentTitleLine ignores ":" "-" "–" "—" "|" "·" and
+  // spacing, so the minutes do not print their own title twice.
+  const titleLine = (line: string) => isDocumentTitleLine(line, title);
   const sections: Array<{ heading: string; paragraphs: string[] }> = [];
   let current: { heading: string; paragraphs: string[] } = { heading: "", paragraphs: [] };
+  let introduced = false;
   for (const raw of text.split("\n")) {
     const h = raw.match(/^#{1,3}\s+(.*)$/);
     if (h && h[1].trim()) {
-      if (norm(h[1]) === titleNorm) {
+      if (titleLine(h[1])) {
         // The title line: keep any words written above it, then start afresh.
         if (current.paragraphs.length) sections.push(current);
         current = { heading: "", paragraphs: [] };
@@ -277,6 +317,14 @@ export async function renderVersionDocx(
       if (current.paragraphs.length || current.heading) sections.push(current);
       current = { heading: h[1].trim(), paragraphs: [] };
     } else if (raw.trim()) {
+      // A plain first line that is exactly the title is the title printed as
+      // text — one title, not two (room 13859 B1b). Exact only: a letter's
+      // opening line often begins with its title's words.
+      if (!introduced && !current.heading && !current.paragraphs.length && isDocumentTitleLine(raw, title, true)) {
+        introduced = true;
+        continue;
+      }
+      introduced = true;
       current.paragraphs.push(raw.trim());
     }
   }
