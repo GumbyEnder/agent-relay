@@ -14,7 +14,13 @@ assert.ok(artifact.includes("export async function renderVersionDocx"));
 // B1b: "matches" means the same words, separators ignored — the guard follows
 // that rule too.
 assert.ok(artifact.includes("const titleLine = (line: string) => isDocumentTitleLine(line, title)"));
-assert.ok(artifact.includes("if (titleLine(h[1]))"));
+// Room 13888 (b) put the inline-markup strip in front of the title test: the
+// heading is de-marked first, an all-markers line is dropped, and the title
+// test runs on the stripped words. The guard follows that order — a title
+// written as `**Meeting Minutes**` is still the title, not a second heading.
+assert.ok(artifact.includes("const heading = stripInlineMarkup(h[1]).trim()"));
+assert.ok(artifact.includes("if (!heading) continue"));
+assert.ok(artifact.includes("if (titleLine(heading))"));
 assert.ok(artifact.includes("export function isDocumentTitleLine"));
 assert.ok(artifact.includes(".filter((s) => s.heading || s.paragraphs.length)"));
 assert.ok(artifact.includes("return renderDocument({ title, sections: shaped }, { whole: true, brand })"));
