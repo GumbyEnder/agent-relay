@@ -357,8 +357,9 @@ async function main() {
     repairedOwnerless.text,
   );
   check(
-    "the owner marker is named in the open-questions list",
-    /\[To confirm \(owner\)/.test(repairedOwnerless.text),
+    "the owner is flagged once, inline, not again in the open questions (room 13888 c)",
+    /Send the follow-up email by Friday — \[Owner to confirm\]/.test(repairedOwnerless.text) &&
+      !/\[To confirm \(owner\)/.test(repairedOwnerless.text),
     repairedOwnerless.text,
   );
   check(
@@ -535,6 +536,82 @@ async function main() {
     /Please confirm these lines are accurate\./.test(plainLines.text) &&
       !/\[To confirm \(action\): the minutes said “Please/.test(plainLines.text),
     plainLines.text,
+  );
+
+  // ── room 13888 (a)(c): the model's sign-off, and one owner flag ─────────
+  // At 1280 the sign-off sat directly under the last bullet — no blank line —
+  // so the repair read it as a recorded action, found the notes never said it,
+  // and told the owner the minutes had invented the assistant's own question.
+  // The landlord line was also flagged twice: inline and again in the open
+  // questions. A request is never evidence, and one flag is enough.
+  const SIGNOFF = "Please confirm the owner for the action regarding the landlord to finalize these minutes.";
+  const SIGNOFF_DRAFT = [
+    "# Meeting Minutes",
+    "",
+    "## Attendees",
+    "- Priya",
+    "- Tomas",
+    "",
+    "## Decisions",
+    "- Switch courier to Northline starting January.",
+    "",
+    "## Actions",
+    "- Priya will book the courier by Friday.",
+    "- Tomas will update the delivery sheet by Monday.",
+    "- Chase the landlord about parking.",
+    SIGNOFF,
+  ].join("\n");
+  const signoffChecks = meetingChecks(SIGNOFF_DRAFT, QA_NOTES);
+  check(
+    "the model's sign-off is not an untraced action (room 13888 a)",
+    signoffChecks.find((c) => c.id === "actions_sourced")?.verdict === "verified",
+    JSON.stringify(signoffChecks.find((c) => c.id === "actions_sourced")),
+  );
+  const signoffRepaired = reconcileMeetingDraft(SIGNOFF_DRAFT, QA_NOTES);
+  check(
+    "the sign-off survives the repair untouched (room 13888 a)",
+    signoffRepaired.text.includes(SIGNOFF) && !/\[To confirm \(action\)/.test(signoffRepaired.text),
+    signoffRepaired.text,
+  );
+  check(
+    "the landlord owner is flagged once, inline (room 13888 c)",
+    (signoffRepaired.text.match(/\[Owner to confirm\]/g) ?? []).length === 1 &&
+      !/\[To confirm \(owner\)/.test(signoffRepaired.text),
+    signoffRepaired.text,
+  );
+  check(
+    "no open-questions list is added when the inline marker says it all (room 13888 c)",
+    !/Open questions to settle before this goes out/.test(signoffRepaired.text),
+    signoffRepaired.text,
+  );
+  check(
+    "the 13888 repair is idempotent",
+    reconcileMeetingDraft(signoffRepaired.text, QA_NOTES).text === signoffRepaired.text,
+    reconcileMeetingDraft(signoffRepaired.text, QA_NOTES).text,
+  );
+  // The guard still catches a real invented action sitting in the same place.
+  const inventedLast = reconcileMeetingDraft(
+    ["## Actions", "- Priya will book the courier by Friday.", "- Marcus will redesign the website."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "an invented action under the last bullet is still removed (room 13888)",
+    !/^- Marcus will redesign/m.test(inventedLast.text) &&
+      /\[To confirm \(action\): the minutes said “Marcus will redesign the website”/.test(inventedLast.text),
+    inventedLast.text,
+  );
+  // The reader-request rule is narrow on purpose: a bare imperative can be a
+  // real unowned action in the notes, so it still has to be traced (review of
+  // this fix).
+  const bareImperative = reconcileMeetingDraft(
+    ["## Actions", "- Priya will book the courier by Friday.", "- Sign off on the designs by Friday."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "a bare imperative is still traced, not read as a request to the reader",
+    !/^- Sign off on the designs/m.test(bareImperative.text) &&
+      /\[To confirm \(action\): the minutes said “Sign off on the designs by Friday”/.test(bareImperative.text),
+    bareImperative.text,
   );
 
   // ── the wiring: recipe, starter, playbook ───────────────────────────────

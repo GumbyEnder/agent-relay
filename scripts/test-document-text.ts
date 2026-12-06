@@ -72,6 +72,21 @@ async function main(): Promise<void> {
   );
   check("the body survives that shaping", /Attendees/.test(nearXml) && /Tomas/.test(nearXml));
 
+  // Room 13888 (b): the minutes' open-questions header is written as
+  // "**Open questions to settle before this goes out:**" in the markdown, and
+  // the Word export printed the asterisks. Inline markdown is not a paragraph.
+  const bold = await renderVersionDocx(
+    "Meeting Minutes",
+    "# Meeting Minutes\n\n## Actions\n- Chase the landlord about parking. — [Owner to confirm]\n\n**Open questions to settle before this goes out:**\n",
+  );
+  const boldZip = await JSZip.loadAsync(bold.ok ? bold.bytes! : new Uint8Array());
+  const boldXml = (await boldZip.file("word/document.xml")!.async("string")) ?? "";
+  check(
+    "inline markdown does not print as asterisks in the Word file (room 13888 b)",
+    bold.ok && !/\*\*/.test(boldXml) && /Open questions to settle before this goes out:/.test(boldXml),
+    `asterisks: ${(boldXml.match(/\*\*/g) ?? []).length}`,
+  );
+
   // The typed render path (render_document) prints a section heading that is
   // the title — again with a separator apart — as the title twice (room 13859
   // B1b). Same rule, one title.

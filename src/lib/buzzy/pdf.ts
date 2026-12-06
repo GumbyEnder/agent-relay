@@ -7,6 +7,8 @@
  * This is a readable business PDF, not a layout engine — no fidelity claims.
  */
 
+import { stripInlineMarkup } from "./inlineMarkup";
+
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
 const MARGIN = 56;
@@ -51,10 +53,12 @@ export function renderTextPdf(title: string, body: string): Uint8Array {
   for (const raw of body.split("\n")) {
     const heading = raw.match(/^#{1,3}\s+(.*)$/);
     if (heading) {
-      logicalLines.push({ text: heading[1], size: 14 });
+      logicalLines.push({ text: stripInlineMarkup(heading[1]), size: 14 });
       continue;
     }
-    for (const wrapped of wrapLine(raw)) {
+    // Same rule as the Word export: inline markdown is not a PDF paragraph
+    // (room 13888 b printed the `**` open-questions header into the file).
+    for (const wrapped of wrapLine(stripInlineMarkup(raw))) {
       logicalLines.push({ text: wrapped, size: FONT_SIZE });
     }
   }
