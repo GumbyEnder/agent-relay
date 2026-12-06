@@ -49,6 +49,29 @@ const CONFIRMED_MARK = "Priya will book the courier by Friday";
 const COMMAND = "Put the confirmed actions on the board.";
 const REPLAY_TEXT = "I read the transcript and built the minutes from it.";
 
+// The minutes the model wrote in room 13815: the decision paraphrases one word
+// ("starting" for "from"), one action is ownerless, and the closing sentence is
+// prose. On 61fcc43f the guard deleted the decision and the landlord line and
+// deleted the closing sentence as an invented action.
+const MINUTES_REPLY = [
+  "# Meeting Minutes",
+  "",
+  "## Attendees",
+  "- Priya",
+  "- Tomas",
+  "",
+  "## Decisions",
+  "- Switch courier to Northline starting January.",
+  "",
+  "## Actions",
+  "- Priya will book the courier by Friday.",
+  "- Tomas will update the delivery sheet by Monday.",
+  "- Chase the landlord about the parking issue.",
+  "",
+  "Thanks — please confirm if these lines are accurate before this goes out to everyone on the team.",
+].join("\n");
+const MINUTES_ASK = "Write the meeting minutes as a document.";
+
 let BASE = "";
 let MAIL_LOG = "";
 let child = null;
@@ -89,6 +112,7 @@ function startStub(port) {
           return;
         }
 
+        const replyText = /Write the meeting minutes as a document/i.test(user) ? MINUTES_REPLY : REPLAY_TEXT;
         seen.push({ kind: "reply", system, user: user.slice(0, 160), tools: toolNames, askedCards });
 
         if (askedCards && toolNames.includes("write_paper_cards") && !sawToolResult) {
@@ -113,7 +137,7 @@ function startStub(port) {
           const base = { id: "stand-in", model: "stand-in", object: "chat.completion.chunk" };
           const nl = String.fromCharCode(10, 10);
           res.writeHead(200, { "content-type": "text/event-stream" });
-          const chunk = { ...base, choices: [{ index: 0, delta: { content: REPLAY_TEXT }, finish_reason: null }] };
+          const chunk = { ...base, choices: [{ index: 0, delta: { content: replyText }, finish_reason: null }] };
           res.write("data: " + JSON.stringify(chunk) + nl);
           res.write("data: " + JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + nl);
           res.write("data: END" + nl);
@@ -123,8 +147,8 @@ function startStub(port) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           id: "stand-in", object: "chat.completion",
-          choices: [{ index: 0, message: { role: "assistant", content: REPLAY_TEXT }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 10, completion_tokens: REPLAY_TEXT.length, total_tokens: 20 + REPLAY_TEXT.length },
+          choices: [{ index: 0, message: { role: "assistant", content: replyText }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: replyText.length, total_tokens: 20 + replyText.length },
         }));
       });
     });
@@ -338,6 +362,37 @@ async function suite() {
   check("a card names the confirmed owner (B2)", waiting.some((c) => /Priya/i.test(String(c.title ?? ""))), JSON.stringify(waiting));
   const discovery = r.json?.job?.data?.discovery ?? {};
   check("the command never landed in meeting_actions (B4)", !/confirmed actions on the board/i.test(String(discovery.meeting_actions ?? "")), JSON.stringify(discovery));
+
+  // ── B1 guard: the minutes the model writes are not contradicted (13815) ──
+  seen.length = 0;
+  r = await api(cookie, "POST", "/api/buzzy/chat", {
+    jobId, sessionId: "sess_" + run, message: MINUTES_ASK, attemptId: "probe-" + run + "-3",
+  });
+  const minutesReply = String(r.json?.reply ?? "");
+  check("the document turn answers", r.status === 200 && r.json?.ok === true, r.text.slice(0, 300));
+  check("the guard keeps the decision the notes record (B1)", /Switch courier to Northline starting January/.test(minutesReply), minutesReply);
+  check(
+    "the guard does not contradict the notes it was given (B1)",
+    !/\[To confirm \(decision\)/.test(minutesReply) && !/The notes do not record this decision/.test(minutesReply),
+    minutesReply,
+  );
+  check(
+    "the owned actions are not marked unassigned (B1)",
+    !/Priya will book the courier by Friday — \[Owner to confirm\]/.test(minutesReply) &&
+      !/Tomas will update the delivery sheet by Monday — \[Owner to confirm\]/.test(minutesReply),
+    minutesReply,
+  );
+  check(
+    "the ownerless landlord line is kept and marked open (B1)",
+    /Chase the landlord about the parking issue\. — \[Owner to confirm\]/.test(minutesReply),
+    minutesReply,
+  );
+  check(
+    "the minutes' own closing sentence is not deleted as an action (B1)",
+    /please confirm if these lines are accurate/i.test(minutesReply) &&
+      !/\[To confirm \(action\): the minutes said “Thanks/.test(minutesReply),
+    minutesReply,
+  );
 
   console.log("\n" + passed + " passed, " + failures + " failed");
   if (failures) process.exitCode = 1;
