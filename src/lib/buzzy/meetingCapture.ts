@@ -282,6 +282,28 @@ function stripListPrefix(line: string): string {
 }
 
 /**
+ * A line that asks the reader to do something is the assistant talking to the
+ * reader, not an item the meeting recorded.
+ *
+ * The live defect (room 13888 a): the model's own sign-off — "Please confirm
+ * the owner for the action regarding the landlord to finalize these minutes" —
+ * sat directly under the last bullet, so the repair traced it against the notes,
+ * found the notes never said it, and accused the minutes of inventing an action
+ * the assistant had just asked about. A request is never evidence, so it is
+ * never traced, marked or removed.
+ *
+ * Kept to phrasing that can only be addressed to the reader. A bare imperative
+ * ("Sign off on the designs by Friday") is left alone: in notes it can be a real
+ * unowned action, and the guard must still catch that (review of this fix).
+ */
+const READER_REQUEST_RE =
+  /^(?:please\b|let\s+me\s+know\b|tell\s+me\b|get\s+back\s+to\s+me\b|advise\s+me\b)/i;
+
+export function isReaderRequest(line: string): boolean {
+  return READER_REQUEST_RE.test(stripListPrefix(String(line ?? "").trim()));
+}
+
+/**
  * The items under the first section whose heading matches `word`.
  *
  * Two shapes are real minutes: a bullet list, and plain lines under a heading.
@@ -590,7 +612,7 @@ function actionHasOwner(item: string): boolean {
 const OWNER_BRACKET_RE = /\[(?:Owner to confirm|To confirm \(owner\))/i;
 
 export function attendanceSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, ATTENDANCE_SECTION_RE);
+  const items = sectionItems(draft, ATTENDANCE_SECTION_RE).filter((i) => !isReaderRequest(i));
   if (!items.length) {
     return {
       id: "attendance_sourced",
@@ -623,7 +645,7 @@ export function attendanceSourcedCheck(draft: string, ownerText: string): Meetin
 }
 
 export function decisionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, DECISION_SECTION_RE);
+  const items = sectionItems(draft, DECISION_SECTION_RE).filter((i) => !isReaderRequest(i));
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -650,7 +672,9 @@ export function decisionsSourcedCheck(draft: string, ownerText: string): Meeting
 }
 
 export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, ACTION_SECTION_RE);
+  // A request to the reader ("Please confirm …") is not an action of the
+  // meeting: it is neither sourced nor invented (room 13888 a).
+  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -677,7 +701,7 @@ export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCh
 }
 
 export function actionsOwnedCheck(draft: string): MeetingCheck {
-  const items = sectionItems(draft, ACTION_SECTION_RE);
+  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
   const ownerless = items.filter((i) => !actionHasOwner(i) && !OWNER_BRACKET_RE.test(i));
   if (ownerless.length) {
     return {
@@ -833,6 +857,14 @@ export function reconcileMeetingDraft(
     blockHadContent = true;
     const stripped = stripListPrefix(t);
     const isList = stripped !== t;
+    // A request to the reader is the assistant's own sign-off, never an item of
+    // the meeting: it is kept exactly as written and traced against nothing
+    // (room 13888 a). Placed before the item bookkeeping so a section that holds
+    // only a sign-off is not read as an emptied section.
+    if (isReaderRequest(stripped)) {
+      out.push(raw);
+      continue;
+    }
     // A prose paragraph after the list is the owner's own writing, not an item:
     // leave it alone. Treating the minutes' closing line as an action deleted it
     // and opened a false question (room 13815 B1).
@@ -884,10 +916,10 @@ export function reconcileMeetingDraft(
         out.push(raw);
         continue;
       }
-      record(
-        `- [To confirm (owner): “${clip(withoutPlaceholderLabel(item).replace(/[.;]+$/, ""), 100)}” has no stated owner — name who owns it before this goes out.]`,
-        "owner",
-      );
+      // One flag is enough: the inline marker already tells the owner the gap
+      // is theirs to name, so the open-questions list does not repeat the same
+      // line a second time (room 13888 c). `settled` still names the repair.
+      if (!settled.includes("owner")) settled.push("owner");
       sectionKeptAny = true;
       // A leading placeholder label is not the action's words: "[Unassigned]:
       // Chase the landlord about parking." goes out as "Chase the landlord

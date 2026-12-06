@@ -18,6 +18,7 @@ import {
   type IStylesOptions,
 } from "docx";
 import { withoutPlaceholderExamples } from "./placeholderText";
+import { stripInlineMarkup } from "./inlineMarkup";
 
 /** A section of the document: heading + paragraph list. */
 export interface DocSection {
@@ -232,10 +233,12 @@ export async function renderDocument(
     // that is the title with a different separator is the same mistake (room
     // 13859 B1b).
     if (s.heading.trim() && !isDocumentTitleLine(s.heading, title)) {
-      children.push(new Paragraph({ text: s.heading, heading: HeadingLevel.HEADING_1 }));
+      children.push(new Paragraph({ text: stripInlineMarkup(s.heading), heading: HeadingLevel.HEADING_1 }));
     }
     for (const p of s.paragraphs) {
-      children.push(new Paragraph({ children: [new TextRun(p)] }));
+      // Inline markdown is not Word: `**x**` printed its asterisks into the
+      // exported minutes (room 13888 b).
+      children.push(new Paragraph({ children: [new TextRun(stripInlineMarkup(p))] }));
     }
   }
 
@@ -308,24 +311,30 @@ export async function renderVersionDocx(
   for (const raw of text.split("\n")) {
     const h = raw.match(/^#{1,3}\s+(.*)$/);
     if (h && h[1].trim()) {
-      if (titleLine(h[1])) {
+      const heading = stripInlineMarkup(h[1]).trim();
+      if (!heading) continue;
+      if (titleLine(heading)) {
         // The title line: keep any words written above it, then start afresh.
         if (current.paragraphs.length) sections.push(current);
         current = { heading: "", paragraphs: [] };
         continue;
       }
       if (current.paragraphs.length || current.heading) sections.push(current);
-      current = { heading: h[1].trim(), paragraphs: [] };
+      current = { heading, paragraphs: [] };
     } else if (raw.trim()) {
+      // Inline markdown is not Word: a paragraph that is only markers is not a
+      // paragraph, and `**x**` must not print its asterisks (room 13888 b).
+      const paragraph = stripInlineMarkup(raw).trim();
+      if (!paragraph) continue;
       // A plain first line that is exactly the title is the title printed as
       // text — one title, not two (room 13859 B1b). Exact only: a letter's
       // opening line often begins with its title's words.
-      if (!introduced && !current.heading && !current.paragraphs.length && isDocumentTitleLine(raw, title, true)) {
+      if (!introduced && !current.heading && !current.paragraphs.length && isDocumentTitleLine(paragraph, title, true)) {
         introduced = true;
         continue;
       }
       introduced = true;
-      current.paragraphs.push(raw.trim());
+      current.paragraphs.push(paragraph);
     }
   }
   if (current.paragraphs.length || current.heading) sections.push(current);
