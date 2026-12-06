@@ -362,6 +362,38 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   expect("the latest news, no file named", text("What's the latest news on OpenAI pricing?"), true);
 }
 
+// CR-41, fourth pass (room 14035, case F; room 14032): dropping the recency words from
+// ASKS_THE_WEB fixed the file question and silenced the world question that shares the
+// turn with it. Signed in on live 0a8182ec, the probe's case F
+//   "Read my quote.csv and compare it with today's gold price."
+// replied "The current live market spot price for gold is $3,795.54 per troy ounce as
+// of today" with no URL and no source at all. devboardsgrok's four turns came back
+// no-search for the same reason. A recency word next to something whose value changes
+// (or "the latest/current price" with no file name after it) is a web ask even when a
+// file is read; a recency word beside a column ("its current price") is not.
+{
+  const { needsWebPrepass, readsOwnFileThisTurn } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+
+  console.log("CR-41: a file read that also asks the live world still searches (case F, room 14032):");
+  expect("F: quote.csv compared with today's gold price", text("Read my quote.csv and compare it with today's gold price."), true);
+  expect("…and the file guard is not the answer", readsOwnFileThisTurn("Read my quote.csv and compare it with today's gold price."), false);
+  expect("a quote.csv and the current gold price", text("Read my quote.csv and tell me the current gold price."), true);
+  expect("each portfolio row against the latest price", text("Open my portfolio.csv and check each row against the latest price."), true);
+  expect("holdings.xlsx updated with the current market price", text("What's in my holdings.xlsx? Update each with the current market price."), true);
+  expect("a file compared with a live spot price", text("Open my trades.csv and compare the prices with the current spot price."), true);
+
+  console.log("CR-41: a recency word beside a column or a file name is still a file read (A–C):");
+  expect("A: its current price column", text("What's in my invoices.csv? List every row with its current price."), false);
+  expect("B: a file named for today, its price column", text("Read today's orders.csv and list every row with its price."), false);
+  expect("C: the latest price list.csv", text("What's in the latest price list.csv?"), false);
+  expect("A–C: the file still answers the turn", readsOwnFileThisTurn("What's in my invoices.csv? List every row with its current price."), true);
+  expect("a price clause in a stored contract", text("Open the supplier contract and tell me what the price clause says."), false);
+  expect("a file called stocks.csv is not the market", text("Read my stocks.csv and list every row with its current quantity."), false);
+  expect("a file called gold.csv is not a price", text("What's in my gold.csv? List every row with its latest value."), false);
+}
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
