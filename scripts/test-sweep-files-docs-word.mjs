@@ -8,7 +8,11 @@ import { readFileSync } from "node:fs";
 const artifact = readFileSync("src/lib/buzzy/artifact.ts", "utf8");
 const route = readFileSync("src/lib/buzzy/chat.nitro.ts", "utf8");
 assert.ok(artifact.includes("export async function renderVersionDocx"));
-assert.ok(artifact.includes(".filter((s) => s.paragraphs.length || hasHeading)"));
+// Room 13815: the export printed the title three times. The H1 that matches the
+// title is dropped and an untitled intro section renders no heading, so the
+// string guard follows the shaping rather than an old half of it.
+assert.ok(artifact.includes("if (norm(h[1]) === titleNorm)"));
+assert.ok(artifact.includes(".filter((s) => s.heading || s.paragraphs.length)"));
 assert.ok(artifact.includes("return renderDocument({ title, sections: shaped }, { whole: true, brand })"));
 assert.ok(route.includes("renderVersionDocx(title, text, exportBrand)"));
 assert.ok(route.includes("brandForRender(await getBrandKit(sql, user.id))"));
