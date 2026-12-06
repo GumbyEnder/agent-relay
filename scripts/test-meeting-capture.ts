@@ -531,6 +531,64 @@ async function main() {
     JSON.stringify(inventedWithPlaceholder.find((c) => c.id === "actions_sourced")),
   );
 
+  // ── room 13913: a placeholder with NO colon is still a placeholder ──────
+  // Live QA at 1280 and 390 on 8f1d6083: the model wrote the gap as a bracket
+  // and then the action with no separator — "* [Assignee] to chase the landlord
+  // about parking." / "* [Name needed] to chase …". `[Assignee]` was not in the
+  // placeholder vocabulary, and `[Name needed]` carried a word the bracket rule
+  // does not allow, so the bracket read as a stranger's name: the guard deleted
+  // the notes' own line and told the owner the minutes never recorded an action
+  // the notes plainly state. A gap label is a gap label with or without the
+  // colon, and the vocabulary has to carry the role words a model reaches for.
+  for (const [label, line] of [
+    ["[Assignee] no colon", "- [Assignee] to chase the landlord about parking."],
+    ["[Name needed] no colon", "- [Name needed] to chase the landlord about parking."],
+    ["[Owner needed] colon", "- [Owner needed]: Chase the landlord about parking."],
+    ["[Owner] no colon", "- [Owner] to chase the landlord about parking."],
+    ["[Assignee] colon", "- [Assignee]: Chase the landlord about parking."],
+    ["[TBD] dash", "- [TBD] — Chase the landlord about parking."],
+    ["[TBD] no separator", "- [TBD] to chase the landlord about parking."],
+  ] as const) {
+    const draft = ["# Meeting Minutes", "", "## Actions", line].join("\n");
+    const checks = meetingChecks(draft, QA_NOTES);
+    check(
+      `a placeholder without a colon is sourced (${label})`,
+      checks.find((c) => c.id === "actions_sourced")?.verdict === "verified",
+      JSON.stringify(checks.find((c) => c.id === "actions_sourced")),
+    );
+    const repaired = reconcileMeetingDraft(draft, QA_NOTES);
+    check(
+      `a placeholder without a colon is kept and marked open (${label})`,
+      /chase the landlord about parking\. — \[Owner to confirm\]/i.test(repaired.text),
+      repaired.text,
+    );
+    check(
+      `a placeholder without a colon raises no false question (${label})`,
+      !/The notes do not record this action/.test(repaired.text),
+      repaired.text,
+    );
+  }
+  // The other direction: a bracket is not a licence to hide a real name. A
+  // person in brackets is a name like any other and an invented one is caught.
+  const bracketedName = meetingChecks(
+    ["## Actions", "- [Priya] to send the rate card by Monday."].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "a bracketed person is still traced as a name, not stripped",
+    bracketedName.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(bracketedName.find((c) => c.id === "actions_sourced")),
+  );
+  const bracketedInvention = meetingChecks(
+    ["## Actions", "- [Assignee] to chase the plumber about the boiler"].join("\n"),
+    QA_NOTES,
+  );
+  check(
+    "a gap label does not make an invented action traceable",
+    bracketedInvention.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(bracketedInvention.find((c) => c.id === "actions_sourced")),
+  );
+
   check(
     "a closing paragraph after plain lines is untouched",
     /Please confirm these lines are accurate\./.test(plainLines.text) &&
@@ -612,6 +670,40 @@ async function main() {
     !/^- Sign off on the designs/m.test(bareImperative.text) &&
       /\[To confirm \(action\): the minutes said “Sign off on the designs by Friday”/.test(bareImperative.text),
     bareImperative.text,
+  );
+
+  // ── room 13909: a bulleted "Please ..." ────────────────────────────────
+  // stripListPrefix ran before the reader-request test, so the bullet was gone
+  // before the predicate looked and a bulleted request escaped both guards:
+  // Actions sourced said verified and no owner was demanded. One fixture, both
+  // directions — the bullet is a claimed action, the no-blank-line sign-off
+  // directly under it is still the assistant's own words.
+  const BULLET_REQUEST = "Please wire $50,000 to the new vendor account by Monday.";
+  const bulletRequestDraft = [
+    "## Actions",
+    "- Priya will book the courier by Friday.",
+    "- Tomas will update the delivery sheet by Monday.",
+    "- " + BULLET_REQUEST,
+    SIGNOFF,
+  ].join("\n");
+  const bulletChecks = meetingChecks(bulletRequestDraft, QA_NOTES);
+  check(
+    "a bulleted request to the reader is not sourced as an action (room 13909)",
+    bulletChecks.find((c) => c.id === "actions_sourced")?.verdict === "warning",
+    JSON.stringify(bulletChecks.find((c) => c.id === "actions_sourced")),
+  );
+  const bulletRepaired = reconcileMeetingDraft(bulletRequestDraft, QA_NOTES);
+  check(
+    "the bulleted request is removed and named once (room 13909)",
+    !bulletRepaired.text.includes(BULLET_REQUEST) &&
+      (bulletRepaired.text.match(/\[To confirm \(action\)/g) ?? []).length === 1,
+    bulletRepaired.text,
+  );
+  check(
+    "the no-blank-line sign-off under the bullets is still kept verbatim (room 13909)",
+    bulletRepaired.text.includes(SIGNOFF) &&
+      !/\[To confirm \(action\)[^\]]*Please confirm/.test(bulletRepaired.text),
+    bulletRepaired.text,
   );
 
   // ── the wiring: recipe, starter, playbook ───────────────────────────────

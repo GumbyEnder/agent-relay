@@ -312,8 +312,8 @@ export function isReaderRequest(line: string): boolean {
  * and warn about it (room 13815 B1). So: list-prefixed lines are always items,
  * and only the first block under the heading may contribute plain lines.
  */
-function sectionItems(draft: string, word: RegExp): string[] {
-  const out: string[] = [];
+function sectionItems(draft: string, word: RegExp): Array<{ text: string; isList: boolean }> {
+  const out: Array<{ text: string; isList: boolean }> = [];
   let inSection = false;
   let block = 0;
   let blockHadContent = false;
@@ -337,9 +337,23 @@ function sectionItems(draft: string, word: RegExp): string[] {
     const item = stripListPrefix(t);
     const isList = item !== t;
     if (!isList && block > 0) continue;
-    if (item) out.push(item);
+    if (item) out.push({ text: item, isList });
   }
   return out;
+}
+
+/**
+ * Only a PLAIN line can be the assistant's sign-off.
+ *
+ * `isReaderRequest` looks through the list prefix on purpose (a caller may hand
+ * it either shape), but that made a bulleted "Please wire $50,000 …" vanish
+ * from every guard: the checks filtered it out as a request and the repair put
+ * it back verbatim. A bullet is an item the minutes claim, so it must be traced
+ * like any other action (room 13909). The no-blank-line sign-off of 13888 is a
+ * plain line and stays exempt.
+ */
+function isReaderRequestItem(item: { text: string; isList: boolean }): boolean {
+  return !item.isList && isReaderRequest(item.text);
 }
 
 const TRACE_STOP = new Set([
@@ -447,17 +461,32 @@ const NUMERIC_DATE_RE =
  *
  *   [Unassigned]: Chase the landlord about parking.
  *   [Name of person] needs to chase the landlord about parking.
+ *   [Assignee] to chase the landlord about parking.
  *
  * The bracket is the model marking the gap — not a name, and not part of the
  * action's words. Left in, it read as a stranger's name, so the guard deleted
  * the note's own line and told the owner the notes never recorded it (room
  * 13859 B1a). It is stripped before tracing, and it never counts as an owner.
+ *
+ * The words are what make it a placeholder, not a separator. The live defect
+ * (room 13913): the model wrote "* [Assignee] to chase the landlord about
+ * parking." with no colon after the bracket. `assignee` was not a word this
+ * rule knew, and "[Name needed]" carried a word the bracket rule did not
+ * allow, so both read as a stranger's name and the notes' own line was deleted.
+ * `GAP_ROLE` is the role alone ("[Assignee]", "[Owner]") or the role plus what
+ * it is missing ("[Name needed]", "[Owner required]", "[Assignee TBD]").
  */
+const GAP_ROLE = "(?:assignee|owner|name|person|someone|somebody|anyone|whoever)";
+const GAP_NEEDED =
+  "(?:needed|required|missing|pending|tbd|tbc|tba|unassigned|unowned|unknown" +
+  "|to\\s+be\\s+(?:determined|confirmed|decided|assigned))";
+const GAP_LABEL = `(?:${GAP_ROLE}(?:\\s+${GAP_NEEDED})?|${GAP_NEEDED})`;
+
 const PLACEHOLDER_WORD =
-  "(?:unassigned|unowned|no\\s+owner|owner\\s*(?:tbd|tbc)|tbd|tbc|tbu" +
-  "|to\\s+be\\s+(?:determined|confirmed|decided|assigned)" +
-  "|name\\s+of\\s+(?:the\\s+)?(?:person|owner)|name|person|someone|somebody|anyone|whoever" +
-  "|unknown|unspecified|not\\s+specified|n/?a|none|nobody|\\?{2,}|x{2,}|…|\\.\\.\\.)";
+  "(?:unassigned|unowned|no\\s+owner|owner\\s*(?:tbd|tbc)|tbd|tbc|tbu"
+  + "|to\\s+be\\s+(?:determined|confirmed|decided|assigned)"
+  + "|name\\s+of\\s+(?:the\\s+)?(?:person|owner)|name|person|someone|somebody|anyone|whoever"
+  + `|unknown|unspecified|not\\s+specified|n/?a|none|nobody|\\?{2,}|x{2,}|…|\\.\\.\\.|${GAP_LABEL})`;
 const PLACEHOLDER_BRACKET_RE = new RegExp(`[\\[<({]\\s*${PLACEHOLDER_WORD}\\s*[\\]>)}]`, "gi");
 /** A leading placeholder used as a label: "[Unassigned]: Chase …" / "TBD — Chase …". */
 const PLACEHOLDER_HEAD_RE = new RegExp(
@@ -598,6 +627,13 @@ const DASH_OWNER_RE = /(?:—|–|@)\s*[A-Z][a-z]+/;
 const LEAD_OWNER_RE = /^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s*(?::|—|–|\s-\s)\s*\S/;
 
 function actionHasOwner(item: string): boolean {
+  // A gap label is not an owner. "[Owner needed]: Chase the landlord …" and
+  // "[TBD] — Chase the landlord …" both satisfied OWNER_MARKER_RE / DASH_OWNER_RE
+  // (the words after the label read as a name), so the guard called an unowned
+  // action owned and printed no marker at all (room 13913). Strip the label the
+  // way the repair does, then any bracket left in the subject role, and test
+  // what remains.
+  item = withoutOwnerPlaceholder(withoutPlaceholderLabel(item));
   if (ownerLedAction(item) || OWNER_MARKER_RE.test(item) || DASH_OWNER_RE.test(item)) return true;
   // Minutes very often put the owner first: "Priya: send the rate card by
   // Monday" / "Priya — send the rate card". Without this the guard marked every
@@ -612,7 +648,9 @@ function actionHasOwner(item: string): boolean {
 const OWNER_BRACKET_RE = /\[(?:Owner to confirm|To confirm \(owner\))/i;
 
 export function attendanceSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, ATTENDANCE_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ATTENDANCE_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   if (!items.length) {
     return {
       id: "attendance_sourced",
@@ -645,7 +683,9 @@ export function attendanceSourcedCheck(draft: string, ownerText: string): Meetin
 }
 
 export function decisionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
-  const items = sectionItems(draft, DECISION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, DECISION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -674,7 +714,9 @@ export function decisionsSourcedCheck(draft: string, ownerText: string): Meeting
 export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCheck {
   // A request to the reader ("Please confirm …") is not an action of the
   // meeting: it is neither sourced nor invented (room 13888 a).
-  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ACTION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const untraced = items.filter((i) => !traced(i, ownerText));
   if (untraced.length) {
     return {
@@ -701,7 +743,9 @@ export function actionsSourcedCheck(draft: string, ownerText: string): MeetingCh
 }
 
 export function actionsOwnedCheck(draft: string): MeetingCheck {
-  const items = sectionItems(draft, ACTION_SECTION_RE).filter((i) => !isReaderRequest(i));
+  const items = sectionItems(draft, ACTION_SECTION_RE)
+    .filter((i) => !isReaderRequestItem(i))
+    .map((i) => i.text);
   const ownerless = items.filter((i) => !actionHasOwner(i) && !OWNER_BRACKET_RE.test(i));
   if (ownerless.length) {
     return {
@@ -859,9 +903,11 @@ export function reconcileMeetingDraft(
     const isList = stripped !== t;
     // A request to the reader is the assistant's own sign-off, never an item of
     // the meeting: it is kept exactly as written and traced against nothing
-    // (room 13888 a). Placed before the item bookkeeping so a section that holds
-    // only a sign-off is not read as an emptied section.
-    if (isReaderRequest(stripped)) {
+    // (room 13888 a). Only a plain line qualifies — a bulleted "Please …" is an
+    // item the minutes claim and goes through tracing (room 13909). Placed
+    // before the item bookkeeping so a section that holds only a sign-off is not
+    // read as an emptied section.
+    if (!isList && isReaderRequest(stripped)) {
       out.push(raw);
       continue;
     }
