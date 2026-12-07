@@ -172,10 +172,21 @@ expect(
   rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true, sources: ["https://gold.org.example/prices"] }),
   UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
 );
+// Room 14295 (devboardsgrok): a blind `https?://` bypass meant pasting the owner's CSV
+// link or a board-ticket URL kept a market figure, undoing the web-only sources rule.
+// A URL is a citation only when it is a source this turn actually had.
 expect(
-  "a URL anywhere in the reply counts as a source",
-  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://example.com/btc`, { searchedThisTurn: false }),
-  `${G}\n\nSource: https://example.com/btc`,
+  "a URL the turn never had is not a source — the figure still goes",
+  rewriteUnverifiedLiveFigures(`${G}\n\nTicket: https://devboards.ai/t/1234`, { searchedThisTurn: true }),
+  `${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}\n\nTicket: https://devboards.ai/t/1234`,
+);
+expect(
+  "…but the same URL named in the turn's web evidence is a citation",
+  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://www.coinbase.com/price/bitcoin`, {
+    searchedThisTurn: true,
+    sources: ["https://www.coinbase.com/price/bitcoin"],
+  }),
+  `${G}\n\nSource: https://www.coinbase.com/price/bitcoin`,
 );
 expect(
   "a number attributed to their own file is theirs, not the market's",
@@ -341,7 +352,11 @@ expect(
 );
 // A sourced turn keeps the whole comparison: the guard's job is evidence, not style.
 const G_SOURCED = `${G_LIVE}\n\nSource: https://www.coinbase.com/price/bitcoin`;
-expect("a turn that names its source keeps the comparison", rewriteUnverifiedLiveFigures(G_SOURCED, { searchedThisTurn: true }), G_SOURCED);
+expect(
+  "a turn that names its source keeps the comparison",
+  rewriteUnverifiedLiveFigures(G_SOURCED, { searchedThisTurn: true, sources: ["https://www.coinbase.com/price/bitcoin"] }),
+  G_SOURCED,
+);
 // The comparison tests the subject's own clause, so two unrelated halves never meet.
 for (const sentence of [
   "Gold rose today and, compared with February, the project is 12% over budget.",
@@ -368,6 +383,36 @@ expect(
     searchedThisTurn: true,
   }),
   UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("room 14295 (devboardsgrok) — thousands commas, file rows and board nouns:");
+// (1) A comma between digits is a thousands separator, not a clause break, so the
+// delta is still measured against the live subject's own clause.
+for (const s of [
+  "Your quoted price is $91,080 lower than the current Bitcoin price.",
+  "Bitcoin is $91,080.00 above your quoted price.",
+])
+  expect(`thousands comma does not hide the delta: ${s}`, rewriteUnverifiedLiveFigures(s, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+// (2) Naming the file no longer earns a subtraction from the live price any credit.
+expect(
+  "a file name does not buy credit for a subtraction from the live price",
+  rewriteUnverifiedLiveFigures("Your quote.csv BTC row is $91,080.00 lower than the current Bitcoin price.", {
+    searchedThisTurn: false,
+  }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+// (3) Board talk is not a price comparison.
+for (const s of [
+  "Stocks ticket: estimate is 5 points lower than the crypto ticket.",
+  "The Gold plan is $20 cheaper than Pro.",
+  "Bitcoin's $3.2M bounty budget is 10% lower than last sprint.",
+])
+  expect(`board comparison kept: ${s}`, rewriteUnverifiedLiveFigures(s, { searchedThisTurn: false }), s);
+// "estimate" is deliberately not a board noun: an inflation estimate is a reading.
+expect(
+  "an inflation estimate is still a market reading",
+  rewriteUnverifiedLiveFigures("The CPI estimate is 3.2% lower than last month.", { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
 );
 
 // A list of claims is rewritten per line, not swallowed whole (QA 14074).
