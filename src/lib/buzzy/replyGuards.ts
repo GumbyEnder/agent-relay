@@ -327,6 +327,14 @@ function figureKey(figure: string): string | null {
   // "1,2,3" vouch for a reply's "$1.00" (devboardsgrok, room 14335 §3).
   const joined = String(figure)
     .replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+    // A comma that ENDS the token is punctuation, not part of the number (devboardsgrok,
+    // room 14380). A body writes "Spot gold: $4,200, up 1% today" and a reply writes
+    // "Gold is trading at $4,200 right now"; both number regexes end on `[\d,]*`, so the
+    // body handed back "4,200," — a comma still inside it, so this function returned
+    // null and the figure had no key at all. The page that stated the price then could
+    // not vouch for it, and a correct, sourced $4,200 was refused. Only a TRAILING
+    // comma goes: an inner one still means a list, and keeps getting no key below.
+    .replace(/,+$/, "")
     .replace(/[\s_]/g, "");
   if (joined.includes(",")) return null;
   const digits = joined.match(/\d+(?:\.\d+)?/)?.[0];
