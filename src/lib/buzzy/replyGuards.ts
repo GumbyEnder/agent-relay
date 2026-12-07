@@ -194,7 +194,7 @@ export interface LiveFigureOptions {
  * work. The structural word is the tell and it is the same list the pre-pass uses.
  */
 const STRUCTURAL_AFTER =
-  "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders))";
+  "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders|ticket|tickets|plan|plans|tier|tiers|budget|budgets))";
 /** Something whose value changes between turns. Column headings do not appear in replies. */
 const LIVE_SUBJECT = new RegExp(
   `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\\b${STRUCTURAL_AFTER}`,
@@ -373,18 +373,19 @@ function figureBesideSubject(sentence: string): boolean {
 function isUnverifiedLiveClaim(sentence: string): boolean {
   if (!sentence.trim()) return false;
   if (ALREADY_HONEST.test(sentence)) return false;
+  // Shape 2 first: a delta measured FROM the world's own value quotes that value, so
+  // the file it happens to name cannot buy it credit (devboardsgrok, room 14295).
+  // "Your quote.csv BTC row is $91,080.00 lower than the current Bitcoin price" is
+  // arithmetic on the market's number, not a row the file reports.
+  if (comparesFigureWithLiveSubject(sentence)) return true;
   if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
   // Shape 1: the subject and its own figure, quotable in one clause.
-  if (
+  return (
     LIVE_SUBJECT.test(sentence) &&
     LIVE_RECENCY.test(sentence) &&
     LIVE_FIGURE.test(withoutNamesAndDates(sentence)) &&
     figureBesideSubject(sentence)
-  ) {
-    return true;
-  }
-  // Shape 2: arithmetic against the subject's value ("…lower than the current price").
-  return comparesFigureWithLiveSubject(sentence);
+  );
 }
 
 /**
@@ -409,19 +410,42 @@ function isUnverifiedLiveClaim(sentence: string): boolean {
 const COMPARISON_LINK =
   /\b(?:lower|higher|below|above|under|cheaper|pricier|dearer|short\s+of|ahead\s+of|compared?\s+(?:to|with)|versus|vs\.?|difference\s+(?:of|between))\b/i;
 
+/**
+ * Where a clause ends. A comma BETWEEN DIGITS is a thousands separator, not a break
+ * (devboardsgrok, room 14295): cutting "Your quoted price is $91,080 lower than the
+ * current Bitcoin price" at the comma left "$91" on the subject's side and threw the
+ * comparison away, so the delta survived with no cents to give it away.
+ */
+const CLAUSE_BREAKS: RegExp[] = [/,(?!\d{3}\b)/g, /;/g, /:/g, /\s—\s/g];
+
 /** The clause a position sits in — cut at the nearest comma, semicolon, colon or dash. */
 function clauseAround(text: string, at: number): string {
-  const marks = [",", ";", ":", " — "];
   let start = 0;
   let end = text.length;
-  for (const mark of marks) {
-    const before = text.lastIndexOf(mark, at);
-    if (before !== -1) start = Math.max(start, before + mark.length);
-    const after = text.indexOf(mark, at);
-    if (after !== -1) end = Math.min(end, after);
+  for (const mark of CLAUSE_BREAKS) {
+    mark.lastIndex = 0;
+    for (let m = mark.exec(text); m; m = mark.exec(text)) {
+      const afterMark = m.index + m[0].length;
+      if (afterMark <= at) start = Math.max(start, afterMark);
+      else if (m.index >= at) {
+        end = Math.min(end, m.index);
+        break;
+      }
+    }
   }
   return text.slice(start, end);
 }
+
+/**
+ * A ticket/plan/tier/budget noun anywhere in the subject's clause means the
+ * sentence is board talk, not a reading of the market (devboardsgrok, room 14295):
+ * "Bitcoin's $3.2M bounty budget is 10% lower than last sprint" compares two projects.
+ * The noun can sit several words away from the subject ("Bitcoin's … budget"), which is
+ * why this tests the clause; file nouns are left out on purpose, because a row of the
+ * owner's own sheet compared with the live price is still the market's number.
+ */
+const BOARD_NOUN_IN_CLAUSE =
+  /\b(?:tickets?|plans?|tiers?|budgets?|sprints?|bount(?:y|ies)|cards?|columns?|sections?|panels?|boards?|decks?|entries)\b/i;
 
 function comparesFigureWithLiveSubject(sentence: string): boolean {
   const judged = withoutDates(sentence);
@@ -429,6 +453,7 @@ function comparesFigureWithLiveSubject(sentence: string): boolean {
   let subject: RegExpExecArray | null;
   while ((subject = LIVE_SUBJECTS.exec(judged))) {
     const clause = clauseAround(judged, subject.index);
+    if (BOARD_NOUN_IN_CLAUSE.test(clause)) continue;
     if (COMPARISON_LINK.test(clause) && LIVE_FIGURE.test(clause)) return true;
   }
   return false;
@@ -438,7 +463,7 @@ function comparesFigureWithLiveSubject(sentence: string): boolean {
  * Rewrite the live figures a turn could not have checked. Sentence-level, in place:
  * a reply that also answers the file keeps that part; only the unevidenced claim goes,
  * and only once does the honest sentence replace it. Returns the text unchanged when
- * a page was read, a search returned sources, the reply carries a URL, or no sentence
+ * a page was read, the reply names a source the turn actually had, or no sentence
  * made the claim.
  */
 export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptions = {}): string {
@@ -448,9 +473,10 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   // A search that ran is not a citation (room 14249, case G): the turn had leads, the
   // reply named none, and the guard returned the invented figure untouched. What keeps
   // a figure now is the reply naming a source this turn had — the page it read or one of
-  // the leads — or carrying a URL of its own. Anything else is memory.
+  // the leads. A URL of its own does NOT count: pasting the CSV or a board-ticket link
+  // is not citing the market, and the old blind `https?://` bypass let exactly that undo
+  // the web-only sources rule (devboardsgrok, room 14295). Anything else is memory.
   if (namesASource(body, [opts.sourceUrl, ...(opts.sources ?? [])])) return body;
-  if (/https?:\/\//i.test(body)) return body;
   // Which refusal is true depends on whether the turn looked: after a search the honest
   // sentence is "no source I can name", not "nothing came back".
   const refusal = opts.searchedThisTurn ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
@@ -480,10 +506,14 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
           if (k % 2 === 1) return line; // the newline itself
           const pieces = line.split(/(?<=[.!?])(\s+)/);
           for (let j = 0; j < pieces.length; j += 2) {
-            if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
+            const piece = pieces[j] ?? "";
+            if (!isUnverifiedLiveClaim(piece)) continue;
             // The paragraph's file covers a sentence that reports it — never a bare
-            // market claim that happens to sit beside it.
-            if (paragraphNamesFile && REPORTS_THE_FILE.test(pieces[j] ?? "")) continue;
+            // market claim that happens to sit beside it, and never a subtraction from
+            // the live value: "Your quote.csv BTC row is $91,080.00 lower than the
+            // current Bitcoin price" reports the file but quotes the market, so the row
+            // word does not earn it credit (devboardsgrok, room 14295).
+            if (paragraphNamesFile && REPORTS_THE_FILE.test(piece) && !comparesFigureWithLiveSubject(piece)) continue;
             pieces[j] = used ? "" : refusal;
             used = true;
           }
