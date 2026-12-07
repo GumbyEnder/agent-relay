@@ -1243,7 +1243,7 @@
       if (words !== undefined) hint.textContent = words;
     }
 
-    // discard: the panel was closed with X or Escape \u2014 the microphone goes off and
+    // discard: the panel was closed with X or Escape — the microphone goes off and
     // what was said is dropped, never sent.
     function stopRecording(discard) {
       if (!recorder) return;
@@ -1282,7 +1282,7 @@
         transcribing = false;
         refs();
         var said = out.res.ok && out.j && typeof out.j.text === "string" ? out.j.text.trim() : "";
-        if (said) {
+        if (said && text) {
           // Into the box on screen now (refs above), after anything already typed.
           text.value = (text.value ? text.value.replace(/\s*$/, " ") : "") + said;
           micIdle("Got it \u2014 edit it if you like.");
@@ -1318,8 +1318,8 @@
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
         micStarting = false;
         refs();
-        // Closed (X or Escape) while the browser asked: nothing starts.
-        if (!panel.classList.contains("open")) {
+        // Closed (X or Escape) or folded away while the browser asked: nothing starts.
+        if (!panel.classList.contains("open") || panel.classList.contains("min")) {
           stream.getTracks().forEach(function (t) { t.stop(); });
           try { ctx.close(); } catch (e) { /* nothing to do */ }
           micIdle();

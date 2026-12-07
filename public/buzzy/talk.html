@@ -3252,12 +3252,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       function onBoard(step) {
         if (window.__bzFlow) window.__bzFlow(Object.assign({ kind: "output", id: "out:video:" + jobId, parent: "skill:video", contentType: "video/mp4" }, step));
       }
-      // Repaints this video's lines in place (every second, for the clock), or the
-      // whole conversation once when the card is not on the page yet.
-      function paint(full) {
+      // Repaints this video's lines in place. "tick" (the clock, every second) only ever
+      // touches the card; a new answer ("poll") draws the conversation once if the card is
+      // not on the page yet — and only while this conversation is the one on screen: after
+      // another one is opened, the watch goes on quietly and the video still reaches the
+      // Library, but the other conversation is never redrawn by it.
+      function paint(mode) {
         msg.progress = videoLine(v);
         var card = document.querySelector('[data-video="' + String(jobId).replace(/[^A-Za-z0-9._-]/g, "") + '"]');
-        if (!card || full) { renderChatMessages(); return; }
+        if (mode === "full" || !card) {
+          if (mode !== "tick" && chatState.messages.indexOf(msg) >= 0) renderChatMessages();
+          return;
+        }
         var what = card.querySelector(".bz-job-what");
         var sub = card.querySelector(".bz-job-sub");
         var bar = card.querySelector(".bz-job-bar i");
@@ -3277,9 +3283,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         renderChatMessages();
         onBoard({ state: "failed", detail: text });
       }
-      paint(true);
+      paint("full");
       onBoard({ state: "running", detail: videoLine(v) });
-      var clock = setInterval(function () { paint(false); }, 1000);
+      var clock = setInterval(function () { paint("tick"); }, 1000);
       var tick = setInterval(function () {
         tries++;
         fetch("/api/buzzy/video/" + encodeURIComponent(jobId), { credentials: "same-origin" })
@@ -3312,7 +3318,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               // Unreachable, busy or a bad answer: the render goes on over there. Say so, keep asking.
               v.trouble = true;
               if (++misses >= 15) return stop("Lost touch with the video maker for two minutes — " + (p.error || "check the connection") + ".");
-              paint(false);
+              paint("poll");
               return;
             }
             misses = 0;
@@ -3325,13 +3331,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (Date.now() - v.startedAt > giveUpMs) {
               return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes — the video maker seems stuck. Ask again later.");
             }
-            paint(false);
+            paint("poll");
             onBoard({ state: "running", detail: videoLine(v) });
           })
           .catch(function () {
             v.trouble = true;
             if (++misses >= 15) return stop("Lost touch with the video maker — check the connection.");
-            paint(false);
+            paint("poll");
           });
       }, 8000);
     }
