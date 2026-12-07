@@ -415,6 +415,13 @@ await press("Enter");
 check("Enter opens the selected card's editor", (await page.locator(".wb-editor").count()) === 1);
 await page.keyboard.press("Escape");
 await page.waitForTimeout(200);
+// …and on a card that has the keys itself (reached with Tab, say): both reviewers asked.
+await picNode.focus();
+await page.keyboard.press("Enter");
+await page.waitForTimeout(250);
+check("Enter on a card that has the keys opens its editor too", (await page.locator(".wb-editor").count()) === 1);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
 await picNode.click({ position: { x: 30, y: 12 } });
 await press("Shift+Digit2");
 await page.waitForTimeout(500);

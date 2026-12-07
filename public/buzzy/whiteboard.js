@@ -6372,6 +6372,8 @@
       st.esc = function (e) { if (e.key === "Escape" && pad === st && !box.contains(document.activeElement)) { e.preventDefault(); askClose(); } };
       document.addEventListener("keydown", st.esc);
       function askClose() {
+        // Closed while the drawing is being saved: it is not put in the frame after all.
+        if (st.saving) { st.cancelled = true; closePad(true); say("Closed: that drawing was not kept.", 3200); return; }
         if (st.dirty && !st.warned) {
           st.warned = true;
           warn.textContent = "Press Esc or X again to close without keeping it, or Done to keep it.";
@@ -6395,7 +6397,8 @@
           return;
         }
         done.disabled = true;
-        warn.textContent = "Saving the drawing…";
+        st.saving = true;
+        warn.textContent = "Saving the drawing… (Esc or X still closes without keeping it)";
         var flat = document.createElement("canvas");
         flat.width = cv.width; flat.height = cv.height;
         var fg = flat.getContext("2d");
@@ -6406,6 +6409,8 @@
           var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
           return uploadBlob(blob, "frame-drawing-" + stamp + ".png");
         }).then(function (url) {
+          st.saving = false;
+          if (st.cancelled) return;            // they closed it while it saved: not kept
           closePad(true);
           var cur = cardById(c.id);
           if (!cur) return;
@@ -6418,6 +6423,8 @@
           // Made into a finished picture at once, from the frame before it, when the card says so.
           if (fr2.rl) queueFrame(cur, fid).catch(function () { /* said on the frame */ });
         }, function (err) {
+          st.saving = false;
+          if (st.cancelled) return;
           done.disabled = false;
           warn.textContent = "The drawing couldn't be saved: " + String((err && err.message) || "").replace(/^save:/, "") + ". Try Done again.";
         });
