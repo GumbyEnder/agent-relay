@@ -321,12 +321,24 @@ function hostOf(url: string): string {
  * unit — a body that says 3,788.90 does not vouch for 3,789.
  */
 function figureKey(figure: string): string | null {
-  const digits = String(figure).replace(/[,\s]/g, "").match(/\d+(?:\.\d+)?/)?.[0];
+  // Commas are thousands separators only when they sit inside a 3-digit group. A token
+  // that still holds a comma after that is a LIST ("1,2,3"), not a number — and it gets
+  // no key at all, because a key taken from its first element would let a body's
+  // "1,2,3" vouch for a reply's "$1.00" (devboardsgrok, room 14335 §3).
+  const joined = String(figure)
+    .replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+    .replace(/[\s_]/g, "");
+  if (joined.includes(",")) return null;
+  const digits = joined.match(/\d+(?:\.\d+)?/)?.[0];
   if (!digits) return null;
-  const n = Number(digits);
-  if (!Number.isFinite(n)) return null;
-  const fixed = n.toFixed(2);
-  return fixed.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+  // No rounding, ever (devboardsgrok, room 14335). `toFixed(2)` contradicted this
+  // guard's own "nothing rounded" promise: EUR/USD 1.0842 and 1.0811 both keyed to
+  // "1.08", $3,788.9049 and 3,788.8951 both to "3788.9", and "$0.004" keyed to "0" —
+  // which matched almost any page. A key is the figure as written with only the
+  // presentation removed: separators, whitespace, and trailing zeros after the point.
+  const [whole, frac = ""] = digits.split(".");
+  const trimmed = frac.replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : whole;
 }
 
 /** Every number a body states, as figure keys. */
@@ -595,6 +607,72 @@ function comparesFigureWithLiveSubject(sentence: string): boolean {
 }
 
 /**
+ * A period that does not end a sentence (CR-41 pass 10, room 14337).
+ *
+ * E's 10:25Z reply was cut at "5:24 a.m.", so the refusal replaced the sentence up to
+ * the clock and left " ET (https://www.kitco.com/charts/gold), so your quote sits
+ * about $139.00 above spot." — half a claim, still carrying the delta and the link,
+ * reading as broken text. A boundary is a period after a real word — not after an
+ * abbreviation, an initial, or a month, and not before a lower-case word.
+ */
+const ABBREVIATION = new Set([
+  "a.m", "p.m", "e.g", "i.e", "etc", "vs", "cf", "al", "approx", "no", "nos", "fig", "figs",
+  "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "inc", "ltd", "co", "corp", "dept",
+  "est", "vol", "pp", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept",
+  "oct", "nov", "dec", "u.s", "u.k", "u.n",
+]);
+
+/**
+ * The line split into [sentence, separator, sentence, …] — the same alternating shape
+ * `String.split` gave, so the caller's loop is unchanged, but a period inside an
+ * abbreviation is not a boundary. A period followed by a lower-case word is not one
+ * either: "…etc. and then" is one sentence, and merging is the safe direction — the
+ * worst case is a claim judged with its own tail, never a tail judged alone.
+ */
+function splitSentences(line: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  const marks = /([.!?]+)([ \t]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = marks.exec(line))) {
+    const at = m.index;
+    const mark = m[1]!;
+    const word = (line.slice(0, at).match(/[A-Za-z.]+$/)?.[0] ?? "").toLowerCase();
+    const abbreviation = mark === "." && (ABBREVIATION.has(word) || /^[a-z]$/.test(word));
+    const after = line.slice(at + m[0].length).charAt(0);
+    const continues = mark === "." && !!after && /[a-z]/.test(after);
+    if (abbreviation || continues) continue;
+    out.push(line.slice(start, at + mark.length), m[2]!);
+    start = at + m[0].length;
+  }
+  out.push(line.slice(start));
+  return out;
+}
+
+/** A refusal this guard itself writes, so a re-run can recognise its own sentence. */
+const REFUSAL_SENTENCE = /I couldn'?t (?:check|confirm) that live figure/;
+
+/**
+ * Is this piece the syntax tail of the sentence before it, rather than a sentence?
+ *
+ * A refusal replaces the claim it refused; anything that only made sense as that
+ * claim's continuation has to go with it (room 14337). The shape is the tell — it
+ * starts mid-thought: a lower-case word, punctuation, or a clock-zone remnant left by
+ * the abbreviation split ("ET (…), so your quote sits about $139.00 above spot"), and
+ * it carries a figure or a link, which is what a broken tail carries.
+ */
+const DANGLING_START =
+  /^\s*(?:[a-z]|[,;:)\]]|[ap]\.m\.?\b|(?:ET|PT|CT|MT|UTC|GMT|EST|PST|CST|MST|CET|CEST|BST|IST|AEST|AEDT)\b)/;
+
+function isDanglingContinuation(piece: string): boolean {
+  const body = String(piece ?? "");
+  if (!body.trim()) return false;
+  if (!DANGLING_START.test(body)) return false;
+  const token = new RegExp(FIGURE_TOKEN.source, "i");
+  return token.test(body) || urlsIn(body).length > 0;
+}
+
+/**
  * Rewrite the live figures a turn could not have checked. Sentence-level, in place: a
  * reply that also answers the file keeps that part; only the unevidenced claim goes, and
  * only once does the honest sentence replace it.
@@ -622,6 +700,8 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   const refusal = opts.searchedThisTurn || readPages.length ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
 
   let used = false;
+  /** Something was removed even though this pass wrote no refusal (a re-run's tail). */
+  let edited = false;
   // The market figure the previous sentence established: a delta with no number of its
   // own is measured from it (pass 9). Cleared when its sentence is removed, because a
   // delta computed from a deleted number still quotes that number.
@@ -648,9 +728,23 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
         .split(/(\n+)/)
         .map((line, k) => {
           if (k % 2 === 1) return line; // the newline itself
-          const pieces = line.split(/(?<=[.!?])(\s+)/);
+          const pieces = splitSentences(line);
+          /** A refused claim takes its dangling tail with it (pass 10). */
+          const dropTail = (from: number) => {
+            for (let k = from + 2; k < pieces.length; k += 2) {
+              if (!isDanglingContinuation(pieces[k] ?? "")) return;
+              pieces[k] = "";
+              edited = true;
+            }
+          };
           for (let j = 0; j < pieces.length; j += 2) {
             const piece = pieces[j] ?? "";
+            // A reply that already carries this guard's refusal (a re-run, or a model
+            // quoting one) still owns its broken tail: drop it the same way.
+            if (REFUSAL_SENTENCE.test(piece)) {
+              dropTail(j);
+              continue;
+            }
             const claim = liveClaimIn(piece);
             if (!claim) continue;
             if (ALREADY_HONEST.test(piece)) continue;
@@ -683,21 +777,27 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
             pieces[j] = used ? "" : refusal;
             used = true;
             carried = null;
+            // …and the rest of that sentence goes with it: the clock-zone remnant and
+            // the delta it introduced are not a sentence of their own (pass 10).
+            dropTail(j);
           }
           return pieces.join("");
         })
         .join("");
     })
     .join("");
-  if (!used) {
-    // Nothing needed rewriting, so pass 9 returned the body untouched and any citation
-    // line survived with it. It still has to name a page this turn opened (room 14327,
-    // the approved follow-up): a figure that IS in a read body, sitting under
-    // `Source:` for a lead the turn never opened, is decoration one line lower.
-    // Only a turn that READ something has a read set to judge a line against. With no
-    // read at all there is nothing to compare, and `stripUnreadCitations` has already
-    // dropped every URL the turn never had (the #452 probe's cited page is one of these:
-    // a turn whose model named a page must still show it).
+  // Nothing changed at all: pass 9 returned the body untouched, but any citation line
+  // survived with it, and it still has to name a page this turn opened (room 14327, the
+  // approved follow-up): a figure that IS in a read body, sitting under `Source:` for a
+  // lead the turn never opened, is decoration one line lower.
+  // Only a turn that READ something has a read set to judge a line against. With no read
+  // at all there is nothing to compare, and `stripUnreadCitations` has already dropped
+  // every URL the turn never had (the #452 probe's cited page is one of these: a turn
+  // whose model named a page must still show it).
+  // A tail-only edit (pass 10: `edited` with no refusal written) falls through to the
+  // cleaned/settled path below instead — the half-claim it removed still has a citation
+  // line under it, and that line is judged against the reply's remaining numbers.
+  if (!used && !edited) {
     if (!readPages.length) return body;
     const settledOnly = dropUnreadCitationLines(body, readPages, opts.ownerUrls);
     return settledOnly.trim() === "" ? body : settledOnly;
