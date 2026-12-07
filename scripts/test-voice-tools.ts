@@ -20,7 +20,7 @@ dnsPromises.lookup = async () => [{ address: "104.18.32.47", family: 4 }];
 syncBuiltinESMExports();
 process.env.BZ_BRAVE_KEY = "test-key-not-real";
 // The module's own types are checked by tsc; here every export is probed, present or not.
-const { needsWebLookup, lookupQuery, readsTopPage, buildVoiceWebContext } = (await import("../src/lib/buzzy/voiceTools")) as Record<string, any>;
+const { needsWebLookup, lookupQuery, worldAskQuery, readsTopPage, buildVoiceWebContext } = (await import("../src/lib/buzzy/voiceTools")) as Record<string, any>;
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -213,6 +213,19 @@ if (typeof readsTopPage === "function") {
   expect(
     "a continuation reads it when its search is about the plan",
     readsTopPage(SPOKEN_2, String(lookupQuery?.(SPOKEN_2, [SPOKEN_1]) ?? "")),
+    true,
+  );
+  // Room 14272, case G: the posted message named no figure word ("compare it against
+  // BTC now"), but the search it produced was "BTC price". A search for a price needs
+  // the page body, or the reply answers the market from a snippet — gold read its page,
+  // BTC did not, and the difference was this test.
+  const btcAsk = "Read my quote.csv and compare it against BTC now.";
+  const btcQuery = String(worldAskQuery?.(btcAsk) ?? "");
+  expect("the BTC ask searches for a price", /\bprice\b/i.test(btcQuery), true);
+  expect("…and a price search reads the page, as gold does", readsTopPage(btcAsk, btcQuery), true);
+  expect(
+    "…the same ask about gold still reads",
+    readsTopPage("Read my quote.csv and compare it with today's gold price."),
     true,
   );
 }
