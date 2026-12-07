@@ -118,6 +118,57 @@ async function main(): Promise<void> {
     !idXml.includes("**Open questions:**") && idXml.includes("Open questions:"),
   );
 
+  // #658: the Word leg now carries a real mono run instead of a marker, so the
+  // same line means the same thing in both exports — the PDF keeps the backticks
+  // because it has one face; Word prints the span in Consolas with no marker.
+  const runFor = (xml: string, text: string): string => {
+    const m = xml.match(new RegExp(`<w:r>(?:(?!<\\/w:r>).)*${text}(?:(?!<\\/w:r>).)*<\\/w:r>`));
+    return m ? m[0] : "";
+  };
+  const buildRun = runFor(idXml, "npm run build");
+  check(
+    "the code span prints as a mono run in Word (#658)",
+    buildRun.length > 0 && /w:ascii="Consolas"/.test(buildRun),
+    buildRun.slice(0, 200) || "no run carries the span",
+  );
+  check(
+    "no marker leaks around the code span in Word (#658)",
+    !idXml.includes("`") && !buildRun.includes("**"),
+    buildRun.slice(0, 120),
+  );
+
+  // A heading goes through the same function; a code span in a heading must keep
+  // its mono run and its heading style, not lose either.
+  const headDocx = await renderVersionDocx("Build notes", "# Build notes\n\n## Run `npm run build` first\nThen ship.");
+  const headZip = await JSZip.loadAsync(headDocx.ok ? headDocx.bytes! : new Uint8Array());
+  const headXml = (await headZip.file("word/document.xml")!.async("string")) ?? "";
+  const headRun = runFor(headXml, "npm run build");
+  check(
+    "a code span in a heading keeps its mono run (#658)",
+    headDocx.ok && /w:ascii="Consolas"/.test(headRun),
+    headRun.slice(0, 200) || "no run carries the heading span",
+  );
+  check(
+    "that heading prints once, as a heading (#658)",
+    (headXml.match(/Run /g) ?? []).length === 1 && /w:val="Heading1"/.test(headXml),
+  );
+
+  // Bold around a code span is the shape a model writes for a command in a
+  // sentence: the markers go, the mono run stays.
+  const boldCode = await renderVersionDocx("Install", "# Install\n\nRun **`npm ci`** first.");
+  const boldCodeZip = await JSZip.loadAsync(boldCode.ok ? boldCode.bytes! : new Uint8Array());
+  const boldCodeXml = (await boldCodeZip.file("word/document.xml")!.async("string")) ?? "";
+  const boldCodeRun = runFor(boldCodeXml, "npm ci");
+  check(
+    "a bold code span keeps the mono run and loses the asterisks (#658)",
+    boldCode.ok && /w:ascii="Consolas"/.test(boldCodeRun) && !boldCodeXml.includes("**"),
+    boldCodeRun.slice(0, 200) || "no run carries the span",
+  );
+  check(
+    "an unmarked command in the same document is unchanged (#658)",
+    boldCodeXml.includes("Run ") && !boldCodeXml.includes("`"),
+  );
+
   const idPdf = Buffer.from(renderTextPdf("Code notes", idBody)).toString("latin1");
   check(
     "a dunder filename survives the PDF export (room 13909)",
