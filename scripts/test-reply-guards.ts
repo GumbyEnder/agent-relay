@@ -623,6 +623,83 @@ expect(
 );
 
 console.log("");
+console.log("CR-41 pass 9 follow-up (room 14327) — an honest figure does not make its citation honest:");
+// The leftover the pass 9 card named: the number IS in the body that was read, so
+// nothing is rewritten — and a Source line for a lead the turn never opened rode along
+// with it. The figure stays (it is in KITCO's body); the unread line goes.
+// A page the turn never opened — coindesk is in the leads of that turn, not in its reads.
+const GOLD_HONEST = `${GOLD_REAL}\n\nSource: https://www.coindesk.com/price/gold`;
+expect(
+  "a figure that is in the read body keeps its sentence, and the unread Source line goes",
+  rewriteUnverifiedLiveFigures(GOLD_HONEST, { searchedThisTurn: true, readPages: [KITCO] }),
+  GOLD_REAL,
+);
+expect(
+  "…the same reply citing the page that was read stays whole (control)",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: ${KITCO.url}`, { searchedThisTurn: true, readPages: [KITCO] }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url}`,
+);
+expect(
+  "…a line naming both keeps the read one and drops the lead",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: https://www.coindesk.com/price/gold, ${KITCO.url}`, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+  }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url}`,
+);
+// Same normalisation as the sentence guard: the store link and the page that was read
+// differ by trailing slash only, so the line is the same citation.
+expect(
+  "…a trailing slash on the read page's own URL is still that page",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: ${KITCO.url.replace(/\/+$/, "")}/`, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+  }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url.replace(/\/+$/, "")}/`,
+);
+// No read at all: there is no read set to judge a line against, and stripUnreadCitations
+// has already dropped URLs the turn never had — so the line is left alone here. The #452
+// probe's cited page is this case: a turn whose model named a page must still show it.
+expect(
+  "a turn that read nothing keeps its citation line (the read set decides, not this guard)",
+  rewriteUnverifiedLiveFigures("Here are the three steps you asked for.\n\nSource: https://example.com/x", {}),
+  "Here are the three steps you asked for.\n\nSource: https://example.com/x",
+);
+expect(
+  "…and a file credit is not a link citation, so it stays",
+  rewriteUnverifiedLiveFigures("The table holds 12 rows.\n\nSource: qa-table-2026.csv", {}),
+  "The table holds 12 rows.\n\nSource: qa-table-2026.csv",
+);
+// The person's own link is their material, not the model's decoration: it may stand as a
+// line even though the turn never opened it (stripUnreadCitations already allows it).
+expect(
+  "a link the person pasted is a citation the turn had",
+  rewriteUnverifiedLiveFigures(`Here is what that page is about.\n\nSource: https://example.com/mine`, {
+    searchedThisTurn: false,
+    // a read set exists, so the line is judged; the owner's own link is what keeps it
+    readPages: [KITCO],
+    ownerUrls: ["https://example.com/mine"],
+  }),
+  `Here is what that page is about.\n\nSource: https://example.com/mine`,
+);
+// …but it is never a source for a live FIGURE: the page still has to be opened, so a
+// number kitco never stated gets the refusal even with the owner's link in hand.
+expect(
+  "…and the same link does not make a market figure honest",
+  rewriteUnverifiedLiveFigures(GOLD_NEAR, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+    ownerUrls: ["https://example.com/mine"],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "prose that happens to carry a link is answer text, not a citation line",
+  rewriteUnverifiedLiveFigures(`I looked at ${KITCO.url} and it says nothing about prices.`, { searchedThisTurn: true }),
+  `I looked at ${KITCO.url} and it says nothing about prices.`,
+);
+
+console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
   process.exit(1);

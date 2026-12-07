@@ -180,6 +180,13 @@ export interface LiveFigureOptions {
    */
   readPages?: ReadPage[];
   /**
+   * URLs the turn had from the person themselves — a link they pasted, not the model's
+   * own. These may stand as a citation LINE (they are the owner's material, the same
+   * way `stripUnreadCitations` treats their message) but never as the source of a live
+   * figure: a page the owner linked still has to be opened to have a number in it.
+   */
+  ownerUrls?: string[];
+  /**
    * A web search ran this turn. It only picks the refusal sentence; `readPages` decides
    * whether a figure survives. Having something to cite is not citing it.
    */
@@ -363,27 +370,14 @@ function pageKey(url: string): string {
 }
 
 /**
- * Drop citation lines that no page this turn read actually backs (CR-41 pass 9).
+ * Split a reply into lines and keep only the citation lines `backed` accepts.
  *
- * The visible half of "only a read page counts as a source": once the live claim is
- * replaced, a `Source:` line naming a page whose body never stated the figure is the
- * same decorative citation the guard just removed, one line lower — G's 07:57 reply
- * ended with coindesk (a lead) and coinmarketcap (read, but $95,000 is not in it).
- *
- * Only a line that is nothing but citation goes (same narrowing as
- * `stripUnreadCitations`): prose that happens to carry a link is answer text.
+ * One walk, two policies: `dropAllCitationLines` backs nothing (no page was read),
+ * `dropUnbackedCitationLines` backs a page by the reply's remaining numbers. Only a
+ * line that is nothing but citation goes — same narrowing as `stripUnreadCitations`:
+ * prose that happens to carry a link is answer text.
  */
-function dropUnbackedCitationLines(text: string, readPages: ReadPage[], numbers: Set<string>, prose: string): string {
-  if (!readPages.length) return dropAllCitationLines(text);
-  const byUrl = new Map(readPages.map((p) => [pageKey(p.url), p]));
-  const backed = (url: string): boolean => {
-    const page = byUrl.get(pageKey(url));
-    if (!page) return false;
-    // With no figure left to source, the line stands only if the reply's own words
-    // still point at that page: otherwise it is a citation under a refusal.
-    if (numbers.size === 0) return pageKey(prose).includes(pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
-    return [...figuresInBodies([page])].some((k) => numbers.has(k));
-  };
+function trimCitationLines(text: string, backed: (url: string) => boolean): string {
   const proseOnly = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
   return String(text || "")
     .split("\n")
@@ -407,24 +401,60 @@ function dropUnbackedCitationLines(text: string, readPages: ReadPage[], numbers:
     .trim();
 }
 
+/**
+ * Drop a citation line naming a page this turn never opened (CR-41 pass 9 follow-up).
+ *
+ * The number can be honest and the citation still decoration: a figure that IS in a
+ * read body, sitting under `Source: <a lead the turn never opened>`, is the same
+ * unearned credit one line lower. Pass 9 only settled lines after a claim was
+ * rewritten, so a reply that needed no rewrite kept them. The rule is the same one
+ * the sentence guard already uses — a URL is a citation only when the turn had it.
+ *
+ * A redirect or a store link that differs only in scheme/www/trailing slash/query is
+ * still the page that was read, so the comparison normalises those away.
+ */
+function dropUnreadCitationLines(text: string, readPages: ReadPage[], ownerUrls: string[] = []): string {
+  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u).split("?")[0]!.replace(/\/+$/, ""));
+  if (!had.length) return dropAllCitationLines(text);
+  const allowed = new Set(had);
+  return trimCitationLines(text, (url) => allowed.has(pageKey(url).split("?")[0]!.replace(/\/+$/, "")));
+}
+
+/**
+ * Drop citation lines that no page this turn read actually backs (CR-41 pass 9).
+ *
+ * The visible half of "only a read page counts as a source": once the live claim is
+ * replaced, a `Source:` line naming a page whose body never stated the figure is the
+ * same decorative citation the guard just removed, one line lower — G's 07:57 reply
+ * ended with coindesk (a lead) and coinmarketcap (read, but $95,000 is not in it).
+ */
+function dropUnbackedCitationLines(
+  text: string,
+  readPages: ReadPage[],
+  numbers: Set<string>,
+  prose: string,
+  ownerUrls: string[] = [],
+): string {
+  if (!readPages.length) return dropAllCitationLines(text);
+  const owner = new Set(ownerUrls.map((u) => pageKey(u)));
+  const byUrl = new Map(readPages.map((p) => [pageKey(p.url), p]));
+  const backed = (url: string): boolean => {
+    // A link the person pasted is their own material: the line may stand even though
+    // the turn did not open it. It is still not a source for a live figure.
+    if (owner.has(pageKey(url))) return true;
+    const page = byUrl.get(pageKey(url));
+    if (!page) return false;
+    // With no figure left to source, the line stands only if the reply's own words
+    // still point at that page: otherwise it is a citation under a refusal.
+    if (numbers.size === 0) return pageKey(prose).includes(pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    return [...figuresInBodies([page])].some((k) => numbers.has(k));
+  };
+  return trimCitationLines(text, backed);
+}
+
 /** No read page at all: every pure-link citation line goes. */
 function dropAllCitationLines(text: string): string {
-  const proseOnly = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
-  return String(text || "")
-    .split("\n")
-    .map((line) => {
-      const m = line.match(SOURCE_LINE);
-      if (m) {
-        const rest = m[1]!;
-        if (!urlsIn(rest).length || proseOnly(rest) !== "") return line;
-        return "";
-      }
-      if (URL_LINE.test(line) && urlsIn(line).length) return "";
-      return line;
-    })
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return trimCitationLines(text, () => false);
 }
 
 /** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
@@ -659,7 +689,19 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
         .join("");
     })
     .join("");
-  if (!used) return body;
+  if (!used) {
+    // Nothing needed rewriting, so pass 9 returned the body untouched and any citation
+    // line survived with it. It still has to name a page this turn opened (room 14327,
+    // the approved follow-up): a figure that IS in a read body, sitting under
+    // `Source:` for a lead the turn never opened, is decoration one line lower.
+    // Only a turn that READ something has a read set to judge a line against. With no
+    // read at all there is nothing to compare, and `stripUnreadCitations` has already
+    // dropped every URL the turn never had (the #452 probe's cited page is one of these:
+    // a turn whose model named a page must still show it).
+    if (!readPages.length) return body;
+    const settledOnly = dropUnreadCitationLines(body, readPages, opts.ownerUrls);
+    return settledOnly.trim() === "" ? body : settledOnly;
+  }
   const cleaned = out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   // The claim is gone; a citation line naming a page whose body never stated the reply's
   // remaining numbers is the same decorative citation, one line down (pass 9).
@@ -667,7 +709,7 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   const numbers = new Set(
     [...prose.matchAll(FIGURE_TOKEN)].map((m) => figureKey(m[0])).filter((k): k is string => !!k),
   );
-  const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose);
+  const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose, opts.ownerUrls);
   // Never hand back an empty reply: the turn's own echo guard asks for prose.
   return settled.trim() === "" ? refusal : settled;
 }
