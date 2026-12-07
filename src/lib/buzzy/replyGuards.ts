@@ -172,9 +172,33 @@ export interface LiveFigureOptions {
   searchedThisTurn?: boolean;
 }
 
+/**
+ * A world noun followed by one of these is not the world: it is a column, a card, a
+ * section or a board the person already has. Sixth pass (room 14141 §a): the board
+ * sentence "Today I moved 3.5 points of effort into the index card column." was
+ * rewritten because "index" read as a market index and "3.5 points" as a reading, and
+ * "Your markets section has 1,200 entries today." the same way through "markets".
+ * A market index is "the S&P 500", "the index is up"; an index CARD is a place to hang
+ * work. The structural word is the tell and it is the same list the pre-pass uses.
+ */
+const STRUCTURAL_AFTER =
+  "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders))";
 /** Something whose value changes between turns. Column headings do not appear in replies. */
-const LIVE_SUBJECT =
-  /\b(gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\s+market|markets?|index|indices|s&p(?:\s*500)?|nasdaq|dow(?:\s+jones)?|ftse|nikkei|dax|exchange\s+rate|interest\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\b/i;
+const LIVE_SUBJECT = new RegExp(
+  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\\b${STRUCTURAL_AFTER}`,
+  "i",
+);
+/**
+ * The words that turn a noun into a quoted value: "<noun> is/at/trading/costs <figure>".
+ * Sixth pass (room 14141 §a): a live figure has to sit in the same CLAUSE as its
+ * subject, close enough that the sentence is quoting it. "Your quoted price is
+ * $91,080 lower than the current Bitcoin price" names Bitcoin and a figure, but the
+ * figure is arithmetic on the file's row, not a reading of the market.
+ */
+const VALUE_LINK =
+  /\b(?:is|are|was|were|be|been|being|at|around|near|of|for|trading|trades|traded|selling|sells|sold|costs?|costing|priced|price|prices|going|goes|quoted|hits?|hit|opened|closed|opens?|stands?|standing|sits?|sitting|up|down|rose|rise|risen|fell|fall|fallen|gained|gains?|lost|loses?|declined?|decreased?|dropped|jumped|climbed|slipped|surged|now|today|tonight)\b|:/i;
+/** How many words may sit between a live subject and its own figure. */
+const MAX_GAP_WORDS = 5;
 /**
  * A month name, whole. Spelled out because a prefix followed by `[a-z]*` is not a
  * month: "dec" + "lined" matched "declined", "dec" + "reased" matched "decreased"
@@ -189,30 +213,45 @@ const LIVE_RECENCY = new RegExp(
   `\\b(?:as\\s+of\\s+(?:today|now|tonight|this\\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:${MONTH})\\.?\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+\\w+\\s+\\d{4})|right\\s+now|currently|today|tonight)\\b`,
   "i",
 );
-/**
- * A number stated as fact: a currency amount, a thousands group, a decimal, or a
- * count with a unit ("points", "%", "per ounce").
+/** A number stated as fact: a currency amount, a thousands group, a decimal, or a
+ * count with a unit ("points", "%", "degrees", "per ounce").
  *
  * NOT a bare integer. QA of 61ff0e30 (room 14074) ran twelve ordinary sentences
  * through this backstop and all twelve were rewritten, because `\b\d{2,}\b` counts
  * a date, a year, a row number, an index name and a room number as a market figure.
  * A market figure is written the way a market writes it — "$3,795.54", "48.20",
  * "1.2%", "210 points", "per ounce" — and "12" is never one.
+ *
+ * "degrees" is in the unit list because "The weather today is 72 degrees." is a
+ * reading and was the one world sentence that got through (room 14141 §d).
  */
 const LIVE_FIGURE =
-  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:%|per\s?cent|points?|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
+  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
 /**
  * A year (1900–2099), a calendar date, or an index whose number is part of its
  * NAME — removed before the figure test, so "as of December 6, 2026",
  * "as it was in 2022" and "the S&P 500 is closed" are not readings.
  */
 const YEAR_OR_INDEX = new RegExp(
-  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?\\b(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
   "gi",
 );
 /** The sentence with years, dates and index names taken out — what is left to judge. */
 function withoutNamesAndDates(sentence: string): string {
   return sentence.replace(YEAR_OR_INDEX, " ");
+}
+/**
+ * The sentence with calendar dates and years taken out, but index NAMES kept — the
+ * subject test has to see "the S&P 500", whose number is part of its name and must not
+ * read as its own figure. (`withoutNamesAndDates` blanks the name entirely: right for
+ * "is there a figure at all?", wrong for "which world thing is this sentence about?".)
+ */
+const DATES_AND_INDEX_NUMBER = new RegExp(
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\b\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?\\b(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000)\\b`,
+  "gi",
+);
+function withoutDates(sentence: string): string {
+  return sentence.replace(DATES_AND_INDEX_NUMBER, "$1").replace(/\s+/g, " ").trim();
 }
 /**
  * The reply already says it could not check: never rewrite honesty into a different
@@ -237,12 +276,50 @@ const ATTRIBUTED_TO_THEIR_FILE =
 export const UNVERIFIED_LIVE_FIGURE =
   "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
 
+/** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
+const REPORTS_THE_FILE =
+  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|gives|per|according\s+to|row|rows)\b/i;
+
+/** A global copy of the subject test, for walking every subject in a sentence. */
+const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
+
+/**
+ * Is there a live subject and its OWN figure in this sentence — close enough, with the
+ * linking word between them, to be a quote? (Sixth pass, room 14141 §a.)
+ *
+ * The old test asked the two questions of the whole sentence, so a subject anywhere and
+ * a figure anywhere was a claim. That is how "Your markets section has 1,200 entries
+ * today" and "3.5 points of effort into the index card column" were rewritten while real
+ * replies were being returned to the person.
+ *
+ * The gap is measured in words, not clauses: "Gold is up, at $3,795.54 today" is one
+ * claim with a comma in it, and cutting at the comma lost the figure. A figure in a
+ * later statement ("… your quote.csv lists 3,920.00") sits further than MAX_GAP_WORDS
+ * away and stays out.
+ */
+function figureBesideSubject(sentence: string): boolean {
+  const judged = withoutDates(sentence);
+  LIVE_SUBJECTS.lastIndex = 0;
+  let subject: RegExpExecArray | null;
+  while ((subject = LIVE_SUBJECTS.exec(judged))) {
+    const rest = judged.slice(subject.index + subject[0].length);
+    const figure = LIVE_FIGURE.exec(rest);
+    if (!figure) continue;
+    const between = rest.slice(0, figure.index).trim();
+    if (between && between.split(/\s+/).length > MAX_GAP_WORDS) continue;
+    if (!VALUE_LINK.test(between)) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Is this sentence a live figure with nothing behind it? */
 function isUnverifiedLiveClaim(sentence: string): boolean {
   if (!sentence.trim()) return false;
   if (!LIVE_SUBJECT.test(sentence)) return false;
   if (!LIVE_RECENCY.test(sentence)) return false;
   if (!LIVE_FIGURE.test(withoutNamesAndDates(sentence))) return false;
+  if (!figureBesideSubject(sentence)) return false;
   if (ALREADY_HONEST.test(sentence)) return false;
   if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
   return true;
@@ -267,11 +344,18 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
     .split(/(\n{2,})/)
     .map((para, i) => {
       if (i % 2 === 1) return para; // the blank line between paragraphs
-      // A file named anywhere in the paragraph is the source for every sentence in
-      // it (QA of 61ff0e30, room 14074): "I read quote.csv. BTC is listed at
+      // A file named anywhere in the paragraph is a source for the sentences that
+      // REPORT it (QA of 61ff0e30, room 14074): "I read quote.csv. BTC is listed at
       // $95,000.00 as of today." quoted a real row, and rewriting sentence 2 threw
       // the answer away.
-      if (ATTRIBUTED_TO_THEIR_FILE.test(para)) return para;
+      //
+      // It is not a source for a sentence that states a world subject the file does
+      // not (sixth pass, room 14141 §c). Live case G was kept for a whole paragraph
+      // because `quote.csv` was named in it: "Your quote.csv lists a price of $3,920
+      // … The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026."
+      // The first sentence reports the file; the second is a market claim dressed in
+      // the paragraph's credit. Per-sentence credit fixes it without losing the row.
+      const paragraphNamesFile = ATTRIBUTED_TO_THEIR_FILE.test(para);
       // Lines are sentence boundaries too. Splitting only on .!? made a list of
       // rows one giant "sentence", so the whole list was replaced by one line.
       return para
@@ -281,6 +365,9 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
           const pieces = line.split(/(?<=[.!?])(\s+)/);
           for (let j = 0; j < pieces.length; j += 2) {
             if (!isUnverifiedLiveClaim(pieces[j] ?? "")) continue;
+            // The paragraph's file covers a sentence that reports it — never a bare
+            // market claim that happens to sit beside it.
+            if (paragraphNamesFile && REPORTS_THE_FILE.test(pieces[j] ?? "")) continue;
             pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
             used = true;
           }

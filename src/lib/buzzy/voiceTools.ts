@@ -37,8 +37,16 @@ export interface VoiceWebContext {
   citedUrl?: string;
 }
 
+/**
+ * Said aloud, these words mean "look it up". "today" and "now" used to sit in this list
+ * as bare words, which made every sentence that mentions the day a search: the board
+ * line "I moved 3.5 points of effort into the index card column today" and "Your markets
+ * section has 1,200 entries today" both searched the web (room 14141 §b, measured live
+ * at 21:29Z). Recency is the WORLD test's business — it only counts beside a world noun
+ * or inside a question shape — so here it takes the possessive or a question frame.
+ */
 const SEARCH_INTENT =
-  /\b(search|google|look ?up|look it up|find out|check online|on the web|online|browse|the internet|latest|current(ly)?|right now|today|news|price of|cost of|how much (is|does|are)|what does .* cost)\b/i;
+  /\b(search|google|look ?up|look it up|find out|check online|on the web|online|browse|the internet|latest|current(ly)?|right now|today'?s|tonight'?s|news|price of|cost of|how much (is|does|are)|what does .* cost)\b/i;
 
 // ── A question about the world, however it is worded ─────────────────────
 // The words above catch "look it up" and "what's the current price". They missed a
@@ -299,6 +307,34 @@ function wantsExactFigure(text: string): boolean {
   return /\b(price|cost|fee|rate|amount|how much|deadline|date|due|open|close|hours|number|contact|phone|address)\b/i.test(text);
 }
 
+/**
+ * What to search for when the turn asks the live world in words that are not a
+ * question shape: channel G (room 14141) is "Read my quote.csv and compare it against
+ * BTC now." Searching that whole sentence spends its weight on the file's name and the
+ * verb; searching "BTC price" asks the market's own question.
+ */
+const FILE_NAME_ANY = /\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/gi;
+/** Words that belong to the file or the instruction, not the world. */
+const FILE_TALK =
+  /\b(?:read|open|show|list|summari[sz]e|tell|explain|compare|against|with|versus|vs|it|its|them|they|those|these|my|our|their|the|a|an|and|please|now|also|then)\b/gi;
+/** A market subject, whose lookup is worth the word "price" even if the person did not say it. */
+const PRICE_SUBJECT =
+  /\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|shares?|index|indices|s&p|nasdaq|dow|ftse|nikkei|oil|gas|price|prices|rate|rates)\b/i;
+
+export function worldAskQuery(message: string): string {
+  const typed = String(message || "");
+  const cleaned = typed
+    .replace(FILE_NAME_ANY, " ")
+    .replace(FILE_TALK, " ")
+    .replace(/[^\w\s$%&.'-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const base = lookupQuery(cleaned, []) || cleaned;
+  if (!base) return "";
+  // "BTC" alone ranks a home page; "BTC price" ranks a price. Only a market subject earns it.
+  return PRICE_SUBJECT.test(`${typed} ${base}`) && !/\bprice\b/i.test(base) ? `${base} price` : base;
+}
+
 /** Which plan, tier or account a thing needs, or what it includes: the snippet names the
  *  page, the page says which plans (the snippets alone left "which plan?" unconfirmed). */
 const PLAN_DETAIL =
@@ -383,6 +419,18 @@ function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n[... trimmed ...]`;
 }
 
+export interface VoiceWebOptions {
+  /**
+   * The turn asks the live world (webPrepass's world test), even when `needsWebLookup`
+   * does not recognise the wording. Sixth pass (room 14141): case G — "Read my quote.csv
+   * and compare it against BTC now" — was decided twice, and the SECOND decision won.
+   * needsWebPrepass said "search"; this function asked needsWebLookup, got "no", and
+   * returned an empty block, so the turn made no call and the reply quoted $95,000.00
+   * from memory. A world ask is the pre-pass's business whichever gate is asked.
+   */
+  worldAsk?: boolean;
+}
+
 /**
  * Do the lookup for a spoken turn. Returns a prompt block describing what was
  * read (as DATA) plus the calls made, so the turn can be logged like any other
@@ -390,7 +438,11 @@ function clip(text: string, max: number): string {
  * person's previous turns, oldest first: a correction or a continuation is looked up
  * with the words it refers back to.
  */
-export async function buildVoiceWebContext(message: string, earlier: string[] = []): Promise<VoiceWebContext> {
+export async function buildVoiceWebContext(
+  message: string,
+  earlier: string[] = [],
+  opts: VoiceWebOptions = {},
+): Promise<VoiceWebContext> {
   const calls: VoiceToolCallRecord[] = [];
   const url = firstUrl(message);
 
@@ -420,7 +472,10 @@ export async function buildVoiceWebContext(message: string, earlier: string[] = 
     };
   }
 
-  if (!needsWebLookup(message, earlier)) return { block: "", calls };
+  const wordingSaysLookup = needsWebLookup(message, earlier);
+  // A world ask is a lookup even when the wording is not a question shape (sixth pass,
+  // room 14141; see VoiceWebOptions.worldAsk).
+  if (!wordingSaysLookup && !opts.worldAsk) return { block: "", calls };
   if (!searchAvailable()) {
     return {
       block: "\n\nWeb search is not configured on this deployment. Say plainly that you could not look this up, and do not answer it from memory.",
@@ -429,7 +484,7 @@ export async function buildVoiceWebContext(message: string, earlier: string[] = 
   }
 
   const started = Date.now();
-  const query = lookupQuery(message, earlier) || message.slice(0, 300);
+  const query = (wordingSaysLookup ? lookupQuery(message, earlier) : worldAskQuery(message)) || message.slice(0, 300);
   const found = await webSearch(query, { count: 5 });
   calls.push({
     tool: "web_search",
