@@ -1209,19 +1209,27 @@
 
     // How loud is loud. One block is 4096 samples (about 85 ms).
     //   MIC_SILENT  the server's SILENCE_LEVEL (feedback.ts): below it nothing was heard;
-    //   MIC_VOICE   the least a spoken syllable reaches with the browser's auto-gain on,
-    //               or a tenth of the loudest block so far, whichever is higher;
+    //   MIC_VOICE   the least a spoken syllable reaches with the browser's auto-gain on;
+    //               a block counts as voice only above that, above 10 dB over the room's
+    //               own level (so a steady fan or hum never does) and above a tenth of
+    //               the loudest block so far;
     //   QUIET_STOP  this long without a syllable after they have spoken ends the clip,
     //               the way Talk stops when you do (waiting for a Stop press nobody
-    //               knew about looked like Speak doing nothing);
+    //               knew about looked like Speak doing nothing), long enough for a pause
+    //               to think;
     //   NOT_HEARD   this long with no voice at all: say so while it keeps listening.
     var MIC_SILENT = 0.003;
     var MIC_VOICE = 0.012;
-    var QUIET_STOP_MS = 2500;
+    var QUIET_STOP_MS = 3500;
     var NOT_HEARD_MS = 5000;
     var MAX_MS = 60000;
+    var TRANSCRIBE_MS = 30000;
     var micStarting = false;
     var transcribing = false;
+    // Every stop (X, Escape, folding, the clip ending) moves this on, so a microphone the
+    // browser grants after the person has already closed or folded the panel never starts,
+    // even if they reopened it while the browser was still asking.
+    var micGen = 0;
 
     function showLevel(rms) {
       if (!level) return;
@@ -1246,6 +1254,7 @@
     // discard: the panel was closed with X or Escape — the microphone goes off and
     // what was said is dropped, never sent.
     function stopRecording(discard) {
+      micGen++;
       if (!recorder) return;
       var r = recorder;
       recorder = null;
@@ -1272,11 +1281,10 @@
       var at = 0;
       chunks.forEach(function (c) { merged.set(c, at); at += c.length; });
       var wav = encodeWav(downsample(merged, rate, 16000), 16000);
-      fetch("/api/buzzy/feedback/transcribe", {
-        method: "POST",
-        headers: { "content-type": "audio/wav" },
-        body: wav,
-      }).then(function (res) {
+      var asked = { method: "POST", headers: { "content-type": "audio/wav" }, body: wav };
+      // A request that never answers must not leave Speak and Send waiting for ever.
+      try { if (window.AbortSignal && AbortSignal.timeout) asked.signal = AbortSignal.timeout(TRANSCRIBE_MS); } catch (e) { /* no time limit in this browser */ }
+      fetch("/api/buzzy/feedback/transcribe", asked).then(function (res) {
         return res.json().catch(function () { return null; }).then(function (j) { return { res: res, j: j }; });
       }).then(function (out) {
         transcribing = false;
@@ -1291,9 +1299,12 @@
         } else {
           micIdle((out.j && out.j.error) || "Couldn\u2019t turn that into text \u2014 type it instead.");
         }
-      }).catch(function () {
+      }).catch(function (err) {
         transcribing = false;
-        micIdle("Couldn\u2019t reach BeeZilla \u2014 check your connection, or type it.");
+        var slow = err && (err.name === "TimeoutError" || err.name === "AbortError");
+        micIdle(slow
+          ? "That took too long \u2014 try again, or type it."
+          : "Couldn\u2019t reach BeeZilla \u2014 check your connection, or type it.");
       });
     }
 
@@ -1313,16 +1324,18 @@
       }
       if (ctx.state === "suspended" && ctx.resume) { try { ctx.resume(); } catch (e) { /* tried again below */ } }
       micStarting = true;
+      var gen = ++micGen;
       mic.disabled = true;
       hint.textContent = "Starting the microphone\u2026";
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
         micStarting = false;
         refs();
-        // Closed (X or Escape) or folded away while the browser asked: nothing starts.
-        if (!panel.classList.contains("open") || panel.classList.contains("min")) {
+        // Closed (X or Escape) or folded away while the browser asked — even if reopened
+        // since: nothing starts.
+        if (gen !== micGen || !panel.classList.contains("open") || panel.classList.contains("min")) {
           stream.getTracks().forEach(function (t) { t.stop(); });
           try { ctx.close(); } catch (e) { /* nothing to do */ }
-          micIdle();
+          micIdle("Up to 60 seconds.");
           return;
         }
         if (ctx.state === "suspended" && ctx.resume) { try { ctx.resume(); } catch (e) { /* nothing to do */ } }
@@ -1330,7 +1343,7 @@
         var proc = ctx.createScriptProcessor(4096, 1, 1);
         var r = {
           ctx: ctx, stream: stream, src: src, proc: proc, chunks: [], rate: ctx.sampleRate,
-          started: Date.now(), loudest: 0, lastVoice: 0, warned: false,
+          started: Date.now(), loudest: 0, floor: 0, lastVoice: 0, warned: false,
         };
         proc.onaudioprocess = function (ev) {
           if (recorder !== r) return;
@@ -1342,7 +1355,10 @@
           if (rms > r.loudest) r.loudest = rms;
           showLevel(rms);
           var now = Date.now();
-          if (rms >= Math.max(MIC_VOICE, r.loudest * 0.1)) r.lastVoice = now;
+          // The room's own level: the quietest block lately, allowed to creep up slowly
+          // (about 12% a second) so it follows a fan switched on, not a voice.
+          r.floor = r.floor ? Math.min(rms, r.floor * 1.01) : rms;
+          if (rms >= Math.max(MIC_VOICE, r.floor * 3.2, r.loudest * 0.1)) r.lastVoice = now;
           if (!r.lastVoice && !r.warned && now - r.started > NOT_HEARD_MS) {
             r.warned = true;
             hint.textContent = "I can\u2019t hear you yet. Is the right microphone on?";
@@ -1502,18 +1518,21 @@
         // never be an empty frame; a file that will not draw is not attached.
         shot = data;
         if (!img) return;
+        // Looked up when the picture has drawn, not before: the form may have been rebuilt.
         img.onload = function () {
           if (shot !== data) return;
           img.alt = "Your screenshot";
-          if (row) row.hidden = false;
-          if (h) h.textContent = "Attached. It is stored with your report.";
+          var r = body.querySelector("#bzFbShotRow"), hh = body.querySelector("#bzFbShotHint");
+          if (r) r.hidden = false;
+          if (hh) hh.textContent = "Attached. It is stored with your report.";
         };
         img.onerror = function () {
           if (shot !== data) return;
           shot = null;
           img.removeAttribute("src");
-          if (row) row.hidden = true;
-          if (h) h.textContent = "That picture couldn\u2019t be opened \u2014 pick another.";
+          var r = body.querySelector("#bzFbShotRow"), hh = body.querySelector("#bzFbShotHint");
+          if (r) r.hidden = true;
+          if (hh) hh.textContent = "That picture couldn\u2019t be opened \u2014 pick another.";
           input.value = "";
         };
         img.src = data;

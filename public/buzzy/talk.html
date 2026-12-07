@@ -3194,7 +3194,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // every check (waiting for a free spot, rendering, a second try), the time so
     // far against its own estimate, and when it last answered — proof it is alive.
     // A hiccup reaching it is said and retried, never taken as the end of the video.
-    var VIDEO_GONE = { not_found: 1, signed_out: 1, not_configured: 1, bad_token: 1, invalid_input: 1, topic_invalid: 1, bad_request: 1 };
+    // Answers that only mean "not right now": the render goes on over there, so the watch says
+    // so and asks again. Any other refusal (gone, signed out, not set up, a rejected token…) ends it
+    // with the server's own sentence.
+    var VIDEO_RETRY = { unreachable: 1, queue_full: 1, bad_response: 1, kit_failed: 1, timeout: 1 };
+    function videoRetryable(code) { return Object.prototype.hasOwnProperty.call(VIDEO_RETRY, String(code)); }
     function clockText(ms) {
       var s = Math.max(0, Math.floor(ms / 1000));
       var m = Math.floor(s / 60);
@@ -3240,8 +3244,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "</div>";
     }
     function watchVideo(jobId, msg, info) {
-      var tries = 0;
       var misses = 0;
+      var asking = false;
       var etaMin = Math.max(1, Number((info && info.etaMinutes) || 5));
       // Stop asking only well past the video maker's own estimate, never before 30 minutes.
       var giveUpMs = Math.max(30, etaMin * 3) * 60000;
@@ -3286,9 +3290,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       paint("full");
       onBoard({ state: "running", detail: videoLine(v) });
       var clock = setInterval(function () { paint("tick"); }, 1000);
+      // A check that gets no answer at all (a stalled connection, a laptop waking up) counts
+      // as a miss after 20 s, so the card can never sit on an old "answered" for ever.
+      function missed(why) {
+        v.trouble = true;
+        if (++misses >= 15) return stop("Lost touch with the video maker for two minutes \u2014 " + why + ".");
+        if (Date.now() - v.startedAt > giveUpMs) return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes \u2014 the video maker seems stuck. Ask again later.");
+        paint("poll");
+      }
       var tick = setInterval(function () {
-        tries++;
-        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), { credentials: "same-origin" })
+        if (asking) return;
+        asking = true;
+        var opts = { credentials: "same-origin" };
+        try { if (window.AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(20000); } catch (e) { /* no time limit in this browser */ }
+        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), opts)
           .then(function (r) {
             // A proxy's error page is not JSON: a hiccup, not an answer.
             return r.json().catch(function () { return { ok: false, code: "bad_response", error: "The video maker sent back something unreadable." }; });
@@ -3312,20 +3327,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               onBoard({ state: "done", title: msg.asset.name, url: msg.asset.url, contentType: msg.asset.type, detail: "Made in " + clockText(Date.now() - v.startedAt) });
               return;
             }
-            if (p.state === "failed") return stop(p.message || "The video did not finish. Nothing was charged.");
+            if (p.state === "failed") return stop(p.message || "The video did not finish.");
+            if (p.state === "done") return stop("The video finished, but no file came back.");
             if (p.ok === false) {
-              if (VIDEO_GONE[p.code]) return stop(p.error || "The video could not be checked.");
-              // Unreachable, busy or a bad answer: the render goes on over there. Say so, keep asking.
-              v.trouble = true;
-              if (++misses >= 15) return stop("Lost touch with the video maker for two minutes — " + (p.error || "check the connection") + ".");
-              paint("poll");
-              return;
+              if (!videoRetryable(p.code)) return stop(p.error || "The video could not be checked.");
+              return missed(p.error ? p.error.replace(/[.\s]+$/, "") : "it did not answer");
             }
             misses = 0;
             v.trouble = false;
             v.checkedAt = Date.now();
             if (p.state === "queued" || p.state === "running") v.state = p.state;
             v.attempt = Number(p.attempt) || 0;
+            // The create call carries the estimate; should a check ever carry a newer one, use it.
+            if (Number(p.etaMinutes) > 0) {
+              v.etaMin = Math.max(1, Math.round(Number(p.etaMinutes)));
+              giveUpMs = Math.max(30, v.etaMin * 3) * 60000;
+            }
             // The video maker's own words about where it is, when it gives any.
             v.note = typeof p.message === "string" ? p.message.replace(/\s+/g, " ").trim().slice(0, 80) : "";
             if (Date.now() - v.startedAt > giveUpMs) {
@@ -3334,11 +3351,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             paint("poll");
             onBoard({ state: "running", detail: videoLine(v) });
           })
-          .catch(function () {
-            v.trouble = true;
-            if (++misses >= 15) return stop("Lost touch with the video maker — check the connection.");
-            paint("poll");
-          });
+          .catch(function (err) {
+            missed(err && (err.name === "TimeoutError" || err.name === "AbortError") ? "it stopped answering" : "check the connection");
+          })
+          .then(function () { asking = false; });
       }, 8000);
     }
 

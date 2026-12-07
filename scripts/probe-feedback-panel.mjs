@@ -4,7 +4,9 @@
 //   - Speak: a level bar moves while it listens, it stops by itself when you do, the words land
 //     in the box, the microphone goes off afterwards;
 //   - Send, then Send another: the second report carries its own words and not the old picture;
-//   - closing with X while listening turns the microphone off and sends nothing;
+//   - closing with X while listening turns the microphone off and sends nothing; closing it
+//     while the browser is still asking for the microphone, then reopening, starts nothing;
+//   - a transcriber that never answers frees Speak again after 30 s with a plain sentence;
 //   - silent mode: a microphone that delivers nothing is called out, and the silent clip is
 //     never sent (the speech model invents a sentence for one).
 // The transcriber and Send are answered inside the page (nothing reaches the server's
@@ -51,17 +53,21 @@ await context.grantPermissions(["microphone"], { origin: ORIGIN }).catch(() => {
 const page = await context.newPage();
 await page.setViewportSize({ width: 1280, height: 900 });
 // Every microphone stream the page opens, so the probe can see whether it was turned off.
+// __askMs holds the answer back, like a permission prompt the person has not answered yet.
 await page.addInitScript(() => {
   window.__streams = [];
+  window.__askMs = 0;
   const md = navigator.mediaDevices;
   const orig = md.getUserMedia.bind(md);
-  md.getUserMedia = (c) => orig(c).then((s) => { window.__streams.push(s); return s; });
+  md.getUserMedia = (c) => new Promise((r) => setTimeout(r, window.__askMs)).then(() => orig(c)).then((s) => { window.__streams.push(s); return s; });
 });
 await page.route(/openpanel\.dev/, (r) => r.abort());
 let asr = 0;
+let hang = false;
 const sent = [];
 await page.route(/\/api\/buzzy\/feedback\/transcribe/, async (r) => {
   asr++;
+  if (hang) return; // never answered
   const wav = r.request().postDataBuffer();
   await new Promise((x) => setTimeout(x, 300));
   r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, text: "PROBE WORDS " + asr, rate: wav ? wav.readUInt32LE(24) : 0 }) });
@@ -102,6 +108,7 @@ if (MODE === "silent") {
   await page.waitForFunction(() => !document.querySelector("#bzFbShotRow").hidden, null, { timeout: 5000 }).catch(() => {});
   r = await row();
   check("the attached picture shows, drawn", r.shown && r.drawn === 320, r);
+  await shot("attached");
   await page.click("#bzFbShotDrop");
   r = await row();
   check("Remove hides the row and drops the picture", !r.shown && !r.src, r);
@@ -148,6 +155,26 @@ if (MODE === "silent") {
   await page.waitForTimeout(1500);
   check("closing with X turns the microphone off", (await liveMics()) === 0);
   check("closing with X sends nothing", asr === before, { before, after: asr });
+
+  // Closed while the browser is still asking, then reopened: the late answer starts nothing.
+  await page.locator("button.bz-ask", { hasText: "Feedback" }).first().click();
+  await page.evaluate(() => { window.__askMs = 2500; });
+  await page.click("#bzFbMic");
+  await page.waitForTimeout(300);
+  await page.click("#bzFeedback .bz-panel-close:not(.bz-panel-min)");
+  await page.locator("button.bz-ask", { hasText: "Feedback" }).first().click();
+  await page.waitForTimeout(3500);
+  const late = await page.evaluate(() => ({ pressed: document.querySelector("#bzFbMic").getAttribute("aria-pressed"), disabled: document.querySelector("#bzFbMic").disabled, hint: document.querySelector("#bzFbHint").textContent }));
+  check("a microphone granted after the panel was closed never starts", (await liveMics()) === 0 && late.pressed === "false" && !late.disabled, { ...late, live: await liveMics() });
+  await page.evaluate(() => { window.__askMs = 0; });
+
+  // A transcriber that never answers: Speak comes back with a plain sentence, not a stuck box.
+  hang = true;
+  await page.click("#bzFbMic");
+  await page.waitForFunction(() => /took too long/.test(document.querySelector("#bzFbHint").textContent), null, { timeout: 45000 }).catch(() => {});
+  const stuck = await page.evaluate(() => ({ hint: document.querySelector("#bzFbHint").textContent, disabled: document.querySelector("#bzFbMic").disabled }));
+  check("a transcriber that never answers frees Speak again", /took too long/.test(stuck.hint) && !stuck.disabled, stuck);
+  hang = false;
 }
 check("no page errors", errors.length === 0, errors.slice(0, 3));
 console.log(failures ? `${failures} FAILED` : "all passed");

@@ -8,6 +8,7 @@
  * WAV duration floor the 60 s cap depends on, the silence floor that keeps a
  * silent clip away from the speech model, and the ref shape.
  */
+import { readFileSync } from "node:fs";
 import {
   FEEDBACK_CONSOLE_MAX,
   LIMITS,
@@ -171,6 +172,12 @@ function wav(seconds: number, rate = 16000): Uint8Array {
   // A clip cut short mid-upload still measures what arrived.
   const cut = toned.slice(0, 44 + 9000 * 2);
   ok("a truncated clip measures what arrived", (wavLoudestLevel(cut) ?? 0) > 0.08, wavLoudestLevel(cut));
+
+  // The page refuses to send a silent clip by the same number the route uses: if the two
+  // drifted, one side would send what the other refuses, or refuse what it would accept.
+  const navSrc = readFileSync(new URL("../public/buzzy/nav.js", import.meta.url), "utf8");
+  const pageFloor = Number((navSrc.match(/var MIC_SILENT = ([0-9.]+);/) || [])[1]);
+  ok("the page's silence floor is the route's", pageFloor === SILENCE_LEVEL, { page: pageFloor, route: SILENCE_LEVEL });
 }
 
 // ── the counted address: the edge hop, not the client's claim (F2) ──────
