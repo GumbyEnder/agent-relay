@@ -496,6 +496,7 @@
   // board of many chats must still save. The oldest exchanges go first.
   var CHAT_CARD_MAX = 20000;
   var FRAMES_MAX = 12;            // Before, up to ten steps, After
+  var FRAMES_CARD_MAX = 60000;    // an animation card's details in all (whiteboards.ts FRAMES_TEXT_MAX)
   var SESSION_ID = /^sess_[A-Za-z0-9]{6,40}$/;
   // A Mac's ⌘ is everyone else's Ctrl (a Mac's Ctrl + click is a right-click).
   var IS_MAC = /Mac|iPhone|iPad/.test((typeof navigator !== "undefined" && (navigator.platform || navigator.userAgent)) || "");
@@ -561,11 +562,22 @@
       out: safeUrl(j.out),
     };
   }
+  // As JSON text for the card, within what the account keeps (whiteboards.ts FRAMES_TEXT_MAX): a
+  // frame's error words go first, then its words are shortened; its pictures always stay.
   function framesText(fr) {
-    return JSON.stringify({
-      v: 1, sp: fr.sp, sm: fr.sm, lp: fr.lp, rl: fr.rl, from: fr.from || undefined, out: fr.out || undefined,
-      f: fr.f.map(function (f) { return { id: f.id, u: f.u || undefined, d: f.d || undefined, s: f.s || undefined, w: f.w || undefined, st: f.st || undefined, e: f.e || undefined }; }),
-    });
+    function text(errs, wordsMax) {
+      return JSON.stringify({
+        v: 1, sp: fr.sp, sm: fr.sm, lp: fr.lp, rl: fr.rl, from: fr.from || undefined, out: fr.out || undefined,
+        f: fr.f.map(function (f) {
+          return { id: f.id, u: f.u || undefined, d: f.d || undefined, s: f.s || undefined, w: String(f.w || "").slice(0, wordsMax) || undefined,
+            st: f.st || undefined, e: errs ? f.e || undefined : undefined };
+        }),
+      });
+    }
+    var t = text(true, 300);
+    if (t.length > FRAMES_CARD_MAX) t = text(false, 300);
+    if (t.length > FRAMES_CARD_MAX) t = text(false, 60);
+    return t;
   }
   // The name a frame goes by: Before, Step 1 … Step n, After.
   function frameName(i, n) { return i === 0 ? "Before" : i === n - 1 ? "After" : "Step " + i; }
@@ -4773,6 +4785,7 @@
           if (moved) {
             // A picture let go on a frame of an animation goes into that frame, and back to its place.
             var slot = ev && orig.length === 1 && kindOf(orig[0].c) === "image" && safeUrl(orig[0].c.url) ? frameSlotAt(ev.clientX, ev.clientY) : null;
+            if (slot && !libraryPicture(orig[0].c.url)) { say(NOT_LIBRARY, 7000); slot = null; }
             if (slot) {
               var pic = orig[0];
               pic.c.x = pic.x; pic.c.y = pic.y;
@@ -5108,20 +5121,20 @@
     var askDrafts = {};          // card id → what is typed in its box, not asked yet (kept across redraws)
     var askBusy = {};            // card id → { ctl, turn, live } while BeeZilla answers
     var freshAsk = null;         // a chat just put down: Esc with nothing typed takes it away again
-    var freshAskUndo = -1;       // …and the undo step taken as it was made
+    var freshAskUndo = null;     // …and the undo step taken as it was made
     // Shift, or Ctrl/⌘ (Miro's "select multiple items"), adds a card to the selection.
     function addKey(e) { return !!(e.shiftKey || (IS_MAC ? e.metaKey : e.ctrlKey)); }
     function popAsk(from, at) {
-      var before = undo.length;
       snapshot();
+      var step = undo[undo.length - 1];       // this chat's undo step (the stack may be full and drop its oldest)
       var made = addCard({ kind: "ask", title: "Chat", user: true, exact: true }, at, true);
-      if (!made) { undo.pop(); return null; }
+      if (!made) { if (undo[undo.length - 1] === step) undo.pop(); return null; }
       if (from) {
         var joined = link(from.id, made.id, null, null, true);
         if (joined) joined.user = true;
       }
       freshAsk = made.id;
-      freshAskUndo = before + 1;
+      freshAskUndo = step;
       if (nodes[made.id]) fillCard(nodes[made.id], made);     // now joined: its words say what it is about
       drawLinks();
       persist();
@@ -5159,7 +5172,8 @@
     function dropFreshAsk(c) {
       if (freshAsk !== c.id || askBusy[c.id] || chatOf(c).m.length || String(askDrafts[c.id] || "").trim()) return false;
       freshAsk = null;
-      if (undo.length === freshAskUndo) undo.pop();
+      if (undo[undo.length - 1] === freshAskUndo) undo.pop();
+      paintUndo();
       removeCards([c.id]);
       canvas.focus({ preventScroll: true });
       return true;
@@ -5243,6 +5257,7 @@
       var log = el("div", "wb-ask-log");
       log.setAttribute("role", "log");
       log.setAttribute("aria-label", "This chat");
+      log.tabIndex = 0;            // its own keys: arrows and Page Up / Down scroll the answers
       chat.m.forEach(function (x) { log.appendChild(askTurnEl(x, false)); });
       if (busy) { busy.live = askTurnEl(busy.turn, true); log.appendChild(busy.live); }
       log.hidden = !chat.m.length && !busy;
@@ -5310,6 +5325,7 @@
           if (tool === "hand" || spaceDown || e.button === 1 || AREA_TOOLS[tool] || tool === "zoom") return;
           e.stopPropagation();
           if (!selected[c.id]) select(c.id, false);
+          if (part === log) { try { log.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
         });
         part.addEventListener("dblclick", function (e) { e.stopPropagation(); });
       });
@@ -5632,7 +5648,8 @@
     var FRAME_SLOT_W = 140, FRAME_GAP_W = 40;   // a frame on the card, and the + between two (whiteboard.css)
     var PAD_SIDE = 800;          // the drawing pad's long side
     var frameJob = {};           // card id → { fid, say } while a frame is made or the GIF put together
-    var frameQueue = {};         // card id → the promise of the work queued on it (frames go in order)
+    var frameQueue = {};         // card id → the promise of the work queued on it (frames, then the GIF, in order)
+    var frameUp = {};            // frame id → true while a picture for it is being added to the Library
     function setFrames(c, fr, quiet) {
       c.frames = framesText(fr);
       c.user = true;
@@ -5642,17 +5659,23 @@
     }
     function blankFrame() { return { id: "f" + uid().slice(1), u: "", d: "", s: "", w: "", st: "", e: "" }; }
     // A new animation card: empty Before and After, or the selected pictures as its frames.
+    // A frame's picture is a Library file: one from another website can't be read into a frame or a GIF.
+    var NOT_LIBRARY = "That picture is from another website, so it can't be a frame. Download it, then upload it into the frame.";
+    function libraryPicture(url) { return ASSET_URL.test(String(url || "")); }
     function addFrames(at, pics) {
       var fr = framesOf({});
-      pics = (pics || []).filter(function (p) { return p && safeUrl(p.url); }).slice(0, FRAMES_MAX);
+      var all = (pics || []).filter(function (p) { return p && safeUrl(p.url); });
+      pics = all.filter(function (p) { return libraryPicture(p.url); }).slice(0, FRAMES_MAX);
+      if (all.length > pics.length) setTimeout(function () { say(NOT_LIBRARY, 7000); }, 6200);
       if (pics.length) {
         fr.f = pics.map(function (p) { var f = blankFrame(); f.u = safeUrl(p.url); f.s = "board"; return f; });
         if (fr.f.length === 1) fr.f.push(blankFrame());
         if (pics.length === 1) fr.from = String(pics[0].id);
       } else fr.f = [blankFrame(), blankFrame()];
       snapshot();
+      var step = undo[undo.length - 1];
       var c = addCard({ kind: "frames", title: "Animation", user: true, exact: !!at, frames: framesText(fr) }, at || nextSpot(), true);
-      if (!c) { undo.pop(); return null; }
+      if (!c) { if (undo[undo.length - 1] === step) undo.pop(); return null; }
       if (pics.length === 1) link(pics[0].id, c.id, null, null, true);
       drawLinks();
       persist();
@@ -5771,7 +5794,8 @@
     function frameSlot(c, fr, i, job) {
       var f = fr.f[i], n = fr.f.length, name = frameName(i, n);
       var pic = fr.rl ? f.u || f.d : f.d || f.u;
-      var working = job && job.fid === f.id;
+      var adding = !!frameUp[f.id];
+      var working = (job && job.fid === f.id) || adding;
       var slot = el("div", "wb-fr-slot" + (pic ? " wb-fr-full" : " wb-fr-empty") + (working ? " wb-fr-working" : "") + (f.st === "failed" ? " wb-fr-failed" : ""));
       slot.setAttribute("data-frame", f.id);
       slot.setAttribute("role", "group");
@@ -5784,7 +5808,7 @@
         face.appendChild(img);
         if (f.d && !f.u && fr.rl) face.appendChild(el("span", "wb-fr-tag", "Drawing"));
       }
-      if (working) face.appendChild(el("span", "wb-fr-busy", job.say || "Making it…"));
+      if (working) face.appendChild(el("span", "wb-fr-busy", adding ? "Adding the picture…" : job.say || "Making it…"));
       else if (f.st === "failed") face.appendChild(el("span", "wb-fr-bad", f.e || "Didn't work"));
       slot.appendChild(face);
       var tools = el("div", "wb-fr-tools");
@@ -5792,7 +5816,7 @@
         var b = el("button", "wb-fr-btn" + (cls ? " " + cls : ""), label);
         b.type = "button";
         b.title = tip;
-        b.disabled = !!job;
+        b.disabled = !!job || adding;
         b.addEventListener("click", function (e) { e.stopPropagation(); fn(); });
         tools.appendChild(b);
         return b;
@@ -5863,14 +5887,14 @@
     function uploadFrame(c, fid, file) {
       if (!/^image\//.test(file.type || "")) { say("That isn't a picture: a frame takes a PNG, JPEG, WebP or GIF."); return; }
       var name = frameName(frameIndex(c, fid), framesOf(c).f.length);
-      frameJob[c.id] = { fid: fid, say: "Adding the picture…" };
+      frameUp[fid] = true;
       if (nodes[c.id]) fillCard(nodes[c.id], c);
       uploadBlob(file, file.name || "frame.png").then(function (url) {
-        delete frameJob[c.id];
-        putFrame(c, fid, url, "upload");
-        say(name + " is in.", 2400);
+        delete frameUp[fid];
+        if (putFrame(c, fid, url, "upload")) say(name + " is in.", 2400);
+        else say("The animation (or that frame) was taken off the board, so the picture is only in your Library.", 5200);
       }, function (err) {
-        delete frameJob[c.id];
+        delete frameUp[fid];
         var cur = cardById(c.id);
         if (cur && nodes[cur.id]) fillCard(nodes[cur.id], cur);
         say("The picture couldn't be added: " + String((err && err.message) || "").replace(/^save:/, ""), 5200);
@@ -5981,13 +6005,19 @@
         });
     }
     // ── Putting the frames together ───────────────────────────────────────────
+    // In the card's queue after any frame being made (and every drawn frame is made first), so
+    // the GIF is put together from the frames as they are when its turn comes.
     function makeAnimation(c) {
       if (frameJob[c.id]) return Promise.resolve();
       var fr = framesOf(c);
       var drawnLast = -1;
       if (fr.rl) fr.f.forEach(function (f, i) { if (f.d && !f.u) drawnLast = i; });
-      var ready = drawnLast >= 0 ? queueFrame(c, fr.f[drawnLast].id) : (frameQueue[c.id] || Promise.resolve()).catch(function () {});
-      return ready.then(function () { return buildGif(c); }, function () { /* said on the frame */ });
+      var lastId = drawnLast >= 0 ? fr.f[drawnLast].id : null;
+      var next = (frameQueue[c.id] || Promise.resolve()).catch(function () { /* an earlier frame's trouble was said on it */ })
+        .then(function () { return lastId ? makeUpTo(c, lastId) : null; })
+        .then(function () { return buildGif(c); }, function () { /* said on the frame */ });
+      frameQueue[c.id] = next;
+      return next;
     }
     function buildGif(c) {
       var cur = cardById(c.id);
@@ -7063,7 +7093,8 @@
       }
       return null;
     }
-    function pasteCards(from) {
+    // `exact`: the cards go where they say (a copy beside the selection), not to the pointer.
+    function pasteCards(from, exact) {
       if (!from || !from.cards || !from.cards.length) return false;
       var room = MAX_CARDS - state.cards.length;
       if (room < from.cards.length) { say("The board is full — remove a few cards first."); return true; }
@@ -7071,8 +7102,8 @@
       from.times = (from.times || 0) + 1;
       var minX = Math.min.apply(null, from.cards.map(function (c) { return Number(c.x) || 0; }));
       var minY = Math.min.apply(null, from.cards.map(function (c) { return Number(c.y) || 0; }));
-      var at = pasteSpot();
-      var dx = at ? at.x - minX : 30 * from.times, dy = at ? at.y - minY : 30 * from.times;
+      var at = exact ? null : pasteSpot();
+      var dx = exact ? 0 : at ? at.x - minX : 30 * from.times, dy = exact ? 0 : at ? at.y - minY : 30 * from.times;
       var map = {}, fresh = {};
       from.cards.forEach(function (orig) {
         var copy = JSON.parse(JSON.stringify(orig));
@@ -7115,6 +7146,8 @@
       return true;
     }
     var pasteSeen = 0;
+    var pastedByKey = 0;          // the cards pasted from the keys (the browser sent no paste event in time)
+    var pasteKeyAt = 0;           // the last Ctrl/⌘ + V on the board
     function boardHasKeys(t) {
       var a = document.activeElement;
       if (!root.isConnected || typingInto(t) || !a || !body.contains(a) || side.contains(a) || hist.contains(a)) return false;
@@ -7137,6 +7170,8 @@
     function onPaste(e) {
       if (!boardHasKeys(e.target)) return;
       pasteSeen = Date.now();
+      // Late, for a press the keys already pasted the board's own copy for: not pasted twice.
+      if (pastedByKey && pastedByKey >= pasteKeyAt && Date.now() - pastedByKey < 3000) { pastedByKey = 0; e.preventDefault(); return; }
       var dt = e.clipboardData;
       var raw = "";
       try { raw = dt ? dt.getData(CLIP_TYPE) : ""; } catch (_) { raw = ""; }
@@ -7183,8 +7218,8 @@
       var dx = d[0] ? d[0] * (b.x2 - b.x1 + 40) : 0, dy = d[1] ? d[1] * (b.y2 - b.y1 + 40) : 0;
       var ids = {};
       list.forEach(function (c) { ids[c.id] = true; });
-      pasteCards({ cards: JSON.parse(JSON.stringify(list.map(function (c) { return Object.assign({}, c, { x: c.x + dx - 30, y: c.y + dy - 30 }); }))),
-        links: state.links.filter(function (l) { return ids[l.from] && ids[l.to]; }).map(function (l) { return { from: l.from, to: l.to, label: l.label }; }), times: 0 });
+      pasteCards({ cards: JSON.parse(JSON.stringify(list.map(function (c) { return Object.assign({}, c, { x: c.x + dx, y: c.y + dy }); }))),
+        links: state.links.filter(function (l) { return ids[l.from] && ids[l.to]; }).map(function (l) { return { from: l.from, to: l.to, label: l.label }; }), times: 0 }, true);
     }
     // Tab and Shift+Tab go through the cards in reading order, top left to bottom right (Miro); from
     // the last one, Tab leaves the board as usual.
@@ -7360,6 +7395,8 @@
       // The keys inside an editor or a node's window are its own (Backspace on a button
       // there must never remove the selected card).
       if (a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-menu")) return;
+      // Reading a chat's answers: the arrows and Page Up / Down scroll them (Esc still lets go).
+      if (a.closest && a.closest(".wb-ask-log") && /^(?:Arrow\w+|PageUp|PageDown|Home|End| )$/.test(e.key)) return;
       var mod = e.ctrlKey || e.metaKey;
       // In an open tool list only a tool's letter reaches the board: Backspace or Delete there
       // is not "remove the selected cards", and Ctrl/⌘ keys do nothing to the board.
@@ -7378,10 +7415,11 @@
       // the computer's clipboard gets the words too. A browser that sends no event still does it here.
       if (mod && !e.altKey && /^[cxv]$/i.test(e.key)) {
         var asked = Date.now(), which = e.key.toLowerCase();
+        if (which === "v") pasteKeyAt = asked;
         setTimeout(function () {
-          if (which === "v") { if (pasteSeen < asked && clip) pasteCards(clip); }
+          if (which === "v") { if (pasteSeen < asked && clip) { pastedByKey = Date.now(); pasteCards(clip); } }
           else if (copySeen < asked) copyCards(which === "x");
-        }, 80);
+        }, 250);
         return;
       }
       // Group and ungroup (Miro, tldraw): an area around the selection, or the area taken away.
@@ -7507,7 +7545,8 @@
         delete copy.flow;
         copy.x += 30; copy.y += 30;
         delete copy.share; delete copy.examples; delete copy.shareAt;   // a copy is not yet shared
-        if (kindOf(copy) === "ask") { var ch = chatOf(copy); ch.s = ""; copy.chat = chatText(ch); }   // a copied chat asks on its own
+        // A copied chat asks as a conversation of its own (plain JSON here: scripts/test-sweep-board-sketch-saving-*.mjs run this alone).
+        if (copy.kind === "ask" && copy.chat) { try { var ch = JSON.parse(copy.chat); delete ch.s; copy.chat = JSON.stringify(ch); } catch (_) { delete copy.chat; } }
         map[c.id] = copy.id;
         state.cards.push(copy);
         renderCard(copy);

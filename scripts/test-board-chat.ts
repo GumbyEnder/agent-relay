@@ -199,6 +199,18 @@ ok("an animation's frames keep Library pictures and https only, at most twelve",
   eq([fr.sp, fr.sm, fr.lp, fr.rl], ["normal", 0, "loop", 0]);
 });
 
+ok("an animation's details stay within what the account keeps, its pictures always kept (review, 2026-12-07)", () => {
+  const long = "https://example.com/" + "x".repeat(2000);
+  const fr = api.frames.parse({ frames: JSON.stringify({ f: Array.from({ length: 12 }, (_, i) => ({ id: "f" + i, u: long + i, d: long + "d" + i, w: "w".repeat(300), e: "e".repeat(200), st: "failed" })) }) });
+  const t = api.frames.text(fr);
+  truthy(t.length <= 60000, `${t.length} characters`);
+  const back = api.frames.parse({ frames: t });
+  eq(back.f.length, 12);
+  truthy(back.f.every((f, i) => f.u === long + i && f.d === long + "d" + i), "every picture address kept");
+  const r = cleanWhiteboard({ v: 2, cards: [{ id: "c", kind: "frames", title: "Animation", x: 0, y: 0, frames: t }], links: [] });
+  truthy(r.ok && JSON.parse(String(r.state.cards[0]!.frames)).f.length === 12, "the account keeps all twelve frames");
+});
+
 ok("the account keeps a chat's and an animation's details only on their own kind of card", () => {
   const chat = JSON.stringify({ v: 1, s: "sess_abc123DEF456", m: [{ q: "Hi", a: "Hello", f: [{ u: "javascript:1", t: "x" }, { u: "/api/buzzy/assets/9", t: "p", k: "image" }], extra: "x" }], evil: 1 });
   const frames = JSON.stringify({ v: 1, sp: "fast", f: [{ id: "f1", u: "/api/buzzy/assets/3", d: "http://insecure.example/x.png", s: "made", st: "running", w: "lands" }], hack: true });

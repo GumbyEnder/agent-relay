@@ -377,6 +377,23 @@ const pbx3 = await picNode.boundingBox();
 check("Alt/Option + drag moves a copy and leaves the picture where it was", (await count("wb-k-image")) === pics0 + 1 && Math.abs(pbx3.x - pbx2.x) < 2 && Math.abs(pbx3.y - pbx2.y) < 2);
 await page.locator('.wb-zbtn[aria-label^="Undo"]').click();
 await page.waitForTimeout(300);
+// Alt/Option + an arrow: a copy beside it, that way (not where the pointer is; review, 2026-12-07).
+await picNode.click({ position: { x: 30, y: 12 } });
+const sp3 = await emptySpot();
+await page.mouse.move(sp3[0], sp3[1]);         // the pointer elsewhere on the board
+pics0 = await count("wb-k-image");
+await press("Alt+ArrowRight");
+await page.waitForTimeout(400);
+const pos = await page.evaluate((id) => {
+  const all = [...document.querySelectorAll(".wb-world > .wb-card.wb-k-image")];
+  const me = document.querySelector(`.wb-card[data-id="${id}"]`);
+  const sel = all.filter((n) => n.classList.contains("wb-on") && n !== me);
+  const a = me.getBoundingClientRect(), b = sel[0] ? sel[0].getBoundingClientRect() : null;
+  return b ? { dy: Math.round(b.top - a.top), gap: Math.round(b.left - a.right) } : null;
+}, pic.id);
+check("Alt/Option + → puts a copy right beside it, level with it", (await count("wb-k-image")) === pics0 + 1 && pos && Math.abs(pos.dy) <= 1 && pos.gap > 0 && pos.gap < 120, JSON.stringify(pos));
+await page.locator('.wb-zbtn[aria-label^="Undo"]').click();
+await page.waitForTimeout(300);
 // Group and ungroup.
 await picNode.click({ position: { x: 30, y: 12 } });
 await page.keyboard.press(`${mod}+g`);
