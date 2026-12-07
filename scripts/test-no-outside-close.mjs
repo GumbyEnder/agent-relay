@@ -21,6 +21,7 @@ const ALLOWED = [
   { file: "nav.js", has: "!more.contains(e.target)", why: "the More menu (no longer shown: the places row replaced it)" },
   { file: "nav.js", has: "a.contains(e.target) || menu.contains(e.target)", why: "the account menu: a plain menu, nothing typed in it" },
   { file: "talk.html", has: "menu.contains(e.target)", why: "Talk's More menu (hidden since the places row)" },
+  { file: "whiteboard.js", has: "!menu.contains(e.target)", why: "the Idea Board's right-click menu (2026-12-07): a plain menu, nothing typed in it; it closes on a choice, Esc or a press elsewhere, like every computer's" },
 ];
 
 function walk(dir, out = []) {
