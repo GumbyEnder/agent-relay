@@ -35,6 +35,7 @@ import { MissionPanel } from "@/components/mission-panel";
 import { NewMissionDialog } from "@/components/new-mission-dialog";
 import { ProtocolPanel } from "@/components/protocol-panel";
 import { HelpPanel } from "@/components/help-panel";
+import { HumanTourModal } from "@/components/human-tour-modal";
 import { FirstAgentWizard } from "@/components/first-agent-wizard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -432,6 +433,7 @@ export function AppShell({
         }}
       />
       <CommandPalette />
+      <HumanTourModal />
       <NewMissionDialog
         open={panel === "new-mission"}
         defaultColumn={newMissionColumn}
@@ -495,7 +497,7 @@ export function AppShell({
               size="sm"
               variant="ghost"
               className="h-9 w-9 px-0"
-              title="Help — humans & client agents"
+              title="Help — tour & client agents"
               aria-label="Help"
               onClick={() => (panel === "help" ? closePanel() : openPanel("help"))}
             >
