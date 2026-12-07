@@ -2484,6 +2484,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // CSV, and a board result carries ticket URLs — naming one of those is not citing
   // the market (devboardsgrok, room 14269).
   const webEvidenceText: string[] = [];
+  // CR-41 pass 9 (room 14310): the pages this turn actually READ, with the body read.
+  // Separate from `webEvidenceText` on purpose — that list also carries the search
+  // leads, and a lead is not a source for a live figure. Only these may back one.
+  const readPages: Array<{ url: string; text?: string | null }> = [];
   // Whether a search came back with sources this turn. The reply guard uses it: a
   // live figure is only rewritten when the turn had nothing to read it from.
   let searchedWithSources = false;
@@ -2499,6 +2503,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       worldAsk: asksTheLiveWorldThisTurn(message),
     });
     webCitation = webCtx.citedUrl ?? null;
+    if (webCtx.readPage?.url) readPages.push(webCtx.readPage);
     if (webCtx.block) {
       turnEvidenceText.push(String(webCtx.block));
       webEvidenceText.push(String(webCtx.block));
@@ -3058,7 +3063,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         // A slow tool becomes a named failure instead of a stalled turn.
         const run = await withToolBudget(
           tc.name,
-          async (): Promise<{ message: string; bytes?: number; path?: string; errorCode?: string }> => {
+          async (): Promise<{
+            message: string;
+            bytes?: number;
+            path?: string;
+            errorCode?: string;
+            /** A page this tool read, with its words (CR-41 pass 9). */
+            readPage?: { url: string; text: string };
+          }> => {
             if (tc.name === "web_search") {
               const found = await webSearch(String(content.query ?? ""), {
                 count: typeof content.count === "number" ? content.count : undefined,
@@ -3095,6 +3107,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   `\n${text}`,
                 bytes: text.length,
                 path: page.path,
+                // The body that was read, for the reply guard's figure check — the
+                // prompt's copy is clamped, this one is what the page said.
+                readPage: { url: page.finalUrl, text: page.text },
               };
             }
             if (tc.name === "lookup_market_rate") {
@@ -3800,7 +3815,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // A song it downloaded plays in the reply, like one BeeZilla made itself.
               const song = r.files.find((f) => /^audio\//.test(f.type));
               if (song && !renderedAudio) renderedAudio = { url: song.url, name: song.name, bytes: song.bytes, type: song.type };
-              return { message: clampResult("use_browser", r.message), errorCode: r.errorCode, bytes: r.bytes, path: "browser" };
+              return {
+                message: clampResult("use_browser", r.message),
+                errorCode: r.errorCode,
+                bytes: r.bytes,
+                path: "browser",
+                ...(r.readPage ? { readPage: r.readPage } : {}),
+              };
             }
             if (tc.name === "make_agent") {
               // BeeZilla makes the person a new agent (orchestrate.ts): a real row, in the sidebar at
@@ -3864,7 +3885,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           });
           continue;
         }
-        const out = run.value as { message: string; bytes?: number; path?: string; errorCode?: string };
+        const out = run.value as {
+          message: string;
+          bytes?: number;
+          path?: string;
+          errorCode?: string;
+          readPage?: { url: string; text: string };
+        };
+        // A page read inside the reply is a page this turn read (pass 9).
+        if (out.readPage?.url) readPages.push(out.readPage);
         // Replace the coarse entry with the real outcome: "ok" with a code is a
         // tool that ran and reported its own failure (a 402 is not a success).
         const last = toolLog[toolLog.length - 1];
@@ -4372,16 +4401,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // sources, so any sentence quoting a live market/world figure "as of today/now"
     // is the model answering from memory. Say so instead of quoting it.
     cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
-      sourceUrl: webCitation,
       searchedThisTurn: searchedWithSources,
-      // Every URL this turn actually had in front of it: the pre-pass block (the leads
-      // and the page it read) plus this turn's WEB tool output — only the web tools,
-      // because a link inside the owner's CSV or a board ticket is not a source for the
-      // market (devboardsgrok, room 14269). A reply that names one of them is citing;
-      // a reply that names none is quoting from memory, however many leads the prompt
-      // carried. Live QA of 2fc4f82b, case G: the search returned leads, the reply named
-      // none, and the old "we searched" skip let an uncited BTC price through (14249).
-      sources: webEvidenceText.flatMap((t) => urlsIn(String(t ?? ""))),
+      // CR-41 pass 9 (room 14310): the pages this turn READ, body included — never the
+      // leads. Naming a search hit is not citing it: G's 07:57 reply named coindesk and
+      // coinmarketcap and quoted $95,000, which neither body said, and case J attributed
+      // a figure to Kitco without opening it. A figure that is not in one of these bodies
+      // is memory, however many URLs the reply carries.
+      readPages,
     });
   }
   // One mode: the ticket points back to their words as typed; and a question that was

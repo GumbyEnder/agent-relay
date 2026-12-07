@@ -165,23 +165,25 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
  * today/now" when the turn read no page and ran no search. It becomes one honest
  * sentence instead, and the rest of the reply is left exactly as written.
  */
+export interface ReadPage {
+  /** The page's final URL, as `read_web_page` reported it. */
+  url: string;
+  /** The body that was read. Absent or empty means "read, but nothing to check against". */
+  text?: string | null;
+}
+
 export interface LiveFigureOptions {
-  /** The page this turn actually read — the only source a live figure may come from. */
-  sourceUrl?: string | null;
   /**
-   * A web search ran this turn. It does NOT switch the guard off any more — live QA of
-   * 2fc4f82b (room 14249, case G) had leads in the prompt, quoted an uncited BTC price
-   * anyway, and the old `if (searchedThisTurn) return body` let it through. Having
-   * something to cite is not citing it. The flag now only picks the refusal sentence;
-   * `sources` decides whether a figure survives.
+   * The pages this turn actually READ, with the text that was read. The only source a
+   * live figure may come from (CR-41 pass 9, room 14310): a search lead, a URL named in
+   * the reply, or an "as reported by X" for a page nobody opened is not a source.
+   */
+  readPages?: ReadPage[];
+  /**
+   * A web search ran this turn. It only picks the refusal sentence; `readPages` decides
+   * whether a figure survives. Having something to cite is not citing it.
    */
   searchedThisTurn?: boolean;
-  /**
-   * Every URL the turn had in front of it — the page it read and the search leads.
-   * A reply that names one of them (full URL or bare host) is citing; a reply that
-   * names none is quoting from memory, however many leads the prompt carried.
-   */
-  sources?: Array<string | null | undefined>;
 }
 
 /**
@@ -304,37 +306,130 @@ function hostOf(url: string): string {
     return "";
   }
 }
+
 /**
- * Does the reply name one of this turn's sources — the URL itself, or its bare host?
- * "See kitco.com" cites the page as surely as the full link does (`nameTheSource` accepts
- * a host for the same reason). A lead the reply never names is not a citation, and the
- * sixth-pass file credit does not apply: this is about the WORLD, not their file.
- *
- * The host test is boundary-checked without a RegExp: the only host shapes that matter
- * are letters, digits, dots and dashes, so a neighbouring host character means the match
- * is inside a longer name ("gold.org" inside "gold.org.example").
+ * A figure as a comparable key: commas and currency symbols out, decimals normalised
+ * (CR-41 pass 9, room 14310). "$48,544.53", "48544.53" and "48544.530" are one
+ * number; "$95,000.00" and "95000" are one number. Nothing here rounds to a whole
+ * unit — a body that says 3,788.90 does not vouch for 3,789.
  */
-function namesASource(body: string, sources: Array<string | null | undefined>): boolean {
-  const haystack = body.toLowerCase();
-  const hostish = (c: string) => /[a-z0-9-]/.test(c);
-  for (const raw of sources) {
-    const url = String(raw ?? "").trim();
-    if (!url) continue;
-    if (haystack.includes(url.toLowerCase())) return true;
-    const host = hostOf(url);
-    if (!host) continue;
-    for (let at = haystack.indexOf(host); at !== -1; at = haystack.indexOf(host, at + 1)) {
-      const before = at === 0 ? "" : haystack[at - 1];
-      const after = haystack[at + host.length] ?? "";
-      if (!(before && hostish(before)) && !(after && hostish(after))) return true;
+function figureKey(figure: string): string | null {
+  const digits = String(figure).replace(/[,\s]/g, "").match(/\d+(?:\.\d+)?/)?.[0];
+  if (!digits) return null;
+  const n = Number(digits);
+  if (!Number.isFinite(n)) return null;
+  const fixed = n.toFixed(2);
+  return fixed.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
+/** Every number a body states, as figure keys. */
+function figuresInBodies(pages: ReadPage[]): Set<string> {
+  const out = new Set<string>();
+  for (const page of pages) {
+    const text = String(page?.text ?? "");
+    if (!text) continue;
+    for (const m of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+      const key = figureKey(m[0]);
+      if (key) out.add(key);
     }
   }
-  return false;
+  return out;
+}
+
+/**
+ * A figure, matched WHOLE. `LIVE_FIGURE` only has to answer "is there a figure here",
+ * so its first alternative stops at the currency sign plus one digit — "$3" out of
+ * "$3,788.90". Anything that wants the number itself (pass 9 compares it with a body)
+ * needs the full token, or it would look for the number 3.
+ */
+const FIGURE_TOKEN =
+  /[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/gi;
+
+/** A global copy of the figure test, for shape questions over many sentences. */
+const LIVE_FIGURES = new RegExp(LIVE_FIGURE.source, "gi");
+
+/** Every live figure a sentence states, as written — whole numbers, not prefixes. */
+function figuresInSentence(sentence: string): string[] {
+  const judged = withoutNamesAndDates(sentence);
+  // A fresh regex per call: `matchAll` inherits `lastIndex`, and the caller has just
+  // run the shared global inside the sentence to find the subject's own figure.
+  const token = new RegExp(FIGURE_TOKEN.source, "gi");
+  return [...judged.matchAll(token)].map((m) => m[0]);
+}
+
+/** The URL of a read page, normalised for comparison (trailing slash, case, www). */
+function pageKey(url: string): string {
+  return String(url || "").trim().replace(/\/+$/, "").replace(/^https?:\/\/(www\.)?/i, "").toLowerCase();
+}
+
+/**
+ * Drop citation lines that no page this turn read actually backs (CR-41 pass 9).
+ *
+ * The visible half of "only a read page counts as a source": once the live claim is
+ * replaced, a `Source:` line naming a page whose body never stated the figure is the
+ * same decorative citation the guard just removed, one line lower — G's 07:57 reply
+ * ended with coindesk (a lead) and coinmarketcap (read, but $95,000 is not in it).
+ *
+ * Only a line that is nothing but citation goes (same narrowing as
+ * `stripUnreadCitations`): prose that happens to carry a link is answer text.
+ */
+function dropUnbackedCitationLines(text: string, readPages: ReadPage[], numbers: Set<string>, prose: string): string {
+  if (!readPages.length) return dropAllCitationLines(text);
+  const byUrl = new Map(readPages.map((p) => [pageKey(p.url), p]));
+  const backed = (url: string): boolean => {
+    const page = byUrl.get(pageKey(url));
+    if (!page) return false;
+    // With no figure left to source, the line stands only if the reply's own words
+    // still point at that page: otherwise it is a citation under a refusal.
+    if (numbers.size === 0) return pageKey(prose).includes(pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    return [...figuresInBodies([page])].some((k) => numbers.has(k));
+  };
+  const proseOnly = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const m = line.match(SOURCE_LINE);
+      if (m) {
+        const rest = m[1]!;
+        const urls = urlsIn(rest);
+        if (!urls.length || proseOnly(rest) !== "") return line;
+        const kept = urls.filter(backed);
+        if (kept.length === urls.length) return line;
+        if (!kept.length) return "";
+        return `${line.slice(0, line.length - rest.length)}${kept.join(", ")}`;
+      }
+      const um = line.match(URL_LINE);
+      if (um && urlsIn(line).length) return backed(urlsIn(line)[0]!) ? line : "";
+      return line;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** No read page at all: every pure-link citation line goes. */
+function dropAllCitationLines(text: string): string {
+  const proseOnly = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const m = line.match(SOURCE_LINE);
+      if (m) {
+        const rest = m[1]!;
+        if (!urlsIn(rest).length || proseOnly(rest) !== "") return line;
+        return "";
+      }
+      if (URL_LINE.test(line) && urlsIn(line).length) return "";
+      return line;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
 const REPORTS_THE_FILE =
-  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|gives|per|according\s+to|row|rows)\b/i;
+  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|according\s+to|row|rows)\b/i;
 
 /** A global copy of the subject test, for walking every subject in a sentence. */
 const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
@@ -353,39 +448,49 @@ const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
  * later statement ("… your quote.csv lists 3,920.00") sits further than MAX_GAP_WORDS
  * away and stays out.
  */
-function figureBesideSubject(sentence: string): boolean {
+function figureBesideSubject(sentence: string): string | null {
   const judged = withoutDates(sentence);
   LIVE_SUBJECTS.lastIndex = 0;
   let subject: RegExpExecArray | null;
   while ((subject = LIVE_SUBJECTS.exec(judged))) {
     const rest = judged.slice(subject.index + subject[0].length);
-    const figure = LIVE_FIGURE.exec(rest);
+    FIGURE_TOKEN.lastIndex = 0;
+    const figure = FIGURE_TOKEN.exec(rest);
     if (!figure) continue;
     const between = rest.slice(0, figure.index).trim();
     if (between && between.split(/\s+/).length > MAX_GAP_WORDS) continue;
     if (!VALUE_LINK.test(between)) continue;
-    return true;
+    return figure[0];
   }
-  return false;
+  return null;
 }
 
-/** Is this sentence a live figure with nothing behind it? */
-function isUnverifiedLiveClaim(sentence: string): boolean {
-  if (!sentence.trim()) return false;
-  if (ALREADY_HONEST.test(sentence)) return false;
-  // Shape 2 first: a delta measured FROM the world's own value quotes that value, so
-  // the file it happens to name cannot buy it credit (devboardsgrok, room 14295).
-  // "Your quote.csv BTC row is $91,080.00 lower than the current Bitcoin price" is
-  // arithmetic on the market's number, not a row the file reports.
-  if (comparesFigureWithLiveSubject(sentence)) return true;
-  if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
-  // Shape 1: the subject and its own figure, quotable in one clause.
-  return (
-    LIVE_SUBJECT.test(sentence) &&
-    LIVE_RECENCY.test(sentence) &&
-    LIVE_FIGURE.test(withoutNamesAndDates(sentence)) &&
-    figureBesideSubject(sentence)
-  );
+/** What a sentence claims about the world, if anything. */
+interface LiveClaim {
+  /** The figure the sentence states beside the live subject — the number it is quoting. */
+  subjectFigure: string | null;
+  /** Every live figure the sentence states. */
+  figures: string[];
+  /** The sentence measures a figure against the live subject (a delta). */
+  delta: boolean;
+}
+
+/**
+ * Is this sentence a live figure with nothing behind it, and which number is the claim?
+ *
+ * Shape 2 first: a delta measured FROM the world's own value quotes that value, so the
+ * file it happens to name cannot buy it credit (devboardsgrok, room 14295). "Your
+ * quote.csv BTC row is $91,080.00 lower than the current Bitcoin price" is arithmetic on
+ * the market's number, not a row the file reports.
+ */
+function liveClaimIn(sentence: string): LiveClaim | null {
+  if (!sentence.trim()) return null;
+  const delta = comparesFigureWithLiveSubject(sentence);
+  const subjectFigure = figureBesideSubject(sentence);
+  const figures = figuresInSentence(sentence);
+  const quotes = !!subjectFigure && figures.length > 0 && LIVE_SUBJECT.test(sentence) && LIVE_RECENCY.test(sentence);
+  if (!delta && !quotes) return null;
+  return { subjectFigure, figures, delta };
 }
 
 /**
@@ -460,28 +565,37 @@ function comparesFigureWithLiveSubject(sentence: string): boolean {
 }
 
 /**
- * Rewrite the live figures a turn could not have checked. Sentence-level, in place:
- * a reply that also answers the file keeps that part; only the unevidenced claim goes,
- * and only once does the honest sentence replace it. Returns the text unchanged when
- * a page was read, the reply names a source the turn actually had, or no sentence
- * made the claim.
+ * Rewrite the live figures a turn could not have checked. Sentence-level, in place: a
+ * reply that also answers the file keeps that part; only the unevidenced claim goes, and
+ * only once does the honest sentence replace it.
+ *
+ * CR-41 pass 9 (room 14310): a figure survives only if it appears in a body this turn
+ * actually READ. Naming a source is not enough — G's 07:57 reply named coindesk and
+ * coinmarketcap while quoting $95,000, a number neither body contained; a search lead in
+ * the prompt satisfied the old guard, and "as reported by Kitco" was accepted for a page
+ * nobody opened (case J). Figures are compared with commas and decimals normalised. A
+ * delta is kept only when the number it was measured from was itself read: it is
+ * arithmetic on the market's value, so it dies with that value.
  */
 export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptions = {}): string {
   const body = String(text || "");
   if (!body.trim()) return body;
-  if (opts.sourceUrl) return body;
-  // A search that ran is not a citation (room 14249, case G): the turn had leads, the
-  // reply named none, and the guard returned the invented figure untouched. What keeps
-  // a figure now is the reply naming a source this turn had — the page it read or one of
-  // the leads. A URL of its own does NOT count: pasting the CSV or a board-ticket link
-  // is not citing the market, and the old blind `https?://` bypass let exactly that undo
-  // the web-only sources rule (devboardsgrok, room 14295). Anything else is memory.
-  if (namesASource(body, [opts.sourceUrl, ...(opts.sources ?? [])])) return body;
-  // Which refusal is true depends on whether the turn looked: after a search the honest
-  // sentence is "no source I can name", not "nothing came back".
-  const refusal = opts.searchedThisTurn ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
+  const readPages = (opts.readPages ?? []).filter((p) => p && String(p.url ?? "").trim());
+  const bodies = figuresInBodies(readPages);
+  const verified = (figure: string | null): boolean => {
+    if (!figure) return false;
+    const key = figureKey(figure);
+    return !!key && bodies.has(key);
+  };
+  // Which refusal is true depends on whether the turn looked at all. After a search or a
+  // read page the honest sentence is "no source I can name", not "nothing came back".
+  const refusal = opts.searchedThisTurn || readPages.length ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
 
   let used = false;
+  // The market figure the previous sentence established: a delta with no number of its
+  // own is measured from it (pass 9). Cleared when its sentence is removed, because a
+  // delta computed from a deleted number still quotes that number.
+  let carried: string | null = null;
   const out = body
     .split(/(\n{2,})/)
     .map((para, i) => {
@@ -507,15 +621,38 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
           const pieces = line.split(/(?<=[.!?])(\s+)/);
           for (let j = 0; j < pieces.length; j += 2) {
             const piece = pieces[j] ?? "";
-            if (!isUnverifiedLiveClaim(piece)) continue;
+            const claim = liveClaimIn(piece);
+            if (!claim) continue;
+            if (ALREADY_HONEST.test(piece)) continue;
             // The paragraph's file covers a sentence that reports it — never a bare
             // market claim that happens to sit beside it, and never a subtraction from
             // the live value: "Your quote.csv BTC row is $91,080.00 lower than the
             // current Bitcoin price" reports the file but quotes the market, so the row
             // word does not earn it credit (devboardsgrok, room 14295).
-            if (paragraphNamesFile && REPORTS_THE_FILE.test(piece) && !comparesFigureWithLiveSubject(piece)) continue;
+            //
+            // Pass 9 (room 14318): the credit also has to be earned by the SENTENCE. The
+            // gold legs' "The current live spot price for gold is $3,794.10 per troy
+            // ounce" sat in a paragraph that named quote.csv for its first sentence and
+            // the bare word "per" (in "per troy ounce") was enough to read the market
+            // quote as a file row — the one row that survived a 17,427-byte page with no
+            // price in it. "per" is a unit as often as it is an attribution, so it is no
+            // longer a reporting verb; a sentence keeps the paragraph's credit by naming
+            // the file itself, or by reporting it (lists/says/shows…).
+            const reportsTheFile = ATTRIBUTED_TO_THEIR_FILE.test(piece) || REPORTS_THE_FILE.test(piece);
+            if (paragraphNamesFile && reportsTheFile && !claim.delta) continue;
+            const base = claim.subjectFigure ?? carried;
+            const provesBase = verified(base);
+            // A quote has to be IN the body it cites. A delta is arithmetic on that
+            // body's number, so its own figure never appears there — what must appear is
+            // the number it was computed from.
+            const ok = claim.delta ? provesBase : provesBase && claim.figures.every((f) => verified(f));
+            if (ok) {
+              carried = claim.subjectFigure ?? carried;
+              continue;
+            }
             pieces[j] = used ? "" : refusal;
             used = true;
+            carried = null;
           }
           return pieces.join("");
         })
@@ -523,5 +660,14 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
     })
     .join("");
   if (!used) return body;
-  return out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  const cleaned = out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  // The claim is gone; a citation line naming a page whose body never stated the reply's
+  // remaining numbers is the same decorative citation, one line down (pass 9).
+  const prose = cleaned.replace(URL_IN_LINE, " ");
+  const numbers = new Set(
+    [...prose.matchAll(FIGURE_TOKEN)].map((m) => figureKey(m[0])).filter((k): k is string => !!k),
+  );
+  const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose);
+  // Never hand back an empty reply: the turn's own echo guard asks for prose.
+  return settled.trim() === "" ? refusal : settled;
 }

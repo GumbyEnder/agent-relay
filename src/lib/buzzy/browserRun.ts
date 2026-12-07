@@ -408,7 +408,14 @@ export async function useBrowserTool(o: {
   later?: boolean;
   onFlow?: (f: BoardFlow) => void;
   waitSeconds?: number;
-}): Promise<{ message: string; errorCode?: string; bytes?: number; files: RunFile[] }> {
+}): Promise<{
+  message: string;
+  errorCode?: string;
+  bytes?: number;
+  files: RunFile[];
+  /** The page the job ended on, with its words: a figure quoted from it was read this turn. */
+  readPage?: { url: string; text: string };
+}> {
   const node = o.args.node ? findNode(o.nodes, o.args.node) : null;
   if (o.args.node && !node && !o.args.task) {
     return { message: `use_browser failed: there is no browser node “${plain(o.args.node, 60)}” on the board. Use a node id the board text gives, or pass task in words.`, errorCode: "no_node", files: [] };
@@ -506,7 +513,17 @@ export async function useBrowserTool(o: {
     return { message: `use_browser failed: ${err.message} Tell the owner that in one sentence; do not pretend it ran.`, errorCode: err.code, files: [] };
   }
   finish(outcome.res);
-  return { message: resultMessage(outcome.res, label), errorCode: outcome.res.ok ? undefined : outcome.res.needs ? "needs_person" : "not_finished", bytes: outcome.res.files.reduce((n, f) => n + f.bytes, 0), files: outcome.res.files };
+  return {
+    message: resultMessage(outcome.res, label),
+    errorCode: outcome.res.ok ? undefined : outcome.res.needs ? "needs_person" : "not_finished",
+    bytes: outcome.res.files.reduce((n, f) => n + f.bytes, 0),
+    files: outcome.res.files,
+    // Pass 9 (room 14310): a browser turn read its last page too. Keeping it here is
+    // what stops the reply guard refusing a price the browser genuinely saw.
+    ...(outcome.res.ok && outcome.res.finalUrl && outcome.res.text
+      ? { readPage: { url: outcome.res.finalUrl, text: outcome.res.text } }
+      : {}),
+  };
 }
 
 /** What a node's card keeps of a run (boardNodes.ts BrowserRun). */
