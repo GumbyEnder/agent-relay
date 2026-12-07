@@ -5,7 +5,8 @@
  *
  * Covers: the diagnostic whitelist (unknown keys dropped, path-only URLs,
  * account id never taken from the client, list caps), the redaction list, the
- * WAV duration floor the 60 s cap depends on, and the ref shape.
+ * WAV duration floor the 60 s cap depends on, the silence floor that keeps a
+ * silent clip away from the speech model, and the ref shape.
  */
 import {
   FEEDBACK_CONSOLE_MAX,
@@ -18,6 +19,8 @@ import {
   redactText,
   sanitizeDiag,
   wavDurationSeconds,
+  wavLoudestLevel,
+  SILENCE_LEVEL,
 } from "../src/lib/buzzy/feedback";
 
 let failed = 0;
@@ -123,6 +126,51 @@ function wav(seconds: number, rate = 16000): Uint8Array {
   // byte count. The header decides, which is the whole point of the arm.
   const slow = wav(64, 2000);
   ok("low-rate 64 s is over the cap despite ordinary bytes", (wavDurationSeconds(slow) ?? 0) > 60, wavDurationSeconds(slow));
+}
+
+// ── WAV loudness: a silent clip never reaches the speech model ───────────
+// 2026-12-07: pure zeros sent to the live transcriber came back as "I'm going to
+// be a doctor." The route refuses a clip under SILENCE_LEVEL itself.
+{
+  const silent = wav(2);
+  ok("pure zeros measure 0", wavLoudestLevel(silent) === 0, wavLoudestLevel(silent));
+  ok("pure zeros are under the silence floor", (wavLoudestLevel(silent) ?? 1) < SILENCE_LEVEL);
+
+  // One second of silence with a 100 ms tone at -20 dBFS RMS in the middle: one
+  // spoken syllable is enough to be heard.
+  const toned = wav(1);
+  const tv = new DataView(toned.buffer);
+  for (let i = 0; i < 1600; i += 1) {
+    tv.setInt16(44 + (8000 + i) * 2, Math.round(Math.sin(i / 3) * 0.1 * Math.SQRT2 * 32767), true);
+  }
+  const heard = wavLoudestLevel(toned) ?? 0;
+  ok("a -20 dBFS moment is heard", heard > 0.08 && heard > SILENCE_LEVEL, heard);
+
+  // Hiss at about -60 dBFS (a live but empty microphone) is still silence.
+  const hiss = wav(1);
+  const hv = new DataView(hiss.buffer);
+  for (let i = 0; i < 16000; i += 1) hv.setInt16(44 + i * 2, i % 2 ? 33 : -33, true);
+  const hissLevel = wavLoudestLevel(hiss) ?? 1;
+  ok("-60 dBFS hiss is under the silence floor", hissLevel < SILENCE_LEVEL, hissLevel);
+
+  // Quiet speech with the browser's auto-gain sits near -35 dBFS: well above the floor.
+  const quiet = wav(1);
+  const qv = new DataView(quiet.buffer);
+  for (let i = 0; i < 16000; i += 1) qv.setInt16(44 + i * 2, Math.round(Math.sin(i / 3) * 0.0178 * Math.SQRT2 * 32767), true);
+  ok("-35 dBFS quiet speech is above the floor", (wavLoudestLevel(quiet) ?? 0) > SILENCE_LEVEL * 3, wavLoudestLevel(quiet));
+
+  ok("garbage has no level", wavLoudestLevel(new Uint8Array(200)) === null);
+  // Only 16-bit PCM is measured; anything else gets no level, so it is never
+  // refused as silent by a misread (the route then asks the model as before).
+  const eight = wav(1);
+  new DataView(eight.buffer).setUint16(34, 8, true);
+  ok("8-bit wav has no level", wavLoudestLevel(eight) === null);
+  const float = wav(1);
+  new DataView(float.buffer).setUint16(20, 3, true);
+  ok("float wav has no level", wavLoudestLevel(float) === null);
+  // A clip cut short mid-upload still measures what arrived.
+  const cut = toned.slice(0, 44 + 9000 * 2);
+  ok("a truncated clip measures what arrived", (wavLoudestLevel(cut) ?? 0) > 0.08, wavLoudestLevel(cut));
 }
 
 // ── the counted address: the edge hop, not the client's claim (F2) ──────

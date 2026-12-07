@@ -552,6 +552,9 @@
 .wb-side-slot .bubble { font-size: 0.9rem; }
 .wb-side-slot .bz-what { opacity: 0; transition: opacity 0.15s; }
 .wb-side-slot .bz-what:hover { opacity: 0.85; }
+/* ...but a job in progress (a 3D model, a video) is never hidden: waiting on nothing
+   visible is how a 12-minute video looked like nothing was happening (2026-12-07). */
+.wb-side-slot .bz-what.bz-live { opacity: 1; }
 
 /* Files in the conversation panel: the name, the waveform or picture, then the
    links — stacked, because the panel is narrow. No emoji badge (they don't draw
