@@ -4361,7 +4361,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // CR-41 fifth pass (room 14060, case G): no page read and no search returned
     // sources, so any sentence quoting a live market/world figure "as of today/now"
     // is the model answering from memory. Say so instead of quoting it.
-    cleanReply = rewriteUnverifiedLiveFigures(cleanReply, { sourceUrl: webCitation, searchedThisTurn: searchedWithSources });
+    cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
+      sourceUrl: webCitation,
+      searchedThisTurn: searchedWithSources,
+      // Every URL this turn actually had in front of it: the pre-pass block (the leads
+      // and the page it read) plus this turn's tool output. A reply that names one of
+      // them is citing; a reply that names none is quoting from memory, however many
+      // leads the prompt carried. Live QA of 2fc4f82b, case G: the search returned leads,
+      // the reply named none, and the old "we searched" skip let an uncited BTC price
+      // through (room 14249).
+      sources: turnEvidenceText.flatMap((t) => urlsIn(String(t ?? ""))),
+    });
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this

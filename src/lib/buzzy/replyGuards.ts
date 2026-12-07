@@ -168,8 +168,20 @@ export function stripUnreadCitations(text: string, allowed: Array<string | null 
 export interface LiveFigureOptions {
   /** The page this turn actually read — the only source a live figure may come from. */
   sourceUrl?: string | null;
-  /** A web search returned sources this turn, so the model had something to cite. */
+  /**
+   * A web search ran this turn. It does NOT switch the guard off any more — live QA of
+   * 2fc4f82b (room 14249, case G) had leads in the prompt, quoted an uncited BTC price
+   * anyway, and the old `if (searchedThisTurn) return body` let it through. Having
+   * something to cite is not citing it. The flag now only picks the refusal sentence;
+   * `sources` decides whether a figure survives.
+   */
   searchedThisTurn?: boolean;
+  /**
+   * Every URL the turn had in front of it — the page it read and the search leads.
+   * A reply that names one of them (full URL or bare host) is citing; a reply that
+   * names none is quoting from memory, however many leads the prompt carried.
+   */
+  sources?: Array<string | null | undefined>;
 }
 
 /**
@@ -275,6 +287,50 @@ const ATTRIBUTED_TO_THEIR_FILE =
 /** What the person reads instead of an unverified number. */
 export const UNVERIFIED_LIVE_FIGURE =
   "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
+/**
+ * What the person reads when the turn DID look (a search ran, or a page was read) and
+ * the reply still named no source. The sentence above would be a lie on that turn —
+ * leads did come back — so the refusal says what is actually true: the figure has no
+ * source the reply can name (room 14249, case G).
+ */
+export const UNVERIFIED_LIVE_FIGURE_NO_SOURCE =
+  "I couldn't confirm that live figure from a source I can name this turn, so I won't quote a number from memory.";
+
+/** The host of a URL, lower-cased and without a leading www. — what a reply names. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+/**
+ * Does the reply name one of this turn's sources — the URL itself, or its bare host?
+ * "See kitco.com" cites the page as surely as the full link does (`nameTheSource` accepts
+ * a host for the same reason). A lead the reply never names is not a citation, and the
+ * sixth-pass file credit does not apply: this is about the WORLD, not their file.
+ *
+ * The host test is boundary-checked without a RegExp: the only host shapes that matter
+ * are letters, digits, dots and dashes, so a neighbouring host character means the match
+ * is inside a longer name ("gold.org" inside "gold.org.example").
+ */
+function namesASource(body: string, sources: Array<string | null | undefined>): boolean {
+  const haystack = body.toLowerCase();
+  const hostish = (c: string) => /[a-z0-9-]/.test(c);
+  for (const raw of sources) {
+    const url = String(raw ?? "").trim();
+    if (!url) continue;
+    if (haystack.includes(url.toLowerCase())) return true;
+    const host = hostOf(url);
+    if (!host) continue;
+    for (let at = haystack.indexOf(host); at !== -1; at = haystack.indexOf(host, at + 1)) {
+      const before = at === 0 ? "" : haystack[at - 1];
+      const after = haystack[at + host.length] ?? "";
+      if (!(before && hostish(before)) && !(after && hostish(after))) return true;
+    }
+  }
+  return false;
+}
 
 /** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
 const REPORTS_THE_FILE =
@@ -336,8 +392,15 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   const body = String(text || "");
   if (!body.trim()) return body;
   if (opts.sourceUrl) return body;
-  if (opts.searchedThisTurn) return body;
+  // A search that ran is not a citation (room 14249, case G): the turn had leads, the
+  // reply named none, and the guard returned the invented figure untouched. What keeps
+  // a figure now is the reply naming a source this turn had — the page it read or one of
+  // the leads — or carrying a URL of its own. Anything else is memory.
+  if (namesASource(body, [opts.sourceUrl, ...(opts.sources ?? [])])) return body;
   if (/https?:\/\//i.test(body)) return body;
+  // Which refusal is true depends on whether the turn looked: after a search the honest
+  // sentence is "no source I can name", not "nothing came back".
+  const refusal = opts.searchedThisTurn ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
 
   let used = false;
   const out = body
@@ -368,7 +431,7 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
             // The paragraph's file covers a sentence that reports it — never a bare
             // market claim that happens to sit beside it.
             if (paragraphNamesFile && REPORTS_THE_FILE.test(pieces[j] ?? "")) continue;
-            pieces[j] = used ? "" : UNVERIFIED_LIVE_FIGURE;
+            pieces[j] = used ? "" : refusal;
             used = true;
           }
           return pieces.join("");
