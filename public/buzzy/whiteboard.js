@@ -42,7 +42,9 @@
  *     connected to a step is the reference when BeeZilla draws or changes a picture.
  *     With no lines, BeeZilla still sees the whole board as a list, as before.
  *   - Click a step to light up everything that feeds it. Click a line to remove it.
- *     Let go of a line on empty board and a new step appears there, already connected.
+ *     Let go of a line on empty board and a chat about that card pops out, already
+ *     connected (2026-12-07: "rather than skill being the default, it should be chat";
+ *     docs/decisions/a-line-out-of-a-card-is-a-chat.md). It can still be made a step.
  *   - An area cordons off a piece of the board: select cards, Make an area. Drag its
  *     label to move everything inside; connect it to a step to bring all of it.
  *   - Sell this orchestration (coming soon), on an area or for the whole board: trade
@@ -490,6 +492,9 @@
   // conversation id and the exchanges shown on it; an animation its frames and how it plays.
   var CHAT_KEEP = 8;              // exchanges shown on a chat card (the whole talk is in History)
   var CHAT_Q_MAX = 1200, CHAT_A_MAX = 4000;
+  // What one chat card may hold in all (whiteboards.ts CHAT_TEXT_MAX): a board holds 1 MB, and a
+  // board of many chats must still save. The oldest exchanges go first.
+  var CHAT_CARD_MAX = 20000;
   var FRAMES_MAX = 12;            // Before, up to ten steps, After
   var SESSION_ID = /^sess_[A-Za-z0-9]{6,40}$/;
   // A Mac's ⌘ is everyone else's Ctrl (a Mac's Ctrl + click is a right-click).
@@ -523,7 +528,12 @@
   function chatText(chat) {
     var m = (chat.m || []).slice(-CHAT_KEEP);
     var t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m });
-    while (t.length > 46000 && m.length > 1) { m = m.slice(1); t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m }); }
+    while (t.length > CHAT_CARD_MAX && m.length > 1) { m = m.slice(1); t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m }); }
+    // One very long answer alone: its end is kept on the card, cut (History has it all).
+    if (t.length > CHAT_CARD_MAX && m.length === 1) {
+      m = [{ q: m[0].q, a: String(m[0].a).slice(0, CHAT_CARD_MAX - 2000) + " …", f: m[0].f }];
+      t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m });
+    }
     return t;
   }
   var FRAME_SPEEDS = { slow: { hold: 700, move: 900 }, normal: { hold: 420, move: 520 }, fast: { hold: 200, move: 260 } };
@@ -5212,6 +5222,9 @@
       return t;
     }
     function fillAsk(n, c) {
+      // Typing in its box (a follow-up while the answer arrived): the new box takes the keys.
+      var had = document.activeElement && n.contains(document.activeElement) && document.activeElement.classList.contains("wb-ask-in");
+      var caret = had ? document.activeElement.selectionStart : 0;
       var chat = chatOf(c);
       var busy = askBusy[c.id];
       n.textContent = "";
@@ -5315,6 +5328,7 @@
       n.appendChild(portDot(c));
       n.setAttribute("aria-label", "Chat" + (about.length ? " about " + about.join(", ") : ""));
       if (busy) requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; });
+      if (had) { try { box.focus({ preventScroll: true }); box.setSelectionRange(caret, caret); } catch (_) { /* gone */ } }
       sizeAsk(c, n);
     }
     // A chat can be made bigger or smaller from its bottom edge and corners (resize.js; the
@@ -5395,7 +5409,9 @@
       var ctl = typeof AbortController === "function" ? new AbortController() : { signal: undefined, abort: function () {} };
       var busy = { ctl: ctl, turn: turn, live: null, stopped: false };
       askBusy[c.id] = busy;
+      var typing = !!(document.activeElement && nodes[c.id] && nodes[c.id].contains(document.activeElement));
       if (nodes[c.id]) fillCard(nodes[c.id], c);
+      if (typing) focusAsk(c);
       var timer = 0, started = Date.now();
       function quiet() {
         clearTimeout(timer);
@@ -6073,7 +6089,9 @@
           var now = cardById(c.id);
           if (now && nodes[now.id]) fillCard(nodes[now.id], now);
           var m = String((err && err.message) || "");
+          if (err && err.name === "SecurityError") m = "tainted";
           say(m === "load" ? "One of the frames' pictures couldn't be opened, so nothing was made." :
+            m === "tainted" ? "One of the frames comes from another website that doesn't allow its picture to be copied, so nothing was made. Upload it instead." :
             /^save:/.test(m) ? "The animation couldn't be saved to your Library: " + m.slice(5) : "The animation couldn't be made: " + (m || "try again in a moment."), 6000);
         });
     }
@@ -7187,8 +7205,8 @@
     }
     // ── The right-click menu ──────────────────────────────────────────────────
     // On a card: what can be done to it; on empty board: put something there, paste, select all, fit.
-    // A plain menu (nothing typed in it): it closes when something is chosen, on Esc, or on a
-    // press anywhere else (scripts/test-no-outside-close.mjs lists it).
+    // Like every pop-up here (docs/BEEZILLA-SCREEN-RULES.md) it closes when something is chosen, with
+    // its X or Esc, or when another right-click opens it somewhere else; never on a press outside it.
     var menu = el("div", "wb-menu");
     menu.hidden = true;
     menu.setAttribute("role", "menu");
@@ -7245,6 +7263,16 @@
       var p = toWorld(x, y);
       if (c && !selected[c.id]) selectOnly([c]);
       var list = state.cards.filter(function (k) { return selected[k.id]; });
+      var mhead = el("div", "wb-menu-head");
+      mhead.appendChild(el("span", "wb-menu-title", c ? (list.length > 1 ? list.length + " cards" : (KIND_LABEL[kindOf(c)] || "Card")) : "The board"));
+      var mx = el("button", "wb-menu-x");
+      mx.type = "button";
+      mx.setAttribute("aria-label", "Close the menu (Esc)");
+      mx.title = "Close (Esc)";
+      mx.appendChild(icon("close"));
+      mx.addEventListener("click", function () { closeMenu(); canvas.focus({ preventScroll: true }); });
+      mhead.appendChild(mx);
+      menu.appendChild(mhead);
       if (c) {
         var one = list.length === 1 ? list[0] : null;
         var notChat = list.filter(function (k) { return k.id !== CHAT_ID; });
@@ -7257,6 +7285,17 @@
         if (one && one.id !== CHAT_ID && kindOf(one) !== "ask") menuItem("Edit", "Enter", function () { openEditor(one); });
         var pics = list.filter(function (k) { return kindOf(k) === "image" && safeUrl(k.url); });
         if (pics.length) menuItem(pics.length === 1 ? "Animate it" : "Animate these", "", function () { doTool("animate"); });
+        // The browser's own menu (Save image as…) gives way to this one on the board: Download keeps it.
+        var file = one && safeUrl(one.url) ? one : null;
+        if (file) menuItem("Download", "", function () {
+          var a = document.createElement("a");
+          a.href = file.url;
+          a.download = String(file.title || "download").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 120) || "download";
+          a.rel = "noopener";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
         menuItem("Copy", MOD + "C", function () { copyCards(false); }, !notChat.length);
         menuItem("Cut", MOD + "X", function () { copyCards(true); }, !notChat.length);
         menuItem("Duplicate", MOD + "D", function () { duplicateSelected(); }, !notChat.length);
@@ -7278,7 +7317,6 @@
       var mw = menu.offsetWidth || 220, mh = menu.offsetHeight || 200;
       menu.style.left = clamp(x - br.left, 8, Math.max(8, br.width - mw - 8)) + "px";
       menu.style.top = clamp(y - br.top, 8, Math.max(8, br.height - mh - 8)) + "px";
-      document.addEventListener("pointerdown", menuAway, true);
       document.addEventListener("keydown", menuKeys, true);
       var first = menu.querySelector(".wb-menu-item:not([disabled])");
       if (first) first.focus({ preventScroll: true });
@@ -7286,10 +7324,8 @@
     function closeMenu() {
       if (menu.hidden) return;
       menu.hidden = true;
-      document.removeEventListener("pointerdown", menuAway, true);
       document.removeEventListener("keydown", menuKeys, true);
     }
-    function menuAway(e) { if (!menu.contains(e.target)) closeMenu(); }
     function menuKeys(e) {
       if (menu.hidden) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); canvas.focus({ preventScroll: true }); return; }
@@ -7357,6 +7393,8 @@
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && drawing) { e.preventDefault(); return; }   // drawing: never removes the card
+      // On a button inside a chat or an animation (Ask, Draw, a speed…), Delete is not "remove this card".
+      if ((e.key === "Delete" || e.key === "Backspace") && a !== canvas && a.closest && a.closest(".wb-k-ask, .wb-k-frames") && !(a.classList && a.classList.contains("wb-card"))) return;
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
       if (e.key === "Escape") { closeMenu(); stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
       // Enter edits the card that is selected (Miro); in a chat, it goes to its box.

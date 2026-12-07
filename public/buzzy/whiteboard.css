@@ -1269,6 +1269,10 @@
 }
 .wb-menu-item:hover, .wb-menu-item:focus-visible { background: #262b33; color: #fff; outline: none; }
 .wb-menu-item kbd { font: 600 11px/1.6 system-ui, sans-serif; color: var(--ob-muted); }
+.wb-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 4px 10px; color: var(--ob-muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.wb-menu-x { width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; background: transparent; color: #d9dde3; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.wb-menu-x .wb-ico { width: 14px; height: 14px; stroke-width: 2.4; }
+.wb-menu-x:hover, .wb-menu-x:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); outline: none; }
 .wb-menu-item:disabled { opacity: 0.45; cursor: default; }
 
 /* Undo and Redo at the front of the zoom bar. */

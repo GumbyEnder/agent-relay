@@ -174,7 +174,7 @@ ok("a chat keeps its conversation id and its last eight exchanges, and drops uns
 ok("a chat's text stays within what the account keeps, oldest exchanges first to go", () => {
   const big = { s: "", m: Array.from({ length: 8 }, (_, i) => ({ q: "q".repeat(1200), a: String(i).repeat(4000), f: [] })) };
   const t = api.chat.text(big);
-  truthy(t.length <= 46000, `${t.length} characters`);
+  truthy(t.length <= 20000, `${t.length} characters (a board of many chats must still save: 1 MB in all)`);
   const back = JSON.parse(t) as { m: Array<{ a: string }> };
   truthy(back.m[back.m.length - 1]!.a.startsWith("7"), "the newest exchange is kept");
 });

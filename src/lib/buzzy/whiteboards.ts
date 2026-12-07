@@ -49,8 +49,8 @@ export const VERSION_WINDOW_MINUTES = 5;
 export const SCRATCH_BOARD = "talk";
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
-/** A chat card keeps its last 8 exchanges (question 1,200, answer 4,000 characters) and their files. */
-export const CHAT_TEXT_MAX = 48_000;
+/** A chat card keeps its last exchanges (at most 8; the page keeps it within 20,000 characters) and their files. */
+export const CHAT_TEXT_MAX = 24_000;
 /** An animation card: up to 12 frames, each two addresses, a few words and how it went. */
 export const FRAMES_TEXT_MAX = 12_000;
 const CORNERS = new Set(["nw", "ne", "sw", "se"]);

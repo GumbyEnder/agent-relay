@@ -323,6 +323,7 @@ const sm = await emptySpot();
 await page.mouse.click(sm[0], sm[1], { button: "right" });
 await page.waitForTimeout(250);
 const emptyMenu = await page.locator(".wb-menu-item > span:first-child").allInnerTexts();
+check("the menu says where it is, with an X", (await page.locator(".wb-menu-title").innerText()).toLowerCase() === "the board" && (await page.locator(".wb-menu-x").count()) === 1);
 check("a right-click on empty board: Chat here, Note here, Text here, Paste, Select all, Fit everything", emptyMenu.join("|") === "Chat here|Note here|Text here|Paste|Select all|Fit everything", emptyMenu.join("|"));
 await shot("04-menu-empty-board");
 await page.keyboard.press("Escape");
@@ -332,12 +333,15 @@ const pbx = await picNode.boundingBox();
 await page.mouse.click(pbx.x + pbx.width / 2, pbx.y + pbx.height / 2, { button: "right" });
 await page.waitForTimeout(250);
 const cardMenu = await page.locator(".wb-menu-item > span:first-child").allInnerTexts();
-check("a right-click on a picture: Ask about this, Edit, Animate it, Copy, Cut, Duplicate, front, back, group, Remove",
-  ["Ask about this", "Animate it", "Copy", "Cut", "Duplicate", "Bring to front", "Send to back", "Group in an area", "Remove"].every((x) => cardMenu.includes(x)), cardMenu.join("|"));
+check("a right-click on a picture: Ask about this, Edit, Animate it, Download, Copy, Cut, Duplicate, front, back, group, Remove",
+  ["Ask about this", "Animate it", "Download", "Copy", "Cut", "Duplicate", "Bring to front", "Send to back", "Group in an area", "Remove"].every((x) => cardMenu.includes(x)), cardMenu.join("|"));
 await shot("05-menu-card");
-await page.mouse.click(sm[0], sm[1]);         // a press elsewhere closes a plain menu
+await page.mouse.click(sm[0], sm[1]);         // the house rule: nothing closes on a press outside it
 await page.waitForTimeout(200);
-check("a press elsewhere closes it (a plain menu)", !(await page.locator(".wb-menu").isVisible()));
+check("a press elsewhere leaves it open (only Esc or its X close it)", await page.locator(".wb-menu").isVisible());
+await page.locator(".wb-menu-x").click();
+await page.waitForTimeout(150);
+check("its X closes it", !(await page.locator(".wb-menu").isVisible()));
 // Copy and paste.
 await picNode.click({ position: { x: 30, y: 12 } });
 let pics0 = await count("wb-k-image");
@@ -533,6 +537,79 @@ if (gifUrl) {
 console.log("      GIF:", JSON.stringify(gifInfo));
 check("Make the animation puts a looping GIF beside the card", !!gifInfo && gifInfo.head === "GIF89a" && gifInfo.frames >= 10 && Math.max(gifInfo.w, gifInfo.h) === 480, JSON.stringify(gifInfo));
 await shot("11-animation-made");
+// Keep the GIF with the screenshots (SHOTS), to look at.
+async function keepGif(url, name) {
+  if (!SHOTS || !url) return;
+  const b64 = await page.evaluate(async (u) => {
+    const r = await fetch(u, { credentials: "same-origin" });
+    const b = new Uint8Array(await r.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, url);
+  writeFileSync(`${SHOTS}/${name}`, Buffer.from(b64, "base64"));
+}
+await keepGif(gifUrl, "animation-frames.gif");
+
+// ── E2. drawn by hand from nothing: a ball, its drawings kept as they are ─────────
+console.log("\nE2. A flip book drawn by hand");
+await press("Escape");
+const framesBefore = await count("wb-k-frames");
+await page.locator('.wb-tool[data-group="video"]').click();
+await page.locator('.wb-fly-item[data-tool="animate"]').click();
+await page.waitForTimeout(700);
+check("Animate with nothing selected: a new card with an empty Before and After", (await count("wb-k-frames")) === framesBefore + 1);
+const ball = page.locator(".wb-card.wb-k-frames").last();
+await ball.locator(".wb-fr-chip", { hasText: "Finished pictures" }).click();
+await page.waitForTimeout(250);
+check("Finished pictures off: the drawings are the frames", (await ball.locator(".wb-fr-chip", { hasText: "Finished pictures" }).getAttribute("aria-pressed")) === "false");
+await ball.locator(".wb-fr-add").first().click();
+await page.waitForTimeout(250);
+const imgBefore = stubLines().filter((l) => l.kind === "image").length;
+// A ball: up on the left, down in the middle, up on the right.
+const ballAt = async (i, cx, cy) => {
+  await ball.locator(".wb-fr-slot").nth(i).locator(".wb-fr-btn", { hasText: /^(Draw|Redraw)$/ }).click();
+  await page.waitForSelector(".wb-fpad");
+  await page.waitForTimeout(400);
+  await page.locator(".wb-fpad .wb-sk-ink[data-ink=\"#e5484d\"]").click();
+  await page.locator(".wb-fpad .wb-sk-size", { hasText: "Thick" }).click();
+  const st = await box(".wb-fpad-live");
+  const R = 0.08;
+  for (let k = 0; k < 4; k++) {               // a filled-looking ball: rings of strokes
+    const r = R * (1 - k * 0.22);
+    await page.mouse.move(st.x + st.width * (cx + r), st.y + st.height * cy);
+    await page.mouse.down();
+    for (let a = 1; a <= 24; a++) {
+      const t = (a / 24) * Math.PI * 2;
+      await page.mouse.move(st.x + st.width * (cx + r * Math.cos(t)), st.y + st.height * (cy + r * Math.sin(t) * (st.width / st.height)));
+    }
+    await page.mouse.up();
+  }
+  await page.locator(".wb-fpad .wb-sk-ink[data-ink=\"#111111\"]").click();
+  await page.mouse.move(st.x + st.width * 0.05, st.y + st.height * 0.92);
+  await page.mouse.down();
+  await page.mouse.move(st.x + st.width * 0.95, st.y + st.height * 0.92, { steps: 6 });
+  await page.mouse.up();
+  await page.locator(".wb-fpad-done").click();
+  await page.waitForFunction(() => !document.querySelector(".wb-fpad"), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+};
+await ballAt(0, 0.2, 0.25);
+await ballAt(1, 0.5, 0.78);
+await ballAt(2, 0.8, 0.25);
+check("drawn frames with Finished pictures off are not sent to the picture maker", stubLines().filter((l) => l.kind === "image").length === imgBefore);
+await ball.locator(".wb-fr-go").click();
+await page.waitForFunction(() => {
+  const cards = [...document.querySelectorAll(".wb-world > .wb-card.wb-k-image")].filter((c) => /\(GIF\)/.test((c.querySelector(".wb-name") || {}).textContent || ""));
+  return cards.length >= 2;
+}, null, { timeout: 60000 }).catch(() => {});
+const ballGif = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll(".wb-world > .wb-card.wb-k-image")].filter((c) => /\(GIF\)/.test((c.querySelector(".wb-name") || {}).textContent || ""));
+  return cards.length >= 2 ? cards[cards.length - 1].querySelector("img").getAttribute("src") : "";
+});
+check("the hand-drawn flip book becomes its own GIF", !!ballGif);
+await keepGif(ballGif, "animation-ball.gif");
+await shot("11b-ball-animation");
 // Everything is still there after a reload.
 await page.waitForTimeout(1500);       // the board's last save reaches the account
 const ids = (await cards()).map((c) => c.id).sort();
