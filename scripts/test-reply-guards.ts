@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/test-reply-guards.ts
  */
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 function expect(label: string, actual: unknown, want: unknown) {
@@ -150,9 +150,27 @@ expect(
   G,
 );
 expect(
-  "a search that returned sources means the model had something to cite",
+  "a search that returned leads is NOT a citation — the guard still runs",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true, sources: ["https://www.kitco.com/charts/gold"] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and the refusal says what is true after a search: no source it can name",
   rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true }),
-  G,
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "a reply that names the host of a lead is citing it, and is kept",
+  rewriteUnverifiedLiveFigures(`${G}. Check kitco.com for the live number.`, {
+    searchedThisTurn: true,
+    sources: ["https://www.kitco.com/charts/gold"],
+  }),
+  `${G}. Check kitco.com for the live number.`,
+);
+expect(
+  "a host inside a longer name is not a citation",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true, sources: ["https://gold.org.example/prices"] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
 );
 expect(
   "a URL anywhere in the reply counts as a source",
@@ -308,6 +326,11 @@ expect(
   "the file row and the arithmetic stay, the BTC claim goes",
   rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: false }),
   `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE} Your quoted price is $91,080.00 lower than the current Bitcoin price.`,
+);
+expect(
+  "live 2fc4f82b case G — leads in the prompt, none named: the claim still goes",
+  rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: true, sources: ["https://www.kitco.com/charts/gold"] }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE} Your quoted price is $91,080.00 lower than the current Bitcoin price.`,
 );
 
 // A list of claims is rewritten per line, not swallowed whole (QA 14074).
