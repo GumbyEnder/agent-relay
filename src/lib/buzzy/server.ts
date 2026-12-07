@@ -4408,6 +4408,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // a figure to Kitco without opening it. A figure that is not in one of these bodies
       // is memory, however many URLs the reply carries.
       readPages,
+      // CR-41 pass 9 follow-up (room 14327): a citation line must name a page this turn
+      // opened — except the page the turn's own citation points at (the pre-pass chose
+      // it, and stripUnreadCitations already treats it as evidence) and a link the
+      // person pasted themselves, which is their material.
+      ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
     });
   }
   // One mode: the ticket points back to their words as typed; and a question that was
