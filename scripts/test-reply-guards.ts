@@ -693,10 +693,167 @@ expect(
   }),
   UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
 );
+console.log("");
+console.log("CR-41 pass 9 fix (room 14335) — a key is the figure as written, never a rounded one:");
+// `figureKey` used `toFixed(2)`, which contradicted this guard's own "nothing rounded":
+// 1.0842 and 1.0811 both keyed to "1.08", 3,788.9049 and 3,788.8951 both to "3788.9",
+// and "$0.004" keyed to "0" — a key that matches almost any page. Measured on the old
+// code: all three of the false positives below PASSED. They are refusals now.
+const FX_PAGE = { url: "https://example.com/fx", text: "EUR/USD is quoted at 1.0811 this morning; the exchange rate is 1.0811." };
+const GOLD_PRECISE = { url: "https://example.com/gold-precise", text: "Gold spot bid was 3,788.8951 per troy ounce at the close." };
+const OIL_RANK = { url: "https://example.com/oil", text: "Rank 0 of 12 movers. Oil inventories fell." };
+expect(
+  "the body's own four-decimal rate passes",
+  rewriteUnverifiedLiveFigures("The exchange rate is 1.0811 as of today.", { searchedThisTurn: true, readPages: [FX_PAGE] }),
+  "The exchange rate is 1.0811 as of today.",
+);
+expect(
+  "…and the rate that only matches once both sides are rounded to 2dp does not",
+  rewriteUnverifiedLiveFigures("The exchange rate is 1.0842 as of today.", { searchedThisTurn: true, readPages: [FX_PAGE] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "the body's own four-decimal gold bid passes",
+  rewriteUnverifiedLiveFigures("The current live spot price for gold is $3,788.8951 per troy ounce, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [GOLD_PRECISE],
+  }),
+  "The current live spot price for gold is $3,788.8951 per troy ounce, as of December 7, 2026.",
+);
+expect(
+  "…and a figure that only matches it after rounding to cents does not",
+  rewriteUnverifiedLiveFigures("The current live spot price for gold is $3,788.9049 per troy ounce, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [GOLD_PRECISE],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
 expect(
   "prose that happens to carry a link is answer text, not a citation line",
   rewriteUnverifiedLiveFigures(`I looked at ${KITCO.url} and it says nothing about prices.`, { searchedThisTurn: true }),
   `I looked at ${KITCO.url} and it says nothing about prices.`,
+);
+expect(
+  "a sub-cent figure does not become the key '0' on a page that contains a 0",
+  rewriteUnverifiedLiveFigures("The price of oil is $0.004 per barrel as of today.", { searchedThisTurn: true, readPages: [OIL_RANK] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …while presentation is still normalised away: separators and trailing zeros are not
+// rounding, so a body's 95000 and a reply's $95,000.00 are the same figure.
+expect(
+  "commas and trailing zeros are presentation, not a different figure",
+  rewriteUnverifiedLiveFigures("The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/btc", text: "BTC 95000 today" }],
+  }),
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.",
+);
+
+console.log("");
+console.log("CR-41 pass 10 (room 14337) — a claim's tail goes with it, and 'a.m.' is not a full stop:");
+// E, exactly as served at 10:25:52Z (buzzy_chat_messages 2377): the refusal replaced
+// the sentence up to "5:24 a.m." and left " ET (…), so your quote sits about $139.00
+// above spot." — half a claim, with the delta and the decorative kitco link in it.
+const E_1025 =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  "I couldn't confirm that live figure from a source I can name this turn, so I won't quote a number from memory. " +
+  "ET (https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.";
+const ePass10 = rewriteUnverifiedLiveFigures(E_1025, { searchedThisTurn: true, readPages: [GOLDHUB] });
+expect(
+  "E 10:25:52 + the goldhub body: the broken tail is gone, the file row and the refusal stay",
+  ePass10,
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect("…and no clock-zone remnant, delta or kitco link is left", /\bET\b|\$139\.00|kitco/.test(ePass10), false);
+
+// The text that produced it. This exact sentence, run through the pre-pass-10 guard,
+// yields E's served reply above (measured) — so the row is the real input, not a guess.
+const E_MODEL =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  "The live spot price of gold is $3,781.00 per troy ounce as of December 7, 2026, 5:24 a.m. ET " +
+  "(https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.";
+expect(
+  "the same sentence unsplit: one refusal, nothing dangling",
+  rewriteUnverifiedLiveFigures(E_MODEL, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+// Every abbreviation a price sentence carries must fail to end it. "a.m."/"p.m." are the
+// live defect; "No." is a numbered rank, "e.g."/"i.e." introduce the example and
+// "etc." closes a list — all of them would leave a tail holding the delta.
+const abbrevRow = (body: string) =>
+  rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] });
+expect(
+  "'p.m.' does not end the sentence: the delta after it goes with the claim",
+  abbrevRow("Gold is trading at $3,781.00 per ounce as of today, 6:05 p.m. ET, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "'No.' does not end the sentence either",
+  abbrevRow("Gold is $3,781.00 per ounce as of today, No. 2 on the board, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "'e.g.' does not end the sentence: the example keeps the claim's credit",
+  abbrevRow("Gold is $3,781.00 per ounce as of today, e.g. the London fix, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …while a real sentence after the refusal is still a sentence: it is not a tail.
+expect(
+  "a full sentence after the refusal survives — the tail rule needs a mid-thought start",
+  rewriteUnverifiedLiveFigures(
+    `Your quote.csv lists a 1 oz gold bar at $3,920.00. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE} Your quote.csv also lists a 100 g bar at 1,180.00.`,
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + " Your quote.csv also lists a 100 g bar at 1,180.00.",
+);
+
+console.log("");
+console.log("CR-41 pass 10 §2 — a list is not a figure, and no key may round:");
+expect(
+  "a body's '1,2,3' does not vouch for a reply's $1.00",
+  rewriteUnverifiedLiveFigures("The price of oil is $1.00 per barrel as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/ranks", text: "Ranks: 1,2,3 of 12 movers." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a body's '123' does not either",
+  rewriteUnverifiedLiveFigures("The price of oil is $1.00 per barrel as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/ranks", text: "Ranks: 123 of 12 movers." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("");
+console.log("CR-41 pass 10 + pass 9 follow-up merged — a tail-only edit still settles its citation line:");
+// A tail-only edit writes no refusal of its own (`used` stays false, `edited` is true,
+// because the reply already carried one). It must not take the pass-9-follow-up early
+// return: the half-claim it removed sat above a citation line, and that line still has
+// to be backed by the figure it is now the source for. This reply is A's shape — the
+// kitco link WAS read this turn, so the unread-line walk would keep the line; only the
+// settled path drops it, because 3,920.00 is not in kitco's body.
+const RERUN_TAIL =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE +
+  " ET (https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.\n\nSource: https://www.kitco.com/charts/gold";
+expect(
+  "a re-run's dangling tail goes, and the line under it is judged by the reply's own figure",
+  rewriteUnverifiedLiveFigures(RERUN_TAIL, { searchedThisTurn: true, readPages: [KITCO] }),
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …and the same walk keeps the line when the read body does state that figure: the
+// settled path is not "drop every source", it is "the body has to have the number".
+const RERUN_TAIL_BACKED =
+  "The live spot price of gold is $3,788.90 per troy ounce. " +
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE +
+  " ET, so your quote sits about $139.00 above spot.\n\nSource: " + KITCO.url;
+expect(
+  "…while a tail-only edit over a figure the body does state keeps its citation line",
+  rewriteUnverifiedLiveFigures(RERUN_TAIL_BACKED, { searchedThisTurn: true, readPages: [KITCO] }),
+  "The live spot price of gold is $3,788.90 per troy ounce. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + "\n\nSource: " + KITCO.url,
 );
 
 console.log("");
