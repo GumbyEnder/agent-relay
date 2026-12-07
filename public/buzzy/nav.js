@@ -1357,7 +1357,9 @@
           var now = Date.now();
           // The room's own level: the quietest block lately, allowed to creep up slowly
           // (about 12% a second) so it follows a fan switched on, not a voice.
-          r.floor = r.floor ? Math.min(rms, r.floor * 1.01) : rms;
+          // Seeded no higher than a quiet voice, so an opening pop or a first word never
+          // sets the room's level at speech height.
+          r.floor = r.floor ? Math.min(rms, r.floor * 1.01) : Math.min(rms, MIC_VOICE);
           if (rms >= Math.max(MIC_VOICE, r.floor * 3.2, r.loudest * 0.1)) r.lastVoice = now;
           if (!r.lastVoice && !r.warned && now - r.started > NOT_HEARD_MS) {
             r.warned = true;

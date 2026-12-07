@@ -3330,7 +3330,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (p.state === "failed") return stop(p.message || "The video did not finish.");
             if (p.state === "done") return stop("The video finished, but no file came back.");
             if (p.ok === false) {
-              if (!videoRetryable(p.code)) return stop(p.error || "The video could not be checked.");
+              // The server marks what is worth asking again (`retryable`); the list covers the rest.
+              if (!p.retryable && !videoRetryable(p.code)) return stop(p.error || "The video could not be checked.");
               return missed(p.error ? p.error.replace(/[.\s]+$/, "") : "it did not answer");
             }
             misses = 0;

@@ -281,6 +281,26 @@ function wav(seconds: number, rate = 16000): Uint8Array {
   ok("ref collisions at birthday rate", collisions <= 3, `${collisions} collisions in ${draws} draws`);
 }
 
+// ── the route itself: a silent clip is answered "no_speech" and never reaches the model ──
+// In-process (h3), no server and no database: the silence check runs before the hourly
+// counter is touched, and with no BZ_CHAT_KEY a clip that slipped past it would reach the
+// transcriber and fail with 502 instead.
+{
+  const before = process.env.BZ_FEEDBACK_PEPPER;
+  process.env.BZ_FEEDBACK_PEPPER = before || "test-pepper";
+  const { H3 } = await import("h3");
+  const chat = (await import("../src/lib/buzzy/chat.nitro")).default;
+  const app = new H3();
+  app.all("/**", chat);
+  const post = (body: Uint8Array) =>
+    app.fetch(new Request("http://127.0.0.1/api/buzzy/feedback/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body }));
+  const res = await post(wav(2));
+  const j = (await res.json()) as { ok?: boolean; text?: string; code?: string };
+  ok("the route answers a silent clip with no_speech, without the model", res.status === 200 && j.ok === true && j.text === "" && j.code === "no_speech", { status: res.status, j });
+  if (before === undefined) delete process.env.BZ_FEEDBACK_PEPPER;
+  else process.env.BZ_FEEDBACK_PEPPER = before;
+}
+
 if (failed) {
   console.error(`\nfeedback: FAILED — ${failed} case(s)`);
   process.exit(1);
