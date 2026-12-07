@@ -750,6 +750,45 @@ expect(
 );
 
 console.log("");
+console.log("CR-41 pass 10 follow-up (room 14380) — a comma after a figure is punctuation, not part of it:");
+// Both number regexes end on `[\d,]*`, so a body's "$4,200, up 1%" was read as the token
+// "4,200," — a comma left inside it, so figureKey returned null and the figure had no key
+// at all. A correct, sourced $4,200 was then refused against the very page that states it
+// (devboardsgrok, room 14380: reject on 3f8d8ef, kept on 5145092).
+const GOLD_COMMA = { url: "https://example.com/gold-comma", text: "Spot gold: $4,200, up 1% today." };
+const GOLD_COMMA_BARE = { url: "https://example.com/gold-comma-bare", text: "Spot gold 4200, up 1%." };
+expect(
+  "a sourced price survives the comma that follows it in the body",
+  rewriteUnverifiedLiveFigures("Gold is trading at $4,200 right now.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  "Gold is trading at $4,200 right now.",
+);
+expect(
+  "…and survives it in a body that writes the number without a currency sign",
+  rewriteUnverifiedLiveFigures("Gold is trading at $4,200 right now.", { searchedThisTurn: true, readPages: [GOLD_COMMA_BARE] }),
+  "Gold is trading at $4,200 right now.",
+);
+expect(
+  "a reply whose own figure ends in a comma is keyed, not skipped",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $4,200, as of today.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  "The live spot price of gold is $4,200, as of today.",
+);
+expect(
+  "…and a different figure behind that comma is still refused",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $4,150, as of today.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// The list rule stands: only a TRAILING comma is punctuation. An inner one still means
+// "1,2,3", which must keep getting no key (room 14335 §3).
+expect(
+  "a body's '1,2,3' still vouches for no figure at all",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $1,200 as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/rows", text: "Rows 1,2,3, then gold." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("");
 console.log("CR-41 pass 10 (room 14337) — a claim's tail goes with it, and 'a.m.' is not a full stop:");
 // E, exactly as served at 10:25:52Z (buzzy_chat_messages 2377): the refusal replaced
 // the sentence up to "5:24 a.m." and left " ET (…), so your quote sits about $139.00
