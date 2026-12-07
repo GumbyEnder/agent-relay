@@ -343,7 +343,17 @@ const PLAN_DETAIL =
 /** Does this lookup need the top page read, not only the search snippets?
  *  `query` is what was searched (lookupQuery), which can name the plan when the words did not. */
 export function readsTopPage(message: string, query = ""): boolean {
-  return wantsExactFigure(message) || PLAN_DETAIL.test(message) || PLAN_DETAIL.test(query);
+  // The QUERY counts, not just the message (CR-41 pass 6, room 14272, case G). "Read my
+  // quote.csv and compare it against BTC now" names no figure — but `worldAskQuery`
+  // searches "BTC price" for exactly that reason, and a search that asks for a price
+  // needs the page body. Testing only the message is why gold ("…today's gold price")
+  // read its page and BTC went to the model with snippets alone.
+  return (
+    wantsExactFigure(message) ||
+    wantsExactFigure(query) ||
+    PLAN_DETAIL.test(message) ||
+    PLAN_DETAIL.test(query)
+  );
 }
 
 /** Prefer an official-looking result over a blog when we only read one page. */

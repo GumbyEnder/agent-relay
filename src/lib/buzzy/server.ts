@@ -2479,6 +2479,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
   const turnEvidenceText: string[] = [];
+  // …and the subset of it that is the LIVE WEB. Only these URLs may stand as the
+  // source of a live figure: a read_table result can quote a link out of the owner's
+  // CSV, and a board result carries ticket URLs — naming one of those is not citing
+  // the market (devboardsgrok, room 14269).
+  const webEvidenceText: string[] = [];
   // Whether a search came back with sources this turn. The reply guard uses it: a
   // live figure is only rewritten when the turn had nothing to read it from.
   let searchedWithSources = false;
@@ -2494,7 +2499,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       worldAsk: asksTheLiveWorldThisTurn(message),
     });
     webCitation = webCtx.citedUrl ?? null;
-    if (webCtx.block) turnEvidenceText.push(String(webCtx.block));
+    if (webCtx.block) {
+      turnEvidenceText.push(String(webCtx.block));
+      webEvidenceText.push(String(webCtx.block));
+    }
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
@@ -3872,6 +3880,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         if (WEB_EVIDENCE_TOOLS.has(tc.name) && urlsIn(out.message).length > 0) searchedWithSources = true;
         // CR-41: a link the model quotes from a tool result is an earned citation.
         turnEvidenceText.push(out.message);
+        // …but only a live-web result can back a live figure (room 14269).
+        if (WEB_EVIDENCE_TOOLS.has(tc.name)) webEvidenceText.push(out.message);
         await recordToolCall(sql, {
           userId, jobId, sessionId, turnId: req.attemptId ?? null,
           tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
@@ -4365,12 +4375,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       sourceUrl: webCitation,
       searchedThisTurn: searchedWithSources,
       // Every URL this turn actually had in front of it: the pre-pass block (the leads
-      // and the page it read) plus this turn's tool output. A reply that names one of
-      // them is citing; a reply that names none is quoting from memory, however many
-      // leads the prompt carried. Live QA of 2fc4f82b, case G: the search returned leads,
-      // the reply named none, and the old "we searched" skip let an uncited BTC price
-      // through (room 14249).
-      sources: turnEvidenceText.flatMap((t) => urlsIn(String(t ?? ""))),
+      // and the page it read) plus this turn's WEB tool output — only the web tools,
+      // because a link inside the owner's CSV or a board ticket is not a source for the
+      // market (devboardsgrok, room 14269). A reply that names one of them is citing;
+      // a reply that names none is quoting from memory, however many leads the prompt
+      // carried. Live QA of 2fc4f82b, case G: the search returned leads, the reply named
+      // none, and the old "we searched" skip let an uncited BTC price through (14249).
+      sources: webEvidenceText.flatMap((t) => urlsIn(String(t ?? ""))),
     });
   }
   // One mode: the ticket points back to their words as typed; and a question that was

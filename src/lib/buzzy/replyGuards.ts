@@ -372,13 +372,66 @@ function figureBesideSubject(sentence: string): boolean {
 /** Is this sentence a live figure with nothing behind it? */
 function isUnverifiedLiveClaim(sentence: string): boolean {
   if (!sentence.trim()) return false;
-  if (!LIVE_SUBJECT.test(sentence)) return false;
-  if (!LIVE_RECENCY.test(sentence)) return false;
-  if (!LIVE_FIGURE.test(withoutNamesAndDates(sentence))) return false;
-  if (!figureBesideSubject(sentence)) return false;
   if (ALREADY_HONEST.test(sentence)) return false;
   if (ATTRIBUTED_TO_THEIR_FILE.test(sentence)) return false;
-  return true;
+  // Shape 1: the subject and its own figure, quotable in one clause.
+  if (
+    LIVE_SUBJECT.test(sentence) &&
+    LIVE_RECENCY.test(sentence) &&
+    LIVE_FIGURE.test(withoutNamesAndDates(sentence)) &&
+    figureBesideSubject(sentence)
+  ) {
+    return true;
+  }
+  // Shape 2: arithmetic against the subject's value ("…lower than the current price").
+  return comparesFigureWithLiveSubject(sentence);
+}
+
+/**
+ * A comparison against a live price is itself a live claim (CR-41 pass 6, room 14272).
+ *
+ * Live QA of c9fbea45, case G, after the invented figure was replaced, left this:
+ *
+ *   "Your quoted price is $91,080.00 lower than the current Bitcoin price."
+ *
+ * That subtraction only works with the $95,000.00 the guard had just removed, so the
+ * sentence still quoted the deleted number — by implication — and passed every test
+ * above: "current" is not in LIVE_RECENCY, and the figure is not beside "Bitcoin", it
+ * is a delta measured FROM it. A delta whose distance from the world's number is the
+ * whole claim has the same defect as the number itself, so it goes the same way.
+ *
+ * The comparison and the figure must sit in the subject's OWN clause, so board talk
+ * ("Gold rose today and, compared with February, the project is 12% over budget") is
+ * not caught by two unrelated halves of one sentence. The words are the ones a price
+ * delta uses — "over", "less", "greater", "bigger", "behind" are left out on purpose:
+ * "crypto holdings grew 12% over last week" is the owner's own wallet, not the market.
+ */
+const COMPARISON_LINK =
+  /\b(?:lower|higher|below|above|under|cheaper|pricier|dearer|short\s+of|ahead\s+of|compared?\s+(?:to|with)|versus|vs\.?|difference\s+(?:of|between))\b/i;
+
+/** The clause a position sits in — cut at the nearest comma, semicolon, colon or dash. */
+function clauseAround(text: string, at: number): string {
+  const marks = [",", ";", ":", " — "];
+  let start = 0;
+  let end = text.length;
+  for (const mark of marks) {
+    const before = text.lastIndexOf(mark, at);
+    if (before !== -1) start = Math.max(start, before + mark.length);
+    const after = text.indexOf(mark, at);
+    if (after !== -1) end = Math.min(end, after);
+  }
+  return text.slice(start, end);
+}
+
+function comparesFigureWithLiveSubject(sentence: string): boolean {
+  const judged = withoutDates(sentence);
+  LIVE_SUBJECTS.lastIndex = 0;
+  let subject: RegExpExecArray | null;
+  while ((subject = LIVE_SUBJECTS.exec(judged))) {
+    const clause = clauseAround(judged, subject.index);
+    if (COMPARISON_LINK.test(clause) && LIVE_FIGURE.test(clause)) return true;
+  }
+  return false;
 }
 
 /**

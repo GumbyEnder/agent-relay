@@ -322,15 +322,52 @@ const G_LIVE =
   "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
   "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026. " +
   "Your quoted price is $91,080.00 lower than the current Bitcoin price.";
+// Room 14272 (case G, pass 6 QA of c9fbea45): the comparison sentence is arithmetic on
+// the removed $95,000.00, so it went too. A delta from a deleted figure quotes it.
 expect(
-  "the file row and the arithmetic stay, the BTC claim goes",
+  "the file row stays, the BTC claim and the delta built on it both go",
   rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: false }),
-  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE} Your quoted price is $91,080.00 lower than the current Bitcoin price.`,
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE}`,
 );
 expect(
-  "live 2fc4f82b case G — leads in the prompt, none named: the claim still goes",
+  "live 2fc4f82b case G — leads in the prompt, none named: the claim and its delta still go",
   rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: true, sources: ["https://www.kitco.com/charts/gold"] }),
-  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE} Your quoted price is $91,080.00 lower than the current Bitcoin price.`,
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+expect(
+  "…and no sentence in what is left still says $95,000 or $91,080",
+  /\$9[15],\d{3}/.test(rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: true })),
+  false,
+);
+// A sourced turn keeps the whole comparison: the guard's job is evidence, not style.
+const G_SOURCED = `${G_LIVE}\n\nSource: https://www.coinbase.com/price/bitcoin`;
+expect("a turn that names its source keeps the comparison", rewriteUnverifiedLiveFigures(G_SOURCED, { searchedThisTurn: true }), G_SOURCED);
+// The comparison tests the subject's own clause, so two unrelated halves never meet.
+for (const sentence of [
+  "Gold rose today and, compared with February, the project is 12% over budget.",
+  "Your quote.csv lists $3,920.00 for a 1 oz bar, 40 higher than the row above.",
+  "The gold card is 12% cheaper than the standard tier, per your notes.",
+  "Crypto holdings grew 12% over last week.",
+]) expect(`comparison kept: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+expect(
+  "a market move compared with another day is still a claim",
+  rewriteUnverifiedLiveFigures("The index is up 1.2% compared with yesterday.", { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+// The delta alone, with no live quote beside it, is still a claim about the market.
+expect(
+  "a bare delta against a live price is rewritten",
+  rewriteUnverifiedLiveFigures("Your quoted price is $91,080.00 lower than the current Bitcoin price.", {
+    searchedThisTurn: false,
+  }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "…and a delta inside a sentence that reports the file is still the market's number",
+  rewriteUnverifiedLiveFigures("You paid $3,920.00, which is $91,080.00 below the current Bitcoin price.", {
+    searchedThisTurn: true,
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
 );
 
 // A list of claims is rewritten per line, not swallowed whole (QA 14074).
