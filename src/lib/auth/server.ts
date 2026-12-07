@@ -83,8 +83,7 @@ const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
 const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
 
 /** True when federated sign-in is active (real auth is enforced). */
-export const authConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+export const authConfigured = !authDisabled && Boolean(grokClientId && grokClientSecret);
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -217,10 +216,7 @@ const githubId = env("GITHUB_CLIENT_ID") ?? env("GITHUB_OAUTH_CLIENT_ID");
 const githubSecret = env("GITHUB_CLIENT_SECRET") ?? env("GITHUB_OAUTH_CLIENT_SECRET");
 const googleId = env("GOOGLE_CLIENT_ID") ?? env("GOOGLE_OAUTH_CLIENT_ID");
 const googleSecret = env("GOOGLE_CLIENT_SECRET") ?? env("GOOGLE_OAUTH_CLIENT_SECRET");
-const nativeSocialProviders: Record<
-  string,
-  { clientId: string; clientSecret: string }
-> = {};
+const nativeSocialProviders: Record<string, { clientId: string; clientSecret: string }> = {};
 if (githubId && githubSecret) {
   nativeSocialProviders.github = { clientId: githubId, clientSecret: githubSecret };
 }
@@ -242,9 +238,7 @@ export const auth = betterAuth({
   trustedOrigins,
 
   // Direct GitHub / Google OIDC when env credentials are set (alongside email/password).
-  ...(Object.keys(nativeSocialProviders).length
-    ? { socialProviders: nativeSocialProviders }
-    : {}),
+  ...(Object.keys(nativeSocialProviders).length ? { socialProviders: nativeSocialProviders } : {}),
 
   // Encrypt broker-issued OAuth tokens at rest, and treat the broker's upstreams
   // as trusted first-party identities. The broker owns identity and X emails are
@@ -306,7 +300,9 @@ export const auth = betterAuth({
               // Prefer the proxy's own host header: `new URL(request.url)` behind
               // Railway carries the internal host, and the brand of the email is
               // decided by the host the browser actually used.
-              mailHost = requestedHost(request ? request.headers : null) || new URL(request?.url ?? url).hostname;
+              mailHost =
+                requestedHost(request ? request.headers : null) ||
+                new URL(request?.url ?? url).hostname;
               u.searchParams.set(
                 "callbackURL",
                 isConsumerHost(mailHost) ? "/buzzy/login?verified=1" : "/login?verified=1",
@@ -465,6 +461,37 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
     }
   }
 
+  // Intercept sign-up email POSTs: if the email already has an account,
+  // return 409 so the UI can tell the user the address is taken instead of
+  // Better Auth v1.5.2+ returning 200 (which hides user existence).
+  if (req.method === "POST") {
+    try {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/auth/sign-up/email" || url.pathname === "/sign-up/email") {
+        const body = await req.json();
+        const email = (body?.email ?? "").toString().toLowerCase();
+        if (email) {
+          const ctx = await auth.$context;
+          const existing = await ctx.internalAdapter.findUserByEmail(email);
+          if (existing?.user) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  message:
+                    "This email is already registered. Try signing in or use a different email.",
+                  code: "USER_ALREADY_EXISTS",
+                },
+              }),
+              { status: 409, headers: { "content-type": "application/json" } },
+            );
+          }
+        }
+      }
+    } catch {
+      // If parsing fails (malformed body), fall through to Better Auth's handler.
+    }
+  }
+
   const res = await auth.handler(request);
   if (!(req.method === "GET" && isVerifyEmailRequest(req))) return res;
 
@@ -502,9 +529,7 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
 
 function copyCookies(from: Response, to: Response): Response {
   const cookies =
-    typeof from.headers.getSetCookie === "function"
-      ? from.headers.getSetCookie()
-      : [];
+    typeof from.headers.getSetCookie === "function" ? from.headers.getSetCookie() : [];
   for (const c of cookies) to.headers.append("set-cookie", c);
   return to;
 }
