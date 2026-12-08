@@ -19,6 +19,7 @@
  */
 
 import { requestFailed, sendLateSystemSafely } from "./llm";
+import { traceModel } from "./turnTrace";
 
 const env = (key: string): string => process.env[key]?.trim() ?? "";
 
@@ -75,6 +76,33 @@ export async function voiceCompletion(
   const model = opts.model || VOICE_MODEL;
   const format = opts.format || VOICE_FORMAT;
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
+  // The "How it works" box (turnTrace.ts): the spoken answer is a model call that talks back.
+  const span = traceModel({ model, url, purpose: "spoken reply", stream: true });
+  try {
+    const out = await voiceCompletionOnce(messages, opts, handlers, model, format, url);
+    span.done(`Spoke ${out.text.length.toLocaleString("en-US")} chars of answer`);
+    return out;
+  } catch (err) {
+    span.fail(err instanceof Error ? err.message.slice(0, 200) : "The spoken reply failed");
+    throw err;
+  }
+}
+
+async function voiceCompletionOnce(
+  messages: Array<{ role: string; content: string }>,
+  opts: {
+    model?: string;
+    voice?: string;
+    format?: string;
+    temperature?: number;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  },
+  handlers: VoiceHandlers,
+  model: string,
+  format: string,
+  url: string,
+): Promise<VoiceResult> {
   const started = Date.now();
 
   // A provider that refuses a system message after the person's gets the late notes

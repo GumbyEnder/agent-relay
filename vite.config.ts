@@ -541,6 +541,12 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/boardNodes.nitro.ts",
               },
               {
+                // The BeeZilla folder on this computer and Show in folder (localFolder.ts, owner
+                // 2026-12-08). Only the app on a computer has one. Before the wildcard.
+                route: "/api/buzzy/folder",
+                handler: "./src/lib/buzzy/localFolder.nitro.ts",
+              },
+              {
                 // Before the wildcard: the canvas needs its own handler.
                 route: "/api/buzzy/art",
                 handler: "./src/lib/buzzy/art.nitro.ts",

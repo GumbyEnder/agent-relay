@@ -165,7 +165,7 @@ async function putPicture(title, colours, at) {
 // ── A. the rail ──────────────────────────────────────────────────────────────
 console.log("\nA. The rail");
 const rail = await page.evaluate(() => [...document.querySelectorAll(".wb-toolbar .wb-tool[data-group]")].map((b) => `${b.getAttribute("data-group")}:${(b.querySelector(".wb-key") || {}).textContent}`));
-check("Select, Move the board, then Chat and writing on C, then the rest", rail.join(",") === "select:V,hand:H,chat:C,agent:A,draw:D,video:F,upload:U", rail.join(","));
+check("Select, Move the board, then Chat and writing on C, then the rest", rail.join(",") === "select:V,hand:H,chat:C,agent:A,draw:D,video:F,upload:U,image:I", rail.join(","));
 await page.locator('.wb-tool[data-group="chat"]').click();
 await page.waitForTimeout(200);
 const chatOpts = await page.locator(".wb-fly-item strong").allInnerTexts();
@@ -329,6 +329,9 @@ await shot("04-menu-empty-board");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(150);
 check("Esc closes the menu", !(await page.locator(".wb-menu").isVisible()));
+// Everything in view first (the "How it works" box beside the Chat card moves where things land).
+await press("Alt+1");
+await page.waitForTimeout(500);
 const pbx = await picNode.boundingBox();
 await page.mouse.click(pbx.x + pbx.width / 2, pbx.y + pbx.height / 2, { button: "right" });
 await page.waitForTimeout(250);

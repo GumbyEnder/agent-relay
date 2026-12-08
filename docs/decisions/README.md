@@ -10,6 +10,7 @@ mark the old one "Superseded by …" — never edit the old reasoning away.
 
 | Decision | Date |
 |---|---|
+| [See how it works; pictures you lay down and change; card colours; Show in folder](see-how-it-works.md) | 2026-12-08 |
 | [The cloud comes down; this computer stays here](the-cloud-comes-down-this-computer-stays.md) | 2026-11-30 |
 | [The wheel scrolls the page until the board is pressed](the-wheel-scrolls-the-page-until-the-board-is-pressed.md) | 2026-11-28 |
 | [The modes do what they say](the-modes-do-what-they-say.md) | 2026-11-28 |

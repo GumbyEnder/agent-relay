@@ -13,6 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { traceModel, type TraceSpan } from "./turnTrace";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -420,6 +421,25 @@ export async function chatCompletionStream(
 ): Promise<FullCompletion> {
   const ep = endpoint(opts?.model);
   const model = ep.model;
+  // The "How it works" box (turnTrace.ts): this call, its model and who serves it.
+  const span = traceModel({ model, url: ep.url, purpose: "reply", stream: true });
+  try {
+    return await streamOnce(messages, opts, onText, _ladder, ep, span);
+  } catch (err) {
+    span.fail(traceWords(err));
+    throw err;
+  }
+}
+
+async function streamOnce(
+  messages: Array<{ role: string; content: string }>,
+  opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
+  onText: (delta: string) => void,
+  _ladder: string[] | undefined,
+  ep: { url: string; key: string; model: string },
+  span: TraceSpan,
+): Promise<FullCompletion> {
+  const model = ep.model;
   const ladder = _ladder ?? modelLadder(model);
   const started = Date.now();
   // A refusal comes back before any words, so resending it folded never repeats a word.
@@ -489,6 +509,7 @@ export async function chatCompletionStream(
     const next = ladder[ladder.indexOf(model) + 1];
     if (next && !emitted) {
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
+      span.fail(`Said nothing, so the next model tries: ${next}`);
       return chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
     }
     throw new EmptyCompletionError(
@@ -496,6 +517,7 @@ export async function chatCompletionStream(
       servedModel, finishReason, false,
     );
   }
+  span.done(`Streamed ${content.trim().length.toLocaleString("en-US")} chars of answer, word by word`, { served: servedModel });
   return {
     content: content.trim(),
     toolCalls: [],
@@ -506,10 +528,39 @@ export async function chatCompletionStream(
   };
 }
 
+/** A failed call's reason, short and without anything secret (no key ever reaches an error here). */
+function traceWords(err: unknown): string {
+  const m = err instanceof Error ? err.message : String(err ?? "");
+  return m.replace(/Bearer\s+\S+/gi, "Bearer …").replace(/\s+/g, " ").slice(0, 200) || "The call failed";
+}
+
 async function postCompletionFull(body: Record<string, unknown>): Promise<FullCompletion> {
   const ep = endpoint(typeof body.model === "string" ? body.model : undefined);
   const started = Date.now();
+  // The "How it works" box (turnTrace.ts): every buffered call is one blue line, retries included.
+  const tools = Array.isArray(body.tools) ? body.tools.length : 0;
+  const span = traceModel({ model: ep.model, url: ep.url, purpose: tools ? "reply with tools" : "answer" });
+  try {
+    const out = await postCompletionFullTraced(ep, body, started);
+    const calls = out.toolCalls.map((tc) => tc.name).filter(Boolean);
+    span.done(
+      calls.length
+        ? `Asked to use ${calls.join(", ")}`
+        : `${out.content.length.toLocaleString("en-US")} chars of answer${tools ? ` · ${tools} tools offered` : ""}`,
+      { served: out.model, tokensIn: out.usage?.promptTokens, tokensOut: out.usage?.completionTokens },
+    );
+    return out;
+  } catch (err) {
+    span.fail(traceWords(err));
+    throw err;
+  }
+}
 
+async function postCompletionFullTraced(
+  ep: { url: string; key: string; model: string },
+  body: Record<string, unknown>,
+  started: number,
+): Promise<FullCompletion> {
   const res = await fetch(ep.url, {
     method: "POST",
     headers: {

@@ -1,0 +1,181 @@
+/*
+ * The "How it works" box (board-trace.js), picture frames you lay down and change, card colours,
+ * and the line that runs round a card while something is being made for it.
+ * Owner, 2026-12-08: docs/decisions/see-how-it-works.md.
+ */
+
+/* ── The "How it works" box ───────────────────────────────────────────────── */
+.wb-card.wb-k-trace {
+  width: 252px;
+  padding: 6px 7px 7px;
+  background: #0d1016;
+  border-color: #263044;
+}
+.wb-tr-top { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
+.wb-tr-top .wb-ckind { font-size: 0.62rem; }
+.wb-tr-nav { display: inline-flex; align-items: center; gap: 2px; font-size: 0.6rem; color: var(--ob-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.wb-tr-nav button {
+  width: 16px; height: 16px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid #2c3546; border-radius: 4px; color: var(--ob-text); font: inherit; font-size: 0.7rem; line-height: 1; cursor: pointer;
+}
+.wb-tr-nav button:hover:not([disabled]), .wb-tr-nav button:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
+.wb-tr-nav button[disabled] { opacity: 0.35; cursor: default; }
+.wb-tr-q { font-size: 0.5rem; line-height: 1.3; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 3px; }
+.wb-tr-host { position: relative; }
+.wb-tr-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.wb-tr-hint { position: absolute; right: 2px; bottom: -1px; font-size: 0.45rem; color: #6d7686; pointer-events: none; }
+
+/* Steps */
+.wb-tr-box { fill: #151a23; stroke: #2f3a4d; stroke-width: 0.9; }
+.wb-tr-chat .wb-tr-box, .wb-tr-out .wb-tr-box { stroke: var(--ob-yellow, #ffc107); stroke-width: 1.1; }
+.wb-tr-step.wb-tr-run .wb-tr-box { stroke: var(--ob-yellow, #ffc107); animation: wbTrPulse 1.1s ease-in-out infinite; }
+.wb-tr-step.wb-tr-fail .wb-tr-box { stroke: #e5484d; }
+.wb-tr-lbl { font: 700 8px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #eef1f5; }
+.wb-tr-det { font: 400 5px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #9ea8b8; }
+.wb-tr-time { font: 500 5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #7f8a9b; }
+.wb-tr-step.wb-tr-run .wb-tr-time { fill: var(--ob-yellow, #ffc107); }
+.wb-tr-fail .wb-tr-time { fill: #e5484d; }
+.wb-tr-tochat { font: 700 5.2px system-ui, sans-serif; fill: var(--ob-yellow, #ffc107); }
+.wb-tr-empty { font: 500 8px system-ui, sans-serif; fill: #7f8a9b; }
+.wb-tr-edge { fill: none; stroke: #566178; stroke-width: 1; }
+.wb-tr-edge-run { stroke: var(--ob-yellow, #ffc107); stroke-dasharray: 3 2; animation: wbTrFlow 0.9s linear infinite; }
+.wb-tr-arrowhead { fill: #6b7690; }
+
+/* Tools a step used */
+.wb-tr-tool-line { fill: none; stroke: #3a4458; stroke-width: 0.7; }
+.wb-tr-tool-box { fill: #10141b; stroke: #2a3344; stroke-width: 0.6; }
+.wb-tr-tool.wb-tr-run .wb-tr-tool-box { stroke: var(--ob-yellow, #ffc107); }
+.wb-tr-tool.wb-tr-fail .wb-tr-tool-box { stroke: #e5484d; }
+.wb-tr-tool-lbl { font: 600 5px system-ui, sans-serif; fill: #d5dbe4; }
+.wb-tr-tool-det { font: 400 3.8px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #8790a0; }
+
+/* Models along the top, and the blue striped inference flowing out of them */
+.wb-tr-pill rect { fill: #0c1d3a; stroke: #3b82f6; stroke-width: 0.9; }
+.wb-tr-pill.wb-tr-local rect { fill: #0c2a22; stroke: #34d399; }
+.wb-tr-pill.wb-tr-run rect { animation: wbTrPillGlow 1s ease-in-out infinite; }
+.wb-tr-pill-ico { fill: none; stroke: #93c5fd; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.wb-tr-pill.wb-tr-local .wb-tr-pill-ico { stroke: #6ee7b7; }
+.wb-tr-pill-name { font: 700 6.6px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #e7f0ff; }
+.wb-tr-pill-sub { font: 400 4.6px system-ui, sans-serif; fill: #9cb6dc; }
+.wb-tr-pill.wb-tr-local .wb-tr-pill-sub { fill: #9fdcc4; }
+.wb-tr-inf-base { fill: none; stroke: #2563eb; stroke-opacity: 0.32; stroke-width: 4.2; stroke-linecap: round; }
+.wb-tr-inf { fill: none; stroke: #60a5fa; stroke-width: 2.2; stroke-dasharray: 4 3; stroke-linecap: butt; animation: wbTrFlow 2.4s linear infinite; }
+.wb-tr-infg.wb-tr-run .wb-tr-inf { stroke: #bfdbfe; animation-duration: 0.45s; }
+.wb-tr-infg.wb-tr-run .wb-tr-inf-base { stroke-opacity: 0.55; }
+.wb-tr-infg.wb-tr-fail .wb-tr-inf { stroke: #e5484d; animation: none; }
+.wb-tr-infg:hover .wb-tr-inf-base { stroke-opacity: 0.7; }
+.wb-tr-count { fill: #0c1d3a; stroke: #60a5fa; stroke-width: 0.6; }
+.wb-tr-count-t { font: 700 5px system-ui, sans-serif; fill: #dbeafe; }
+.wb-tr-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: help; }
+.wb-tr-step, .wb-tr-tool, .wb-tr-pill { cursor: help; }
+
+@keyframes wbTrFlow { to { stroke-dashoffset: -14; } }
+@keyframes wbTrPulse { 0%, 100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
+@keyframes wbTrPillGlow { 0%, 100% { stroke-width: 0.9; } 50% { stroke-width: 2; } }
+
+/* What pointing says (outside the board, so it is never zoomed) */
+.wb-trace-tip {
+  position: fixed; z-index: 2147483000; max-width: 340px; padding: 8px 10px;
+  background: #0b0d12; color: #eef1f5; border: 1px solid #3b82f6; border-radius: 8px;
+  font: 12px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: pre-line;
+  pointer-events: none; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+.wb-trace-tip[hidden] { display: none; }
+
+/* ── Picture frames: lay one down, then Upload, Make it from words, or Draw it ── */
+.wb-imgghost {
+  position: absolute; z-index: 30; width: 200px; height: 150px; margin: -75px 0 0 -100px;
+  border: 2px dashed var(--ob-yellow, #ffc107); border-radius: 12px; pointer-events: none;
+  background: color-mix(in srgb, var(--bz-accent, #ffc107) 8%, transparent);
+  display: flex; align-items: center; justify-content: center; color: var(--bzag-text, var(--bz-accent, #ffc107));
+}
+.wb-imgghost svg { width: 40px; height: 40px; opacity: 0.85; }
+.wb-imgghost[hidden] { display: none; }
+.wb-canvas.wb-imagetool { cursor: copy; }
+
+.wb-card.wb-k-image.wb-pic { width: 240px; }
+.wb-pickpic { display: grid; gap: 6px; margin-top: 6px; }
+.wb-pickpic-q { margin: 0; font-size: 0.8rem; color: #c4c9d0; }
+.wb-pickpic button, .wb-picform button.wb-picgo {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; text-align: left;
+  background: transparent; border: 1px solid var(--ob-card-edge); border-radius: 9px; color: var(--ob-text);
+  font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.wb-pickpic button:hover, .wb-pickpic button:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
+.wb-pickpic button svg { width: 16px; height: 16px; flex: none; }
+.wb-picform { display: grid; gap: 6px; margin-top: 6px; }
+.wb-picform textarea {
+  width: 100%; min-height: 58px; resize: vertical; box-sizing: border-box; padding: 6px 8px;
+  background: #101318; color: var(--ob-text); border: 1px solid var(--ob-card-edge); border-radius: 8px; font: inherit; font-size: 0.85rem;
+}
+.wb-picform textarea:focus { outline: none; border-color: var(--ob-yellow); }
+.wb-picrow { display: flex; gap: 6px; }
+.wb-picrow label { display: grid; gap: 2px; flex: 1 1 0; min-width: 0; font-size: 0.66rem; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
+.wb-picrow select {
+  width: 100%; min-width: 0; padding: 4px 6px; background: #101318; color: var(--ob-text); color-scheme: dark;
+  border: 1px solid var(--ob-card-edge); border-radius: 7px; font: inherit; font-size: 0.78rem; text-transform: none; letter-spacing: 0; font-weight: 500;
+}
+.wb-picnote { margin: 0; font-size: 0.68rem; color: #8b93a1; }
+.wb-picform .wb-picgo { justify-content: center; border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
+.wb-picform .wb-picgo[disabled] { opacity: 0.5; cursor: default; }
+.wb-pichead { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 700; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.wb-pichead span { flex: 1 1 auto; }
+.wb-picx { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid var(--ob-card-edge); border-radius: 6px; color: var(--ob-text); cursor: pointer; }
+.wb-picx:hover, .wb-picx:focus-visible { border-color: var(--ob-yellow); outline: none; }
+.wb-picx svg { width: 12px; height: 12px; }
+.wb-picerr { margin: 0; font-size: 0.75rem; color: var(--ob-red, #e07a7a); }
+
+/* The Edit button in a picture's top-right corner: there always, bright while the pointer is on the picture */
+.wb-imgwrap { position: relative; }
+/* While its form is open, the picture stays a preview so the form fits on the board. */
+.wb-card.wb-k-image:has(.wb-picform) .wb-imgwrap .wb-img { max-height: 150px; object-fit: contain; }
+.wb-imgedit {
+  position: absolute; top: 6px; right: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 999px; font: inherit; font-size: 0.74rem; font-weight: 700; cursor: pointer;
+  background: rgba(10, 12, 16, 0.55); color: rgba(255, 255, 255, 0.72); border: 1px solid rgba(255, 255, 255, 0.28);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.wb-imgedit svg { width: 12px; height: 12px; }
+.wb-card .wb-imgwrap .wb-imgedit { color: #f4f6fa !important; }
+.wb-card .wb-imgwrap .wb-imgedit svg { stroke: currentColor; fill: none; }
+/* The site draws every button as a hexagon with its colours read once (shapes.js): lit, the button
+   takes the accent through the same colours, so the change shows while the pointer is there. */
+.wb-card .wb-imgwrap:hover .wb-imgedit, .wb-card .wb-imgwrap .wb-imgedit:focus-visible {
+  background: var(--ob-yellow, #ffc107) !important; color: var(--bz-accent-ink, #141414) !important; border-color: var(--ob-yellow, #ffc107);
+  --bz-outline-fill: var(--ob-yellow, #ffc107) !important;
+  --bz-outline-stroke: var(--ob-yellow, #ffc107) !important;
+  --bz-outline-underlay: var(--ob-yellow, #ffc107) !important;
+  --bz-outline-image: none !important;
+  outline: none;
+}
+
+/* While the picture maker works: a bright line runs round and round the card's edge */
+.wb-busyline { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 3; }
+.wb-busyline rect { fill: none; stroke: var(--ob-yellow, #ffc107); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 26 74; animation: wbBusyRound 1.5s linear infinite; filter: drop-shadow(0 0 5px var(--ob-yellow, #ffc107)); }
+/* While the line runs, the card's own edge stays quiet (no pulse, no selection glow) so the line is what moves. */
+.wb-card.wb-k-image.wb-s-running { animation: none; border-color: var(--ob-card-edge, #2b2f36); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.wb-busyline rect.wb-busytrack { stroke: color-mix(in srgb, var(--bz-accent, #ffc107) 22%, transparent); stroke-width: 1.5; stroke-dasharray: none; animation: none; filter: none; }
+@keyframes wbBusyRound { to { stroke-dashoffset: -100; } }
+
+/* ── A card's own colour (right-click → Colour) ─────────────────────────────── */
+.wb-card.wb-tinted:not(.wb-words) {
+  background: color-mix(in srgb, var(--wb-tint) 24%, var(--ob-card, #1a1c20));
+  border-color: color-mix(in srgb, var(--wb-tint) 75%, var(--ob-card-edge, #2b2f36));
+}
+.wb-card.wb-tinted.wb-r-chat .wb-chat-bar { background: color-mix(in srgb, var(--wb-tint) 30%, transparent); }
+.wb-card.wb-tinted.wb-words .wb-words-t { color: color-mix(in srgb, var(--wb-tint) 80%, #ffffff); }
+.wb-menu-colours { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px; max-width: 216px; }
+/* Swatches: the site's hexagon (shapes.css), small, with no label room. */
+.wb-menu-colours button {
+  width: 26px; height: 20px; padding: 0 !important; padding-inline: 0 !important; border: 2px solid rgba(255, 255, 255, 0.18); cursor: pointer;
+}
+.wb-menu-colours button:hover, .wb-menu-colours button:focus-visible { border-color: #fff; outline: none; transform: scale(1.1); }
+.wb-menu-colours button.wb-on { border-color: #fff; box-shadow: 0 0 0 2px var(--ob-yellow, #ffc107); }
+.wb-menu-colours button.wb-nocolour { background: repeating-linear-gradient(45deg, #2b2f36 0 3px, #1a1c20 3px 6px); }
+.wb-menu-label { padding: 6px 12px 2px; font-size: 0.66rem; font-weight: 700; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-tr-inf, .wb-tr-edge-run { animation: none; }
+  .wb-tr-step.wb-tr-run .wb-tr-box, .wb-tr-pill.wb-tr-run rect { animation: none; }
+  .wb-busyline rect { animation-duration: 4s; }
+}

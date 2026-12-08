@@ -287,7 +287,7 @@ console.log("\nThe page code");
 
 ok("the rail: Select, Move the board, then Chat and writing on C, starting with Chat", () => {
   const ids = [...source.matchAll(/^\s*\{ id: "(\w+)", label: "[^"]*", name: "[^"]*", icon: "\w+", key: "(\w)"/gm)].map((m) => `${m[1]}:${m[2]}`);
-  eq(ids, ["select:V", "hand:H", "chat:C", "agent:A", "draw:D", "video:F", "upload:U"]);
+  eq(ids, ["select:V", "hand:H", "chat:C", "agent:A", "draw:D", "video:F", "upload:U", "image:I"]);
   truthy(/key: "C", tools: \[\s*\["ask", "Chat",/.test(source), "Chat is the group's first tool");
   truthy(/\["note", "Note", "A sticky note/.test(source) && /\["heading", "Heading"/.test(source), "Note, Text and Heading are still there");
   truthy(/var map = \{[^}]*c: "ask"[^}]*n: "note"/.test(source), "C takes up the chat, N still the note");

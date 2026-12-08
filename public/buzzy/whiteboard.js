@@ -70,7 +70,9 @@
 
   var SVGNS = "http://www.w3.org/2000/svg";
   var MAX_CARDS = 160;
-  var ZMIN = 0.2, ZMAX = 3;
+  // Up to 800%: the "How it works" box is small on purpose and read zoomed in (owner, 2026-12-08:
+  // "you have to zoom in quite a bit to understand"). It stopped at 300% before.
+  var ZMIN = 0.2, ZMAX = 8;
   var CORNERS = ["nw", "ne", "sw", "se"];
   var COL_GAP = 120;
 
@@ -167,6 +169,10 @@
   ICONS.approval = "M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.5l2.7 2.7L16.5 9.3";
   ICONS.trigger = "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3.5 2";
   ICONS.subflow = "M3 3h12v12H3zM9 9h12v12H9z";
+  // The "How it works" box, Show in folder, a card's colour and a picture's Edit (owner, 2026-12-08).
+  ICONS.trace = "M3 5h6v5H3zM15 14h6v5h-6zM9 7.5h3a2 2 0 012 2v5a2 2 0 002 2";
+  ICONS.folder = "M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18z";
+  ICONS.pencil = "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3";
   function uid() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function typingInto(t) {
@@ -271,7 +277,9 @@
       bits.push(marks ? "a drawing, " + marks + (marks === 1 ? " stroke" : " strokes") : "an empty drawing");
       if (body) bits.push("to become: " + body);
     } else if (k === "chat") {
-      bits.push("the conversation with BeeZilla");
+      bits.push("the chat with BeeZilla");
+    } else if (k === "trace") {
+      bits.push("how BeeZilla worked out its last answers, step by step, with the models it used");
     } else if (k === "ask") {
       var talk = chatOf(c).m;
       var last = talk.length ? talk[talk.length - 1] : null;
@@ -467,7 +475,7 @@
   // What a card is, from whatever the source called it.
   function kindOf(c) {
     var k = String(c.kind || "").toLowerCase();
-    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames") return k;
+    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "trace") return k;
     if (k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "chat") return k;
     if (FLOW[k]) return k;
     var name = String(c.title || c.url || "").toLowerCase();
@@ -672,16 +680,19 @@
   // "ask" is a chat of its own on the board (the Chat tool, C, or a line let go on empty board):
   // a question about whatever is joined to it, answered in the card. "frames" is an animation
   // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
-  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames" };
+  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace" };
   var CHAT_ID = "chat";
+  // The "How it works" box: one per board, beside the Chat card (owner, 2026-12-08).
+  var TRACE_ID = "howitworks";
   function roleOf(kind) { return ROLE[kind] || "output"; }
   Object.keys(FLOW).forEach(function (k) { ROLE[k] = "flow"; });
   var GLYPH = { document: "W", sheet: "E", slides: "P", pdf: "PDF" };
   var KIND_LABEL = {
-    agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Conversation", image: "Picture", track: "Music",
+    // "The thing that shows up at the start should be chat, not conversation" (owner, 2026-12-08).
+    agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Chat", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
     area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
-    ask: "Chat", frames: "Animation",
+    ask: "Chat", frames: "Animation", trace: "How it works",
   };
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
@@ -1992,6 +2003,11 @@
       }).join(" | ");
       return "- Chat" + (title && title !== "Chat" ? " — " + title.slice(0, 120) : "") + (talk ? ": " + talk.slice(-bodyMax) : " (nothing asked yet)");
     }
+    // The "How it works" box brings the command it shows, step by step: asking about it gets an explanation.
+    if (k === "trace" && window.BeeZillaTrace) {
+      var td = window.BeeZillaTrace.parse(c.trace), tt = window.BeeZillaTrace.turnAt(td);
+      return "- How it works (what BeeZilla really did for one command)" + (tt ? ": " + window.BeeZillaTrace.explain(tt).slice(0, Math.max(bodyMax, 1500)) : ": nothing yet");
+    }
     if (k === "frames") {
       var fr = framesOf(c);
       return "- Animation" + (title && title !== "Animation" ? " — " + title.slice(0, 120) : "") + ": " + fr.f.length + " frames (" +
@@ -2287,6 +2303,12 @@
       // attach a file thing to the left menu? … when they click that, it plops down on the board right
       // where they can see it. And they can upload from there.").
       { id: "upload", label: "Attach a file", name: "Attach a file", icon: "attach", key: "U", tools: [["upload", "Attach a file", "", "U", "act"]] },
+      // Lay a picture down where you click, then upload one, make one from words, or draw it (owner,
+      // 2026-12-08: "it gives you something under your mouse where you can click anywhere on the
+      // space to lay down an image").
+      { id: "image", label: "Image: lay a picture down, then upload, make or draw it", name: "Image", icon: "image", key: "I", tools: [
+        ["image", "Image", "Click the board to lay a picture down, then upload one, make one from words, or draw it", "I"],
+      ] },
     ];
     // The picture on each option, where it isn't the tool's own name.
     var TOOL_ICON = {
@@ -2295,7 +2317,7 @@
       "sketch:text": "text", makeVideo: "video", animate: "frames", videoFile: "upload", upload: "attach", ask: "chat",
     };
     var AREA_TOOLS = { marquee: 1, ellipse: 1, lasso: 1 };
-    var PLACING = { ask: 1, note: 1, text: 1, heading: 1, agent: 1, person: 1, skill: 1, browser: 1, api: 1, output: 1, sketch: 1 };
+    var PLACING = { ask: 1, note: 1, text: 1, heading: 1, agent: 1, person: 1, skill: 1, browser: 1, api: 1, output: 1, sketch: 1, image: 1 };
     var toolBtns = {};          // the rail's buttons, by group
     var groupOf = {};           // a tool's group
     var toolInfo = {};          // a tool's line in GROUPS
@@ -2317,15 +2339,19 @@
         b.setAttribute("aria-haspopup", "dialog");
         b.addEventListener("click", function () { closeFly(); openAttach(); });
       } else {
-        b.setAttribute("aria-haspopup", "menu");
+        // A group of one (Image) is a tool, not a menu: no list opens beside the rail.
+        if (g.tools.length > 1) b.setAttribute("aria-haspopup", "menu");
         b.addEventListener("click", function () {
           if (flyFor === g.id) { closeFly(); return; }
           var t = current[g.id];
           if (toolInfo[t] && toolInfo[t][4] !== "act") setTool(t);
+          // A group of one (Image): it is taken up at once, with nothing to choose beside the rail.
+          if (g.tools.length === 1) { closeFly(); return; }
           openFly(g.id);
         });
       }
-      b.setAttribute("aria-expanded", "false");
+      if (g.tools.length > 1 || g.id === "upload") b.setAttribute("aria-expanded", "false");
+      else b.setAttribute("aria-label", g.label + " (" + g.key + ")");
       bar.appendChild(b);
       toolBtns[g.id] = b;
       paintRailBtn(g.id);
@@ -2944,7 +2970,7 @@
      ["C", "Chat: ask about something"], ["Drag a card's dot out, let go", "A chat about that card pops out"], ["Double-click a card's dot", "A chat about it, to its right"],
      [IS_MAC ? "⌘ + click on empty board" : "Ctrl + click on empty board", "A chat there"],
      ["N / T / Shift + T", "Note / text / heading"], ["A / P / K / B / E", "Core identity / who it serves / skill / browser skill / end result"],
-     ["D", "Draw"], ["F", "Video tools, and Animate (before and after)"], ["U", "Attach a file"], ["The same letter again", "Put the tool down"],
+     ["D", "Draw"], ["F", "Video tools, and Animate (before and after)"], ["U", "Attach a file"], ["I", "Image: lay a picture down, then upload, make or draw it"], ["The same letter again", "Put the tool down"],
      ["Drag on empty board", "Select several cards"], ["Shift or Ctrl/⌘ + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"],
      ["Tab / Shift + Tab", "The next / last card"], ["Enter", "Edit the selected card"], ["Arrow keys", "Nudge the selection (Shift: further)"],
      ["Shift + drag", "Move straight across or up and down"], ["Alt/Option + drag", "Move a copy"], ["Alt/Option + arrow", "A copy beside it"],
@@ -3241,7 +3267,12 @@
     }
 
     // ── Camera ───────────────────────────────────────────────────────────
+    var viewSettle = 0;
     function applyView() {
+      // A layer of its own while the view moves (smooth), dropped once it rests (sharp at any zoom).
+      world.classList.add("wb-viewing");
+      clearTimeout(viewSettle);
+      viewSettle = setTimeout(function () { world.classList.remove("wb-viewing"); }, 450);
       world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.z + ")";
       canvas.style.setProperty("--wb-z", String(view.z));
       canvas.style.backgroundSize = (24 * view.z) + "px " + (24 * view.z) + "px, auto";
@@ -3591,13 +3622,14 @@
       });
     }
     function fillChat(n, c) {
+      if (c.title === "Conversation") c.title = "Chat";      // boards saved before it was called Chat
       n.textContent = "";
       n.className = "wb-card wb-k-chat wb-r-chat" + (selected[c.id] ? " wb-on" : "");
       var top = el("div", "wb-ctop wb-chat-bar");
       top.appendChild(icon("note", "wb-cico"));
-      top.appendChild(el("span", "wb-ckind", "Conversation"));
+      top.appendChild(el("span", "wb-ckind", "Chat"));
       top.appendChild(el("span", "wb-chat-grip", "Drag here to move"));
-      top.title = "Your conversation with BeeZilla. Drag this bar to move it; press the board, then scroll inside to read back.";
+      top.title = "Your chat with BeeZilla. Drag this bar to move it; press the board, then scroll inside to read back.";
       n.appendChild(top);
       var holder = el("div", "wb-chat-body");
       holder.appendChild(side);
@@ -3613,10 +3645,18 @@
         e.stopPropagation();
       }, { passive: true });
       n.appendChild(holder);
-      n.setAttribute("aria-label", "Conversation");
+      n.setAttribute("aria-label", "Chat");
       sizeChat(c, n);
     }
     function fillCard(n, c) {
+      fillCardInner(n, c);
+      // Its own colour, whatever kind it is (right-click → Colour).
+      paintTint(n, c);
+      // While something is being made for a picture, a line runs round its edge.
+      if (kindOf(c) === "image" && c.state === "running" && !n.querySelector(".wb-busyline")) n.appendChild(busyLine(n));
+    }
+    function fillCardInner(n, c) {
+      if (kindOf(c) === "trace") { fillTrace(n, c); return; }
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
@@ -3654,12 +3694,32 @@
       // "agent.md" means nothing to most people (owner, 2026-11-20): it reads Core identity.
       n.appendChild(el("span", "wb-name", k === "agent" && /^agent\.?md$/i.test(String(c.title || "")) ? "Core identity" : (c.title || "Untitled")));
       if (k === "image" && c.url) {
+        // The picture, with its Edit button in the top-right corner: there all the time, lit up while
+        // the pointer is on the picture (owner, 2026-12-08).
+        var wrap = el("div", "wb-imgwrap");
         var img = el("img", "wb-img");
         img.src = c.url; img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
         img.addEventListener("load", onGrown);
-        n.appendChild(img);
+        wrap.appendChild(img);
+        if (picEditable(c) && c.state !== "running") {
+          var eb = el("button", "wb-imgedit");
+          eb.type = "button";
+          eb.appendChild(icon("pencil"));
+          eb.appendChild(el("span", null, "Edit"));
+          eb.setAttribute("aria-label", "Edit this picture: say how it should change");
+          eb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+          eb.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+          eb.addEventListener("click", function (e) { e.stopPropagation(); openPicForm(c, "edit"); });
+          wrap.appendChild(eb);
+        }
+        n.appendChild(wrap);
+        if (picForm[c.id] && c.state !== "running") n.appendChild(picFormEl(c));
       } else if (k === "image" && c.state === "running") {
         n.appendChild(el("span", "wb-progress", c.body || "Making the picture…"));
+      } else if (k === "image") {
+        // An empty picture frame (the Image tool, I): upload one, make one from words, or draw it.
+        n.classList.add("wb-pic");
+        n.appendChild(picForm[c.id] && picForm[c.id].mode !== "draw" ? picFormEl(c) : picPicker(c));
       } else if (k === "track") {
         var waveBox = el("div", "wb-wave");
         if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
@@ -3947,8 +4007,10 @@
       var spot = at || viewCentre();
       var isChat = kindOf(card) === "chat";
       if (isChat && cardById(CHAT_ID)) return null;      // one conversation per board
+      var isTrace = kindOf(card) === "trace";
+      if (isTrace && cardById(TRACE_ID)) return null;    // one "How it works" box per board
       var c = {
-        id: isChat ? CHAT_ID : uid(),
+        id: isChat ? CHAT_ID : isTrace ? TRACE_ID : uid(),
         kind: kindOf(card),
         title: String(card.title || card.name || "Untitled").slice(0, 140),
         body: String(card.body || "").slice(0, 4000),
@@ -3967,6 +4029,8 @@
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
       if (c.kind === "ask") c.chat = chatText(chatOf(card));          // a chat's exchanges (a new one: none)
       if (c.kind === "frames") c.frames = framesText(framesOf(card)); // an animation's frames (a new one: Before and After)
+      if (c.kind === "trace") c.trace = String(card.trace || "");     // the box's commands (board-trace.js)
+      if (/^#[0-9a-f]{6}$/i.test(String(card.color || ""))) c.color = String(card.color);   // its own colour
       var free = at && card.exact ? spot : isChat ? freeSpot(spot.x, spot.y, 360, 480) : freeSpot(spot.x, spot.y);
       c.x = free.x; c.y = free.y;
       state.cards.push(c);
@@ -4856,6 +4920,8 @@
       var k = kindOf(c);
       if (NODE_KINDS[k]) { openNode(c); return; }
       if (k === "ask") { focusAsk(c); return; }            // a chat is written in its own box
+      if (k === "trace") return;                            // the box shows what happened; nothing to write
+      if (k === "image" && !c.url && c.state !== "running") { openPicForm(c, "make"); return; }   // an empty frame: make it
       editor = el("form", "wb-editor");
       editor.setAttribute("role", "dialog");
       var words = k === "note" && (c.style === "text" || c.style === "heading") ? c.style : "";
@@ -5052,7 +5118,11 @@
         var a = cardById(l.from), b = cardById(l.to);
         if (!a || !b) return;
         var d;
-        if (l.fc && l.tc) d = curve(cornerXY(a, l.fc), cornerXY(b, l.tc));
+        // The "How it works" box's line to the Chat card runs between their facing sides, wherever
+        // either one has been moved (it is not a step of the work, so no loop back under them).
+        var boxLine = (a.id === TRACE_ID || b.id === TRACE_ID) && !(l.fc && l.tc);
+        if (boxLine) { var pa = sidePoint(a, b), pb = sidePoint(b, a); d = curve(pa, pb, pa.dir, pa.h ? undefined : false); }
+        else if (l.fc && l.tc) d = curve(cornerXY(a, l.fc), cornerXY(b, l.tc));
         else if (goesBack(l, a, b)) d = backCurve(a, b);
         else d = flowCurve(portXY(a), inXY(b));
         var p = document.createElementNS(SVGNS, "path");
@@ -5492,6 +5562,8 @@
           var p;
           try { p = JSON.parse(data.join("\n")); } catch (_) { return; }
           if (ev === "text" && p && typeof p.t === "string") { turn.a = (turn.a + p.t).slice(0, CHAT_A_MAX); paintLive(); }
+          // A chat on the board is a command too: its steps go in the "How it works" box, its line to this card.
+          else if (ev === "trace" && p) handleTrace(p, c.id);
           else if (ev === "done") final = p;
           else if (ev === "error") failed = (p && p.error) || "The answer failed. Try again.";
         }
@@ -6719,6 +6791,8 @@
       canvas.classList.toggle("wb-zoomtool", t === "zoom");
       canvas.classList.toggle("wb-areatool", !!AREA_TOOLS[t]);
       canvas.classList.toggle("wb-placing", !!PLACING[t]);
+      canvas.classList.toggle("wb-imagetool", t === "image");
+      if (t !== "image" && typeof imgGhost !== "undefined" && imgGhost) imgGhost.hidden = true;
       paintFly();
     }
     setTool("select");
@@ -6831,6 +6905,11 @@
         var sp = toWorld(e.clientX, e.clientY);
         setTool("select");
         addSketch({ x: sp.x - 40, y: sp.y - 30 });
+        return;
+      }
+      if (tool === "image") {
+        setTool("select");
+        layPicture(e.clientX, e.clientY);
         return;
       }
       if (tool === "browser" || tool === "api") {
@@ -7324,7 +7403,13 @@
           var ow = kindOf(one) === "area" ? Number(one.w) || 200 : on ? on.offsetWidth : 210;
           popAsk(one, freeSpot(one.x + ow + 90, one.y, ASK_W, 220));
         });
-        if (one && one.id !== CHAT_ID && kindOf(one) !== "ask") menuItem("Edit", "Enter", function () { openEditor(one); });
+        if (one && one.id !== CHAT_ID && kindOf(one) !== "ask" && kindOf(one) !== "trace") menuItem("Edit", "Enter", function () { openEditor(one); });
+        // A picture: change it in words (the same as its Edit button); an empty frame: make it.
+        if (one && kindOf(one) === "image" && picEditable(one) && one.state !== "running") menuItem("Change this picture", "", function () { openPicForm(one, "edit"); });
+        if (one && kindOf(one) === "image" && !one.url && one.state !== "running") menuItem("Make it from words", "", function () { openPicForm(one, "make"); });
+        // In the BeeZilla app: the file itself, in the computer's own file window (localFolder.ts).
+        var inFolder = one && folderHere ? folderThing(one) : null;
+        if (inFolder) menuItem("Show in folder", "", function () { showInFolder(inFolder); });
         var pics = list.filter(function (k) { return kindOf(k) === "image" && safeUrl(k.url); });
         if (pics.length) menuItem(pics.length === 1 ? "Animate it" : "Animate these", "", function () { doTool("animate"); });
         // The browser's own menu (Save image as…) gives way to this one on the board: Download keeps it.
@@ -7345,6 +7430,7 @@
         menuItem("Send to back", "[", function () { restack(false); });
         if (list.some(function (k) { return kindOf(k) !== "area"; })) menuItem("Group in an area", MOD + "G", function () { var a = makeArea(list.filter(function (k) { return kindOf(k) !== "area"; })); if (a) say("Grouped in an area. " + MOD + "Shift+G takes the area away (the cards stay).", 4200); });
         if (list.some(function (k) { return kindOf(k) === "area"; })) menuItem("Ungroup (take the area away)", MOD + "Shift+G", function () { ungroup(); });
+        colourRow(list);
         menuItem("Remove", "Delete", function () { removeSelected(); }, !notChat.length);
       } else {
         menuItem("Chat here", "C", function () { popAsk(null, { x: Math.round(p.x - 24), y: Math.round(p.y - 24) }); });
@@ -7353,6 +7439,7 @@
         menuItem("Paste", MOD + "V", function () { pasteCards(clip); }, !(clip && clip.cards.length));
         menuItem("Select all", MOD + "A", function () { selected = {}; state.cards.forEach(function (k) { selected[k.id] = true; }); paintSelection(); }, !state.cards.length);
         menuItem("Fit everything", ALT + "1", function () { fit(); }, !state.cards.length);
+        if (folderHere) menuItem("Show the BeeZilla folder", "", function () { showInFolder("root"); });
       }
       menu.hidden = false;
       var br = body.getBoundingClientRect();
@@ -7497,7 +7584,7 @@
       // Each tool's own letter takes it up without opening its group's options (Photoshop's way).
       // C is the chat (Slashspace's key; the owner's "just have it with C").
       var map = { v: "select", m: "marquee", o: "ellipse", l: "lasso", h: "hand", z: "zoom", c: "ask", n: "note", t: e.shiftKey ? "heading" : "text",
-        a: "agent", p: "person", k: "skill", e: "output", b: "browser" };
+        a: "agent", p: "person", k: "skill", e: "output", b: "browser", i: "image" };
       // The same letter again puts the tool down (Slashspace: "press Esc, or the same key again, to cancel").
       if (map[k] && map[k] === tool && PLACING[tool]) { e.preventDefault(); setTool("select"); return; }
       if (map[k]) { e.preventDefault(); setTool(map[k]); return; }
@@ -7880,6 +7967,625 @@
       return c;
     }
 
+
+    // ── How it works: each command's orchestration, live (owner, 2026-12-08) ────────────
+    // "whenever you use Bzilla … it shows the orchestration behind that command in real time in a
+    // small box." One box per board (TRACE_ID), beside the Chat card, with a line to it that says
+    // "This is the output". The turn's events (talk.html → voice-stage.js → here) go into it as they
+    // come; board-trace.js draws it. ‹ › steps back through the last commands.
+    var TRACE_W = 252;
+    var traceTips = {};
+    var traceRaf = 0;
+    function traceData(c) { return window.BeeZillaTrace ? window.BeeZillaTrace.parse(c.trace) : { v: 1, i: -1, t: [] }; }
+    function traceSpot() {
+      var chat = cardById(CHAT_ID), cn = chat && nodes[chat.id];
+      // Far enough right of the Chat card for the line between them to say "This is the output".
+      if (chat) return freeSpot(chat.x + (cn ? cn.offsetWidth : 360) + 170, chat.y, TRACE_W, 180);
+      var r = canvas.getBoundingClientRect();
+      var p = r.width ? toWorld(r.left + r.width * 0.55, r.top + 40) : viewCentre();
+      return freeSpot(p.x, p.y, TRACE_W, 180);
+    }
+    // The line to the card the shown command answered in (the Chat card, or a chat on the board),
+    // once both are on the board, and back if it was taken away. Only the box's own line moves.
+    var TRACE_LINE = "This is the output";
+    function traceLine() {
+      var box = cardById(TRACE_ID);
+      if (!box) return;
+      var turn = window.BeeZillaTrace ? window.BeeZillaTrace.turnAt(traceData(box)) : null;
+      var to = turn && turn.to && cardById(turn.to) ? turn.to : CHAT_ID;
+      if (!cardById(to)) return;
+      var changed = false;
+      state.links = state.links.filter(function (l) {
+        var stale = l.from === TRACE_ID && l.label === TRACE_LINE && l.to !== to;
+        if (stale) changed = true;
+        return !stale;
+      });
+      var has = state.links.some(function (l) { return l.from === TRACE_ID && l.to === to && l.label === TRACE_LINE; });
+      if (!has && link(TRACE_ID, to, null, null, true, TRACE_LINE)) changed = true;
+      if (changed) drawLinks();
+    }
+    function handleTrace(ev, target) {
+      if (!ev || !ev.turn || !ev.id || !window.BeeZillaTrace || !root.isConnected) return null;
+      var c = cardById(TRACE_ID);
+      if (!c) {
+        var at = traceSpot();
+        c = addCard({ kind: "trace", title: "How it works", exact: true }, at, true);
+        if (!c) return null;
+      }
+      var data = traceData(c);
+      var turn = window.BeeZillaTrace.add(data, ev);
+      if (turn && !turn.to) turn.to = target && target !== CHAT_ID ? String(target).slice(0, 40) : CHAT_ID;
+      c.trace = window.BeeZillaTrace.text(data);
+      traceLine();
+      if (!traceRaf) {
+        traceRaf = requestAnimationFrame(function () {
+          traceRaf = 0;
+          var cur = cardById(TRACE_ID);
+          if (cur && nodes[cur.id]) { fillCard(nodes[cur.id], cur); drawLinks(); }
+        });
+      }
+      persist();
+      return c;
+    }
+    function fillTrace(n, c) {
+      if (n.hasAttribute("data-bz-resize")) { n.removeAttribute("data-bz-resize"); n.style.height = ""; }
+      n.textContent = "";
+      n.style.width = "";
+      n.className = "wb-card wb-k-trace wb-r-trace" + (selected[c.id] ? " wb-on" : "");
+      var data = traceData(c);
+      var count = data.t.length;
+      var at = data.i < 0 || data.i >= count ? count - 1 : data.i;
+      var turn = count ? data.t[at] : null;
+      var top = el("div", "wb-ctop wb-tr-top");
+      top.appendChild(icon("trace", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", "How it works"));
+      var nav = el("span", "wb-tr-nav");
+      var prev = el("button", null, "‹");
+      prev.type = "button";
+      prev.setAttribute("aria-label", "The command before");
+      prev.disabled = at <= 0;
+      var next = el("button", null, "›");
+      next.type = "button";
+      next.setAttribute("aria-label", "The command after");
+      next.disabled = at >= count - 1;
+      [prev, next].forEach(function (b, i) {
+        b.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        b.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+        b.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var d = traceData(c);
+          var cur = d.i < 0 || d.i >= d.t.length ? d.t.length - 1 : d.i;
+          var to = clamp(cur + (i ? 1 : -1), 0, Math.max(0, d.t.length - 1));
+          d.i = to >= d.t.length - 1 ? -1 : to;
+          c.trace = window.BeeZillaTrace.text(d);
+          fillCard(n, c);
+          traceLine();
+          persist();
+        });
+      });
+      nav.appendChild(prev);
+      nav.appendChild(el("span", null, count ? (at + 1) + "/" + count : "0"));
+      nav.appendChild(next);
+      top.appendChild(nav);
+      n.appendChild(top);
+      n.appendChild(el("p", "wb-tr-q", turn && turn.q ? "“" + turn.q + "”" : "Your next command shows here, step by step."));
+      var host = el("div", "wb-tr-host");
+      traceTips = {};
+      if (window.BeeZillaTrace) window.BeeZillaTrace.draw(host, turn, traceTips);
+      if (view.z < 1.6) host.appendChild(el("span", "wb-tr-hint", "Zoom in to read"));
+      if (!host.bzTips && window.BeeZillaTrace) { host.bzTips = true; window.BeeZillaTrace.attachTips(host, function () { return traceTips; }); }
+      n.appendChild(host);
+      var rm = el("button", "wb-rm");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "Remove the How it works box");
+      rm.title = "Remove (it comes back with your next command)";
+      rm.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); removeCards([c.id]); });
+      n.appendChild(rm);
+      n.appendChild(portDot(c));
+      n.setAttribute("aria-label", window.BeeZillaTrace ? window.BeeZillaTrace.summary(turn) : "How it works");
+    }
+
+    // ── A card's own colour (owner, 2026-12-08: "You should be able to change the card color on
+    // each card … This is not just a black on black sort of thing.") ──────────────────────
+    var CARD_COLOURS = [
+      ["#e5484d", "Red"], ["#f2994a", "Orange"], ["#f5c542", "Yellow"], ["#27ae60", "Green"], ["#14b8a6", "Teal"],
+      ["#2f80ed", "Blue"], ["#6366f1", "Indigo"], ["#9b51e0", "Purple"], ["#ec4899", "Pink"], ["#8b93a1", "Grey"],
+    ];
+    function paintTint(n, c) {
+      if (!n) return;
+      var col = /^#[0-9a-f]{6}$/i.test(String(c.color || "")) ? String(c.color) : "";
+      n.classList.toggle("wb-tinted", !!col);
+      if (col) n.style.setProperty("--wb-tint", col); else n.style.removeProperty("--wb-tint");
+    }
+    function setColour(list, col) {
+      if (!list.length) return;
+      snapshot();
+      list.forEach(function (c) {
+        if (col) c.color = col; else delete c.color;
+        paintTint(nodes[c.id], c);
+      });
+      persist();
+    }
+    function colourRow(list) {
+      menu.appendChild(el("div", "wb-menu-label", "Colour"));
+      var row = el("div", "wb-menu-colours");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", "Card colour");
+      var now = list.length === 1 ? String(list[0].color || "") : null;
+      var none = el("button", "wb-nocolour" + (now === "" ? " wb-on" : ""));
+      none.type = "button";
+      none.setAttribute("role", "menuitem");
+      none.setAttribute("aria-label", "Default colour");
+      none.title = "Default";
+      none.addEventListener("click", function () { closeMenu(); setColour(list, ""); });
+      row.appendChild(none);
+      CARD_COLOURS.forEach(function (k) {
+        var b = el("button", now && now.toLowerCase() === k[0] ? "wb-on" : "");
+        b.type = "button";
+        b.setAttribute("role", "menuitem");
+        b.setAttribute("aria-label", k[1]);
+        b.title = k[1];
+        b.style.background = k[0];
+        b.addEventListener("click", function () { closeMenu(); setColour(list, k[0]); });
+        row.appendChild(b);
+      });
+      menu.appendChild(row);
+    }
+
+    // ── Show in folder: in the BeeZilla app, everything is also a file (localFolder.ts) ──────────
+    var folderHere = null;      // null: not asked yet; then true (the app on a computer) or false (the website)
+    function askFolder() {
+      if (folderHere !== null) return Promise.resolve(folderHere);
+      return fetch("/api/buzzy/folder", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : { local: false }; })
+        .then(function (j) { folderHere = !!(j && j.local); return folderHere; }, function () { return false; });
+    }
+    askFolder();
+    // What a card's file is, in the folder's words: a Library file, or a chat.
+    function folderThing(c) {
+      if (!c) return null;
+      if (c.id === CHAT_ID) return SESSION_ID.test(boardId) ? boardId : null;
+      if (kindOf(c) === "ask") { var s = chatOf(c).s; return s && SESSION_ID.test(s) ? s : null; }
+      var m = ASSET_URL.exec(String(c.url || ""));
+      return m ? "/api/buzzy/assets/" + m[1] : null;
+    }
+    function showInFolder(thing) {
+      say("Opening your BeeZilla folder…", 2400);
+      return fetch("/api/buzzy/folder", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thing: thing }),
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.j || !res.j.ok) { say((res.j && res.j.error) || "That couldn't be shown in your folder.", 6000); return false; }
+          say("Shown in your folder: " + String(res.j.path || "").split(/[\\/]/).slice(-2).join(" › "), 5200);
+          return true;
+        }, function () { say("BeeZilla couldn't reach your folder just now.", 5000); return false; });
+    }
+
+    // ── Pictures: lay one down, then Upload, Make it from words, or Draw it; Edit changes it ──
+    // Owner, 2026-12-08: "when you click it, it gives you something under your mouse where you can
+    // click anywhere on the space to lay down an image … would you like to upload, or would you like
+    // to generate via text or draw in order to generate? If you upload, in the top right corner,
+    // it'll give you an edit button … When you click on edit, it'll give you a text field to edit
+    // the image. Along with a model selector … the proportions you want … the line around the box …
+    // begins to circle to show that it's loading."
+    var PIC_W = 240, PIC_H = 180;
+    var picForm = {};          // card id → { mode: "edit" | "make", words, model, aspect, err }
+    var picModels = null;      // the picture models and proportions the server offers
+    var ASPECT_WORDS = { keep: "Keep its shape", "1:1": "1:1 square", "16:9": "16:9 wide", "9:16": "9:16 tall", "4:3": "4:3", "3:4": "3:4", "3:2": "3:2", "2:3": "2:3", "21:9": "21:9 cinema" };
+    function loadPicModels() {
+      if (picModels) return Promise.resolve(picModels);
+      return fetch("/api/buzzy/art?models=1", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          picModels = j && Array.isArray(j.models) && j.models.length ? j : { models: [{ id: "", label: "BeeZilla's picture maker", note: "" }], aspects: Object.keys(ASPECT_WORDS) };
+          return picModels;
+        }, function () { return { models: [{ id: "", label: "BeeZilla's picture maker", note: "" }], aspects: Object.keys(ASPECT_WORDS) }; });
+    }
+    function picEditable(c) {
+      return !!ASSET_URL.exec(String(c.url || "")) && !/gif/i.test(String(c.contentType || "")) && !/\.gif$/i.test(String(c.title || ""));
+    }
+    function stopBoard(x) {
+      x.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      x.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      x.addEventListener("wheel", function (e) { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }, { passive: true });
+    }
+    // The line that runs round the card while the picture maker works.
+    function busyLine(n) {
+      var s = document.createElementNS(SVGNS, "svg");
+      s.setAttribute("class", "wb-busyline");
+      s.setAttribute("aria-hidden", "true");
+      var track = document.createElementNS(SVGNS, "rect");
+      var run = document.createElementNS(SVGNS, "rect");
+      [track, run].forEach(function (r) {
+        r.setAttribute("x", "1.5"); r.setAttribute("y", "1.5");
+        r.setAttribute("rx", "14"); r.setAttribute("ry", "14");
+        r.setAttribute("pathLength", "100");
+        s.appendChild(r);
+      });
+      track.setAttribute("class", "wb-busytrack");
+      // Sized to the card once it is drawn (a percentage rect has no length to measure in some browsers).
+      requestAnimationFrame(function () {
+        var w = Math.max(10, n.offsetWidth + 3), h = Math.max(10, n.offsetHeight + 3);
+        [track, run].forEach(function (r) { r.setAttribute("width", String(w)); r.setAttribute("height", String(h)); });
+      });
+      return s;
+    }
+    function picPicker(c) {
+      var box = el("div", "wb-pickpic");
+      box.appendChild(el("p", "wb-pickpic-q", "Add a picture:"));
+      var file = el("input");
+      file.type = "file";
+      file.accept = "image/*";
+      file.hidden = true;
+      file.addEventListener("change", function () {
+        var f = file.files && file.files[0];
+        file.value = "";
+        if (f) uploadIntoCard(c, f);
+      });
+      box.appendChild(file);
+      [["upload", "Upload", "From your computer"], ["spark", "Make it from words", "Say what it shows"], ["sketch", "Draw it", "Draw it, then BeeZilla finishes it"]].forEach(function (o) {
+        var b = el("button", "wb-pick-" + o[0]);
+        b.type = "button";
+        b.appendChild(icon(o[0]));
+        b.appendChild(el("span", null, o[1]));
+        b.setAttribute("aria-label", o[1] + ": " + o[2]);
+        b.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (o[0] === "upload") file.click();
+          else if (o[0] === "spark") openPicForm(c, "make");
+          else openPicPad(c);
+        });
+        box.appendChild(b);
+      });
+      stopBoard(box);
+      return box;
+    }
+    function uploadIntoCard(c, f) {
+      if (!/^image\//.test(String(f.type || ""))) { say("That isn't a picture. Use Attach a file (U) for other files.", 5000); return; }
+      snapshot();
+      c.state = "running"; c.body = "Adding it to your Library…"; c.err = "";
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      uploadBlob(f, f.name || "picture").then(function (url) {
+        settleCard(c.id, { url: url, contentType: f.type || "image/png", title: String(f.name || "Picture").slice(0, 140), state: "", body: "" });
+      }, function (err) {
+        settleCard(c.id, { state: "failed", body: "", err: String((err && err.message) || "It couldn't be added.").replace(/^save:/, "").slice(0, 160) });
+      });
+    }
+    function openPicForm(c, mode) {
+      var keepWords = picForm[c.id] && picForm[c.id].mode === mode ? picForm[c.id].words : "";
+      picForm[c.id] = { mode: mode, words: keepWords || "", model: (picForm[c.id] && picForm[c.id].model) || "", aspect: mode === "edit" ? "keep" : "1:1", err: "" };
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      loadPicModels().then(function () { if (picForm[c.id] && nodes[c.id]) { fillCard(nodes[c.id], c); focusPicWords(c); } });
+      focusPicWords(c);
+    }
+    function focusPicWords(c) {
+      requestAnimationFrame(function () {
+        var t = nodes[c.id] && nodes[c.id].querySelector(".wb-picform textarea");
+        if (t) { try { t.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+        wholeInView(c);
+      });
+    }
+    // The whole card where it can be used: its form grew it, and its button must not end up under the
+    // zoom bar or past the edge of the board.
+    function wholeInView(c) {
+      var n = nodes[c.id], r = canvas.getBoundingClientRect();
+      if (!n || !r.width) return;
+      // The card, or — when the card is taller than the room — its form, whose button is what matters.
+      var whole = n.getBoundingClientRect(), form = n.querySelector(".wb-picform"), m = 24;
+      var nr = form && whole.height > r.height - 2 * m - 60 ? form.getBoundingClientRect() : whole;
+      var zb = typeof zoom !== "undefined" && zoom && zoom.getBoundingClientRect ? zoom.getBoundingClientRect() : null;
+      var bottom = r.bottom - m - (zb && zb.height && zb.right > nr.left && zb.left < nr.right ? zb.height + 8 : 0);
+      var dx = 0, dy = 0;
+      if (nr.bottom > bottom) dy = bottom - nr.bottom;
+      if (nr.top + dy < r.top + m) dy = r.top + m - nr.top;
+      if (nr.right > r.right - m) dx = r.right - m - nr.right;
+      if (nr.left + dx < r.left + m + bar.offsetWidth) dx = r.left + m + bar.offsetWidth - nr.left;
+      if (!dx && !dy) return;
+      world.classList.add("wb-glide");
+      view.x += dx; view.y += dy;
+      applyView();
+      setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+      persist();
+    }
+    function closePicForm(c) {
+      delete picForm[c.id];
+      if (nodes[c.id]) { fillCard(nodes[c.id], c); try { nodes[c.id].focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+    }
+    function picFormEl(c) {
+      var f = picForm[c.id];
+      var edit = f.mode === "edit";
+      var form = el("div", "wb-picform");
+      form.setAttribute("role", "group");
+      form.setAttribute("aria-label", edit ? "Change this picture" : "Make a picture from words");
+      var head = el("div", "wb-pichead");
+      head.appendChild(el("span", null, edit ? "Change this picture" : "Make it from words"));
+      var x = el("button", "wb-picx");
+      x.type = "button";
+      x.setAttribute("aria-label", "Close (Esc)");
+      x.title = "Close (Esc)";
+      x.appendChild(icon("close"));
+      x.addEventListener("click", function (e) { e.stopPropagation(); closePicForm(c); });
+      head.appendChild(x);
+      form.appendChild(head);
+      var words = el("textarea");
+      words.rows = 3;
+      words.maxLength = 1000;
+      words.placeholder = edit ? "How should it change? For example: make the sky a sunset" : "What should it show? For example: a bee in a straw hat, watercolour";
+      words.setAttribute("aria-label", edit ? "How should it change?" : "What should it show?");
+      words.value = f.words || "";
+      words.addEventListener("input", function () { f.words = words.value; go.disabled = !words.value.trim(); });
+      form.appendChild(words);
+      var row = el("div", "wb-picrow");
+      var ml = el("label", null, "Model");
+      var ms = el("select");
+      var list = (picModels && picModels.models) || [{ id: "", label: "Loading…", note: "" }];
+      list.forEach(function (m) {
+        var o = el("option", null, m.label);
+        o.value = m.id;
+        if (m.id === f.model) o.selected = true;
+        ms.appendChild(o);
+      });
+      if (!f.model && list[0]) f.model = list[0].id;
+      ml.appendChild(ms);
+      var al = el("label", null, "Shape");
+      var as = el("select");
+      ((picModels && picModels.aspects) || Object.keys(ASPECT_WORDS)).forEach(function (a) {
+        if (a === "keep" && !edit) return;
+        var o = el("option", null, ASPECT_WORDS[a] || a);
+        o.value = a;
+        if (a === f.aspect) o.selected = true;
+        as.appendChild(o);
+      });
+      al.appendChild(as);
+      row.appendChild(ml);
+      row.appendChild(al);
+      form.appendChild(row);
+      var note = el("p", "wb-picnote", "");
+      function paintNote() {
+        var m = list.filter(function (k) { return k.id === f.model; })[0];
+        note.textContent = m && m.note ? m.note : "";
+        note.hidden = !note.textContent;
+      }
+      paintNote();
+      ms.addEventListener("change", function () { f.model = ms.value; paintNote(); });
+      as.addEventListener("change", function () { f.aspect = as.value; });
+      form.appendChild(note);
+      var go = el("button", "wb-picgo", edit ? "Change it" : "Make it");
+      go.type = "button";
+      go.disabled = !String(f.words || "").trim();
+      go.addEventListener("click", function (e) { e.stopPropagation(); runPic(c); });
+      form.appendChild(go);
+      if (f.err) form.appendChild(el("p", "wb-picerr", f.err));
+      words.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); runPic(c); }
+      });
+      // Esc closes it from anywhere inside (the board's own Esc would only clear the selection).
+      form.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePicForm(c); }
+      });
+      stopBoard(form);
+      return form;
+    }
+    // Change it (an uploaded or made picture), or Make it (an empty frame), with the model and shape chosen.
+    function runPic(c, refs, extra) {
+      var f = picForm[c.id] || { mode: refs ? "draw" : "make", words: "", model: "", aspect: "1:1" };
+      var words = String((extra && extra.words) || f.words || "").trim();
+      if (!words && !refs) { say("Say what it should be first.", 3000); return Promise.resolve(false); }
+      var edit = f.mode === "edit";
+      var req = edit
+        ? { action: "change", url: c.url, instruction: words, model: f.model || undefined, aspect: f.aspect || "keep" }
+        : {
+          action: "render",
+          prompt: refs
+            ? (words ? "Make this: " + words + "." : "Turn this sketch into a finished, polished picture.") +
+              "\n\nThe attached image is the person's own drawing: keep its layout, its shapes and what each mark shows, and honour any words written on it."
+            : words,
+          refs: refs || undefined,
+          model: (extra && extra.model) || f.model || undefined,
+          aspect: (extra && extra.aspect) || f.aspect || "1:1",
+        };
+      snapshot();
+      c.state = "running";
+      c.err = "";
+      if (!edit) c.body = refs ? "Finishing your drawing…" : "Making the picture…";
+      if (picForm[c.id]) picForm[c.id].err = "";
+      delete picForm[c.id];
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      return fetch("/api/buzzy/art", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          var cur = cardById(c.id);
+          if (!res.ok || !res.j || !res.j.image || !res.j.image.url) {
+            var why = (res.j && res.j.error) || "The picture maker didn't answer.";
+            if (gone || !cur) return false;
+            cur.state = ""; cur.body = "";
+            picForm[cur.id] = { mode: edit ? "edit" : refs ? "make" : f.mode, words: words, model: f.model, aspect: f.aspect, err: why };
+            if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+            persist();
+            return false;
+          }
+          var fields = { url: res.j.image.url, contentType: res.j.image.type || "image/png", state: "", body: "", err: "" };
+          if (!edit) fields.title = (words || "From your drawing").slice(0, 140);
+          settleCard(c.id, fields);
+          return true;
+        }, function () {
+          var cur = cardById(c.id);
+          if (gone || !cur) return false;
+          cur.state = "";
+          picForm[cur.id] = { mode: edit ? "edit" : "make", words: words, model: f.model, aspect: f.aspect, err: "Couldn't reach the picture maker — check the connection." };
+          if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+          persist();
+          return false;
+        });
+    }
+    // Draw it: a pad of its own (Esc / X closes it, nothing else), then BeeZilla finishes the drawing.
+    var picPad = null;
+    function openPicPad(c) {
+      if (picPad) closePicPad();
+      var box = el("div", "wb-fpad wb-picpad");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-label", "Draw the picture");
+      var head = el("div", "wb-fpad-head");
+      head.appendChild(el("strong", null, "Draw it"));
+      var warn = el("span", "wb-fpad-warn");
+      warn.setAttribute("role", "status");
+      head.appendChild(warn);
+      var x = el("button", "wb-x");
+      x.type = "button";
+      x.setAttribute("aria-label", "Close without making it (Esc)");
+      x.title = "Close (Esc)";
+      x.appendChild(icon("close"));
+      head.appendChild(x);
+      box.appendChild(head);
+      var tools = el("div", "wb-fpad-tools");
+      tools.setAttribute("role", "toolbar");
+      tools.setAttribute("aria-label", "Drawing tools");
+      box.appendChild(tools);
+      var cv = el("canvas", "wb-fpad-cv wb-picpad-cv");
+      cv.width = 768; cv.height = 768;
+      var g = cv.getContext("2d");
+      g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height);
+      g.lineCap = "round"; g.lineJoin = "round";
+      var room = el("div", "wb-fpad-room");
+      var stage = el("div", "wb-fpad-stage");
+      stage.appendChild(cv);
+      room.appendChild(stage);
+      box.appendChild(room);
+      var st = { c: c, colour: "#111111", size: 7, erase: false, history: [] };
+      INK.forEach(function (col) {
+        var b = el("button", "wb-sk-ink");
+        b.type = "button";
+        b.style.background = col;
+        b.setAttribute("aria-label", "Colour " + col);
+        b.addEventListener("click", function () { st.colour = col; st.erase = false; paint(); });
+        tools.appendChild(b);
+      });
+      [["Thin", 3], ["Medium", 7], ["Thick", 16]].forEach(function (s) {
+        var b = el("button", "wb-sk-size", s[0]);
+        b.type = "button";
+        b.addEventListener("click", function () { st.size = s[1]; paint(); });
+        tools.appendChild(b);
+      });
+      var er = el("button", "wb-sk-act", "Eraser");
+      er.type = "button";
+      er.addEventListener("click", function () { st.erase = !st.erase; paint(); });
+      tools.appendChild(er);
+      var un = el("button", "wb-sk-act", "Undo");
+      un.type = "button";
+      un.addEventListener("click", function () { var last = st.history.pop(); if (last) g.putImageData(last, 0, 0); });
+      tools.appendChild(un);
+      var cl = el("button", "wb-sk-act", "Clear");
+      cl.type = "button";
+      cl.addEventListener("click", function () { keep(); g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height); });
+      tools.appendChild(cl);
+      function paint() {
+        Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("wb-on", !st.erase && b.getAttribute("aria-label") === "Colour " + st.colour); });
+        Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-size"), function (b) { b.classList.toggle("wb-on", ({ Thin: 3, Medium: 7, Thick: 16 })[b.textContent] === st.size); });
+        er.classList.toggle("wb-on", st.erase);
+      }
+      paint();
+      function keep() { try { st.history.push(g.getImageData(0, 0, cv.width, cv.height)); if (st.history.length > 30) st.history.shift(); } catch (_) { /* best effort */ } }
+      function at(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
+      var last = null;
+      cv.addEventListener("pointerdown", function (e) {
+        e.preventDefault();
+        keep();
+        try { cv.setPointerCapture(e.pointerId); } catch (_) { /* a pointer already lifted */ }
+        last = at(e);
+        g.strokeStyle = st.erase ? "#ffffff" : st.colour;
+        g.lineWidth = st.erase ? st.size * 3 : st.size;
+        g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(last.x + 0.01, last.y); g.stroke();
+      });
+      cv.addEventListener("pointermove", function (e) {
+        if (!last) return;
+        var p = at(e);
+        g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke();
+        last = p;
+      });
+      ["pointerup", "pointercancel"].forEach(function (t) { cv.addEventListener(t, function () { last = null; }); });
+      var form = el("div", "wb-picform wb-picpad-form");
+      var words = el("textarea");
+      words.rows = 2;
+      words.maxLength = 1000;
+      words.placeholder = "What should it become? (optional) For example: a cosy cabin at night";
+      words.setAttribute("aria-label", "What should it become?");
+      form.appendChild(words);
+      var row = el("div", "wb-picrow");
+      var ml = el("label", null, "Model");
+      var ms = el("select");
+      var al = el("label", null, "Shape");
+      var as = el("select");
+      ml.appendChild(ms); al.appendChild(as);
+      row.appendChild(ml); row.appendChild(al);
+      form.appendChild(row);
+      loadPicModels().then(function (pm) {
+        (pm.models || []).forEach(function (m) { var o = el("option", null, m.label); o.value = m.id; ms.appendChild(o); });
+        (pm.aspects || Object.keys(ASPECT_WORDS)).forEach(function (a) { if (a === "keep") return; var o = el("option", null, ASPECT_WORDS[a] || a); o.value = a; as.appendChild(o); });
+      });
+      var go = el("button", "wb-picgo", "Make it");
+      go.type = "button";
+      form.appendChild(go);
+      box.appendChild(form);
+      go.addEventListener("click", function () {
+        var dataUrl;
+        try { dataUrl = cv.toDataURL("image/png"); } catch (_) { warn.textContent = "The drawing couldn't be read."; return; }
+        var said = words.value.trim(), model = ms.value, aspect = as.value || "1:1";
+        closePicPad();
+        picForm[c.id] = { mode: "draw", words: said, model: model, aspect: aspect, err: "" };
+        runPic(c, [dataUrl], { words: said, model: model, aspect: aspect });
+      });
+      st.esc = function (e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePicPad(); } };
+      document.addEventListener("keydown", st.esc, true);
+      x.addEventListener("click", function () { closePicPad(); });
+      st.box = box;
+      picPad = st;
+      body.appendChild(box);
+      box.tabIndex = -1;
+      requestAnimationFrame(function () { try { box.focus({ preventScroll: true }); } catch (_) { /* best effort */ } });
+    }
+    function closePicPad() {
+      if (!picPad) return;
+      var st = picPad;
+      picPad = null;
+      document.removeEventListener("keydown", st.esc, true);
+      if (st.box && st.box.parentNode) st.box.parentNode.removeChild(st.box);
+      var n = nodes[st.c.id];
+      if (n) { try { n.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+    }
+    // The frame under the pointer while the Image tool is up: a click lays the picture down there.
+    var imgGhost = el("div", "wb-imgghost");
+    imgGhost.hidden = true;
+    imgGhost.setAttribute("aria-hidden", "true");
+    imgGhost.appendChild(icon("image"));
+    canvas.appendChild(imgGhost);
+    canvas.addEventListener("pointermove", function (e) {
+      if (tool !== "image") { if (!imgGhost.hidden) imgGhost.hidden = true; return; }
+      var r = canvas.getBoundingClientRect();
+      imgGhost.hidden = false;
+      imgGhost.style.width = Math.round(PIC_W * view.z) + "px";
+      imgGhost.style.height = Math.round(PIC_H * view.z) + "px";
+      imgGhost.style.marginLeft = -Math.round(PIC_W * view.z / 2) + "px";
+      imgGhost.style.marginTop = -Math.round(PIC_H * view.z / 2) + "px";
+      imgGhost.style.left = (e.clientX - r.left) + "px";
+      imgGhost.style.top = (e.clientY - r.top) + "px";
+    });
+    canvas.addEventListener("pointerleave", function () { imgGhost.hidden = true; });
+    function layPicture(cx, cy) {
+      var p = toWorld(cx, cy);
+      var made = addCard({ kind: "image", title: "Picture", user: true, exact: true }, { x: Math.round(p.x - PIC_W / 2), y: Math.round(p.y - PIC_H / 2) });
+      imgGhost.hidden = true;
+      if (made) select(made.id, false);
+      return made;
+    }
+
     // ── Drawing on the board (Sketch, merged in) ─────────────────────────
     // Owner, 2026-11-20: "we have a sketch tab with all these tools, that gets merged
     // into the board. So you can draw on the board and get results by doing that.
@@ -8224,7 +8930,8 @@
     var draftingIdentity = false;
     function maybeDraftIdentity() {
       if (draftingIdentity || state.cards.some(function (c) { return kindOf(c) === "agent"; })) return;
-      var own = state.cards.filter(function (c) { return c.user && kindOf(c) !== "area" && kindOf(c) !== "sketch"; });
+      // A picture laid down (the Image tool) is not a step or an end result of the work: it drafts nothing.
+      var own = state.cards.filter(function (c) { return c.user && kindOf(c) !== "area" && kindOf(c) !== "sketch" && kindOf(c) !== "image"; });
       var steps = own.filter(function (c) { return kindOf(c) === "skill"; }).sort(byPlace);
       var ends = own.filter(function (c) { return roleOf(kindOf(c)) === "output" && !c.url && kindOf(c) !== "sketch"; });
       if (own.length < 2 || !(steps.length || ends.length)) return;
@@ -9558,6 +10265,10 @@
       },
       addGraph: addGraph,
       act: act,
+      /** One step of the turn now answering (turnTrace.ts): drawn in the "How it works" box. */
+      trace: handleTrace,
+      /** Lay a picture frame down where the pointer is (the Image tool, I). */
+      layPicture: layPicture,
       /** BeeZilla builds an orchestration from these words, live; resolves { ok, note }. */
       orchestrate: function (words, hooks) { return orchestrate(words, hooks); },
       /** Stop a build in progress (what is already up stays). */
@@ -9584,7 +10295,7 @@
         var b = bounds(state.cards), oa = openArea(), at;
         if (b) at = { x: b.x1 - 360 - COL_GAP / 2, y: b.y1, exact: true };
         else at = toWorld(r.left + oa.x + 8, r.top + oa.y + 4);
-        var made = addCard({ kind: "chat", title: "Conversation", exact: !!(at && at.exact) }, { x: at.x, y: at.y }, true);
+        var made = addCard({ kind: "chat", title: "Chat", exact: !!(at && at.exact) }, { x: at.x, y: at.y }, true);
         // It was put where you are looking: the board's first-look "fit everything"
         // must not move the view out from under it (the steps follow on its right).
         if (made) state.viewSet = true;

@@ -672,10 +672,33 @@
             : "";
           return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
             '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
-            '<div class="ob-item-tools"><button type="button" class="ob-go" data-open="' + i + '">Open</button></div></div>';
+            '<div class="ob-item-tools"><button type="button" class="ob-go" data-open="' + i + '">Open</button>' +
+            // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
+            '<button type="button" class="ob-go ob-folder" data-folder="' + i + '" hidden>Show in folder</button></div></div>';
         }).join("");
+        fetch("/api/buzzy/folder", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (fj) {
+          if (!fj || !fj.local) return;
+          Array.prototype.forEach.call(listEl.querySelectorAll("[data-folder]"), function (b) { b.hidden = false; });
+        }, function () { /* the website: no folder to show */ });
         if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
         listEl.addEventListener("click", function (e) {
+          var fb = e.target.closest ? e.target.closest("[data-folder]") : null;
+          if (fb) {
+            var fc = sessions[Number(fb.getAttribute("data-folder"))];
+            if (!fc || !fc.id) return;
+            var was = fb.textContent;
+            fb.disabled = true;
+            fb.textContent = "Opening…";
+            fetch("/api/buzzy/folder", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thing: "chat:" + fc.id }) })
+              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j && j.ok, j: j }; }); })
+              .then(function (res) {
+                fb.disabled = false;
+                fb.textContent = res.ok ? "Shown in your folder" : was;
+                if (!res.ok) fb.title = (res.j && res.j.error) || "It couldn't be shown.";
+                setTimeout(function () { if (fb.isConnected) fb.textContent = was; }, 4000);
+              }, function () { fb.disabled = false; fb.textContent = was; });
+            return;
+          }
           var b = e.target.closest ? e.target.closest("[data-open]") : null;
           if (!b) return;
           var c = sessions[Number(b.getAttribute("data-open"))];
