@@ -332,7 +332,9 @@
       svgEl("rect", { x: m.x, y: m.y, width: BW, height: PILL_H, rx: PILL_H / 2 }, g);
       svgEl("path", { d: m.w === "l" ? COMPUTER : CLOUD, "class": "wb-tr-pill-ico", transform: "translate(" + (m.x + 6) + " " + (m.y + 4) + ") scale(0.95)" }, g);
       textEl(g, m.x + 26, m.y + 11, "wb-tr-pill-name", clip(shortModel(m.model), 26));
-      textEl(g, m.x + 26, m.y + 19.5, "wb-tr-pill-sub", clip((m.p || "provider") + " · " + (m.w === "l" ? "this computer" : "cloud"), 34));
+      // Where it ran is always said in full; a long provider name gives way to it.
+      var where = m.w === "l" ? "this computer" : "cloud";
+      textEl(g, m.x + 26, m.y + 19.5, "wb-tr-pill-sub", clip(m.p || "provider", 33 - where.length - 3) + " · " + where);
       var who = makerOf(m.model);
       var total = 0, tin = 0, tout = 0;
       m.calls.forEach(function (c) { if (num(c.ms)) total += c.ms; if (num(c.ti)) tin += c.ti; if (num(c.to)) tout += c.to; });

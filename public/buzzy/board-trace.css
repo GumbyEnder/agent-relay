@@ -109,7 +109,8 @@
   background: #101318; color: var(--ob-text); border: 1px solid var(--ob-card-edge); border-radius: 8px; font: inherit; font-size: 0.85rem;
 }
 .wb-picform textarea:focus { outline: none; border-color: var(--ob-yellow); }
-.wb-picrow { display: flex; gap: 6px; }
+/* One above the other: a picture card is narrow, and the model's and the shape's names must read whole. */
+.wb-picrow { display: grid; gap: 6px; }
 .wb-picrow label { display: grid; gap: 2px; flex: 1 1 0; min-width: 0; font-size: 0.66rem; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
 .wb-picrow select {
   width: 100%; min-width: 0; padding: 4px 6px; background: #101318; color: var(--ob-text); color-scheme: dark;
