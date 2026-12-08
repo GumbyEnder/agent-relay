@@ -3645,7 +3645,8 @@
         e.stopPropagation();
       }, { passive: true });
       n.appendChild(holder);
-      n.setAttribute("aria-label", "Chat");
+      // "Chat with BeeZilla", so a reader tells it from a chat card on the board (those say "Chat …").
+      n.setAttribute("aria-label", "Chat with BeeZilla");
       sizeChat(c, n);
     }
     function fillCard(n, c) {
