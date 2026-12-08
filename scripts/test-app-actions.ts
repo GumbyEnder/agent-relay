@@ -138,7 +138,7 @@ check(voiceStage.includes("!!state().paused"), "a paused session keeps its Idea 
 // History is a place in the row under the search bar now (owner, 2026-11-18), not a
 // button up top: "show my history" presses that tab.
 check(pilot.includes(`'[data-tab="history"]'`), "pilot.js presses the History place");
-for (const tab of ["inspiration", "history", "library", "memory", "experts", "recipes"]) check(talk.includes(`data-tab="${tab}"`), `talk.html has the ${tab} tab`);
+for (const tab of ["inspiration", "history", "scheduled", "library", "memory", "experts", "recipes"]) check(talk.includes(`data-tab="${tab}"`), `talk.html has the ${tab} tab`);
 for (const mode of ["advocate", "lockdown", "open"]) check(talk.includes(`data-mode="${mode}"`), `talk.html has the ${mode} privacy choice`);
 for (const kind of ["all", "photo", "audio", "3d", "document"]) check(browse.includes(`"${kind}"`), `browse.js offers the ${kind} kind`);
 check(browse.includes("bz-insp-kinds"), "browse.js draws the kind choices pilot.js presses");

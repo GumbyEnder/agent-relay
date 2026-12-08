@@ -578,6 +578,45 @@
     return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
   }
 
+  // ── The Scheduled tab's words: the Planner's own (planner.html), so both say the same ──
+  var schedBot = null;      // the bot whose scheduled tasks are shown (null: the one picked on the left)
+  var SCHED_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  function schedClock(minute) {
+    var h = Math.floor(minute / 60), m = minute % 60;
+    return (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + " " + (h < 12 ? "am" : "pm");
+  }
+  function schedCadence(j) {
+    var base = j.cadence === "daily" ? "Every day" : j.cadence === "monthly" ? "Every month" : "Every week";
+    var day = "";
+    if (j.cadence === "weekly" && j.day_of_week != null && j.day_of_week >= 0 && j.day_of_week <= 6) day = " on " + SCHED_DAYS[j.day_of_week];
+    if (j.cadence === "monthly" && j.day_of_month != null) day = " on day " + j.day_of_month;
+    var time = j.at_minute != null && j.at_minute >= 0 && j.at_minute < 1440 ? " at " + schedClock(j.at_minute) : "";
+    return base + day + time;
+  }
+  // The next run in the job's own zone, named (a job with no zone was anchored in UTC).
+  function schedWhen(value, zone) {
+    var t = Date.parse(String(value || ""));
+    if (isNaN(t)) return "";
+    try {
+      return new Date(t).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: zone || "UTC", timeZoneName: "short" });
+    } catch (_) {
+      try { return new Date(t).toLocaleString(); } catch (_2) { return ""; }
+    }
+  }
+  function schedLast(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "Hasn’t run yet";
+    if (/^draft created/i.test(s)) return "Last run made a draft for you";
+    if (/^(run failed|run threw)/i.test(s)) return "Last run didn’t finish";
+    return "Last run finished";
+  }
+  // The bot picked on the left changed: an open Scheduled tab follows it (agents.js "bz:agent").
+  window.addEventListener("bz:agent", function (e) {
+    var id = e && e.detail && e.detail.id ? String(e.detail.id) : "bzilla";
+    schedBot = id;
+    if (current === "scheduled" && onTalk()) select("scheduled");
+  });
+
   var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
@@ -784,6 +823,125 @@
             '<span class="bz-expert-name">' + esc(e.name) + "</span>" +
             '<span class="bz-expert-blurb">' + esc(e.blurb || "") + "</span></a>";
         }).join("") + "</div>";
+    },
+    // ── Scheduled: what repeats, for the bot you have selected ──────────────────
+    // Owner, 2026-12-08: "scheduled tasks. Should be one of the things in the Bizilla menu list next
+    // to history and inspiration … you should be able to see all of the things that are recurring
+    // that happen for the current bot that you have selected. It should allow you, the same way you
+    // can switch through your history, to switch bots right then and there … from Code Monkey, it's
+    // recurring instead of from Bizilla." The jobs are the Planner's (scheduled.ts); each knows its
+    // bot (migration 0091; none = BeeZilla). The bots row switches whose jobs show, right here; the
+    // bot picked on the left is the one it starts on. Pause and Turn back on work here; deleting
+    // stays in the Planner, which asks first.
+    scheduled: function () {
+      pane.innerHTML = '<div class="bz-pane-head"><h2>Scheduled</h2>' + link("/buzzy/planner", "Open the Planner") + "</div>" +
+        '<div class="bz-sched-bots" role="radiogroup" aria-label="Whose scheduled tasks"></div>' +
+        '<div class="ob-list bz-sched-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
+      var botsEl = pane.querySelector(".bz-sched-bots"), listEl = pane.querySelector(".bz-sched-list");
+      var A = window.BeeZillaAgents;
+      var ready = A && A.ready ? Promise.resolve(A.ready).catch(function () { return null; }) : Promise.resolve(null);
+      Promise.all([ready, getJSON("/api/buzzy/scheduled")]).then(function (got) {
+        if (current !== "scheduled" || !listEl.isConnected) return;
+        var j = got[1];
+        if (!j || !Array.isArray(j.scheduled)) { listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn’t be loaded. Try again in a moment.</p>'; return; }
+        var jobs = j.scheduled;
+        var bots = [{ id: "bzilla", name: "BeeZilla" }].concat((A && A.list ? A.list() : []).map(function (a) { return { id: a.id, name: a.name }; }));
+        var whose = function (job) { return job.agent_id || "bzilla"; };
+        // A job whose bot was removed still shows, under BeeZilla's "All".
+        var focus = A && A.focus ? A.focus() : null;
+        var start = schedBot || (focus && focus.agent ? focus.agent.id : "bzilla");
+        if (start !== "all" && !bots.some(function (b) { return b.id === start; })) start = "bzilla";
+        function paintBots(pick) {
+          botsEl.innerHTML = "";
+          bots.concat([{ id: "all", name: "All bots" }]).forEach(function (b) {
+            var n = b.id === "all" ? jobs.length : jobs.filter(function (x) { return whose(x) === b.id; }).length;
+            var chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "bz-sched-bot" + (b.id === pick ? " on" : "");
+            chip.setAttribute("role", "radio");
+            chip.setAttribute("aria-checked", b.id === pick ? "true" : "false");
+            chip.setAttribute("data-bot", b.id);
+            chip.setAttribute("aria-label", b.name + ": " + n + (n === 1 ? " scheduled task" : " scheduled tasks"));
+            if (b.id !== "all" && A && A.faces) {
+              var face = A.faces([{ id: b.id, name: b.name }], 22);
+              if (face) chip.appendChild(face);
+            }
+            var label = document.createElement("span");
+            label.textContent = b.name;
+            chip.appendChild(label);
+            var count = document.createElement("span");
+            count.className = "bz-sched-count";
+            count.textContent = String(n);
+            chip.appendChild(count);
+            botsEl.appendChild(chip);
+          });
+        }
+        function paintList(pick) {
+          var mine = pick === "all" ? jobs : jobs.filter(function (x) { return whose(x) === pick; });
+          var who = pick === "all" ? null : bots.filter(function (b) { return b.id === pick; })[0];
+          if (!mine.length) {
+            listEl.innerHTML = '<p class="ob-empty"></p>';
+            listEl.querySelector(".ob-empty").textContent = who
+              ? "Nothing repeats for " + who.name + " yet. Ask " + who.name + " something like “every Monday at 9, sum up my week”."
+              : "Nothing repeats yet. Ask a bot something like “every Monday at 9, sum up my week”.";
+            return;
+          }
+          listEl.innerHTML = mine.map(function (x, i) {
+            var when = schedCadence(x);
+            var next = x.enabled ? schedWhen(x.next_run_at, x.time_zone) : "";
+            var bot = bots.filter(function (b) { return b.id === whose(x); })[0];
+            var card = { kind: "note", title: String(x.name || "Scheduled task").slice(0, 120), body: (when + " — " + String(x.prompt || "")).slice(0, 600) };
+            return '<div class="ob-item ob-drag bz-sched-item' + (x.enabled ? "" : " bz-sched-off") + '" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '">' +
+              '<div class="ob-item-main"><p class="ob-item-title">' + esc(x.name || "Scheduled task") + "</p>" +
+              '<p class="ob-item-sub">' + esc(when) + (x.enabled ? (next ? " · next " + esc(next) : "") : " · Paused") + "</p>" +
+              '<p class="ob-item-sub bz-sched-what">' + esc(String(x.prompt || "").slice(0, 220)) + "</p>" +
+              '<p class="ob-item-sub">' + esc(schedLast(x.last_result)) + (pick === "all" && bot ? " · " + esc(bot.name) : "") + "</p></div>" +
+              '<div class="ob-item-tools"><button type="button" class="ob-go" data-toggle="' + i + '">' + (x.enabled ? "Pause" : "Turn back on") + "</button></div></div>";
+          }).join("");
+          listEl.querySelectorAll("[data-toggle]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var x = mine[Number(btn.getAttribute("data-toggle"))];
+              if (!x || btn.disabled) return;
+              btn.disabled = true;
+              fetch("/api/buzzy/scheduled/" + encodeURIComponent(x.id), {
+                method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: !x.enabled }),
+              }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok && b && b.ok !== false, b: b }; }); })
+                .then(function (res) {
+                  btn.disabled = false;
+                  if (!res.ok) { btn.title = (res.b && res.b.error) || "That didn’t change. Try again."; return; }
+                  x.enabled = !x.enabled;
+                  if (res.b && res.b.job && res.b.job.nextRunAt !== undefined) x.next_run_at = res.b.job.nextRunAt;
+                  paintBots(schedBot || pick);
+                  paintList(schedBot || pick);
+                }, function () { btn.disabled = false; });
+            });
+          });
+        }
+        function show(pick) {
+          schedBot = pick;
+          paintBots(pick);
+          paintList(pick);
+          if (A && A.fillFaces) A.fillFaces(botsEl);
+        }
+        botsEl.addEventListener("click", function (e) {
+          var b = e.target.closest ? e.target.closest("[data-bot]") : null;
+          if (b) show(b.getAttribute("data-bot"));
+        });
+        // Arrow keys move between the bots, like the tabs above.
+        botsEl.addEventListener("keydown", function (e) {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          var all = Array.prototype.slice.call(botsEl.querySelectorAll("[data-bot]"));
+          var at = all.findIndex(function (b) { return b === document.activeElement; });
+          var next = all[(Math.max(0, at) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+          if (!next) return;
+          e.preventDefault();
+          show(next.getAttribute("data-bot"));
+          var again = botsEl.querySelector('[data-bot="' + next.getAttribute("data-bot") + '"]');
+          if (again) again.focus();
+        });
+        show(start);
+      });
     },
   };
 

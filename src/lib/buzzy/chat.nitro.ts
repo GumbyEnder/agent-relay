@@ -149,6 +149,7 @@ import {
   markScheduledRun,
   normalizeCadence,
   saveScheduledDraft,
+  scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
@@ -2764,12 +2765,17 @@ export default defineEventHandler(async (event) => {
       timeZone: normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null),
     };
     const sql = await getSql();
+    // The Scheduled tab (owner, 2026-12-08): a job may belong to one of the person's own Zilla
+    // agents. Only an agent they own is kept; anything else (or none) is BeeZilla's.
+    const wantAgent = scheduleAgentId(body.agentId);
+    const agentId = wantAgent && (await ownsAgent(sql, user.id, wantAgent)) ? wantAgent : null;
     const created = await createScheduledJob(sql, user.id, {
       name: body.name,
       prompt: body.prompt,
       cadence,
       companyId,
       anchor,
+      agentId,
     });
     if (!created.ok) {
       setResponseStatus(event, 400);
