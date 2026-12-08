@@ -94,6 +94,14 @@
 .wb-canvas.wb-imagetool { cursor: copy; }
 
 .wb-card.wb-k-image.wb-pic { width: 240px; }
+/* Draw it: the sheet and the words side by side; one above the other on a narrow screen. */
+.wb-picpad-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; }
+.wb-picpad-body .wb-fpad-room { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.wb-picpad-body .wb-picpad-form { flex: none; width: 260px; align-self: flex-end; margin: 0; }
+@media (max-width: 760px) {
+  .wb-picpad-body { flex-direction: column; }
+  .wb-picpad-body .wb-picpad-form { width: auto; align-self: stretch; }
+}
 .wb-pickpic { display: grid; gap: 6px; margin-top: 6px; }
 .wb-pickpic-q { margin: 0; font-size: 0.8rem; color: #c4c9d0; }
 .wb-pickpic button, .wb-picform button.wb-picgo {

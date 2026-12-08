@@ -60,8 +60,13 @@ export interface TraceEvent {
 
 export type TraceSink = (e: TraceEvent) => void;
 
-/** Steps and tools one turn may draw; model calls have their own allowance. Past it, nothing more is sent. */
-export const TRACE_MAX_STEPS = 60;
+/**
+ * What one turn may draw: steps, the tools under them (a browser job's actions are tools) and model
+ * calls each have their own allowance, so a long browser job never crowds out the steps after it.
+ * "Sent to chat" is always sent. In all well under what the box keeps (board-trace.js, 140).
+ */
+export const TRACE_MAX_STEPS = 40;
+export const TRACE_MAX_TOOLS = 40;
 export const TRACE_MAX_MODELS = 40;
 const LABEL_MAX = 60;
 const DETAIL_MAX = 300;
@@ -72,6 +77,7 @@ interface Tracer {
   sink: TraceSink;
   seq: number;
   steps: number;
+  toolCount: number;
   models: number;
   /** The last top-level step: the next one follows it. */
   last: string | null;
@@ -179,6 +185,7 @@ export async function withTurnTrace<T>(
     sink,
     seq: 0,
     steps: 0,
+    toolCount: 0,
     models: 0,
     last: null,
     open: [],
@@ -229,9 +236,10 @@ export function tracing(): boolean {
  */
 export function traceStep(label: string, detail?: string, opts?: { tool?: boolean }): TraceSpan {
   const t = store.getStore();
-  if (!t || t.ended || t.steps >= TRACE_MAX_STEPS) return NONE;
-  t.steps++;
   const tool = !!opts?.tool;
+  if (!t || t.ended || (tool ? t.toolCount >= TRACE_MAX_TOOLS : t.steps >= TRACE_MAX_STEPS)) return NONE;
+  if (tool) t.toolCount++;
+  else t.steps++;
   const e: TraceEvent = {
     turn: t.turn,
     id: "s" + ++t.seq,
@@ -519,8 +527,8 @@ export function traceFlow(f: { kind?: string; id?: string; title?: string; detai
  */
 export function traceToolAfter(name: string, detail: string, ok: boolean, ms?: number): void {
   const t = store.getStore();
-  if (!t || t.ended || t.steps >= TRACE_MAX_STEPS) return;
-  t.steps++;
+  if (!t || t.ended || t.toolCount >= TRACE_MAX_TOOLS) return;
+  t.toolCount++;
   const took = typeof ms === "number" && ms > 0 ? Math.round(ms) : 0;
   const parent = t.open[t.open.length - 1] ?? t.last;
   const e: TraceEvent = {

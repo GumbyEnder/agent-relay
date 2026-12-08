@@ -76,11 +76,15 @@
 
   /** The data as the card keeps it, inside what a card may hold: the oldest commands go first. */
   function text(data) {
-    var keep = { v: 1, i: data.i, t: data.t.slice(-TURNS_KEPT) };
+    var cut = Math.max(0, data.t.length - TURNS_KEPT);
+    var keep = { v: 1, i: data.i < 0 ? -1 : data.i - cut, t: data.t.slice(-TURNS_KEPT) };
+    if (data.i >= 0 && keep.i < 0) keep.i = 0;
     var s = JSON.stringify(keep);
     while (s.length > TEXT_MAX && keep.t.length > 1) {
+      // The oldest command goes; the one being looked at stays the one being looked at.
       keep.t.shift();
-      if (keep.i >= keep.t.length) keep.i = -1;
+      if (keep.i > 0) keep.i -= 1;
+      else if (keep.i === 0) keep.i = -1;
       s = JSON.stringify(keep);
     }
     // One command alone too big (a browser job of a hundred actions): its details go, its shape stays.
@@ -119,7 +123,14 @@
     for (var j = 0; j < turn.e.length; j++) {
       if (turn.e[j].id === ce.id) { turn.e[j] = ce; return turn; }
     }
-    if (turn.e.length < EVENTS_KEPT) turn.e.push(ce);
+    // Full: the oldest finished tool gives way, so the last steps (and "Sent to chat") always show.
+    if (turn.e.length >= EVENTS_KEPT) {
+      var drop = -1;
+      for (var k = 0; k < turn.e.length && drop < 0; k++) if (turn.e[k].k === "t" && turn.e[k].s !== "r") drop = k;
+      if (drop < 0 || ce.k === "t") return turn;
+      turn.e.splice(drop, 1);
+    }
+    turn.e.push(ce);
     return turn;
   }
 

@@ -7992,16 +7992,18 @@
       var box = cardById(TRACE_ID);
       if (!box) return;
       var turn = window.BeeZillaTrace ? window.BeeZillaTrace.turnAt(traceData(box)) : null;
-      var to = turn && turn.to && cardById(turn.to) ? turn.to : CHAT_ID;
-      if (!cardById(to)) return;
+      // The card the shown command answered in; a chat on the board that has since been taken away
+      // gets no line at all (never one to the main Chat, where that command did not answer).
+      var to = turn && turn.to ? turn.to : CHAT_ID;
+      var there = !!cardById(to);
       var changed = false;
       state.links = state.links.filter(function (l) {
-        var stale = l.from === TRACE_ID && l.label === TRACE_LINE && l.to !== to;
+        var stale = l.from === TRACE_ID && l.label === TRACE_LINE && (l.to !== to || !there);
         if (stale) changed = true;
         return !stale;
       });
-      var has = state.links.some(function (l) { return l.from === TRACE_ID && l.to === to && l.label === TRACE_LINE; });
-      if (!has && link(TRACE_ID, to, null, null, true, TRACE_LINE)) changed = true;
+      var has = there && state.links.some(function (l) { return l.from === TRACE_ID && l.to === to && l.label === TRACE_LINE; });
+      if (there && !has && link(TRACE_ID, to, null, null, true, TRACE_LINE)) changed = true;
       if (changed) drawLinks();
     }
     function handleTrace(ev, target) {
@@ -8458,8 +8460,21 @@
       var stage = el("div", "wb-fpad-stage");
       stage.appendChild(cv);
       room.appendChild(stage);
-      box.appendChild(room);
-      var st = { c: c, colour: "#111111", size: 7, erase: false, history: [] };
+      // The sheet and what it should become side by side (one above the other on a narrow screen).
+      var padBody = el("div", "wb-picpad-body");
+      padBody.appendChild(room);
+      box.appendChild(padBody);
+      var st = { c: c, colour: "#111111", size: 7, erase: false, history: [], marks: 0 };
+      // The sheet as big as the room allows, kept square (the frame pad's own way).
+      function fitStage() {
+        var rw = room.clientWidth, rh = room.clientHeight;
+        if (!rw || !rh) return;
+        var k = Math.min(rw / cv.width, rh / cv.height);
+        stage.style.width = Math.floor(cv.width * k) + "px";
+        stage.style.height = Math.floor(cv.height * k) + "px";
+      }
+      st.fit = fitStage;
+      window.addEventListener("resize", fitStage);
       INK.forEach(function (col) {
         var b = el("button", "wb-sk-ink");
         b.type = "button";
@@ -8480,11 +8495,11 @@
       tools.appendChild(er);
       var un = el("button", "wb-sk-act", "Undo");
       un.type = "button";
-      un.addEventListener("click", function () { var last = st.history.pop(); if (last) g.putImageData(last, 0, 0); });
+      un.addEventListener("click", function () { var last = st.history.pop(); if (last) { g.putImageData(last, 0, 0); st.marks = Math.max(0, st.marks - 1); } });
       tools.appendChild(un);
       var cl = el("button", "wb-sk-act", "Clear");
       cl.type = "button";
-      cl.addEventListener("click", function () { keep(); g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height); });
+      cl.addEventListener("click", function () { keep(); g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height); st.marks = 0; });
       tools.appendChild(cl);
       function paint() {
         Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("wb-on", !st.erase && b.getAttribute("aria-label") === "Colour " + st.colour); });
@@ -8493,13 +8508,20 @@
       }
       paint();
       function keep() { try { st.history.push(g.getImageData(0, 0, cv.width, cv.height)); if (st.history.length > 30) st.history.shift(); } catch (_) { /* best effort */ } }
-      function at(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
+      function at(e) {
+        var r = cv.getBoundingClientRect();
+        if (!r.width || !r.height) return null;
+        return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height };
+      }
       var last = null;
       cv.addEventListener("pointerdown", function (e) {
         e.preventDefault();
+        var p0 = at(e);
+        if (!p0) return;
         keep();
+        st.marks++;
         try { cv.setPointerCapture(e.pointerId); } catch (_) { /* a pointer already lifted */ }
-        last = at(e);
+        last = p0;
         g.strokeStyle = st.erase ? "#ffffff" : st.colour;
         g.lineWidth = st.erase ? st.size * 3 : st.size;
         g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(last.x + 0.01, last.y); g.stroke();
@@ -8507,11 +8529,13 @@
       cv.addEventListener("pointermove", function (e) {
         if (!last) return;
         var p = at(e);
+        if (!p) return;
         g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke();
         last = p;
       });
       ["pointerup", "pointercancel"].forEach(function (t) { cv.addEventListener(t, function () { last = null; }); });
       var form = el("div", "wb-picform wb-picpad-form");
+      padBody.appendChild(form);
       var words = el("textarea");
       words.rows = 2;
       words.maxLength = 1000;
@@ -8533,11 +8557,18 @@
       var go = el("button", "wb-picgo", "Make it");
       go.type = "button";
       form.appendChild(go);
-      box.appendChild(form);
       go.addEventListener("click", function () {
+        var said = words.value.trim(), model = ms.value, aspect = as.value || "1:1";
+        // Nothing drawn: a blank sheet is not a drawing to finish. With words it is made from them.
+        if (!st.marks) {
+          if (!said) { warn.textContent = "Draw something first, or say what it should be."; return; }
+          closePicPad();
+          picForm[c.id] = { mode: "make", words: said, model: model, aspect: aspect, err: "" };
+          runPic(c);
+          return;
+        }
         var dataUrl;
         try { dataUrl = cv.toDataURL("image/png"); } catch (_) { warn.textContent = "The drawing couldn't be read."; return; }
-        var said = words.value.trim(), model = ms.value, aspect = as.value || "1:1";
         closePicPad();
         picForm[c.id] = { mode: "draw", words: said, model: model, aspect: aspect, err: "" };
         runPic(c, [dataUrl], { words: said, model: model, aspect: aspect });
@@ -8549,13 +8580,14 @@
       picPad = st;
       body.appendChild(box);
       box.tabIndex = -1;
-      requestAnimationFrame(function () { try { box.focus({ preventScroll: true }); } catch (_) { /* best effort */ } });
+      requestAnimationFrame(function () { fitStage(); try { box.focus({ preventScroll: true }); } catch (_) { /* best effort */ } });
     }
     function closePicPad() {
       if (!picPad) return;
       var st = picPad;
       picPad = null;
       document.removeEventListener("keydown", st.esc, true);
+      if (st.fit) window.removeEventListener("resize", st.fit);
       if (st.box && st.box.parentNode) st.box.parentNode.removeChild(st.box);
       var n = nodes[st.c.id];
       if (n) { try { n.focus({ preventScroll: true }); } catch (_) { /* gone */ } }

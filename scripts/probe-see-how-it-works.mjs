@@ -397,6 +397,18 @@ if (pad) {
   for (let i = 0; i < 12; i++) await page.mouse.move(pad.x + pad.w * (0.3 + i * 0.03), pad.y + pad.h * (0.3 + (i % 4) * 0.05));
   await page.mouse.up();
 }
+const sheet = await page.evaluate(() => {
+  const cv = document.querySelector(".wb-picpad canvas");
+  if (!cv) return null;
+  const r = cv.getBoundingClientRect();
+  const g = cv.getContext("2d");
+  const px = g.getImageData(0, 0, cv.width, cv.height).data;
+  let inked = 0;
+  for (let i = 0; i < px.length; i += 4 * 97) if (px[i] < 200 || px[i + 1] < 200 || px[i + 2] < 200) inked++;
+  return { w: Math.round(r.width), h: Math.round(r.height), inked };
+});
+check("Draw it opens a sheet big enough to draw on", sheet && sheet.w >= 240 && sheet.h >= 240, JSON.stringify(sheet));
+check("what is drawn is on the sheet", sheet && sheet.inked > 0, JSON.stringify(sheet));
 await shot("B5-draw-pad");
 await page.locator(".wb-picpad .wb-picform textarea").fill("a cosy cabin at night").catch(() => {});
 await page.locator(".wb-picpad .wb-picgo").click().catch(() => {});

@@ -175,7 +175,7 @@ async function main() {
 
   await (async () => {
     const evs = await collect(async () => { for (let i = 0; i < TRACE_MAX_STEPS + 20; i++) traceMark("step " + i); });
-    ok(`at most ${TRACE_MAX_STEPS} steps are drawn for one turn`, () => truthy(ids(evs, (e) => e.kind === "step") <= TRACE_MAX_STEPS && ids(evs, (e) => e.kind === "step") > 50));
+    ok(`at most ${TRACE_MAX_STEPS} steps are drawn for one turn`, () => truthy(ids(evs, (e) => e.kind === "step") <= TRACE_MAX_STEPS && ids(evs, (e) => e.kind === "step") > 30));
   })();
 
   ok("anything that looks like a secret comes out of the box's words", () => {
@@ -249,6 +249,23 @@ async function main() {
     const words = T.explain!(T.turnAt!(d)) as string;
     truthy(/The command: “weather\?”/.test(words) && /2\. Look it up on the web \[900 ms\]: needs live facts/.test(words), words);
     truthy(/tool Search the web \(web_search · “weather Austin”\)/.test(words) && /model x-ai\/grok-4\.7 served by OpenRouter in the cloud \[1\.2 s\] 900 tokens in, 40 out/.test(words), words);
+  });
+  ok("a full command: the oldest finished tool gives way, so Sent to chat still shows", () => {
+    const d = T.parse!("") as { t: Array<{ e: Array<Record<string, unknown>> }> };
+    for (let j = 0; j < 140; j++) T.add!(d, { turn: "t", id: "x" + j, kind: "tool", label: "act " + j, state: "done", at: j });
+    T.add!(d, { turn: "t", id: "out", kind: "output", label: "Sent to chat", state: "done", at: 999 });
+    const e = d.t[0]!.e;
+    eq(e.length, 140); eq(e[e.length - 1]!.id, "out"); truthy(!e.some((x) => x.id === "x0"), "the oldest tool gave way");
+  });
+  ok("trimming old commands keeps the box on the command being looked at", () => {
+    const d = T.parse!("") as { i: number; t: Array<{ id: string }> };
+    for (let k = 0; k < 12; k++) T.add!(d, { turn: "t" + k, id: "s0", kind: "chat", label: "Chat", detail: "Typed · “" + "x".repeat(200) + "”", state: "done", at: 0 });
+    for (let k = 0; k < 12; k++) for (let j = 1; j < 30; j++) T.add!(d, { turn: "t" + k, id: "s" + j, kind: "step", label: "step " + j, detail: "y".repeat(280), state: "done", at: j });
+    d.i = 9;
+    const looking = d.t[9]!.id;
+    T.text!(d);
+    truthy(d.t.length < 12, "old commands were trimmed");
+    truthy(d.i >= 0 && d.t[d.i]!.id === looking, `looking at ${looking}, shown ${d.i >= 0 && d.t[d.i] ? d.t[d.i]!.id : "newest"}`);
   });
   ok("models in words: maker from the id or the name", () => {
     eq(T.makerOf!("x-ai/grok-4.7"), "xAI"); eq(T.makerOf!("grok-4.7"), "xAI"); eq(T.makerOf!("z-ai/glm-5.3-flash"), "Z.ai");
