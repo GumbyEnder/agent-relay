@@ -86,6 +86,12 @@ const eqAt = cookie.indexOf("=");
 await context.addCookies([{ name: cookie.slice(0, eqAt), value: cookie.slice(eqAt + 1), domain: new URL(ORIGIN).hostname, path: "/", httpOnly: true, secure: ORIGIN.startsWith("https:"), sameSite: "Lax" }]);
 const page = await context.newPage();
 await page.route(/openpanel\.dev/, (r) => r.abort());
+// BZ_PROBE_FILES=1: the page's scripts and styles from this checkout, without a rebuild (quick checks).
+if (process.env.BZ_PROBE_FILES) {
+  for (const f of ["browse.js", "browse.css", "agents.js"]) {
+    await page.route(new RegExp(`/buzzy/${f.replace(".", "\\.")}(\\?|$)`), (r) => r.fulfill({ status: 200, contentType: f.endsWith(".js") ? "text/javascript" : "text/css", body: readFileSync(`public/buzzy/${f}`, "utf8") }));
+  }
+}
 const pageErrors = [];
 page.on("pageerror", (e) => { pageErrors.push(String(e).slice(0, 300)); });
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
@@ -98,7 +104,7 @@ await page.locator('#bzTabs [data-tab="scheduled"]').click();
 await page.waitForSelector(".bz-sched-bot", { timeout: 15000 }).catch(() => {});
 await page.waitForTimeout(500);
 const state = () => page.evaluate(() => ({
-  bots: [...document.querySelectorAll(".bz-sched-bot")].map((b) => ({ id: b.getAttribute("data-bot"), name: b.querySelector("span:not(.bz-sched-count)")?.textContent, on: b.getAttribute("aria-checked") === "true", n: b.querySelector(".bz-sched-count")?.textContent, face: !!b.querySelector("img, [data-bz-faces], .bzag-faces, svg") })),
+  bots: [...document.querySelectorAll(".bz-sched-bot")].map((b) => ({ id: b.getAttribute("data-bot"), name: (b.getAttribute("aria-label") || "").split(":")[0], on: b.getAttribute("aria-checked") === "true", n: b.querySelector(".bz-sched-count")?.textContent, face: !!b.querySelector("img, [data-bz-faces], .bzag-faces, svg") })),
   titles: [...document.querySelectorAll(".bz-sched-list .ob-item-title")].map((t) => t.textContent),
   empty: document.querySelector(".bz-sched-list .ob-empty")?.textContent || "",
 }));
@@ -151,6 +157,8 @@ await page.locator(".bz-sched-list [data-toggle]").first().click();
 await page.waitForTimeout(800);
 row = await page.evaluate(() => { const i = document.querySelector(".bz-sched-list .ob-item"); return i ? { sub: i.querySelector(".ob-item-sub").textContent, btn: i.querySelector("[data-toggle]").textContent } : null; });
 check("Turn back on turns it back on, with its next run", row && /next /.test(row.sub) && row.btn === "Pause", JSON.stringify(row));
+const facesAfter = await page.evaluate(() => [...document.querySelectorAll(".bz-sched-bot")].filter((b) => b.getAttribute("data-bot") !== "all").every((b) => !!b.querySelector("img, [data-bz-faces], .bzag-faces, svg")));
+check("the bots keep their faces after a pause", facesAfter);
 await shot("03-after-pause");
 
 // A phone: the row still fits, nothing scrolls sideways (the bot's panel put away first: on a
@@ -180,6 +188,21 @@ const lines = await page.evaluate(() => {
 console.log("      phone rows of places:", JSON.stringify(lines));
 check("on a phone the places take at most one more line than before", lines.withTab <= lines.without + 1, JSON.stringify(lines));
 await shot("04-phone");
+
+// A bot that is removed: its jobs still run, so they show under BeeZilla, never under no one.
+if (other) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await api("POST", "/api/buzzy/scheduled", { name: "Bunny tidy", prompt: "Tidy the board", cadence: "weekly", agentId: other.id });
+  const gone = await api("DELETE", `/api/buzzy/agents/${encodeURIComponent(other.id)}`);
+  await page.evaluate(() => { if (window.BeeZillaAgents && window.BeeZillaAgents.refresh) window.BeeZillaAgents.refresh(); });
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => window.bzBrowseSelect && window.bzBrowseSelect("scheduled"));
+  await page.waitForTimeout(800);
+  await page.locator('.bz-sched-bot[data-bot="bzilla"]').click().catch(() => {});
+  await page.waitForTimeout(400);
+  s = await state();
+  check("a removed bot's job shows under BeeZilla", gone.ok !== false && s.titles.includes("Bunny tidy") && !s.bots.some((b) => b.id === other.id), JSON.stringify({ gone, s }));
+}
 
 check("no page errors", pageErrors.length === 0, JSON.stringify(pageErrors.slice(0, 3)));
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");

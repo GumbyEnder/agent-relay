@@ -846,8 +846,10 @@
         if (!j || !Array.isArray(j.scheduled)) { listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn’t be loaded. Try again in a moment.</p>'; return; }
         var jobs = j.scheduled;
         var bots = [{ id: "bzilla", name: "BeeZilla" }].concat((A && A.list ? A.list() : []).map(function (a) { return { id: a.id, name: a.name }; }));
-        var whose = function (job) { return job.agent_id || "bzilla"; };
-        // A job whose bot was removed still shows, under BeeZilla's "All".
+        // A job whose bot was removed (it still runs) shows under BeeZilla, never under no one.
+        var whose = function (job) {
+          return job.agent_id && bots.some(function (b) { return b.id === job.agent_id; }) ? job.agent_id : "bzilla";
+        };
         var focus = A && A.focus ? A.focus() : null;
         var start = schedBot || (focus && focus.agent ? focus.agent.id : "bzilla");
         if (start !== "all" && !bots.some(function (b) { return b.id === start; })) start = "bzilla";
@@ -875,6 +877,7 @@
             chip.appendChild(count);
             botsEl.appendChild(chip);
           });
+          if (A && A.fillFaces) A.fillFaces(botsEl);
         }
         function paintList(pick) {
           var mine = pick === "all" ? jobs : jobs.filter(function (x) { return whose(x) === pick; });
@@ -922,7 +925,6 @@
           schedBot = pick;
           paintBots(pick);
           paintList(pick);
-          if (A && A.fillFaces) A.fillFaces(botsEl);
         }
         botsEl.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("[data-bot]") : null;
@@ -941,6 +943,8 @@
           if (again) again.focus();
         });
         show(start);
+      }).catch(function () {
+        if (current === "scheduled" && listEl.isConnected) listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn\u2019t be loaded. Try again in a moment.</p>';
       });
     },
   };

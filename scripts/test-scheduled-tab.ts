@@ -58,7 +58,7 @@ async function main() {
   check("the Scheduled tab sits right after History", /data-tab="history"[^\n]*\n\s*<button[^>]*data-tab="scheduled"[^>]*>Scheduled<\/button>/.test(talk));
   const browse = src("public/buzzy/browse.js");
   check("the tab lists the bots, with All bots, as a choice of one", /scheduled: function \(\)/.test(browse) && /role="radiogroup" aria-label="Whose scheduled tasks"/.test(browse) && /name: "All bots"/.test(browse));
-  check("a job with no bot is BeeZilla's", /return job\.agent_id \|\| "bzilla";/.test(browse));
+  check("a job with no bot, or a bot that was removed, is BeeZilla's", /return job\.agent_id && bots\.some\(function \(b\) \{ return b\.id === job\.agent_id; \}\) \? job\.agent_id : "bzilla";/.test(browse));
   check("it follows the bot picked on the left", /window\.addEventListener\("bz:agent"/.test(browse) && /new CustomEvent\("bz:agent"/.test(src("public/buzzy/agents.js")));
   check("deleting stays in the Planner, which asks first", !/method: "DELETE"/.test(browse.slice(browse.indexOf("scheduled: function"), browse.indexOf("scheduled: function") + 9000)));
 
