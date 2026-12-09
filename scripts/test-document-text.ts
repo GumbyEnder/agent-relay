@@ -153,6 +153,21 @@ async function main(): Promise<void> {
     (headXml.match(/Run /g) ?? []).length === 1 && /w:val="Heading1"/.test(headXml),
   );
 
+  // The title test runs on the shaped heading, and shaping keeps the backticks
+  // so a span can become a mono run. So a title written as `Build notes` must
+  // still be recognised as the title and print once, not a second heading
+  // carrying the ticks (#658).
+  const titleCode = await renderVersionDocx("Build notes", "# `Build notes`\n\nThen ship.");
+  const titleCodeZip = await JSZip.loadAsync(titleCode.ok ? titleCode.bytes! : new Uint8Array());
+  const titleCodeXml = (await titleCodeZip.file("word/document.xml")!.async("string")) ?? "";
+  check(
+    "a backticked title heading prints once, with no marker (#658)",
+    titleCode.ok &&
+      (titleCodeXml.match(/Build notes/g) ?? []).length === 1 &&
+      !titleCodeXml.includes("`"),
+    `${(titleCodeXml.match(/Build notes/g) ?? []).length} occurrence(s)`,
+  );
+
   // Bold around a code span is the shape a model writes for a command in a
   // sentence: the markers go, the mono run stays.
   const boldCode = await renderVersionDocx("Install", "# Install\n\nRun **`npm ci`** first.");
