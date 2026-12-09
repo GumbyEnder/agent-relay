@@ -334,8 +334,14 @@ const VIDEO_RECIPE_HINTS: Array<{ recipe: VideoAskRecipe; re: RegExp }> = [
   // artifact (render_infographic) — a one-page spec with fixed frames — not a
   // video. Only words that name the MOVING product start the chalkboard job, so
   // "make me an infographic" draws the page and "make me an animated infographic"
-  // still starts the video. Naming the recipe still works on its own.
-  { recipe: "explain-on-a-chalkboard", re: /\b(chalk[-\s]?board|whiteboard (animation|video)|(animated|animation|motion|video)\s+infographic)\b/i },
+  // still starts the video. Both word orders count: "infographic video" is the
+  // same order as "video infographic", and missing it sent the request to the
+  // narrated explainer AND reopened the draft gate (requestedDraft =
+  // !wantsVideo && isDraftRequest), so the reverse order drew a static page.
+  {
+    recipe: "explain-on-a-chalkboard",
+    re: /\b(chalk[-\s]?board|whiteboard (animation|video)|(animated|animation|motion|video)\s+infographic|infographic\s+(video|animation|animated))\b/i,
+  },
 ];
 
 /** A video noun that is not specific enough to name a recipe. */

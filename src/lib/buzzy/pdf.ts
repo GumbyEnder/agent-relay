@@ -179,6 +179,65 @@ function pdfColor(hex: string): string {
   return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)}`;
 }
 
+// ── text-anchor: the one SVG layout rule a PDF operator does not inherit ──
+//
+// PDF's text matrix always places the START of the string at x; SVG's
+// text-anchor="middle" places its CENTRE there. On a slide-layout column chart
+// the renderer anchors the bar values and the row labels in the middle of each
+// column, so replaying x as a left edge printed 3900 / 4050 / 4200 and Week 1-3
+// shifted right by half their own width — they sat on the right half of the bar.
+// The offset is half (middle) or all (end) of the advance width, so the widths
+// below are the real Helvetica and Helvetica-Bold AFM advances for the WinAnsi
+// base range (/1000 em), not a 0.53-per-char guess: a centring error of a couple
+// of points is exactly the kind of "looks nearly right" the owner circles.
+const HELV = [
+  // 32..126
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+  556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+const HELV_BOLD = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+  611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+/** Characters the renderer actually emits above 126 (dashes, ellipsis, quotes). */
+const HELV_EXTRA: Record<number, [number, number]> = {
+  0x2013: [556, 500], // –
+  0x2014: [1000, 1000], // —
+  0x2018: [222, 278], // ‘
+  0x2019: [222, 278], // ’
+  0x201c: [333, 500], // “
+  0x201d: [333, 500], // ”
+  0x2026: [1000, 1000], // …
+  0x2022: [350, 350], // •
+};
+
+/** Advance width of `text` in Helvetica (or Helvetica-Bold) at `size` points. */
+export function helveticaTextWidth(text: string, size: number, bold = false): number {
+  const table = bold ? HELV_BOLD : HELV;
+  let em = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (code >= 32 && code <= 126) em += table[code - 32]!;
+    else em += HELV_EXTRA[code]?.[bold ? 1 : 0] ?? 556;
+  }
+  return (em / 1000) * size;
+}
+
+/** The x shift a text-anchor asks for, given the string's own width. */
+export function textAnchorOffset(anchor: string | undefined, width: number): number {
+  if (anchor === "middle") return width / 2;
+  if (anchor === "end") return width;
+  return 0;
+}
+
 export function renderInfographicPdf(spec: InfographicSpec): Uint8Array {
   const frames = layoutInfographic(spec);
   const svg = renderInfographicSvg(spec);
@@ -209,12 +268,16 @@ export function renderInfographicPdf(spec: InfographicSpec): Uint8Array {
     if (![size, x, y].every(Number.isFinite)) continue;
     const text = unescapeXml(m[2]!);
     if (!text) continue;
-    const font = a["font-weight"] === "700" ? "/F2" : "/F1";
+    const bold = a["font-weight"] === "700";
+    const font = bold ? "/F2" : "/F1";
+    // A left-anchored label keeps its x exactly; only middle/end move, by the
+    // string's own advance width.
+    const startX = x - textAnchorOffset(a["text-anchor"], helveticaTextWidth(text, size, bold));
     ops.push(
       "BT",
       `${pdfColor(a.fill ?? "#000000")} rg`,
       `${font} ${size} Tf`,
-      `1 0 0 1 ${x} ${(height - y).toFixed(2)} Tm`,
+      `1 0 0 1 ${Number(startX.toFixed(2))} ${(height - y).toFixed(2)} Tm`,
       `(${escapePdfText(text)}) Tj`,
       "ET",
     );

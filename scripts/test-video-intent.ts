@@ -38,6 +38,9 @@ function expectTopic(label: string, message: string, want: string) {
 }
 
 console.log("starts a job — chalkboard, and infographics that say they move:");
+// The recipe matters as much as the yes: a video match also closes the draft
+// gate, so the reverse word order ("infographic video") that fell through to the
+// narrated explainer drew a static page instead of a moving one.
 for (const m of [
   "Make me a chalkboard video about photosynthesis",
   "explain the water cycle on a chalkboard",
@@ -45,7 +48,10 @@ for (const m of [
   "can you make an infographic video about our Q3 numbers?",
   "I want a whiteboard animation explaining compound interest",
   "make me an animated infographic about the water cycle",
-]) expect(JSON.stringify(m), isVideoRequest(m), true);
+  "make me a video infographic",
+  "make me an infographic video about our Q3 numbers",
+  "make an infographic animation",
+]) expectRecipe(JSON.stringify(m), m, "explain-on-a-chalkboard");
 
 console.log("starts a job — the other four recipes:");
 expectRecipe("paper-cut", "make me a paper-cut tips video about saving water", "ai-creator-tips-paper-cut");

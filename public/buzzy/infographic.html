@@ -92,6 +92,7 @@
           <button type="button" class="btn" id="dlPng">Download PNG</button>
           <a class="btn alt" id="dlSvg" href="#">Download SVG</a>
           <a class="btn alt" id="dlPdf" href="#">Download PDF</a>
+          <button type="button" class="btn alt" id="putOnBoard" title="Put this picture on the board of the conversation that made it">Put on the board</button>
           <button type="button" class="btn alt" id="save">Save this version</button>
         </div>
         <div class="note" id="note" role="status"></div>
@@ -319,8 +320,12 @@
     scheduleDraw();
   });
 
-  $("dlPng").addEventListener("click", function () {
-    if (!state.lastSvg) { note("Nothing has been drawn yet.", "bad"); return; }
+  // Rasterising lives in this page, not on the server: the production image has
+  // no rasteriser (that is why format=png refuses with png_in_page). The PNG
+  // download and the board card draw the SAME 2x canvas, so the picture that
+  // lands on the board is the picture the owner downloaded.
+  function rasterise(done) {
+    if (!state.lastSvg) { note("Nothing has been drawn yet.", "bad"); done(null); return; }
     var svg = new DOMParser().parseFromString(state.lastSvg, "image/svg+xml").documentElement;
     var w = Number(svg.getAttribute("width")) || 595;
     var h = Number(svg.getAttribute("height")) || 842;
@@ -335,18 +340,49 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(blobUrl);
-      canvas.toBlob(function (blob) {
-        if (!blob) { note("The PNG could not be made in this browser.", "bad"); return; }
-        var a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = (state.spec.title || "infographic").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) + ".png";
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      }, "image/png");
+      var url = "";
+      try { url = canvas.toDataURL("image/png"); } catch (e) { url = ""; }
+      if (!url) { note("The PNG could not be made in this browser.", "bad"); done(null); return; }
+      done(url);
     };
-    img.onerror = function () { URL.revokeObjectURL(blobUrl); note("The SVG could not be drawn into a PNG.", "bad"); };
+    img.onerror = function () { URL.revokeObjectURL(blobUrl); note("The SVG could not be drawn into a PNG.", "bad"); done(null); };
     img.src = blobUrl;
+  }
+
+  $("dlPng").addEventListener("click", function () {
+    rasterise(function (url) {
+      if (!url) return;
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = (state.spec.title || "infographic").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) + ".png";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { a.remove(); }, 1000);
+    });
+  });
+
+  // The board card (CR-52): the picture goes onto the board of the conversation
+  // that made it. The server files the PNG and writes the card, so the board the
+  // owner opens on another computer has it too.
+  $("putOnBoard").addEventListener("click", function () {
+    var btn = $("putOnBoard");
+    if (btn.disabled) return;
+    rasterise(function (url) {
+      if (!url) return;
+      btn.disabled = true;
+      note("Putting it on the board…");
+      call("POST", "/api/buzzy/documents/" + encodeURIComponent(state.docId) + "/card", { dataUrl: url }).then(function (r) {
+        btn.disabled = false;
+        if (!r.ok || !r.json || !r.json.ok) {
+          note((r.json && r.json.error) || "That did not go on the board — nothing was lost. Try again.", "bad");
+          return;
+        }
+        note(r.json.note || "On the board.", "good");
+      }).catch(function () {
+        btn.disabled = false;
+        note("The board could not be reached. The picture is still here — try again.", "bad");
+      });
+    });
   });
 
   $("save").addEventListener("click", function () {

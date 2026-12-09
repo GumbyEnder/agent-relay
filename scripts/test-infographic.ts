@@ -15,7 +15,7 @@ import {
   validateInfographicSpec,
   type InfographicSpec,
 } from "../src/lib/buzzy/infographic";
-import { renderInfographicPdf } from "../src/lib/buzzy/pdf";
+import { helveticaTextWidth, renderInfographicPdf, textAnchorOffset } from "../src/lib/buzzy/pdf";
 import { TOOL_POLICIES } from "../src/lib/buzzy/toolRegistry";
 
 let pass = 0;
@@ -482,6 +482,72 @@ await ok("the PDF marks an unvouched bar the way the page does", () => {
   includes(pdf, "3900", "the unvouched bar's own number was not drawn");
 });
 
+// ── text-anchor: the SVG rule PDF does not inherit ───────────────────
+// The slide-layout column chart centres its bar values and its row labels in the
+// middle of each column. The PDF used to place every <text> at its x as a left
+// edge, so 3900 / 4050 / 4200 and Week 1-3 were printed shifted right by half
+// their own width — on the right half of the bar. These two checks are the ones
+// that fail on 832babfc.
+await ok("Helvetica advance widths are the real AFM values, not a per-char guess", () => {
+  // 3900 in Helvetica-Bold 9pt: four 556/1000 digits.
+  truthy(Math.abs(helveticaTextWidth("3900", 9, true) - 20.016) < 0.001, "bold digits");
+  // Week 1 in Helvetica 9pt: W944 e556 e556 k500 space278 one556.
+  truthy(Math.abs(helveticaTextWidth("Week 1", 9, false) - 30.51) < 0.001, "mixed case + space");
+  truthy(Math.abs(helveticaTextWidth("—", 9, false) - 9) < 0.001, "em dash");
+  eq(textAnchorOffset(undefined, 20), 0, "start anchor");
+  eq(textAnchorOffset("start", 20), 0, "explicit start");
+  eq(textAnchorOffset("middle", 20), 10, "middle anchor");
+  eq(textAnchorOffset("end", 20), 20, "end anchor");
+});
+
+await ok("the PDF starts a text-anchor=middle label half a width left of its column", () => {
+  const one = spec({
+    layout: "slide",
+    charts: [
+      {
+        kind: "column",
+        title: "Weekly closes",
+        rows: [
+          { label: "Week 1", value: 3900 },
+          { label: "Week 2", value: 4050 },
+          { label: "Week 3", value: 4200 },
+        ],
+        source: "coinmarketcap.com",
+      },
+    ],
+  });
+  const svg = renderInfographicSvg(one);
+  const pdf = Buffer.from(renderInfographicPdf(one)).toString("latin1");
+  const checked: string[] = [];
+  for (const label of ["3900", "4050", "4200", "Week 1", "Week 2", "Week 3"]) {
+    const src = new RegExp(
+      `<text x="([\\d.]+)" y="[\\d.]+" text-anchor="middle"[^>]*>${label}</text>`,
+    ).exec(svg);
+    truthy(src, `${label}: not anchored in the middle in the SVG`);
+    const anchorX = Number(src![1]);
+    const bold = /font-weight="700"/.test(src![0]);
+    const tm = new RegExp(`1 0 0 1 ([\\d.-]+) [\\d.]+ Tm\\n\\(${label}\\) Tj`).exec(pdf);
+    truthy(tm, `${label}: no Tm for its Tj in the PDF`);
+    const pdfX = Number(tm![1]);
+    const want = anchorX - helveticaTextWidth(label, 9, bold) / 2;
+    truthy(
+      Math.abs(pdfX - want) < 0.02,
+      `${label}: PDF starts at ${pdfX}, wanted ${want.toFixed(2)} (anchor ${anchorX}, ${bold ? "bold" : "regular"})`,
+    );
+    checked.push(label);
+  }
+  eq(checked.length, 6, "labels checked");
+
+  // Control: a left-anchored label must NOT move. The chart title is the one
+  // string in this block with no anchor, and shifting everything would "fix"
+  // the columns while breaking every other layout.
+  const titleSvg = /<text x="([\d.]+)" y="[\d.]+"[^>]*>Weekly closes<\/text>/.exec(svg);
+  const titlePdf = /1 0 0 1 ([\d.-]+) [\d.]+ Tm\n\(Weekly closes\) Tj/.exec(pdf);
+  truthy(titleSvg && titlePdf, "chart title not found in both");
+  eq(Number(titlePdf![1]), Number(titleSvg![1]), "the left-anchored chart title moved");
+});
+
+
 // ── Wiring: the page, the tool and the route exist together ──────────
 await ok("render_infographic is registered on the same draft gate as the document", () => {
   const policy = TOOL_POLICIES.find((p) => p.name === "render_infographic");
@@ -497,6 +563,12 @@ await ok("the artifact page exists, is served, and builds no second renderer", (
   includes(pages, '"infographic"', "PAGES does not list the artifact page");
   includes(page, "/render", "the page does not use the server renderer");
   includes(page, "/edit", "the page does not save through the existing edit route");
+  // The board card: the page rasterises (there is no rasteriser on the server) and
+  // posts the PNG; the server files it and writes the card. Both halves must exist
+  // or the button is a dead end.
+  includes(page, "/card", "the page cannot put the picture on the board");
+  includes(page, 'id="putOnBoard"', "the board card has no control");
+  includes(page, "function rasterise", "the PNG is not made in one place");
   excludes(page.toLowerCase(), "new Function", "the page evaluates code");
   // No target=: nav.js soft-navigates same-origin links, and a new tab would
   // leave the mic behind (the Library-link lesson).

@@ -213,12 +213,25 @@ try {
   const cookie = await signIn();
   check("signed in via a magic link", Boolean(cookie));
 
+  // A conversation, the way the browser has one: talk.html always sends its session
+  // id, and the board is keyed by it. Without one the turn is a conversation with no
+  // name, which is why the board card could not find its board on the first run.
+  const sessRes = await fetch(`${BASE}/api/buzzy/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify({ fresh: true, title: "probe infographic" }),
+  });
+  const sess = await sessRes.json().catch(() => ({}));
+  const sessionId = String(sess.session?.id || "");
+  check("a conversation was created for the turn", Boolean(sessionId), JSON.stringify(sess).slice(0, 200));
+
   const chatRes = await fetch(`${BASE}/api/buzzy/chat`, {
     method: "POST",
     headers: { "content-type": "application/json", origin: BASE, cookie },
     body: JSON.stringify({
       message: "Go ahead and make me an infographic from these numbers: the spot price is 4200 and the month move is 6.4 percent. Use a poster.",
       attemptId: `probe-info-${Date.now().toString(36)}`,
+      sessionId,
     }),
   });
   const chat = await chatRes.json().catch(() => ({}));
@@ -310,6 +323,50 @@ try {
   const list = await listRes.json().catch(() => ({}));
   const row = (list.documents || []).find((d) => String(d.type || "") === "infographic");
   check("the Library listing carries it as an infographic", Boolean(row), JSON.stringify(list).slice(0, 300));
+
+  // 8. The board card (CR-52). The page rasterises its own SVG at 2x and posts the
+  // data URL; the server files the PNG and writes the card onto the board of the
+  // conversation. Here the PNG is a 1x1 pixel: the point of this leg is the wiring
+  // (asset + card + no duplicate), not the browser's canvas, which the page check
+  // covers by looking for the button and the rasteriser.
+  const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const postCard = (payload) => fetch(`${BASE}/api/buzzy/documents/${docId}/card`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify(payload),
+  }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }));
+
+  const noShot = await postCard({});
+  check("a card without a picture is refused", noShot.status === 400 && noShot.json.code === "bad_request", JSON.stringify(noShot).slice(0, 200));
+
+  const first = await postCard({ dataUrl: PIXEL });
+  const card = first.json.card || {};
+  check("the picture goes on the board as an image card",
+    first.status === 200 && first.json.ok === true && card.kind === "image" &&
+      String(card.url || "").startsWith("/api/buzzy/assets/") && Boolean(first.json.boardId),
+    JSON.stringify(first.json).slice(0, 300));
+
+  const boardId = String(first.json.boardId || "");
+  const readBoard = () => get(`/api/buzzy/whiteboards/${encodeURIComponent(boardId)}`, cookie)
+    .then((r) => { try { return JSON.parse(r.text); } catch { return {}; } });
+  const board1 = await readBoard();
+  const cards1 = (board1.board?.state?.cards || []).filter((c) => String(c.id) === String(card.id));
+  check("the board holds exactly that one card, with the picture's address",
+    board1.ok === true && cards1.length === 1 && String(cards1[0].url) === String(card.url) &&
+      String(cards1[0].title || "").length > 0,
+    JSON.stringify(cards1).slice(0, 300));
+
+  const second = await postCard({ dataUrl: PIXEL });
+  const board2 = await readBoard();
+  const cards2 = (board2.board?.state?.cards || []).filter((c) => String(c.id) === String(card.id));
+  check("pressing it twice refreshes one card, it does not stack copies",
+    second.status === 200 && cards2.length === 1 && Number(board2.board?.rev) > Number(board1.board?.rev),
+    `rev ${board1.board?.rev} -> ${board2.board?.rev}, copies ${cards2.length}`);
+
+  const asset = card.url ? await get(String(card.url), cookie) : { status: 0, type: "", bytes: [] };
+  check("the filed picture is served back as a PNG",
+    asset.status === 200 && /image\/png/.test(asset.type) && asset.bytes.length > 50,
+    `${asset.status} ${asset.type} ${asset.bytes.length}B`);
 } catch (err) {
   check("the probe ran", false, err.message);
 } finally {
