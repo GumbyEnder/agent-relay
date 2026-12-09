@@ -548,6 +548,36 @@ async function openSettings() {
   settingsWindowFor(`${runtimeBase}/buzzy/settings.html`);
 }
 
+/**
+ * Wait (bounded) for a window's current navigation to finish, and report where
+ * it ended up. Used after `loadURL` rejects with ERR_ABORTED: the abort means a
+ * NEWER navigation took over, and the only useful question left is whether that
+ * one rendered a document. Bounded because a page that never finishes loading
+ * must not hold the launch open any longer than the load itself already could.
+ */
+function waitForSettledDocument(win, timeoutMs) {
+  if (!win || win.isDestroyed()) return Promise.resolve({ ok: false, url: "" });
+  const contents = win.webContents;
+  if (!contents.isLoading()) return Promise.resolve({ ok: true, url: contents.getURL() });
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      contents.removeListener("did-finish-load", onLoad);
+      contents.removeListener("did-fail-load", onFail);
+      resolve({ ok, url: contents.getURL() });
+    };
+    const onLoad = () => finish(true);
+    const onFail = () => finish(false);
+    timer = setTimeout(() => finish(false), timeoutMs);
+    contents.once("did-finish-load", onLoad);
+    contents.once("did-fail-load", onFail);
+  });
+}
+
 async function createWindow() {
   console.log("[desktop] createWindow: starting runtime");
   const rt = await supervisor.start();
@@ -621,11 +651,41 @@ async function createWindow() {
     process.env.BZ_PROBE_URL ||
     (probePath ? `${base}${probePath}` : null) ||
     (probe ? `file://${join(dirname(fileURLToPath(import.meta.url)), "test-settings.html")}` : `${base}/buzzy/talk`);
+  // `loadURL` REJECTS with ERR_ABORTED (-3) whenever the page navigates itself
+  // before the load we asked for finishes. Talk does exactly that: its account
+  // gate sends a visitor whose session did not resolve to /buzzy/landing from an
+  // inline script, so the first navigation is superseded a few hundred ms in.
+  // That is a start on a different URL, not a failed install — 0.3.6 let the
+  // rejection reach the catch-all below and put a blocking "BeeZilla could not
+  // start" dialog in front of every launch (room 14529). Only a real failure may
+  // become that dialog; a superseded navigation is reported and waited out.
+  let loadAborted = null;
   const loaded = await Promise.race([
-    mainWindow.loadURL(target).then(() => true),
+    mainWindow
+      .loadURL(target)
+      .then(() => true)
+      .catch((err) => {
+        const text = String(err?.message ?? err);
+        if (err?.code === "ERR_ABORTED" || /ERR_ABORTED|\(-3\)/.test(text)) {
+          loadAborted = text;
+          return false;
+        }
+        throw err;
+      }),
     new Promise((r) => setTimeout(() => r(false), 30_000)),
   ]);
-  console.log(`[desktop] loadURL ${loaded ? "resolved" : "TIMED OUT"} ${target}`);
+  console.log(`[desktop] loadURL ${loaded ? "resolved" : loadAborted ? "superseded" : "TIMED OUT"} ${target}`);
+  if (loadAborted) {
+    // The superseding navigation is still in flight, so the window has no usable
+    // answer yet. Say where it actually ended up: a log that reads "superseded"
+    // and nothing else cannot be told apart from a window parked on a blank page.
+    const settled = await waitForSettledDocument(mainWindow, 10_000);
+    console.log(
+      `[desktop] the page navigated itself away from ${target} (${loadAborted}) — window now at ${
+        settled.url || "(no document)"
+      }${settled.ok ? "" : " (did not finish loading)"}`,
+    );
+  }
 
   // Headless smoke hook: render, capture what the user would see, exit. Lets CI
   // prove the window actually paints instead of only proving the process boots.
