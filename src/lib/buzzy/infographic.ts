@@ -112,6 +112,7 @@ const LIMITS = {
   source: 120,
 };
 
+// eslint-disable-next-line no-control-regex -- deliberate: a spec that carries a control byte is refused
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 function clean(value: unknown): string | null {

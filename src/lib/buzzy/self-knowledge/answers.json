@@ -297,11 +297,11 @@
   {
     "id": "sk-013",
     "q": "What file formats can I download?",
-    "a": "PDF, Word (.docx), Markdown (.md) and CSV, made from the exact version you pick.",
+    "a": "PDF, Word (.docx), Markdown (.md) and CSV, made from the exact version you pick. An infographic also downloads as SVG, or as a PNG made in the page.",
     "sources": [
       {
         "file": "src/lib/buzzy/chat.nitro.ts",
-        "symbol": "Try pdf, docx, md, or csv."
+        "symbol": "supported: infoSpec ? [\"svg\", \"pdf\", \"docx\", \"md\", \"csv\"]"
       }
     ],
     "surfaces": [

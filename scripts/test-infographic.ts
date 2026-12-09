@@ -16,6 +16,7 @@ import {
   type InfographicSpec,
 } from "../src/lib/buzzy/infographic";
 import { helveticaTextWidth, renderInfographicPdf, textAnchorOffset } from "../src/lib/buzzy/pdf";
+import { placeCard } from "../src/lib/buzzy/whiteboards";
 import { TOOL_POLICIES } from "../src/lib/buzzy/toolRegistry";
 
 let pass = 0;
@@ -547,6 +548,83 @@ await ok("the PDF starts a text-anchor=middle label half a width left of its col
   eq(Number(titlePdf![1]), Number(titleSvg![1]), "the left-anchored chart title moved");
 });
 
+
+// ── The board card: one press adds it, a second press refreshes it in place ──
+// Both of these were reported on the first cut of the button: the old card was
+// removed and the new one placed at the bottom (so a second press dragged a card the
+// owner had moved back down), and cleanWhiteboard() was handed { cards, links, view }
+// with no viewSet, which makes whiteboard.js re-fit the board on load and throw away
+// the owner's pan and zoom.
+const igCard = (id = "ig-abc123", over: Record<string, string | number | boolean> = {}) => ({
+  id,
+  kind: "image",
+  title: "Gold in October",
+  url: "/api/buzzy/assets/ast_1",
+  thumb: "/api/buzzy/assets/ast_1",
+  contentType: "image/png",
+  w: 420,
+  h: 594,
+  ...over,
+});
+function boardOf(raw: unknown, card: Record<string, string | number | boolean>, at?: { x?: unknown; y?: unknown }) {
+  const clean = placeCard(raw, card, at);
+  if (!clean.ok) throw new Error(`board refused: ${clean.error}`);
+  return clean.state;
+}
+
+await ok("a second press keeps the infographic where the owner put it", () => {
+  const board = {
+    v: 2 as const,
+    cards: [igCard("ig-abc123", { x: 900, y: 40 }), { id: "n1", kind: "note", title: "Elsewhere", x: 60, y: 900, w: 300, h: 200 }],
+    links: [],
+    view: { x: -120, y: 64, z: 1.7 },
+    viewSet: true as const,
+  };
+  const out = boardOf(board, igCard());
+  const mine = out.cards.filter((c) => c.id === "ig-abc123");
+  eq(mine.length, 1, "the card was copied instead of replaced");
+  eq([mine[0]!.x, mine[0]!.y], [900, 40], "the moved card was re-placed");
+  eq(out.cards.length, 2, "another card was lost");
+});
+
+await ok("a first press lands below what is already on the board", () => {
+  const board = { v: 2 as const, cards: [{ id: "n1", kind: "note", title: "Above", x: 60, y: 100, w: 300, h: 200 }], links: [], view: { x: 0, y: 0, z: 1 } };
+  const out = boardOf(board, igCard());
+  const mine = out.cards.find((c) => c.id === "ig-abc123")!;
+  eq([mine.x, mine.y], [80, 360], "the card did not go below the existing one");
+});
+
+await ok("an explicit position from the caller still wins", () => {
+  const board = { v: 2 as const, cards: [igCard("ig-abc123", { x: 900, y: 40 })], links: [], view: { x: 0, y: 0, z: 1 } };
+  const out = boardOf(board, igCard(), { x: 12, y: 34 });
+  const mine = out.cards.find((c) => c.id === "ig-abc123")!;
+  eq([mine.x, mine.y], [12, 34], "the asked-for position was ignored");
+});
+
+await ok("putting a picture on the board keeps the owner's pan and zoom", () => {
+  const board = {
+    v: 2 as const,
+    cards: [
+      { id: "n1", kind: "note", title: "Above", x: 60, y: 100, w: 300, h: 200 },
+      { id: "n2", kind: "note", title: "Beside", x: 400, y: 100, w: 300, h: 200 },
+    ],
+    links: [{ id: "l1", from: "n1", to: "n2" }],
+    view: { x: -120, y: 64, z: 1.7 },
+    viewSet: true as const,
+  };
+  const out = boardOf(board, igCard());
+  eq(out.view, { x: -120, y: 64, z: 1.7 }, "the view was reset");
+  eq(out.viewSet, true, "viewSet was dropped, so the board will re-fit on load");
+  eq(out.links.length, 1, "a line on the board was dropped");
+});
+
+// Control: a board that never set its view must not start claiming one now. Setting it
+// would tell whiteboard.js the view is deliberate, so a fresh board would open unfitted.
+await ok("a board that never set its view does not gain one", () => {
+  const board = { v: 2 as const, cards: [], links: [], view: { x: 0, y: 0, z: 1 } };
+  const out = boardOf(board, igCard());
+  eq(out.viewSet, undefined, "viewSet was invented on a board that had none");
+});
 
 // ── Wiring: the page, the tool and the route exist together ──────────
 await ok("render_infographic is registered on the same draft gate as the document", () => {

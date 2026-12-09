@@ -63,7 +63,7 @@ import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags"
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
-import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
+import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
@@ -4854,27 +4854,13 @@ export default defineEventHandler(async (event) => {
 
     // Place it below whatever is already there, and replace its own older copy in
     // place. Two attempts at most: the second one merges into the copy another
-    // computer saved, which is the only way this can lose a race.
+    // computer saved, which is the only way this can lose a race. placeCard keeps the
+    // existing card's x/y and the stored viewSet (see whiteboards.ts).
     let placedRev = 0;
     let placed = false;
     for (let attempt = 0; attempt < 2 && !placed; attempt++) {
       const current = await getWhiteboard(sql, user.id, boardId);
-      const state = current ? current.state : { v: 2 as const, cards: [] as Record<string, unknown>[], links: [], view: { x: 0, y: 0, z: 1 } };
-      const cards = state.cards.filter((c) => String((c as Record<string, unknown>).id ?? "") !== card.id);
-      let bottom = 80;
-      for (const c of cards) {
-        const y = Number((c as Record<string, unknown>).y ?? 0);
-        const ch = Number((c as Record<string, unknown>).h ?? 0);
-        bottom = Math.max(bottom, y + ch + 60);
-      }
-      const x = Number(body.x);
-      const y = Number(body.y);
-      cards.push({
-        ...card,
-        x: Number.isFinite(x) ? x : 80,
-        y: Number.isFinite(y) ? y : bottom,
-      });
-      const clean = cleanWhiteboard({ v: 2, cards, links: state.links ?? [], view: state.view ?? { x: 0, y: 0, z: 1 } });
+      const clean = placeCard(current ? current.state : null, card, { x: body.x, y: body.y });
       if (!clean.ok) {
         setResponseStatus(event, clean.status);
         return { error: clean.error, code: clean.code };
