@@ -343,9 +343,13 @@ const CLIP_WIDE =
   /\b(?:landscape|widescreen|horizontal|wide|cinematic)\s+(?=(?:video|clip|reel|animation)\b)|\b16\s*:\s*9\b|\bfor\s+youtube\b(?!\s+shorts)/gi;
 /** "a 10 second video", "6-second clip", "8s". */
 const CLIP_SECONDS = /\b(\d{1,2})[\s-]*(?:s|secs?|seconds?)\b(?:[\s-]*long)?/i;
-/** It starts from a picture: "turn this picture into a video", "a video from this photo". */
+/**
+ * It starts from a picture: "turn this picture into a video", "a video from this photo", "bring
+ * it to life". Only words that POINT at a picture count: "my photo booth", "the picture frame"
+ * and "my photo album" are things to film, not a picture to start from (DeepSeek's review).
+ */
 const FROM_PICTURE =
-  /\b(?:this|that|my|the|these|those|your)\s+(?:picture|image|photo|drawing|pic|painting|sketch|frame|one)s?\b|\b(?:turn|make|bring)\s+(?:this|that|it)\s+(?:into|to life)\b|\bfrom\s+(?:it|this|that)\b/i;
+  /\b(?:this|that|these|those)\s+(?:picture|image|photo|drawing|pic|painting|sketch|one)s?\b|\b(?:turn|make|bring)\s+(?:this|that|it|these|my|the)\b[^.?!]{0,40}?\b(?:into\s+(?:an?\s+)?(?:short\s+)?(?:video|clip|animation|movie)|to life)\b|\bfrom\s+(?:it|this|that)\b|\bfrom\s+(?:my|the|this|that)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\s*(?:$|[.,!?]|\bof\b|\bwith\b|\bwhere\b|\bthat\b)/i;
 
 /** Ordered: the first hint that matches wins, so specific phrases come first. */
 const VIDEO_RECIPE_HINTS: Array<{ recipe: VideoAskRecipe; re: RegExp }> = [
@@ -364,8 +368,11 @@ const VIDEO_NOUN = /\b(video|clip|reel|animation|explainer)\b/i;
 /** Verbs that make a sentence an order rather than a description. */
 const VIDEO_MAKE =
   /\b(make|create|generate|produce|build|render|film|shoot|give me|i want|i need|i'?d like|would like|can you (make|do|create)|can i (get|have)|(turn|bring) (this|that|it|these|my|the)( [\w'-]+){0,2} (into|to life))\b/i;
-/** "video of a fox in the snow", said on its own, is an order: the noun names what to make. */
-const VIDEO_LEAD_ORDER = /^\s*(?:an?\s+)?(?:short\s+|quick\s+)?(?:video|clip)\s+(?:of|showing)\s+\S/i;
+/**
+ * "video of a fox in the snow, please" is an order: the noun names what to make, and "please"
+ * asks for it. Without "please" it is a description ("A video of the crash went viral").
+ */
+const VIDEO_LEAD_ORDER = /^\s*(?:please[,\s]+)?(?:an?\s+)?(?:short\s+|quick\s+)?(?:video|clip)\s+(?:of|showing)\s+\S/i;
 
 /**
  * Recipe + topic, or null. The topic is what the person wants explained, with the
@@ -407,7 +414,7 @@ export function videoAsk(message: string): VideoAskResult | null {
   // Naming a recipe is an order on its own when the message is short: someone
   // typing "chalkboard video: photosynthesis" has already said everything.
   const recipeNamed = Boolean(hint) && (hasMake || m.length <= 120);
-  if (!recipeNamed && !(hasVideoNoun && hasMake) && !VIDEO_LEAD_ORDER.test(m)) return null;
+  if (!recipeNamed && !(hasVideoNoun && hasMake) && !(VIDEO_LEAD_ORDER.test(m) && /\bplease\b/i.test(m))) return null;
 
   // "make a video of X" with no recipe named is a video OF X: real footage (a
   // clip). Only words that ask for an explanation ("explain", "how to", "about
@@ -447,8 +454,10 @@ export function clipSceneFrom(message: string): string {
   t = t.replace(CLIP_TALL, " ").replace(CLIP_SQUARE, " ").replace(CLIP_WIDE, " ");
   t = t.replace(new RegExp(CLIP_SECONDS.source, "gi"), " ");
   // "turn this picture into a video (of it waving)": the picture is the start, not the scene.
-  t = t.replace(/\b(?:turn|make|bring)\s+(?:this|that|it|these)\s+(?:(?:picture|image|photo|drawing|pic|painting|sketch|one)\s+)?(?:into|to life(?:\s+(?:as|in))?)\s+(?:a|an)?\s*/gi, " ");
-  t = t.replace(/\b(?:from|using|with|of)\s+(?:this|that|my|the|these)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\b/gi, " ");
+  t = t.replace(/\b(?:turn|make|bring)\s+(?:this|that|it|these|my|the)\s+(?:(?:picture|image|photo|drawing|pic|painting|sketch|one)\s+)?(?:into|to life(?:\s+(?:as|in))?)\s+(?:a|an)?\s*/gi, " ");
+  // "from this photo", "of this picture" (pointing at it) — never "of my photo booth".
+  t = t.replace(/\b(?:from|using)\s+(?:this|that|my|the|these)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\b(?!\s+(?:booth|frame|album|shoot|studio|session|library|book))/gi, " ");
+  t = t.replace(/\b(?:of|with)\s+(?:this|that|these)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\b(?!\s+(?:booth|frame|album|shoot|studio|session|library|book))/gi, " ");
   // "… — make it a video", "… as a clip, please": the request at the END goes too.
   t = t.replace(/(?:[\s,;:–—-]+)(?:(?:please\s+)?(?:make|turn|do|render)\s+(?:it|this|that)\s+(?:into\s+)?(?:a|an)?|as\s+(?:a|an))\s*(?:short\s+)?(?:video|clip)s?\s*(?:please)?[\s.!?]*$/i, " ");
   t = t.replace(/[\s,]+please[\s.!?]*$/i, " ").replace(/\s+/g, " ").trim();
@@ -467,6 +476,10 @@ export function clipSceneFrom(message: string): string {
   scene = scene.replace(/^[\s:,–—-]+/, "").replace(/[\s.!?,]+$/, "").trim();
   // Nothing but scaffolding left ("turn this into a video"): no words of its own.
   if (!scene || /^(?:it|this|that|one|a|an|the|video|clip|me|please)$/i.test(scene)) return "";
+  // What it is FOR is not what it shows ("a video for my mom's birthday"), and words that still
+  // hold the request ("I need to film a video for my class") say nothing about a scene: BeeZilla
+  // asks what it should show rather than paying for a guess (DeepSeek's review).
+  if (/^(?:for|to|from)\b/i.test(scene) || /\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene)) return "";
   return scene.slice(0, 600);
 }
 

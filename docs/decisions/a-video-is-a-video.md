@@ -54,6 +54,15 @@ prices). One flat daily cap covers every video, footage or explainer (`videoDail
 6615). The chat provider BeeZilla uses (Nous) has no video models, so real video needs its own
 key: `BZ_CLIP_KEY` (or an OpenRouter chat key, which is borrowed automatically).
 
+**Outside review:** DeepSeek V4.1 Flash (another company's model) reviewed the first version and
+found 13 real problems, all fixed: a picture the pointer merely rested on could become the first
+frame of an unrelated video; "A video of the crash went viral." started a paid video; requests with
+no scene ("a video for my mom's birthday") were sent as one; ordinary nouns ("my photo booth") read
+as "start from a picture"; one busy answer from the provider stopped the wait; a made-but-unfetched
+video was called uncharged and didn't count; redirects could read back an internal address; a
+multi-part host name could receive the key; the file was only kept while a page was open; the daily
+cap could be raced; songs saved as .mp4 showed as videos; and two wordings were wrong.
+
 **In the code:** `src/lib/buzzy/clip.ts` (the client, prompt and request body),
 `src/lib/buzzy/intent.ts` (`videoAsk`, `clipSceneFrom`), the video pre-pass and `generate_video`
 in `src/lib/buzzy/server.ts`, `POST`/`GET /api/buzzy/video` and the byte ranges in

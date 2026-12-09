@@ -273,19 +273,27 @@ function authHeaders(json: boolean): Record<string, string> {
   return h;
 }
 
-/** The key only goes to the provider's own host (or a subdomain of it). */
+/**
+ * The key only goes to the provider's own host, or a host under it ("eu.openrouter.ai" for
+ * "openrouter.ai"), on the same port, over https (plain http only on this machine, for tests).
+ * Never a guessed "root" of the base host: "attacker.co.uk" is not under "video.example.co.uk".
+ */
 export function sameProvider(url: string, base = clipBase()): boolean {
-  const u = hostOf(url);
-  const b = hostOf(base);
-  if (!u || !b) return false;
+  let u: URL;
+  let b: URL;
   try {
-    if (new URL(url).protocol !== "https:" && !/^(127\.0\.0\.1|localhost)$/.test(u)) return false;
+    u = new URL(url);
+    b = new URL(base);
   } catch {
     return false;
   }
-  if (u === b) return true;
-  const root = b.split(".").slice(-2).join(".");
-  return root.includes(".") && (u === root || u.endsWith("." + root));
+  const uh = u.hostname.toLowerCase();
+  const bh = b.hostname.toLowerCase();
+  if (!uh || !bh) return false;
+  const local = /^(127\.0\.0\.1|localhost)$/.test(uh);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return false;
+  if (u.port !== b.port) return false;
+  return uh === bh || uh.endsWith("." + bh);
 }
 
 /** A sentence for the person; the provider's own words stay out of logs. */
@@ -420,7 +428,7 @@ export async function readClip(providerId: string): Promise<ClipRead | ClipFailu
     return { ok: false, code: "unreachable", retryable: true, error: `Could not reach the video maker: ${(e as Error).message.slice(0, 120)}` };
   }
   const text = await res.text().catch(() => "");
-  if (res.status === 404) return { ok: true, state: "failed", message: "The video maker has no such job any more." };
+  if (res.status === 404) return { ok: false, code: "no_such_job", retryable: true, error: "The video maker has no such job (yet)." };
   if (!res.ok) {
     const f = explain(res.status, text);
     return { ...f, retryable: f.retryable || res.status >= 500 };
@@ -438,16 +446,45 @@ export async function readClip(providerId: string): Promise<ClipRead | ClipFailu
 export async function fetchClip(contentUrl: string): Promise<{ ok: true; bytes: Buffer; contentType: string } | ClipFailure> {
   if (!clipConfigured()) return { ok: false, code: "not_configured", error: "Real video isn't switched on here yet." };
   if (!sameProvider(contentUrl)) return { ok: false, code: "bad_url", error: "The finished video is somewhere BeeZilla won't fetch from." };
-  let res: Response;
-  try {
-    res = await fetch(contentUrl, { headers: authHeaders(false), redirect: "follow", signal: AbortSignal.timeout(180_000) });
-  } catch (e) {
-    return { ok: false, code: "unreachable", retryable: true, error: `Could not fetch the finished video: ${(e as Error).message.slice(0, 120)}` };
+  // Redirects are followed by hand, and only to the provider itself: the file is stored in the
+  // person's Library, so a redirect elsewhere (an internal address) must never be read back.
+  let res: Response | null = null;
+  let url = contentUrl;
+  for (let hop = 0; hop < 4; hop += 1) {
+    try {
+      res = await fetch(url, { headers: authHeaders(false), redirect: "manual", signal: AbortSignal.timeout(180_000) });
+    } catch (e) {
+      return { ok: false, code: "unreachable", retryable: true, error: `Could not fetch the finished video: ${(e as Error).message.slice(0, 120)}` };
+    }
+    if (res.status < 300 || res.status >= 400) break;
+    const next = res.headers.get("location") || "";
+    let resolved = "";
+    try {
+      resolved = new URL(next, url).toString();
+    } catch {
+      resolved = "";
+    }
+    if (!resolved || !sameProvider(resolved)) {
+      return { ok: false, code: "bad_url", error: "The video maker sent the finished video somewhere BeeZilla won't fetch from." };
+    }
+    url = resolved;
+    res = null;
   }
-  if (res.status === 409) return { ok: false, code: "not_ready", retryable: true, error: "The video is almost ready." };
+  if (!res) return { ok: false, code: "bad_url", error: "The video maker kept sending the finished video somewhere else." };
+  // Made, but not handed over yet (a 409; a 404 from a region that hasn't caught up).
+  if (res.status === 409 || res.status === 404) {
+    return { ok: false, code: "not_ready", retryable: true, error: "The video is almost ready." };
+  }
   if (!res.ok) {
-    const f = explain(res.status, await res.text().catch(() => ""));
-    return { ...f, retryable: f.retryable || res.status >= 500 };
+    await res.text().catch(() => "");
+    return {
+      ok: false,
+      code: res.status === 410 ? "gone" : "fetch_failed",
+      retryable: res.status === 429 || res.status >= 500,
+      error: res.status === 410
+        ? "The video was made, but the video maker no longer has the file."
+        : "The video was made, but BeeZilla couldn't fetch it from the video maker.",
+    };
   }
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.byteLength < 1024) return { ok: false, code: "empty", error: "The video maker sent back an empty file." };

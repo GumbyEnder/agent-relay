@@ -27,6 +27,12 @@ Both share `buzzy_video_jobs` (ownership; recipe `clip` for footage), the flat d
 poll route `GET /api/buzzy/video/<id>` and the Library. A clip's finished file is kept once and
 the row's `message` says which (`asset:<id>`), so a later poll never asks the provider again.
 `POST /api/buzzy/video { prompt, pictureId?, aspect?, seconds? }` starts one from the Idea Board.
+The server follows every clip it starts to its end and keeps the file (`followClipJob`), so it
+reaches the Library even when the page that asked was closed; after a restart the followers start
+again when the person's files are next listed (`resumeClipJobs`). The day's slot is reserved
+before the provider is asked (`createClipJob`), so two tabs or a double press can't race past the
+cap. A video that was made but couldn't be fetched is `lost`: it still counts (the provider
+charged for it) and is never called uncharged.
 Unset, a video request is answered in one sentence ("real video isn't switched on here yet"),
 never with an explainer in its place.
 
