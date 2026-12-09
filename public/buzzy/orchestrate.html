@@ -208,8 +208,14 @@
        squeezed into a 168px + 1fr + 300px row on a 390px screen (CR-13: Import
        clipped, gear over the canvas, "valid" fragment, cramped inspector). */
     main { grid-template-columns: 1fr; grid-template-rows: auto minmax(360px, auto) auto; }
-    #palette { display: flex; align-items: center; gap: 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
+    #palette { display: flex; align-items: center; gap: 8px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
     #palette h2, #palette .hint { display: none; }
+    /* The node cards are built into #palList, and #palette being a flex row was not
+       enough: #palList was still a plain block, so the cards stacked VERTICALLY inside
+       the one flex child and the strip was as tall as the whole node list (or, under a
+       fixed page height, crushed to 38–52px with one middle card visible and the first
+       nodes above it — PR #683 hold on a phone). The list itself has to be the row. */
+    #palList { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
     .pal-item { margin-bottom: 0; flex: 0 0 auto; }
     #side { border-left: 0; border-top: 1px solid var(--line); grid-template-columns: 1fr; grid-template-rows: auto auto; }
     #inspector, #issues { max-height: 260px; }

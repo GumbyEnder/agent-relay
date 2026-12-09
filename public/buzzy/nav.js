@@ -642,14 +642,29 @@
       // at this card: class on, chrome still there. This sheet is excluded from that
       // rewrite by id (#bz-chrome-css), so it is the one place these rules work.
       "html.bz-focus{--bz-chrome-h:0px !important}",
-      "html.bz-focus body{height:100vh;min-height:100vh;overflow:hidden}",
+      // A DESKTOP can be one screen: the page gets the whole window instead of the band
+      // under the chrome, and body is the frame. body > #bzPage outranks a page's own
+      // `#bzPage` rule, so the correction has to be this specific.
+      //
+      // A PHONE cannot, and must not be locked. Both workspace pages stack their own
+      // tools above the canvas at phone widths (Orchestrate's palette strip, inspector
+      // and problems; Sketch's tool rows, canvas and Create bar), so the page is taller
+      // than the screen by design and the document is the scroller. `height:100vh` +
+      // `overflow:hidden` there did not just hide the overflow: the grid crushed the
+      // palette to a 38–52px strip (one middle card, the first nodes above it) and
+      // clipped Sketch's canvas at y≈713 with Create at y≈1153, 350px below an 800px
+      // viewport and unreachable because nothing could scroll (buzzygrok, PR #683 hold,
+      // 9 Dec 2026, three widths). So the lock is scoped to desktop, and at phone widths
+      // the page is min-height 100svh with the document scrolling — exactly the layout
+      // the pages already have outside full screen.
+      "@media (min-width:901px){html.bz-focus body{height:100vh;min-height:100vh;overflow:hidden}" +
+        "html.bz-focus body > #bzPage{height:100vh;min-height:0;max-height:100vh}}",
+      "@media (max-width:900px){html.bz-focus body{height:auto;min-height:100svh;overflow:visible}" +
+        "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible}}",
       "html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
         "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
         "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
         "html.bz-focus .bz-dropstrip,html.bz-focus .bz-totop{display:none !important}",
-      // The page gets the whole window instead of the band under the chrome. body > #bzPage
-      // outranks a page's own `#bzPage` rule, so the correction has to be this specific.
-      "html.bz-focus body > #bzPage{height:100vh;min-height:0;max-height:100vh}",
       "html.bz-focus #bzPage > footer:not(:has(button,input,select,textarea))," +
         "html.bz-focus body > footer{display:none !important}",
     ].join("");

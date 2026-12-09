@@ -244,6 +244,142 @@ for (const name of ["sketch", "orchestrate"]) {
   await ctx.close();
 }
 
+/* ── 4. phone widths: full screen must not clip the page's own tools ──────── */
+/**
+ * A phone stacks the page's own tools above the canvas, so the page is meant to be
+ * taller than the screen and the document is the scroller. Full screen may hide the
+ * SITE chrome; it may not lock the page to one screen. Before the fix the lock did
+ * exactly that: Orchestrate's palette was crushed to 38–52px (one middle card, the
+ * first nodes above it), and Sketch's canvas sat at y≈713 with Create at y≈1153 —
+ * 350px below an 800px viewport with nothing able to scroll (buzzygrok, PR #683 hold).
+ */
+const PHONE_READ = () => {
+  const view = (el) => {
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), w: Math.round(b.width), h: Math.round(b.height) };
+  };
+  const doc = (el) => {
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { top: Math.round(b.top + window.scrollY), bottom: Math.round(b.bottom + window.scrollY), h: Math.round(b.height) };
+  };
+  const disp = (el) => (el ? getComputedStyle(el).display : "absent");
+  const page = document.getElementById("bzPage");
+  const pal = document.getElementById("palette");
+  const cards = Array.from(document.querySelectorAll(".pal-item"));
+  const board = document.getElementById("board");
+  const toggle = document.querySelector("[data-bz-fullscreen-toggle]");
+  return {
+    cls: document.documentElement.className,
+    fs: document.documentElement.getAttribute("data-bz-fs"),
+    header: disp(document.querySelector("header.bz-chrome-head")),
+    head: disp(document.getElementById("bzHead")),
+    dock: disp(document.getElementById("bzDock")),
+    bodyOverflow: getComputedStyle(document.body).overflow,
+    bodyHeight: getComputedStyle(document.body).height,
+    pageHeight: page ? getComputedStyle(page).height : null,
+    innerH: window.innerHeight,
+    scrollH: document.documentElement.scrollHeight,
+    scrollY: Math.round(window.scrollY),
+    page: doc(page),
+    palette: pal
+      ? { ...doc(pal), display: getComputedStyle(pal).display, clientW: pal.clientWidth, scrollW: pal.scrollWidth }
+      : null,
+    cards: cards.length
+      ? {
+          n: cards.length,
+          rowSpread:
+            Math.max(...cards.map((c) => Math.round(c.getBoundingClientRect().top))) -
+            Math.min(...cards.map((c) => Math.round(c.getBoundingClientRect().top))),
+          first: doc(cards[0]),
+          last: doc(cards[cards.length - 1]),
+          firstView: view(cards[0]),
+        }
+      : null,
+    canvasWrap: doc(document.getElementById("canvasWrap")),
+    board:
+      board && board.tagName === "CANVAS"
+        ? { ...doc(board), cssW: board.clientWidth, cssH: board.clientHeight, w: board.width, h: board.height, dpr: devicePixelRatio }
+        : null,
+    work: doc(document.getElementById("work")),
+    toggle: toggle ? { ...doc(toggle), view: view(toggle) } : null,
+  };
+};
+
+/** Scroll an element into view like a thumb would, then report where it landed. */
+async function reveal(page, selector) {
+  return await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    el.scrollIntoView({ block: "center", inline: "nearest" });
+    const b = el.getBoundingClientRect();
+    return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), onScreen: b.bottom > 0 && b.top < window.innerHeight };
+  }, selector);
+}
+
+for (const name of ["orchestrate", "sketch"]) {
+  for (const width of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const tag = name + "@" + width + " full screen";
+    console.log("\n" + name + " " + width + "x800 — full screen on a phone");
+
+    await page.goto(BASE + "/buzzy/" + name, { waitUntil: "networkidle" });
+    await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await settle(page, 200);
+    await page.click("[data-bz-fullscreen-toggle]");
+    await settle(page, 600);
+    const s = await page.evaluate(PHONE_READ);
+
+    check(tag + ": the class is on and the site chrome is hidden", s.cls.indexOf("bz-focus") >= 0 && s.header === "none" && s.head === "none", "class=" + s.cls + " header=" + s.header + " head=" + s.head);
+    check(tag + ": the page is not locked to one screen (body can scroll)", s.bodyOverflow !== "hidden", "body overflow=" + s.bodyOverflow + " height=" + s.bodyHeight);
+    check(tag + ": the page grows past the phone screen instead of clipping", s.scrollH > s.innerH && s.pageHeight !== s.innerH + "px", "scrollH=" + s.scrollH + " pageH=" + s.pageHeight + " innerH=" + s.innerH);
+    const scrolled = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return Math.round(window.scrollY); });
+    await settle(page, 200);
+    check(tag + ": the document really scrolls", scrolled > 0, "scrollY=" + scrolled);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await settle(page, 200);
+
+    if (name === "orchestrate") {
+      check(tag + ": the palette is a usable strip, not a crushed column", s.palette && s.palette.h >= 40 && s.palette.h <= 120 && s.palette.display === "flex", JSON.stringify(s.palette));
+      check(tag + ": the node cards sit on ONE row", s.cards && s.cards.n >= 10 && s.cards.rowSpread <= 2, s.cards ? "n=" + s.cards.n + " rowSpread=" + s.cards.rowSpread + "px" : "no cards");
+      check(tag + ": the strip scrolls sideways to every node", s.palette && s.palette.scrollW > s.palette.clientW, s.palette ? "scrollW=" + s.palette.scrollW + " clientW=" + s.palette.clientW : "no palette");
+      const firstCard = await page.evaluate(() => {
+        const pal = document.getElementById("palette");
+        const card = document.querySelector(".pal-item");
+        pal.scrollLeft = 0;
+        const a = card.getBoundingClientRect();
+        const p = pal.getBoundingClientRect();
+        return { cardLeft: Math.round(a.left), palLeft: Math.round(p.left), cardH: Math.round(a.height), onRow: a.bottom > p.top && a.top < p.bottom };
+      });
+      check(tag + ": the FIRST node is on the strip, not scrolled above it", firstCard.cardLeft >= firstCard.palLeft - 1 && firstCard.onRow && firstCard.cardH >= 40, JSON.stringify(firstCard));
+      const pal = await reveal(page, "#palette");
+      check(tag + ": the palette strip can be scrolled back into view", pal && pal.onScreen && pal.h >= 40, JSON.stringify(pal));
+      const canvas = await reveal(page, "#canvasWrap");
+      check(tag + ": the canvas is reachable and keeps its floor", canvas && canvas.onScreen && canvas.h >= 240, JSON.stringify(canvas));
+      const insp = await reveal(page, "#inspector");
+      check(tag + ": the inspector is reachable", insp && insp.onScreen && insp.h >= 40, JSON.stringify(insp));
+    } else {
+      const board = await reveal(page, "#board");
+      check(tag + ": the drawing canvas is reachable", board && board.onScreen && board.h >= 200, JSON.stringify(board));
+      const create = await reveal(page, "#create");
+      check(tag + ": the Create bar is reachable", create && create.onScreen && create.h >= 20, JSON.stringify(create));
+      const b = await page.evaluate(() => { const c = document.getElementById("board"); return { w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight, dpr: devicePixelRatio }; });
+      check(tag + ": the canvas backing store still follows its box", near(b.w, Math.round(b.cssW * b.dpr), 3) && near(b.h, Math.round(b.cssH * b.dpr), 3), JSON.stringify(b));
+    }
+
+    const back = await reveal(page, "[data-bz-fullscreen-toggle]");
+    check(tag + ": the way out is still on screen", back && back.onScreen && back.h > 0, JSON.stringify(back));
+    await page.screenshot({ path: join(SHOTS, "phone-" + name + "-" + width + ".png") });
+    check(tag + ": no page errors", errors.length === 0, errors.join(" | "));
+    await ctx.close();
+  }
+}
+
 await browser.close();
 console.log("\n" + (fails.length ? fails.length + " FAILED" : pass + " passed") + "  (screenshots in " + SHOTS + ")");
 if (fails.length) {

@@ -247,6 +247,18 @@ for (const sel of ["#bzChromeHead", "#bzHead", "#bzDock", "#bzFeedback", ".bz-to
 }
 check("nav.css does not carry a copy (it would be rewritten into a dead selector)", NAV_CSS.includes("bz-focus") === false);
 check("nav.js gives the page the whole window", NAV_JS.includes("html.bz-focus body > #bzPage"));
+// A phone STACKS the page's own tools above the canvas (Orchestrate's palette strip,
+// inspector and problems; Sketch's tool rows, canvas and Create bar), so the page is
+// taller than the screen by design. Locking it to 100vh there crushed the palette to
+// 38–52px and put Sketch's canvas and Create bar past the fold with nothing able to
+// scroll (PR #683 hold, 9 Dec 2026). The lock is desktop-only; a phone page grows and
+// the document scrolls, exactly as it does outside full screen.
+check("nav.js locks the page to the window at desktop widths only", NAV_JS.includes("@media (min-width:901px){html.bz-focus body{height:100vh"));
+check("nav.js lets a phone page grow and scroll in focus mode", NAV_JS.includes("@media (max-width:900px){html.bz-focus body{height:auto;min-height:100svh;overflow:visible}"));
+check("nav.js does not cap the phone page's height", NAV_JS.includes("html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible}"));
+// The strip is only a strip if the LIST is the row: #palette was already a flex row,
+// but its cards live in #palList, which stayed a block and stacked them vertically.
+check("orchestrate's phone palette list is a row, not a stack", PAGES.orchestrate.includes("#palList { display: flex"));
 check("nav.js keeps a footer that is a toolbar", NAV_JS.includes("footer:not(:has(button,input,select,textarea))"));
 check("nav.js loads fullscreen.js for a soft hop", /loadFullscreen\(\);\s*\n\s*companyControl/.test(NAV_JS));
 
