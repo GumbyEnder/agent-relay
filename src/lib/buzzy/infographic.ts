@@ -10,11 +10,13 @@
  * emitter and a canvas raster at 2x all agree on proportions.
  *
  * The number rule is CR-41's, enforced here rather than asked for in the prompt:
- * a stat's figure must appear in something the turn actually read — a fetched
- * page body, the owner's own words, a file they handed over, or a tool result.
+ * a figure must appear in something the turn actually read — a fetched page
+ * body, the owner's own words, a file they handed over, or a tool result.
  * A figure nobody vouches for is rendered with an "example" chip and gets NO
- * Source line. `figureKey` from replyGuards.ts is reused, not re-implemented, so
- * "$48,544.53" and "48544.53" remain one figure here too.
+ * Source line. That applies to a chart row every bit as much as to a stat: one
+ * unread bar makes the chart's Source line a lie, so the source goes and the
+ * unvouched row carries the chip. `figureKey` from replyGuards.ts is reused, not
+ * re-implemented, so "$48,544.53" and "48544.53" remain one figure here too.
  */
 
 import { figureKey } from "./replyGuards";
@@ -31,10 +33,17 @@ export interface InfographicStat {
   example?: boolean;
 }
 
+export interface InfographicChartRow {
+  label: string;
+  value: number;
+  /** True when the row's figure could not be grounded. Set by checkInfographicNumbers. */
+  example?: boolean;
+}
+
 export interface InfographicChart {
   kind: "bar" | "column";
   title: string;
-  rows: Array<{ label: string; value: number }>;
+  rows: InfographicChartRow[];
   source?: string;
 }
 
@@ -199,7 +208,7 @@ export function validateInfographicSpec(
       if (c.rows.length < minRows || c.rows.length > maxRows) {
         return { ok: false, error: `chart.rows must contain ${minRows} to ${maxRows} entries` };
       }
-      const rows: Array<{ label: string; value: number }> = [];
+      const rows: InfographicChartRow[] = [];
       for (const r of c.rows) {
         if (!r || typeof r !== "object" || Array.isArray(r)) return { ok: false, error: "chart row is not an object" };
         const ro = r as Record<string, unknown>;
@@ -209,7 +218,9 @@ export function validateInfographicSpec(
         const numeric = typeof ro.value === "number" ? ro.value : typeof ro.value === "string" ? Number(ro.value.trim()) : NaN;
         if (!Number.isFinite(numeric)) return { ok: false, error: "chart row value must be a finite number" };
         if (numeric < 0) return { ok: false, error: "chart row value must not be negative" };
-        rows.push({ label: rowLabel, value: numeric });
+        const row: InfographicChartRow = { label: rowLabel, value: numeric };
+        if (ro.example === true) row.example = true;
+        rows.push(row);
       }
       // A chart whose bars are all zero has no shape to draw, and drawing it
       // anyway reads as "we measured nothing and said nothing about it".
@@ -286,8 +297,10 @@ function pageKey(url: string): string {
  * Demote every figure the turn cannot vouch for, and drop every source it did
  * not open. Returns a NEW spec; the input is not mutated.
  *
- * Two independent questions, because they fail differently:
- *  - is the figure in something the turn read?  → otherwise: example chip, no source
+ * Three independent questions, because they fail differently:
+ *  - is a stat's figure in something the turn read?  → otherwise: example chip, no source
+ *  - is a chart row's figure in something the turn read? → otherwise: row chip, and
+ *    the chart loses its Source line (one unread bar makes the attribution false)
  *  - is the named page one of the pages it opened? → otherwise: source dropped
  */
 export function checkInfographicNumbers(spec: InfographicSpec, sources: GroundingSources = {}): GroundingReport {
@@ -322,8 +335,22 @@ export function checkInfographicNumbers(spec: InfographicSpec, sources: Groundin
   });
 
   const charts = spec.charts?.map((chart) => {
-    const next: InfographicChart = { kind: chart.kind, title: chart.title, rows: chart.rows.map((r) => ({ ...r })) };
-    if (sourceOpened(chart.source) && chart.source) {
+    // A bar is a drawn figure, so it is grounded on exactly the stat rule. Its
+    // label is prose and stays untouched.
+    const rows: InfographicChartRow[] = chart.rows.map((row) => {
+      const key = figureKey(String(row.value));
+      const grounded = key !== null && keys.has(key);
+      if (!grounded) demoted.push(`${chart.title}: ${row.label}`);
+      const next: InfographicChartRow = { label: row.label, value: row.value };
+      if (!grounded || row.example === true) next.example = true;
+      return next;
+    });
+    // The chart names a source only when the page was opened AND every bar is
+    // vouched for. Partial grounding is not one chart half-sourced; it is a
+    // picture whose Source line would vouch for rows the turn never read.
+    const everyRowVouched = rows.every((row) => row.example !== true);
+    const next: InfographicChart = { kind: chart.kind, title: chart.title, rows };
+    if (everyRowVouched && sourceOpened(chart.source) && chart.source) {
       next.source = chart.source;
       keptSources.push(chart.source);
     }
@@ -586,8 +613,11 @@ function chartBlock(chart: InfographicChart, frame: FrameRect): string {
     `<text x="${frame.x + pad}" y="${round2(frame.y + pad + 11)}" font-family="Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="${INK}">${esc(chart.title)}</text>`,
   );
   const max = Math.max(...chart.rows.map((r) => r.value));
+  // Any unvouched row claims the footer space, because that is where its chip
+  // goes in place of a Source line.
+  const hasExample = chart.rows.some((r) => r.example === true);
   const bodyY = frame.y + pad + 20;
-  const bodyH = frame.h - pad * 2 - 20 - (chart.source ? 12 : 0);
+  const bodyH = frame.h - pad * 2 - 20 - (chart.source || hasExample ? 12 : 0);
   const n = chart.rows.length;
 
   if (chart.kind === "bar") {
@@ -605,7 +635,7 @@ function chartBlock(chart: InfographicChart, frame: FrameRect): string {
       const w = max > 0 ? Math.max(2, (row.value / max) * trackW) : 0;
       parts.push(`<rect x="${round2(trackX)}" y="${round2(centerY - 6)}" width="${round2(w)}" height="12" rx="3" fill="${ACCENT}" />`);
       parts.push(
-        `<text x="${round2(trackX + trackW + 4)}" y="${round2(centerY + 4)}" font-family="Helvetica,Arial,sans-serif" font-size="10" font-weight="700" fill="${INK}">${esc(formatValue(row.value))}</text>`,
+        `<text x="${round2(trackX + trackW + 4)}" y="${round2(centerY + 4)}" font-family="Helvetica,Arial,sans-serif" font-size="10" font-weight="700" fill="${row.example ? WARN : INK}">${esc(formatValue(row.value))}</text>`,
       );
     });
   } else {
@@ -617,7 +647,7 @@ function chartBlock(chart: InfographicChart, frame: FrameRect): string {
       const w = colW * 0.7;
       parts.push(`<rect x="${round2(x)}" y="${round2(baseY - h)}" width="${round2(w)}" height="${round2(h)}" rx="3" fill="${ACCENT}" />`);
       parts.push(
-        `<text x="${round2(x + w / 2)}" y="${round2(baseY - h - 4)}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="9" font-weight="700" fill="${INK}">${esc(formatValue(row.value))}</text>`,
+        `<text x="${round2(x + w / 2)}" y="${round2(baseY - h - 4)}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="9" font-weight="700" fill="${row.example ? WARN : INK}">${esc(formatValue(row.value))}</text>`,
       );
       parts.push(
         `<text x="${round2(x + w / 2)}" y="${round2(baseY + 11)}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="9" fill="${MUTED}">${esc(row.label.slice(0, 12))}</text>`,
@@ -627,6 +657,12 @@ function chartBlock(chart: InfographicChart, frame: FrameRect): string {
   if (chart.source) {
     parts.push(
       `<text x="${frame.x + pad}" y="${round2(frame.y + frame.h - pad)}" font-family="Helvetica,Arial,sans-serif" font-size="9" fill="${MUTED}">${esc(chart.source)}</text>`,
+    );
+  } else if (hasExample) {
+    // The same words an unsourced stat gets, in the same place a Source line
+    // would sit: the chart does not get to imply attribution it cannot support.
+    parts.push(
+      `<text x="${frame.x + pad}" y="${round2(frame.y + frame.h - pad)}" font-family="Helvetica,Arial,sans-serif" font-size="9" fill="${WARN}">example — not sourced</text>`,
     );
   }
   return parts.join("");
@@ -784,8 +820,11 @@ export function infographicToText(spec: InfographicSpec): string {
   if (spec.charts?.length) {
     lines.push("");
     for (const chart of spec.charts) {
-      lines.push(`## ${chart.title}`);
-      for (const row of chart.rows) lines.push(`- ${row.label}: ${formatValue(row.value)}`);
+      lines.push(`## ${chart.title}${chart.source ? ` (source: ${chart.source})` : ""}`);
+      for (const row of chart.rows) {
+        const suffix = row.example ? " (example, not sourced)" : "";
+        lines.push(`- ${row.label}: ${formatValue(row.value)}${suffix}`);
+      }
     }
   }
   lines.push("");

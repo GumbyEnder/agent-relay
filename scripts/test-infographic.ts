@@ -326,7 +326,7 @@ const readPages = [
 ];
 
 await ok("a figure the turn read keeps its number and its source", () => {
-  const one = spec({ stats: [{ label: "Spot price", value: "$4,200", unit: "USD/oz", source: "coinmarketcap.com" }, ...spec().stats.slice(1, 2), { label: "Volume", value: "95000" }] });
+  const one = spec({ charts: undefined, stats: [{ label: "Spot price", value: "$4,200", unit: "USD/oz", source: "coinmarketcap.com" }, ...spec().stats.slice(1, 2), { label: "Volume", value: "95000" }] });
   const r = checkInfographicNumbers(one, { readPages });
   eq(r.demoted, [], "nothing should be demoted");
   eq(r.spec.stats[0].source, "coinmarketcap.com");
@@ -346,7 +346,7 @@ await ok("a page the turn did not open is dropped, and the figure is demoted", (
 
 await ok("$95,000 in the body vouches for 95000 in a stat (one normaliser)", () => {
   const body = [{ url: "https://example.com/x", text: "The round closed at $95,000 per seat." }];
-  const one = spec({ stats: [{ label: "Seat price", value: "95000", source: "example.com" }, ...spec().stats.slice(0, 2)] });
+  const one = spec({ charts: undefined, stats: [{ label: "Seat price", value: "95000", source: "example.com" }, ...spec().stats.slice(0, 2)] });
   const r = checkInfographicNumbers(one, { readPages: body });
   truthy(!r.demoted.includes("Seat price"), "95,000 vs 95000 did not match");
   eq(r.spec.stats[0].example, undefined);
@@ -367,6 +367,7 @@ await ok("a figure in the search-results block is not a source", () => {
 
 await ok("the owner's own words count, and a file they gave counts", () => {
   const one = spec({
+    charts: undefined,
     stats: [
       { label: "Budget", value: "48000" },
       { label: "Rate", value: "145" },
@@ -380,16 +381,53 @@ await ok("the owner's own words count, and a file they gave counts", () => {
   eq(r.demoted, [], "owner/file figures not grounded");
 });
 
-await ok("a chart keeps a source only when that page was opened", () => {
-  const one = spec({ layout: "slide" });
-  const kept = checkInfographicNumbers(one, { readPages });
-  eq(kept.spec.charts?.[0].source, "coinmarketcap.com", "read page's chart source dropped");
-  const dropped = checkInfographicNumbers(spec({ charts: [{ ...spec().charts![0], source: "bloomberg.com" }] }), { readPages });
-  eq(dropped.spec.charts?.[0].source, undefined, "unread chart source kept");
+await ok("a chart row the turn did not read drops the chart's source and marks the row", () => {
+  // The exact shape that passed before: rows 3900 and 4050, and a page that only
+  // states $4,200, 6.4% and 95000. The chart used to print coinmarketcap.com for
+  // rows the turn never saw.
+  const r = checkInfographicNumbers(spec(), { readPages });
+  const chart = r.spec.charts![0];
+  eq(chart.source, undefined, "chart kept a source while rows 3900/4050 were unread");
+  eq(chart.rows.map((row) => row.example), [true, true, undefined], "row example flags");
+  truthy(r.demoted.includes("Weekly closes: Week 1"), "Week 1 not reported demoted");
+  truthy(r.demoted.includes("Weekly closes: Week 2"), "Week 2 not reported demoted");
+  truthy(!r.demoted.includes("Weekly closes: Week 3"), "Week 3 is in the body but was demoted");
+  const svg = renderInfographicSvg(r.spec);
+  // One chip for the chart, one for the unread $1.2B stat; the grounded $4,200
+  // and 6.4% stats keep their source.
+  eq((svg.match(/example — not sourced/g) ?? []).length, 2, "chart did not carry the example chip");
+});
+
+await ok("a chart keeps a source only when every row value is vouched for and the page was opened", () => {
+  const body = [
+    {
+      url: "https://coinmarketcap.com/currencies/bitcoin/",
+      text: "Weekly closes were 3900, 4050 and $4,200 an ounce.",
+    },
+  ];
+  const one = spec();
+  const r = checkInfographicNumbers(one, { readPages: body });
+  eq(r.spec.charts?.[0].source, "coinmarketcap.com", "fully grounded chart lost its source");
+  eq(r.spec.charts?.[0].rows.map((row) => row.example), [undefined, undefined, undefined], "grounded rows chipped");
+  truthy(!r.demoted.some((d) => d.startsWith("Weekly closes")), "grounded chart rows were demoted");
+
+  // One row missing: the page was opened, but the source still goes, because a
+  // chart may not attribute a bar the turn never read.
+  const missing = checkInfographicNumbers(one, {
+    readPages: [{ url: "https://coinmarketcap.com/currencies/bitcoin/", text: "Weekly closes were 3900 and 4050." }],
+  });
+  eq(missing.spec.charts?.[0].source, undefined, "chart kept its source with one unvouched row");
+  eq(missing.spec.charts?.[0].rows.map((row) => row.example === true), [false, false, true], "only the ungrounded row should be chipped");
+
+  // Every row vouched from the owner's words, but the named page was never
+  // opened: the numbers stay, the Source line does not.
+  const notOpened = checkInfographicNumbers(one, { ownerText: "closes were 3900, 4050 and 4200" });
+  eq(notOpened.spec.charts?.[0].source, undefined, "chart kept a source for a page the turn did not open");
+  eq(notOpened.spec.charts?.[0].rows.map((row) => row.example), [undefined, undefined, undefined], "grounded rows chipped");
 });
 
 await ok("nothing sourced → the strip says so instead of staying blank", () => {
-  const one = spec({ stats: spec().stats.map((s) => ({ label: s.label, value: s.value })) });
+  const one = spec({ charts: undefined, stats: spec().stats.map((s) => ({ label: s.label, value: s.value })) });
   const r = checkInfographicNumbers(one, {});
   eq(r.demoted.length, 3, "all three should be demoted");
   includes(renderInfographicSvg(r.spec), "No sourced figures on this page");
@@ -410,6 +448,9 @@ await ok("canonical text carries every stat, its source and the example mark", (
   includes(text, "Spot price: $4,200 USD/oz (source: coinmarketcap.com)");
   includes(text, "ETF inflow: $1.2B (example, not sourced)");
   includes(text, "## Weekly closes");
+  includes(text, "- Week 1: 3900 (example, not sourced)");
+  includes(text, "- Week 2: 4050 (example, not sourced)");
+  includes(text, "- Week 3: 4200");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
