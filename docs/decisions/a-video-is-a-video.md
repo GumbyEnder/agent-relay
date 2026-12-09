@@ -82,6 +82,17 @@ video was called uncharged and didn't count; redirects could read back an intern
 multi-part host name could receive the key; the file was only kept while a page was open; the daily
 cap could be raced; songs saved as .mp4 showed as videos; and two wordings were wrong.
 
+**Outside review of the board half:** DeepSeek V4.1 Flash found 16 more problems, all fixed: a late
+"done" from Talk's own check for an earlier take could overwrite a newer take; a start's answer
+arriving after Undo could land on the wrong take; a take cut off before it got its job stayed
+"making" for ever; a Talk video made from a picture lost the picture on the board and showed made-up
+words as the person's; every video card (an uploaded file too) became a video maker; "At night, a
+fox …" read as a change and "slow it down" didn't; a late-seen step left its chat saying "making";
+a card taken away came back; a failed take showed the take before as if it were the new one; Stop
+while the microphone was being asked for could leave it recording, as could a redraw or taking the
+chat away; the follower gave up after 40 seconds offline; a finished take rewrote another take's
+answer; a refused video left no card; a recorder that failed kept the microphone open.
+
 **In the code:** `src/lib/buzzy/clip.ts` (the client, prompt and request body),
 `src/lib/buzzy/intent.ts` (`videoAsk`, `clipSceneFrom`), the video pre-pass and `generate_video`
 in `src/lib/buzzy/server.ts`, `POST`/`GET /api/buzzy/video` and the byte ranges in
@@ -90,8 +101,8 @@ and the Videos filter in `public/buzzy/browse.js`. Guarded by `scripts/test-real
 `npm run test:video`) and the browser check `scripts/probe-real-video.mjs` with the stand-in
 video maker `scripts/standin-clip-provider.mjs`. The board: `public/buzzy/whiteboard.js` ("A video
 made on the board", `flow` for Talk's videos, `dictateInto`), `whiteboard.css` (`.wb-vscreen`);
-browser check `scripts/probe-video-on-the-board.mjs` (35 checks; run the server with
-`BZ_VIDEO_DAILY_LIMIT=20`, it makes seven videos).
+browser check `scripts/probe-video-on-the-board.mjs` (49 checks; run the server with
+`BZ_VIDEO_DAILY_LIMIT=30`, it makes about a dozen videos).
 
 **Supersedes:** the default in `videoAsk` ("make a video about X" with no recipe named → the
 narrated explainer), written when the kit was the only video maker.

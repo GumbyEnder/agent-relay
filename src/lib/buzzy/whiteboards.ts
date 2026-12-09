@@ -109,6 +109,9 @@ const CARD_FIELDS: Record<string, Field> = {
   // A card's own colour (owner 2026-12-08: "You should be able to change the card color on each
   // card"). Only a #rrggbb colour is kept.
   color: { kind: "text", max: 7 },
+  // A video card that makes its own video (owner 2026-12-08: the Video tool's Make a video, or a
+  // real video asked for in Talk): a chat joined to it says what it shows. An uploaded video is not.
+  maker: { kind: "flag" },
 };
 
 export type WhiteboardCard = Record<string, string | number | boolean>;
@@ -248,7 +251,9 @@ export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
           const k = fo.k === "image" || fo.k === "audio" ? fo.k : "file";
           return { u: fileLink(fo.u), t: text(fo.t, 120), k };
         }).filter((y) => y.u);
-        return { q: text(o.q, 1200), a: text(o.a, 4000), f };
+        // The real video an exchange started ("clip-…", clip.ts), so only its own answer is updated.
+        const j = /^clip-[A-Za-z0-9._:-]{1,160}$/.test(String(o.j ?? "")) ? String(o.j) : undefined;
+        return j ? { q: text(o.q, 1200), a: text(o.a, 4000), f, j } : { q: text(o.q, 1200), a: text(o.a, 4000), f };
       });
       const s = SESSION_ID.test(String(j.s ?? "")) ? String(j.s) : undefined;
       card.chat = JSON.stringify({ v: 1, s, m });

@@ -71,6 +71,9 @@ function check(name, cond, detail = "") {
 }
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
+// Every video job the page asks about, in order (the board's follower and Talk's own check).
+const polled = [];
+page.on("request", (r) => { const m = /\/api\/buzzy\/video\/(clip-[A-Za-z0-9._:-]+)/.exec(r.url()); if (m && !polled.includes(m[1])) polled.push(m[1]); });
 const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-${name}.png` }); };
 const clipLog = () => (CLIP_LOG && existsSync(CLIP_LOG) ? readFileSync(CLIP_LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const postsSince = (n) => clipLog().slice(n).filter((r) => r.method === "POST" && r.path === "/api/v1/videos");
@@ -291,7 +294,7 @@ await page.waitForFunction((n) => document.querySelectorAll(".wb-world > .wb-car
 await page.waitForTimeout(1500);
 const fAsks = await askCards();
 const fVids = await videoCards();
-const fChat = fAsks.find((a) => a.q[0] === "a fox jumping into the snow");
+const fChat = fAsks.find((a) => a.q[0] === "make a video of a fox jumping into the snow");
 check("F. Talk's video is a card on the board", fVids.length === vidsBefore + 1, JSON.stringify(fVids));
 check("F. …with its words on a chat joined to it", fAsks.length === asksBefore + 1 && fChat && fChat.video, JSON.stringify(fAsks));
 check("F. …and no 'Video maker' step card", await page.evaluate(() => ![...document.querySelectorAll(".wb-world > .wb-card.wb-k-skill")].some((n) => /Video maker/.test(n.textContent))), "a Video maker card is on the board");
@@ -300,7 +303,7 @@ check("F. …which fills in when it is done", await waitVideoDone(fNew.id, 90000
 check("F. the maker was asked once for it", postsSince(before).length === 1 && String(postsSince(before)[0].body.prompt).startsWith("a fox jumping into the snow."), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
 check("F. …with no picture (the one the pointer rested on is not used)", postsSince(before).length === 1 && !postsSince(before)[0].body.frame_images, JSON.stringify(postsSince(before).map((p) => p.body)));
 await page.waitForTimeout(1200);
-const fDone = (await askCards()).find((a) => a.q[0] === "a fox jumping into the snow");
+const fDone = (await askCards()).find((a) => a.q[0] === "make a video of a fox jumping into the snow");
 check("F. its chat says it is done", fDone && /^Done/.test(fDone.a[0] || ""), JSON.stringify(fDone));
 const fCard = (await videoCards()).find((v) => v.id === fNew.id);
 check("F. the finished card is named after what it shows, with no 'making' words left on it", fCard && /A fox jumping into the snow/.test(fCard.text) && !/Making/.test(fCard.text) && !/clip-\d{4}/.test(fCard.text), JSON.stringify(fCard));
@@ -331,10 +334,125 @@ const gNew = gAsks.find((a) => !a.q.length);
 check("G. a line out of a video card makes a chat for that video", gAsks.length === asksG + 1 && gNew && gNew.video && gNew.placeholder === "What should the video show?", JSON.stringify(gAsks));
 await shot("G-line-out");
 
+// ── I. What DeepSeek's review found (each now holds) ─────────────────────────
+// I1. A late "done" from Talk's own check for the FIRST take never lands on the card's new take.
+const foxChatId = (await askCards()).find((a) => a.q[0] === "make a video of a fox jumping into the snow").id;
+const jobA = polled.find((j) => j) && polled[polled.length - 1];
+const urlA = (await videoCards()).find((v) => v.id === fNew.id).src;
+before = clipLog().length;
+await page.locator(`.wb-card[data-id="${foxChatId}"] .wb-ask-in`).fill("make it at night");
+await page.locator(`.wb-card[data-id="${foxChatId}"] .wb-ask-in`).press("Enter");
+await page.waitForFunction((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n && n.classList.contains("wb-s-running"); }, fNew.id, { timeout: 10000 }).catch(() => {});
+await page.waitForTimeout(1500);
+await page.evaluate(({ jobA, urlA }) => window.BeeZillaWhiteboard.current().flow({ kind: "output", id: "out:video:" + jobA, title: "clip-old.mp4", state: "done", url: String(urlA || "").split("#")[0], contentType: "video/mp4", detail: "" }), { jobA, urlA });
+await page.waitForTimeout(600);
+const i1 = (await videoCards()).find((v) => v.id === fNew.id);
+const i1chat = (await askCards()).find((a) => a.id === foxChatId);
+check("I1. a late 'done' for the first take leaves the new take running", Boolean(jobA) && i1 && i1.running && /^Making it/.test(i1chat.a[i1chat.a.length - 1] || ""), JSON.stringify({ jobA, i1, a: i1chat && i1chat.a }));
+check("I1. …and the new take still finishes", await waitVideoDone(fNew.id, 60000));
+const i1after = (await askCards()).find((a) => a.id === foxChatId);
+check("I1. …each exchange says its own take is done", i1after.a.length === 2 && i1after.a.every((x) => /^Done/.test(x)), JSON.stringify(i1after.a));
+
+// I2. "At night, a fox crosses the road" is a new scene, not a change to the last one.
+before = clipLog().length;
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).fill("At night, a fox crosses the road");
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).press("Enter");
+await page.waitForTimeout(1500);
+// (This card has the moon picture joined since D, so its prompt starts from the picture.)
+check("I2. a sentence that opens with a time is a new scene", postsSince(before).length === 1 && /: At night, a fox crosses the road\./.test(String(postsSince(before)[0].body.prompt)) && !/Change:/.test(String(postsSince(before)[0].body.prompt)), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
+await waitVideoDone(vid2 || vid, 60000);
+
+// I3. A take that fails shows the take before, labelled as such, and Try again.
+await page.route("**/api/buzzy/video", (route) => route.request().method() === "POST"
+  ? route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "The video maker answered 500.", code: "provider_error" }) })
+  : route.continue());
+const i3id = vid2 || vid;                      // the squirrel's video card, and its chat
+const i3chat = { id: chatId };
+await page.locator(`.wb-card[data-id="${i3chat.id}"] .wb-ask-in`).fill("make it slower");
+await page.locator(`.wb-card[data-id="${i3chat.id}"] .wb-ask-in`).press("Enter");
+await page.waitForTimeout(1200);
+const i3 = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { failed: n.classList.contains("wb-s-failed"), before: (n.querySelector(".wb-vbefore") || {}).textContent || "", err: (n.querySelector(".wb-err") || {}).textContent || "", go: (n.querySelector(".wb-vgo") || {}).textContent || "" } : null; }, i3id);
+check("I3. a failed take says why, shows the take before as that, and offers Try again", i3 && i3.failed && i3.before === "The take before" && /answered 500/.test(i3.err) && /Try again/.test(i3.go), JSON.stringify(i3));
+await page.unroute("**/api/buzzy/video");
+
+// I4. A start that never got its job (the page went away mid-start) says so, and Try again works.
+let hang = null;
+await page.route("**/api/buzzy/video", (route) => {
+  if (route.request().method() !== "POST") return route.continue();
+  hang = route;   // never answered
+});
+await page.locator(`.wb-card[data-id="${i3chat.id}"] .wb-ask-in`).fill("a heron standing in a pond");
+await page.locator(`.wb-card[data-id="${i3chat.id}"] .wb-ask-in`).press("Enter");
+await page.waitForTimeout(2500);   // running, and saved that way
+await page.unroute("**/api/buzzy/video");
+await page.reload({ waitUntil: "domcontentloaded" });
+await page.waitForSelector("#chatInput", { timeout: 30000 });
+await page.waitForTimeout(1200);
+await page.evaluate((id) => window.bzOpenSession && window.bzOpenSession({ id }), mainSession);
+await page.waitForTimeout(1500);
+await openBoard();
+await page.waitForTimeout(800);
+const i4 = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { failed: n.classList.contains("wb-s-failed"), running: n.classList.contains("wb-s-running"), err: (n.querySelector(".wb-err") || {}).textContent || "", go: (n.querySelector(".wb-vgo") || {}).textContent || "" } : null; }, i3id);
+check("I4. a start cut off by a reload is not stuck: it says so and offers Try again", i4 && i4.failed && !i4.running && /didn't finish starting|Couldn't reach BeeZilla/.test(i4.err) && /Try again/.test(i4.go), JSON.stringify(i4));
+before = clipLog().length;
+await page.locator(`.wb-card[data-id="${i3id}"] .wb-vgo`).click();
+await page.waitForTimeout(1500);
+check("I4. …and Try again makes it", postsSince(before).length === 1 && /: a heron standing in a pond\./.test(String(postsSince(before)[0].body.prompt)), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
+check("I4. …and it finishes", await waitVideoDone(i3id, 60000));
+// A card saved while starting, whose page went away before its job came back (no answer at all):
+// opened again, it is not left "making" for ever.
+const stuck = await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({ kind: "video", title: "A stuck start", maker: true, state: "running", body: "a stuck start" }).id);
+await page.waitForTimeout(800);
+const i4c = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { failed: n.classList.contains("wb-s-failed"), err: (n.querySelector(".wb-err") || {}).textContent || "", go: (n.querySelector(".wb-vgo") || {}).textContent || "" } : null; }, stuck);
+check("I4. a card left 'starting' with no job says it didn't finish starting, with Try again", i4c && i4c.failed && /didn't finish starting/.test(i4c.err) && /Try again/.test(i4c.go), JSON.stringify(i4c));
+void hang;
+
+// I5. A chat joined to an uploaded video file asks about it; it never makes a video.
+const upload = await page.evaluate(async (src) => {
+  const b = await fetch(String(src).split("#")[0], { credentials: "same-origin" }).then((r) => r.blob());
+  const r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "video/webm", "x-bz-path": "my-holiday.webm" }, body: new Blob([await b.arrayBuffer(), new Uint8Array([1])], { type: "video/webm" }) });
+  const j = await r.json();
+  const c = window.BeeZillaWhiteboard.current().addCard({ kind: "video", title: "my-holiday.webm", url: "/api/buzzy/assets/" + j.id, contentType: "video/webm" });
+  return { id: c.id };
+}, (await videoCards()).find((v) => v.src).src);
+await page.waitForTimeout(600);
+const up = page.locator(`.wb-card[data-id="${upload.id}"]`);
+await page.locator(".wb-canvas").press("Shift+Digit1").catch(() => {});
+await page.waitForTimeout(600);
+await up.hover();
+const upPort = await up.locator(".wb-port").boundingBox();
+const upSpot = await page.evaluate(({ x, y }) => {
+  for (let dx = 120; dx < 600; dx += 40) for (let dy = -200; dy < 300; dy += 40) {
+    const e = document.elementFromPoint(x + dx, y + dy);
+    if (e && e.closest(".wb-canvas") && !e.closest(".wb-card, .wb-zoom, .wb-toolbar, .wb-selbar, path")) return [x + dx, y + dy];
+  }
+  return null;
+}, { x: upPort.x, y: upPort.y });
+const asksI5 = (await askCards()).map((a) => a.id);
+await page.mouse.move(upPort.x + upPort.width / 2, upPort.y + upPort.height / 2);
+await page.mouse.down();
+await page.mouse.move(upSpot[0] - 40, upSpot[1], { steps: 6 });
+await page.mouse.move(upSpot[0], upSpot[1], { steps: 3 });
+await page.mouse.up();
+await page.waitForTimeout(700);
+const i5 = (await askCards()).find((a) => !asksI5.includes(a.id));
+check("I5. a chat out of an uploaded video asks about it (not a video maker)", i5 && !i5.video && /Ask/.test(i5.go) && /my-holiday/.test(i5.placeholder), JSON.stringify(i5));
+const upFace = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { go: !!n.querySelector(".wb-vgo"), screen: !!n.querySelector(".wb-vscreen"), video: !!n.querySelector("video") } : null; }, upload.id);
+check("I5. …and the uploaded video looks as it always did (no Make video)", upFace && upFace.video && !upFace.go && !upFace.screen, JSON.stringify(upFace));
+await shot("I-review-cases");
+
 // ── H. Speak into the chat, in Brave (its speech service is missing: BeeZilla writes it out) ──
 const brave = await context.newPage();
 await brave.route(/openpanel\.dev/, (r) => r.abort());
-await brave.addInitScript(() => { Object.defineProperty(navigator, "brave", { value: { isBrave: () => Promise.resolve(true) } }); });
+await brave.addInitScript(() => {
+  Object.defineProperty(navigator, "brave", { value: { isBrave: () => Promise.resolve(true) } });
+  // Every microphone stream the page gets, so the probe can see that each one is stopped; and a
+  // slow "allow the microphone?" when asked to be (window.__slowMic), like a person deciding.
+  window.__streams = [];
+  const md = navigator.mediaDevices;
+  const orig = md.getUserMedia.bind(md);
+  md.getUserMedia = (c) => new Promise((res, rej) => setTimeout(() => orig(c).then((s) => { window.__streams.push(s); res(s); }, rej), window.__slowMic ? 1500 : 0));
+});
 let heardBlob = 0;
 await brave.route("**/api/buzzy/transcribe", async (route) => {
   heardBlob = (route.request().postDataBuffer() || Buffer.alloc(0)).byteLength;
@@ -367,6 +485,26 @@ before = clipLog().length;
 await bChat.locator(".wb-ask-go").click();
 await brave.waitForTimeout(1500);
 check("H. …and Make video makes it from those words", postsSince(before).length === 1 && String(postsSince(before)[0].body.prompt).startsWith("a hummingbird drinking from a flower."), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
+const liveMics = () => brave.evaluate(() => window.__streams.reduce((n, s) => n + s.getTracks().filter((t) => t.readyState === "live").length, 0));
+check("H. no microphone is left on after Stop", (await liveMics()) === 0, String(await liveMics()));
+// Stop pressed while the microphone is still being asked for: nothing records, nothing is left on.
+await brave.evaluate(() => { window.__slowMic = true; });
+const streamsBefore = await brave.evaluate(() => window.__streams.length);
+await bChat.locator(".wb-ask-speak").click();
+await brave.waitForTimeout(300);
+await bChat.locator(".wb-ask-speak").click();       // Stop, before the microphone is allowed
+await brave.waitForTimeout(2200);
+const slow = await brave.evaluate((n) => ({ got: window.__streams.length - n, live: window.__streams.slice(n).reduce((k, s) => k + s.getTracks().filter((t) => t.readyState === "live").length, 0) }), streamsBefore);
+const slowBtn = await bChat.locator(".wb-ask-speak").innerText();
+check("H. Stop while the microphone is being asked for: one request, ended, nothing left on", slow.got <= 1 && slow.live === 0 && /Speak/.test(slowBtn), JSON.stringify({ slow, slowBtn }));
+// A listening chat taken away: its microphone stops with it.
+await brave.evaluate(() => { window.__slowMic = false; });
+await bChat.locator(".wb-ask-speak").click();
+await brave.waitForTimeout(1200);
+const listeningNow = await liveMics();
+await bChat.locator(".wb-rm").click();
+await brave.waitForTimeout(800);
+check("H. taking a listening chat away stops its microphone", listeningNow >= 1 && (await liveMics()) === 0, JSON.stringify({ listeningNow, after: await liveMics() }));
 await brave.close();
 
 check("no page errors", errors.length === 0, errors.join(" | "));

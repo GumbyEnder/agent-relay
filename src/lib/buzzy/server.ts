@@ -504,8 +504,12 @@ export interface FlowStep {
   run?: unknown;
   /** A browser job BeeZilla started from words alone: the globe it becomes on the board (its details). */
   node?: string;
-  /** A real video: the words that asked for it, for the chat the board joins to its card. */
+  /** A real video: the person's own words that asked for it, for the chat the board joins to its card. */
   ask?: string;
+  /** A real video: what it shows (the board card's name and words; "" when it is from a picture alone). */
+  scene?: string;
+  /** A real video started from a picture: that Library picture (the board joins it to the card). */
+  pictureId?: number;
 }
 
 /** The tools one bot asks another with: their card on the board says who asked whom (agentTalk.ts talkTitle). */
@@ -2129,13 +2133,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         ? (pointedPictureId ?? boardPictureIds[0] ?? newestPicture ?? null)
         : null;
     const scene = videoRequest.topic.trim();
+    // The person's own words, for the chat the board joins to the video card (never words made up).
+    const saidForVideo = String(message || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+    // A video that could not be started still gets its card on the board, saying why, with the words
+    // on its chat (Try again is on the card for when it can be made).
+    const videoNotMade = (why: string) => req.onFlow?.({
+      kind: "output", id: "out:video:not-made-" + Date.now().toString(36), title: "Video",
+      state: "failed", detail: why, contentType: "video/mp4", ask: saidForVideo, scene,
+    });
     if (!clipConfigured()) {
+      videoNotMade("Real video isn't switched on here yet, so no video was made.");
       videoRefusal = { code: "not_configured", error: "Real video isn't switched on here yet, so no video was made." };
       messages[0]!.content +=
         "\n\nThe owner asked for a video of something, but the real-video maker is not switched on in this " +
         "deployment, so none can be made. Say exactly that in one sentence. Do not describe a video, do not " +
         "make or offer an explainer, an infographic or a slideshow instead, and do not offer to make one later.";
     } else if ((await videoJobsToday(userId)) >= videoLimit) {
+      videoNotMade(`Today's ${videoLimit}-video limit is used up — it resets tomorrow.`);
       videoRefusal = { code: "daily_limit", error: `Today's ${videoLimit}-video limit is used up — it resets tomorrow.` };
       messages[0]!.content +=
         `\n\nA video was requested and REFUSED by the daily limit (${videoLimit} per day, the same flat number on every plan). ` +
@@ -2149,6 +2163,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else {
       const firstFrame = pictureId ? await clipFirstFrame(userId, pictureId) : null;
       if (pictureId && !firstFrame) {
+        videoNotMade("That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB.");
         videoRefusal = { code: "bad_picture", error: "That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB." };
         messages[0]!.content +=
           "\n\nThe owner asked for a video from their picture, but that picture cannot start one: it has to be a PNG, " +
@@ -2169,7 +2184,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           req.onFlow?.({
             kind: "output", id: "out:video:" + started.jobId, title: "Video",
             state: "running", contentType: "video/mp4", videoJobId: started.jobId,
-            ask: scene || "Bring my picture to life",
+            ask: saidForVideo, scene, pictureId: firstFrame && pictureId ? pictureId : undefined,
           });
           messages[0]!.content +=
             `\n\nA real video (${started.seconds} seconds, footage of what they described${firstFrame ? ", starting from their picture" : ""}) ` +
@@ -2179,6 +2194,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             "done or attached, and do not name a file. Say in one sentence that it is being made and when it will be ready, then stop.";
         } else {
           videoRefusal = { code: started.code, error: started.error };
+          videoNotMade(started.error);
           messages[0]!.content +=
             `\n\nThe video was attempted and FAILED (${started.code}): ${started.error} ` +
             "Tell the owner that exact reason in one sentence. Do not claim any video exists, and do not offer an explainer instead.";

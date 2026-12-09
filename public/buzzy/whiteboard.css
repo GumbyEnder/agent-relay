@@ -441,6 +441,8 @@
 .wb-vwords { margin: 8px 0 0; color: #c9ced4; font-size: 0.8rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .wb-vhint { margin: 8px 0 0; color: #8d96a0; font-size: 0.76rem; line-height: 1.35; }
 .wb-vgo { margin-top: 10px; }
+/* A take that failed: the one before it still shows, labelled as what it is. */
+.wb-vbefore { position: absolute; top: 8px; left: 8px; z-index: 1; padding: 2px 8px; border-radius: 6px; background: rgba(11, 11, 11, 0.75); color: #e6e9ed; font-size: 0.72rem; font-weight: 600; pointer-events: none; }
 
 /* The bar over a selection, and the editor beside a card. */
 .wb-selbar {
