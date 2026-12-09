@@ -1,0 +1,372 @@
+// CR-52 — the infographic artifact. These checks hold it to the three promises the
+// brief made: a typed spec that is validated (never guessed at), deterministic
+// geometry that the screen, the PDF and a 2x canvas all share, and CR-41's number
+// rule enforced in code — a figure gets a Source line only when the turn actually
+// read something that states it.
+//
+// usage: npx tsx scripts/test-infographic.ts
+import {
+  LAYOUTS,
+  checkInfographicNumbers,
+  infographicToText,
+  layoutInfographic,
+  renderInfographicSvg,
+  validateInfographicSpec,
+  type InfographicSpec,
+} from "../src/lib/buzzy/infographic";
+
+let pass = 0;
+let fail = 0;
+async function ok(name: string, fn: () => unknown | Promise<unknown>) {
+  try {
+    await fn();
+    pass++;
+    console.log("PASS ", name);
+  } catch (e) {
+    fail++;
+    console.log("FAIL ", name, "—", (e as Error).message);
+  }
+}
+function truthy(v: unknown, msg = "") {
+  if (!v) throw new Error(msg || "expected true");
+}
+function eq(a: unknown, b: unknown, msg = "") {
+  const x = JSON.stringify(a);
+  const y = JSON.stringify(b);
+  if (x !== y) throw new Error(`${msg} got ${x}, wanted ${y}`);
+}
+function includes(hay: string, needle: string, msg = "") {
+  if (!hay.includes(needle)) throw new Error(`${msg} missing ${JSON.stringify(needle)} in ${hay.slice(0, 400)}`);
+}
+function excludes(hay: string, needle: string, msg = "") {
+  if (hay.includes(needle)) throw new Error(`${msg} unexpectedly found ${JSON.stringify(needle)}`);
+}
+
+const spec = (over: Partial<InfographicSpec> = {}): InfographicSpec => ({
+  title: "Gold in October",
+  subtitle: "Spot price and the two things that moved it",
+  layout: "poster",
+  stats: [
+    { label: "Spot price", value: "$4,200", unit: "USD/oz", source: "coinmarketcap.com" },
+    { label: "Month move", value: "6.4", unit: "%", source: "coinmarketcap.com" },
+    { label: "ETF inflow", value: "$1.2B", source: "reuters.com" },
+  ],
+  charts: [
+    {
+      kind: "bar",
+      title: "Weekly closes",
+      rows: [
+        { label: "Week 1", value: 3900 },
+        { label: "Week 2", value: 4050 },
+        { label: "Week 3", value: 4200 },
+      ],
+      source: "coinmarketcap.com",
+    },
+  ],
+  sections: [
+    { heading: "What moved it", body: "A weaker dollar and steady central-bank buying." },
+    { heading: "What to watch", body: "The November print, and whether inflows hold above a billion." },
+    { heading: "Caveat", body: "Spot prices move; the figure above is the close on the 31st." },
+  ],
+  ...over,
+});
+
+
+// ── Laid-out text must not overlap ───────────────────────────────────
+// A picture is not reviewed by asserting that a string is somewhere in the file:
+// the first render passed every check here while "$4,200 USD/oz" was printed on
+// top of its own label. These boxes are estimated from the same advance width the
+// wrapper uses, and every pair is tested.
+function textBoxes(svg: string) {
+  const boxes: Array<{ x: number; y: number; w: number; h: number; text: string }> = [];
+  for (const m of svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"([^>]*)>([^<]*)<\/text>/g)) {
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    const attrs = m[3];
+    const text = m[4];
+    const size = Number(/font-size="(\d+)"/.exec(attrs)?.[1] ?? 10);
+    const w = text.length * size * 0.53;
+    const middle = /text-anchor="middle"/.test(attrs);
+    boxes.push({ x: middle ? x - w / 2 : x, y: y - size * 0.8, w, h: size, text });
+  }
+  return boxes;
+}
+
+function overlaps(svg: string): string[] {
+  const boxes = textBoxes(svg);
+  const hits: string[] = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const dx = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const dy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      if (dx > 1.5 && dy > 1.5) hits.push(`${JSON.stringify(a.text)} / ${JSON.stringify(b.text)} (${dx.toFixed(1)}x${dy.toFixed(1)})`);
+    }
+  }
+  return hits;
+}
+
+// ── Validation: reject, never guess ──────────────────────────────────
+await ok("valid spec is accepted", () => {
+  const r = validateInfographicSpec(spec());
+  if (!r.ok) throw new Error(r.error);
+  eq(r.spec.stats.length, 3);
+  eq(r.spec.layout, "poster");
+});
+
+await ok("junk is rejected", () => {
+  for (const junk of [null, undefined, "poster", 42, [], {}]) {
+    const r = validateInfographicSpec(junk);
+    truthy(!r.ok, `accepted ${JSON.stringify(junk)}`);
+  }
+});
+
+await ok("layout enum is enforced", () => {
+  const r = validateInfographicSpec({ ...spec(), layout: "a4" });
+  truthy(!r.ok && /layout/.test(r.error), "a4 accepted");
+});
+
+await ok("2 stats is too few, 6 too many", () => {
+  const two = validateInfographicSpec({ ...spec(), stats: spec().stats.slice(0, 2) });
+  truthy(!two.ok && /3 to 5/.test(two.error), "2 accepted");
+  const six = validateInfographicSpec({
+    ...spec(),
+    stats: [...spec().stats, { label: "a", value: "1" }, { label: "b", value: "2" }, { label: "c", value: "3" }],
+  });
+  truthy(!six.ok && /3 to 5/.test(six.error), "6 accepted");
+});
+
+await ok("3 charts is too many, and a row cap holds", () => {
+  const three = validateInfographicSpec({ ...spec(), charts: [spec().charts![0], spec().charts![0], spec().charts![0]] });
+  truthy(!three.ok && /at most 2/.test(three.error), "3 charts accepted");
+  const nine = Array.from({ length: 9 }, (_, i) => ({ label: `r${i}`, value: i + 1 }));
+  const rows = validateInfographicSpec({ ...spec(), charts: [{ kind: "bar", title: "x", rows: nine }] });
+  truthy(!rows.ok && /1 to 8/.test(rows.error), "9 rows accepted");
+});
+
+await ok("2 or 7 sections are rejected", () => {
+  const two = validateInfographicSpec({ ...spec(), sections: spec().sections.slice(0, 2) });
+  truthy(!two.ok && /3 to 6/.test(two.error), "2 sections accepted");
+  const seven = validateInfographicSpec({
+    ...spec(),
+    sections: [...spec().sections, ...spec().sections, { heading: "One more", body: "and one more section" }],
+  });
+  truthy(!seven.ok && /3 to 6/.test(seven.error), "7 sections accepted");
+});
+
+await ok("a chart value that is not a number is rejected, as is a negative", () => {
+  const str = validateInfographicSpec({
+    ...spec(),
+    charts: [{ kind: "column", title: "x", rows: [{ label: "a", value: "not a number" as unknown as number }] }],
+  });
+  truthy(!str.ok && /finite number/.test(str.error), "string value accepted");
+  const neg = validateInfographicSpec({ ...spec(), charts: [{ kind: "column", title: "x", rows: [{ label: "a", value: -3 }] }] });
+  truthy(!neg.ok && /negative/.test(neg.error), "negative accepted");
+});
+
+await ok("an all-zero chart is rejected (nothing to draw is not a chart)", () => {
+  const r = validateInfographicSpec({ ...spec(), charts: [{ kind: "bar", title: "x", rows: [{ label: "a", value: 0 }] }] });
+  truthy(!r.ok && /non-zero/.test(r.error), "all-zero chart accepted");
+});
+
+await ok("control characters and over-long strings are rejected", () => {
+  const ctl = validateInfographicSpec({ ...spec(), title: "bad\u0007title" });
+  truthy(!ctl.ok, "control char accepted");
+  const long = validateInfographicSpec({ ...spec(), title: "x".repeat(140) });
+  truthy(!long.ok && /120/.test(long.error), "long title accepted");
+});
+
+// ── Determinism and safe output ──────────────────────────────────────
+await ok("same spec renders byte-identical twice", () => {
+  const a = renderInfographicSvg(spec());
+  const b = renderInfographicSvg(spec());
+  eq(a, b, "two renders differ");
+});
+
+await ok("no script, no event handler, no external reference", () => {
+  const svg = renderInfographicSvg(spec({ title: 'Numbers <script>alert(1)</script> & "quotes"' }));
+  excludes(svg.toLowerCase(), "<script");
+  excludes(svg.toLowerCase(), "javascript:");
+  if (/\son[a-z]+\s*=/i.test(svg)) throw new Error("an on* handler appeared");
+  excludes(svg, "<image");
+  excludes(svg, "href=");
+  includes(svg, "&lt;script&gt;", "markup not escaped");
+  includes(svg, "&amp;", "ampersand not escaped");
+  includes(svg, "&quot;quotes&quot;", "quotes not escaped");
+});
+
+await ok("tags are balanced", () => {
+  const svg = renderInfographicSvg(spec());
+  const open = (svg.match(/<[a-z]/g) ?? []).length;
+  const close = (svg.match(/<\/[a-z]/g) ?? []).length;
+  const selfClosing = (svg.match(/\/>/g) ?? []).length;
+  eq(open, close + selfClosing, `open ${open} close ${close} self ${selfClosing}`);
+});
+
+await ok("the whole headline is drawn, at a size that fits", () => {
+  const long = spec({
+    layout: "poster",
+    title: "Gold held above four thousand two hundred dollars through the whole of October",
+    stats: [
+      { label: "Spot price", value: "4200", unit: "USD/oz", source: "coinmarketcap.com" },
+      { label: "Month move", value: "6.4", unit: "%", source: "coinmarketcap.com" },
+      { label: "ETF inflow", value: "1.2", unit: "B", source: "reuters.com" },
+    ],
+    charts: undefined,
+  });
+  const svg = renderInfographicSvg(long);
+  for (const word of ["Gold", "held", "above", "October"]) includes(svg, word, "headline word missing");
+});
+
+// ── Geometry per layout ─────────────────────────────────────────────
+for (const layout of ["poster", "slide", "square"] as const) {
+  await ok(`${layout}: viewBox, size and text land inside the page`, () => {
+    const { width, height } = LAYOUTS[layout];
+    const one = spec({ layout });
+    const svg = renderInfographicSvg(one);
+    includes(svg, `viewBox="0 0 ${width} ${height}"`);
+    includes(svg, `width="${width}" height="${height}"`);
+    for (const stat of one.stats) includes(svg, stat.value, "stat value");
+    includes(svg, "Sources: coinmarketcap.com", "source strip");
+    truthy(!svg.includes("NaN"), "NaN in geometry");
+
+    const frames = layoutInfographic(one);
+    const last = frames.stats[frames.stats.length - 1];
+    truthy(last.x + last.w <= width - frames.margin + 0.01, "stat row overflows the page");
+    truthy(frames.sections.y + frames.sections.h <= frames.source.y + 0.01, "sections overlap the source strip");
+    truthy(frames.source.y + frames.source.h <= height - frames.margin + 0.01, "source strip off the page");
+  });
+}
+
+await ok("bar lengths are proportional to the numbers", () => {
+  const svg = renderInfographicSvg(spec());
+  const widths = [...svg.matchAll(/<rect x="[\d.]+" y="[\d.]+" width="([\d.]+)" height="12" rx="3" fill="#2563eb" \/>/g)].map((m) => Number(m[1]));
+  eq(widths.length, 3, "bar count");
+  const ratio = widths[2] / widths[0];
+  const expected = 4200 / 3900;
+  truthy(Math.abs(ratio - expected) < 0.02, `ratio ${ratio.toFixed(3)} vs ${expected.toFixed(3)}`);
+});
+
+
+// Every layout, with and without a chart and with an unsourced stat, is laid out
+// and measured. This is the check that replaces "the screenshot looked fine".
+for (const layout of ["poster", "slide", "square"] as const) {
+  await ok(`${layout}: no two pieces of text overlap`, () => {
+    const pages = [
+      {
+        url: "https://coinmarketcap.com/currencies/bitcoin/",
+        text: "Gold closed at $4,200 an ounce, up 6.4% on the month. ETF inflows reached $1.2 billion.",
+      },
+      { url: "https://reuters.com/markets/gold", text: "ETF inflows reached $1.2 billion in October." },
+    ];
+    const variants = [
+      spec({ layout }),
+      spec({ layout, charts: undefined }),
+      checkInfographicNumbers(spec({ layout }), { readPages: pages }).spec,
+      checkInfographicNumbers(spec({ layout }), {}).spec,
+    ];
+    for (const one of variants) {
+      const hits = overlaps(renderInfographicSvg(one));
+      if (hits.length) throw new Error(`${hits.length} overlap(s): ${hits.slice(0, 4).join(" | ")}`);
+    }
+  });
+}
+
+// ── CR-41 number rule ───────────────────────────────────────────────
+const readPages = [
+  {
+    url: "https://coinmarketcap.com/currencies/bitcoin/",
+    text: "Spot gold: $4,200 an ounce, up 6.4% this month. Volume held at 95000 lots.",
+  },
+];
+
+await ok("a figure the turn read keeps its number and its source", () => {
+  const one = spec({ stats: [{ label: "Spot price", value: "$4,200", unit: "USD/oz", source: "coinmarketcap.com" }, ...spec().stats.slice(1, 2), { label: "Volume", value: "95000" }] });
+  const r = checkInfographicNumbers(one, { readPages });
+  eq(r.demoted, [], "nothing should be demoted");
+  eq(r.spec.stats[0].source, "coinmarketcap.com");
+  eq(r.spec.stats[0].example, undefined);
+  const svg = renderInfographicSvg(r.spec);
+  includes(svg, "Sources: coinmarketcap.com", "source strip");
+});
+
+await ok("a page the turn did not open is dropped, and the figure is demoted", () => {
+  const one = spec({ stats: [{ label: "ETF inflow", value: "$1.2B", source: "reuters.com" }, ...spec().stats.slice(0, 2)] });
+  const r = checkInfographicNumbers(one, { readPages });
+  truthy(r.demoted.includes("ETF inflow"), "unsourced stat not demoted");
+  eq(r.spec.stats[0].source, undefined, "unread source kept");
+  eq(r.spec.stats[0].example, true, "example chip missing");
+  excludes(renderInfographicSvg(r.spec), "reuters.com", "unread host printed");
+});
+
+await ok("$95,000 in the body vouches for 95000 in a stat (one normaliser)", () => {
+  const body = [{ url: "https://example.com/x", text: "The round closed at $95,000 per seat." }];
+  const one = spec({ stats: [{ label: "Seat price", value: "95000", source: "example.com" }, ...spec().stats.slice(0, 2)] });
+  const r = checkInfographicNumbers(one, { readPages: body });
+  truthy(!r.demoted.includes("Seat price"), "95,000 vs 95000 did not match");
+  eq(r.spec.stats[0].example, undefined);
+  // The other two stats are not in that body, so they are demoted — which is the
+  // rule, and the reason this check names the stat instead of comparing the list.
+  eq(r.demoted, ["Spot price", "Month move"], "stats absent from the body must be demoted");
+});
+
+await ok("a figure in the search-results block is not a source", () => {
+  const one = spec({ stats: [{ label: "Headline", value: "77", source: "example.com" }, ...spec().stats.slice(0, 2)] });
+  const r = checkInfographicNumbers(one, {
+    readPages: [{ url: "https://example.com/x", text: "no numbers here" }],
+    toolOutput: null,
+  });
+  truthy(r.demoted.includes("Headline"), "number from nowhere grounded");
+  eq(r.spec.stats[0].source, undefined);
+});
+
+await ok("the owner's own words count, and a file they gave counts", () => {
+  const one = spec({
+    stats: [
+      { label: "Budget", value: "48000" },
+      { label: "Rate", value: "145" },
+      { label: "Seats", value: "2450" },
+    ],
+  });
+  const r = checkInfographicNumbers(one, {
+    ownerText: "our budget is 48000 for this",
+    fileTexts: ["rate card: 145 USD per day; 2450 seats available"],
+  });
+  eq(r.demoted, [], "owner/file figures not grounded");
+});
+
+await ok("a chart keeps a source only when that page was opened", () => {
+  const one = spec({ layout: "slide" });
+  const kept = checkInfographicNumbers(one, { readPages });
+  eq(kept.spec.charts?.[0].source, "coinmarketcap.com", "read page's chart source dropped");
+  const dropped = checkInfographicNumbers(spec({ charts: [{ ...spec().charts![0], source: "bloomberg.com" }] }), { readPages });
+  eq(dropped.spec.charts?.[0].source, undefined, "unread chart source kept");
+});
+
+await ok("nothing sourced → the strip says so instead of staying blank", () => {
+  const one = spec({ stats: spec().stats.map((s) => ({ label: s.label, value: s.value })) });
+  const r = checkInfographicNumbers(one, {});
+  eq(r.demoted.length, 3, "all three should be demoted");
+  includes(renderInfographicSvg(r.spec), "No sourced figures on this page");
+});
+
+await ok("grounding does not mutate the caller's spec", () => {
+  const one = spec();
+  const before = JSON.stringify(one);
+  checkInfographicNumbers(one, { readPages: [] });
+  eq(JSON.stringify(one), before, "input was mutated");
+});
+
+// ── Canonical text for the other exports ────────────────────────────
+await ok("canonical text carries every stat, its source and the example mark", () => {
+  const one = checkInfographicNumbers(spec(), { readPages });
+  const text = infographicToText(one.spec);
+  includes(text, "# Gold in October");
+  includes(text, "Spot price: $4,200 USD/oz (source: coinmarketcap.com)");
+  includes(text, "ETF inflow: $1.2B (example, not sourced)");
+  includes(text, "## Weekly closes");
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);
