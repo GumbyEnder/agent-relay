@@ -5,6 +5,44 @@ kit on BeeServer.** Not deployed: production needs `BZ_VIDEO_BASE`,
 `BZ_VIDEO_KIT_TOKEN` and a Google TTS key from Shane (6615), and the render box
 needs the three kit patches below applied by `beezilla-kit-patches.py`.
 
+## Two video makers (2026-12-08)
+
+The kit below makes **explainers**. Since 2026-12-08 a plain "make a video of …" is **real
+footage** instead, made by a text-to-video model (`src/lib/buzzy/clip.ts`); the kit runs only when
+an explanation, an infographic or a recipe is asked for by name. Owner, 2026-12-08: "I said make a
+video of a squirrel running up a tree, and it just made an infographic explaining squirrels
+running up trees" — the whole message and the decision are in
+[docs/decisions/a-video-is-a-video.md](decisions/a-video-is-a-video.md).
+
+| | Real video (clip.ts) | Explainer (the kit, below) |
+|---|---|---|
+| Asked for by | "a video of …", "a clip of …", "turn this picture into a video" | "explain …", "how to …", "infographic", "chalkboard", "paper-cut", "chart race", "picture reel", "narrated" |
+| Makes | a few seconds of footage of the thing, natural sound, no text or voice-over | ~45 s, scripted, voiced, captioned, music |
+| Starts from a picture | yes: the picture is the first frame | no |
+| Provider | any OpenRouter-style `/videos` API (default OpenRouter, `google/veo-3.1-lite`) | the Breadcrumbs render box |
+| Job id | `clip-<provider id>` | the kit's id |
+| Switched on by | `BZ_CLIP_KEY` (or an OpenRouter `BZ_CHAT_KEY`) | `BZ_VIDEO_BASE` + `BZ_VIDEO_KIT_TOKEN` |
+
+Both share `buzzy_video_jobs` (ownership; recipe `clip` for footage), the flat daily cap, the
+poll route `GET /api/buzzy/video/<id>` and the Library. A clip's finished file is kept once and
+the row's `message` says which (`asset:<id>`), so a later poll never asks the provider again.
+`POST /api/buzzy/video { prompt, pictureId?, aspect?, seconds? }` starts one from the Idea Board.
+Unset, a video request is answered in one sentence ("real video isn't switched on here yet"),
+never with an explainer in its place.
+
+Real video, environment (all optional except the key):
+
+```
+BZ_CLIP_KEY=<an OpenRouter key>          # server-side only; borrowed from BZ_CHAT_KEY when the chat is on OpenRouter
+BZ_CLIP_BASE_URL=https://openrouter.ai/api/v1
+BZ_CLIP_API=openrouter                   # or openai, for an OpenAI-style /videos API
+BZ_CLIP_MODEL=google/veo-3.1-lite        # about $0.05 a second at 720p with sound (Dec 2026)
+BZ_CLIP_SECONDS=8  BZ_CLIP_RESOLUTION=720p  BZ_CLIP_AUDIO=1
+```
+
+Tests: `scripts/test-real-video.ts` (in `npm run test:video`), and in a browser
+`scripts/probe-real-video.mjs` against `scripts/standin-clip-provider.mjs`.
+
 ## Shane's decisions (2026-11-17, 15:46 ET — room 6615)
 
 | Decision | Where it lives now |
