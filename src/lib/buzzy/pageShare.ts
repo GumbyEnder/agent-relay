@@ -192,7 +192,7 @@ type Gate = { ok: true } | { ok: false; code: string; error: string };
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
   const local = (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
   if (local) {
-    return { ok: false, code: "not_available_here", error: "Sharing a page works on beezilla.net. The desktop app has no public address to share from." };
+    return { ok: false, code: "not_available_here", error: "Sharing a page works on app.beezilla.net. The desktop app has no public address to share from." };
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const mode = rows[0]?.mode ?? DEFAULT_MODE;

@@ -14,7 +14,7 @@
  *
  * Run: `npx tsx scripts/test-surface-routing.ts` (wired into `test:ci`).
  */
-import { CONSUMER_ORIGIN } from "../src/lib/product-hosts";
+import { CONSUMER_ORIGIN, consumerHosts, consumerOriginFromEnv, isConsumerHost } from "../src/lib/product-hosts";
 import {
   decideSurface,
   moveEnabled,
@@ -23,7 +23,12 @@ import {
   type SurfaceInput,
 } from "../src/lib/product-surface";
 
-const CONSUMER = "beezilla.net";
+// The consumer host is whatever the module says it is — a test that repeats the
+// hostname string can stay green while the product moved to another host, which
+// is exactly how a host migration ships broken. The legacy apex is here as a
+// negative case: `beezilla.net` is a marketing page now.
+const CONSUMER = new URL(CONSUMER_ORIGIN).hostname;
+const LEGACY_APEX = "beezilla.net";
 const CONSOLE = "app.devboards.ai";
 const RAILWAY = "agent-relay-production.up.railway.app";
 
@@ -38,8 +43,6 @@ interface Case {
   want: "allow" | string; // "allow" or "<status> <target>"
 }
 
-const consumerHost = (h: string) => h === CONSUMER || h === "www." + CONSUMER;
-
 function decision(c: Case): string {
   const input: SurfaceInput = {
     surface: c.surface,
@@ -49,7 +52,7 @@ function decision(c: Case): string {
     search: c.path.includes("?") ? "?" + c.path.split("?")[1] : (c.search ?? ""),
     moveEnabled: c.move ?? true,
     consumerOrigin: CONSUMER_ORIGIN,
-    isConsumerHost: consumerHost(c.host),
+    isConsumerHost: isConsumerHost(c.host),
   };
   const d = decideSurface(input);
   if (d.kind === "allow") return "allow";
@@ -91,6 +94,12 @@ const cases: Case[] = [
   { name: "buzzy service · agent key refused", surface: "buzzy", host: RAILWAY, path: "/api/agent/keys", want: "404 deny" },
   { name: "buzzy service · consumer host still wins", surface: "buzzy", host: CONSUMER, path: "/buzzy/talk", want: "allow" },
   { name: "buzzy service · consumer host front door", surface: "buzzy", host: CONSUMER, path: "/", want: "302 /buzzy/talk" },
+  // The apex is the marketing service since the 2026-12-09 split. A request for
+  // it that still reaches this service is stale DNS — the consumer service serves
+  // product paths on ANY host (the railway.app host needs that), so /buzzy/* still
+  // answers during propagation, but the apex gets no front door: no `/` → talk.
+  { name: "buzzy service · legacy apex serves paths (stale DNS grace)", surface: "buzzy", host: LEGACY_APEX, path: "/buzzy/talk", want: "allow" },
+  { name: "buzzy service · legacy apex front door", surface: "buzzy", host: LEGACY_APEX, path: "/", want: "404 deny" },
 
   // ── console service (`BZ_SURFACE=console`) ─────────────────────────────────
   { name: "console service · board API", surface: "console", host: CONSOLE, path: "/api/agent/boards", want: "allow" },
@@ -135,9 +144,38 @@ for (const [env, want, name] of moveCases) {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `  — want ${want}, got ${got}`}`);
 }
 
+// ── env parsing: the cutover is a variable, not a redeploy ──────────────────
+const originCases: Array<[Record<string, string | undefined>, string, string]> = [
+  [{}, "https://app.beezilla.net", "unset → the app host"],
+  [{ BZ_CONSUMER_ORIGIN: "" }, "https://app.beezilla.net", "empty → the app host"],
+  [{ BZ_CONSUMER_ORIGIN: "https://beezilla.net" }, "https://beezilla.net", "rollback to the old host"],
+  [{ BZ_CONSUMER_ORIGIN: "https://beezilla.net/" }, "https://beezilla.net", "a trailing slash is trimmed"],
+  [{ BZ_CONSUMER_ORIGIN: "javascript:alert(1)" }, "https://app.beezilla.net", "not an http(s) origin → ignored"],
+  [{ BZ_CONSUMER_ORIGIN: "not a url" }, "https://app.beezilla.net", "garbage → ignored"],
+];
+for (const [env, want, name] of originCases) {
+  const got = consumerOriginFromEnv(env);
+  const ok = got === want;
+  if (!ok) failures += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} origin ${name}${ok ? "" : `  — want ${want}, got ${got}`}`);
+}
+
+const hostCases: Array<[Record<string, string | undefined>, string[], string]> = [
+  [{}, ["app.beezilla.net"], "unset → the app host only"],
+  [{ BZ_CONSUMER_HOSTS: "" }, ["app.beezilla.net"], "empty → the app host only"],
+  [{ BZ_CONSUMER_HOSTS: "beezilla.net,www.beezilla.net" }, ["beezilla.net", "www.beezilla.net"], "legacy pair still expressible during a rollback"],
+  [{ BZ_CONSUMER_HOSTS: " App.BeeZilla.net , " }, ["app.beezilla.net"], "case and padding tolerated"],
+];
+for (const [env, want, name] of hostCases) {
+  const got = consumerHosts(env);
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failures += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} hosts ${name}${ok ? "" : `  — want ${want.join(",")}, got ${got.join(",")}`}`);
+}
+
 console.log(
   failures === 0
-    ? `\nsurface routing: all checks passed (${cases.length} routes, ${envCases.length + moveCases.length} env cases)`
+    ? `\nsurface routing: all checks passed (${cases.length} routes, ${envCases.length + moveCases.length + originCases.length + hostCases.length} env cases)`
     : `\nsurface routing: ${failures} FAILED`,
 );
 process.exit(failures === 0 ? 0 : 1);

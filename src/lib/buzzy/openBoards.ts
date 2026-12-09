@@ -113,11 +113,11 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
 export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
   "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
-export const OPEN_NOT_HERE = "Open shares boards on beezilla.net. The desktop app has no one to share with, so it stays private here.";
+export const OPEN_NOT_HERE = "Open shares boards on app.beezilla.net. The desktop app has no one to share with, so it stays private here.";
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
   lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
-  local: "Sharing boards works on beezilla.net. The desktop app has no one to share with.",
+  local: "Sharing boards works on app.beezilla.net. The desktop app has no one to share with.",
   notShared: "That board isn't shared. Its owner may have left Open.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
 };
