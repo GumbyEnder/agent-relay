@@ -218,10 +218,13 @@
 
   function assetKind(ct, ext) {
     if (ct.indexOf('image/') === 0) return 'photo';
+    // A song saved as .mp4 or .webm is still a song: its own type says so first.
+    if (ct.indexOf('audio/') === 0) return 'audio';
     // A video plays where it is (owner, 2026-12-08: "we don't even have under inspiration
     // a way to view videos … Should be able to double click or just click on play").
-    if (ct.indexOf('video/') === 0 || inMap(VIDEO_EXT, ext)) return 'video';
-    if (ct.indexOf('audio/') === 0 || inMap(AUDIO_EXT, ext)) return 'audio';
+    if (ct.indexOf('video/') === 0) return 'video';
+    if (inMap(AUDIO_EXT, ext)) return 'audio';
+    if ((ct === '' || ct === 'application/octet-stream') && inMap(VIDEO_EXT, ext)) return 'video';
     if (ct.indexOf('model/') === 0 || inMap(MODEL_EXT, ext)) return '3d';
     if ((ct === '' || ct === 'application/octet-stream') && inMap(IMAGE_EXT, ext)) return 'photo';
     return 'file';

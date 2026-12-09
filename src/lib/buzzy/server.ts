@@ -2119,9 +2119,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // first frame; the words say what happens in it.
     const videoLimit = videoDailyLimit();
     const newestPicture = newestMade && /^image\//i.test(String(newestMade.contentType || "")) ? newestMade.id : null;
-    const pictureId = videoRequest.fromPicture || attachedPictureIds.length || pointedPictureId !== null
-      ? (pointedPictureId ?? attachedPictureIds[0] ?? boardPictureIds[0] ?? newestPicture ?? null)
-      : null;
+    // A picture is the first frame only when they gave one with this message, or their words
+    // point at one ("turn this picture into a video"); then the one attached wins, then the
+    // one they point at or hold on the board. A picture the pointer merely rests on never
+    // turns "a video of a squirrel running up a tree" into a video of that picture.
+    const pictureId = attachedPictureIds.length
+      ? attachedPictureIds[0]!
+      : videoRequest.fromPicture
+        ? (pointedPictureId ?? boardPictureIds[0] ?? newestPicture ?? null)
+        : null;
     const scene = videoRequest.topic.trim();
     if (!clipConfigured()) {
       videoRefusal = { code: "not_configured", error: "Real video isn't switched on here yet, so no video was made." };
@@ -2143,10 +2149,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else {
       const firstFrame = pictureId ? await clipFirstFrame(userId, pictureId) : null;
       if (pictureId && !firstFrame) {
-        videoRefusal = { code: "bad_picture", error: "That picture can't start a video — it's too big, or not a picture." };
+        videoRefusal = { code: "bad_picture", error: "That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB." };
         messages[0]!.content +=
-          "\n\nThe owner asked for a video from their picture, but that picture cannot start one (it is too big or " +
-          "not a picture). Say exactly that in one sentence. Nothing was started and nothing was charged.";
+          "\n\nThe owner asked for a video from their picture, but that picture cannot start one: it has to be a PNG, " +
+          "JPEG, WebP or GIF under 8 MB. Say exactly that in one sentence. Nothing was started and nothing was charged.";
       } else {
         req.onStage?.({ phase: "video", label: "Making your video", etaMs: 8000 });
         const started = await createClipJob(userId, {

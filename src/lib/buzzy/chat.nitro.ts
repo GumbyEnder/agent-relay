@@ -88,16 +88,18 @@ import {
   clipFirstFrame,
   createClipJob,
   fetchVideoFile,
+  followClipJob,
   noteVideoState,
+  pollClipJob,
   readVideoJob,
+  resumeClipJobs,
   storeVideoAsset,
   videoConfigured,
   videoDailyLimit,
   videoJobOwnedBy,
-  videoJobRow,
   videoJobsToday,
 } from "./video";
-import { clipConfigured, fetchClip, isClipJob, providerIdOf, readClip } from "./clip";
+import { clipConfigured, isClipJob } from "./clip";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
@@ -266,71 +268,6 @@ async function lockdownOn(sql: Sql, userId: string): Promise<boolean> {
   } catch {
     return true;
   }
-}
-
-/**
- * One poll of a real video (clip.ts), answered in the same shape as a kit job so
- * every page that shows a video (Talk, the Idea Board, the Library) needs nothing
- * new. Once the file is kept, the job row says which Library file it is
- * ("asset:<id>"), and later polls (a reload, the board reopened tomorrow) answer
- * from that, never from the provider, whose copy expires.
- */
-async function pollClip(
-  event: Parameters<typeof setResponseStatus>[0],
-  userId: string,
-  jobId: string,
-): Promise<Record<string, unknown>> {
-  const reviewNote = "Review before posting - this video was made with AI";
-  const row = await videoJobRow(userId, jobId);
-  const kept = /^asset:(\d{1,15})$/.exec(String(row?.message ?? ""));
-  if (row?.state === "done" && kept) {
-    const sql = await getSql();
-    const a = await sql<{ id: number; filename: string; bytes: number; content_type: string | null }>`
-      SELECT id, filename, bytes, content_type FROM buzzy_assets WHERE id = ${Number(kept[1])} AND user_id = ${userId} LIMIT 1`;
-    if (a.length) {
-      const f = a[0]!;
-      return {
-        ok: true, jobId, state: "done", reviewNote,
-        video: { id: Number(f.id), url: `/api/buzzy/assets/${f.id}`, name: f.filename, bytes: Number(f.bytes), type: f.content_type || "video/mp4" },
-      };
-    }
-  }
-  if (row?.state === "failed") {
-    return { ok: true, jobId, state: "failed", message: row.message || "The video didn't finish. Nothing was charged." };
-  }
-  const providerId = providerIdOf(jobId);
-  if (!providerId) {
-    setResponseStatus(event, 404);
-    return { ok: false, error: "No such video job.", code: "not_found" };
-  }
-  const read = await readClip(providerId);
-  if (!read.ok) {
-    setResponseStatus(event, read.code === "not_configured" ? 503 : read.retryable ? 503 : 502);
-    return { ok: false, error: read.error, code: read.code, retryable: Boolean(read.retryable) };
-  }
-  if (read.state === "failed") {
-    await noteVideoState(jobId, "failed", read.message ?? null);
-    return { ok: true, jobId, state: "failed", message: read.message || "The video didn't finish." };
-  }
-  if (read.state !== "done" || !read.contentUrl) {
-    if (row && row.state !== read.state) await noteVideoState(jobId, read.state, null);
-    return { ok: true, jobId, state: read.state };
-  }
-  const got = await fetchClip(read.contentUrl);
-  if (!got.ok) {
-    // Finished but not handed over yet (a 409, a hiccup): still on its way.
-    if (got.retryable) return { ok: true, jobId, state: "running", message: "Almost ready…" };
-    await noteVideoState(jobId, "failed", got.error);
-    return { ok: true, jobId, state: "failed", message: got.error };
-  }
-  const day = new Date().toISOString().slice(0, 10);
-  const name = `clip-${day}-${createHash("sha256").update(jobId).digest("hex").slice(0, 8)}.mp4`;
-  const stored = await storeVideoAsset(userId, got.bytes, name, got.contentType || "video/mp4");
-  await noteVideoState(jobId, "done", `asset:${stored.id}`);
-  return {
-    ok: true, jobId, state: "done", reviewNote,
-    video: { id: stored.id, url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: got.contentType || "video/mp4" },
-  };
 }
 
 /** Parse JSON safely; return a fallback object on malformed input. */
@@ -1246,7 +1183,7 @@ export default defineEventHandler(async (event) => {
         firstFrame = Number.isSafeInteger(pictureId) && pictureId > 0 ? await clipFirstFrame(user.id, pictureId) : null;
         if (!firstFrame) {
           setResponseStatus(event, 400);
-          return { ok: false, error: "That picture can't start a video — it's too big, or not a picture.", code: "bad_picture" };
+          return { ok: false, error: "That picture can't start a video — it has to be one of yours, a PNG, JPEG, WebP or GIF under 8 MB.", code: "bad_picture" };
         }
       }
       if (!scene && !firstFrame) {
@@ -1260,11 +1197,11 @@ export default defineEventHandler(async (event) => {
         aspect,
         seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
         firstFrame: firstFrame ?? undefined,
-      });
+      }, limit);
       if (!started.ok) {
         setResponseStatus(
           event,
-          started.code === "not_configured" ? 503 : started.code === "busy" ? 429 : started.code === "invalid_input" || started.code === "no_words" ? 400 : 502,
+          started.code === "not_configured" ? 503 : started.code === "busy" || started.code === "daily_limit" ? 429 : started.code === "invalid_input" || started.code === "no_words" ? 400 : 502,
         );
         return { ok: false, error: started.error, code: started.code, retryable: Boolean(started.retryable) };
       }
@@ -1286,7 +1223,13 @@ export default defineEventHandler(async (event) => {
     }
 
     // A real video (clip.ts): its own provider, the same answers as a kit job.
-    if (isClipJob(kitJobId)) return await pollClip(event, user.id, kitJobId);
+    if (isClipJob(kitJobId)) {
+      const looked = await pollClipJob(user.id, kitJobId);
+      // Still being made: the server keeps following it too (a restart lost its follower).
+      if (!looked.over) followClipJob(user.id, kitJobId);
+      setResponseStatus(event, looked.status);
+      return looked.body;
+    }
 
     const job = await readVideoJob(kitJobId);
     if (!job.ok) {
@@ -1691,6 +1634,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
+    // Real videos still being made when the server last restarted are followed again, so they
+    // reach this list (Library, Inspiration) without anyone waiting on a page.
+    if (clipConfigured()) void resumeClipJobs(user.id).catch(() => undefined);
     const qs = new URLSearchParams(fullPath.split("?")[1] || "");
     const prefix = (qs.get("prefix") || "").slice(0, 200);
     const want = Math.min(Math.max(Number(qs.get("limit") || 200), 1), 1000);

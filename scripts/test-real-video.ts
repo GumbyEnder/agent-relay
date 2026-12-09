@@ -95,6 +95,25 @@ console.log("shape, length and a starting picture:");
   const h = videoAsk("make a video of a wide river");
   ok("'a wide river' keeps its width (not a shape)", h?.topic === "a wide river" && h.aspect === undefined, h);
 }
+console.log("not a video, or no scene yet (DeepSeek's review):");
+for (const m of ["A video of the crash went viral.", "Video of the concert was amazing"]) {
+  ok(`${JSON.stringify(m)} describes, never orders`, !isVideoRequest(m), videoAsk(m));
+}
+for (const m of ["make a video for my mom's birthday", "I need to film a video for my class", "make a video from the beach photos"]) {
+  const got = videoAsk(m);
+  ok(`${JSON.stringify(m)}: a clip with no scene yet (BeeZilla asks what it shows)`, got?.recipe === "clip" && got.topic === "", got);
+}
+for (const [m, scene] of [
+  ["make a video of my photo booth at the fair", "my photo booth at the fair"],
+  ["make a video of the picture frame on my wall", "the picture frame on my wall"],
+] as const) {
+  const got = videoAsk(m);
+  ok(`${JSON.stringify(m)}: a thing to film, not a picture to start from`, got?.topic === scene && got.fromPicture === false, got);
+}
+{
+  const t = videoAsk("turn my drawing into a video");
+  ok("turn my drawing into a video: from the picture", t?.fromPicture === true && t.topic === "", t);
+}
 console.log("an explainer only when one is asked for:");
 for (const [m, recipe] of [
   ["make a video about how yeast works", "narrated-explainer"],
@@ -176,6 +195,9 @@ ok("sameProvider: a regional subdomain", sameProvider("https://us-east.openroute
 ok("sameProvider: another host gets no key", !sameProvider("https://evil.example/steal", "https://openrouter.ai/api/v1"));
 ok("sameProvider: a look-alike gets no key", !sameProvider("https://openrouter.ai.evil.example/x", "https://openrouter.ai/api/v1"));
 ok("sameProvider: plain http to the internet gets no key", !sameProvider("http://openrouter.ai/x", "https://openrouter.ai/api/v1"));
+ok("sameProvider: never a guessed two-label root (attacker.co.uk ≠ video.example.co.uk)", !sameProvider("https://attacker.co.uk/steal", "https://video.example.co.uk/api/v1"));
+ok("sameProvider: a sibling host gets no key", !sameProvider("https://other.example.co.uk/x", "https://video.example.co.uk/api/v1"));
+ok("sameProvider: another port gets no key", !sameProvider("https://openrouter.ai:8443/x", "https://openrouter.ai/api/v1"));
 ok("job ids: clip- prefix, safe provider id", isClipJob("clip-abc_123") && providerIdOf("clip-abc_123") === "abc_123" && providerIdOf("clip-../x") === "" && !isClipJob("20261117-231007-7574c4"));
 
 // ── 5. The provider's answers ──────────────────────────────────────────────
@@ -201,6 +223,8 @@ console.log("against a stand-in OpenRouter:");
 interface Seen { method: string; path: string; auth: string | undefined; body: Record<string, unknown> | null }
 const seen: Seen[] = [];
 let polls = 0;
+let made = 0;
+let started42 = false;
 let mode: "ok" | "402" | "403" | "429" | "400" = "ok";
 const VIDEO = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypmp42"), Buffer.alloc(4096, 7)]);
 const server = createServer((req, res) => {
@@ -220,8 +244,21 @@ const server = createServer((req, res) => {
       if (mode === "403") return send(403, { error: { message: "Prompt flagged by moderation: violence. No credits were charged." } });
       if (mode === "429") return send(429, { error: { message: "Rate limited" } });
       if (mode === "400") return send(400, { error: { message: "duration 9 is not supported; use 4, 6, 8" } });
-      return send(202, { id: "job_42", polling_url: `http://127.0.0.1:${port}/api/v1/videos/job_42`, status: "pending" });
+      // The first job walks pending → in_progress → completed; later ones finish at once; a
+      // prompt that says GONE finishes with a file the provider no longer has.
+      const id = !started42 ? "job_42" : /GONE/.test(String(body?.prompt || "")) ? `gone_${++made}` : `job_${++made}`;
+      started42 = true;
+      return send(202, { id, polling_url: `http://127.0.0.1:${port}/api/v1/videos/${id}`, status: "pending" });
     }
+    const quick = /^\/api\/v1\/videos\/((?:job|gone)_\d+)(\/content)?$/.exec(url.pathname);
+    if (req.method === "GET" && quick && quick[1] !== "job_42" && quick[1] !== "job_404") {
+      if (!quick[2]) return send(200, { id: quick[1], status: "completed", unsigned_urls: [`http://127.0.0.1:${port}/api/v1/videos/${quick[1]}/content?index=0`] });
+      if (quick[1].startsWith("gone_")) return send(410, { error: { message: "expired" } });
+      res.writeHead(200, { "content-type": "video/mp4" });
+      return res.end(VIDEO);
+    }
+    if (url.pathname === "/redirect-out") { res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data" }); return res.end(); }
+    if (url.pathname === "/redirect-in") { res.writeHead(302, { location: "/api/v1/videos/job_42/content?index=0" }); return res.end(); }
     if (req.method === "GET" && url.pathname === "/api/v1/videos/job_42") {
       polls += 1;
       if (polls === 1) return send(200, { id: "job_42", status: "pending" });
@@ -256,7 +293,11 @@ process.env.BZ_CLIP_API = "openrouter";
   const got = r3.ok && r3.contentUrl ? await fetchClip(r3.contentUrl) : null;
   ok("download: the bytes, as a video", Boolean(got && got.ok && got.bytes.equals(VIDEO) && got.contentType === "video/mp4"), got && !got.ok ? got : undefined);
   const gone = await readClip("job_404");
-  ok("a job the provider no longer has: failed, not a crash", gone.ok && gone.state === "failed", gone);
+  ok("a job the provider can't find (yet): a pause to wait out, not the end", !gone.ok && gone.code === "no_such_job" && gone.retryable === true, gone);
+  const out = await fetchClip(`http://127.0.0.1:${port}/redirect-out`);
+  ok("a redirect to somewhere else is never followed (nothing read back from an internal address)", !out.ok && out.code === "bad_url", out);
+  const inside = await fetchClip(`http://127.0.0.1:${port}/redirect-in`);
+  ok("a redirect within the provider is followed", inside.ok && inside.bytes.equals(VIDEO), inside.ok ? undefined : inside);
   const foreign = await fetchClip("https://evil.example/job_42.mp4");
   ok("a file somewhere else is never fetched with the key", !foreign.ok && foreign.code === "bad_url", foreign);
   const bad = await startClip({ scene: "x", firstFrame: "javascript:alert(1)" });
@@ -275,6 +316,34 @@ for (const [m, code, words] of [
   ok(`${m}: ${code}, said plainly`, !r.ok && r.code === code && words.test(r.error), r);
 }
 mode = "ok";
+
+// ── 6b. With the database (PGlite in memory): the daily cap, the kept file, a lost file ──
+console.log("the daily cap holds, the file is kept once, a made-but-lost video still counts:");
+{
+  delete process.env.DATABASE_URL;
+  const v = await import("../src/lib/buzzy/video");
+  const user = `probe-user-${Date.now().toString(36)}`;
+  // Five at once against a cap of 2: the reservation lets exactly two through.
+  const burst = await Promise.all([1, 2, 3, 4, 5].map((i) => v.createClipJob(user, { scene: `a cat number ${i}` }, 2)));
+  const okCount = burst.filter((b) => b.ok).length;
+  ok("five at once with a cap of 2: two start, three are refused (no race past the cap)", okCount === 2 && burst.filter((b) => !b.ok && b.code === "daily_limit").length === 3, burst.map((b) => (b.ok ? b.jobId : b.code)));
+  ok("the refused ones gave their slots back", (await v.videoJobsToday(user)) === 2, await v.videoJobsToday(user));
+  const first = burst.find((b) => b.ok) as { jobId: string };
+  const seenBefore = seen.length;
+  const p1 = await v.pollClipJob(user, first.jobId);
+  ok("a finished video is kept in the Library", p1.over && p1.body.state === "done" && /^\/api\/buzzy\/assets\/\d+$/.test(String((p1.body.video as { url?: string })?.url)), p1.body);
+  const asked = seen.length - seenBefore;
+  const p2 = await v.pollClipJob(user, first.jobId);
+  ok("asked again: the same kept file, and the provider is not asked again", (p2.body.video as { url?: string })?.url === (p1.body.video as { url?: string })?.url && seen.length - seenBefore === asked, { p2: p2.body, asked, after: seen.length - seenBefore });
+  const someoneElse = await v.pollClipJob("someone-else", first.jobId);
+  ok("another person's poll of it: no such job", someoneElse.status === 404, someoneElse.body);
+  const user2 = `probe-user2-${Date.now().toString(36)}`;
+  const lost = await v.createClipJob(user2, { scene: "GONE a fox" }, 5);
+  const lp = lost.ok ? await v.pollClipJob(user2, lost.jobId) : null;
+  ok("made but the file is gone: failed, and it says it was made (never 'nothing was charged')", Boolean(lp && lp.body.state === "failed" && /was made/.test(String(lp.body.message)) && !/Nothing was charged/.test(String(lp.body.message))), lp && lp.body);
+  ok("…and it still counts toward the day (the provider charged for it)", (await v.videoJobsToday(user2)) === 1, await v.videoJobsToday(user2));
+}
+
 delete process.env.BZ_CLIP_KEY;
 {
   const off = await startClip({ scene: "a squirrel" });
