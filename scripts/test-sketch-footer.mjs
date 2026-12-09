@@ -14,9 +14,11 @@
  *
  * Two things this file is careful about:
  *
- *  - It is a WIRING WITNESS, not a layout engine. It cannot prove pixels; the browser probe
- *    does that. What it can do is make a silent deletion go red in CI, where no browser is
- *    installed — the same trade test-fullscreen.mjs makes for CR-51.
+ *  - It is a WIRING WITNESS, not a layout engine. It cannot prove pixels; the browser
+ *    probe (scripts/probe-cr684-footer.mjs, run as its own verify step after Chromium is
+ *    installed) does that. What this file can do is make a silent deletion go red early
+ *    and cheaply, inside `test:ci`, before the browser steps run — the same trade
+ *    test-fullscreen.mjs makes for CR-51.
  *  - The inline-style trap. #prompt carried `style="flex:1"` in the markup, and an inline
  *    declaration beats any stylesheet rule: the first version of this fix looked right in
  *    the file and left the field 35px wide at 360. So the markup is checked for it.
