@@ -48,6 +48,25 @@ script, read aloud, with captions. A squirrel running up a tree became a lesson 
    part of that one video, not cards of their own. Stored videos are sent in byte ranges, so
    Safari plays them and every browser can jump ahead.
 
+**On the Idea Board** (the second half of the owner's message):
+
+6. **Video → Make a video puts a video card on the board with a chat joined to it.** What is typed —
+   or said, with the chat's Speak button — in that chat is what the video shows; Make video (or
+   Enter) makes it, and it plays in the video card. Each new message makes it again: "make it at
+   night" builds on what it showed, anything else is a new video.
+7. **A picture joined to a video card is its first frame.** Drawing the line from the picture to the
+   video card starts the video at once ("then boom"); a picture joined to its chat counts too.
+8. **Any chat joined to a video card, either way, is that video's chat.** A line pulled out of a
+   video card makes one; its box asks "What should the video show?" and its button says Make video.
+9. **A video asked for in Talk lands the same way:** a video card named after what it shows, with
+   the words that asked for it on a chat joined to it (no "Video maker" step card). Typing in that
+   chat changes it.
+10. **The card keeps the job**, so a video still being made when the page reloads is finished on its
+    card all the same; the server keeps it in the Library either way.
+11. **Speak works in Brave.** Brave has the browser's speech recognition but not the service behind
+    it (it answers "network" and hears nothing); there the words are recorded and written out by
+    BeeZilla instead (`/api/buzzy/transcribe`).
+
 **The provider (a technical choice, not the owner's):** any OpenRouter-style video API; by default
 OpenRouter's `google/veo-3.1-lite`, 8 seconds at 720p with sound, about $0.40 a video (Dec 2026
 prices). One flat daily cap covers every video, footage or explainer (`videoDailyLimit`, room
@@ -69,7 +88,10 @@ in `src/lib/buzzy/server.ts`, `POST`/`GET /api/buzzy/video` and the byte ranges 
 `src/lib/buzzy/chat.nitro.ts` (`mediaRange` in `assetPolicy.ts`), `public/buzzy/inspiration.js`
 and the Videos filter in `public/buzzy/browse.js`. Guarded by `scripts/test-real-video.ts` (in
 `npm run test:video`) and the browser check `scripts/probe-real-video.mjs` with the stand-in
-video maker `scripts/standin-clip-provider.mjs`.
+video maker `scripts/standin-clip-provider.mjs`. The board: `public/buzzy/whiteboard.js` ("A video
+made on the board", `flow` for Talk's videos, `dictateInto`), `whiteboard.css` (`.wb-vscreen`);
+browser check `scripts/probe-video-on-the-board.mjs` (35 checks; run the server with
+`BZ_VIDEO_DAILY_LIMIT=20`, it makes seven videos).
 
 **Supersedes:** the default in `videoAsk` ("make a video about X" with no recipe named → the
 narrated explainer), written when the kit was the only video maker.

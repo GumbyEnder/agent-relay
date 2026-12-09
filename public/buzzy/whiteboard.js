@@ -5337,6 +5337,7 @@
       box.maxLength = CHAT_Q_MAX;
       box.placeholder = forVideo ? "What should the video show?" : about.length === 1 ? "Ask about " + about[0] + "…" : about.length ? "Ask about these…" : "Ask BeeZilla…";
       box.setAttribute("aria-label", forVideo ? "Say what the video shows" : "Ask in this chat");
+      box.setAttribute("data-bz-dictate", "ask:" + c.id);
       box.value = askDrafts[c.id] || "";
       box.addEventListener("input", function () {
         askDrafts[c.id] = box.value;
@@ -5721,6 +5722,13 @@
     var VIDEO_DONE = "Done — it's playing in the video card.";
     // "make it at night", "now slower": a change to the video that is there, not a new one.
     var VIDEO_CHANGE = /^(?:now|then|but|and|also|ok(?:ay)?|instead|again|same|change|add|remove|keep|more|less|slower|faster|bigger|smaller|brighter|darker|closer|further|zoom|try|let'?s|with(?:out)?|at night|in the|make (?:it|him|her|them|the|that|this|everything)|have (?:it|him|her|them))\b/i;
+    // A video card's name: what it shows ("A squirrel running up a tree"), without the changes.
+    function videoTitle(scene) {
+      var t = String(scene || "").split(/\.\s+Change:\s/)[0].replace(/\s+/g, " ").replace(/[.!?\s]+$/, "").trim();
+      if (!t) return "Video";
+      if (t.length > 70) t = t.slice(0, 70).replace(/\s+\S*$/, "") + "…";
+      return t.charAt(0).toUpperCase() + t.slice(1);
+    }
     function joinedCards(id) {
       var out = [];
       for (var i = state.links.length - 1; i >= 0; i--) {    // the newest line first
@@ -5795,6 +5803,7 @@
       v.taskId = "";
       v.body = scene;
       v.user = true;
+      if (scene) v.title = videoTitle(scene);
       if (nodes[v.id]) fillCard(nodes[v.id], v);
       persist();
       fetch("/api/buzzy/video", {
@@ -5923,7 +5932,7 @@
       drawLinks();
       persist();
       if (view.z < 0.75) { world.classList.add("wb-glide"); frame([chat, v], 1); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); }
-      else reveal(v);
+      else { reveal(v); clearZoomBar(v); }
       select(chat.id, false);
       focusAsk(chat);
       say(pic ? "Say what happens in the video — it starts from your picture." : "Type or say what the video shows. A picture joined to the video card is its first frame.", 6000);
@@ -5952,8 +5961,9 @@
         screen.appendChild(el("span", "wb-vscreen-t", "Your video plays here"));
       }
       n.appendChild(screen);
-      // What it shows (the words it was made from), small, under it.
-      if (c.body && kindOf(c) === "video") n.appendChild(el("p", "wb-vwords", c.body));
+      // What it shows, when that is more than its name (the changes asked for since), small.
+      if (c.body && videoTitle(c.body) !== String(c.title || "")) n.appendChild(el("p", "wb-vwords", c.body));
+      else if (c.body && /\.\s+Change:\s/.test(c.body)) n.appendChild(el("p", "wb-vwords", c.body));
       var chats = videoChats(c);
       var hasPic = videoPicture(c) > 0;
       if (c.state !== "running" && !c.url && !chats.length && !hasPic && !c.body) {
@@ -8226,7 +8236,7 @@
           if (vchat) at = { x: vchat.x + ASK_W + 90, y: vchat.y };
         }
         c = addCard({
-          kind: kind, title: step.title || KIND_LABEL[kind], body: videoWords || step.detail || "",
+          kind: kind, title: videoWords ? videoTitle(videoWords) : step.title || KIND_LABEL[kind], body: videoWords || step.detail || "",
           url: step.url || "", contentType: step.contentType || "", flow: fid,
           state: step.state === "done" ? "" : (step.state || ""),
           taskId: step.taskId || (/^clip-/.test(String(step.videoJobId || "")) ? String(step.videoJobId) : undefined),
@@ -8245,11 +8255,12 @@
         drawLinks();
         reveal(c, true);
       } else {
-        if (step.title && !(c.user && step.kind === "agent")) c.title = String(step.title).slice(0, 140);
+        var madeVideo = kindOf(c) === "video" && !!c.body;    // its name and words are what it shows
+        if (step.title && !(c.user && step.kind === "agent") && !madeVideo) c.title = String(step.title).slice(0, 140);
         if (step.url) c.url = String(step.url);
         if (step.contentType) c.contentType = String(step.contentType);
         if (step.thumb) c.thumb = String(step.thumb);
-        if (step.detail != null && !c.user && (step.state === "running" || step.kind === "agent" || !c.body)) c.body = String(step.detail).slice(0, 4000);
+        if (step.detail != null && !c.user && !madeVideo && (step.state === "running" || step.kind === "agent" || !c.body)) c.body = String(step.detail).slice(0, 4000);
         if (step.state) c.state = step.state === "done" ? "" : step.state;
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
@@ -9303,57 +9314,85 @@
     function dictateInto(field, btn) {
       if (dictation) { stopDictation(); return; }
       var base = field.value;
+      // The box may have been drawn again while they spoke (a chat card redraws): the words go
+      // into the one on screen now, found by its name, not into one that is gone.
+      var named = field.getAttribute("data-bz-dictate") || "";
+      var live = function () {
+        if (field.isConnected || !named) return field;
+        return document.querySelector('[data-bz-dictate="' + named.replace(/"/g, "") + '"]') || field;
+      };
       var put = function (words) {
         words = String(words || "").replace(/\s+/g, " ").trim();
-        field.value = (base && words ? base.replace(/\s+$/, "") + " " : base) + words;
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        var f = live();
+        f.value = (base && words ? base.replace(/\s+$/, "") + " " : base) + words;
+        f.dispatchEvent(new Event("input", { bubbles: true }));
       };
       var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       btn.classList.add("on");
       btn.lastChild.textContent = "Stop";
-      if (SR) {
+      // Brave has the browser's speech recognition but not the service behind it: it answers
+      // "network" at once and nothing is heard (owner, 2026-12-08: "You should be able to voice
+      // dictate to the chat"). There, and wherever that service fails, the words are recorded and
+      // written out by BeeZilla instead (/api/buzzy/transcribe).
+      var noService = !!navigator.brave;
+      if (SR && !noService) {
         var rec;
         try { rec = new SR(); } catch (_) { rec = null; }
         if (rec) {
           rec.lang = navigator.language || "en-US";
           rec.interimResults = true;
           rec.continuous = true;
+          var heard = false;
           rec.onresult = function (e) {
+            heard = true;
             var t = "";
             for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + " ";
             put(t);
           };
-          rec.onerror = function () { stopDictation(); };
+          rec.onerror = function (ev) {
+            var why = ev && ev.error;
+            if (!heard && dictation && dictation.rec === rec && (why === "network" || why === "service-not-allowed" || why === "language-not-supported")) {
+              dictation = null;
+              record();
+              return;
+            }
+            stopDictation();
+          };
           rec.onend = function () { if (dictation && dictation.rec === rec) stopDictation(); };
           dictation = { rec: rec, btn: btn };
           try { rec.start(); return; } catch (_) { dictation = null; }
         }
       }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
-        btn.classList.remove("on"); btn.lastChild.textContent = "Speak";
-        say("This browser can't take dictation here. Talk to BeeZilla instead, or type.", 4200);
-        return;
+      record();
+      function record() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+          btn.classList.remove("on"); btn.lastChild.textContent = "Speak";
+          say("This browser can't take dictation here. Talk to BeeZilla instead, or type.", 4200);
+          return;
+        }
+        var keep = field.placeholder;
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+          var chunks = [];
+          var media = new MediaRecorder(stream);
+          dictation = { media: media, btn: btn };
+          field.placeholder = "Listening… press Stop when you're done";
+          media.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          media.onstop = function () {
+            stream.getTracks().forEach(function (t) { t.stop(); });
+            var blob = new Blob(chunks, { type: media.mimeType || "audio/webm" });
+            if (blob.size < 1200) { field.placeholder = keep; return; }
+            field.placeholder = "Writing out what you said…";
+            fetch("/api/buzzy/transcribe", { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
+              .then(function (r) { return r.json(); })
+              .then(function (j) { field.placeholder = keep; if (j && j.ok && j.text) { put(j.text); try { field.focus(); } catch (_) { /* gone */ } } else say((j && j.error) || "Couldn't hear that — try again.", 4200); })
+              .catch(function () { field.placeholder = keep; say("Couldn't hear that — check the connection.", 4200); });
+          };
+          media.start();
+        }).catch(function () {
+          btn.classList.remove("on"); btn.lastChild.textContent = "Speak";
+          say("The microphone isn't allowed for this page.", 4200);
+        });
       }
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-        var chunks = [];
-        var media = new MediaRecorder(stream);
-        dictation = { media: media, btn: btn };
-        media.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-        media.onstop = function () {
-          stream.getTracks().forEach(function (t) { t.stop(); });
-          var blob = new Blob(chunks, { type: media.mimeType || "audio/webm" });
-          if (blob.size < 1200) return;
-          field.placeholder = "Listening back…";
-          fetch("/api/buzzy/transcribe", { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
-            .then(function (r) { return r.json(); })
-            .then(function (j) { if (j && j.ok && j.text) put(j.text); else say((j && j.error) || "Couldn't hear that — try again.", 4200); })
-            .catch(function () { say("Couldn't hear that — check the connection.", 4200); });
-        };
-        media.start();
-      }).catch(function () {
-        btn.classList.remove("on"); btn.lastChild.textContent = "Speak";
-        say("The microphone isn't allowed for this page.", 4200);
-      });
     }
 
     // ── BeeZilla works the board for you ─────────────────────────────────

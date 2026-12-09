@@ -193,7 +193,7 @@ check("B. …and it really plays", plays.ok && plays.w > 0, JSON.stringify(plays
 asks = await askCards();
 check("B. the chat says it is done", /^Done — it's playing in the video card/.test(asks[0].a[0] || ""), JSON.stringify(asks[0]));
 vids = await videoCards();
-check("B. the card shows what the video is of", vids[0].words === "a squirrel running up a tree", JSON.stringify(vids[0]));
+check("B. the card is named after what the video shows", /VIDEO\s*A squirrel running up a tree/i.test(vids[0].text), JSON.stringify(vids[0]));
 await shot("B-done");
 
 // ── C. A change in the same chat ─────────────────────────────────────────────
@@ -302,6 +302,8 @@ check("F. …with no picture (the one the pointer rested on is not used)", posts
 await page.waitForTimeout(1200);
 const fDone = (await askCards()).find((a) => a.q[0] === "a fox jumping into the snow");
 check("F. its chat says it is done", fDone && /^Done/.test(fDone.a[0] || ""), JSON.stringify(fDone));
+const fCard = (await videoCards()).find((v) => v.id === fNew.id);
+check("F. the finished card is named after what it shows, with no 'making' words left on it", fCard && /A fox jumping into the snow/.test(fCard.text) && !/Making/.test(fCard.text) && !/clip-\d{4}/.test(fCard.text), JSON.stringify(fCard));
 await shot("F-from-talk");
 
 // ── G. A line let go out of a video card: a chat for that video ──────────────
@@ -328,6 +330,44 @@ const gAsks = await askCards();
 const gNew = gAsks.find((a) => !a.q.length);
 check("G. a line out of a video card makes a chat for that video", gAsks.length === asksG + 1 && gNew && gNew.video && gNew.placeholder === "What should the video show?", JSON.stringify(gAsks));
 await shot("G-line-out");
+
+// ── H. Speak into the chat, in Brave (its speech service is missing: BeeZilla writes it out) ──
+const brave = await context.newPage();
+await brave.route(/openpanel\.dev/, (r) => r.abort());
+await brave.addInitScript(() => { Object.defineProperty(navigator, "brave", { value: { isBrave: () => Promise.resolve(true) } }); });
+let heardBlob = 0;
+await brave.route("**/api/buzzy/transcribe", async (route) => {
+  heardBlob = (route.request().postDataBuffer() || Buffer.alloc(0)).byteLength;
+  await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, text: "a hummingbird drinking from a flower" }) });
+});
+brave.on("pageerror", (e) => errors.push("brave: " + e.message));
+await brave.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
+await brave.waitForSelector("#chatInput", { timeout: 30000 });
+await brave.waitForTimeout(1000);
+await brave.evaluate(() => document.getElementById("chatInput").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+await brave.waitForFunction(() => window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.current() && document.querySelector(".wb-canvas"), null, { timeout: 30000 });
+await brave.waitForTimeout(700);
+await brave.locator('.wb-tool[data-group="video"]').click();
+await brave.waitForTimeout(300);
+await brave.locator('.wb-fly-item[data-tool="makeVideo"]').click();
+await brave.waitForTimeout(800);
+const bChat = brave.locator(".wb-world > .wb-card.wb-k-ask.wb-ask-video").last();
+await bChat.locator(".wb-ask-speak").click();
+await brave.waitForTimeout(1800);
+const listening = await bChat.locator(".wb-ask-speak").innerText();
+await bChat.locator(".wb-ask-speak").click();       // Stop
+await brave.waitForFunction(() => {
+  const b = [...document.querySelectorAll(".wb-world > .wb-card.wb-k-ask.wb-ask-video .wb-ask-in")].pop();
+  return b && /hummingbird/.test(b.value);
+}, null, { timeout: 15000 }).catch(() => {});
+const spoken = await bChat.locator(".wb-ask-in").inputValue();
+check("H. Speak in Brave records (no dead browser speech service)", /Stop/.test(listening) && heardBlob > 1000, JSON.stringify({ listening, heardBlob }));
+check("H. …and what was said lands in the video's chat box", spoken === "a hummingbird drinking from a flower", spoken);
+before = clipLog().length;
+await bChat.locator(".wb-ask-go").click();
+await brave.waitForTimeout(1500);
+check("H. …and Make video makes it from those words", postsSince(before).length === 1 && String(postsSince(before)[0].body.prompt).startsWith("a hummingbird drinking from a flower."), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
+await brave.close();
 
 check("no page errors", errors.length === 0, errors.join(" | "));
 console.log(failures ? `\n${failures} check(s) failed` : "\nall video-on-the-board checks passed");
