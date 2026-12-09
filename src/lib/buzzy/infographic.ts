@@ -347,6 +347,27 @@ export function checkInfographicNumbers(spec: InfographicSpec, sources: Groundin
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /**
+ * The height of the headline block, measured from the band's top to the bottom
+ * of the deck's descenders.
+ *
+ * This is measured, not assumed. Reserving a flat 118pt drew a two-line poster
+ * headline's deck straight through the accent rule (the fit check counted the
+ * subtitle as a block of `lines * size` and forgot the leading between the last
+ * headline baseline and the first deck baseline, so it passed while the pixels
+ * were wrong). Every caller that needs the band height uses this one function,
+ * so the reserved space and the drawn text cannot disagree again.
+ */
+function headerHeight(spec: InfographicSpec, innerW: number, titleSize: number, subSize: number): number {
+  const titleLines = wrapFits(spec.title, innerW, titleSize, 2) ?? wrapText(spec.title, innerW, titleSize, 2);
+  const subLines = spec.subtitle ? wrapText(spec.subtitle, innerW, subSize, 2) : [];
+  let h = titleSize + Math.max(0, titleLines.length - 1) * titleSize * 1.15;
+  if (subLines.length) {
+    h += titleSize * 1.15 + 1 + Math.max(0, subLines.length - 1) * subSize * 1.25 + subSize * 0.25;
+  }
+  return round2(h);
+}
+
+/**
  * Place content into fixed frames. The renderer never free-flows text: every
  * string lands in a frame that was sized before the text existed, so a long
  * section shortens instead of pushing the source strip off the page.
@@ -355,7 +376,12 @@ export function layoutInfographic(spec: InfographicSpec): InfographicFrames {
   const { width, height } = LAYOUTS[spec.layout];
   const margin = spec.layout === "poster" ? 40 : spec.layout === "slide" ? 36 : 28;
   const innerW = width - margin * 2;
-  const titleH = spec.layout === "poster" ? 118 : spec.layout === "slide" ? 88 : 84;
+  const titleSize = spec.layout === "poster" ? 34 : spec.layout === "slide" ? 30 : 26;
+  const subtitleSize = spec.layout === "poster" ? 15 : 13;
+  // 8pt of rule below the text, 8pt of air between the rule and the stat row.
+  const floorTitleH = spec.layout === "poster" ? 118 : spec.layout === "slide" ? 88 : 84;
+  const titleH = round2(Math.max(floorTitleH, headerHeight(spec, innerW, titleSize, subtitleSize) + 16));
+
 
   const statCount = spec.stats.length;
   const statRowH = spec.layout === "poster" ? 96 : spec.layout === "slide" ? 78 : 74;
@@ -627,13 +653,23 @@ export function renderInfographicSvg(spec: InfographicSpec): string {
   const ruleY = round2(frames.title.y + frames.title.h - 8);
   const subSize = frames.title.subtitleSize;
   const subLines = spec.subtitle ? wrapText(spec.subtitle, frames.title.w, subSize, 2) : [];
-  const subH = subLines.length ? subLines.length * subSize * 1.25 : 0;
+  // Bottom of the drawn block at a candidate headline size — the same arithmetic
+  // headerHeight() uses to reserve the band, so "it fits" and "it was drawn" cannot
+  // drift apart. The old check counted only `lines * size` and let the deck land on
+  // the accent rule.
+  const blockBottom = (size: number, lines: string[]): number => {
+    let b = frames.title.y + size + Math.max(0, lines.length - 1) * size * 1.15;
+    if (subLines.length) {
+      b += size * 1.15 + 1 + Math.max(0, subLines.length - 1) * subSize * 1.25 + subSize * 0.25;
+    }
+    return b;
+  };
   let titleSize = frames.title.titleSize;
   let titleLines: string[] = [];
   const sizes = [frames.title.titleSize, 30, 26, 22, 19, 16].filter((s, i, all) => all.indexOf(s) === i);
   for (const size of sizes) {
     const lines = wrapFits(spec.title, frames.title.w, size, 2);
-    if (lines && frames.title.y + lines.length * size * 1.15 + subH + 10 <= ruleY) {
+    if (lines && blockBottom(size, lines) + 8 <= ruleY) {
       titleSize = size;
       titleLines = lines;
       break;

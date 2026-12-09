@@ -273,6 +273,50 @@ for (const layout of ["poster", "slide", "square"] as const) {
   });
 }
 
+// Text/text overlap was not the whole story: the poster's deck was drawn across
+// the accent rule and every check above still passed, because a rule is not text.
+await ok("no layout draws a word across the accent rule", () => {
+  const variants: Array<[string, InfographicSpec]> = [];
+  for (const layout of ["poster", "slide", "square"] as const) {
+    variants.push([`${layout}/with deck`, spec({ layout })]);
+    variants.push([`${layout}/short headline`, spec({ layout, title: "Gold held firm" })]);
+    variants.push([
+      `${layout}/two-line headline`,
+      spec({ layout, title: "Gold held above $4,200 through the whole of October" }),
+    ]);
+    variants.push([`${layout}/no deck`, { ...spec({ layout }), subtitle: undefined }]);
+  }
+  const hits: string[] = [];
+  for (const [name, one] of variants) {
+    const svg = renderInfographicSvg(one);
+    const rule = /<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="2" fill="#2563eb" \/>/.exec(svg);
+    if (!rule) {
+      hits.push(`${name}: no accent rule`);
+      continue;
+    }
+    const ruleY = Number(rule[1]);
+    for (const box of textBoxes(svg)) {
+      if (box.y + box.h > ruleY - 0.5 && box.y < ruleY + 2.5) {
+        hits.push(`${name}: ${JSON.stringify(box.text)} crosses the rule at ${ruleY}`);
+      }
+    }
+  }
+  if (hits.length) throw new Error(hits.slice(0, 4).join(" | "));
+});
+
+await ok("a two-line headline keeps its size and its deck above the rule", () => {
+  const one = spec({ layout: "poster", title: "Gold held above $4,200 through October" });
+  const svg = renderInfographicSvg(one);
+  const frames = layoutInfographic(one);
+  // The band grows to fit the measured header instead of squeezing the type or
+  // letting the deck fall through the rule.
+  truthy(frames.title.h >= 118, `band shrank to ${frames.title.h}`);
+  includes(svg, `font-size="${frames.title.titleSize}" font-weight="700"`, "headline lost its size");
+  includes(svg, "Spot price and the two things that moved it", "deck vanished");
+  const ruleY = Number(/<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="2" fill="#2563eb" \/>/.exec(svg)![1]);
+  truthy(ruleY <= frames.stats[0].y - 1, "the rule drifted into the stat row");
+});
+
 // ── CR-41 number rule ───────────────────────────────────────────────
 const readPages = [
   {
