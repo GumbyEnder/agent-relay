@@ -30,6 +30,7 @@ import { CHECK_PAPER_DATES_TOOL } from "./timeCheck";
 import { CHECK_PAPER_PARTIES_TOOL } from "./paperParties";
 import { CHECK_PAPER_MONEY_TOOL } from "./paperMoney";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
+import { RENDER_INFOGRAPHIC_TOOL } from "./infographic";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
@@ -486,6 +487,22 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     cost: "free",
     sideEffects: "render-to-memory",
     withheldReason: "the deliverable is not ready yet — same gate as the document.",
+  },
+  {
+    // CR-52: the same draft gate as the document, because an infographic is a
+    // deliverable rather than a conversational answer. The model emits a typed
+    // spec; the server validates it, grounds every figure (CR-41) and stores the
+    // spec as the document version, so nothing is drawn before it is checked.
+    name: "render_infographic",
+    schema: RENDER_INFOGRAPHIC_TOOL,
+    gate: "draft",
+    offered: true,
+    timeoutMs: 20_000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "render-to-memory",
+    withheldReason:
+      "the infographic is not ready yet — the brief still needs its figures, or the owner must ask for the draft.",
   },
   // ── One bot asking another (agentTalk.ts) ────────────────────────────
   // Owner, 2026-11-21: agents "talking to each other to get things done"; 2026-11-30: "Make it

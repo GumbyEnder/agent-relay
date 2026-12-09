@@ -8,6 +8,7 @@
  */
 
 import { stripInlineMarkup } from "./inlineMarkup";
+import { layoutInfographic, renderInfographicSvg, type InfographicSpec } from "./infographic";
 
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
@@ -128,6 +129,119 @@ export function renderTextPdf(title: string, body: string): Uint8Array {
   for (const off of offsets) {
     pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
   }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+  return new Uint8Array(Buffer.from(pdf, "latin1"));
+}
+
+// ── CR-52: the infographic PDF ─────────────────────────────────────────
+//
+// The picture on the page and the picture in the PDF must be the SAME
+// drawing. Writing a second layout computation in PDF would let the two
+// drift (one wraps the deck, the other clips it), so this emitter reads the
+// SVG the renderer produced — a subset we generate ourselves, with fixed
+// attribute order — and replays its <rect> and <text> elements as PDF
+// operators. No fonts to embed: the renderer already picks Helvetica, which
+// is a PDF base-14 face. Streams stay uncompressed so the PDF is inspectable
+// and a test can look for a figure's own string.
+
+interface RectOp {
+  x: number; y: number; w: number; h: number;
+  fill: string | null; stroke: string | null;
+}
+interface TextOp {
+  x: number; y: number; size: number; bold: boolean;
+  fill: string; text: string;
+}
+
+function attrs(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of raw.matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) out[m[1]!] = m[2]!;
+  return out;
+}
+
+function unescapeXml(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function pdfColor(hex: string): string {
+  const h = hex.replace(/^#/, "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const n = Number.parseInt(full.slice(0, 6), 16);
+  if (!Number.isFinite(n)) return "0 0 0";
+  const r = ((n >> 16) & 0xff) / 255;
+  const g = ((n >> 8) & 0xff) / 255;
+  const b = (n & 0xff) / 255;
+  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)}`;
+}
+
+export function renderInfographicPdf(spec: InfographicSpec): Uint8Array {
+  const frames = layoutInfographic(spec);
+  const svg = renderInfographicSvg(spec);
+  const width = frames.width;
+  const height = frames.height;
+
+  const ops: string[] = [];
+  for (const m of svg.matchAll(/<rect ([^>]*?)\/>/g)) {
+    const a = attrs(m[1]!);
+    const rect: RectOp = {
+      x: Number(a.x), y: Number(a.y), w: Number(a.width), h: Number(a.height),
+      fill: a.fill && a.fill !== "none" ? a.fill : null,
+      stroke: a.stroke && a.stroke !== "none" ? a.stroke : null,
+    };
+    if (![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) continue;
+    // SVG is top-down, PDF bottom-up: the rect's bottom edge flips.
+    const py = height - (rect.y + rect.h);
+    if (rect.fill) ops.push(`${pdfColor(rect.fill)} rg`, `${rect.x} ${py} ${rect.w} ${rect.h} re`, "f");
+    if (rect.stroke) ops.push(`${pdfColor(rect.stroke)} RG`, "1 w", `${rect.x} ${py} ${rect.w} ${rect.h} re`, "S");
+  }
+  // Text after shapes: the SVG draws it after its cards, and the order is the
+  // one the renderer chose (a card's fill must never cover its words).
+  for (const m of svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)) {
+    const a = attrs(m[1]!);
+    const size = Number(a["font-size"]);
+    const x = Number(a.x);
+    const y = Number(a.y);
+    if (![size, x, y].every(Number.isFinite)) continue;
+    const text = unescapeXml(m[2]!);
+    if (!text) continue;
+    const font = a["font-weight"] === "700" ? "/F2" : "/F1";
+    ops.push(
+      "BT",
+      `${pdfColor(a.fill ?? "#000000")} rg`,
+      `${font} ${size} Tf`,
+      `1 0 0 1 ${x} ${(height - y).toFixed(2)} Tm`,
+      `(${escapePdfText(text)}) Tj`,
+      "ET",
+    );
+  }
+  // The <title> element is metadata, not ink; the headline is drawn as text.
+  const stream = ops.join("\n");
+
+  const objects: string[] = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] ` +
+      "/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+  ];
+
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+  }
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
   return new Uint8Array(Buffer.from(pdf, "latin1"));
 }

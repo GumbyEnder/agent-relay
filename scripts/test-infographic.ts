@@ -5,6 +5,7 @@
 // read something that states it.
 //
 // usage: npx tsx scripts/test-infographic.ts
+import { readFileSync } from "node:fs";
 import {
   LAYOUTS,
   checkInfographicNumbers,
@@ -14,6 +15,8 @@ import {
   validateInfographicSpec,
   type InfographicSpec,
 } from "../src/lib/buzzy/infographic";
+import { renderInfographicPdf } from "../src/lib/buzzy/pdf";
+import { TOOL_POLICIES } from "../src/lib/buzzy/toolRegistry";
 
 let pass = 0;
 let fail = 0;
@@ -451,6 +454,60 @@ await ok("canonical text carries every stat, its source and the example mark", (
   includes(text, "- Week 1: 3900 (example, not sourced)");
   includes(text, "- Week 2: 4050 (example, not sourced)");
   includes(text, "- Week 3: 4200");
+});
+
+// ── The PDF is the same drawing, emitted from the same SVG ───────────
+await ok("the PDF is the layout's own page, with the drawn words in plain streams", () => {
+  for (const layout of ["poster", "slide", "square"] as const) {
+    const one = checkInfographicNumbers(spec({ layout }), { readPages });
+    const pdf = Buffer.from(renderInfographicPdf(one.spec)).toString("latin1");
+    const box = `[0 0 ${LAYOUTS[layout].width} ${LAYOUTS[layout].height}]`;
+    includes(pdf, "%PDF-1.4");
+    includes(pdf, `/MediaBox ${box}`, "page size does not match the layout");
+    includes(pdf, "Gold"); // the headline is drawn, not only metadata
+    includes(pdf, "$4,200");
+    includes(pdf, "Sources: coinmarketcap.com");
+    excludes(pdf, "NaN");
+    // Streams stay uncompressed: a test (and a person) can read the text.
+    excludes(pdf, "/Filter");
+  }
+});
+
+await ok("the PDF marks an unvouched bar the way the page does", () => {
+  const r = checkInfographicNumbers(spec(), {
+    readPages: [{ url: "https://coinmarketcap.com/currencies/bitcoin/", text: "$4,200, 6.4% and 95000" }],
+  });
+  const pdf = Buffer.from(renderInfographicPdf(r.spec)).toString("latin1");
+  includes(pdf, "example");
+  includes(pdf, "3900", "the unvouched bar's own number was not drawn");
+});
+
+// ── Wiring: the page, the tool and the route exist together ──────────
+await ok("render_infographic is registered on the same draft gate as the document", () => {
+  const policy = TOOL_POLICIES.find((p) => p.name === "render_infographic");
+  truthy(policy, "no render_infographic policy");
+  eq(policy!.gate, "draft");
+  eq(policy!.sideEffects, "render-to-memory");
+  eq(policy!.schema.function.name, "render_infographic");
+});
+
+await ok("the artifact page exists, is served, and builds no second renderer", () => {
+  const page = readFileSync(new URL("../public/buzzy/infographic.html", import.meta.url), "utf8");
+  const pages = readFileSync(new URL("../src/lib/buzzy/pages.nitro.ts", import.meta.url), "utf8");
+  includes(pages, '"infographic"', "PAGES does not list the artifact page");
+  includes(page, "/render", "the page does not use the server renderer");
+  includes(page, "/edit", "the page does not save through the existing edit route");
+  excludes(page.toLowerCase(), "new Function", "the page evaluates code");
+  // No target=: nav.js soft-navigates same-origin links, and a new tab would
+  // leave the mic behind (the Library-link lesson).
+  truthy(!/\starget\s*=/.test(page), "page opens a new tab");
+  // The inline script must parse: vite never looks inside it.
+  for (const m of page.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
+    const src = m[1]!.trim();
+    if (!src) continue;
+    // eslint-disable-next-line no-new-func
+    new Function(src);
+  }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

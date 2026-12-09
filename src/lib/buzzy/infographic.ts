@@ -833,3 +833,100 @@ export function infographicToText(spec: InfographicSpec): string {
   }
   return lines.join("\n").trimEnd() + "\n";
 }
+
+/** The download name for a stored infographic, extension included. */
+export function infographicFilename(spec: InfographicSpec, ext: "svg" | "pdf" | "png"): string {
+  const base = spec.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return `${base || "infographic"}.${ext}`;
+}
+
+/**
+ * JSON schema for the render_infographic tool.
+ *
+ * The model writes a spec, never SVG: the same contract as render_document.
+ * The server validates it deterministically, grounds each figure, draws it and
+ * stores the spec as the version's content.
+ */
+export const RENDER_INFOGRAPHIC_TOOL = {
+  type: "function",
+  function: {
+    name: "render_infographic",
+    description:
+      "Render the finished infographic the owner asked for as a real one-page artifact. " +
+      "Call this ONLY when the deliverable is ready and the owner has asked for it. You provide " +
+      "the typed spec, never SVG or pixels. Every number must come from something this turn " +
+      "read: a page you opened, the owner's own words, a file they handed over, or a tool " +
+      "result. A figure that is not there is drawn with an example chip and gets no source " +
+      "line, so do not invent one. Content: { title: string, subtitle?: string, " +
+      "layout: \"poster\"|\"slide\"|\"square\", stats: [{ label, value, unit?, source? }] (3-5), " +
+      "charts?: [{ kind: \"bar\"|\"column\", title, rows: [{ label, value }], source? }] (0-2, " +
+      "1-8 rows each), sections: [{ heading, body }] (3-6).",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The headline, at most 120 characters." },
+        subtitle: { type: "string", description: "Optional deck, at most 160 characters." },
+        layout: {
+          type: "string",
+          enum: ["poster", "slide", "square"],
+          description: "poster = A4 portrait, slide = 16:9, square = social 1:1.",
+        },
+        stats: {
+          type: "array",
+          description: "3 to 5 headline figures.",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              value: { type: "string", description: "The figure as it should be drawn, e.g. \"$95,000\"." },
+              unit: { type: "string" },
+              source: { type: "string", description: "Host or URL the figure came from; dropped unless this turn opened it." },
+            },
+            required: ["label", "value"],
+          },
+        },
+        charts: {
+          type: "array",
+          description: "0 to 2 charts, drawn from the numbers in rows.",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["bar", "column"] },
+              title: { type: "string" },
+              rows: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    value: { type: "number" },
+                  },
+                  required: ["label", "value"],
+                },
+              },
+              source: { type: "string" },
+            },
+            required: ["kind", "title", "rows"],
+          },
+        },
+        sections: {
+          type: "array",
+          description: "3 to 6 short sections: what the page says under the numbers.",
+          items: {
+            type: "object",
+            properties: {
+              heading: { type: "string" },
+              body: { type: "string" },
+            },
+            required: ["heading", "body"],
+          },
+        },
+      },
+      required: ["title", "layout", "stats", "sections"],
+    },
+  },
+} as const;

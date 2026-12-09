@@ -27,6 +27,14 @@ import {
   reviewDraft,
   documentToMarkdown,
 } from "./artifact";
+import {
+  checkInfographicNumbers,
+  infographicFilename,
+  infographicToText,
+  renderInfographicSvg,
+  validateInfographicSpec,
+  type InfographicSpec,
+} from "./infographic";
 import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
@@ -2817,6 +2825,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const toolMax = browserTurn ? 6 : 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
+  // CR-52: the grounded spec and its SVG. Stored as the document version's spec
+  // after the job row exists (the document id is derived from the job id), so the
+  // artifact page and every export read the same grounded picture.
+  let renderedInfographic: { spec: InfographicSpec; svg: string } | null = null;
   // True when this turn's reply was spoken by the audio model. False on a
   // tool/draft turn, which is why the owner used to hear the browser's robot
   // voice instead of BeeZilla's.
@@ -3745,6 +3757,46 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 bytes: JSON.stringify(made.board).length,
               };
             }
+            if (tc.name === "render_infographic") {
+              // CR-52. Grounding runs BEFORE anything is drawn or saved: the spec
+              // that reaches the renderer is the grounded one, so an unread figure
+              // cannot be drawn without its example chip. Nothing here writes the
+              // document row — that happens after the job is saved, because the
+              // document id is derived from the job id and the export route reads
+              // the spec from that version.
+              const v = validateInfographicSpec(content);
+              if (!v.ok) {
+                return {
+                  message: `render_infographic failed (invalid_spec): ${v.error}. Fix the spec and try once more, or reply without the tool.`,
+                  errorCode: "invalid_spec",
+                };
+              }
+              const ownerWords = [
+                message,
+                ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+              ].join("\n");
+              const grounded = checkInfographicNumbers(v.spec, {
+                readPages,
+                ownerText: ownerWords,
+                // A handed-over file's NAME is not evidence for a number in it; its
+                // text vouches only when a tool result this turn carried it (read_table,
+                // a browser read) — that is what turnEvidenceText holds.
+                toolOutput: turnEvidenceText.join("\n"),
+              });
+              const svg = renderInfographicSvg(grounded.spec);
+              renderedInfographic = { spec: grounded.spec, svg };
+              renderedDocText = infographicToText(grounded.spec);
+              renderedDocTitle = grounded.spec.title;
+              const demoted = grounded.demoted.length
+                ? ` These figures were not in anything this turn read, so they are drawn with an example chip and no Source line: ${grounded.demoted.slice(0, 6).join("; ")}.`
+                : "";
+              return {
+                message:
+                  `render_infographic succeeded: ${grounded.spec.layout} layout, ${svg.length} bytes.${demoted} ` +
+                  "The file is ready and waiting for the owner's approval. Reply to the owner now — name any figures that are examples, and do not call a tool again.",
+                bytes: svg.length,
+              };
+            }
             if (["render_document", "render_presentation", "render_sheet"].includes(tc.name)) {
               // The saved brand kit (CR-45) is applied to documents only. A kit
               // that cannot be read must never fail the render: an un-branded
@@ -3933,7 +3985,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|render_document|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
@@ -4848,7 +4900,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (
         ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
-        ${renderedDocument ? "Draft ready" : (renderedAudio ? "Audio ready" : "In progress")}, null,
+        ${renderedDocument || renderedInfographic ? "Draft ready" : (renderedAudio ? "Audio ready" : "In progress")}, null,
         ${JSON.stringify({ draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument })}::jsonb, now()
       )
       ON CONFLICT (id) DO UPDATE SET
@@ -4885,15 +4937,36 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     // BZ-F015: materialize the actual produced text as a durable document
     // with immutable versions — never reconstruct it later from the brief.
+    // TS cannot see the assignment inside the tool loop's closure and narrows the
+    // outer variable to null (the same trap the rendered document hits below).
+    const renderedInfo = renderedInfographic as { spec: InfographicSpec; svg: string } | null;
     let materializedId: string | null = null;
     try {
       // The rendered document when there is one; the reply only when the turn
-      // produced no artifact at all.
-      const mat = await materializeDraft(sql, userId, recordId, baseTitle, renderedDocText ?? cleanReply, {
-        slots: slotValues,
-        review: response.review,
-        creator: userId,
-      });
+      // produced no artifact at all. An infographic stores its SPEC as the
+      // version's content: the export route renders SVG/PDF from that spec, so a
+      // stored version is the picture, not a description of it (CR-52).
+      const mat = await materializeDraft(
+        sql,
+        userId,
+        recordId,
+        baseTitle,
+        renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
+        {
+          slots: slotValues,
+          review: response.review,
+          creator: userId,
+          ...(renderedInfo
+            ? {
+                type: "infographic",
+                expert: "infographic",
+                // Its own row: a conversation that also made a Word document keeps
+                // that document's text exactly as it was.
+                docId: `${documentIdForJob(recordId)}_infographic`,
+              }
+            : {}),
+        },
+      );
       materializedId = mat && mat.id ? String(mat.id) : null;
     } catch (derr) {
       console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
@@ -4904,29 +4977,45 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // tool loop), so take it through an explicitly typed local.
     const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
     if (renderedDoc || materializedId) {
-      // The chat delivers the file. Two links, both real:
-      //   downloadUrl — /api/buzzy/documents/:id?format=… renders the exact
-      //     version on demand and is NOT approval-gated (the owner's own file,
-      //     made in this conversation).
-      //   libraryUrl  — the Library row for the work item this chat produced.
       const docId = materializedId ?? documentIdForJob(recordId);
-      const fmt = /pdf/i.test(renderedDoc?.contentType ?? "")
-        ? "pdf"
-        : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-          ? "docx"
-          : "md";
-      response.document = {
-        filename: renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
-        contentType: renderedDoc?.contentType ?? "text/markdown",
-        bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
-        documentId: docId,
-        downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
-        libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
-      };
+      if (renderedInfo) {
+        // The chat card opens the artifact PAGE, not a file: the page is where the
+        // picture is editable and where SVG, PDF and PNG downloads live. The
+        // document itself is still one click away through documentId.
+        response.document = {
+          filename: infographicFilename(renderedInfo.spec, "svg"),
+          contentType: "image/svg+xml",
+          bytes: renderedInfo.svg.length,
+          documentId: docId,
+          downloadUrl: `/buzzy/infographic?job=${encodeURIComponent(recordId)}`,
+          libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
+        };
+      } else {
+        // The chat delivers the file. Two links, both real:
+        //   downloadUrl — /api/buzzy/documents/:id?format=… renders the exact
+        //     version on demand and is NOT approval-gated (the owner's own file,
+        //     made in this conversation).
+        //   libraryUrl  — the Library row for the work item this chat produced.
+        const fmt = /pdf/i.test(renderedDoc?.contentType ?? "")
+          ? "pdf"
+          : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
+            ? "docx"
+            : "md";
+        response.document = {
+          filename: renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
+          contentType: renderedDoc?.contentType ?? "text/markdown",
+          bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
+          documentId: docId,
+          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
+          libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
+        };
+      }
       req.onFlow?.({
         kind: "output", id: "out:doc:" + docId, title: response.document.filename,
-        parent: renderedDoc ? "tool:render_document" : "agent", state: "done",
-        url: response.document.libraryUrl, contentType: response.document.contentType,
+        parent: renderedInfo ? "tool:render_infographic" : renderedDoc ? "tool:render_document" : "agent",
+        state: "done",
+        url: renderedInfo ? response.document.downloadUrl : response.document.libraryUrl,
+        contentType: response.document.contentType,
       });
     }
   }

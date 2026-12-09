@@ -173,7 +173,10 @@ export function isDraftRequest(message: string): boolean {
   const m = String(message || "");
   // Only an instruction addressed to BeeZilla starts a new written deliverable.
   // Questions about how, third-person reports and refusals stay ordinary answers.
-  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script)\b/i.test(m)) return true;
+  // CR-52: an infographic is a written deliverable, not a conversational answer.
+  // Without this the draft gate stayed shut for "make me an infographic" and the
+  // typed-spec tool was never offered.
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".
@@ -327,9 +330,12 @@ const VIDEO_RECIPE_HINTS: Array<{ recipe: VideoAskRecipe; re: RegExp }> = [
   { recipe: "ai-creator-tips-paper-cut", re: /\bpaper[-\s]?cut(out)?s?\b/i },
   { recipe: "picture-reel", re: /\b(picture|photo|image)s? reel\b|\breel of (pictures|photos|images)\b/i },
   { recipe: "narrated-explainer", re: /\b(narrated explainer|explainer video|narrated video|voice[-\s]?over)\b/i },
-  // The chalkboard is the flagship and "infographic" is what most people type for
-  // it. "Whiteboard animation" is the same product in different words.
-  { recipe: "explain-on-a-chalkboard", re: /\b(chalk[-\s]?board|infographic|whiteboard (animation|video))\b/i },
+  // The chalkboard is the flagship. CR-52: a bare "infographic" is now the static
+  // artifact (render_infographic) — a one-page spec with fixed frames — not a
+  // video. Only words that name the MOVING product start the chalkboard job, so
+  // "make me an infographic" draws the page and "make me an animated infographic"
+  // still starts the video. Naming the recipe still works on its own.
+  { recipe: "explain-on-a-chalkboard", re: /\b(chalk[-\s]?board|whiteboard (animation|video)|(animated|animation|motion|video)\s+infographic)\b/i },
 ];
 
 /** A video noun that is not specific enough to name a recipe. */
