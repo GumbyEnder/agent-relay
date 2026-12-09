@@ -281,6 +281,8 @@ const PHONE_READ = () => {
     pageHeight: page ? getComputedStyle(page).height : null,
     innerH: window.innerHeight,
     scrollH: document.documentElement.scrollHeight,
+    scrollW: document.documentElement.scrollWidth,
+    clientW: document.documentElement.clientWidth,
     scrollY: Math.round(window.scrollY),
     page: doc(page),
     palette: pal
@@ -343,6 +345,18 @@ for (const name of ["orchestrate", "sketch"]) {
     check(tag + ": the document really scrolls", scrolled > 0, "scrollY=" + scrolled);
     await page.evaluate(() => window.scrollTo(0, 0));
     await settle(page, 200);
+    // …and it must not scroll SIDEWAYS. A page whose own bar is wider than the phone
+    // (Sketch's Create bar reaches x=426 on a 360px screen) used to hand that extra
+    // width to the document, so one swipe panned the whole page (scrollX 66 at 360,
+    // 36 at 390). The horizontal axis is clipped in focus mode, the vertical is not.
+    const sideways = await page.evaluate(() => {
+      window.scrollTo(500, 0);
+      const x = Math.round(window.scrollX);
+      window.scrollTo(0, 0);
+      return { x, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, innerW: window.innerWidth };
+    });
+    check(tag + ": the document is exactly as wide as the viewport", sideways.scrollW <= sideways.innerW && sideways.clientW <= sideways.innerW, "scrollW=" + sideways.scrollW + " clientW=" + sideways.clientW + " innerW=" + sideways.innerW);
+    check(tag + ": the page cannot be panned sideways", sideways.x === 0, "scrollX after scrollTo(500,0)=" + sideways.x);
 
     if (name === "orchestrate") {
       check(tag + ": the palette is a usable strip, not a crushed column", s.palette && s.palette.h >= 40 && s.palette.h <= 120 && s.palette.display === "flex", JSON.stringify(s.palette));

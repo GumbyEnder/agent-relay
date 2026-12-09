@@ -253,9 +253,17 @@ check("nav.js gives the page the whole window", NAV_JS.includes("html.bz-focus b
 // 38–52px and put Sketch's canvas and Create bar past the fold with nothing able to
 // scroll (PR #683 hold, 9 Dec 2026). The lock is desktop-only; a phone page grows and
 // the document scrolls, exactly as it does outside full screen.
+//
+// It must not grow SIDEWAYS either. Sketch's Create bar is wider than a 360px phone,
+// and `overflow:visible` turned that extra width into document width, so a swipe panned
+// the whole page (scrollX 66 at 360, 36 at 390). `clip` — not `hidden` — is what keeps
+// the vertical overflow visible while clipping the horizontal one: CSS coerces the
+// other axis of a visible/hidden pair to `auto`, which would make the page or body a
+// scroller again — the trap this rule exists to avoid.
 check("nav.js locks the page to the window at desktop widths only", NAV_JS.includes("@media (min-width:901px){html.bz-focus body{height:100vh"));
-check("nav.js lets a phone page grow and scroll in focus mode", NAV_JS.includes("@media (max-width:900px){html.bz-focus body{height:auto;min-height:100svh;overflow:visible}"));
-check("nav.js does not cap the phone page's height", NAV_JS.includes("html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible}"));
+check("nav.js lets a phone page grow and scroll in focus mode", NAV_JS.includes("{html.bz-focus{overflow-x:hidden;overflow-x:clip}") && NAV_JS.includes("html.bz-focus body{height:auto;min-height:100svh;overflow:visible;overflow-x:hidden;overflow-x:clip}"));
+check("nav.js does not cap the phone page's height", NAV_JS.includes("html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}"));
+check("nav.js clips a phone page sideways without making it a scroller", !/bz-focus body > #bzPage\{[^}]*overflow-x:hidden/.test(NAV_JS));
 // The strip is only a strip if the LIST is the row: #palette was already a flex row,
 // but its cards live in #palList, which stayed a block and stacked them vertically.
 check("orchestrate's phone palette list is a row, not a stack", PAGES.orchestrate.includes("#palList { display: flex"));

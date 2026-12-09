@@ -657,10 +657,27 @@
       // 9 Dec 2026, three widths). So the lock is scoped to desktop, and at phone widths
       // the page is min-height 100svh with the document scrolling — exactly the layout
       // the pages already have outside full screen.
+      // A phone also cannot pan sideways. `overflow:visible` on #bzPage is what lets
+      // the page grow vertically, but it also un-clips the page's horizontal overflow:
+      // Sketch's Create bar is wider than a 360px phone (its status span reached 426px
+      // and the Create button 369px), so inside full screen that extra width became
+      // DOCUMENT width and one swipe moved the whole page left (buzzygrok, PR #683
+      // hold, 9 Dec 2026: scrollX 66 at 360, 36 at 390). Outside full screen #bzPage's
+      // own `overflow:hidden` clipped it, so full screen must clip the same axis.
+      //
+      // `clip`, not `hidden`: CSS coerces the other axis of a `visible` + `hidden` pair
+      // to `auto`, which turns the element into a scroll container — the exact trap
+      // documented above. `visible` + `clip` is the one pair that keeps the vertical
+      // overflow visible while clipping the horizontal one, so the document stays the
+      // only scroller. `hidden` is kept first as a fallback for engines without clip;
+      // on those, body's overflow-y computes to auto but body's height is auto, so the
+      // document still scrolls. #bzPage gets clip only — a hidden fallback there would
+      // make the page itself the scroller.
       "@media (min-width:901px){html.bz-focus body{height:100vh;min-height:100vh;overflow:hidden}" +
         "html.bz-focus body > #bzPage{height:100vh;min-height:0;max-height:100vh}}",
-      "@media (max-width:900px){html.bz-focus body{height:auto;min-height:100svh;overflow:visible}" +
-        "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible}}",
+      "@media (max-width:900px){html.bz-focus{overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body{height:auto;min-height:100svh;overflow:visible;overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}}",
       "html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
         "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
         "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
