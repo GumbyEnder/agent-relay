@@ -580,6 +580,36 @@ function waitForSettledDocument(win, timeoutMs) {
   });
 }
 
+/**
+ * Wait (bounded) for a window's current navigation to finish, and report where
+ * it ended up. Used after `loadURL` rejects with ERR_ABORTED: the abort means a
+ * NEWER navigation took over, and the only useful question left is whether that
+ * one rendered a document. Bounded because a page that never finishes loading
+ * must not hold the launch open any longer than the load itself already could.
+ */
+function waitForSettledDocument(win, timeoutMs) {
+  if (!win || win.isDestroyed()) return Promise.resolve({ ok: false, url: "" });
+  const contents = win.webContents;
+  if (!contents.isLoading()) return Promise.resolve({ ok: true, url: contents.getURL() });
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      contents.removeListener("did-finish-load", onLoad);
+      contents.removeListener("did-fail-load", onFail);
+      resolve({ ok, url: contents.getURL() });
+    };
+    const onLoad = () => finish(true);
+    const onFail = () => finish(false);
+    timer = setTimeout(() => finish(false), timeoutMs);
+    contents.once("did-finish-load", onLoad);
+    contents.once("did-fail-load", onFail);
+  });
+}
+
 async function createWindow() {
   console.log("[desktop] createWindow: starting runtime");
   const rt = await supervisor.start();
