@@ -2294,7 +2294,7 @@
         ["sketch:ellipse", "Ellipse", "", ""], ["sketch:text", "Words on the drawing", "", ""],
       ] },
       { id: "video", label: "Video", name: "Video", icon: "video", key: "F", tools: [
-        ["makeVideo", "Make a video", "Say what it's about, and BeeZilla makes it", "", "act"],
+        ["makeVideo", "Make a video", "A video card with a chat joined to it: type or say what it shows, or join a picture to start from", "", "act"],
         // Before and after, with steps in between (owner, 2026-12-07): each frame drawn or uploaded.
         ["animate", "Animate", "Before and after, with steps in between: draw or upload each frame", "", "act"],
         ["videoFile", "Add a video file", "From your computer, onto the board", "", "act"],
@@ -2786,10 +2786,7 @@
       if (id === "fit") { world.classList.add("wb-glide"); fit(); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); return; }
       if (id === "upload") { openAttach(); return; }
       if (id === "videoFile") { videoPicker.click(); return; }
-      if (id === "makeVideo") {
-        say(askTalk("Make a video about ") ? "Say or type what the video is about, then send it." : "Ask in the Talk box: “Make a video about …”", 5200);
-        return;
-      }
+      if (id === "makeVideo") { addVideoMaker(); return; }
       // Before and after (owner, 2026-12-07): an animation card, with the selected pictures as its
       // frames (one picture: the Before), or empty to draw or upload into.
       if (id === "animate") {
@@ -3654,7 +3651,9 @@
       // Its own colour, whatever kind it is (right-click → Colour).
       paintTint(n, c);
       // While something is being made for a picture, a line runs round its edge.
-      if (kindOf(c) === "image" && c.state === "running" && !n.querySelector(".wb-busyline")) n.appendChild(busyLine(n));
+      if ((kindOf(c) === "image" || kindOf(c) === "video") && c.state === "running" && !n.querySelector(".wb-busyline")) n.appendChild(busyLine(n));
+      // A video still being made is followed to its end, after a reload too (followVideo).
+      if (kindOf(c) === "video" && c.state === "running") followVideo(c);
     }
     function fillCardInner(n, c) {
       if (kindOf(c) === "trace") { fillTrace(n, c); return; }
@@ -3750,19 +3749,14 @@
         }
         n.appendChild(m);
       } else if (k === "video") {
-        if (c.url && c.state !== "running") {
-          var v = el("video", "wb-video");
-          v.src = c.url; v.controls = true; v.preload = "metadata";
-          v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-          n.appendChild(v);
-        } else n.appendChild(el("span", "wb-progress", c.body || "Rendering the video…"));
+        fillVideo(n, c);
       } else if (GLYPH[k]) {
         var g = el("span", "wb-glyph wb-g-" + k, GLYPH[k]);
         g.setAttribute("aria-hidden", "true");
         n.appendChild(g);
       }
       if (NODE_KINDS[k]) paintNode(n, c);
-      if ((k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "person" || (roleOf(k) === "output" && !c.url)) && c.body) {
+      if ((k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "person" || (roleOf(k) === "output" && !c.url && k !== "video")) && c.body) {
         n.appendChild(el("p", "wb-body-text", c.body));
       } else if ((k === "agent" || k === "skill" || k === "note" || k === "person") && !c.body) {
         n.appendChild(el("p", "wb-body-text wb-empty", "Double-click to write it."));
@@ -5322,9 +5316,13 @@
       if (busy) top.appendChild(el("span", "wb-badge wb-badge-run", "Answering"));
       n.appendChild(top);
       var about = askAbout(c);
-      n.appendChild(el("p", "wb-ask-about", about.length
+      var forVideo = videoTargets(c).length > 0;
+      n.appendChild(el("p", "wb-ask-about", forVideo
+        ? "Makes the video it's joined to"
+        : about.length
         ? "About " + about.slice(0, 2).join(" and ") + (about.length > 2 ? " and " + (about.length - 2) + " more" : "")
         : "Ask anything. Drag a line into it from a card to ask about that card."));
+      if (forVideo) n.classList.add("wb-ask-video");
       var log = el("div", "wb-ask-log");
       log.setAttribute("role", "log");
       log.setAttribute("aria-label", "This chat");
@@ -5337,8 +5335,8 @@
       var box = el("textarea", "wb-ask-in");
       box.rows = 2;
       box.maxLength = CHAT_Q_MAX;
-      box.placeholder = about.length === 1 ? "Ask about " + about[0] + "…" : about.length ? "Ask about these…" : "Ask BeeZilla…";
-      box.setAttribute("aria-label", "Ask in this chat");
+      box.placeholder = forVideo ? "What should the video show?" : about.length === 1 ? "Ask about " + about[0] + "…" : about.length ? "Ask about these…" : "Ask BeeZilla…";
+      box.setAttribute("aria-label", forVideo ? "Say what the video shows" : "Ask in this chat");
       box.value = askDrafts[c.id] || "";
       box.addEventListener("input", function () {
         askDrafts[c.id] = box.value;
@@ -5361,6 +5359,7 @@
       var go = el("button", "wb-selbtn wb-primary wb-ask-go");
       go.type = "submit";
       if (busy) { go.type = "button"; go.appendChild(icon("stop")); go.appendChild(el("span", null, "Stop")); go.title = "Stop this answer"; }
+      else if (forVideo) { go.appendChild(el("span", null, "Make video")); go.title = "Make the video from these words (Enter). Shift+Enter starts a new line"; }
       else { go.appendChild(el("span", null, "Ask")); go.title = "Ask (Enter). Shift+Enter starts a new line"; }
       go.addEventListener("click", function (e) {
         if (!askBusy[c.id]) return;          // a submit: the form asks
@@ -5413,7 +5412,7 @@
       rm.addEventListener("click", function (e) { e.stopPropagation(); if (askBusy[c.id]) { try { askBusy[c.id].ctl.abort(); } catch (_) { /* over */ } } snapshot(); removeCards([c.id]); });
       n.appendChild(rm);
       n.appendChild(portDot(c));
-      n.setAttribute("aria-label", "Chat" + (about.length ? " about " + about.join(", ") : ""));
+      n.setAttribute("aria-label", forVideo ? "Chat for a video" : "Chat" + (about.length ? " about " + about.join(", ") : ""));
       if (busy) requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; });
       if (had) { try { box.focus({ preventScroll: true }); box.setSelectionRange(caret, caret); } catch (_) { /* gone */ } }
       sizeAsk(c, n);
@@ -5487,6 +5486,7 @@
       var text = String(words || "").replace(/^\s+|\s+$/g, "").slice(0, CHAT_Q_MAX);
       if (!text || askBusy[c.id]) return;
       if (!cardById(c.id)) return;
+      if (videoTargets(c).length) { videoChatSend(c, text); return; }
       if (freshAsk === c.id) freshAsk = null;
       delete askDrafts[c.id];
       var ctx = askContext(c.id, state.cards, state.links);
@@ -5683,6 +5683,7 @@
           var joined = link(c.id, to.id, null, null, true);
           if (joined) joined.user = true;
           persist();
+          if (videoJoined(c, to)) return;
           if (isStep(to)) say("Connected. BeeZilla uses it for " + stepName(to) + " from your next message.", 4200);
           return;
         }
@@ -5700,6 +5701,282 @@
       drag.held = { id: c.id, how: "drawing a line from it" };
       var esc = function (ev) { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); drag.abort(); } };
       document.addEventListener("keydown", esc, true);
+    }
+
+    // ── A video made on the board: a chat says what it shows, a picture starts it ────
+    // Owner, 2026-12-08 (docs/decisions/a-video-is-a-video.md): "when I say make a video, it should
+    // make a new card, right? And then it should have a separate card with instructions. Rather than
+    // making me talk to Beezilla right there, it should have a chat. The chat should have a line be
+    // plugged into the video creation. So you can just type in the chat and then it will create the
+    // video. You can also talk to the chat … put down an image and draw a line, and then boom, it can
+    // create a video based on that image."
+    // A video card (kind "video") is made from what is joined to it, whichever way the line goes:
+    //  - a chat (kind "ask"): what is typed or said in it is what the video shows, and each new
+    //    message makes a new one ("make it at night" builds on what it showed);
+    //  - a picture from the Library: the video's first frame. Drawing that line starts it at once.
+    // The video is real footage (clip.ts, POST /api/buzzy/video); the card keeps the job (taskId)
+    // and is followed to its end, after a reload too. The finished file is in the Library.
+    var videoFollow = {};       // video card id → the job being followed to its end
+    var VIDEO_MAKING = "Making it — it plays in the video card in a minute or two.";
+    var VIDEO_DONE = "Done — it's playing in the video card.";
+    // "make it at night", "now slower": a change to the video that is there, not a new one.
+    var VIDEO_CHANGE = /^(?:now|then|but|and|also|ok(?:ay)?|instead|again|same|change|add|remove|keep|more|less|slower|faster|bigger|smaller|brighter|darker|closer|further|zoom|try|let'?s|with(?:out)?|at night|in the|make (?:it|him|her|them|the|that|this|everything)|have (?:it|him|her|them))\b/i;
+    function joinedCards(id) {
+      var out = [];
+      for (var i = state.links.length - 1; i >= 0; i--) {    // the newest line first
+        var l = state.links[i];
+        var other = l.from === id ? l.to : l.to === id ? l.from : null;
+        var oc = other && other !== id ? cardById(other) : null;
+        if (oc && out.indexOf(oc) < 0) out.push(oc);
+      }
+      return out;
+    }
+    // The video cards a chat makes (joined to it either way).
+    function videoTargets(chat) {
+      if (!chat || kindOf(chat) !== "ask") return [];
+      return joinedCards(chat.id).filter(function (x) { return kindOf(x) === "video"; });
+    }
+    function videoChats(v) { return joinedCards(v.id).filter(function (x) { return kindOf(x) === "ask"; }); }
+    // The Library picture a video starts from: one joined to the video card (the newest line), else
+    // one that feeds a chat joined to it.
+    function videoPicture(v) {
+      var pics = joinedCards(v.id).filter(function (x) { return kindOf(x) === "image" && x.state !== "running" && ASSET_URL.test(String(x.url || "")); });
+      if (pics.length) return Number(ASSET_URL.exec(String(pics[0].url))[1]);
+      var chats = videoChats(v);
+      for (var i = 0; i < chats.length; i++) {
+        var ctx = askContext(chats[i].id, state.cards, state.links);
+        if (ctx.pictures.length) return ctx.pictures[0];
+      }
+      return 0;
+    }
+    // What the next video shows: the new words, or (a change) what it showed with the change.
+    function videoScene(v, words) {
+      var w = String(words || "").replace(/\s+/g, " ").trim();
+      var was = String(v.body || "").replace(/\s+/g, " ").trim();
+      if (!w) return was.slice(0, 1500);
+      if (was && VIDEO_CHANGE.test(w)) return (was.replace(/[.!?\s]+$/, "") + ". Change: " + w).slice(0, 1500);
+      return w.slice(0, 1500);
+    }
+    // The chats joined to a video say where it is: the newest exchange's answer, while it says it is
+    // being made, becomes the end (done, or why not).
+    function tellChats(v, text) {
+      videoChats(v).forEach(function (ch) {
+        var chat = chatOf(ch);
+        var last = chat.m[chat.m.length - 1];
+        if (!last || (last.a && last.a !== VIDEO_MAKING && !/^Making it/.test(last.a))) return;
+        last.a = String(text).slice(0, CHAT_A_MAX);
+        ch.chat = chatText(chat);
+        if (nodes[ch.id]) fillCard(nodes[ch.id], ch);
+      });
+    }
+    function videoFailed(v, text) {
+      v.state = "failed";
+      v.err = String(text || "The video didn't work.").slice(0, 400);
+      if (nodes[v.id]) fillCard(nodes[v.id], v);
+      tellChats(v, v.err);
+      persist();
+    }
+    // Make the video: what it shows, and the picture it starts from, if any.
+    function startVideo(v, words) {
+      if (!cardById(v.id)) return;
+      if (v.state === "running") { say("That video is still being made — change it once it's done.", 4200); return; }
+      var scene = videoScene(v, words);
+      var picture = videoPicture(v);
+      if (!scene && !picture) {
+        say("Say what the video shows in the chat joined to it, or draw a line into it from a picture.", 5200);
+        return;
+      }
+      if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
+        videoFailed(v, "Videos are off in Lockdown — nothing leaves BeeZilla.");
+        return;
+      }
+      v.state = "running";
+      v.err = "";
+      v.taskId = "";
+      v.body = scene;
+      v.user = true;
+      if (nodes[v.id]) fillCard(nodes[v.id], v);
+      persist();
+      fetch("/api/buzzy/video", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: scene, pictureId: picture || undefined, privacy: window.bzPrivacy ? window.bzPrivacy() : undefined }),
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+        .then(function (res) {
+          var cur = cardById(v.id);
+          if (!cur) return;
+          if (!res.ok || !res.j.ok || !/^clip-/.test(String(res.j.jobId || ""))) {
+            videoFailed(cur, res.status === 401 ? "Sign in to make videos." : (res.j && res.j.error) || "The video couldn't start.");
+            return;
+          }
+          cur.taskId = String(res.j.jobId);
+          persist();
+          followVideo(cur);
+        })
+        .catch(function () { var cur = cardById(v.id); if (cur) videoFailed(cur, "Couldn't reach BeeZilla — check the connection, then try again."); });
+    }
+    // Follow a video being made to its end (one check at a time), then put it on its card.
+    function followVideo(v) {
+      var job = String(v.taskId || "");
+      if (!/^clip-/.test(job) || videoFollow[v.id] === job) return;
+      videoFollow[v.id] = job;
+      var id = v.id, tries = 0, misses = 0;
+      function stop() { if (videoFollow[id] === job) delete videoFollow[id]; }
+      function tick() {
+        var cur = cardById(id);
+        // Closed, removed, or made again: this check is over (a reopened board starts its own).
+        if (!root.isConnected || !cur || cur.taskId !== job || cur.state !== "running") { stop(); return; }
+        fetch("/api/buzzy/video/" + encodeURIComponent(job), { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (p) {
+            cur = cardById(id);
+            if (!root.isConnected || !cur || cur.taskId !== job || cur.state !== "running") { stop(); return; }
+            if (p && p.video && safeUrl(p.video.url)) {
+              cur.url = safeUrl(p.video.url);
+              cur.contentType = String(p.video.type || "video/mp4").slice(0, 120);
+              cur.state = "";
+              cur.err = "";
+              if (nodes[id]) fillCard(nodes[id], cur);
+              tellChats(cur, VIDEO_DONE);
+              drawLinks();
+              persist();
+              stop();
+              return;
+            }
+            if (p && p.state === "failed") { stop(); videoFailed(cur, p.message || "The video didn't finish."); return; }
+            if (p && p.ok === false && !p.retryable) { stop(); videoFailed(cur, p.error || "The video didn't finish."); return; }
+            misses = 0;
+            if (++tries > 150) { stop(); videoFailed(cur, "The video is taking far longer than it should — try again."); return; }
+            setTimeout(tick, 6000);
+          })
+          .catch(function () {
+            if (++misses >= 5) { stop(); var c2 = cardById(id); if (c2) videoFailed(c2, "Lost touch with the video maker — check the connection."); return; }
+            setTimeout(tick, 8000);
+          });
+      }
+      setTimeout(tick, 3500);
+    }
+    // Words typed (or said) in a chat joined to a video: they make it.
+    function videoChatSend(c, text) {
+      var v = videoTargets(c)[0];
+      if (!v) return;
+      if (v.state === "running") { say("That video is still being made — change it once it's done.", 4200); return; }
+      if (freshAsk === c.id) freshAsk = null;
+      delete askDrafts[c.id];
+      var chat = chatOf(c);
+      chat.m.push({ q: text, a: VIDEO_MAKING, f: [] });
+      c.chat = chatText(chat);
+      c.user = true;
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      focusAsk(c);
+      startVideo(v, text);
+    }
+    // A line just drawn between a video card and a picture (or a chat). Handled: true.
+    function videoJoined(a, b) {
+      var v = kindOf(b) === "video" ? b : kindOf(a) === "video" ? a : null;
+      if (!v) return false;
+      var other = v === b ? a : b;
+      if (kindOf(other) === "image") {
+        if (!ASSET_URL.test(String(other.url || "")) || other.state === "running") {
+          say(other.url ? "That picture is from another website — download it, upload it, then join it to the video." : "Lay a picture in first (upload, make or draw one), then join it to the video.", 6000);
+          return true;
+        }
+        // "draw a line, and then boom, it can create a video based on that image."
+        if (v.state === "running") { say("That video is still being made — join the picture again once it's done.", 5000); return true; }
+        // What it shows: what it showed already, else the newest words in its chat.
+        var words = "";
+        if (!v.body) videoChats(v).forEach(function (ch) { var m = chatOf(ch).m; if (!words && m.length) words = m[m.length - 1].q; });
+        say("Making a video that starts from your picture…", 4200);
+        startVideo(v, words);
+        return true;
+      }
+      if (kindOf(other) === "ask") {
+        if (nodes[other.id]) fillCard(nodes[other.id], other);
+        focusAsk(other);
+        say("Type or say what the video shows in the chat, then press Make video.", 5200);
+        return true;
+      }
+      return false;
+    }
+    // The Video tool's "Make a video": a video card with a chat joined to it, ready to type into. A
+    // picture that is selected is joined too: the video will start from it.
+    function addVideoMaker() {
+      var pics = state.cards.filter(function (x) { return selected[x.id] && kindOf(x) === "image" && ASSET_URL.test(String(x.url || "")); }).sort(byPlace);
+      var pic = pics[pics.length - 1] || null;
+      var pn = pic ? nodes[pic.id] : null;
+      var spot = pic ? freeSpot(pic.x, pic.y + (pn ? pn.offsetHeight : 200) + 60, ASK_W + 90 + 320, 260) : attachSpot();
+      snapshot();
+      var step = undo[undo.length - 1];
+      var chat = addCard({ kind: "ask", title: "Chat", user: true, exact: true }, { x: spot.x, y: spot.y }, true);
+      var v = chat ? addCard({ kind: "video", title: "Video", user: true, exact: true }, { x: spot.x + ASK_W + 90, y: spot.y }, true) : null;
+      if (!chat || !v) {
+        if (chat) removeCards([chat.id]);
+        if (undo[undo.length - 1] === step) undo.pop();
+        return null;
+      }
+      var l = link(chat.id, v.id, null, null, true);
+      if (l) l.user = true;
+      if (pic) { var lp = link(pic.id, v.id, null, null, true); if (lp) lp.user = true; }
+      fillCard(nodes[chat.id], chat);
+      fillCard(nodes[v.id], v);
+      drawLinks();
+      persist();
+      if (view.z < 0.75) { world.classList.add("wb-glide"); frame([chat, v], 1); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); }
+      else reveal(v);
+      select(chat.id, false);
+      focusAsk(chat);
+      say(pic ? "Say what happens in the video — it starts from your picture." : "Type or say what the video shows. A picture joined to the video card is its first frame.", 6000);
+      return { chat: chat, video: v };
+    }
+    // The video card: the video, or where it will play, and what it is made from.
+    function fillVideo(n, c) {
+      var screen = el("div", "wb-vscreen");
+      if (c.url && c.state !== "running") {
+        var v = el("video", "wb-video");
+        v.controls = true; v.preload = "metadata"; v.playsInline = true;
+        v.setAttribute("playsinline", "");
+        // The first frame shows before it plays.
+        v.src = c.url + (String(c.url).indexOf("#") < 0 ? "#t=0.1" : "");
+        v.setAttribute("aria-label", "Video: " + (c.body || c.title || "the video"));
+        v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        v.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+        screen.appendChild(v);
+      } else if (c.state === "running") {
+        screen.classList.add("wb-vscreen-wait");
+        screen.appendChild(icon("video", "wb-vscreen-ico"));
+        screen.appendChild(el("span", "wb-progress", "Making the video…"));
+      } else {
+        screen.classList.add("wb-vscreen-empty");
+        screen.appendChild(icon("video", "wb-vscreen-ico"));
+        screen.appendChild(el("span", "wb-vscreen-t", "Your video plays here"));
+      }
+      n.appendChild(screen);
+      // What it shows (the words it was made from), small, under it.
+      if (c.body && kindOf(c) === "video") n.appendChild(el("p", "wb-vwords", c.body));
+      var chats = videoChats(c);
+      var hasPic = videoPicture(c) > 0;
+      if (c.state !== "running" && !c.url && !chats.length && !hasPic && !c.body) {
+        n.appendChild(el("p", "wb-vhint", "Join a chat to say what it shows, or a picture to start from."));
+      }
+      // Made again from what is joined to it (after a failure, or for another take).
+      if (c.state !== "running" && (chats.length || hasPic || c.body)) {
+        var go = el("button", "wb-selbtn wb-primary wb-vgo");
+        go.type = "button";
+        go.appendChild(icon("video"));
+        go.appendChild(el("span", null, c.state === "failed" ? "Try again" : c.url ? "Make it again" : "Make video"));
+        go.title = hasPic ? "Make the video from the words in its chat, starting from the joined picture" : "Make the video from the words in its chat";
+        go.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        go.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+        go.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var words = "";
+          chats.forEach(function (ch) { var m = chatOf(ch).m; if (!words && m.length) words = m[m.length - 1].q; });
+          // Again from the same words: what it showed, not a change on top of it.
+          startVideo(c, c.body ? "" : words);
+        });
+        n.appendChild(go);
+      }
     }
 
     // ── An animation from frames (kind "frames") ─────────────────────────────
@@ -7938,14 +8215,29 @@
           });
           at = { x: px, y: lowest };
         } else at = viewCentre();
+        // A real video asked for in Talk (owner, 2026-12-08: "when I say make a video, it should make a
+        // new card … and then it should have a separate card with instructions … it should have a
+        // chat"): the words that asked for it go on a chat joined to the video card, where typing (or
+        // speaking) makes it again, changed.
+        var videoWords = step.kind === "output" && kind === "video" && step.ask ? String(step.ask).slice(0, CHAT_Q_MAX) : "";
+        var vchat = null;
+        if (videoWords) {
+          vchat = addCard({ kind: "ask", title: "Chat", user: true, exact: true, chat: JSON.stringify({ v: 1, m: [{ q: videoWords, a: VIDEO_MAKING }] }) }, freeSpot(at.x, at.y, ASK_W, 220), true);
+          if (vchat) at = { x: vchat.x + ASK_W + 90, y: vchat.y };
+        }
         c = addCard({
-          kind: kind, title: step.title || KIND_LABEL[kind], body: step.detail || "",
+          kind: kind, title: step.title || KIND_LABEL[kind], body: videoWords || step.detail || "",
           url: step.url || "", contentType: step.contentType || "", flow: fid,
-          state: step.state === "done" ? "" : (step.state || ""), taskId: step.taskId,
+          state: step.state === "done" ? "" : (step.state || ""),
+          taskId: step.taskId || (/^clip-/.test(String(step.videoJobId || "")) ? String(step.videoJobId) : undefined),
         }, at, true);
         if (!c) return null;
         if (step.state === "failed") c.err = step.detail || "";
-        if (parent) {
+        if (vchat) {
+          var vl = link(vchat.id, c.id, null, null, true);
+          if (vl) { vl.user = true; drawLinks(); }
+          fillCard(nodes[vchat.id], vchat);
+        } else if (parent) {
           var l = link(parent.id, c.id, null, null, true);
           if (l) drawLinks();
         }
@@ -7962,6 +8254,7 @@
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
         fillCard(nodes[c.id], c);
+        if (kindOf(c) === "video" && (step.state === "done" || step.state === "failed")) tellChats(c, step.state === "done" ? VIDEO_DONE : (step.detail || "The video didn't finish."));
         drawLinks();
       }
       persist();

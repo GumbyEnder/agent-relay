@@ -1,0 +1,335 @@
+// A video on the Idea Board: a video card with a chat joined to it, and a picture joined to it as
+// its first frame (owner, 2026-12-08: "when I say make a video, it should make a new card, right?
+// And then it should have a separate card with instructions … it should have a chat. The chat should
+// have a line be plugged into the video creation. So you can just type in the chat and then it will
+// create the video. You can also talk to the chat … put down an image and draw a line, and then boom,
+// it can create a video based on that image").
+//
+// In a real browser, signed in, on a production build whose video maker is the stand-in
+// (scripts/standin-clip-provider.mjs) and whose chat model is scripts/stand-in-model.mjs:
+//   A. Video → Make a video: a chat joined to a video card, its box ready, "Make video", Speak
+//   B. typed words make the video: the maker is asked for exactly that; the card plays it; the
+//      chat says it is done
+//   C. "make it at night" in the same chat makes it again, changed (what it showed + the change)
+//   D. a line from a picture to the video card starts it at once, from that picture
+//   E. a video still being made when the page reloads is finished on its card all the same
+//   F. "make a video of …" in Talk: the board gets the video card with the words on a chat joined
+//      to it (no "Video maker" step card), and it fills in
+//   G. a line let go out of a video card makes a chat for that video
+//
+// usage: node scripts/probe-video-on-the-board.mjs <origin>
+//   BZ_PROBE_CDP=<DevTools address>  BZ_MAIL_LOG=<server>/.data/outbound-mail.jsonl
+//   STANDIN_CLIP_FILE=<the stand-in's video (made here if missing)>  STANDIN_CLIP_LOG=<its request log>
+//   BZ_PROBE_SHOTS=<folder for screenshots>
+import { createRequire } from "node:module";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
+const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
+const SHOTS = process.env.BZ_PROBE_SHOTS || "";
+const CLIP_FILE = process.env.STANDIN_CLIP_FILE || "";
+const CLIP_LOG = process.env.STANDIN_CLIP_LOG || "";
+
+async function devSignIn() {
+  const email = `probe-videoboard-${Date.now().toString(36)}@test.local`;
+  const res = await fetch(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+    method: "POST", headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({ email, callbackURL: "/" }),
+  });
+  if (!res.ok) throw new Error(`magic-link request failed ${res.status}`);
+  for (let i = 0; i < 30; i++) {
+    if (existsSync(MAIL_LOG)) {
+      for (const line of readFileSync(MAIL_LOG, "utf8").trim().split("\n").reverse()) {
+        let mail; try { mail = JSON.parse(line); } catch { continue; }
+        if (mail.to !== email) continue;
+        const link = mail.actionUrl || (mail.text || "").match(/https?:\/\/\S*magic-link\/verify\S*/)?.[0];
+        if (!link) continue;
+        const v = await fetch(link.replace(/&amp;/g, "&").replace(/^https?:\/\/[^/]+/, ORIGIN), { redirect: "manual" });
+        const cookie = (v.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).find((c) => c.includes("session_token"));
+        if (cookie) return cookie;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`no magic-link mail for ${email} in ${MAIL_LOG}`);
+}
+
+const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn());
+const eqAt = cookie.indexOf("=");
+const browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch({ args: ["--no-sandbox"] });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await context.addCookies([{ name: cookie.slice(0, eqAt), value: cookie.slice(eqAt + 1), domain: new URL(ORIGIN).hostname, path: "/", httpOnly: true, secure: ORIGIN.startsWith("https:"), sameSite: "Lax" }]);
+const page = await context.newPage();
+await page.route(/openpanel\.dev/, (r) => r.abort());
+
+let failures = 0;
+function check(name, cond, detail = "") {
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : "  — " + detail}`);
+  if (!cond) failures++;
+}
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-${name}.png` }); };
+const clipLog = () => (CLIP_LOG && existsSync(CLIP_LOG) ? readFileSync(CLIP_LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const postsSince = (n) => clipLog().slice(n).filter((r) => r.method === "POST" && r.path === "/api/v1/videos");
+
+async function openBoard() {
+  await page.evaluate(() => document.getElementById("chatInput").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+  await page.waitForFunction(() => window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.current() && document.querySelector(".wb-canvas"), null, { timeout: 30000 });
+  await page.waitForTimeout(700);
+}
+await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
+await page.waitForSelector("#chatInput", { timeout: 30000 });
+await page.waitForTimeout(1000);
+
+// The stand-in's "made" video (a squirrel-ish shape running up a tree), recorded in the browser.
+if (CLIP_FILE && !existsSync(CLIP_FILE)) {
+  const b64 = await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 640; c.height = 360;
+    const g = c.getContext("2d");
+    const rec = new MediaRecorder(c.captureStream(24), { mimeType: "video/webm" });
+    const parts = [];
+    rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+    const t0 = performance.now();
+    let raf = 0;
+    const draw = () => {
+      const t = (performance.now() - t0) / 3000;
+      g.fillStyle = "#7ec8f0"; g.fillRect(0, 0, 640, 360);
+      g.fillStyle = "#6b4423"; g.fillRect(290, 20, 60, 300);
+      g.fillStyle = "#b5651d"; g.beginPath(); g.ellipse(330, 290 - (t % 1) * 260, 16, 24, 0, 0, Math.PI * 2); g.fill();
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    rec.start(200);
+    await new Promise((r) => setTimeout(r, 3000));
+    rec.stop();
+    await new Promise((r) => (rec.onstop = r));
+    cancelAnimationFrame(raf);
+    const buf = new Uint8Array(await new Blob(parts, { type: "video/webm" }).arrayBuffer());
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(s);
+  });
+  writeFileSync(CLIP_FILE, Buffer.from(b64, "base64"));
+}
+
+await openBoard();
+// A conversation first, so the board is this conversation's and a reload can open it again.
+await page.locator("#chatInput").fill("Hello, BeeZilla");
+await page.locator("#chatInput").press("Enter");
+await page.waitForFunction(() => typeof window.bzTabSession === "function" && /^sess_/.test(window.bzTabSession() || ""), null, { timeout: 90000 });
+await page.waitForTimeout(2500);
+const mainSession = await page.evaluate(() => window.bzTabSession());
+await openBoard();
+
+const boardState = () => page.evaluate(() => {
+  const b = window.BeeZillaWhiteboard.current();
+  const st = b.state ? b.state() : null;
+  return st || null;
+});
+const videoCards = () => page.evaluate(() => [...document.querySelectorAll(".wb-world > .wb-card.wb-k-video")].map((n) => ({
+  id: n.getAttribute("data-id"), running: n.classList.contains("wb-s-running"), failed: n.classList.contains("wb-s-failed"),
+  src: (n.querySelector("video") || {}).getAttribute ? n.querySelector("video") && n.querySelector("video").getAttribute("src") : null,
+  words: (n.querySelector(".wb-vwords") || {}).textContent || "", text: n.textContent.replace(/\s+/g, " ").trim().slice(0, 200),
+})));
+const askCards = () => page.evaluate(() => [...document.querySelectorAll(".wb-world > .wb-card.wb-k-ask")].map((n) => ({
+  id: n.getAttribute("data-id"), video: n.classList.contains("wb-ask-video"),
+  q: [...n.querySelectorAll(".wb-ask-q")].map((x) => x.textContent), a: [...n.querySelectorAll(".wb-ask-a")].map((x) => x.textContent),
+  placeholder: (n.querySelector(".wb-ask-in") || {}).placeholder || "", go: (n.querySelector(".wb-ask-go") || {}).textContent || "",
+  speak: !!n.querySelector(".wb-ask-speak"), about: (n.querySelector(".wb-ask-about") || {}).textContent || "",
+})));
+async function waitVideoDone(id, ms = 60000) {
+  return page.waitForFunction((id) => {
+    const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`);
+    const v = n && n.querySelector("video.wb-video");
+    return !!(n && !n.classList.contains("wb-s-running") && v && /\/api\/buzzy\/assets\/\d+/.test(v.getAttribute("src") || ""));
+  }, id, { timeout: ms }).then(() => true).catch(() => false);
+}
+
+// ── A. Make a video: a chat joined to a video card ───────────────────────────
+const linesBefore = await page.evaluate(() => document.querySelectorAll("path.wb-link").length);
+await page.locator('.wb-tool[data-group="video"]').click();
+await page.waitForTimeout(300);
+await page.locator('.wb-fly-item[data-tool="makeVideo"]').click();
+await page.waitForTimeout(800);
+let vids = await videoCards();
+let asks = await askCards();
+check("A. Make a video puts a video card and a chat on the board", vids.length === 1 && asks.length === 1, JSON.stringify({ vids, asks }));
+const vid = vids[0] && vids[0].id, chatId = asks[0] && asks[0].id;
+const linesAfter = await page.evaluate(() => document.querySelectorAll("path.wb-link").length);
+check("A. …joined by a line", linesAfter === linesBefore + 1, `${linesBefore} → ${linesAfter}`);
+check("A. the chat is the video's: 'What should the video show?', Make video, Speak", asks[0] && asks[0].video && asks[0].placeholder === "What should the video show?" && /Make video/.test(asks[0].go) && asks[0].speak, JSON.stringify(asks[0]));
+check("A. its box has the keys at once", await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains("wb-ask-in")));
+check("A. the video card says where the video will play", /Your video plays here/.test(vids[0] && vids[0].text), JSON.stringify(vids[0]));
+await shot("A-make-a-video");
+
+// ── B. Typed words make the video ────────────────────────────────────────────
+let before = clipLog().length;
+await page.keyboard.type("a squirrel running up a tree");
+await page.keyboard.press("Enter");
+await page.waitForTimeout(1500);
+let posts = postsSince(before);
+check("B. the video maker is asked once, for those words", posts.length === 1 && String(posts[0].body.prompt).startsWith("a squirrel running up a tree.") && !posts[0].body.frame_images, JSON.stringify(posts.map((p) => p.body)));
+vids = await videoCards();
+asks = await askCards();
+check("B. the card says it is being made", vids[0] && vids[0].running && /Making the video/.test(vids[0].text), JSON.stringify(vids[0]));
+check("B. the chat keeps the words and says it is being made", asks[0] && asks[0].q[0] === "a squirrel running up a tree" && /^Making it/.test(asks[0].a[0] || ""), JSON.stringify(asks[0]));
+await shot("B-making");
+check("B. the finished video plays on the card", await waitVideoDone(vid), JSON.stringify(await videoCards()));
+const plays = await page.evaluate(async (id) => {
+  const v = document.querySelector(`.wb-card[data-id="${id}"] video.wb-video`);
+  if (!v) return { ok: false };
+  v.muted = true;
+  try { await v.play(); } catch (e) { return { ok: false, e: String(e) }; }
+  await new Promise((r) => setTimeout(r, 1000));
+  const out = { ok: !v.paused && v.currentTime > 0.2, w: v.videoWidth };
+  v.pause();
+  return out;
+}, vid);
+check("B. …and it really plays", plays.ok && plays.w > 0, JSON.stringify(plays));
+asks = await askCards();
+check("B. the chat says it is done", /^Done — it's playing in the video card/.test(asks[0].a[0] || ""), JSON.stringify(asks[0]));
+vids = await videoCards();
+check("B. the card shows what the video is of", vids[0].words === "a squirrel running up a tree", JSON.stringify(vids[0]));
+await shot("B-done");
+
+// ── C. A change in the same chat ─────────────────────────────────────────────
+before = clipLog().length;
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).fill("make it at night");
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).press("Enter");
+await page.waitForTimeout(1500);
+posts = postsSince(before);
+check("C. 'make it at night' makes it again, changed", posts.length === 1 && String(posts[0].body.prompt).startsWith("a squirrel running up a tree. Change: make it at night."), JSON.stringify(posts.map((p) => p.body.prompt)));
+check("C. …and it finishes", await waitVideoDone(vid));
+
+// ── D. A line from a picture to the video card: boom ─────────────────────────
+const pic = await page.evaluate(async () => {
+  const cv = document.createElement("canvas");
+  cv.width = 480; cv.height = 320;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#0b1d3a"; g.fillRect(0, 0, 480, 320);
+  g.fillStyle = "#f4f1de"; g.beginPath(); g.arc(240, 120, 60, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#2a9d8f"; g.fillRect(0, 250, 480, 70);
+  const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+  const r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/png", "x-bz-path": "Moon-over-the-hills.png" }, body: blob });
+  const j = await r.json();
+  const board = window.BeeZillaWhiteboard.current();
+  const c = board.addCard({ kind: "image", title: "Moon over the hills", url: "/api/buzzy/assets/" + j.id, contentType: "image/png" });
+  return { id: c.id, url: c.url };
+});
+await page.waitForTimeout(800);
+const picNode = page.locator(`.wb-card[data-id="${pic.id}"]`);
+// Out of the chat's box, then the whole board in view (Shift+1 on the board itself).
+await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+await page.locator(".wb-canvas").focus();
+await page.locator(".wb-canvas").press("Shift+Digit1");
+await page.waitForTimeout(800);
+// A point on a card that is really the card's (not under the header, its dot or its player).
+const pointOn = (id) => page.evaluate((id) => {
+  const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`);
+  if (!n) return null;
+  const r = n.getBoundingClientRect();
+  for (let fy = 0.15; fy <= 0.95; fy += 0.08) for (let fx = 0.2; fx <= 0.8; fx += 0.1) {
+    const x = r.left + r.width * fx, y = r.top + r.height * fy;
+    const e = document.elementFromPoint(x, y);
+    if (e && e.closest(".wb-card") === n && !e.closest(".wb-port, .wb-rm, video, button, textarea")) return [Math.round(x), Math.round(y)];
+  }
+  return null;
+}, id);
+await picNode.hover();
+const port = await picNode.locator(".wb-port").boundingBox();
+const target = await pointOn(vid);
+check("D. the video card is in view to draw the line to", Boolean(target), JSON.stringify(await page.locator(`.wb-card[data-id="${vid}"]`).boundingBox()));
+before = clipLog().length;
+await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+await page.mouse.down();
+await page.mouse.move(target[0] - 40, target[1], { steps: 8 });
+await page.mouse.move(target[0], target[1], { steps: 4 });
+await page.mouse.up();
+await page.waitForTimeout(1500);
+posts = postsSince(before);
+check("D. drawing the line starts a video at once", posts.length === 1, JSON.stringify(posts.map((p) => p.body)));
+check("D. …from that picture (its first frame)", posts[0] && posts[0].body.frame_images && posts[0].body.frame_images[0].frame_type === "first_frame" && /^data:image\/png;base64,/.test(posts[0].body.frame_images[0].image_url.url), JSON.stringify(posts[0] && posts[0].body));
+check("D. …showing what the card showed (not the change twice)", posts[0] && /^Bring this picture to life: a squirrel running up a tree\. Change: make it at night\. Keep/.test(String(posts[0].body.prompt)), String(posts[0] && posts[0].body.prompt));
+await shot("D-picture-line");
+check("D. …and it finishes", await waitVideoDone(vid));
+
+// ── E. A reload while a video is being made ──────────────────────────────────
+before = clipLog().length;
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).fill("now slower");
+await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).press("Enter");
+await page.waitForFunction(() => { const n = document.querySelector(".wb-world > .wb-card.wb-k-video"); return n && n.classList.contains("wb-s-running"); }, null, { timeout: 10000 }).catch(() => {});
+await page.waitForTimeout(2500);   // the job id is on the card and saved
+await page.reload({ waitUntil: "domcontentloaded" });
+await page.waitForSelector("#chatInput", { timeout: 30000 });
+await page.waitForTimeout(1200);
+await page.evaluate((id) => window.bzOpenSession && window.bzOpenSession({ id }), mainSession);
+await page.waitForTimeout(1500);
+await openBoard();
+const afterReload = await page.waitForFunction(() => document.querySelector(".wb-world > .wb-card.wb-k-video"), null, { timeout: 20000 }).then(() => true).catch(() => false);
+check("E. after a reload the video card is still there", afterReload, JSON.stringify(await videoCards()));
+const vid2 = (await videoCards())[0] && (await videoCards())[0].id;
+check("E. …and the video it was making lands on it", await waitVideoDone(vid2, 60000), JSON.stringify(await videoCards()));
+const afterE = clipLog().slice(before);
+check("E. …from one job, not a new one", afterE.filter((r) => r.method === "POST" && r.path === "/api/v1/videos").length === 1, JSON.stringify(afterE.filter((r) => r.method === "POST")));
+await shot("E-after-reload");
+
+// ── F. Asked in Talk: the video card, with its words on a chat joined to it ──
+const asksBefore = (await askCards()).length;
+const vidsBefore = (await videoCards()).length;
+before = clipLog().length;
+// The pointer rests on the moon picture just before: a plain video request must not start from it
+// (DeepSeek's review: a picture the pointer merely touched hijacked the request).
+await picNode.hover().catch(() => {});
+await page.waitForTimeout(400);
+await page.locator("#chatInput").fill("make a video of a fox jumping into the snow");
+await page.locator("#chatInput").press("Enter");
+await page.waitForFunction((n) => document.querySelectorAll(".wb-world > .wb-card.wb-k-video").length > n, vidsBefore, { timeout: 90000 }).catch(() => {});
+await page.waitForTimeout(1500);
+const fAsks = await askCards();
+const fVids = await videoCards();
+const fChat = fAsks.find((a) => a.q[0] === "a fox jumping into the snow");
+check("F. Talk's video is a card on the board", fVids.length === vidsBefore + 1, JSON.stringify(fVids));
+check("F. …with its words on a chat joined to it", fAsks.length === asksBefore + 1 && fChat && fChat.video, JSON.stringify(fAsks));
+check("F. …and no 'Video maker' step card", await page.evaluate(() => ![...document.querySelectorAll(".wb-world > .wb-card.wb-k-skill")].some((n) => /Video maker/.test(n.textContent))), "a Video maker card is on the board");
+const fNew = fVids.find((v) => !vids.some((o) => o.id === v.id) && v.id !== vid2) || fVids[fVids.length - 1];
+check("F. …which fills in when it is done", await waitVideoDone(fNew.id, 90000), JSON.stringify(await videoCards()));
+check("F. the maker was asked once for it", postsSince(before).length === 1 && String(postsSince(before)[0].body.prompt).startsWith("a fox jumping into the snow."), JSON.stringify(postsSince(before).map((p) => p.body.prompt)));
+check("F. …with no picture (the one the pointer rested on is not used)", postsSince(before).length === 1 && !postsSince(before)[0].body.frame_images, JSON.stringify(postsSince(before).map((p) => p.body)));
+await page.waitForTimeout(1200);
+const fDone = (await askCards()).find((a) => a.q[0] === "a fox jumping into the snow");
+check("F. its chat says it is done", fDone && /^Done/.test(fDone.a[0] || ""), JSON.stringify(fDone));
+await shot("F-from-talk");
+
+// ── G. A line let go out of a video card: a chat for that video ──────────────
+const gv = page.locator(`.wb-card[data-id="${fNew.id}"]`);
+await gv.hover();
+const gp = await gv.locator(".wb-port").boundingBox();
+const asksG = (await askCards()).length;
+const spot = await page.evaluate(({ x, y }) => {
+  for (let dx = 120; dx < 600; dx += 40) for (let dy = -200; dy < 300; dy += 40) {
+    const e = document.elementFromPoint(x + dx, y + dy);
+    if (e && e.closest(".wb-canvas") && !e.closest(".wb-card, .wb-zoom, .wb-toolbar, .wb-selbar, path")) return [x + dx, y + dy];
+  }
+  return null;
+}, { x: gp.x, y: gp.y });
+if (spot) {
+  await page.mouse.move(gp.x + gp.width / 2, gp.y + gp.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(spot[0] - 40, spot[1], { steps: 6 });
+  await page.mouse.move(spot[0], spot[1], { steps: 3 });
+  await page.mouse.up();
+  await page.waitForTimeout(700);
+}
+const gAsks = await askCards();
+const gNew = gAsks.find((a) => !a.q.length);
+check("G. a line out of a video card makes a chat for that video", gAsks.length === asksG + 1 && gNew && gNew.video && gNew.placeholder === "What should the video show?", JSON.stringify(gAsks));
+await shot("G-line-out");
+
+check("no page errors", errors.length === 0, errors.join(" | "));
+console.log(failures ? `\n${failures} check(s) failed` : "\nall video-on-the-board checks passed");
+await context.close();
+process.exit(failures ? 1 : 0);

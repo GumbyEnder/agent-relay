@@ -504,6 +504,8 @@ export interface FlowStep {
   run?: unknown;
   /** A browser job BeeZilla started from words alone: the globe it becomes on the board (its details). */
   node?: string;
+  /** A real video: the words that asked for it, for the chat the board joins to its card. */
+  ask?: string;
 }
 
 /** The tools one bot asks another with: their card on the board says who asked whom (agentTalk.ts talkTitle). */
@@ -2147,7 +2149,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           "not a picture). Say exactly that in one sentence. Nothing was started and nothing was charged.";
       } else {
         req.onStage?.({ phase: "video", label: "Making your video", etaMs: 8000 });
-        req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "running", detail: scene || "from your picture" });
         const started = await createClipJob(userId, {
           scene,
           aspect: videoRequest.aspect,
@@ -2156,10 +2157,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         });
         if (started.ok) {
           videoJob = { jobId: started.jobId, recipe: REAL_VIDEO, etaMinutes: started.etaMinutes, state: started.state };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "done" });
+          // On the board: the video card, with the words that asked for it on a chat joined to it
+          // (whiteboard.js flow), where typing makes it again (owner, 2026-12-08: "it should have a
+          // separate card with instructions … it should have a chat"). No "Video maker" step card.
           req.onFlow?.({
-            kind: "output", id: "out:video:" + started.jobId, title: `Video (about ${started.etaMinutes} min)`,
-            parent: "skill:video", state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            kind: "output", id: "out:video:" + started.jobId, title: "Video",
+            state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            ask: scene || "Bring my picture to life",
           });
           messages[0]!.content +=
             `\n\nA real video (${started.seconds} seconds, footage of what they described${firstFrame ? ", starting from their picture" : ""}) ` +
@@ -2169,7 +2173,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             "done or attached, and do not name a file. Say in one sentence that it is being made and when it will be ready, then stop.";
         } else {
           videoRefusal = { code: started.code, error: started.error };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "failed", detail: started.error });
           messages[0]!.content +=
             `\n\nThe video was attempted and FAILED (${started.code}): ${started.error} ` +
             "Tell the owner that exact reason in one sentence. Do not claim any video exists, and do not offer an explainer instead.";
