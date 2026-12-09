@@ -91,6 +91,49 @@ export const CHALK_BOARDS = ["forest", "ocean", "clay", "code", "crimson", "sky"
 export type ChalkBoard = (typeof CHALK_BOARDS)[number];
 
 /**
+ * Which chalkboard palette is the owner's brand nearest (CR-45, #599).
+ *
+ * The kit's job body accepts one of seven named boards and no custom palette —
+ * `serve.py` ignores unknown keys silently, so sending colours looks like success
+ * and does nothing (video-kit-contract.md). The honest consumer is therefore a
+ * choice, not a payload: the kit's first colour picks the palette family, by hue,
+ * and the video is made in it. No colour means no choice: the kit's own default.
+ *
+ * The families are the kit's names, not measured hexes: reading a hue window is
+ * defensible without the proprietary palettes, and inventing a hex per board would
+ * be a guess dressed as a fact.
+ */
+export function chalkBoardForBrand(colors: string[]): ChalkBoard | undefined {
+  const hex = (colors ?? []).find((c) => /^#[0-9a-f]{6}$/i.test(String(c ?? "")));
+  if (!hex) return undefined;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const light = (max + min) / 2;
+  const sat = max === min ? 0 : (max - min) / (1 - Math.abs(2 * light - 1));
+  // A pale, washed-out colour reads as a light board before it reads as a hue.
+  if (light > 0.8 && sat < 0.5) return "sky";
+  let hue = 0;
+  if (max !== min) {
+    if (max === r) hue = ((g - b) / (max - min)) % 6;
+    else if (max === g) hue = (b - r) / (max - min) + 2;
+    else hue = (r - g) / (max - min) + 4;
+    hue *= 60;
+    if (hue < 0) hue += 360;
+  }
+  if (hue < 20 || hue >= 335) return "crimson";
+  if (hue < 50) return "clay";
+  if (hue < 95) return "forest"; // yellow-green still reads as green on a board
+  if (hue < 165) return "forest";
+  if (hue < 200) return "lagoon";
+  if (hue < 255) return "ocean";
+  if (hue < 300) return "code"; // violet/purple
+  return "crimson";
+}
+
+/**
  * One thing the person must give for a recipe. This is the card's form, taken
  * from `ask_the_person` in each kit recipe file — the limits are the kit's own,
  * so the card and the job API cannot disagree about what is acceptable.
