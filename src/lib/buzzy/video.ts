@@ -29,6 +29,9 @@
  */
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { startClip } from "./clip";
+import type { ClipAsk, ClipFailure, ClipStarted } from "./clip";
+import { pictureDataUrl } from "./pictureChange";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 
@@ -234,6 +237,9 @@ export const ALL_VIDEO_RECIPES: VideoRecipe[] = [
  * recipe card, the tool enum and the chat pre-pass all read VIDEO_RECIPES.
  */
 export const HELD_BACK_RECIPES: readonly VideoRecipeId[] = ["picture-reel"];
+
+/** The `generate_video` recipe that is real footage (clip.ts), not one of the kit's. */
+export const REAL_VIDEO = "real-video";
 
 /** What the Recipes page, the chat pre-pass and `generate_video` offer. */
 export const VIDEO_RECIPES: VideoRecipe[] = ALL_VIDEO_RECIPES.filter(
@@ -691,26 +697,36 @@ export const GENERATE_VIDEO_TOOL = {
   function: {
     name: "generate_video",
     description:
-      "Make a short vertical video (about 45 seconds, 1080x1350, with voice, captions, music, " +
-      "thumbnail and post text) and save it to the owner's Library. Use when the owner asks for " +
-      "an infographic, a chalkboard video, a chart race, a paper-cut tips video, a picture reel " +
-      "or a narrated explainer. Pass the topic in the owner's words, not the whole request. " +
-      "The render takes minutes and returns a job; never claim a video exists until the job is done.",
+      "Make a video and save it to the owner's Library. recipe real-video (the usual one) is real " +
+      "footage of what they describe — 'a squirrel running up a tree' shows a squirrel running up a " +
+      "tree, a few seconds long, with natural sound and no text or narration. The other recipes are " +
+      "explainers (about 45 seconds, with voice, captions and music): use one ONLY when the owner asks " +
+      "for an explanation, an infographic, a chalkboard video, a chart race, paper-cut tips or a " +
+      "narrated explainer. Pass the topic in the owner's words, not the whole request. " +
+      "It takes minutes and returns a job; never claim a video exists until the job is done.",
     parameters: {
       type: "object",
       properties: {
         recipe: {
           type: "string",
-          enum: VIDEO_RECIPES.map((r) => r.id),
+          enum: [REAL_VIDEO, ...VIDEO_RECIPES.map((r) => r.id)],
           description:
-            "Which recipe to run. explain-on-a-chalkboard is the hand-drawn explainer; " +
+            "Which kind. real-video is footage of the thing itself (the default for 'a video of …'). " +
+            "explain-on-a-chalkboard is the hand-drawn explainer; " +
             "ai-creator-tips-paper-cut is cut-out creator tips; chart-race-from-your-numbers is a " +
             "racing bar chart and needs the person's own table, so ask for the numbers first; " +
             "narrated-explainer is a plain narrated explainer.",
         },
         topic: {
           type: "string",
-          description: "What the video explains, in the owner's own words. Example: 'the water cycle'.",
+          description:
+            "For real-video: what the video shows, in the owner's words ('a squirrel running up a tree'). " +
+            "For an explainer: what it explains ('the water cycle').",
+        },
+        shape: {
+          type: "string",
+          enum: ["wide", "tall", "square"],
+          description: "real-video only: wide (16:9, the default), tall (9:16, for phones) or square.",
         },
         chart: {
           type: "object",
@@ -751,7 +767,7 @@ function topicHash(topic: string): string {
 export async function recordVideoJob(
   userId: string,
   jobId: string,
-  recipe: VideoRecipeId,
+  recipe: VideoRecipeId | "clip",
   topic: string,
 ): Promise<void> {
   const sql = await getSql();
@@ -760,6 +776,43 @@ export async function recordVideoJob(
     VALUES (${jobId}, ${userId}, ${recipe}, ${topicHash(topic)}, 'queued')
     ON CONFLICT (job_id) DO NOTHING
   `;
+}
+
+// ── Real video (clip.ts): the same record, the same daily count ─────────
+
+/**
+ * Start a clip AND record who owns it, before the id leaves the server — the same
+ * rule as createVideoJob. A clip counts against the same daily number as a kit
+ * video: one flat cap for every video BeeZilla makes (video.ts, room 6615).
+ */
+export async function createClipJob(userId: string, ask: ClipAsk): Promise<ClipStarted | ClipFailure> {
+  const started = await startClip(ask);
+  if (!started.ok) return started;
+  await recordVideoJob(userId, started.jobId, "clip", ask.scene || "(from a picture)");
+  return started;
+}
+
+/** One of the person's own pictures, as the first frame of a clip (null: not theirs, or not a picture). */
+export async function clipFirstFrame(userId: string, assetId: number): Promise<string | null> {
+  if (!Number.isSafeInteger(assetId) || assetId <= 0) return null;
+  const sql = await getSql();
+  const rows = await sql<{ body: Uint8Array | Buffer; content_type: string | null }>`
+    SELECT body, content_type FROM buzzy_assets WHERE user_id = ${userId} AND id = ${assetId} LIMIT 1
+  `;
+  if (!rows.length) return null;
+  return pictureDataUrl(rows[0]!.body, rows[0]!.content_type);
+}
+
+/** The job's own row: which lane it is (a kit recipe or "clip"), and how it ended. */
+export async function videoJobRow(
+  userId: string,
+  jobId: string,
+): Promise<{ recipe: string; state: string; message: string | null } | null> {
+  const sql = await getSql();
+  const rows = await sql<{ recipe: string; state: string; message: string | null }>`
+    SELECT recipe, state, message FROM buzzy_video_jobs WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1
+  `;
+  return rows[0] ?? null;
 }
 
 /** Does this user own this kit job? The only thing that makes an id pollable. */

@@ -85,6 +85,8 @@ import { recordPolledVideoState } from "./videoPoll";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
+  clipFirstFrame,
+  createClipJob,
   fetchVideoFile,
   noteVideoState,
   readVideoJob,
@@ -92,14 +94,16 @@ import {
   videoConfigured,
   videoDailyLimit,
   videoJobOwnedBy,
+  videoJobRow,
   videoJobsToday,
 } from "./video";
+import { clipConfigured, fetchClip, isClipJob, providerIdOf, readClip } from "./clip";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
-import { assetResponsePolicy } from "./assetPolicy";
+import { assetResponsePolicy, mediaRange } from "./assetPolicy";
 import {
   getProfile,
   saveProfile,
@@ -262,6 +266,71 @@ async function lockdownOn(sql: Sql, userId: string): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/**
+ * One poll of a real video (clip.ts), answered in the same shape as a kit job so
+ * every page that shows a video (Talk, the Idea Board, the Library) needs nothing
+ * new. Once the file is kept, the job row says which Library file it is
+ * ("asset:<id>"), and later polls (a reload, the board reopened tomorrow) answer
+ * from that, never from the provider, whose copy expires.
+ */
+async function pollClip(
+  event: Parameters<typeof setResponseStatus>[0],
+  userId: string,
+  jobId: string,
+): Promise<Record<string, unknown>> {
+  const reviewNote = "Review before posting - this video was made with AI";
+  const row = await videoJobRow(userId, jobId);
+  const kept = /^asset:(\d{1,15})$/.exec(String(row?.message ?? ""));
+  if (row?.state === "done" && kept) {
+    const sql = await getSql();
+    const a = await sql<{ id: number; filename: string; bytes: number; content_type: string | null }>`
+      SELECT id, filename, bytes, content_type FROM buzzy_assets WHERE id = ${Number(kept[1])} AND user_id = ${userId} LIMIT 1`;
+    if (a.length) {
+      const f = a[0]!;
+      return {
+        ok: true, jobId, state: "done", reviewNote,
+        video: { id: Number(f.id), url: `/api/buzzy/assets/${f.id}`, name: f.filename, bytes: Number(f.bytes), type: f.content_type || "video/mp4" },
+      };
+    }
+  }
+  if (row?.state === "failed") {
+    return { ok: true, jobId, state: "failed", message: row.message || "The video didn't finish. Nothing was charged." };
+  }
+  const providerId = providerIdOf(jobId);
+  if (!providerId) {
+    setResponseStatus(event, 404);
+    return { ok: false, error: "No such video job.", code: "not_found" };
+  }
+  const read = await readClip(providerId);
+  if (!read.ok) {
+    setResponseStatus(event, read.code === "not_configured" ? 503 : read.retryable ? 503 : 502);
+    return { ok: false, error: read.error, code: read.code, retryable: Boolean(read.retryable) };
+  }
+  if (read.state === "failed") {
+    await noteVideoState(jobId, "failed", read.message ?? null);
+    return { ok: true, jobId, state: "failed", message: read.message || "The video didn't finish." };
+  }
+  if (read.state !== "done" || !read.contentUrl) {
+    if (row && row.state !== read.state) await noteVideoState(jobId, read.state, null);
+    return { ok: true, jobId, state: read.state };
+  }
+  const got = await fetchClip(read.contentUrl);
+  if (!got.ok) {
+    // Finished but not handed over yet (a 409, a hiccup): still on its way.
+    if (got.retryable) return { ok: true, jobId, state: "running", message: "Almost ready…" };
+    await noteVideoState(jobId, "failed", got.error);
+    return { ok: true, jobId, state: "failed", message: got.error };
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  const name = `clip-${day}-${createHash("sha256").update(jobId).digest("hex").slice(0, 8)}.mp4`;
+  const stored = await storeVideoAsset(userId, got.bytes, name, got.contentType || "video/mp4");
+  await noteVideoState(jobId, "done", `asset:${stored.id}`);
+  return {
+    ok: true, jobId, state: "done", reviewNote,
+    video: { id: stored.id, url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: got.contentType || "video/mp4" },
+  };
 }
 
 /** Parse JSON safely; return a fallback object on malformed input. */
@@ -1132,6 +1201,8 @@ export default defineEventHandler(async (event) => {
       return {
         ok: true,
         configured: videoConfigured(),
+        // Real video (clip.ts): footage of what the person describes.
+        realVideo: clipConfigured(),
         // One flat cap for every plan (room 6615). The page shows this number,
         // so it must be the same one the chat turn enforces.
         dailyLimit: videoDailyLimit(),
@@ -1139,9 +1210,69 @@ export default defineEventHandler(async (event) => {
         recipes: VIDEO_RECIPES,
       };
     }
+    // ── Start a real video from the Idea Board (a video card) ──────────────
+    // { prompt, pictureId?, aspect?, seconds?, privacy? } → { jobId }; the page then
+    // polls GET /api/buzzy/video/<jobId> exactly as for a video the chat started.
+    // Same rules as the chat turn: Lockdown sends nothing, one flat daily cap, the
+    // picture must be the person's own, and ownership is recorded before the id
+    // leaves the server.
+    if (method === "POST" && !kitJobId) {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await event.req.json()) as Record<string, unknown>;
+      } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON: { prompt, pictureId? }.", code: "bad_json" };
+      }
+      if (!body || typeof body !== "object") body = {};
+      const sqlStart = await getSql();
+      if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+      }
+      if (!clipConfigured()) {
+        setResponseStatus(event, 503);
+        return { ok: false, error: "Real video isn't switched on here yet.", code: "not_configured" };
+      }
+      const limit = videoDailyLimit();
+      if ((await videoJobsToday(user.id)) >= limit) {
+        setResponseStatus(event, 429);
+        return { ok: false, error: `Today's ${limit}-video limit is used up — it resets tomorrow.`, code: "daily_limit" };
+      }
+      const scene = String(body.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      const pictureId = Number(body.pictureId);
+      let firstFrame: string | null = null;
+      if (body.pictureId != null && body.pictureId !== "") {
+        firstFrame = Number.isSafeInteger(pictureId) && pictureId > 0 ? await clipFirstFrame(user.id, pictureId) : null;
+        if (!firstFrame) {
+          setResponseStatus(event, 400);
+          return { ok: false, error: "That picture can't start a video — it's too big, or not a picture.", code: "bad_picture" };
+        }
+      }
+      if (!scene && !firstFrame) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Say what the video should show.", code: "needs_words" };
+      }
+      const aspect = body.aspect === "9:16" || body.aspect === "1:1" ? body.aspect : "16:9";
+      const seconds = Number(body.seconds);
+      const started = await createClipJob(user.id, {
+        scene,
+        aspect,
+        seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
+        firstFrame: firstFrame ?? undefined,
+      });
+      if (!started.ok) {
+        setResponseStatus(
+          event,
+          started.code === "not_configured" ? 503 : started.code === "busy" ? 429 : started.code === "invalid_input" || started.code === "no_words" ? 400 : 502,
+        );
+        return { ok: false, error: started.error, code: started.code, retryable: Boolean(started.retryable) };
+      }
+      return { ok: true, jobId: started.jobId, state: started.state, etaMinutes: started.etaMinutes, seconds: started.seconds };
+    }
     if (method !== "GET") {
       setResponseStatus(event, 405);
-      return { ok: false, error: "Use GET to read a job; videos are started from the chat.", code: "method_not_allowed" };
+      return { ok: false, error: "Use GET to read a job, or POST to start a real video.", code: "method_not_allowed" };
     }
     if (!kitJobId) {
       setResponseStatus(event, 400);
@@ -1153,6 +1284,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 404);
       return { ok: false, error: "No such video job.", code: "not_found" };
     }
+
+    // A real video (clip.ts): its own provider, the same answers as a kit job.
+    if (isClipJob(kitJobId)) return await pollClip(event, user.id, kitJobId);
 
     const job = await readVideoJob(kitJobId);
     if (!job.ok) {
@@ -1628,6 +1762,20 @@ export default defineEventHandler(async (event) => {
     // is: an ASCII stand-in, and the real name encoded (RFC 6266).
     const asciiName = row.filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
     setResponseHeader(event, "content-disposition", `${policy.disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
+    // A video or a song is played in parts: Safari asks for byte ranges and won't play
+    // a video that can't be sent that way, and every browser needs it to jump ahead.
+    const range = mediaRange(row.content_type, getHeader(event, "range"), row.body.byteLength);
+    if (range.media) setResponseHeader(event, "accept-ranges", "bytes");
+    if (range.unsatisfiable) {
+      setResponseStatus(event, 416);
+      setResponseHeader(event, "content-range", `bytes */${row.body.byteLength}`);
+      return new Uint8Array(0);
+    }
+    if (range.part) {
+      setResponseStatus(event, 206);
+      setResponseHeader(event, "content-range", `bytes ${range.part.start}-${range.part.end}/${row.body.byteLength}`);
+      return new Uint8Array(row.body.subarray(range.part.start, range.part.end + 1));
+    }
     return new Uint8Array(row.body);
   }
 
