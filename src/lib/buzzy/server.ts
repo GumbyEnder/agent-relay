@@ -87,6 +87,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn } from "./replyGuards";
+import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
@@ -4482,15 +4483,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   // ── Persist assistant reply (with per-turn usage — Phase 0 accounting) ──
+  // The cost comes from the gateway's own published prices (pricing.ts), so a
+  // turn is priced the moment it lands. Before this, cost_usd was written as
+  // NULL on every row and `sum(cost_usd)` read that as 0 — the spend screen said
+  // £0.00 while a million tokens went through, and the monthly cap had nothing
+  // to count. An unpriced model still writes NULL, which is a different claim
+  // from free: `modelPrefs.ts` reports those turns as unpriced, not as spend.
+  const turnCost = await costOf(
+    reply.model,
+    reply.usage?.promptTokens ?? null,
+    reply.usage?.completionTokens ?? null,
+  ).catch(() => null);
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,
-       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, attempt_id)
+       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
     VALUES
       (${userId}, ${jobId}, ${sessionId}, 'assistant', ${cleanReply},
        ${reply.usage?.promptTokens ?? null}, ${reply.usage?.completionTokens ?? null},
        ${reply.usage?.totalTokens ?? null}, ${reply.latencyMs}, ${reply.model},
-       ${req.attemptId ?? null})
+       ${turnCost}, ${req.attemptId ?? null})
   `;
 
   // ── Persist any inline markers the reply emitted (empty-current returns
