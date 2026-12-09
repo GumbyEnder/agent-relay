@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+/**
+ * probe-fullscreen.mjs — CR-51 on a BUILT server: the full-screen toggle on
+ * /buzzy/orchestrate and /buzzy/sketch.
+ *
+ * The unit test (test-fullscreen.mjs) drives the module against a stub DOM. This is
+ * the other half — the real pages, the real nav.js chrome, a real browser — because
+ * the first attempt at this card had the class on and the chrome still on screen:
+ * nav.js rewrites a page's linked stylesheets so they cannot reach #bzHead, and the
+ * rule has to live in the sheet nav.js injects instead. Only a browser can prove that.
+ *
+ * For each page it asserts, with numbers:
+ *   - the toggle exists in the page's OWN toolbar and is on screen,
+ *   - clicking it puts the class on and #bzChromeHead / #bzHead / #bzDock go to
+ *     display:none, while the page's toolbar stays visible,
+ *   - #bzPage becomes the window (height within 2px of innerHeight),
+ *   - the canvas's backing store follows the new size (Sketch: width == CSS width
+ *     * devicePixelRatio) — a class change fires no window resize by itself,
+ *   - the choice is in localStorage as bz_fullscreen_<page>,
+ *   - a reload restores it as CSS mode (no gesture, so no native request),
+ *   - Esc leaves, and the chrome comes back,
+ *   - a soft hop to another page drops full screen, and the stored choice survives.
+ *
+ * A second context runs with requestFullscreen removed, so the CSS-only path (the
+ * one iOS Safari takes) gets Esc exercised for real.
+ *
+ * Usage: node scripts/probe-fullscreen.mjs [base-url]
+ *   base-url defaults to http://127.0.0.1:7471 (a local `node .output/server/index.mjs`).
+ */
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BASE = (process.argv[2] || "http://127.0.0.1:7471").replace(/\/$/, "");
+const SHOTS = join(ROOT, ".probe-fullscreen");
+mkdirSync(SHOTS, { recursive: true });
+
+let pass = 0;
+const fails = [];
+function check(name, cond, detail) {
+  if (cond) { pass++; console.log("  ok   " + name + (detail ? "  [" + detail + "]" : "")); return; }
+  fails.push(name + (detail ? " — " + detail : ""));
+  console.log("  FAIL " + name + (detail ? "  [" + detail + "]" : ""));
+}
+
+/** Everything the probe needs to know about the page, read in one round trip. */
+const READ = () => {
+  const disp = (el) => (el ? getComputedStyle(el).display : "absent");
+  const box = (el) => (el ? el.getBoundingClientRect() : null);
+  const page = document.getElementById("bzPage");
+  const btn = document.querySelector("[data-bz-fullscreen-toggle]");
+  const board = document.getElementById("board");
+  const app = document.getElementById("app");
+  return {
+    cls: document.documentElement.className,
+    fs: document.documentElement.getAttribute("data-bz-fs"),
+    header: disp(document.querySelector("header.bz-chrome-head")),
+    head: disp(document.getElementById("bzHead")),
+    dock: disp(document.getElementById("bzDock")),
+    pageH: page ? Math.round(box(page).height) : null,
+    pageTop: page ? Math.round(box(page).top) : null,
+    appH: app ? Math.round(box(app).height) : null,
+    innerH: window.innerHeight,
+    native: !!document.fullscreenElement,
+    stored: Object.keys(localStorage)
+      .filter((k) => k.indexOf("bz_fullscreen_") === 0)
+      .map((k) => k + "=" + localStorage.getItem(k)),
+    buttons: document.querySelectorAll("[data-bz-fullscreen-toggle]").length,
+    btn: btn
+      ? {
+          text: btn.textContent,
+          pressed: btn.getAttribute("aria-pressed"),
+          display: disp(btn),
+          top: Math.round(box(btn).top),
+          h: Math.round(box(btn).height),
+        }
+      : null,
+    board:
+      board && board.tagName === "CANVAS"
+        ? { cssW: board.clientWidth, cssH: board.clientHeight, w: board.width, h: board.height, dpr: devicePixelRatio }
+        : null,
+  };
+};
+
+const near = (a, b, tol = 2) => Math.abs(a - b) <= tol;
+
+async function settle(page, ms = 350) {
+  await page.waitForTimeout(ms);
+}
+
+const browser = await chromium.launch();
+
+/* ── 1. the pages, in a browser that can go native ─────────────────────────── */
+for (const name of ["sketch", "orchestrate"]) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  console.log("\n" + name + " — " + BASE + "/buzzy/" + name);
+
+  await page.goto(BASE + "/buzzy/" + name, { waitUntil: "networkidle" });
+  await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+  await settle(page);
+
+  const s0 = await page.evaluate(READ);
+  check(name + ": exactly one toggle button", s0.buttons === 1, "count=" + s0.buttons);
+  check(name + ": it is in the page's own toolbar and on screen", s0.btn && s0.btn.display !== "none" && s0.btn.h > 0, JSON.stringify(s0.btn));
+  check(name + ": starts with the chrome on screen", s0.header !== "none" && s0.head !== "none", "header=" + s0.header + " head=" + s0.head);
+  check(name + ": starts outside full screen", s0.cls.indexOf("bz-focus") < 0, "class=" + s0.cls);
+
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 500);
+  const s1 = await page.evaluate(READ);
+  await page.screenshot({ path: join(SHOTS, name + "-full.png") });
+  check(name + ": ENTER class is on", s1.cls.indexOf("bz-focus") >= 0, "class=" + s1.cls);
+  check(name + ": ENTER the site header is gone", s1.header === "none", "display=" + s1.header);
+  check(name + ": ENTER Talk's website header is gone", s1.head === "none", "display=" + s1.head);
+  check(name + ": ENTER the settings gear is gone", s1.dock === "none", "display=" + s1.dock);
+  check(name + ": ENTER the page is the window", near(s1.pageH, s1.innerH), "pageH=" + s1.pageH + " innerH=" + s1.innerH);
+  check(name + ": ENTER the page starts at the top", near(s1.pageTop, 0), "top=" + s1.pageTop);
+  check(name + ": ENTER the page's own toggle is still reachable", s1.btn && s1.btn.display !== "none" && s1.btn.h > 0, JSON.stringify(s1.btn));
+  check(name + ": ENTER the button offers the way out", s1.btn && s1.btn.text === "Exit full screen" && s1.btn.pressed === "true", JSON.stringify(s1.btn));
+  check(name + ": ENTER the choice is stored", s1.stored.indexOf("bz_fullscreen_" + name + "=1") >= 0, JSON.stringify(s1.stored));
+  check(name + ": ENTER state is truthful", s1.fs === (s1.native ? "api" : "css"), "data-bz-fs=" + s1.fs + " native=" + s1.native);
+  if (name === "orchestrate") {
+    check(name + ": ENTER the editor fills the window", near(s1.appH, s1.innerH), "appH=" + s1.appH + " innerH=" + s1.innerH);
+  }
+  if (s0.board) {
+    check(
+      name + ": ENTER the canvas backing store follows the new size",
+      s1.board && near(s1.board.w, Math.round(s1.board.cssW * s1.board.dpr), 3) && near(s1.board.h, Math.round(s1.board.cssH * s1.board.dpr), 3),
+      JSON.stringify(s1.board)
+    );
+  }
+
+  // Esc, both halves — headless Chromium swallows a real Esc press while it is in
+  // native full screen (there is no browser UI to take it), so the probe drives the
+  // two paths a person has instead: the keydown the page can see, and the browser
+  // leaving by itself (exactly what Esc does when the browser takes the key).
+  await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await settle(page, 400);
+  const s2 = await page.evaluate(READ);
+  check(name + ": ESC (page sees it) leaves", s2.cls.indexOf("bz-focus") < 0 && s2.native === false, "class=" + s2.cls + " native=" + s2.native);
+  check(name + ": ESC (page sees it) brings the chrome back", s2.header !== "none" && s2.head !== "none", "header=" + s2.header + " head=" + s2.head);
+  check(name + ": ESC (page sees it) clears the stored choice", s2.stored.length === 0, JSON.stringify(s2.stored));
+  check(name + ": ESC no page errors", errors.length === 0, errors.join(" | "));
+
+  // The browser's own way out: fullscreenchange with no element must take the class
+  // with it, or the chrome would stay hidden with no way back.
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 400);
+  const b1 = await page.evaluate(READ);
+  check(name + ": re-entered for the browser-exit test", b1.cls.indexOf("bz-focus") >= 0, "class=" + b1.cls);
+  await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
+  await settle(page, 500);
+  const b2 = await page.evaluate(READ);
+  check(name + ": BROWSER-EXIT (Esc in native) takes the class with it", b2.cls.indexOf("bz-focus") < 0, "class=" + b2.cls + " native=" + b2.native);
+  check(name + ": BROWSER-EXIT brings the chrome back", b2.header !== "none" && b2.head !== "none", "header=" + b2.header + " head=" + b2.head);
+  check(name + ": BROWSER-EXIT clears the stored choice", b2.stored.length === 0, JSON.stringify(b2.stored));
+
+  // Remembered across a reload (CSS mode only — the API needs a gesture).
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 400);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+  await settle(page, 400);
+  const s3 = await page.evaluate(READ);
+  check(name + ": RELOAD restores full screen", s3.cls.indexOf("bz-focus") >= 0, "class=" + s3.cls);
+  check(name + ": RELOAD restores it as CSS mode, not a fake native one", s3.fs === "css", "data-bz-fs=" + s3.fs);
+  check(name + ": RELOAD keeps the chrome hidden", s3.header === "none" && s3.head === "none", "header=" + s3.header + " head=" + s3.head);
+  check(name + ": RELOAD the page is the window", near(s3.pageH, s3.innerH), "pageH=" + s3.pageH + " innerH=" + s3.innerH);
+  await page.screenshot({ path: join(SHOTS, name + "-restored.png") });
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 300);
+  const s4 = await page.evaluate(READ);
+  check(name + ": the button leaves again", s4.cls.indexOf("bz-focus") < 0 && s4.stored.length === 0, "class=" + s4.cls);
+  await ctx.close();
+}
+
+/* ── 2. CSS-only full screen (requestFullscreen unavailable) ──────────────── */
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript(() => {
+    try {
+      delete Element.prototype.requestFullscreen;
+      delete Element.prototype.webkitRequestFullscreen;
+      delete Document.prototype.exitFullscreen;
+      delete Document.prototype.webkitExitFullscreen;
+    } catch (e) { /* nothing to do */ }
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  console.log("\ncss-only (no Fullscreen API) — /buzzy/orchestrate");
+  await page.goto(BASE + "/buzzy/orchestrate", { waitUntil: "networkidle" });
+  await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+  await settle(page);
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 400);
+  const c1 = await page.evaluate(READ);
+  check("no API: the class still carries full screen", c1.cls.indexOf("bz-focus") >= 0, "class=" + c1.cls);
+  check("no API: the chrome is still hidden", c1.header === "none" && c1.head === "none", "header=" + c1.header + " head=" + c1.head);
+  check("no API: the page is the window", near(c1.pageH, c1.innerH), "pageH=" + c1.pageH + " innerH=" + c1.innerH);
+  check("no API: state says css", c1.fs === "css", "data-bz-fs=" + c1.fs);
+  await page.keyboard.press("Escape");
+  await settle(page, 300);
+  const c2 = await page.evaluate(READ);
+  check("no API: Esc leaves", c2.cls.indexOf("bz-focus") < 0 && c2.header !== "none", "class=" + c2.cls + " header=" + c2.header);
+  check("no API: no page errors", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+/* ── 3. a soft hop must not carry full screen onto another page ───────────── */
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  console.log("\nsoft hop — sketch → talk → sketch");
+  await page.goto(BASE + "/buzzy/sketch", { waitUntil: "networkidle" });
+  await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+  await settle(page);
+  await page.click("[data-bz-fullscreen-toggle]");
+  await settle(page, 400);
+  const h1 = await page.evaluate(READ);
+  check("hop: sketch is in full screen", h1.cls.indexOf("bz-focus") >= 0, "class=" + h1.cls);
+
+  await page.evaluate(() => window.BeeZillaShell.go("/buzzy/talk"));
+  await page.waitForFunction(() => /\/buzzy\/talk$/.test(location.pathname), { timeout: 15000 }).catch(() => {});
+  await settle(page, 900);
+  const h2 = await page.evaluate(READ);
+  check("hop: Talk does not inherit full screen", h2.cls.indexOf("bz-focus") < 0, "class=" + h2.cls + " url=" + page.url());
+  check("hop: Talk shows its chrome", h2.header !== "none", "header=" + h2.header);
+
+  await page.evaluate(() => window.BeeZillaShell.go("/buzzy/sketch"));
+  await page.waitForFunction(() => /\/buzzy\/sketch$/.test(location.pathname), { timeout: 15000 }).catch(() => {});
+  await settle(page, 900);
+  const h3 = await page.evaluate(READ);
+  check("hop: back on Sketch, its own remembered choice comes back", h3.cls.indexOf("bz-focus") >= 0, "class=" + h3.cls);
+  check("hop: still one button, not a second one", h3.buttons === 1, "buttons=" + h3.buttons);
+  await ctx.close();
+}
+
+await browser.close();
+console.log("\n" + (fails.length ? fails.length + " FAILED" : pass + " passed") + "  (screenshots in " + SHOTS + ")");
+if (fails.length) {
+  fails.forEach((f) => console.log("  - " + f));
+  process.exit(1);
+}

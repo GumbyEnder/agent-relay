@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bz-fullscreen="orchestrate">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Orchestrate — BeeZilla</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<!-- CR-51: full screen. In <head> and synchronous on purpose: a remembered choice has
+     to be on <html> before the chrome is drawn, or the whole site header flashes in and
+     out on every load. It only touches <html> and localStorage, never the body. -->
+<script src="/buzzy/fullscreen.js"></script>
 <style>
   /* The editor is one screen: palette, canvas, inspector, output. The nav is injected
      at serve time by pages.nitro.ts, so nothing here draws chrome.
@@ -263,6 +267,11 @@
     <button id="btnRun" class="primary" disabled title="Run the saved version of this flow">Run</button>
     <button id="btnApprove" class="primary" title="Approve and let the run continue" style="display:none">Approve</button>
     <span id="runStatus"></span>
+    <!-- CR-51: full screen. The class and the aria live in fullscreen.js; the label is
+         "Full screen" / "Exit full screen" and Esc does the same thing. -->
+    <button id="btnFull" class="ghost" type="button" data-bz-fullscreen-toggle
+            data-label-enter="Full screen" data-label-exit="Exit full screen"
+            aria-pressed="false" title="Full screen — hides the nav, the site header and the footer. Esc or this button comes back.">Full screen</button>
   </div>
 
   <main>
