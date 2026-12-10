@@ -28,6 +28,28 @@ export function stripCitationMarkers(text: string): string {
 }
 
 /**
+ * CR-56 follow-up (room 14983) — a count of discrete things is a whole number.
+ *
+ * A "how many …" turn goes through the calculator, which returns the exact
+ * quotient: 400 / (7 - 1.45) = 72.0720720720721, and the answer a person needs is
+ * 73 loaves. The model was repeating the quotient ("You need to sell
+ * 72.0720720720721 loaves"), so the ceiling is written here, after the tool has
+ * already decided the number: every face of that quotient (72.072…, 72.07, 72) is
+ * replaced with the whole count. Only called when the ask was a count and the
+ * calculator's answer was not an integer.
+ */
+export function wholeCountAnswer(text: string, value: number): string {
+  const body = String(text || "");
+  if (!Number.isFinite(value) || Number.isInteger(value) || value <= 0) return body;
+  const whole = String(Math.ceil(value));
+  const floorInt = String(Math.floor(value));
+  // (?<![\d.,]) keeps "172" and "1,072" from being read as "72"; (?!\d) the same
+  // on the right. The optional tail eats "72.0720720720721" and "72.07" whole.
+  const bare = new RegExp(`(?<![\\d.,])${floorInt}(?:[.,]\\d+)?(?!\\d)`, "g");
+  return body.replace(bare, whole);
+}
+
+/**
  * Name the page this turn actually read when the reply does not. One line, the exact
  * URL. Callers skip this on spoken turns: the text is read aloud, and a URL is not
  * speech. A reply that already names the host is left alone.

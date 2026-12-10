@@ -116,10 +116,104 @@ export function asksForArithmetic(message: string): boolean {
   // Two numbers anywhere in the words (a reference like "1042" counts here; the
   // ASK test above is what keeps a document request out).
   const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
-  // Or one explicit arithmetic line: "12*7", "$400 - $90", "240/6" — an operator
-  // BETWEEN numbers is unambiguous, whether or not the words ask.
-  if (/\d\s*(?:\+|-|\*|x|×|\/|÷|%)\s*\d/i.test(m)) return true;
+  // Or one explicit arithmetic line: "240/6", "$400 - $90", "12 x 7" — an operator
+  // BETWEEN numbers is unambiguous, whether or not the words ask. "Unambiguous" is
+  // the operative word: realOperatorIn() is what keeps a date, a phone number, a
+  // ratio, a dimension and a range out of it.
+  if (realOperatorIn(m)) return true;
   return asks && numbers.length >= 2;
+}
+
+/**
+ * CR-56 follow-up (room 14983) — is one of these operators actually a sum?
+ *
+ * Booking QA on a867cbe6 sent four messages that carry no arithmetic and all four
+ * were forced onto the calculator: "What happened on 2026-12-10?" (tools calculate),
+ * "Are you open 24/7?" (tools calculate, reply "…totals 168 hours per week"),
+ * "My number is 555-123-4567, can you remember it?", and a "3-5" range. The old test
+ * was a bare digit-whitespace-operator-whitespace-digit pattern, which also swallows
+ * 12/15, 1920x1080 and 2x4.
+ * Every one of those is a date, a phone number, a ratio, a dimension or a range — and
+ * a false positive is not free: a tool surface on a plain chat turn turns streaming
+ * off, and on the voice lane it takes the turn off the audio model.
+ *
+ * The rules, per operator:
+ *   - `-` is a sum when it is not a date and either (a) spaced with money, a decimal
+ *     or a number over 100 on a side — "$400 - $90", "400 - 90", "7-1.45" — or
+ *     (b) unspaced with a decimal. "3-5", "12 - 5", "2026-2027" and "2026 - 10 - 12"
+ *     are ranges and dates, not sums.
+ *   - `/` is a sum unless both sides are 31 or less: "12/15", "24/7" and "9/11" are
+ *     dates and ratios, while "240/6" and "400/7" compute.
+ *   - `x` / `×` is a sum only when spaced: 1920x1080 and 2x4 are dimensions.
+ *   - `+`, `*`, `%`, `÷` are always a sum: no everyday token is shaped like them.
+ *
+ * Shapes that are never a sum are masked out before the scan (a date, a phone
+ * number, a clock time, an unspaced dimension, a two-number date or range), so a
+ * match that starts inside one of them is skipped rather than argued about.
+ */
+function notASumSpans(m: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  const shapes = [
+    /\b\d{4}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,2}\b/g, // 2026-12-10, 2026 / 10 / 12
+    /\b\d{1,2}\s*[/.]\s*\d{1,2}\s*[/.]\s*\d{2,4}\b/g, // 10/12/2026, 10.12.26 (never "7-1.45")
+    /\b\d{1,2}\s*[-/]\s*\d{1,2}(?![.,]\d)\b/g, // 3-5, 12 / 15, 24/7, 9/11 — never "7-1.45"
+    /\b[+(\s]?\d{3}\s*[-.]\s*\d{3}\s*[-.]\s*\d{4}\b/g, // 555-123-4567, (555) 123-4567
+    /\b\d{1,2}:\d{2}(?::\d{2})?\b/g, // 14:30, 09:00:00
+    /\b\d+[x×]\d+\b/g, // 1920x1080, 2x4 — a dimension, no spaces
+  ];
+  for (const shape of shapes) {
+    for (const hit of m.matchAll(shape)) {
+      const at = hit.index ?? 0;
+      spans.push([at, at + hit[0].length]);
+    }
+  }
+  return spans;
+}
+
+function realOperatorIn(m: string): boolean {
+  const masked = notASumSpans(m);
+  // An optional currency sign on either side, so "$400 - $90" is seen as one line.
+  const line = /([$€£]?)(\d[\d,]*(?:\.\d+)?)(\s*)([+\-*/×÷%xX])(\s*)([$€£]?)(\d[\d,]*(?:\.\d+)?)/g;
+  let hit: RegExpExecArray | null;
+  while ((hit = line.exec(m))) {
+    const [raw, curL, leftRaw, gapL, operator, gapR, curR, rightRaw] = hit;
+    const start = hit.index ?? 0;
+    if (masked.some(([a, b]) => start < b && start + raw.length > a)) continue;
+    const left = Number(leftRaw.replace(/,/g, ""));
+    const right = Number(rightRaw.replace(/,/g, ""));
+    if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
+    const spaced = gapL.length > 0 && gapR.length > 0;
+    const decimal = leftRaw.includes(".") || rightRaw.includes(".");
+    const money = curL.length > 0 || curR.length > 0;
+    const op = operator.toLowerCase();
+    if (op === "-") {
+      const years = (v: number) => v >= 1900 && v <= 2100;
+      if (years(left) && years(right)) continue;
+      if (spaced && (money || decimal || Math.max(left, right) > 100)) return true;
+      if (!spaced && decimal) return true;
+      continue;
+    }
+    if (op === "/") {
+      if (left <= 31 && right <= 31) continue; // a date or a ratio
+      return true;
+    }
+    if (op === "x") {
+      if (spaced) return true; // "12 x 7" is a sum; 1920x1080 was masked out
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * CR-56 follow-up — is the ask a COUNT of discrete things ("how many loaves")?
+ * A count is a whole number: 400 / (7 - 1.45) = 72.07, and the answer is 73
+ * loaves. The calculator still returns the exact quotient; the turn learns to
+ * speak the ceiling, in the tool's own words and in the reply itself.
+ */
+export function asksForCount(message: string): boolean {
+  return /\bhow many\b/i.test(String(message || ""));
 }
 
 /** JSON schema for the calculate tool. */

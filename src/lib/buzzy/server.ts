@@ -40,7 +40,7 @@ import {
   fetchWebsitePage,
   searchKnowledge,
 } from "./info";
-import { calculate, asksForArithmetic } from "./calc";
+import { calculate, asksForArithmetic, asksForCount } from "./calc";
 import { askBudget, askOrGo, assessRequest, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
@@ -86,7 +86,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer } from "./replyGuards";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -2859,6 +2859,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // makes the Library, export and share surfaces show the document the owner asked
   // for; the reply is a confirmation, not a deliverable.
   let renderedDocText: string | null = null;
+  /**
+   * CR-56 follow-up (room 14983): the calculator's answer when the turn asked
+   * "how many …" of a discrete thing and the quotient was not whole — 400 / (7 −
+   * 1.45) = 72.07, and the answer is 73 loaves. The reply speaks the ceiling.
+   */
+  let countAnswerValue: number | null = null;
   /** The priced table's text when the turn rendered a sheet: the proposal's
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
@@ -2922,7 +2928,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // A brief left over from earlier must not push every reply onto the slow lane —
     // that is what made a two-second answer take 21 seconds. (One mode dropped the
     // old Work-mode clause: there is no mode any more.)
-    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticAsk;
+    // arithmeticTool, not arithmeticAsk: the ask stands down for a browser or a
+    // schedule turn, and those turns must not lose the audio lane to a detector that
+    // is no longer going to force a tool (room 14983 — a false positive on
+    // arithmeticAsk took "Are you open 24/7?" off the voice lane).
+    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
     if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
@@ -3202,9 +3212,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // BZ-F038: arithmetic runs HERE, deterministically — never in the
               // model. The result includes the shown working; errors are named.
               const calc = calculate(String(content.expression ?? ""));
+              // CR-56 follow-up (room 14983): "how many" counts discrete things, so a
+              // fractional quotient is not the answer — the ceiling is. The number is
+              // fixed here as well as in the reply, because the model copies the
+              // tool's own words.
+              const countAsk = calc.ok && !Number.isInteger(calc.value) && asksForCount(message);
+              if (countAsk && calc.ok) countAnswerValue = calc.value;
               return {
                 message: calc.ok
-                  ? `calculate result (exact, computed by the calculator, not by you): ${calc.steps}. Use this exact value.`
+                  ? `calculate result (exact, computed by the calculator, not by you): ${calc.steps}.` +
+                    (countAsk && calc.ok
+                      ? ` This is a count of whole things, so the answer is ${Math.ceil(calc.value)} — round up (a fraction of a loaf is not a loaf).`
+                      : "") +
+                    " Use this exact value."
                   : `calculate failed: ${calc.error}. Do not invent the number — state what is missing instead.`,
                 errorCode: calc.ok ? undefined : "calc_failed",
               };
@@ -4327,6 +4347,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the example anyway on the #199 proposal (#566 QA). Prose outside brackets
   // is untouched.
   cleanReply = withoutPlaceholderExamples(cleanReply);
+  // CR-56 follow-up (room 14983): a count of discrete things is a whole number. The
+  // calculator settled the value; this makes the bubble say it, whatever the model
+  // wrote around it (QA heard "You need to sell 72.0720720720721 loaves").
+  if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
   // #200: a brief that names one subject on both sides of the scope line, or
   // states a total its own line items contradict, has decided neither fact. The
   // deliverable must not print both sides as fact — drop the duplicate exclusion,
