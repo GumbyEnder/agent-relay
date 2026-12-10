@@ -38,6 +38,12 @@ export interface ModelPrefs {
   budgetCapCents?: number;
   /** Spend already recorded this calendar month, in cents. */
   spentCents: number;
+  /**
+   * Assistant turns this month that carry no price (the gateway published none
+   * for that model). They are NOT free — `spentCents` simply cannot count them,
+   * and a screen that shows £0.00 without this number is making a false claim.
+   */
+  unpricedTurns: number;
 }
 
 function asString(v: unknown): string | undefined {
@@ -70,13 +76,14 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
   // Spend: cost_usd is nullable until the catalog carries a price map, so an
   // unpriced deployment sums to 0 and the cap simply has nothing to count yet.
   const spendRows = (await sql`
-    select coalesce(sum(cost_usd), 0) as usd
+    select coalesce(sum(cost_usd), 0) as usd,
+           count(*) filter (where cost_usd is null and role = 'assistant') as unpriced
     from buzzy_chat_messages
     where user_id = ${userId}
-      and cost_usd is not null
       and created_at >= date_trunc('month', now())
-  `) as Array<{ usd: unknown }>;
+  `) as Array<{ usd: unknown; unpriced: unknown }>;
   const usd = asNumber(spendRows[0]?.usd) ?? 0;
+  const unpricedTurns = Math.max(0, Math.trunc(asNumber(spendRows[0]?.unpriced) ?? 0));
 
   const cap = asNumber(prefs.budgetCapCents);
 
@@ -88,6 +95,7 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
     localOnly: prefs.localOnly === true,
     ...(cap !== undefined && cap > 0 ? { budgetCapCents: cap } : {}),
     spentCents: Math.max(0, Math.round(usd * 100)),
+    unpricedTurns,
   };
 }
 
