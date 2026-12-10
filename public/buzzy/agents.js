@@ -1163,7 +1163,7 @@
       var micName = agent ? agent.name : "BeeZilla";
       if (micLabel) micLabel.textContent = "Talk to " + micName;
       mic.setAttribute("aria-label", "Talk to " + micName);
-      mic.title = "Talk to " + micName + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
+      mic.title = "Talk to " + micName + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
     }
     // The Idea Board's empty hint says who its work comes from (whiteboard.js).
     var whoName = agent ? agent.name : "BeeZilla";
