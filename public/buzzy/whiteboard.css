@@ -430,6 +430,19 @@
 .wb-reg-red .wb-regdot { background: #ff4d4d; }
 .wb-reg-blue .wb-regdot { background: #4d8dff; }
 .wb-video { width: 100%; margin-top: 8px; border-radius: 10px; background: #000; }
+/* A video card (owner, 2026-12-08): the video, or the screen it will play on; what it shows, small;
+   Make video. A chat joined to it says what it shows; a picture joined to it is its first frame. */
+.wb-vscreen { position: relative; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; }
+.wb-vscreen .wb-video { display: block; margin-top: 0; border-radius: 0; max-height: 360px; }
+.wb-vscreen-empty, .wb-vscreen-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; aspect-ratio: 16 / 9; background: #0c0d0f; color: #9aa3ad; border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 10px; }
+.wb-vscreen-wait { border: 1px solid color-mix(in srgb, var(--bz-accent) 40%, transparent); }
+.wb-vscreen-ico { width: 30px; height: 30px; opacity: 0.75; }
+.wb-vscreen-t { font-size: 0.82rem; }
+.wb-vwords { margin: 8px 0 0; color: #c9ced4; font-size: 0.8rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.wb-vhint { margin: 8px 0 0; color: #8d96a0; font-size: 0.76rem; line-height: 1.35; }
+.wb-vgo { margin-top: 10px; }
+/* A take that failed: the one before it still shows, labelled as what it is. */
+.wb-vbefore { position: absolute; top: 8px; left: 8px; z-index: 1; padding: 2px 8px; border-radius: 6px; background: rgba(11, 11, 11, 0.75); color: #e6e9ed; font-size: 0.72rem; font-weight: 600; pointer-events: none; }
 
 /* The bar over a selection, and the editor beside a card. */
 .wb-selbar {
