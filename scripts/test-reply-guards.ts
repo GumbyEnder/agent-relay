@@ -749,6 +749,7 @@ expect(
   "The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.",
 );
 
+
 console.log("");
 console.log("CR-41 pass 10 follow-up (room 14380) — a comma after a figure is punctuation, not part of it:");
 // Both number regexes end on `[\d,]*`, so a body's "$4,200, up 1%" was read as the token
@@ -893,6 +894,107 @@ expect(
   "…while a tail-only edit over a figure the body does state keeps its citation line",
   rewriteUnverifiedLiveFigures(RERUN_TAIL_BACKED, { searchedThisTurn: true, readPages: [KITCO] }),
   "The live spot price of gold is $3,788.90 per troy ounce. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + "\n\nSource: " + KITCO.url,
+);
+
+console.log("");
+console.log("CR-41 follow-up — one link normaliser, and a prose link is a citation too:");
+// D/F, live at 10:26Z: both wrote "... at 5:24 a.m. ET (https://www.kitco.com/charts/gold)"
+// about a page none of the three turns read. The shape below carries no live subject, so
+// it is the inline-link walk on its own; D's exact served text follows it.
+const DF_INLINE =
+  "Our note quotes 3,781.00 at 5:24 a.m. ET (https://www.kitco.com/charts/gold), about $139.00 above spot.";
+expect(
+  "D/F — an unread page's link inside the prose goes, sentence intact",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Our note quotes 3,781.00 at 5:24 a.m. ET, about $139.00 above spot.",
+);
+expect(
+  "…the same link stays when that page IS the one the turn read",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [KITCO] }),
+  DF_INLINE,
+);
+expect(
+  "…and stays when the person pasted it themselves",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB], ownerUrls: ["https://www.kitco.com/charts/gold"] }),
+  DF_INLINE,
+);
+expect(
+  "a labelled parenthetical goes whole — no '(kitco)' left crediting a page nobody opened",
+  rewriteUnverifiedLiveFigures(
+    "Spot was 3,781.00 at 5:24 a.m. (kitco: https://www.kitco.com/charts/gold), about $139.00 above your row.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Spot was 3,781.00 at 5:24 a.m., about $139.00 above your row.",
+);
+expect(
+  "a sentence with no figure keeps its link — that link vouches for nothing",
+  rewriteUnverifiedLiveFigures("Background is at https://www.kitco.com/charts/gold.", { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Background is at https://www.kitco.com/charts/gold.",
+);
+expect(
+  "our own surface is navigation, never a citation: the library link survives beside a figure",
+  rewriteUnverifiedLiveFigures(
+    "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+);
+// D's served reply, 10:26Z — buzzy_chat_messages 2375, read back from production
+// Postgres, exact. It quotes "the live spot price" with no metal noun in that sentence,
+// which is why pass 9 walked past a figure that is in neither page it read; the kitco
+// link in the same sentence is a page nobody opened. Both go, and the file row stays.
+const D_SERVED =
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,781.00 per troy ounce " +
+  "as of December 7, 2026, 5:24 a.m. ET (https://www.kitco.com/charts/gold), so your quote is $139.00 above spot — " +
+  "about a 3.7% premium, which is within the normal range for a physical 1 oz bar since dealers charge a premium over " +
+  "spot for minting and distribution.\n\nSource: https://www.gold.org/goldhub/data/gold-prices";
+expect(
+  "D's served reply over the goldhub body: the unbacked spot figure is refused, its tail and the kitco link go",
+  rewriteUnverifiedLiveFigures(D_SERVED, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …and when the same sentence's figure IS in the page that was read, nothing moves.
+expect(
+  "…while the same shape over kitco's own body keeps the whole answer",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+      KITCO.url,
+    { searchedThisTurn: true, readPages: [KITCO] },
+  ),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+    KITCO.url,
+);
+// §2 of devboardsgrok's 14368: a query that identifies the page is part of the identity.
+const ID1 = "https://shop.example/item?id=1";
+expect(
+  "?id=1 and ?id=2 are different pages: a line to ?id=2 does not stand on a read ?id=1",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://shop.example/item?id=2`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  "The row says 12.00.",
+);
+expect(
+  "…and the line stands when the page really is the one read",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: ${ID1}`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: ${ID1}`,
+);
+// §1 of 14368: the no-rewrite path used to strip the query and the rewrite path did not.
+expect(
+  "a tracking query is not identity: a clean link matches a read link that carried utm_*",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://gold.org/x`, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://gold.org/x?utm_source=nl&utm_campaign=wk", text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
+);
+expect(
+  "both paths use that one normaliser: stripUnreadCitations agrees on the tracking case",
+  stripUnreadCitations(`The row says 12.00.\n\nSource: https://gold.org/x`, ["https://www.gold.org/x?utm_source=nl"]),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
 );
 
 console.log("");

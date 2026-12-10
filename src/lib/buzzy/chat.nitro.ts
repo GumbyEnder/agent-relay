@@ -192,6 +192,8 @@ import {
   pathOnly,
   sanitizeDiag,
   wavDurationSeconds,
+  wavLoudestLevel,
+  SILENCE_LEVEL,
   checkScreenshot,
   listFeedback,
   feedbackScreenshot,
@@ -798,6 +800,13 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 413);
       return { ok: false, error: `That clip is ${seconds.toFixed(0)}s — feedback audio is capped at ${ASR_MAX_SECONDS}s.`, code: "audio_too_long", seconds: Math.round(seconds * 10) / 10 };
     }
+    // A silent clip never reaches the model: given nothing, it makes a sentence up
+    // (pure zeros came back as "I'm going to be a doctor.", 2026-12-07). Nothing is
+    // asked of anyone, so it is not counted against the hourly cap either.
+    const level = wavLoudestLevel(audio);
+    if (level !== null && level < SILENCE_LEVEL) {
+      return { ok: true, text: "", heard: false, code: "no_speech" };
+    }
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
@@ -1244,7 +1253,9 @@ export default defineEventHandler(async (event) => {
       return { ok: true, jobId: kitJobId, state: "failed", message: job.message || "The render failed. Nothing was charged." };
     }
     if (job.state !== "done") {
-      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message };
+      // `attempt` lets the page say "second try" instead of a countdown that quietly
+      // restarted: the kit re-renders a video that failed its own check.
+      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message, attempt: job.attempt };
     }
 
     // Done: pull the three outputs that matter and put them on the same asset
