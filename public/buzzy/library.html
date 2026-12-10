@@ -1636,7 +1636,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const src = escAttr(i.url || "");
       const preview =
         i.kind === "image" ? "<img loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
-        i.kind === "video" ? "<video controls preload=\"none\" src=\"" + src + "\"></video>" :
+        // The first frame shows before it plays (preload="none" left a black box).
+        i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
         i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(fwSnippet(i.content) || "Empty document") + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
