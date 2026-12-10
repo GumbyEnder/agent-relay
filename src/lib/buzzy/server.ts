@@ -177,7 +177,7 @@ import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
-import { VIDEO_RECIPES, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
+import { VIDEO_RECIPES, chalkBoardForBrand, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import type { VideoTopicInput } from "./video";
 import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./browserRun";
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
@@ -2135,11 +2135,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       req.onStage?.({ phase: "video", label: `Making your ${label.toLowerCase()}`, etaMs: 8000 });
       req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "running", detail: label });
       // `needsTable` was excluded above, so this is one of the four topic recipes.
+      // CR-45: a chalkboard video is made in the palette nearest the owner's brand.
+      // The kit takes a named board, not a palette (see chalkBoardForBrand), so this
+      // is the only honest way the kit can hear the brand.
+      const videoBrand = await getBrandKit(sql, userId);
       const started = await createVideoJob(
         topicJobInput({
           recipe: videoRequest.recipe as VideoTopicInput["recipe"],
           topic: videoRequest.topic,
           userId,
+          board: chalkBoardForBrand(videoBrand.colors),
         }),
       );
       if (started.ok) {
@@ -3685,6 +3690,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                         recipe: known.id as VideoTopicInput["recipe"],
                         topic,
                         userId,
+                        // CR-45: the chalk palette follows the brand kit.
+                        board: chalkBoardForBrand((await getBrandKit(sql, userId)).colors),
                       }),
                     );
               if (!started.ok) {
@@ -3731,7 +3738,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               if (!jobBoard.found) {
                 return { message: "draw_board refused: that project is not this owner's, so nothing was drawn.", errorCode: "no_job" };
               }
-              const made = drawBoard(jobBoard.board, content);
+              // CR-45: the account's brand kit is what makes the sketch look like the
+              // owner's work. Read here, beside the draw, so a conversational turn
+              // pays nothing for it.
+              const drawBrand = await getBrandKit(sql, userId);
+              const made = drawBoard(jobBoard.board, content, {
+                colors: drawBrand.colors,
+                headingFont: drawBrand.headingFont,
+              });
               if (!made.ok || !made.board) {
                 return {
                   message:
