@@ -40,7 +40,7 @@ import {
   fetchWebsitePage,
   searchKnowledge,
 } from "./info";
-import { calculate } from "./calc";
+import { calculate, asksForArithmetic } from "./calc";
 import { askBudget, askOrGo, assessRequest, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
@@ -2706,13 +2706,22 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // quote spreadsheet", "read the csv")? Same cost as the recall ask: one buffered
   // turn, answered from the file's real cells instead of a guess.
   const readTableAsk = asksToReadTable(message);
+  // CR-56: did the owner ask for arithmetic? "Loaves at $7, cost $1.45 each,
+  // cover $400 rent" was answered 57 and then 58 on a voice turn — the margin
+  // never entered the sum (400 / 5.55 = 72.07 → 73 loaves). The calculator is
+  // deterministic, free and read-only, so a numeric ask gets a tool surface and
+  // the tool is forced below. This is the one ask that must also hold on the
+  // audio lane's turn: the lane carries no tools at all, which is how a spoken
+  // sum reached the model as prose. Such a turn takes the text lane and is read
+  // back through the audio model, so the voice never changes.
+  const arithmeticAsk = asksForArithmetic(message);
   // CR-24: a message that asks BeeZilla to WORK OUT WHEN opens the surface too, for the
   // same reason and with the same cost as the paper-cards ask above — one buffered turn
   // (a "how long will this take?" answered from real arithmetic beats a fast invented
   // date). Nothing else changes: every other chat turn still offers no tool list.
   // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
   // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || scheduleAsk || scheduleJobAsk || runFlowAsk;
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticAsk || scheduleAsk || scheduleJobAsk || runFlowAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2754,6 +2763,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ? { type: "function", function: { name: "plan_dates" } }
     : draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
+    // CR-56: the message asks for arithmetic. Force the calculator, for the same
+    // reason an optional tool is optional: the owner asked for the right number,
+    // not prose about it. The model supplies the expression; calc.ts does the
+    // arithmetic; the answer's number comes from there and nowhere else.
+    : arithmeticAsk
+      ? { type: "function", function: { name: "calculate" } }
     // Asked for a sketch: force it, for the same reason (an optional tool is optional,
     // and the owner asked for a changeable diagram, not prose about one).
     : diagramIntent && draftGateOpen
@@ -2896,7 +2911,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // A brief left over from earlier must not push every reply onto the slow lane —
     // that is what made a two-second answer take 21 seconds. (One mode dropped the
     // old Work-mode clause: there is no mode any more.)
-    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent;
+    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticAsk;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
     if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }

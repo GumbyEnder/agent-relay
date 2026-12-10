@@ -86,6 +86,39 @@ export function calculate(expression: string): CalcResult {
   }
 }
 
+/**
+ * CR-56 — is this message asking for arithmetic?
+ *
+ * A spoken turn ("loaves at $7, each costing $1.45, to cover $400 rent — how
+ * many?") was answered 57, then 58: the margin never entered the sum, and
+ * 400 / 5.55 = 72.07 → 73 loaves. The audio lane carries no tools at all, so the
+ * model did the sum in prose and drifted. This detector is what puts the
+ * calculator on the table for that turn (server.ts: arithmeticAsk), and it is
+ * deliberately narrow, because a tool list on a plain chat turn also turns
+ * streaming off:
+ *   - the message has to ASK ("…?", "how many/much", "what's the total",
+ *     "calculate", "work out"), not merely contain numbers — "invoice 1042 for
+ *     380 dollars, 30 days late" is a drafting request, not a sum;
+ *   - and it has to carry something to compute: two numbers, or an explicit
+ *     operator between numbers.
+ * Anything the calculator cannot do (units, rates it has to invent) is not an
+ * ask: the tool answers with an error and the reply says what is missing.
+ */
+export function asksForArithmetic(message: string): boolean {
+  const m = String(message || "").trim();
+  if (!m) return false;
+  const asks =
+    /\?\s*$/.test(m) ||
+    /\b(?:how many|how much|how often|what(?:'s| is) the (?:total|cost|profit|margin|difference|balance|change|average)|calculate|work it out|work out|figure out|add (?:it |them )?up|divide|multiply|subtract)\b/i.test(m);
+  if (!asks) return false;
+  // Two numbers anywhere in the words (a reference like "1042" counts here; the
+  // ASK test above is what keeps a document request out).
+  const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
+  if (numbers.length >= 2) return true;
+  // Or one explicit arithmetic line: "12*7", "$400 - $90", "240/6".
+  return /\d\s*(?:\+|-|\*|x|×|\/|÷|%)\s*\d/i.test(m);
+}
+
 /** JSON schema for the calculate tool. */
 export const CALCULATE_TOOL = {
   type: "function",
