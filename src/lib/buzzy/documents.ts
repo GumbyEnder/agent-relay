@@ -27,6 +27,20 @@ export interface VersionProvenance {
   /** Verification results computed at generation time (reviewDraft checks). */
   review?: unknown;
   creator?: string | null;
+  /**
+   * The document's kind, written once when the row is created. CR-52 stores an
+   * infographic spec as the version content, and the export route has to know
+   * that before it can decide whether to read it as JSON or as text. Defaults
+   * to "document", which is every row that existed before this option.
+   */
+  type?: string;
+  /**
+   * An explicit row id. An infographic uses its own row (…_infographic) instead
+   * of the job's document row, because a conversation that already produced a
+   * Word document must not have its version content silently become a spec —
+   * the export route reads the content by the row's type.
+   */
+  docId?: string;
 }
 
 /**
@@ -42,7 +56,7 @@ export async function materializeDraft(
   content: string,
   provenance: VersionProvenance = {},
 ): Promise<MaterializedDoc> {
-  const id = documentIdForJob(jobId);
+  const id = provenance.docId ?? documentIdForJob(jobId);
   const existing = await sql<{ current_version: number; status: string }>`
     SELECT current_version, status FROM buzzy_documents
     WHERE id = ${id} AND user_id = ${userId} LIMIT 1
@@ -52,7 +66,7 @@ export async function materializeDraft(
   if (!existing.length) {
     await sql`
       INSERT INTO buzzy_documents (id, user_id, job_id, title, type, status, current_version, expert)
-      VALUES (${id}, ${userId}, ${jobId}, ${title.slice(0, 200)}, 'document', 'ready', 1, ${provenance.expert ?? null})
+      VALUES (${id}, ${userId}, ${jobId}, ${title.slice(0, 200)}, ${provenance.type ?? "document"}, 'ready', 1, ${provenance.expert ?? null})
     `;
     await sql`
       INSERT INTO buzzy_document_versions

@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bz-fullscreen="sketch">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BeeZilla — Sketch</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<!-- CR-51: full screen. In <head> and synchronous on purpose: a remembered choice has
+     to be on <html> before the chrome is drawn, or the whole site header flashes in and
+     out on every load. It only touches <html> and localStorage, never the body. -->
+<script src="/buzzy/fullscreen.js"></script>
 <style>
   :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:var(--bz-accent);
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
@@ -239,6 +243,10 @@
     <button id="shot" title="Download a PNG of the board, paper colour included. Tick Canvas… › None (see-through) for a PNG with no background">Export PNG</button>
     <button id="shotAlpha" title="Download a PNG with no background at all: the paper colour is left out, so every empty area is see-through">Export see-through PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
+    <!-- CR-51: full screen. fullscreen.js owns the class, the aria and the label. -->
+    <button id="fsBtn" type="button" data-bz-fullscreen-toggle
+            data-label-enter="Full screen" data-label-exit="Exit full screen"
+            aria-pressed="false" title="Full screen — hides the nav, the site header and the footer. Esc or this button comes back.">Full screen</button>
   </div>
 </header>
 

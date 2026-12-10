@@ -1395,6 +1395,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // ── Viewer for a saved document (made in a conversation) ──
         const d = fwItems.find((x) => x.docId === docsOpenServerDoc);
         if (!d) { docsOpenServerDoc = null; return goDocs(); }
+        // CR-52: an infographic's version content is a spec, not prose. Open the
+        // artifact page that draws it instead of printing JSON in the viewer.
+        if (d.docType === "infographic") {
+          location.href = "/buzzy/infographic?doc=" + encodeURIComponent(d.docId);
+          return;
+        }
         const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
         const fname = slugify(d.title);
         app.innerHTML =
@@ -1601,6 +1607,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           status: String(d.status || ""),
           when: fwWhen(d.updated_at || d.created_at),
           content: String(d.content || ""),
+          docType: String(d.type || ""),
           version: d.current_version,
         });
       });
@@ -1639,7 +1646,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // The first frame shows before it plays (preload="none" left a black box).
         i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
-        i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(fwSnippet(i.content) || "Empty document") + "</div>" :
+        i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(i.docType === "infographic" ? "Infographic" : (fwSnippet(i.content) || "Empty document")) + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
       const bits = [FW_LABEL[i.kind] || "File"];
       if (i.kind === "doc" && FW_STATUS[i.status]) bits.push(FW_STATUS[i.status]);

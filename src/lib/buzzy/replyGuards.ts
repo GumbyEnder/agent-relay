@@ -362,7 +362,7 @@ function hostOf(url: string): string {
  * number; "$95,000.00" and "95000" are one number. Nothing here rounds to a whole
  * unit — a body that says 3,788.90 does not vouch for 3,789.
  */
-function figureKey(figure: string): string | null {
+export function figureKey(figure: string): string | null {
   // Commas are thousands separators only when they sit inside a 3-digit group. A token
   // that still holds a comma after that is a LIST ("1,2,3"), not a number — and it gets
   // no key at all, because a key taken from its first element would let a body's

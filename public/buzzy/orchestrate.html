@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bz-fullscreen="orchestrate">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Orchestrate — BeeZilla</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<!-- CR-51: full screen. In <head> and synchronous on purpose: a remembered choice has
+     to be on <html> before the chrome is drawn, or the whole site header flashes in and
+     out on every load. It only touches <html> and localStorage, never the body. -->
+<script src="/buzzy/fullscreen.js"></script>
 <style>
   /* The editor is one screen: palette, canvas, inspector, output. The nav is injected
      at serve time by pages.nitro.ts, so nothing here draws chrome.
@@ -204,8 +208,14 @@
        squeezed into a 168px + 1fr + 300px row on a 390px screen (CR-13: Import
        clipped, gear over the canvas, "valid" fragment, cramped inspector). */
     main { grid-template-columns: 1fr; grid-template-rows: auto minmax(360px, auto) auto; }
-    #palette { display: flex; align-items: center; gap: 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
+    #palette { display: flex; align-items: center; gap: 8px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
     #palette h2, #palette .hint { display: none; }
+    /* The node cards are built into #palList, and #palette being a flex row was not
+       enough: #palList was still a plain block, so the cards stacked VERTICALLY inside
+       the one flex child and the strip was as tall as the whole node list (or, under a
+       fixed page height, crushed to 38–52px with one middle card visible and the first
+       nodes above it — PR #683 hold on a phone). The list itself has to be the row. */
+    #palList { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
     .pal-item { margin-bottom: 0; flex: 0 0 auto; }
     #side { border-left: 0; border-top: 1px solid var(--line); grid-template-columns: 1fr; grid-template-rows: auto auto; }
     #inspector, #issues { max-height: 260px; }
@@ -263,6 +273,11 @@
     <button id="btnRun" class="primary" disabled title="Run the saved version of this flow">Run</button>
     <button id="btnApprove" class="primary" title="Approve and let the run continue" style="display:none">Approve</button>
     <span id="runStatus"></span>
+    <!-- CR-51: full screen. The class and the aria live in fullscreen.js; the label is
+         "Full screen" / "Exit full screen" and Esc does the same thing. -->
+    <button id="btnFull" class="ghost" type="button" data-bz-fullscreen-toggle
+            data-label-enter="Full screen" data-label-exit="Exit full screen"
+            aria-pressed="false" title="Full screen — hides the nav, the site header and the footer. Esc or this button comes back.">Full screen</button>
   </div>
 
   <main>
