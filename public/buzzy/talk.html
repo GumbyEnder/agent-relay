@@ -4477,8 +4477,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // The product's own name is the one word both transcribers get wrong: the
     // server regex covers "bee zilla"/"Bee-Zilla" but the browser recogniser
     // returns "bezilla" (one e) and that used to reach the model verbatim.
+    // CR-54: the trailing "a" is not guaranteed either. Chrome's recogniser
+    // returns "Beezill" as often as "Bezilla" (the speaker clips the last
+    // syllable), and the regex demanded the "a", so the half-word reached the
+    // model and the reply called the product "Beezill". The final letter is
+    // optional here; the word boundaries keep "zillion" out.
     function brandName(t) {
-      return String(t || "").replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a\b/gi, "BeeZilla");
+      return String(t || "").replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a?\b/gi, "BeeZilla");
     }
 
     // BZ-22. The server route rewrites proper nouns post-hoc against a
