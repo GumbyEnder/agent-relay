@@ -120,7 +120,6 @@ for (const [m, recipe] of [
   ["make me a video explaining compound interest", "narrated-explainer"],
   ["make a narrated explainer about tides", "narrated-explainer"],
   ["make a tutorial video on tying a tie", "narrated-explainer"],
-  ["make me an infographic about the water cycle", "explain-on-a-chalkboard"],
   ["explain photosynthesis on a chalkboard", "explain-on-a-chalkboard"],
   ["make me a paper-cut tips video about saving water", "ai-creator-tips-paper-cut"],
   ["make a chart race of streaming subscribers", "chart-race-from-your-numbers"],
@@ -129,7 +128,9 @@ for (const [m, recipe] of [
   ok(`${JSON.stringify(m)} -> ${recipe}`, got?.recipe === recipe, got);
 }
 console.log("still not an order:");
-for (const m of ["how do I make a video of my cat?", "what is a good video camera?", "tell me how to edit a video in DaVinci", "make me a song about videos", "draw me a picture of a squirrel"]) {
+// CR-52: a bare infographic is the static artifact page now, not a video job —
+// scripts/test-video-intent.ts pins the same sentence on its not-a-video list.
+for (const m of ["how do I make a video of my cat?", "what is a good video camera?", "tell me how to edit a video in DaVinci", "make me a song about videos", "draw me a picture of a squirrel", "make me an infographic about the water cycle"]) {
   ok(JSON.stringify(m), !isVideoRequest(m), videoAsk(m));
 }
 

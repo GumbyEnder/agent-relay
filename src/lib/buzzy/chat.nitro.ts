@@ -63,7 +63,7 @@ import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags"
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
-import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
+import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
@@ -80,6 +80,7 @@ import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
+import { storeImage } from "./art";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
@@ -160,7 +161,14 @@ import {
 } from "./scheduled";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
-import { renderTextPdf } from "./pdf";
+import { renderInfographicPdf, renderTextPdf } from "./pdf";
+import {
+  infographicFilename,
+  infographicToText,
+  renderInfographicSvg,
+  validateInfographicSpec,
+  type InfographicSpec,
+} from "./infographic";
 import { renderVersionDocx } from "./artifact";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
@@ -571,6 +579,15 @@ async function withCompanion(key: string, body: Record<string, unknown>): Promis
   if (c.fbx === undefined) await Promise.race([c.p, new Promise((r) => setTimeout(r, 4000))]);
   if (c.fbx) return { ...body, fbx: c.fbx };
   return c.fbx === undefined ? { ...body, fbxPending: true } : body;
+}
+
+/** PNG width/height from its IHDR, so a board card is never stretched. */
+function pngSizeOf(bytes: Buffer): { w: number; h: number } | null {
+  if (bytes.byteLength < 24) return null;
+  if (bytes[0] !== 0x89 || bytes.toString("latin1", 1, 4) !== "PNG") return null;
+  const w = bytes.readUInt32BE(16);
+  const h = bytes.readUInt32BE(20);
+  return w > 0 && h > 0 ? { w, h } : null;
 }
 
 export default defineEventHandler(async (event) => {
@@ -4622,13 +4639,55 @@ export default defineEventHandler(async (event) => {
       await recordTelemetry(sql, { userId: user.id, jobId: String(docs[0].job_id ?? ""), docId: docMatch[1],
         event: "exported", props: { format, version: Number(vrows[0].version) } });
       const title = String(docs[0].title ?? "document");
-      const text = String(vrows[0].content ?? "");
+      // CR-52: an infographic stores its grounded spec as the version content, so
+      // every export is rendered from that spec rather than from a flattened
+      // description. A row whose spec no longer validates is a clean 422 below —
+      // never a half-drawn picture.
+      const isInfographic = String(docs[0].type ?? "") === "infographic";
+      let infoSpec: InfographicSpec | null = null;
+      if (isInfographic) {
+        try {
+          const parsed = JSON.parse(String(vrows[0].content ?? ""));
+          const v = validateInfographicSpec(parsed);
+          if (v.ok) infoSpec = v.spec;
+        } catch {
+          infoSpec = null;
+        }
+      }
+      if (isInfographic && !infoSpec) {
+        setResponseStatus(event, 422);
+        return { error: "This infographic's spec is unreadable, so it cannot be exported. The stored version is untouched.", code: "bad_spec" };
+      }
+      const text = infoSpec ? infographicToText(infoSpec) : String(vrows[0].content ?? "");
       const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "document";
       const versionTag = `-v${vrows[0].version}`;
       if (format === "md") {
         return new Response(text, {
           status: 200,
           headers: { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="${base}${versionTag}.md"` },
+        });
+      }
+      if (format === "svg") {
+        if (!infoSpec) {
+          setResponseStatus(event, 422);
+          return { error: "SVG is only made for infographics; this document exports as PDF, Word, Markdown or CSV.", code: "not_an_infographic" };
+        }
+        return new Response(renderInfographicSvg(infoSpec), {
+          status: 200,
+          headers: {
+            "Content-Type": "image/svg+xml; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${infographicFilename(infoSpec, "svg").replace(/\.svg$/, "")}${versionTag}.svg"`,
+          },
+        });
+      }
+      if (format === "pdf" && infoSpec) {
+        const bytes = renderInfographicPdf(infoSpec);
+        return new Response(bytes as unknown as BodyInit, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `attachment; filename="${infographicFilename(infoSpec, "pdf").replace(/\.pdf$/, "")}${versionTag}.pdf"`,
+          },
         });
       }
       if (format === "pdf") {
@@ -4681,8 +4740,24 @@ export default defineEventHandler(async (event) => {
           headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${base}${versionTag}.csv"` },
         });
       }
+      // PNG is deliberately not a server route: the production image has no
+      // rasteriser, and adding one is its own ticket. The artifact page draws its
+      // own SVG into a canvas at 2x and downloads that.
+      if (format === "png") {
+        setResponseStatus(event, 400);
+        return {
+          error: infoSpec
+            ? "PNG is made in the page from the same SVG — open the infographic and use Download PNG. The server exports SVG and PDF."
+            : "PNG is only made for infographics.",
+          code: "png_in_page",
+        };
+      }
       setResponseStatus(event, 400);
-      return { error: `Unknown format "${format.slice(0, 16)}". Try pdf, docx, md, or csv.`, code: "bad_format", supported: ["pdf", "docx", "md", "csv"] };
+      return {
+        error: `Unknown format "${format.slice(0, 16)}". Try ${infoSpec ? "svg, pdf, docx, md, or csv" : "pdf, docx, md, or csv"}.`,
+        code: "bad_format",
+        supported: infoSpec ? ["svg", "pdf", "docx", "md", "csv"] : ["pdf", "docx", "md", "csv"],
+      };
     }
 
     return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version }, versions };
@@ -4710,16 +4785,21 @@ export default defineEventHandler(async (event) => {
       return { error: "Type the document text.", code: "bad_request" };
     }
     const sql = await getSql();
-    const docs = await sql<{ job_id: string | null; title: string }>`
-      SELECT job_id, title FROM buzzy_documents WHERE id = ${docEdit[1]} AND user_id = ${user.id} LIMIT 1
+    const docs = await sql<{ id: string; job_id: string | null; title: string; type: string }>`
+      SELECT id, job_id, title, type FROM buzzy_documents WHERE id = ${docEdit[1]} AND user_id = ${user.id} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
     }
+    // Save into THIS row. The derived id (documentIdForJob) is the same for every
+    // document that existed before CR-52; an infographic has its own row
+    // (`…_infographic`), so deriving the id here would have written the edit into
+    // a different document and left the picture unchanged.
     const result = await materializeDraft(sql, user.id, docs[0].job_id ?? docEdit[1], docs[0].title, content, {
       creator: user.id,
       expert: "manual edit",
+      docId: String(docs[0].id),
     });
     return {
       ok: true,
@@ -4731,7 +4811,192 @@ export default defineEventHandler(async (event) => {
     };
   }
 
-  // ── GET /api/buzzy/documents/:id/diff?from=N&to=M — changed-section summary ─
+  // ── POST /api/buzzy/documents/:id/render — draw a spec without saving it ──
+  // CR-52: the artifact page re-renders on every field change. It posts the spec
+  // it is editing and gets back exactly the SVG the export would give it, so the
+  // browser never carries a second layout implementation that could drift from
+  // the server's. Nothing is written: saving is the existing /edit route.
+  const docRender = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/render$/);
+  if (method === "POST" && docRender) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch { /* handled below */ }
+    const sql = await getSql();
+    const docs = await sql<{ type: string }>`
+      SELECT type FROM buzzy_documents WHERE id = ${docRender[1]} AND user_id = ${user.id} LIMIT 1
+    `;
+    if (!docs.length) {
+      setResponseStatus(event, 404);
+      return { error: "Document not found", code: "not_found" };
+    }
+    if (String(docs[0].type) !== "infographic") {
+      setResponseStatus(event, 422);
+      return { error: "That document is not an infographic.", code: "not_an_infographic" };
+    }
+    const v = validateInfographicSpec(body.spec ?? body);
+    if (!v.ok) {
+      setResponseStatus(event, 400);
+      return { error: v.error, code: "invalid_spec" };
+    }
+    return new Response(renderInfographicSvg(v.spec), {
+      status: 200,
+      headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+    });
+  }
+
+  // ── POST /api/buzzy/documents/:id/card — the infographic as a board card ──
+  // CR-52, the last piece of the wiring: the picture the owner approved should be
+  // on the board of the conversation that made it, not only in the Library.
+  //
+  // The PNG comes from the PAGE, because the production image has no rasteriser
+  // (that is why format=png refuses with png_in_page): the page draws its own SVG
+  // at 2x and posts the data URL, exactly like Sketch files a board. Everything
+  // after that is server-side and idempotent: the asset is filed against the job
+  // (storeImage dedupes by content hash), and the card id is derived from the
+  // document, so pressing the button twice refreshes one card instead of stacking
+  // copies. No model call, no Drops, nothing outbound — the owner's own picture
+  // onto the owner's own board.
+  const docCard = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/card$/);
+  if (method === "POST" && docCard) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch { /* handled below */ }
+    const sql = await getSql();
+    const docs = await sql<{ job_id: string | null; title: string; type: string }>`
+      SELECT job_id, title, type FROM buzzy_documents WHERE id = ${docCard[1]} AND user_id = ${user.id} LIMIT 1
+    `;
+    if (!docs.length) {
+      setResponseStatus(event, 404);
+      return { error: "Document not found", code: "not_found" };
+    }
+    if (String(docs[0].type) !== "infographic") {
+      setResponseStatus(event, 422);
+      return { error: "Only an infographic goes on the board this way.", code: "not_an_infographic" };
+    }
+    const jobId = String(docs[0].job_id ?? "");
+    if (!jobId) {
+      setResponseStatus(event, 409);
+      return { error: "This infographic isn't on a project, so there is no board to put it on.", code: "no_job" };
+    }
+    const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl : "";
+    const parsedShot = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!parsedShot) {
+      setResponseStatus(event, 400);
+      return { error: "Send the picture as a base64 PNG (dataUrl).", code: "bad_request" };
+    }
+    const shot = Buffer.from(parsedShot[2] as string, "base64");
+    if (shot.byteLength === 0) {
+      setResponseStatus(event, 400);
+      return { error: "That picture is empty.", code: "bad_request" };
+    }
+    if (shot.byteLength > 16 * 1024 * 1024) {
+      setResponseStatus(event, 413);
+      return { error: "That picture is over 16 MB.", code: "too_large" };
+    }
+    // The board belongs to the CONVERSATION, not the job (whiteboards.ts keys by
+    // session), so the session is read back from the turn that made this document.
+    // Three places can name it, in order of trust: the turn log (it records the job
+    // the turn actually produced), the message rows, and a conversation bound to the
+    // job. A job with none of them has no board, and a guessed id would write over
+    // somebody else's conversation — refuse by name instead.
+    let boardId = "";
+    const fromTurn = await sql<{ session_id: string }>`
+      SELECT session_id FROM buzzy_turn_log
+      WHERE user_id = ${user.id} AND job_id = ${jobId} AND session_id IS NOT NULL AND session_id <> ''
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    boardId = String(fromTurn[0]?.session_id ?? "");
+    if (!boardId) {
+      const fromMessage = await sql<{ session_id: string }>`
+        SELECT session_id FROM buzzy_chat_messages
+        WHERE user_id = ${user.id} AND job_id = ${jobId} AND session_id IS NOT NULL AND session_id <> ''
+        ORDER BY created_at DESC LIMIT 1
+      `;
+      boardId = String(fromMessage[0]?.session_id ?? "");
+    }
+    if (!boardId) {
+      const bound = await sql<{ id: string }>`
+        SELECT id FROM buzzy_sessions WHERE user_id = ${user.id} AND job_id = ${jobId} LIMIT 1
+      `;
+      boardId = String(bound[0]?.id ?? "");
+    }
+    if (!boardId || !(await ownsBoard(sql, user.id, boardId))) {
+      setResponseStatus(event, 409);
+      return { error: "I can't find the conversation this infographic came from, so there is no board to put it on. Open it from Talk and try again.", code: "no_conversation" };
+    }
+    const stored = await storeImage(user.id, shot, `infographic-${docCard[1].replace(/^doc_/, "").slice(0, 60)}.png`, parsedShot[1] as string);
+    if (!stored.id) {
+      setResponseStatus(event, 500);
+      return { error: "The picture could not be filed. Nothing was written to the board.", code: "store_failed" };
+    }
+    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${boardId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+
+    // The card: the same picture the page shows, sized to the board. Width is
+    // fixed so a poster and a slide read the same on the board; the height comes
+    // from the PNG itself (IHDR) so nothing is stretched.
+    const size = pngSizeOf(shot);
+    const ratio = size && size.w > 0 ? size.h / size.w : 1.414;
+    const w = 420;
+    const h = Math.max(140, Math.min(900, Math.round(w * ratio)));
+    const card = {
+      id: `ig-${createHash("sha256").update(docCard[1]).digest("hex").slice(0, 16)}`,
+      kind: "image",
+      title: String(docs[0].title ?? "Infographic").slice(0, 90),
+      url: `/api/buzzy/assets/${stored.id}`,
+      thumb: `/api/buzzy/assets/${stored.id}`,
+      contentType: parsedShot[1] as string,
+      w,
+      h,
+    };
+
+    // Place it below whatever is already there, and replace its own older copy in
+    // place. Two attempts at most: the second one merges into the copy another
+    // computer saved, which is the only way this can lose a race. placeCard keeps the
+    // existing card's x/y and the stored viewSet (see whiteboards.ts).
+    let placedRev = 0;
+    let placed = false;
+    for (let attempt = 0; attempt < 2 && !placed; attempt++) {
+      const current = await getWhiteboard(sql, user.id, boardId);
+      const clean = placeCard(current ? current.state : null, card, { x: body.x, y: body.y });
+      if (!clean.ok) {
+        setResponseStatus(event, clean.status);
+        return { error: clean.error, code: clean.code };
+      }
+      const saved = await saveWhiteboard(sql, user.id, boardId, clean, current ? current.rev : null);
+      if (saved.ok) {
+        placedRev = saved.rev;
+        placed = true;
+      }
+    }
+    if (!placed) {
+      setResponseStatus(event, 409);
+      return { error: "The board was being saved on another computer. The picture is filed — press it again in a moment.", code: "board_busy" };
+    }
+    return {
+      ok: true,
+      boardId,
+      rev: placedRev,
+      card: { ...card, url: `/api/buzzy/assets/${stored.id}` },
+      boardUrl: `/buzzy/talk?session=${encodeURIComponent(boardId)}`,
+      note: `On the board in this conversation as “${String(docs[0].title ?? "Infographic").slice(0, 60)}”.`,
+    };
+  }
+
+  // ── GET /api/buzzy/documents/:id/diff?from=N&to=M — changed-section summary ──
   const docDiff = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/diff$/);
   if (method === "GET" && docDiff) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));

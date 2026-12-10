@@ -194,6 +194,16 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     withheldReason: "rendering a deliverable is not a Phase 1 step; it lands with the runner's deliverable work.",
   },
   {
+    // CR-52: it draws the infographic from a typed spec the model writes, through the
+    // same renderer the artifact page uses. A pre-approved flow step has no draft open
+    // for the owner to look at and no conversation for the picture to land in, so it
+    // is listed (a flow naming it is refused in words), not run.
+    name: "render_infographic",
+    scope: "internal-write",
+    runnable: false,
+    withheldReason: "it draws a picture from a typed spec, and a run has no draft open to approve it.",
+  },
+  {
     name: "render_presentation",
     scope: "internal-write",
     runnable: false,
