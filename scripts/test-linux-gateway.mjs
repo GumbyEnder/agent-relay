@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { Agent, createServer, request } from "node:http";
-import { tmpdir } from "node:os";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { join } from "node:path";
 import { duplexPair, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,7 +19,9 @@ import { createProxy } from "../linux/gateway/proxy.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "bz-linux-gateway-"));
+const cache = join(root, "linux/.cache");
+mkdirSync(cache, { recursive: true });
+const scratch = mkdtempSync(join(cache, "test-gateway-"));
 const appEntry = join(root, ".output/server/index.mjs");
 const password = "purple bees build tall hives";
 const runtimeToken = "fixture-runtime-token";
@@ -59,9 +61,10 @@ function memoryAgent(server) {
   return agent;
 }
 
-function open(port, path, { method = "GET", headers = {}, body, agent } = {}) {
+function open(port, path, { method = "GET", headers = {}, body, agent, secure } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ hostname: "127.0.0.1", port, path, method, headers, agent, signal: AbortSignal.timeout(15_000) });
+    const send = secure ? httpsRequest : request;
+    const req = send({ hostname: "127.0.0.1", port, path, method, headers, agent, signal: AbortSignal.timeout(15_000) });
     req.once("error", reject);
     req.once("response", resolve);
     if (body instanceof Readable) body.once("error", reject).pipe(req);
@@ -217,13 +220,20 @@ async function fakeLayer() {
   });
   let target = { host: "127.0.0.1", port: upstreamPort, token: runtimeToken };
   const proxyLogs = [];
-  const upstreamAgent = restriction ? memoryAgent(upstream) : undefined;
+  const upstreamAgent = restriction ? memoryAgent(upstream) : new Agent({ keepAlive: true });
   const proxy = createProxy({ getUpstream: () => target, agent: upstreamAgent, log: (line) => proxyLogs.push(line) });
   const gateway = createGatewayServer({
     root, proxy, owner, bridge, publicOrigin: "https://published.example:7443", trustProxy: true,
     publicHosts: ["bee.example"], logTail: () => "<script>log</script>",
   });
-  const gatewayAgent = restriction ? memoryAgent(gateway) : undefined;
+  const gatewayAgent = restriction ? memoryAgent(gateway) : new Agent({ keepAlive: true });
+  const sockets = new Set();
+  for (const server of [upstream, gateway]) {
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
+  }
   let port = 17302;
   const origin = "http://bee.example";
   const go = (path, options = {}) => exchange(port, path, {
@@ -438,6 +448,7 @@ async function fakeLayer() {
     if (externalSearch === undefined) delete process.env.BZ_BRAVE_KEY;
     else process.env.BZ_BRAVE_KEY = externalSearch;
     for (const agent of [upstreamAgent, gatewayAgent]) agent?.destroy();
+    for (const socket of sockets) socket.destroy();
     for (const server of [gateway, upstream]) {
       server.closeAllConnections();
       // An upgraded (WebSocket) socket is no longer tracked by the HTTP server, so
@@ -538,11 +549,14 @@ async function realLayer() {
   const state = mkdtempSync(join(scratch, "real-"));
   const keyFile = join(state, "secret.key");
   createKeyFile(keyFile);
-  const origin = "http://127.0.0.1:" + port;
+  const origin = "https://127.0.0.1:" + port;
+  // Use a dedicated keep-alive pool for the service. Its test-only certificate
+  // is verified separately by the TLS suite, never through the public trust store.
+  const agent = new HttpsAgent({ keepAlive: true, rejectUnauthorized: false });
   const child = spawn(process.execPath, [join(root, "linux/gateway.mjs")], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"],
     env: {
-      ...process.env, BZ_STATE_DIR: state, BZ_LISTEN: "127.0.0.1:" + port,
+      ...process.env, BZ_STATE_DIR: state, BZ_LISTEN: "127.0.0.1:" + port, BZ_TLS: "self-signed",
       BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "",
     },
   });
@@ -554,7 +568,7 @@ async function realLayer() {
   const exited = once(child, "exit");
   exited.catch(() => {});
   const runtimeFile = join(state, "data/runtime.json");
-  const go = (path, options) => exchange(port, path, options);
+  const go = (path, options) => exchange(port, path, { ...options, secure: true, agent });
   try {
     await until(async () => {
       if (child.exitCode != null || child.signalCode) {
@@ -582,13 +596,14 @@ async function realLayer() {
       const page = await go("/_bz/setup");
       assert.match(page.text, /\/_bz\/static\/setup\.js/);
       assert.ok(!page.text.includes(setupCode));
+      assert.match(page.text, /SHA-256 fingerprint/);
       const short = await go("/_bz/setup", form(origin, { code: setupCode, password: "short" }));
       assert.equal(short.status, 401);
       assert.match(short.text, /at least 15/);
       const setup = await go("/_bz/setup", form(origin, { code: setupCode, password }));
       assert.equal(setup.status, 303);
       assert.equal(setup.headers.location, "/buzzy/talk");
-      assert.match(setup.headers["set-cookie"][0], /^bz_session=.+; HttpOnly; Path=\/; SameSite=Lax; Max-Age=2592000$/);
+      assert.match(setup.headers["set-cookie"][0], /^__Host-bz_session=.+; HttpOnly; Path=\/; SameSite=Lax; Max-Age=2592000; Secure$/);
       cookie = setup.headers["set-cookie"][0].split(";", 1)[0];
       assert.equal((await go("/_bz/setup")).status, 404);
     });
@@ -645,6 +660,7 @@ async function realLayer() {
       assert.equal(existsSync(runtimeFile), false);
     });
   } finally {
+    agent.destroy();
     if (child.exitCode === null && !child.signalCode) {
       child.kill("SIGTERM");
       if (!(await Promise.race([exited.then(() => true, () => true), delay(40_000, false, { ref: false })]))) {

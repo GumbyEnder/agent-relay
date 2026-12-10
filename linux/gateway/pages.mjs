@@ -51,10 +51,11 @@ function retryText(seconds) {
   return retry > 0 ? `<p role="status">Try again in ${retry} ${retry === 1 ? "second" : "seconds"}.</p>` : "";
 }
 
-export function setupPage({ error, codeHint, fingerprint, retryAfterSec } = {}) {
+export function setupPage({ error, codeHint, fingerprint, fingerprintHint, retryAfterSec } = {}) {
   return page("Set up BeeZilla", `<p>Run <code>sudo beezilla setup</code> on the server, or look in the service log.</p>
     ${codeHint ? `<p>${html(codeHint)}</p>` : ""}
     ${fingerprint ? `<p>Server certificate fingerprint <code>${html(fingerprint)}</code></p>` : ""}
+    ${fingerprintHint ? `<p>${html(fingerprintHint)}</p>` : ""}
     ${errorText(error)}
     ${retryText(retryAfterSec)}
     <form method="post" action="/_bz/setup">
@@ -69,8 +70,9 @@ export function setupPage({ error, codeHint, fingerprint, retryAfterSec } = {}) 
     <script src="/_bz/static/setup.js" defer></script>`);
 }
 
-export function loginPage({ error, next, retryAfterSec } = {}) {
-  return page("Sign in", `${errorText(error)}
+export function loginPage({ error, next, retryAfterSec, notice } = {}) {
+  return page("Sign in", `${notice ? `<p role="status">${html(notice)}</p>` : ""}
+    ${errorText(error)}
     ${retryText(retryAfterSec)}
     <form method="post" action="/_bz/login">
       ${username}

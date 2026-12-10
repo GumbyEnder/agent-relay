@@ -418,28 +418,6 @@ if [ -n "$listen" ]; then
     fi
 fi
 
-systemctl daemon-reload || fail 'BeeZilla was installed, but systemd could not reload its unit files.'
-if [ "$no_start" = 1 ]; then
-    printf '%s\n' 'BeeZilla skipped service activation because --no-start was set.'
-elif [ "$action" = install ]; then
-    systemctl enable --now beezilla || fail 'BeeZilla was installed, but systemd could not enable or start its service.'
-else
-    systemctl try-restart beezilla || fail 'BeeZilla was installed, but systemd could not restart its service.'
-fi
-
-firewall_status=0
-if [ "$open_firewall" = 1 ]; then
-    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-        firewall-cmd --reload && firewall-cmd --permanent --add-service=beezilla && firewall-cmd --reload ||
-            { printf '%s\n' 'Firewalld could not add BeeZilla to its default zone.' >&2; firewall_status=1; }
-    elif command -v ufw >/dev/null 2>&1; then
-        ufw allow 7331/tcp ||
-            { printf '%s\n' 'UFW could not allow BeeZilla on TCP port 7331.' >&2; firewall_status=1; }
-    else
-        printf '%s\n' 'To allow BeeZilla with nftables, add tcp dport 7331 accept to your existing ingress chain.'
-    fi
-fi
-
 setting() {
     [ -r "$config" ] || return 0
     awk -v key="$1" '
@@ -457,13 +435,55 @@ setting() {
 }
 
 configured=$(setting BZ_LISTEN)
-configured=${configured:-127.0.0.1:7331}
+configured=${configured:-:7331}
 public_url=$(setting BZ_PUBLIC_URL)
 tls=$(setting BZ_TLS)
+tls=${tls:-self-signed}
+[ "$tls" != letsencrypt ] || configured=:443
 scheme=http
 case "$tls" in
     self-signed|files|letsencrypt) scheme=https ;;
 esac
+firewall_status=0
+if [ "$open_firewall" = 1 ]; then
+    ports=${configured##*:}
+    [ "$tls" != letsencrypt ] || ports='80 443'
+    [ -n "$ports" ] || fail 'The configured BeeZilla listen address needs a numeric TCP port.'
+    for port in $ports; do
+        case "$port" in
+            ''|*[!0-9]*) fail 'The configured BeeZilla listen address needs a numeric TCP port.' ;;
+        esac
+        [ "${#port}" -le 5 ] && [ "$port" -gt 0 ] && [ "$port" -le 65535 ] ||
+            fail 'The configured BeeZilla listen port must be from 1 through 65535.'
+    done
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        for port in $ports; do
+            # Update each ruleset directly. A reload erases unrelated runtime-only rules.
+            firewall-cmd --permanent --add-port="$port/tcp" ||
+                { printf '%s\n' "Firewalld could not persist the rule for TCP port $port." >&2; firewall_status=1; }
+            firewall-cmd --add-port="$port/tcp" ||
+                { printf '%s\n' "Firewalld could not open TCP port $port in the running firewall." >&2; firewall_status=1; }
+        done
+    elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | awk \
+        '/^Status:[[:space:]]+active[[:space:]]*$/ {active=1} END {exit !active}'; then
+        for port in $ports; do
+            ufw allow "$port/tcp" ||
+                { printf '%s\n' "UFW could not allow BeeZilla on TCP port $port." >&2; firewall_status=1; }
+        done
+    else
+        printf '%s\n' "To allow BeeZilla with nftables, allow these TCP ports in your existing ingress chain: $ports."
+    fi
+fi
+
+systemctl daemon-reload || fail 'BeeZilla was installed, but systemd could not reload its unit files.'
+if [ "$no_start" = 1 ]; then
+    printf '%s\n' 'BeeZilla skipped service activation because --no-start was set.'
+elif [ "$action" = install ]; then
+    systemctl enable --now beezilla || fail 'BeeZilla was installed, but systemd could not enable or start its service.'
+else
+    systemctl try-restart beezilla || fail 'BeeZilla was installed, but systemd could not restart its service.'
+fi
+
 host=${configured%:*}
 port=${configured##*:}
 case "$host" in

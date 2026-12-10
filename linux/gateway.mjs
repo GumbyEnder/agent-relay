@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { once } from "node:events";
-import { networkInterfaces } from "node:os";
+import { createServer } from "node:http";
+import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,21 +10,28 @@ import { RuntimeSupervisor } from "../desktop/supervisor.mjs";
 import { createBridge } from "./gateway/bridge-routes.mjs";
 import { loadCipher } from "./gateway/cipher.mjs";
 import { createOwnerStore } from "./gateway/owner.mjs";
-import { createProxy } from "./gateway/proxy.mjs";
+import { createProxy, responseHeaders } from "./gateway/proxy.mjs";
 import { createRuntimeEnv } from "./gateway/runtime-env.mjs";
+import { journalRuntime, redactRuntimeLine, waitForRuntimeExit } from "./gateway/runtime-process.mjs";
 import { authority, createGatewayServer } from "./gateway/server.mjs";
+import { STAGING_DIRECTORY } from "./gateway/acme.mjs";
+import { ipBytes } from "./gateway/der.mjs";
+import { CHECK_FINGERPRINT, createTls, interfaceIPs, loopbackHost } from "./gateway/tls.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const LOG_LIMIT = 5 * 1024 * 1024;
 const LOG_FILES = 3;
+const RUNTIME_ENTRY = join(ROOT, ".output/server/index.mjs");
 
 function config(env) {
-  const listen = env.BZ_LISTEN?.trim() || "127.0.0.1:7331";
+  const mode = env.BZ_TLS?.trim() || "self-signed";
+  const listen = env.BZ_LISTEN?.trim() || ":7331";
   const address = /^(?:\[([0-9a-f:.]+)\]|([a-z0-9._-]*)):(\d{1,5})$/i.exec(listen);
   if (!address || Number(address[3]) > 65535 || (!address[1] && listen.startsWith("["))) {
     throw new Error("Set BZ_LISTEN to a host and port, such as 127.0.0.1:7331, [::1]:7331, or :7331.");
   }
-  const host = address[1] || address[2] || undefined;
+  const configuredHost = address[1] || address[2] || undefined;
+  const host = configuredHost?.toLowerCase() === "localhost" ? "127.0.0.1" : configuredHost;
   if (address[1] && !authority("[" + address[1] + "]")) {
     throw new Error("Set BZ_LISTEN to a valid IPv6 address and port.");
   }
@@ -43,10 +51,16 @@ function config(env) {
     throw new Error("Set BZ_PUBLIC_HOSTS to a comma-separated list of host names or addresses.");
   }
   return {
-    listen: { host, port: Number(address[3]) }, publicOrigin, publicHosts,
+    listen: mode === "letsencrypt" ? { port: 443 } : { host, port: Number(address[3]) }, publicOrigin, publicHosts, mode,
     trustProxy: env.BZ_TRUST_PROXY === "loopback",
     stateDir: env.BZ_STATE_DIR?.trim() || "/var/lib/beezilla",
     keyFile: env.BZ_SECRET_KEY_FILE?.trim() || "/etc/beezilla/secret.key",
+    certFile: env.BZ_TLS_CERT?.trim(), tlsKey: env.BZ_TLS_KEY?.trim(),
+    allowPlainHttp: env.BZ_ALLOW_PLAIN_HTTP === "1",
+    acme: {
+      directoryUrl: env.BZ_ACME_DIRECTORY_URL?.trim() || (env.BZ_ACME_STAGING === "1" ? STAGING_DIRECTORY : undefined),
+      profile: env.BZ_ACME_PROFILE?.trim(), email: env.BZ_TLS_EMAIL?.trim(),
+    },
   };
 }
 
@@ -98,22 +112,76 @@ function appVersion() {
   return "unknown";
 }
 
-function showSetup({ port, address }, canonical, { code }) {
-  const addresses = [address, ...Object.values(networkInterfaces()).flat()
-    .filter((entry) => !entry.internal && ["IPv4", "IPv6"].includes(entry.family))
-    .map((entry) => entry.address)];
-  const origins = new Set(canonical ? [canonical] : []);
-  for (const ip of addresses) {
-    if (ip === "::" || ip === "0.0.0.0") continue;
-    const host = ip.includes(":") ? "[" + ip.split("%", 1)[0] + "]" : ip;
-    origins.add("http://" + host + ":" + port);
+const bracket = (host) => isIP(host) === 6 ? "[" + host + "]" : host;
+const linkLocal = (ip) => isIP(ip) === 6 && ipBytes(ip)[0] === 0xfe && (ipBytes(ip)[1] & 0xc0) === 0x80;
+
+export function setupLinks({ listen, publicOrigin, secure, code, ips = interfaceIPs() }) {
+  const { host, port } = listen;
+  const scheme = secure ? "https" : "http";
+  const suffix = "/_bz/setup" + (code ? "#code=" + encodeURIComponent(code) : "");
+  const urls = new Set();
+  if (publicOrigin) {
+    const canonical = new URL(publicOrigin);
+    if (secure) canonical.protocol = "https:";
+    urls.add(canonical.origin + suffix);
   }
+  if (loopbackHost(host)) {
+    const target = host.toLowerCase() === "localhost" ? "localhost" : bracket(host);
+    const tunnel = "For private access, run ssh -L " + port + ":" + target + ":" + port
+      + " user@server, then open " + scheme + "://localhost:" + port + suffix + ".";
+    return { urls: [...urls], tunnel };
+  }
+  const any = !host || (isIP(host) && ipBytes(host).every((byte) => byte === 0));
+  for (const address of any ? ips : [host]) {
+    const ip = address.split("%", 1)[0];
+    if (!linkLocal(ip) && !loopbackHost(ip)) urls.add(new URL(scheme + "://" + bracket(ip) + ":" + port).origin + suffix);
+  }
+  return { urls: [...urls] };
+}
+
+function showSetup(options, port, tls, { code }) {
+  const { urls, tunnel } = setupLinks({ ...options, listen: { ...options.listen, port }, secure: tls.enabled, code });
   // This one first-run block is for the service journal. Never place the code
   // or the fragment links in the gateway file, audit log, or any response.
-  console.log(["Set up BeeZilla with one of these links:",
-    ...[...origins].map((origin) => origin + "/_bz/setup#code=" + code),
+  console.log(["Set up BeeZilla with one of these links:", ...urls, ...(tunnel ? [tunnel] : []),
+    ...(tls.selfSigned() ? ["Server certificate fingerprint: " + tls.fingerprint(), CHECK_FINGERPRINT] : []),
     "Setup code: " + code,
   ].join("\n"));
+}
+
+export function createAcmeListener({ tls, publicOrigin, publicHosts = [] }) {
+  return createServer({ headersTimeout: 30_000, requestTimeout: 30_000 }, (req, res) => {
+    const send = (status, headers, body = "") => {
+      res.writeHead(status, responseHeaders({ "content-length": Buffer.byteLength(body), ...headers }));
+      res.end(req.method === "HEAD" ? undefined : body);
+    };
+    if (!["GET", "HEAD"].includes(req.method) || !/^\/(?!\/)[^\\\x00-\x20\x7f]*$/.test(req.url)) {
+      return send(400);
+    }
+    const challengePath = "/.well-known/acme-challenge/";
+    if (req.url.startsWith(challengePath)) {
+      const answer = tls.challenge(req.url.slice(challengePath.length));
+      return answer ? send(200, { "content-type": "text/plain", "cache-control": "no-store" }, answer) : send(404);
+    }
+    const host = authority(req.headers.host);
+    if (!host || (publicHosts.length && !publicHosts.includes(host) && !publicHosts.includes(new URL("http://" + host).hostname))) {
+      return send(400);
+    }
+    const target = new URL(publicOrigin ?? "http://" + host);
+    target.protocol = "https:";
+    if (!publicOrigin) target.port = "";
+    return send(301, { location: target.origin + req.url });
+  });
+}
+
+function startupError(err, port) {
+  if (err.code === "EADDRINUSE") return "BeeZilla cannot start because port " + port + " is already in use by another program.";
+  if (err.code === "EACCES" && port > 0 && port < 1024) {
+    return "BeeZilla needs CAP_NET_BIND_SERVICE to listen on port " + port + ". Check the systemd service capability settings.";
+  }
+  if (err.code === "BUILD_MISSING") return ("The built local runtime is missing from " + RUNTIME_ENTRY + ".").replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  const code = err.code ? err.code + " " : "";
+  return "BeeZilla could not start. " + redactRuntimeLine(code + err.message);
 }
 
 async function main() {
@@ -121,7 +189,7 @@ async function main() {
   try {
     options = config(process.env);
   } catch (err) {
-    console.error(err.message);
+    console.error(startupError(err));
     process.exitCode = 1;
     return;
   }
@@ -132,26 +200,26 @@ async function main() {
   secureDirectory(gatewayDir);
   const { log, paths, tail } = serviceLogs(gatewayDir);
 
+  let tls;
+  try {
+    const canonicalHost = options.publicOrigin ? new URL(options.publicOrigin).hostname : undefined;
+    tls = createTls({
+      ...options, stateDir: options.stateDir, hosts: [...options.publicHosts, ...(canonicalHost ? [canonicalHost] : [])],
+      keyFile: options.tlsKey, log,
+    });
+  } catch (err) {
+    log(startupError(err), true);
+    process.exitCode = 1;
+    return;
+  }
   const owner = createOwnerStore({ stateDir: gatewayDir, log });
   const cipher = loadCipher({ keyFile: options.keyFile, log });
   const applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, log });
-  const supervisor = new RuntimeSupervisor({
-    root: ROOT, dataDir,
-    // Runtime output may contain provider errors or request data. Surface only
-    // known startup facts instead of copying arbitrary output into the journal.
-    onLog(line) {
-      if (line.includes("[beezilla] built server missing:")) {
-        log("The built local runtime is missing from .output/server/index.mjs.", true);
-      } else if (line.includes("Error: no free loopback port")) {
-        log("The local runtime could not bind a loopback port. Check the service's network permissions and available ports.", true);
-      } else if (line.includes("[beezilla] server did not become ready")) {
-        log("The local runtime did not become ready. Check the installed runtime files.", true);
-      }
-    },
-  });
+  const supervisor = new RuntimeSupervisor({ root: ROOT, dataDir });
 
   let upstream = null;
   let launcherExit = null;
+  let runtimePid;
   let stopping = false;
   let restarting = false;
   let restart;
@@ -162,22 +230,32 @@ async function main() {
     logPaths: paths, log, audit: owner.audit, applyRuntimeEnv,
   });
   const server = createGatewayServer({
-    ...options, root: ROOT, owner, bridge, proxy, log, logTail: tail, isReady: () => Boolean(upstream),
+    ...options, root: ROOT, owner, bridge, proxy, log, logTail: tail, isReady: () => Boolean(upstream), tls,
+    trustProxy: options.trustProxy || tls.trustProxy,
   });
+  const challengeServer = options.mode === "letsencrypt" ? createAcmeListener({ ...options, tls }) : null;
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
   });
 
   async function startRuntime() {
+    if (!existsSync(RUNTIME_ENTRY)) throw Object.assign(new Error("The built local runtime is missing."), { code: "BUILD_MISSING" });
     supervisor.stopping = false;
     const ready = supervisor.start();
     const child = supervisor.child;
     if (!child) return ready;
+    let builtServerMissing = false;
+    let launcherCause;
+    journalRuntime(child, (line) => {
+      if (line.includes("built server missing:")) builtServerMissing = true;
+      if (line.includes("Error: no free loopback port")) launcherCause = "No loopback port was available for the local runtime.";
+      if (line.includes("server did not become ready")) launcherCause = "The local runtime did not become ready.";
+    });
     launcherExit = new Promise((done) => {
       const exited = (reason) => {
         done(reason);
-        if (!stopping && !restarting) {
+        if (upstream && !stopping && !restarting) {
           log("The local runtime launcher exited unexpectedly (" + reason + ").", true);
           void shutdown(1);
         }
@@ -187,8 +265,14 @@ async function main() {
     });
     const runtime = await Promise.race([
       ready,
-      launcherExit.then(() => { throw new Error("The local runtime launcher exited before it was ready."); }),
+      launcherExit.then((reason) => {
+        if (builtServerMissing || !existsSync(RUNTIME_ENTRY)) {
+          throw Object.assign(new Error("The built local runtime is missing."), { code: "BUILD_MISSING" });
+        }
+        throw new Error(launcherCause ?? "The local runtime launcher exited before it was ready (" + reason + ").");
+      }),
     ]);
+    runtimePid = runtime.pid;
     if (stopping) throw new Error("BeeZilla is stopping.");
     upstream = runtime;
     return runtime;
@@ -196,19 +280,25 @@ async function main() {
 
   async function stopRuntime() {
     const child = supervisor.child;
-    if (!child) return;
-    const exited = launcherExit;
-    if (supervisor.runtime) await supervisor.stop();
-    else child.kill("SIGTERM");
-    // The supervisor waits for the runtime endpoint and handshake to vanish.
-    // Wait for the launcher too so its exit handler cannot clear the new child.
-    const closed = await Promise.race([exited.then(() => true), delay(5000, false, { ref: false })]);
-    if (!closed) {
+    // The launcher removes the handshake before it signals Nitro. Keep the PID
+    // even if the launcher exits first, since systemd kills the remaining cgroup
+    // as soon as this gateway exits.
+    const pid = runtimePid ?? (child ? supervisor.readRuntimeFile()?.pid : undefined);
+    supervisor.stopping = true;
+    if (child) {
       child.kill("SIGTERM");
-      if (!(await Promise.race([exited.then(() => true), delay(5000, false, { ref: false })]))) {
-        throw new Error("The local runtime launcher did not stop.");
+      const exited = launcherExit.then(() => true);
+      if (!(await Promise.race([exited, delay(3500, false, { ref: false })]))) {
+        child.kill("SIGKILL");
+        if (!(await Promise.race([exited, delay(500, false, { ref: false })]))) {
+          throw new Error("The local runtime launcher did not stop.");
+        }
       }
     }
+    await waitForRuntimeExit(pid, { log });
+    rmSync(supervisor.runtimeFile, { force: true });
+    supervisor.runtime = null;
+    runtimePid = undefined;
   }
 
   function restartRuntime() {
@@ -240,24 +330,27 @@ async function main() {
     if (stopping) return;
     stopping = true;
     upstream = null;
+    tls.close();
     server.close();
     server.closeIdleConnections();
+    challengeServer?.close();
+    challengeServer?.closeAllConnections();
     log("BeeZilla is stopping.");
-    const deadline = setTimeout(() => process.exit(exitCode), 39_000);
     try {
       if (restart) await restart.catch(() => {});
       await stopRuntime();
-    } catch {
-      log("BeeZilla could not stop the local runtime cleanly.", true);
+    } catch (err) {
+      log("BeeZilla could not stop the local runtime cleanly. " + redactRuntimeLine(err.message), true);
+      exitCode = 1;
     } finally {
       for (const socket of sockets) socket.destroy();
-      clearTimeout(deadline);
       process.exit(exitCode);
     }
   }
 
   process.on("SIGTERM", () => void shutdown(0));
   process.on("SIGINT", () => void shutdown(0));
+  let listeningPort = options.listen.port;
   try {
     // Fail closed on a corrupt owner record before opening the public listener.
     const setup = owner.hasOwner() ? null : owner.ensureSetupCode();
@@ -265,16 +358,25 @@ async function main() {
     await startRuntime();
     server.listen(options.listen);
     await once(server, "listening");
+    if (challengeServer) {
+      listeningPort = 80;
+      challengeServer.listen(80);
+      await once(challengeServer, "listening");
+      challengeServer.on("error", () => {
+        log("BeeZilla encountered an error on its HTTP-01 listener.", true);
+        void shutdown(1);
+      });
+    }
+    tls.start((next) => server.setSecureContext({ ...next, minVersion: "TLSv1.2" }));
     server.on("error", () => {
       log("BeeZilla encountered an error on its public listener.", true);
       void shutdown(1);
     });
     log("BeeZilla gateway is listening on port " + server.address().port + ".");
-    if (setup) showSetup(server.address(), options.publicOrigin, setup);
+    if (setup) showSetup(options, server.address().port, tls, setup);
   } catch (err) {
     if (!stopping) {
-      log(err.code === "owner_unreadable" ? err.message :
-        "BeeZilla could not start. Check the runtime files, state directory, and listen address.", true);
+      log(startupError(err, listeningPort), true);
       await shutdown(1);
     }
   }
@@ -283,8 +385,8 @@ async function main() {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     await main();
-  } catch {
-    console.error("BeeZilla could not initialize its state. Check the installed files and directory permissions.");
+  } catch (err) {
+    console.error(startupError(err));
     process.exitCode = 1;
   }
 }

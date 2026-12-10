@@ -4,14 +4,16 @@ import { createHook } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, scryptSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createOwnerStore } from "../linux/gateway/owner.mjs";
 import { createKeyFile, loadCipher } from "../linux/gateway/cipher.mjs";
 import { loginPage, messagePage, safeNext, setupPage } from "../linux/gateway/pages.mjs";
 import { loadInference, saveInference } from "./lib/inference.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "bz-linux-owner-"));
+const cache = fileURLToPath(new URL("../linux/.cache/", import.meta.url));
+mkdirSync(cache, { recursive: true });
+const root = mkdtempSync(join(cache, "test-owner-"));
 const stateDir = join(root, "gateway");
 const path = (name) => join(stateDir, name);
 const read = (name) => readFileSync(path(name), "utf8");

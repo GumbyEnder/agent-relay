@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { CONNECT_UNAVAILABLE } from "./bridge-routes.mjs";
 import { connectPage, loginPage, logsPage, messagePage, safeNext, setupPage } from "./pages.mjs";
 import { acceptsHtml, responseHeaders, SESSION_COOKIES, upgradeReply } from "./proxy.mjs";
+import { CHECK_FINGERPRINT, loopbackHost } from "./tls.mjs";
 
 const DAY = 86_400;
 const BODY_LIMIT = 16 * 1024;
 const NO_CACHE = { "cache-control": "no-store" };
 const CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const loopback = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 export function authority(value) {
   if (typeof value !== "string" || !/^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i.test(value)) return null;
@@ -30,7 +31,7 @@ function rightmost(value) {
 
 function getContext(req, { trustProxy, publicOrigin, publicHosts }) {
   const peer = req.socket.remoteAddress ?? "";
-  const trusted = trustProxy && loopback.has(peer);
+  const trusted = trustProxy && loopbackHost(peer);
   const forwardedProto = trusted ? rightmost(req.headers["x-forwarded-proto"]) : "";
   const scheme = /^(http|https)$/.test(forwardedProto) ? forwardedProto : req.socket.encrypted ? "https" : "http";
   const forwardedHost = trusted ? rightmost(req.headers["x-forwarded-host"]) : "";
@@ -108,7 +109,7 @@ async function readBody(req) {
 
 export function createGatewayServer({
   root, owner, bridge, proxy, log = () => {}, logTail = () => "", isReady = () => true,
-  publicOrigin, publicHosts = [], trustProxy = false,
+  publicOrigin, publicHosts = [], trustProxy = false, tls,
 }) {
   const publicFiles = new Map([
     ["/_bz/static/bee.png", [join(root, "public/buzzy/brand/revision6_expressions_16-smiling.png"), "image/png"]],
@@ -124,9 +125,19 @@ export function createGatewayServer({
   let attempts = Promise.resolve();
   let queued = 0;
 
+  function setupDocument(params) {
+    const selfSigned = tls?.selfSigned();
+    return setupPage({
+      ...params, fingerprint: selfSigned ? tls.fingerprint() : undefined,
+      fingerprintHint: selfSigned ? CHECK_FINGERPRINT : undefined,
+    });
+  }
+
+  const loginDocument = (params) => loginPage({ ...params, notice: tls?.notice() });
+
   function authRequest(req, res, ctx, url, setup, form) {
     const next = safeNext(form?.get("next") ?? url.searchParams.get("next"));
-    const page = setup ? setupPage : loginPage;
+    const page = setup ? setupDocument : loginDocument;
     const ip = ctx.clientIp;
     function throttled(ms) {
       const retryAfterSec = Math.ceil(ms / 1000);
@@ -201,7 +212,7 @@ export function createGatewayServer({
     if (path === "/_bz/setup" || path === "/_bz/login") {
       const setup = path === "/_bz/setup";
       if (setup && owner.hasOwner()) return notFound(req, res);
-      if (isGet) return html(req, res, 200, setup ? setupPage() : loginPage({ next: url.searchParams.get("next") }));
+      if (isGet) return html(req, res, 200, setup ? setupDocument() : loginDocument({ next: url.searchParams.get("next") }));
       if (req.method !== "POST") return notFound(req, res);
       if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
         return json(req, res, 415, { ok: false, error: "Submit the BeeZilla sign-in form." });
@@ -255,9 +266,9 @@ export function createGatewayServer({
     return proxy.handle(req, res, ctx);
   }
 
-  // TLS can replace this listener later. Context already checks whether the
-  // accepted socket is encrypted and derives the cookie and Origin from it.
-  const server = createServer({ headersTimeout: 30_000, requestTimeout: 0, keepAliveTimeout: 65_000 }, (req, res) => {
+  const createListener = tls?.enabled ? createHttpsServer : createServer;
+  const server = createListener({ ...tls?.options(), headersTimeout: 30_000, requestTimeout: 0, keepAliveTimeout: 65_000 }, (req, res) => {
+    if (tls?.hsts()) res.setHeader("strict-transport-security", "max-age=31536000");
     route(req, res).catch((err) => {
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) return res.destroy();
@@ -291,6 +302,7 @@ export function createGatewayServer({
       if (url.pathname === "/_bz" || url.pathname.startsWith("/_bz/")) return reject(404);
       ctx.session = owner.verifySession(readSessionId(req, ctx.secure));
       if (!ctx.session) return reject(401);
+      ctx.hsts = tls?.hsts();
       proxy.handleUpgrade(req, socket, head, ctx);
     } catch {
       log("BeeZilla could not complete a WebSocket upgrade.");

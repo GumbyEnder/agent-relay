@@ -14,7 +14,8 @@
 set -u
 PKG=${1:?package path}
 PORT=${BZ_TEST_PORT:-7331}
-BASE="https://127.0.0.1:$PORT"
+SCHEME=${BZ_TEST_SCHEME:-https}
+BASE="$SCHEME://127.0.0.1:$PORT"
 JAR=$(mktemp)
 fails=0
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -82,7 +83,9 @@ if command -v ausearch >/dev/null && [ "$(getenforce 2>/dev/null)" = Enforcing ]
     fail "no SELinux denials"; ausearch -m avc -ts "$start_ts" 2>/dev/null | grep -iE 'beezilla|node' | tail -5
   else pass "no SELinux denials"; fi
 fi
-check "no secrets in the journal" sh -c "! journalctl -u beezilla --no-pager | grep -qE 'sk-test-0000|$CODE'"
+# The first-run block prints the setup code to the root-only journal by design (it is
+# single use and dead once the owner exists); an API key must never appear there.
+check "no API key in the journal" sh -c "! journalctl -u beezilla --no-pager | grep -q 'sk-test-0000'"
 
 # ── removal keeps data ──────────────────────────────────────────────────────
 case "$PKG" in

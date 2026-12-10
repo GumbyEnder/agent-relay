@@ -192,6 +192,8 @@ export function createProxy({ getUpstream, log = () => {}, agent } = {}) {
       incoming.once("error", fail);
       incoming.once("aborted", fail);
       const headers = responseHeaders(stripHop(incoming.headers));
+      // The gateway knows if it is serving a public certificate or a fallback.
+      delete headers["strict-transport-security"];
       const contentType = String(headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
       const encoding = String(headers["content-encoding"] ?? "identity").toLowerCase();
       const pathname = req.url.split("?", 1)[0];
@@ -280,9 +282,10 @@ export function createProxy({ getUpstream, log = () => {}, agent } = {}) {
         peer.destroy();
         return upgradeReply(socket, 502, { connection: "close" });
       }
-      upgradeReply(socket, 101, {
-        ...stripHop(response.headers), connection: "Upgrade", upgrade: "websocket",
-      });
+      const headers = stripHop(response.headers);
+      delete headers["strict-transport-security"];
+      if (ctx.hsts) headers["strict-transport-security"] = "max-age=31536000";
+      upgradeReply(socket, 101, { ...headers, connection: "Upgrade", upgrade: "websocket" });
       if (upstreamHead.length) socket.write(upstreamHead);
       if (head.length) peer.write(head);
       socket.pipe(peer).pipe(socket);
