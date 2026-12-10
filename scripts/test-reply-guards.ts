@@ -997,6 +997,152 @@ expect(
   `The row says 12.00.\n\nSource: https://gold.org/x`,
 );
 
+// CR-41 live, 2dca1219, cases D/F (buzzygrok, room 14876). Both replies put a market
+// gold figure beside the file row and attributed it with "according to Kitco" — a
+// website, not the file. REPORTS_THE_FILE counted "according to" as a reporting verb,
+// the paragraph named quote.csv for its first sentence, and the market figure inherited
+// the file's credit. Neither page the turn read states these numbers.
+const D_1210 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+  "Source: https://www.kitco.com/charts/gold\nSource: https://www.gold.org/goldhub/data/gold-prices";
+const F_1209 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 9, 2026, 3:29 p.m. ET, the gold price is $3,766.70 per troy ounce, according to Kitco.\n" +
+  "Source: https://help.portfolio-performance.info/en/how-to/gold-prices/";
+expect(
+  "2dca1219 D — 'according to Kitco' does not earn the file's credit: the market figure and both citation lines go, the row stays",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "2dca1219 F — same paragraph, gold read through the Portfolio Performance how-to: same refusal, its citation line goes",
+  rewriteUnverifiedLiveFigures(F_1209, { searchedThisTurn: true, readPages: [PORTFOLIO] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and on a turn that read nothing at all the refusal is the 'nothing came back' one",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: false }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "…while the same shape over a page that DOES state the number keeps the figure — and drops only the citation to a page nobody read",
+  rewriteUnverifiedLiveFigures(D_1210, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://www.kitco.com/charts/gold", text: "Gold spot: $3,797.40 per troy ounce, as of December 10, 2026." }],
+  }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+    "Source: https://www.kitco.com/charts/gold",
+);
+// The distinction is the OBJECT of "according to", not the phrase: attributing the
+// figure to THEIR OWN file still earns the file's credit (the file is read, so its row
+// needs no page to vouch for it).
+const ACCORDING_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to quote.csv, the gold bar is $3,920.00 per troy ounce.";
+expect(
+  "'according to quote.csv' is file credit — the row is kept",
+  rewriteUnverifiedLiveFigures(ACCORDING_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  ACCORDING_FILE,
+);
+expect(
+  "…and 'according to your sheet' is the same credit, one word over",
+  rewriteUnverifiedLiveFigures(
+    "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+);
+
+// CR-41 pass 11 review (room 14905 §3). The file the paragraph named keeps its credit
+// for "according to the file/sheet/spreadsheet" and for "This/That lists …" — the
+// credit is already gated on the paragraph naming a file, so these only say it again.
+for (const [label, body] of [
+  ["according to the file", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the file, the gold price is $3,920.00 per troy ounce."],
+  ["according to the sheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the sheet, the gold price is $3,920.00 per troy ounce."],
+  ["according to the spreadsheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the spreadsheet, the gold price is $3,920.00 per troy ounce."],
+  ["This lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. This lists the gold price at $3,920.00 per troy ounce as of today."],
+  ["That lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. That lists the gold price at $3,920.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `the named file keeps its credit: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+// …and it is still the OBJECT that decides. "the table" names no file the turn read,
+// and a sentence that hands the figure to Kitco still loses the paragraph's credit.
+for (const [label, body] of [
+  ["the table", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Per the table, the gold price is $3,795.00 per troy ounce as of today."],
+  ["according to Kitco", "Your quote.csv lists a 1 oz gold bar at $3,920.00. According to Kitco, the gold price is $3,795.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `no credit when the sentence hands it elsewhere: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }) === body,
+    false,
+  );
+}
+
+// The rule is not the phrase but its object: a sentence that hands the number to a
+// source the turn never read loses the file's credit however it words the handoff.
+for (const [label, body] of [
+  ["Kitco says", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Kitco says the market gold price is $3,797.40 per troy ounce as of today."],
+  ["Kitco reports at the end", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, Kitco reports."],
+  ["as reported by gold.org", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, as reported by gold.org."],
+  ["data from the market", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The gold price is $3,797.40 per troy ounce as of today, data from the market."],
+] as Array<[string, string]>) {
+  expect(
+    `…and '${label}' is the same handoff: the market figure goes, the row stays`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+  );
+}
+// …while the file talking about itself keeps its credit, subject first or by pronoun.
+for (const [label, body] of [
+  ["It lists", "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the bar at $3,920.00 per troy ounce as of today."],
+  ["The file says", "Your quote.csv says a 1 oz gold bar is $3,920.00. The file says the bar is $3,920.00 per troy ounce as of today."],
+  ["Row 1 shows", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Row 1 shows the bar at $3,920.00 per troy ounce as of today."],
+] as Array<[string, string]>) {
+  expect(
+    `…'${label}' is the file talking: the row is kept`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+
+// The two shapes main 2dca1219 keeps and pass 11 lost (buzzygrok, room 14883). Both are
+// the file's OWN credit, not a website's: a possessive in front of the filename, and a
+// pronoun that continues the file from the sentence before.
+const POSSESSIVE_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to your quote.csv, the gold price is $3,920.00 per troy ounce.";
+expect(
+  "…'according to your quote.csv' is file credit too — the possessive sits in front of the filename, the row is kept",
+  rewriteUnverifiedLiveFigures(POSSESSIVE_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  POSSESSIVE_FILE,
+);
+const PRONOUN_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the gold price at $3,920.00 per troy ounce as of today.";
+expect(
+  "…'It lists the gold price…' continues the file — the row is kept, not read as an outside speaker",
+  rewriteUnverifiedLiveFigures(PRONOUN_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  PRONOUN_FILE,
+);
+// …and the pronoun is not a blanket pass: it earns nothing when the sentence still hands
+// the number to somebody else, and nothing outside a paragraph that named the file.
+expect(
+  "…but 'It says …, according to Kitco' still hands the figure to a website: it goes, the row stays",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. It says the market gold price is $3,797.40 per troy ounce as of today, according to Kitco.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a pronoun with no file named in the paragraph earns nothing at all",
+  rewriteUnverifiedLiveFigures("It lists the gold price at $3,797.40 per troy ounce as of today.", {
+    searchedThisTurn: true,
+    readPages: [GOLDHUB],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
