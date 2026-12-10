@@ -107,6 +107,79 @@ type Stroke = Record<string, unknown>;
 interface Node { key: string; label: string; boxId: string; x: number; y: number }
 interface Edge { from: string; to: string; label?: string }
 
+/**
+ * What a brand kit may change about a drawing (CR-45, #599).
+ *
+ * The Sketch page is the owner's own board, so the kit's colours and heading font
+ * are applied where they read as the owner's brand and nowhere they would cost
+ * legibility: the box outline and its tinted fill, the connector colour and its
+ * label, and the label's face. The label stays white because the board is dark and
+ * a brand colour on dark text is how a diagram becomes unreadable.
+ */
+export interface DrawBrand {
+  /** 1–4 `#rrggbb` colours, in the kit's own order. */
+  colors: string[];
+  headingFont: string | null;
+}
+
+interface Palette {
+  stroke: string;
+  fill: string;
+  label: string;
+  link: string;
+  linkLabel: string;
+  font: string | null;
+}
+
+const DEFAULT_PALETTE: Palette = {
+  stroke: BOX_STROKE,
+  fill: BOX_FILL,
+  label: LABEL,
+  link: LINK,
+  linkLabel: LINK_LABEL,
+  font: null,
+};
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function hexParts(hex: string): [number, number, number] {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+function toHex(r: number, g: number, b: number): string {
+  const c = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+/** `hex` laid over `base` at `weight` — a tint of the brand colour on the board. */
+function blend(hex: string, base: string, weight: number): string {
+  const [r1, g1, b1] = hexParts(hex);
+  const [r2, g2, b2] = hexParts(base);
+  return toHex(r1 * weight + r2 * (1 - weight), g1 * weight + g2 * (1 - weight), b1 * weight + b2 * (1 - weight));
+}
+
+/**
+ * The palette for one drawing. No valid colour is the default palette, not an error:
+ * "no brand" is the normal state, and a kit with only a font still has colours.
+ */
+function paletteFor(brand: DrawBrand | undefined): Palette {
+  const colors = (brand?.colors ?? []).filter((c) => typeof c === "string" && HEX.test(c));
+  const font = brand?.headingFont && String(brand.headingFont).trim() ? String(brand.headingFont).trim() : null;
+  if (!colors.length) return { ...DEFAULT_PALETTE, font };
+  const [first, second] = colors;
+  return {
+    stroke: first!,
+    // 22% of the brand colour over the board's own background keeps the box a box
+    // rather than glowing panel, and keeps the white label readable on it.
+    fill: blend(first!, BG, 0.22),
+    label: LABEL,
+    link: second ?? blend(first!, BG, 0.55),
+    linkLabel: second ?? first!,
+    font,
+  };
+}
+
+
 export interface DrawResult {
   ok: boolean;
   board?: BoardDoc;
@@ -163,7 +236,7 @@ function edgesFrom(strokes: Stroke[]): Edge[] {
   return out;
 }
 
-function boxStrokes(n: Node): Stroke[] {
+function boxStrokes(n: Node, palette: Palette): Stroke[] {
   const x1 = n.x, y1 = n.y, x2 = n.x + BOX_W, y2 = n.y + BOX_H;
   const text = lines(n.label);
   const size = 15;
@@ -175,12 +248,12 @@ function boxStrokes(n: Node): Stroke[] {
     {
       id: n.boxId, bzRole: "node", bzKey: n.key, bzLabel: n.label,
       tool: "rect", x1, y1, x2, y2,
-      width: 2, color: BOX_STROKE, fillColor: BOX_FILL, op: "both",
+      width: 2, color: palette.stroke, fillColor: palette.fill, op: "both",
     },
     {
       id: `bz_t_${n.key}`, bzRole: "nodeLabel", bzFor: n.boxId,
       tool: "text", x1: textX, y1: textY,
-      text: text.join("\n"), size, color: LABEL,
+      text: text.join("\n"), size, color: palette.label, ...(palette.font ? { font: palette.font } : {}),
     },
   ];
 }
@@ -191,7 +264,7 @@ function boxStrokes(n: Node): Stroke[] {
  * label rides the longest segment (anchor=<mark id>), so dragging a box takes the
  * label with it instead of leaving it behind.
  */
-function edgeStrokes(a: Node, b: Node, index: number, label?: string): Stroke[] {
+function edgeStrokes(a: Node, b: Node, index: number, label: string | undefined, palette: Palette): Stroke[] {
   const id = `bz_e_${index}`;
   const common = { bzRole: "edge", bzFrom: a.key, bzTo: b.key, ...(label ? { bzEdgeLabel: label } : {}) };
 
@@ -204,15 +277,15 @@ function edgeStrokes(a: Node, b: Node, index: number, label?: string): Stroke[] 
     const py = a.y + BOX_H;
     const cy = b.y;
     if (Math.abs(px - cx) < 1) {
-      const mark = { id, ...common, tool: "arrow", x1: px, y1: py, x2: cx, y2: cy, width: 2, color: LINK };
-      return label ? [mark, labelStroke(`bz_l_${index}`, id, px + 8, (py + cy) / 2 - 8, label)] : [mark];
+      const mark = { id, ...common, tool: "arrow", x1: px, y1: py, x2: cx, y2: cy, width: 2, color: palette.link };
+      return label ? [mark, labelStroke(`bz_l_${index}`, id, px + 8, (py + cy) / 2 - 8, label, palette)] : [mark];
     }
     const midY = (py + cy) / 2;
-    const run1 = { id: `${id}_a`, ...common, tool: "line", x1: px, y1: py, x2: px, y2: midY, width: 2, color: LINK };
-    const run2 = { id: `${id}_b`, ...common, tool: "line", x1: px, y1: midY, x2: cx, y2: midY, width: 2, color: LINK };
-    const head = { id: `${id}_c`, ...common, tool: "arrow", x1: cx, y1: midY, x2: cx, y2: cy, width: 2, color: LINK };
+    const run1 = { id: `${id}_a`, ...common, tool: "line", x1: px, y1: py, x2: px, y2: midY, width: 2, color: palette.link };
+    const run2 = { id: `${id}_b`, ...common, tool: "line", x1: px, y1: midY, x2: cx, y2: midY, width: 2, color: palette.link };
+    const head = { id: `${id}_c`, ...common, tool: "arrow", x1: cx, y1: midY, x2: cx, y2: cy, width: 2, color: palette.link };
     const marks: Stroke[] = [run1, run2, head];
-    if (label) marks.push(labelStroke(`bz_l_${index}`, run2.id, (px + cx) / 2 - label.length * 3.2, midY - 20, label));
+    if (label) marks.push(labelStroke(`bz_l_${index}`, run2.id, (px + cx) / 2 - label.length * 3.2, midY - 20, label, palette));
     return marks;
   }
 
@@ -224,24 +297,24 @@ function edgeStrokes(a: Node, b: Node, index: number, label?: string): Stroke[] 
   const cy = b.y + BOX_H / 2;
 
   if (Math.abs(py - cy) < 1) {
-    const mark = { id, ...common, tool: "arrow", x1: px, y1: py, x2: cx, y2: cy, width: 2, color: LINK };
-    return label ? [mark, labelStroke(`bz_l_${index}`, id, (px + cx) / 2 - label.length * 3.6, py - 20, label)] : [mark];
+    const mark = { id, ...common, tool: "arrow", x1: px, y1: py, x2: cx, y2: cy, width: 2, color: palette.link };
+    return label ? [mark, labelStroke(`bz_l_${index}`, id, (px + cx) / 2 - label.length * 3.6, py - 20, label, palette)] : [mark];
   }
   // Elbow: horizontal stub out of A, vertical run, horizontal arrow into B.
   const midX = (px + cx) / 2;
-  const run1 = { id: `${id}_a`, ...common, tool: "line", x1: px, y1: py, x2: midX, y2: py, width: 2, color: LINK };
-  const run2 = { id: `${id}_b`, ...common, tool: "line", x1: midX, y1: py, x2: midX, y2: cy, width: 2, color: LINK };
-  const head = { id: `${id}_c`, ...common, tool: "arrow", x1: midX, y1: cy, x2: cx, y2: cy, width: 2, color: LINK };
+  const run1 = { id: `${id}_a`, ...common, tool: "line", x1: px, y1: py, x2: midX, y2: py, width: 2, color: palette.link };
+  const run2 = { id: `${id}_b`, ...common, tool: "line", x1: midX, y1: py, x2: midX, y2: cy, width: 2, color: palette.link };
+  const head = { id: `${id}_c`, ...common, tool: "arrow", x1: midX, y1: cy, x2: cx, y2: cy, width: 2, color: palette.link };
   const marks: Stroke[] = [run1, run2, head];
-  if (label) marks.push(labelStroke(`bz_l_${index}`, run2.id, midX + 8, (py + cy) / 2 - 8, label));
+  if (label) marks.push(labelStroke(`bz_l_${index}`, run2.id, midX + 8, (py + cy) / 2 - 8, label, palette));
   return marks;
 }
 
-function labelStroke(id: string, anchor: string, x: number, y: number, text: string): Stroke {
+function labelStroke(id: string, anchor: string, x: number, y: number, text: string, palette: Palette): Stroke {
   return {
     id, bzRole: "edgeLabel", bzFor: anchor, anchor,
     tool: "text", x1: x, y1: y,
-    text: String(text).slice(0, 60), size: 13, color: LINK_LABEL, bg: BG,
+    text: String(text).slice(0, 60), size: 13, color: palette.linkLabel, bg: BG,
   };
 }
 
@@ -312,11 +385,12 @@ function readArgs(args: unknown): { title: string; nodes: Array<{ key: string; l
  * `append` is not trusted: ANY board that already holds something is added to. A tool
  * call that forgot it was a follow-up must not wipe the owner's sketch.
  */
-export function drawBoard(existing: unknown, args: unknown): DrawResult {
+export function drawBoard(existing: unknown, args: unknown, brand?: DrawBrand): DrawResult {
   const got = readArgs(args);
   if ("error" in got) return { ok: false, error: got.error, errorCode: got.code };
 
   const board = normaliseBoard(existing);
+  const palette = paletteFor(brand);
   const haveNodes = boxesFrom(board.strokes);
   const haveEdges = edgesFrom(board.strokes);
   const appending = !isEmptyBoard(board) || haveNodes.length > 0;
@@ -379,7 +453,7 @@ export function drawBoard(existing: unknown, args: unknown): DrawResult {
       const layer = parent ? Math.min(MAX_BOARD_NODES - 1, layerOf(parent) + 1) : Math.max(0, ...haveNodes.map(layerOf)) + (haveNodes.length ? 1 : 0);
       const row = rowsAt(layer);
       const node: Node = { key: n.key, label: n.label, boxId: `bz_n_${n.key}`, x: originX + layer * STEP_X, y: originY + row * STEP_Y };
-      strokes.push(...boxStrokes(node));
+      strokes.push(...boxStrokes(node, palette));
       newNodes.push(node);
       added.nodes += 1;
     }
@@ -396,7 +470,7 @@ export function drawBoard(existing: unknown, args: unknown): DrawResult {
         const m = /^bz_e_(\d+)$/.exec(String(s.id));
         if (m) next = Math.max(next, Number(m[1]) + 1);
       }
-      strokes.push(...edgeStrokes(a, b, next, e.label));
+      strokes.push(...edgeStrokes(a, b, next, e.label, palette));
       added.edges += 1;
     }
 
@@ -431,13 +505,13 @@ export function drawBoard(existing: unknown, args: unknown): DrawResult {
   });
 
   const strokes: Stroke[] = [];
-  for (const n of placed) strokes.push(...boxStrokes(n));
+  for (const n of placed) strokes.push(...boxStrokes(n, palette));
   let drawn = 0;
   for (const e of got.edges) {
     const a = placed.find((n) => n.key === e.from);
     const b = placed.find((n) => n.key === e.to);
     if (!a || !b) continue;
-    strokes.push(...edgeStrokes(a, b, drawn++, e.label));
+    strokes.push(...edgeStrokes(a, b, drawn++, e.label, palette));
   }
 
   const right = Math.max(...placed.map((n) => n.x + BOX_W));

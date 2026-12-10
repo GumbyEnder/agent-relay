@@ -431,11 +431,24 @@
       "#bzFeedback .bz-fb-text{width:100%;box-sizing:border-box;background:#0b0b0b;color:#f2f2f2;border:1px solid #333;border-radius:10px;padding:.6rem .7rem;font:inherit;font-size:.9rem;resize:vertical;min-height:96px;flex:1 1 auto}",
       "#bzFeedback .bz-fb-text:focus{outline:2px solid var(--bz-accent);outline-offset:1px}",
       "#bzFeedback .bz-fb-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}",
+      // `hidden` must win over the rows' display:flex: without this the empty picture
+      // row (a broken-image icon and Remove) showed before any picture was attached.
+      "#bzFeedback [hidden]{display:none!important}",
+      "#bzFeedback .bz-fb-shot{max-width:100%;max-height:160px;border:1px solid #333;border-radius:8px;display:block}",
       "#bzFeedback .bz-fb-mic{background:#1b1b1b;color:#f2f2f2;border:1px solid #3a3a3a;border-radius:999px;padding:.32rem .75rem;font:inherit;font-size:.82rem;cursor:pointer}",
       "#bzFeedback .bz-fb-mic[aria-pressed='true']{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
+      "#bzFeedback .bz-fb-mic:disabled{opacity:.55;cursor:default}",
+      // The level bar moves with your voice while it listens: proof it hears you.
+      "#bzFeedback .bz-fb-level{display:inline-block;width:56px;height:6px;border-radius:999px;background:#2a2a2a;overflow:hidden;flex:none}",
+      "#bzFeedback .bz-fb-level i{display:block;height:100%;width:0;background:var(--bz-accent);transition:width .08s linear}",
       "#bzFeedback .bz-fb-hint{font-size:.75rem;color:#8d8d8d}",
       "#bzFeedback .bz-fb-check{display:flex;align-items:center;gap:.45rem;font-size:.82rem;color:#c9c9c9}",
-      "#bzFeedback .bz-fb-link{background:none;border:0;color:var(--bzag-text, var(--bz-accent));font:inherit;font-size:.8rem;cursor:pointer;padding:0;text-align:left}",
+      // Pages style every input full-width (Talk: `textarea, input {width:100%}`), which
+      // pushed the checkbox to the middle of its row and squeezed its label to the edge.
+      "#bzFeedback .bz-fb-check input{width:auto;height:auto;margin:0;padding:0;flex:none}",
+      // Text links, not buttons: no hexagon points and no point-wide padding (shapes.css),
+      // which indented "See what's included" and "Remove" away from the text around them.
+      "#bzFeedback .bz-fb-link{background:none;border:0;color:var(--bzag-text, var(--bz-accent));font:inherit;font-size:.8rem;cursor:pointer;padding:0;text-align:left;clip-path:none!important;padding-inline:0!important;align-self:flex-start}",
       "#bzFeedback .bz-fb-diag{margin:0;max-height:220px;overflow:auto;background:#070707;border:1px solid #262626;border-radius:8px;padding:.5rem;font-size:.7rem;line-height:1.35;color:#bdbdbd;white-space:pre-wrap;word-break:break-word}",
       "#bzFeedback .bz-fb-never{font-size:.72rem;line-height:1.4;color:#7d7d7d;margin:0}",
       "#bzFeedback .bz-fb-actions{display:flex;justify-content:flex-end}",
@@ -1111,7 +1124,8 @@
         '<textarea id="bzFbText" class="bz-fb-text" maxlength="5000" rows="4" placeholder="The more concrete the better — what you did, what you expected, what happened."></textarea>',
         '<div class="bz-fb-row">',
         '  <button type="button" id="bzFbMic" class="bz-fb-mic" aria-pressed="false">&#127908; Speak</button>',
-        '  <span class="bz-fb-hint" id="bzFbHint">Up to 60 seconds.</span>',
+        '  <span class="bz-fb-level" id="bzFbLevel" aria-hidden="true" hidden><i></i></span>',
+        '  <span class="bz-fb-hint" id="bzFbHint" aria-live="polite">Up to 60 seconds.</span>',
         '</div>',
         '<label class="bz-fb-check"><input type="checkbox" id="bzFbDiag" /> Include a diagnostic file</label>',
         '<div class="bz-fb-row">',
@@ -1120,7 +1134,7 @@
         '  <span class="bz-fb-hint" id="bzFbShotHint">The picture you were looking at.</span>',
         '</div>',
         '<div class="bz-fb-row" id="bzFbShotRow" hidden>',
-        '  <img id="bzFbShotImg" alt="The screenshot you attached" style="max-width:100%;max-height:160px;border:1px solid #333;border-radius:8px;display:block" />',
+        '  <img id="bzFbShotImg" class="bz-fb-shot" alt="" />',
         '  <button type="button" id="bzFbShotDrop" class="bz-fb-link">Remove</button>',
         '</div>',
         '<button type="button" id="bzFbSee" class="bz-fb-link" aria-expanded="false">See what\u2019s included</button>',
@@ -1132,14 +1146,18 @@
       ].join("");
     }
 
-    var text, diagBox, diagSee, mic, hint, send, status;
+    var text, diagBox, diagSee, mic, level, hint, send, status;
     var shot = null;
+    // Looked up again whenever the form was rebuilt. "Send another" re-renders the
+    // body, and refs held from the first form pointed at detached nodes: Speak then
+    // typed into a box nobody could see, and Send sent the previous report's words.
     function refs() {
-      if (text) return;
+      if (text && body.contains(text)) return;
       text = body.querySelector("#bzFbText");
       diagBox = body.querySelector("#bzFbDiagBox");
       diagSee = body.querySelector("#bzFbSee");
       mic = body.querySelector("#bzFbMic");
+      level = body.querySelector("#bzFbLevel");
       hint = body.querySelector("#bzFbHint");
       send = body.querySelector("#bzFbSend");
       status = body.querySelector("#bzFbStatus");
@@ -1189,73 +1207,189 @@
       return out;
     }
 
-    function stopRecording() {
+    // How loud is loud. One block is 4096 samples (about 85 ms).
+    //   MIC_SILENT  the server's SILENCE_LEVEL (feedback.ts): below it nothing was heard;
+    //   MIC_VOICE   the least a spoken syllable reaches with the browser's auto-gain on;
+    //               a block counts as voice only above that, above 10 dB over the room's
+    //               own level (so a steady fan or hum never does) and above a tenth of
+    //               the loudest block so far;
+    //   QUIET_STOP  this long without a syllable after they have spoken ends the clip,
+    //               the way Talk stops when you do (waiting for a Stop press nobody
+    //               knew about looked like Speak doing nothing), long enough for a pause
+    //               to think;
+    //   NOT_HEARD   this long with no voice at all: say so while it keeps listening.
+    var MIC_SILENT = 0.003;
+    var MIC_VOICE = 0.012;
+    var QUIET_STOP_MS = 3500;
+    var NOT_HEARD_MS = 5000;
+    var MAX_MS = 60000;
+    var TRANSCRIBE_MS = 30000;
+    var micStarting = false;
+    var transcribing = false;
+    // Every stop (X, Escape, folding, the clip ending) moves this on, so a microphone the
+    // browser grants after the person has already closed or folded the panel never starts,
+    // even if they reopened it while the browser was still asking.
+    var micGen = 0;
+
+    function showLevel(rms) {
+      if (!level) return;
+      // -60 dBFS reads empty, -10 dBFS full: a voice fills about half of it.
+      var db = rms > 0 ? 20 * Math.log(rms) / Math.LN10 : -100;
+      var pct = Math.max(0, Math.min(1, (db + 60) / 50));
+      var bar = level.firstChild;
+      if (bar) bar.style.width = Math.round(pct * 100) + "%";
+    }
+
+    function micIdle(words) {
+      refs();
+      if (!mic) return;
+      mic.disabled = false;
+      mic.setAttribute("aria-pressed", "false");
+      mic.innerHTML = "&#127908; Speak";
+      if (level) level.hidden = true;
+      showLevel(0);
+      if (words !== undefined) hint.textContent = words;
+    }
+
+    // discard: the panel was closed with X or Escape — the microphone goes off and
+    // what was said is dropped, never sent.
+    function stopRecording(discard) {
+      micGen++;
       if (!recorder) return;
       var r = recorder;
       recorder = null;
-      try { r.stop(); } catch (e) { /* already stopped */ }
-      mic.setAttribute("aria-pressed", "false");
-      mic.innerHTML = "&#127908; Speak";
-      hint.textContent = "Transcribing\u2026";
+      try { r.proc.onaudioprocess = null; } catch (e) { /* nothing to do */ }
+      try { r.proc.disconnect(); } catch (e) { /* nothing to do */ }
+      try { r.src.disconnect(); } catch (e) { /* nothing to do */ }
+      if (r.stream) { r.stream.getTracks().forEach(function (t) { t.stop(); }); }
+      if (r.ctx && r.ctx.state !== "closed") { try { r.ctx.close(); } catch (e) { /* nothing to do */ } }
+      if (discard) { micIdle("Up to 60 seconds."); return; }
       var chunks = r.chunks;
       var rate = r.rate;
-      if (r.ctx && r.ctx.state !== "closed") { try { r.ctx.close(); } catch (e) { /* nothing to do */ } }
-      if (r.stream) { r.stream.getTracks().forEach(function (t) { t.stop(); }); }
       var total = 0;
       chunks.forEach(function (c) { total += c.length; });
-      if (total < rate * 0.4) {
-        hint.textContent = "Too short to hear \u2014 try again.";
+      if (total < rate * 0.4) { micIdle("Too short to hear \u2014 try again."); return; }
+      // A silent clip is never sent: the speech model invents a sentence for one.
+      if (r.loudest < MIC_SILENT) {
+        micIdle("I couldn\u2019t hear anything. Check your microphone, or type it.");
         return;
       }
+      micIdle("Turning your words into text\u2026");
+      mic.disabled = true;
+      transcribing = true;
       var merged = new Float32Array(total);
       var at = 0;
       chunks.forEach(function (c) { merged.set(c, at); at += c.length; });
       var wav = encodeWav(downsample(merged, rate, 16000), 16000);
-      fetch("/api/buzzy/feedback/transcribe", {
-        method: "POST",
-        headers: { "content-type": "audio/wav" },
-        body: wav,
-      }).then(function (res) { return res.json().then(function (j) { return { res: res, j: j }; }); })
-        .then(function (out) {
-          if (out.res.ok && out.j && out.j.text) {
-            var t = out.j.text.trim();
-            text.value = (text.value ? text.value.replace(/\s*$/, " ") : "") + t;
-            hint.textContent = "Said what you wanted? You can edit it.";
-          } else {
-            hint.textContent = (out.j && out.j.error) || "Could not transcribe \u2014 type it instead.";
-          }
-        })
-        .catch(function () { hint.textContent = "Could not transcribe \u2014 type it instead."; });
+      var asked = { method: "POST", headers: { "content-type": "audio/wav" }, body: wav };
+      // A request that never answers must not leave Speak and Send waiting for ever.
+      try { if (window.AbortSignal && AbortSignal.timeout) asked.signal = AbortSignal.timeout(TRANSCRIBE_MS); } catch (e) { /* no time limit in this browser */ }
+      fetch("/api/buzzy/feedback/transcribe", asked).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (j) { return { res: res, j: j }; });
+      }).then(function (out) {
+        transcribing = false;
+        refs();
+        var said = out.res.ok && out.j && typeof out.j.text === "string" ? out.j.text.trim() : "";
+        if (said && text) {
+          // Into the box on screen now (refs above), after anything already typed.
+          text.value = (text.value ? text.value.replace(/\s*$/, " ") : "") + said;
+          micIdle("Got it \u2014 edit it if you like.");
+        } else if (out.res.ok && out.j && out.j.ok) {
+          micIdle("I couldn\u2019t make out any words. Try again closer to the microphone, or type it.");
+        } else {
+          micIdle((out.j && out.j.error) || "Couldn\u2019t turn that into text \u2014 type it instead.");
+        }
+      }).catch(function (err) {
+        transcribing = false;
+        var slow = err && (err.name === "TimeoutError" || err.name === "AbortError");
+        micIdle(slow
+          ? "That took too long \u2014 try again, or type it."
+          : "Couldn\u2019t reach BeeZilla \u2014 check your connection, or type it.");
+      });
     }
 
     function startRecording() {
-      if (recorder) return;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        hint.textContent = "This browser will not record \u2014 type your feedback.";
+      if (recorder || micStarting) return;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !AC) {
+        hint.textContent = "This browser can\u2019t record \u2014 type your feedback.";
         return;
       }
+      // Made here, inside the click. Safari keeps an AudioContext made later (after the
+      // permission answer) suspended, and a suspended one records nothing at all.
+      var ctx;
+      try { ctx = new AC(); } catch (e) {
+        hint.textContent = "This browser can\u2019t record \u2014 type your feedback.";
+        return;
+      }
+      if (ctx.state === "suspended" && ctx.resume) { try { ctx.resume(); } catch (e) { /* tried again below */ } }
+      micStarting = true;
+      var gen = ++micGen;
+      mic.disabled = true;
+      hint.textContent = "Starting the microphone\u2026";
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-        var AC = window.AudioContext || window.webkitAudioContext;
-        var ctx = new AC();
+        micStarting = false;
+        refs();
+        // Closed (X or Escape) or folded away while the browser asked — even if reopened
+        // since: nothing starts.
+        if (gen !== micGen || !panel.classList.contains("open") || panel.classList.contains("min")) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          try { ctx.close(); } catch (e) { /* nothing to do */ }
+          micIdle("Up to 60 seconds.");
+          return;
+        }
+        if (ctx.state === "suspended" && ctx.resume) { try { ctx.resume(); } catch (e) { /* nothing to do */ } }
         var src = ctx.createMediaStreamSource(stream);
         var proc = ctx.createScriptProcessor(4096, 1, 1);
-        var chunks = [];
-        var started = Date.now();
+        var r = {
+          ctx: ctx, stream: stream, src: src, proc: proc, chunks: [], rate: ctx.sampleRate,
+          started: Date.now(), loudest: 0, floor: 0, lastVoice: 0, warned: false,
+        };
         proc.onaudioprocess = function (ev) {
-          chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
-          if (Date.now() - started > 60000) stopRecording();
+          if (recorder !== r) return;
+          var data = ev.inputBuffer.getChannelData(0);
+          r.chunks.push(new Float32Array(data));
+          var sum = 0;
+          for (var i = 0; i < data.length; i++) sum += data[i] * data[i];
+          var rms = Math.sqrt(sum / (data.length || 1));
+          if (rms > r.loudest) r.loudest = rms;
+          showLevel(rms);
+          var now = Date.now();
+          // The room's own level: the quietest block lately, allowed to creep up slowly
+          // (about 12% a second) so it follows a fan switched on, not a voice.
+          // Seeded no higher than a quiet voice, so an opening pop or a first word never
+          // sets the room's level at speech height.
+          r.floor = r.floor ? Math.min(rms, r.floor * 1.01) : Math.min(rms, MIC_VOICE);
+          if (rms >= Math.max(MIC_VOICE, r.floor * 3.2, r.loudest * 0.1)) r.lastVoice = now;
+          if (!r.lastVoice && !r.warned && now - r.started > NOT_HEARD_MS) {
+            r.warned = true;
+            hint.textContent = "I can\u2019t hear you yet. Is the right microphone on?";
+          }
+          if ((r.lastVoice && now - r.lastVoice > QUIET_STOP_MS) || now - r.started > MAX_MS) stopRecording();
         };
         src.connect(proc);
+        // The output buffer is never written, so this is a silent sink (Chrome only
+        // runs a ScriptProcessor that is connected); it does not play the mic back.
         proc.connect(ctx.destination);
-        recorder = { ctx: ctx, stream: stream, proc: proc, chunks: chunks, rate: ctx.sampleRate, stop: function () {
-          try { proc.disconnect(); } catch (e) { /* nothing to do */ }
-          try { src.disconnect(); } catch (e) { /* nothing to do */ }
-        } };
+        recorder = r;
+        mic.disabled = false;
         mic.setAttribute("aria-pressed", "true");
         mic.innerHTML = "&#9632; Stop";
-        hint.textContent = "Listening\u2026 up to 60 seconds.";
-      }).catch(function () {
-        hint.textContent = "Microphone blocked \u2014 type your feedback instead.";
+        if (level) level.hidden = false;
+        hint.textContent = "Listening\u2026 it stops when you do.";
+      }).catch(function (err) {
+        micStarting = false;
+        try { ctx.close(); } catch (e) { /* nothing to do */ }
+        var name = err && err.name;
+        micIdle(
+          name === "NotAllowedError" || name === "SecurityError"
+            ? "Microphone blocked. Allow it in the address bar, then press Speak again."
+            : name === "NotFoundError" || name === "OverconstrainedError"
+              ? "No microphone found \u2014 type your feedback instead."
+              : name === "NotReadableError"
+                ? "Another app is using the microphone \u2014 close it, or type instead."
+                : "The microphone didn\u2019t start \u2014 type your feedback instead."
+        );
       });
     }
 
@@ -1281,6 +1415,8 @@
       text.focus();
     }
     function shut() {
+      // X or Escape: the microphone goes off and an unfinished recording is dropped.
+      stopRecording(true);
       panel.classList.remove("open");
       panel.classList.remove("min");
       btn.setAttribute("aria-expanded", "false");
@@ -1290,6 +1426,9 @@
     // open, scripts/probe-drawer-tab.mjs, and it must come back afterwards).
     function fold() {
       if (!panel.classList.contains("open") || panel.classList.contains("min")) return;
+      // Folded out of the way by another panel: what was said so far still becomes
+      // text, and the microphone goes off rather than listening behind the pill.
+      stopRecording();
       panel.classList.add("min");
       min.textContent = "\u25A1";
       btn.setAttribute("aria-expanded", "false");
@@ -1305,6 +1444,8 @@
       e.stopPropagation();
       var folding = !panel.classList.contains("min");
       if (!folding) window.BeeZillaPanels.open("feedback");
+      // Folding finishes a recording (its words still land in the box) and turns the mic off.
+      if (folding) stopRecording();
       panel.classList.toggle("min", folding);
       min.textContent = folding ? "\u25A1" : "\u2013";
       btn.setAttribute("aria-expanded", folding ? "false" : "true");
@@ -1338,8 +1479,10 @@
         shot = null;
         var row = body.querySelector("#bzFbShotRow");
         var input = body.querySelector("#bzFbShot");
+        var pic = body.querySelector("#bzFbShotImg");
         if (row) row.hidden = true;
         if (input) input.value = "";
+        if (pic) { pic.removeAttribute("src"); pic.alt = ""; }
         var h = body.querySelector("#bzFbShotHint");
         if (h) h.textContent = "The picture you were looking at.";
       }
@@ -1373,10 +1516,28 @@
           input.value = "";
           return;
         }
+        // The preview row shows only once the picture has actually drawn, so it can
+        // never be an empty frame; a file that will not draw is not attached.
         shot = data;
-        if (img) img.src = data;
-        if (row) row.hidden = false;
-        if (h) h.textContent = "Attached. It is stored with your report.";
+        if (!img) return;
+        // Looked up when the picture has drawn, not before: the form may have been rebuilt.
+        img.onload = function () {
+          if (shot !== data) return;
+          img.alt = "Your screenshot";
+          var r = body.querySelector("#bzFbShotRow"), hh = body.querySelector("#bzFbShotHint");
+          if (r) r.hidden = false;
+          if (hh) hh.textContent = "Attached. It is stored with your report.";
+        };
+        img.onerror = function () {
+          if (shot !== data) return;
+          shot = null;
+          img.removeAttribute("src");
+          var r = body.querySelector("#bzFbShotRow"), hh = body.querySelector("#bzFbShotHint");
+          if (r) r.hidden = true;
+          if (hh) hh.textContent = "That picture couldn\u2019t be opened \u2014 pick another.";
+          input.value = "";
+        };
+        img.src = data;
       };
       reader.readAsDataURL(file);
     });
@@ -1384,6 +1545,13 @@
     function submit() {
       if (sending) return;
       refs();
+      // Still listening, or the words are on their way into the box: send once they are in.
+      if (recorder) stopRecording();
+      if (micStarting || transcribing) {
+        status.textContent = "One moment \u2014 adding what you said. Then press Send.";
+        return;
+      }
+      status.textContent = "";
       var words = (text.value || "").trim();
       if (!words) {
         status.textContent = "Tell us what happened first.";
@@ -1414,6 +1582,8 @@
       }).then(function (out) {
         sending = false;
         if (out.res.ok && out.j && out.j.ok) {
+          // The picture went with this report; it must not ride along on the next one.
+          shot = null;
           body.innerHTML =
             '<div class="bz-fb-done"><p><strong>Thank you \u2014 that reached us.</strong></p>' +
             '<p>Your reference is <code>' + out.j.ref + "</code>.</p>" +
