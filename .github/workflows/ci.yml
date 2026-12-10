@@ -157,6 +157,39 @@ jobs:
       - name: Probe — Sketch's footer fits a phone, Create and the hint on screen (#684)
         run: node scripts/probe-cr684-footer.mjs
 
+      # CR-51 phone QA (buzzygrok, 10 Dec 2026): entering full screen FROM THE EDITOR on
+      # a phone left the page scrolled — Orchestrate's sticky toolbar covered the node
+      # palette and at 360 the canvas was gone, only the Mermaid output on screen. The
+      # card's own probe existed and was wired to nothing, and it entered only from
+      # scrollY 0 — which is how this reached live QA. The QA scenario is now its
+      # section 5. Same rule as #410 and #684 above: a probe wired to nothing passes
+      # only when a person runs it.
+      - name: "Probe — full screen carries the page's own tools on a phone, from the top and from mid-page (CR-51)"
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8264 BETTER_AUTH_URL=http://127.0.0.1:8264 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8264 \
+            BETTER_AUTH_SECRET=ci-fullscreen-phone-secret \
+            node .output/server/index.mjs > /tmp/fullscreen-phone-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8264/buzzy/orchestrate; then break; fi
+            sleep 2
+          done
+          set +e
+          node scripts/probe-fullscreen.mjs http://127.0.0.1:8264
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/fullscreen-phone-server.log; fi
+          exit "$probe_rc"
+
       # CR-48 QA (room 14074, P1/P3). The Planner shipped with its only link under
       # "More", and "More" lives in a row that is hidden on every page with the
       # website's header — so at 1280 and 390 it had no visible door at all. The
