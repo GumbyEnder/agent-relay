@@ -27,6 +27,7 @@ import {
   missingTermsCheck,
   recommendationGroundedCheck,
 } from "./quoteComparison";
+import { RESEARCH_DISCOVERY, RESEARCH_RULE, researchShapeCheck } from "./researchBrief";
 import {
   MEETING_DISCOVERY,
   attendanceSourcedCheck,
@@ -231,6 +232,16 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     ],
     artifactHint: ".docx with clear sections.",
     checks: [{ id: "pay_range", label: "Pay range", run: payRangeCheck }],
+  },
+  // CR-44 (#598): a brief is a different promise from a letter — the deliverable
+  // is provenance, not prose. The check is about the SHAPE of a brief (a long
+  // piece with nothing to click, or a placeholder host) because the read-set rule
+  // is already enforced once, for every reply, by stripUnreadCitations.
+  research: {
+    name: "a research brief",
+    extraQuestions: RESEARCH_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint: `${RESEARCH_RULE} One page unless the owner asked for more: what is settled, what is contested, what the sources actually say, and a source list. Read a page before quoting a figure from it; a snippet is a lead, never evidence. If search is unavailable, say so in the first line.`,
+    checks: [{ id: "brief_shape", label: "Sources in the brief", run: researchShapeCheck }],
   },
   presentation: {
     name: "a presentation",

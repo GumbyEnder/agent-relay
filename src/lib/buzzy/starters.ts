@@ -14,6 +14,7 @@ import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
+import { RESEARCH_DISCOVERY } from "./researchBrief";
 
 export interface Starter {
   id: string;
@@ -177,6 +178,26 @@ export const STARTERS: Starter[] = [
     boundary:
       "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
     firstQuestion: "Whose notes are these, and what was decided?",
+  },
+  // CR-44 (#598): the same journey through the starter door.
+  {
+    id: "research-brief",
+    name: "Research brief",
+    outcome: "Search the web, read what you cite, and get a brief whose sources you can open.",
+    playbook: "research",
+    discovery: RESEARCH_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A short brief: what is settled, what is contested, what the sources say",
+      "A source list, each link read this turn",
+    ],
+    requiredChecks: [
+      "Every cited link was read in this turn",
+      "No placeholder host stands in for a source",
+      "Search unavailable is stated, not papered over",
+    ],
+    boundary:
+      "Never invents a URL or a figure, never presents a snippet as evidence, and never sends the brief anywhere.",
+    firstQuestion: "What should the brief be about, and who is going to check it?",
   },
 ];
 
