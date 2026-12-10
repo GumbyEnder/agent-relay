@@ -96,6 +96,40 @@
       font-variant-numeric: tabular-nums;
       user-select: none;
     }
+    /* A video being made: what the video maker says it is doing, time so far against
+       its estimate, and when it last answered (watchVideo). Always visible. */
+    .bz-job {
+      margin: 0.1rem 0 0.9rem 0.35rem;
+      padding: 0.55rem 0.7rem 0.5rem;
+      border: 1px solid #2a2a2a;
+      border-radius: 10px;
+      background: #121212;
+      max-width: 34rem;
+      font-size: 0.82rem;
+      line-height: 1.35;
+      color: #e6e6e6;
+    }
+    .bz-job-line { display: flex; align-items: center; gap: 0.5rem; }
+    .bz-job-dot {
+      width: 8px; height: 8px; border-radius: 50%; flex: none;
+      background: var(--bz-accent);
+      animation: bzJobPulse 1.6s ease-in-out infinite;
+    }
+    .bz-job.quiet .bz-job-dot { background: #6b6b6b; animation: none; }
+    .bz-job-bar { height: 4px; border-radius: 999px; background: #262626; overflow: hidden; margin: 0.45rem 0 0.35rem; }
+    .bz-job-bar i { display: block; height: 100%; background: var(--bz-accent); transition: width 0.9s linear; }
+    .bz-job.over .bz-job-bar i {
+      background: repeating-linear-gradient(90deg, var(--bz-accent) 0 12px, #7a5c00 12px 24px);
+      background-size: 48px 100%;
+      animation: bzJobSlide 1.2s linear infinite;
+    }
+    .bz-job-sub { font-size: 0.72rem; color: #8d8d8d; font-variant-numeric: tabular-nums; }
+    .bz-job.ended { color: #a8a8a8; }
+    @keyframes bzJobPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @keyframes bzJobSlide { from { background-position: 0 0; } to { background-position: 48px 0; } }
+    @media (prefers-reduced-motion: reduce) {
+      .bz-job-dot, .bz-job.over .bz-job-bar i { animation: none; }
+    }
     button {
       font: inherit;
       padding: 0.6rem 1.2rem;
@@ -3154,41 +3188,132 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // server has stored the mp4 (plus thumbnail and post text), shows the ETA under
     // the reply, then attaches the finished video to that same reply. Re-renders
     // write in place, so audio already playing above is not interrupted.
+    //
+    // Owner, 2026-12-07: "I don't want to wait around 12 minutes without knowing
+    // what's going on." So the wait shows what the video maker itself reports on
+    // every check (waiting for a free spot, rendering, a second try), the time so
+    // far against its own estimate, and when it last answered — proof it is alive.
+    // A hiccup reaching it is said and retried, never taken as the end of the video.
+    // Answers that only mean "not right now": the render goes on over there, so the watch says
+    // so and asks again. Any other refusal (gone, signed out, not set up, a rejected token…) ends it
+    // with the server's own sentence.
+    var VIDEO_RETRY = { unreachable: 1, queue_full: 1, bad_response: 1, kit_failed: 1, timeout: 1 };
+    function videoRetryable(code) { return Object.prototype.hasOwnProperty.call(VIDEO_RETRY, String(code)); }
+    function clockText(ms) {
+      var s = Math.max(0, Math.floor(ms / 1000));
+      var m = Math.floor(s / 60);
+      s = s % 60;
+      return m + ":" + (s < 10 ? "0" : "") + s;
+    }
+    function agoText(ms) {
+      var s = Math.max(0, Math.round(ms / 1000));
+      return s < 60 ? s + "\u00a0s ago" : Math.round(s / 60) + "\u00a0min ago";
+    }
+    function videoLine(v) {
+      if (v.ended) return v.ended;
+      var over = Date.now() - v.startedAt > v.etaMin * 60000;
+      var doing = v.state === "queued" ? "waiting for a free spot"
+        : v.attempt > 1 ? "second try"
+        : over ? "taking longer than estimated"
+        : "rendering now";
+      if (v.note) doing += " · " + v.note;
+      return "Making your video — " + doing;
+    }
+    function videoSub(v) {
+      var now = Date.now();
+      var bits = [clockText(now - v.startedAt) + " so far", "estimate " + v.etaMin + "\u00a0min"];
+      bits.push(v.trouble ? "video maker didn’t answer — trying again"
+        : v.checkedAt ? "video maker answered " + agoText(now - v.checkedAt)
+        : "asking the video maker…");
+      return bits.join(" · ");
+    }
+    function videoBarPct(v) {
+      return Math.min(100, Math.round(((Date.now() - v.startedAt) / (v.etaMin * 60000)) * 100));
+    }
+    function renderVideoProgress(m) {
+      var v = m.videoStatus;
+      var id = String(m.videoJobId).replace(/[^A-Za-z0-9._-]/g, "");
+      var esc = function (x) { return String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;"); };
+      if (v.ended) return '<div class="bz-job ended" data-video="' + id + '" role="status">' + esc(v.ended) + "</div>";
+      var pct = videoBarPct(v);
+      var quiet = !v.checkedAt || Date.now() - v.checkedAt > 45000;
+      return '<div class="bz-job' + (pct >= 100 ? " over" : "") + (quiet ? " quiet" : "") + '" data-video="' + id + '" role="group" aria-label="Video progress">' +
+        '<div class="bz-job-line" aria-live="polite"><span class="bz-job-dot" aria-hidden="true"></span><span class="bz-job-what">' + esc(videoLine(v)) + "</span></div>" +
+        '<div class="bz-job-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="bz-job-sub">' + esc(videoSub(v)) + "</div>" +
+        "</div>";
+    }
     function watchVideo(jobId, msg, info) {
-      var tries = 0;
       var misses = 0;
-      var startedAt = Date.now();
+      var asking = false;
       var etaMin = Math.max(1, Number((info && info.etaMinutes) || 5));
+      // Stop asking only well past the video maker's own estimate, never before 30 minutes.
+      var giveUpMs = Math.max(30, etaMin * 3) * 60000;
+      var v = { startedAt: Date.now(), etaMin: etaMin, state: (info && info.state) || "queued", attempt: 0, note: "", checkedAt: 0, trouble: false, ended: "" };
       msg.videoJobId = jobId;
+      msg.videoStatus = v;
+      msg.progress = videoLine(v);
       function onBoard(step) {
         if (window.__bzFlow) window.__bzFlow(Object.assign({ kind: "output", id: "out:video:" + jobId, parent: "skill:video", contentType: "video/mp4" }, step));
       }
-      function show(text) {
-        msg.progress = text;
-        var line = document.querySelector('[data-video="' + String(jobId).replace(/"/g, "") + '"]');
-        if (line) line.textContent = text;
-        else renderChatMessages();
-        onBoard({ state: "running", detail: text });
+      // Repaints this video's lines in place. "tick" (the clock, every second) only ever
+      // touches the card; a new answer ("poll") draws the conversation once if the card is
+      // not on the page yet — and only while this conversation is the one on screen: after
+      // another one is opened, the watch goes on quietly and the video still reaches the
+      // Library, but the other conversation is never redrawn by it.
+      function paint(mode) {
+        msg.progress = videoLine(v);
+        var card = document.querySelector('[data-video="' + String(jobId).replace(/[^A-Za-z0-9._-]/g, "") + '"]');
+        if (mode === "full" || !card) {
+          if (mode !== "tick" && chatState.messages.indexOf(msg) >= 0) renderChatMessages();
+          return;
+        }
+        var what = card.querySelector(".bz-job-what");
+        var sub = card.querySelector(".bz-job-sub");
+        var bar = card.querySelector(".bz-job-bar i");
+        var line = videoLine(v);
+        if (what && what.textContent !== line) what.textContent = line;
+        if (sub) sub.textContent = videoSub(v);
+        var pct = videoBarPct(v);
+        if (bar) bar.style.width = pct + "%";
+        card.classList.toggle("over", pct >= 100);
+        card.classList.toggle("quiet", !v.checkedAt || Date.now() - v.checkedAt > 45000);
       }
       function stop(text) {
         clearInterval(tick);
+        clearInterval(clock);
+        v.ended = text;
         msg.progress = text;
         renderChatMessages();
         onBoard({ state: "failed", detail: text });
       }
-      function left() {
-        var mins = Math.max(0, Math.round(etaMin - (Date.now() - startedAt) / 60000));
-        return mins > 1 ? "about " + mins + " minutes left" : "almost done";
+      paint("full");
+      onBoard({ state: "running", detail: videoLine(v) });
+      var clock = setInterval(function () { paint("tick"); }, 1000);
+      // A check that gets no answer at all (a stalled connection, a laptop waking up) counts
+      // as a miss after 20 s, so the card can never sit on an old "answered" for ever.
+      function missed(why) {
+        v.trouble = true;
+        if (++misses >= 15) return stop("Lost touch with the video maker for two minutes \u2014 " + why + ".");
+        if (Date.now() - v.startedAt > giveUpMs) return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes \u2014 the video maker seems stuck. Ask again later.");
+        paint("poll");
       }
-      show("Making your video — " + left() + "…");
       var tick = setInterval(function () {
-        tries++;
-        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), { credentials: "same-origin" })
-          .then(function (r) { return r.json(); })
+        if (asking) return;
+        asking = true;
+        var opts = { credentials: "same-origin" };
+        try { if (window.AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(20000); } catch (e) { /* no time limit in this browser */ }
+        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), opts)
+          .then(function (r) {
+            // A proxy's error page is not JSON: a hiccup, not an answer.
+            return r.json().catch(function () { return { ok: false, code: "bad_response", error: "The video maker sent back something unreadable." }; });
+          })
           .then(function (p) {
             if (p.video && p.video.url) {
               clearInterval(tick);
+              clearInterval(clock);
               msg.progress = "";
+              msg.videoStatus = null;
               msg.asset = {
                 url: p.video.url,
                 name: p.video.name || "video.mp4",
@@ -3199,19 +3324,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 reviewNote: p.reviewNote || "Review before posting — this video was made with AI"
               };
               renderChatMessages();
-              onBoard({ state: "done", title: msg.asset.name, url: msg.asset.url, contentType: msg.asset.type, detail: "" });
+              onBoard({ state: "done", title: msg.asset.name, url: msg.asset.url, contentType: msg.asset.type, detail: "Made in " + clockText(Date.now() - v.startedAt) });
               return;
             }
-            if (p.state === "failed" || p.ok === false) {
-              return stop(p.message || p.error || "The video did not finish.");
+            if (p.state === "failed") return stop(p.message || "The video did not finish.");
+            if (p.state === "done") return stop("The video finished, but no file came back.");
+            if (p.ok === false) {
+              // The server marks what is worth asking again (`retryable`); the list covers the rest.
+              if (!p.retryable && !videoRetryable(p.code)) return stop(p.error || "The video could not be checked.");
+              return missed(p.error ? p.error.replace(/[.\s]+$/, "") : "it did not answer");
             }
-            if (tries > 240) return stop("The video is taking far longer than promised — ask again in a moment.");
-            if (p.state === "running" || p.state === "queued") show("Making your video — " + left() + "…");
             misses = 0;
+            v.trouble = false;
+            v.checkedAt = Date.now();
+            if (p.state === "queued" || p.state === "running") v.state = p.state;
+            v.attempt = Number(p.attempt) || 0;
+            // The create call carries the estimate; should a check ever carry a newer one, use it.
+            if (Number(p.etaMinutes) > 0) {
+              v.etaMin = Math.max(1, Math.round(Number(p.etaMinutes)));
+              giveUpMs = Math.max(30, v.etaMin * 3) * 60000;
+            }
+            // The video maker's own words about where it is, when it gives any.
+            v.note = typeof p.message === "string" ? p.message.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+            if (Date.now() - v.startedAt > giveUpMs) {
+              return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes — the video maker seems stuck. Ask again later.");
+            }
+            paint("poll");
+            onBoard({ state: "running", detail: videoLine(v) });
           })
-          .catch(function () {
-            if (++misses >= 4) stop("Lost touch with the video service — check the connection.");
-          });
+          .catch(function (err) {
+            missed(err && (err.name === "TimeoutError" || err.name === "AbortError") ? "it stopped answering" : "check the connection");
+          })
+          .then(function () { asking = false; });
       }, 8000);
     }
 
@@ -3453,8 +3597,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             bubble += renderMediaCard({ name: a.name, url: a.url, bytes: a.bytes, type: a.contentType });
           });
         }
-        if (m.progress) {
-          bubble += '<div class="bz-what"' +
+        if (m.videoJobId && m.videoStatus) {
+          bubble += renderVideoProgress(m);
+        } else if (m.progress) {
+          // bz-live: a job in progress is never one of the quiet hover-only details
+          // (calm.css / whiteboard.css hide plain .bz-what lines until hovered).
+          bubble += '<div class="bz-what bz-live"' +
             (m.model3dTask ? ' data-model3d="' + String(m.model3dTask).replace(/"/g, "") + '"'
               : m.videoJobId ? ' data-video="' + String(m.videoJobId).replace(/"/g, "") + '"' : "") +
             '>' + String(m.progress).replace(/</g, "&lt;") + "</div>";
