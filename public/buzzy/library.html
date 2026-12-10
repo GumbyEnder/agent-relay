@@ -765,7 +765,7 @@
       if (j.approved || j.screen === "board") return "Approved";
       if (j.screen === "draft") return "Draft ready";
       if (j.draft || j.draftText) return "Draft ready";
-      return "Discovering";
+      return "Not started";
     }
 
     const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };

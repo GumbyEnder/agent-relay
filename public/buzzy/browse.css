@@ -343,3 +343,17 @@
 .bz-insp-kinds button:hover { color: #F2F2F2; border-color: #4A4A4A; }
 .bz-insp-kinds button[aria-checked="true"] { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
 .bz-insp-kinds button:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+
+/* ── Scheduled: what repeats, per bot (owner, 2026-12-08) ─────────────────────────────── */
+.bz-sched-bots { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0 0.6rem 0.9rem; }
+.bz-sched-bot {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 14px;
+  background: transparent; border: 1px solid #3a3a3a; color: #e6e6e6; font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+}
+.bz-sched-bot:hover { border-color: var(--bzag-text, var(--bz-accent)); color: #fff; }
+.bz-sched-bot:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; }
+.bz-sched-bot.on { border-color: var(--bzag-text, var(--bz-accent)); color: var(--bzag-text, var(--bz-accent)); background: color-mix(in srgb, var(--bz-accent) 10%, transparent); }
+.bz-sched-count { min-width: 1.4em; padding: 0 6px; border-radius: 999px; background: #262626; color: #cfcfcf; font-size: 0.75rem; text-align: center; }
+.bz-sched-bot.on .bz-sched-count { background: color-mix(in srgb, var(--bz-accent) 22%, #141414); color: var(--bzag-text, var(--bz-accent)); }
+.bz-sched-item.bz-sched-off .ob-item-title { color: #9a9a9a; }
+.bz-sched-what { color: #bdbdbd; }

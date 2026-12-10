@@ -52,9 +52,22 @@ export interface TableFailure {
     | "blocked"
     | "not_html"
     | "unread"
-    | "no_table";
+    | "no_table"
+    // A URL ref while privacy is Lockdown: the fetch is the egress, so the tool
+    // refuses before it happens and the person's own files stay readable.
+    | "lockdown";
   error: string;
 }
+
+/**
+ * What read_table says when Lockdown stops a link.
+ *
+ * A link is egress; a file the person already uploaded is not. The refusal names
+ * the switch so the reply can point at it, and the file half stays open — the
+ * person's own table is not a page leaving BeeZilla (room 15036).
+ */
+export const LOCKDOWN_TABLE =
+  "Reading web pages is off while privacy is set to Lockdown, so a link cannot be opened. The person's own files can still be read; switch privacy on the Talk bar to open links.";
 
 export type TableResult = TableSuccess | TableFailure;
 
@@ -427,12 +440,21 @@ export async function readTable(
   sql: Sql,
   userId: string,
   ref: string,
-  opts?: { fetcher?: typeof fetch },
+  opts?: { fetcher?: typeof fetch; lockdown?: boolean },
 ): Promise<TableResult> {
   // A URL is a page, not one of the person's files (CR-41 part 2). Same tool,
   // because the person asks the same question — "what does this table say" —
   // whether the table came in a spreadsheet or sits on a page.
-  if (isWebRef(ref)) return readWebTable(String(ref).trim(), opts);
+  if (isWebRef(ref)) {
+    // Lockdown refuses a link before the fetch. The fetch IS the egress, so the
+    // honest question is not "which tool is named" but "does this call leave
+    // BeeZilla": a filename does not, a URL does. Registered `gate=always` with
+    // no `egress` flag because the file half must keep working in Lockdown
+    // (room 15036 — a page's table was read with lockdown=on because the tool
+    // had no egress marker and this branch fetched anyway).
+    if (opts?.lockdown) return { ok: false, code: "lockdown", error: LOCKDOWN_TABLE };
+    return readWebTable(String(ref).trim(), opts);
+  }
 
   // Resolve the asset
   let assetRow: { id: string; filename: string; content_type: string | null; bytes: number; body: Uint8Array | Buffer } | null = null;

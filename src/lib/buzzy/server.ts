@@ -3399,6 +3399,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             if (tc.name === "read_table") {
               // CR-41: the person's own uploaded CSV/XLSX, through tableRead.ts.
               // The person comes from the session; the model supplies only the ref.
+              // `lockdown` travels with the call because the ref can be a URL: the
+              // tool is registered without `egress` so the file half keeps working
+              // in Lockdown, and tableRead refuses a link there before its fetch.
               const ref = String(content.ref ?? "").trim();
               if (!ref) {
                 return {
@@ -3406,10 +3409,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   errorCode: "bad_ref",
                 };
               }
-              const table = await readTable(sql, userId, ref);
+              const table = await readTable(sql, userId, ref, { lockdown });
               if (!table.ok) {
                 return {
-                  message: `read_table refused (${table.code}): ${table.error} Say that plainly; do not invent rows.`,
+                  message:
+                    table.code === "lockdown"
+                      ? `read_table refused (lockdown): ${table.error} Say it is off in Lockdown, do not describe the page, and do not claim you read it.`
+                      : `read_table refused (${table.code}): ${table.error} Say that plainly; do not invent rows.`,
                   errorCode: table.code,
                 };
               }
@@ -3461,7 +3467,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 },
                 // The person's words win over the model's arguments; the browser's
                 // zone is what makes 09:00 mean 09:00 where they are.
-                { timeZone: normalizeTimeZone(req.timeZone), anchor: scheduleAnchorAsk },
+                // The agent this turn is with: what it sets up shows under it in the Scheduled tab.
+                { timeZone: normalizeTimeZone(req.timeZone), anchor: scheduleAnchorAsk, agentId: req.agent?.id ?? null },
               );
               if (!done.ok) {
                 // Same shape as run_orchestration: a duplicated job name is refused WITH

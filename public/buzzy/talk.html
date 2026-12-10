@@ -1904,6 +1904,7 @@
                an honest blank beats a lie in the markup. -->
           <button type="button" role="tab" data-tab="inspiration" tabindex="0" aria-selected="false">Inspiration</button>
           <button type="button" role="tab" data-tab="history" aria-selected="false" tabindex="-1">History</button>
+          <button type="button" role="tab" data-tab="scheduled" aria-selected="false" tabindex="-1" title="What repeats, for the bot you have selected">Scheduled</button>
           <button type="button" role="tab" data-tab="library" aria-selected="false" tabindex="-1">Library</button>
           <button type="button" role="tab" data-tab="memory" aria-selected="false" tabindex="-1">Memory</button>
           <button type="button" role="tab" data-tab="experts" aria-selected="false" tabindex="-1">Experts</button>
@@ -7187,7 +7188,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return;
       }
       chatState.outwardConfirmed = true;
-      // Persist completion so the job reaches "Done" (Discovering → Draft ready
+      // Persist completion so the job reaches "Done" (Not started → Draft ready
       // → Approved → Done) durably, not just in this page.
       if (chatState.jobId) {
         fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
@@ -7366,7 +7367,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         jobId: j.id,
         title: j.title || "Untitled job",
         template: j.template || "General",
-        status: j.status || "Discovering",
+        status: j.status || "Not started",
         problem: String(d.problem || d.description || d.challenge || "").slice(0, 400),
         companyId: j.companyId || null,
       };
@@ -7768,7 +7769,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           jobs.forEach(function (j) {
             items.push({
               kind: "job", job: j, title: j.title || "Untitled job", company: j.companyName || "No company",
-              sub: (j.status || "Discovering") + (j.updatedAt ? " · updated " + timeAgo(j.updatedAt) : "") +
+              sub: (j.status || "Not started") + (j.updatedAt ? " · updated " + timeAgo(j.updatedAt) : "") +
                 (j.snippet ? " · " + j.snippet : ""),
             });
           });
@@ -7867,7 +7868,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ].map(function (v) { return String(v || "").trim(); }).filter(function (v) { return v.length > 0; });
           var tooltip = tooltipParts.join(" → ");
           var jobAt = Date.parse(j.updatedAt || j.createdAt || "") || 0;
-          var jobLine = tooltip || [j.status || "Discovering",
+          var jobLine = tooltip || [j.status || "Not started",
             revised ? "revised" : "",
             decided ? decided + " detail" + (decided === 1 ? "" : "s") : ""]
             .filter(Boolean).join(" · ");
