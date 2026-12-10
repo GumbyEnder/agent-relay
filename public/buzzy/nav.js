@@ -626,6 +626,64 @@
       // Tooltips you can read, beside the thing, never under the pointer (bzTips below).
       "#bzTip{position:fixed;left:0;top:0;z-index:2147483600;box-sizing:border-box;max-width:min(340px,calc(100vw - 24px));padding:9px 13px;border-radius:10px;border:1px solid #3a3a3a;background:#1b1b1b;color:#f4f4f4;font:500 15px/1.4 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;letter-spacing:normal;text-transform:none;text-align:left;white-space:normal;box-shadow:0 12px 32px rgba(0,0,0,.55);pointer-events:none}",
       "#bzTip[hidden]{display:none}",
+      // ── Full screen for the workspace pages (CR-51) ────────────────────────────
+      // fullscreen.js (on Orchestrate and Sketch) toggles `html.bz-focus`. Everything
+      // the SITE draws around a canvas goes: this chrome header (brand, nav row,
+      // company, account, Feedback), Talk's website header #bzHead, the settings dock,
+      // the agents strip, the tooltip, the back-to-top button, the drop strip, and a
+      // footer that is a footer — one with buttons or fields in it is a page toolbar
+      // (Sketch's Create bar) and stays. The page's own controls are page content
+      // (#bzPage), so none of them is hidden here.
+      //
+      // Why HERE and not nav.css: nav.js rewrites every stylesheet a page links so its
+      // rules cannot reach #bzHead, and the rewrite puts `:not(:where(#bzHead, …))` on
+      // the element a rule styles — so `html.bz-focus #bzHead` in a linked sheet
+      // becomes a selector that can never match. Screenshot-proved on the first attempt
+      // at this card: class on, chrome still there. This sheet is excluded from that
+      // rewrite by id (#bz-chrome-css), so it is the one place these rules work.
+      "html.bz-focus{--bz-chrome-h:0px !important}",
+      // A DESKTOP can be one screen: the page gets the whole window instead of the band
+      // under the chrome, and body is the frame. body > #bzPage outranks a page's own
+      // `#bzPage` rule, so the correction has to be this specific.
+      //
+      // A PHONE cannot, and must not be locked. Both workspace pages stack their own
+      // tools above the canvas at phone widths (Orchestrate's palette strip, inspector
+      // and problems; Sketch's tool rows, canvas and Create bar), so the page is taller
+      // than the screen by design and the document is the scroller. `height:100vh` +
+      // `overflow:hidden` there did not just hide the overflow: the grid crushed the
+      // palette to a 38–52px strip (one middle card, the first nodes above it) and
+      // clipped Sketch's canvas at y≈713 with Create at y≈1153, 350px below an 800px
+      // viewport and unreachable because nothing could scroll (buzzygrok, PR #683 hold,
+      // 9 Dec 2026, three widths). So the lock is scoped to desktop, and at phone widths
+      // the page is min-height 100svh with the document scrolling — exactly the layout
+      // the pages already have outside full screen.
+      // A phone also cannot pan sideways. `overflow:visible` on #bzPage is what lets
+      // the page grow vertically, but it also un-clips the page's horizontal overflow:
+      // Sketch's Create bar is wider than a 360px phone (its status span reached 426px
+      // and the Create button 369px), so inside full screen that extra width became
+      // DOCUMENT width and one swipe moved the whole page left (buzzygrok, PR #683
+      // hold, 9 Dec 2026: scrollX 66 at 360, 36 at 390). Outside full screen #bzPage's
+      // own `overflow:hidden` clipped it, so full screen must clip the same axis.
+      //
+      // `clip`, not `hidden`: CSS coerces the other axis of a `visible` + `hidden` pair
+      // to `auto`, which turns the element into a scroll container — the exact trap
+      // documented above. `visible` + `clip` is the one pair that keeps the vertical
+      // overflow visible while clipping the horizontal one, so the document stays the
+      // only scroller. `hidden` is kept first as a fallback for engines without clip;
+      // on those, body's overflow-y computes to auto but body's height is auto, so the
+      // document still scrolls. #bzPage gets clip only — a hidden fallback there would
+      // make the page itself the scroller.
+      "@media (min-width:901px){html.bz-focus body{height:100vh;min-height:100vh;overflow:hidden}" +
+        "html.bz-focus body > #bzPage{height:100vh;min-height:0;max-height:100vh}}",
+      "@media (max-width:900px){html.bz-focus{overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body{height:auto;min-height:100svh;overflow:visible;overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}}",
+      "html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
+        "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
+        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
+        "html.bz-focus .bz-dropstrip,html.bz-focus .bz-totop{display:none !important}",
+      "html.bz-focus #bzPage > footer:not(:has(button,input,select,textarea))," +
+        "html.bz-focus body > footer{display:none !important}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -1448,6 +1506,20 @@
     document.head.appendChild(s);
   }
 
+  // Full screen for the workspace pages (CR-51). The two canvas pages load this in
+  // their own <head> so a remembered choice is on <html> before the first paint; this
+  // loader covers the other road in — a document that hard-loaded another page and
+  // then soft-hopped to a workspace, where a fetched page's <head> script never runs.
+  // fullscreen.js is idempotent (it returns early if it is already on the window).
+  function loadFullscreen() {
+    if (window.BeeZillaFullscreen) return;
+    if (document.querySelector('script[src="/buzzy/fullscreen.js"]')) return;
+    var s = document.createElement("script");
+    s.src = "/buzzy/fullscreen.js";
+    s.defer = true;
+    document.head.appendChild(s);
+  }
+
   function loadCompanies() {
     if (window.BZCompanies) return;
     if (document.querySelector('script[src="/buzzy/companies.js"]')) return;
@@ -1692,6 +1764,7 @@
     loadCompanies();
     loadResize();
     loadCodeMonkey();
+    loadFullscreen();
     companyControl(chrome);
     accountControl(chrome);
     menuPlanLine();
