@@ -142,35 +142,44 @@
 }
 .bz-result:hover, .bz-result:focus-visible { border-color: var(--bz-accent); outline: none; background: #1A1A1A; }
 .bz-result-text { display: flex; flex-direction: column; min-width: 0; }
-.bz-result-title { color: #F2F2F2; font-size: 1.02rem; font-weight: 600; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bz-result-title { color: #F2F2F2; font-size: 1.02rem; font-weight: 600; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .bz-result-type { color: #9A9A9A; font-size: 0.85rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bz-results-empty { color: #9A9A9A; margin: 0.4rem 0; }
+/* A music result: its type icon sits before its title, like every other result. */
+.bz-hit-head { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
+.bz-hit-head .bz-hit-title { min-width: 0; overflow-wrap: anywhere; }
 
-/* Type glyphs, in the reference's colours */
+/* Type icons: one regular hexagon per kind, tinted by the place the result belongs to, holding a
+   single line glyph (drawn by iconSvg() in browse.js). The colours match the Memory explorer's
+   branches. No letters inside, because the interface gets translated. */
 .bz-ico {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.7rem;
-  height: 2.7rem;
-  border-radius: 7px;
-  font-weight: 800;
-  font-size: 1.25rem;
-  color: #fff;
-  background: #2A2A2A;
+  /* Big enough to tell apart at a glance for someone with low vision. */
+  width: 2.8rem;
+  height: 2.8rem;
+  min-width: 44px;
+  min-height: 44px;
+  overflow: visible;
+  /* Plain colour first; the mixed one only where the browser can do it. */
+  --g: currentColor;
 }
-.bz-ico-word { background: linear-gradient(135deg, #2B7CD3, #185ABD); }
-.bz-ico-sheet { background: linear-gradient(135deg, #21A366, #107C41); }
-.bz-ico-slides { background: linear-gradient(135deg, #E86E44, #C43E1C); }
-.bz-ico-pdf { background: linear-gradient(135deg, #E5484D, #B4232A); font-size: 0.78rem; }
-.bz-ico-image, .bz-ico-track, .bz-ico-model, .bz-ico-file, .bz-ico-work, .bz-ico-chat, .bz-ico-web { color: var(--bzag-text, var(--bz-accent)); background: #232323; }
-.bz-ico-skill { background: transparent; fill: var(--bz-accent); padding: 0.2rem; }
-.bz-ico-recipe { background: transparent; flex-direction: column; align-items: flex-start; gap: 3px; padding: 0.35rem 0.2rem; }
-.bz-ico-recipe i { display: block; height: 0.42rem; border-radius: 2px; background: var(--bz-accent); }
-.bz-ico-recipe i:nth-child(1) { width: 1.55rem; margin-left: 0.5rem; }
-.bz-ico-recipe i:nth-child(2) { width: 1.75rem; margin-left: 0.25rem; }
-.bz-ico-recipe i:nth-child(3) { width: 1.2rem; }
+@supports (color: color-mix(in srgb, red 60%, blue)) {
+  .bz-ico { --g: color-mix(in srgb, var(--t) 60%, currentColor); }
+}
+.bz-ico-frame { stroke: var(--t); stroke-width: 1.5; fill: var(--t); fill-opacity: 0.14; stroke-linejoin: round; }
+.bz-ico-glyph { fill: none; stroke: var(--g); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bz-ico-glyph .bz-ico-fill { fill: var(--g); stroke: none; }
+.bz-t-history { --t: #F59E0B; }
+.bz-t-library { --t: #4DA3FF; }
+.bz-t-inspiration { --t: #A78BFA; }
+.bz-t-memory { --t: #F472B6; }
+.bz-t-experts { --t: #2DD4BF; }
+.bz-t-recipes { --t: #4ADE80; }
+.bz-t-web { --t: #94A3B8; }
+/* A picture result is a photo tile: its type icon sits in the top-left corner, on a dark
+   backing with a shadow so it reads over a bright photo as well as a dark one. */
+.bz-hit-img > .bz-ico { position: absolute; top: 8px; left: 8px; color: #F2F2F2; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85)); }
+.bz-hit-img > .bz-ico .bz-ico-frame { fill: #141414; fill-opacity: 0.88; }
 
 /* ── Tabs ───────────────────────────────────────────────────────────── */
 /* The places row wraps; it never scrolls. `.bz-tabs` used to be its own
@@ -357,3 +366,109 @@
 .bz-sched-bot.on .bz-sched-count { background: color-mix(in srgb, var(--bz-accent) 22%, #141414); color: var(--bzag-text, var(--bz-accent)); }
 .bz-sched-item.bz-sched-off .ob-item-title { color: #9a9a9a; }
 .bz-sched-what { color: #bdbdbd; }
+
+/* ── History: the bots, the kinds, the conversations ─────────────────── */
+/* The ring of a clipped hexagon has to be drawn INSIDE it (outlines and borders are cut away):
+   the button is the ring, in the bot's colour, and its picture sits 3px in. The bots and the kinds
+   carry .bz-hex-icon, so shapes.css cuts each into a regular hexagon (their boxes are square). */
+.bz-hist-bots { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.6rem; margin: 0 0.6rem 0.8rem; }
+#bzPane .bz-hist-bot {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 !important;
+  border: 0;
+  background: var(--c, var(--bz-accent));
+  border-radius: 0;
+  cursor: pointer;
+  /* Greyed, not faded away: the other bots stay easy to see and tell apart; the one in use
+     keeps its colour ring and its name beside the row. */
+  filter: grayscale(1) brightness(1.25);
+  opacity: 0.78;
+  transition: opacity 0.15s, filter 0.15s;
+}
+#bzPane .bz-hist-bot.on { filter: none; opacity: 1; }
+#bzPane .bz-hist-bot:hover, #bzPane .bz-hist-bot:focus-visible { filter: grayscale(0.3); opacity: 0.95; }
+#bzPane .bz-hist-bot.on:hover, #bzPane .bz-hist-bot.on:focus-visible { filter: none; opacity: 1; }
+/* A focus ring would be clipped, so the focused bot turns its ring white instead. */
+#bzPane .bz-hist-bot:focus-visible { outline: none; background: #fff; }
+.bz-hist-bot-in {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  background: #161616;
+  /* Its own square box, so its own points: an inherited --bz-hex is sized for the ring. */
+  clip-path: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%);
+  color: #f2f2f2;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.bz-hist-fallback > img { width: 34px; height: 34px; object-fit: contain; display: block; }
+.bz-hist-who, .bz-hist-catname { margin-left: 0.4rem; font-size: 1.15rem; font-weight: 700; color: var(--bzag-text, var(--bz-accent)); overflow-wrap: anywhere; }
+
+.bz-hist-cats { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0 0.6rem 0.8rem; }
+.bz-hist-cats[hidden] { display: none; }
+/* Each kind is one regular hexagon, the same shape as the bots above. The box is square so
+   shapes.css draws it exactly; browse.js fitHexWord keeps it square when a word needs more room. */
+#bzPane .bz-hist-cat {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 !important;
+  border: 0;
+  background: #222;
+  color: #f2f2f2;
+  font: inherit;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+#bzPane .bz-hist-cat.bz-hist-all { font-size: 16px; font-weight: 700; }
+.bz-hist-all-word { white-space: nowrap; }
+#bzPane .bz-hist-cat:hover { background: #333; }
+#bzPane .bz-hist-cat.on { background: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
+#bzPane .bz-hist-cat:focus-visible { outline: none; background: #fff; color: #111; }
+
+.bz-hist-emoji { flex: 0 0 auto; align-self: center; width: 2rem; text-align: center; font-size: 1.6rem; line-height: 1; }
+.bz-hist-note { margin: 0 0 0.5rem; padding: 0.5rem 0.8rem; border-radius: 10px; background: #2a1c1c; color: #ffb4b4; font-size: 0.95rem; }
+/* A very long word (a file name, a link) wraps inside its row instead of running under the pin
+   and Open buttons on a phone. */
+#bzPane .ob-item-title, #bzPane .ob-item-sub { overflow-wrap: anywhere; }
+.ob-item.bz-pinned { border-color: color-mix(in srgb, var(--bz-accent) 55%, #242424); }
+/* The pin is an icon-only button: shapes.css clips it to a hexagon; this keeps it a big, clear target. */
+.ob-item .ob-item-tools button.bz-pin {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  /* A light edge (shapes.js draws it as a hexagon outline) so the unpinned pin reads as a button
+     on the dark card, not a faint grey patch. */
+  border: 2px solid #A8A8A8;
+  background: #2A2A2A;
+  color: #fff;
+}
+.ob-item .ob-item-tools button.bz-pin svg { width: 24px; height: 24px; fill: none; stroke: currentColor; }
+.ob-item .ob-item-tools button.bz-pin svg path { stroke-width: 2.2; }
+.ob-item .ob-item-tools button.bz-pin:hover, .ob-item .ob-item-tools button.bz-pin:focus-visible { background: #4a4a4a; border-color: #fff; outline: none; }
+/* Pinned reads at a glance: solid gold with a dark, filled pin, like the chosen "All" chip above. */
+.ob-item .ob-item-tools button.bz-pin[aria-pressed="true"] { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); }
+.ob-item .ob-item-tools button.bz-pin[aria-pressed="true"] svg { fill: currentColor; stroke: currentColor; }
+.ob-item .ob-item-tools button.bz-pin[aria-pressed="true"]:hover,
+.ob-item .ob-item-tools button.bz-pin[aria-pressed="true"]:focus-visible { background: #fff; border-color: #fff; color: #111; }
+.ob-item .ob-item-tools button.bz-pin:disabled { opacity: 0.5; cursor: wait; }
+.ob-item .ob-item-tools button.ob-go { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { #bzPane .bz-hist-bot { transition: none; } }

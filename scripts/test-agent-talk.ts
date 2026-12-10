@@ -982,6 +982,37 @@ const model = http.createServer((req, res) => {
     truthy(!(await call(bob,"GET","/api/buzzy/brain/agent/bzilla")).json.history.some((x:any)=>x.id===agentSession));
   });
 
+  await ok("a title given at creation follows the topic; only a rename keeps a name; a blank rename is refused", async () => {
+    try {
+      const made = await call(bob,"POST","/api/buzzy/sessions",{title:"Chat about the yellow kite",fresh:true});
+      eq([made.status,made.json.session?.title],[201,"Chat about the yellow kite"]);
+      const id = String(made.json.session.id);
+      const row = async () => (await call(bob,"GET","/api/buzzy/sessions")).json.sessions.find((x:any)=>x.id===id);
+      eq((await row()).titleCustom,false,"a title the app gives at creation is not a typed name");
+      const owner = String((await sql.query("SELECT user_id FROM buzzy_sessions WHERE id = $1", [id]))[0].user_id);
+      for (const [role,content] of [["user","Help me plan a kite day at the beach on Saturday"],["assistant","Saturday looks windy, good for kites."]]) {
+        await sql.query("INSERT INTO buzzy_chat_messages (user_id, role, content, session_id) VALUES ($1, $2, $3, $4)", [owner, role, content, id]);
+      }
+      const summaryAsk = (c: Call) => c.system.startsWith('Reply with ONLY a JSON object: {"title"');
+      const names = (title: string): Rule[] => [{when:summaryAsk,reply:say(JSON.stringify({title,summary:`Planning: ${title}`,category:"plans"}))}];
+      rules = names("Kite day at the beach");
+      eq((await call(bob,"POST",`/api/buzzy/sessions/${id}/summary`)).status,200);
+      const followed = await row();
+      eq([followed.title,followed.titleCustom],["Kite day at the beach",false],"the name follows the topic");
+      const renamed = await call(bob,"PATCH",`/api/buzzy/sessions/${id}`,{title:"My kite notes"});
+      eq([renamed.status,renamed.json.session?.title,renamed.json.session?.titleCustom],[200,"My kite notes",true]);
+      rules = names("Beach weather check");
+      await call(bob,"POST",`/api/buzzy/sessions/${id}/summary`);
+      eq((await row()).title,"My kite notes","a typed name stays");
+      const blank = await call(bob,"PATCH",`/api/buzzy/sessions/${id}`,{title:"   ",pinned:true});
+      eq([blank.status,blank.json.code],[400,"bad_request"]);
+      const kept = await row();
+      eq([kept.title,kept.pinned],["My kite notes",false],"a refused rename changes nothing, not even the pin beside it");
+    } finally {
+      rules = [];
+    }
+  });
+
   console.log("\nNext to the other tools\n");
 
   await ok("the retry without tools is only for a turn whose only tools were the asking: a document, browser or paper turn keeps its own", () => {

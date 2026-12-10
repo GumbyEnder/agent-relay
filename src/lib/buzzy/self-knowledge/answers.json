@@ -663,11 +663,15 @@
   {
     "id": "sk-031",
     "q": "What does the search bar search?",
-    "a": "Your own work: your documents, the skills listed under Experts and the recipes. A web address opens in the reader instead.",
+    "a": "Everything of yours: past conversations, documents and saved files, memory, the skills listed under Experts and the recipes. With a place open below it, such as History or Memory, the box names it (Search history) and that place's results come first. A web address opens in the reader instead.",
     "sources": [
       {
         "file": "public/buzzy/browse.js",
         "symbol": "/api/buzzy/search"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "TAB_PLACEHOLDERS"
       }
     ],
     "surfaces": [
@@ -861,7 +865,7 @@
   {
     "id": "sk-038",
     "q": "Where are my past conversations?",
-    "a": "Under History, in the row of places below the search bar. Open one to carry on where it stopped. New conversation is there too.",
+    "a": "Under History, in the row of places below the search bar. It shows one Zilla's conversations at a time, starting with the one you are using: press another Zilla at the top of the list to see theirs. The pin keeps a conversation at the top. When your conversations are of different kinds, the row of emoji under the Zillas shows one kind at a time. Open one to carry on where it stopped. New conversation is there too.",
     "sources": [
       {
         "file": "public/buzzy/talk.html",
@@ -869,7 +873,11 @@
       },
       {
         "file": "public/buzzy/browse.js",
-        "symbol": "Past conversations, newest first"
+        "symbol": "bz-hist-bots"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "Pin to the top"
       }
     ],
     "surfaces": [

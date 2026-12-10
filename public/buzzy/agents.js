@@ -275,6 +275,54 @@
   }
   function sizeOf(a) { return SIZES[a && a.size] || SIZES.m; }
 
+  // ── a picture that fills its box ─────────────────────────────────────────
+  // The Zilla pictures are 256 px squares with different see-through margins (the monkey's body
+  // sits low, the bunny's ears reach the top), so centring the whole file puts some of them "on
+  // the floor" of a button (owner, 2026-12-08). pic() centres what you can SEE instead: it scales
+  // the file so its opaque box fills the square and shifts that box to the middle. Every colour of
+  // a family has the same shape, so the table is per family: [x0, y0, x1, y1] in a 256 px file
+  // (measured from the alpha channel; scripts/test-zilla-fit.mjs keeps it honest). BeeZilla's face
+  // is the 128 px idle.gif, measured the same way.
+  var FIT = {
+    bee: [23, 45, 232, 246],
+    bull: [22, 73, 233, 246],
+    bunny: [23, 8, 232, 247],
+    frog: [15, 94, 241, 247],
+    monkey: [14, 79, 240, 246],
+  };
+  var FIT_BEE_FACE = [19, 18, 108, 108];
+  function fitBox(img) {
+    // BeeZilla's face (beeFace/beeStill mark their <img>) is the 128 px gif, whatever frame or
+    // mood the top-left face has swapped in; the table is by what the picture IS, not its src.
+    if (img.hasAttribute("data-bz-bee-face") || img.hasAttribute("data-bz-bee-still")) return { box: FIT_BEE_FACE, n: 128 };
+    var m = /^\/buzzy\/zillas\/([a-z]+)(?:-[a-z]+)?\.webp$/.exec(img.getAttribute("src") || "");
+    if (m && FIT[m[1]]) return { box: FIT[m[1]], n: 256 };
+    return null;
+  }
+  function fitPlace(img, s) {
+    var f = fitBox(img);
+    if (!f) { // a picture the person uploaded: the whole thing, contained, in the middle
+      img.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain";
+      return;
+    }
+    var b = f.box, k = s / Math.max(b[2] - b[0], b[3] - b[1]), d = f.n * k;
+    img.style.cssText = "position:absolute;width:" + d + "px;height:" + d + "px;left:" + (s / 2 - (b[0] + b[2]) / 2 * k) + "px;top:" + (s / 2 - (b[1] + b[3]) / 2 * k) + "px;max-width:none";
+  }
+  function pic(who, px) {
+    var a = typeof who === "string" ? byId(who) : who;
+    var s = Math.max(1, Math.round(+px) || 24);
+    var box = el("span", "bz-fitpic");
+    box.style.width = s + "px"; box.style.height = s + "px";
+    var img = el("img", "", { alt: "", draggable: "false" });
+    if (isBz(a) || who === "bzilla") beeStill(img); // idle.gif: its box never changes
+    else img.src = safeImage(a && a.image);
+    fitPlace(img, s);
+    // beeFace's set() may swap the picture later (syncBeeFaces); look again when the new one loads.
+    img.addEventListener("load", function () { fitPlace(img, s); });
+    box.appendChild(img);
+    return box;
+  }
+
   function rowFor(a, colony) {
     var li = el("li", "bzag-row" + (colony ? " in-colony" : ""));
     var set = isSet(a);
@@ -656,7 +704,7 @@
     var d = kind === "circle" ? '<circle cx="12" cy="12" r="8.5"/>'
       : kind === "square" ? '<rect x="4" y="4" width="16" height="16" rx="3.5"/>'
       : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="round"/>'
-      : '<path d="M12 2.6l8.2 4.7v9.4L12 21.4l-8.2-4.7V7.3z" stroke-linejoin="round"/>';
+      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="round"/>';
     w.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '">' + d + "</svg>";
     w.style.setProperty("--bc", color);
     return w;
@@ -900,10 +948,11 @@
     flip.addEventListener("click", function () { setView(!grouped); }); links.appendChild(flip);
     panelBody.appendChild(links);
   }
-  function showFolder(path) { brainShow(String(path || "")); }
-  function brainShow(path) {
-    if (window.BeeZillaBrain && window.BeeZillaBrain.show) { window.BeeZillaBrain.show(path); return; }
-    loadBrainKit().then(function () { if (window.BeeZillaBrain) window.BeeZillaBrain.show(path); });
+  // itemId (a search hit) is passed through to brain.js, which scrolls to it once the folder's items are painted.
+  function showFolder(path, itemId) { brainShow(String(path || ""), itemId ? String(itemId) : ""); }
+  function brainShow(path, itemId) {
+    if (window.BeeZillaBrain && window.BeeZillaBrain.show) { window.BeeZillaBrain.show(path, itemId); return; }
+    loadBrainKit().then(function () { if (window.BeeZillaBrain) window.BeeZillaBrain.show(path, itemId); });
   }
   // brain.js and brain.css: the Memory tab's explorer, loaded once for the whole document.
   var brainKit = null;
@@ -1885,7 +1934,9 @@
     // The panel (folders and History) and the Memory tab's way back in.
     panel: function (id) { openPanel(id || S.current || "bzilla"); },
     closePanel: closePanel,
-    showFolder: function (path) { showFolder(path, null, false); },
+    showFolder: function (path, itemId) { showFolder(path, itemId); },
+    // A picture that fills a box of px with the Zilla's visible shape centred (agent, id or "bzilla").
+    pic: pic,
     edit: function (id, opener) { var a = byId(id); if (a && !isBz(a)) editDialog(a, opener || null); },
     // Who the person is talking to and the folder in view, for the History tab's filter.
     focus: function () {
