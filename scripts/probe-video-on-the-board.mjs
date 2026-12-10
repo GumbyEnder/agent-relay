@@ -335,23 +335,59 @@ check("G. a line out of a video card makes a chat for that video", gAsks.length 
 await shot("G-line-out");
 
 // ── I. What DeepSeek's review found (each now holds) ─────────────────────────
-// I1. A late "done" from Talk's own check for the FIRST take never lands on the card's new take.
+// I1. A late "done" from Talk's own check for the FIRST take, arriving BEFORE the new
+// take's POST has returned (so the card has no new job id yet), never lands on the card.
 const foxChatId = (await askCards()).find((a) => a.q[0] === "make a video of a fox jumping into the snow").id;
 const jobA = polled.find((j) => j) && polled[polled.length - 1];
-const urlA = (await videoCards()).find((v) => v.id === fNew.id).src;
 before = clipLog().length;
+let heldPosts = 0;
+await page.route("**/api/buzzy/video", async (route) => {
+  if (route.request().method() !== "POST") return route.continue();
+  heldPosts += 1;
+  await new Promise((r) => setTimeout(r, 2500));   // keep the new job id out of the card
+  return route.continue();
+});
 await page.locator(`.wb-card[data-id="${foxChatId}"] .wb-ask-in`).fill("make it at night");
 await page.locator(`.wb-card[data-id="${foxChatId}"] .wb-ask-in`).press("Enter");
 await page.waitForFunction((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n && n.classList.contains("wb-s-running"); }, fNew.id, { timeout: 10000 }).catch(() => {});
-await page.waitForTimeout(1500);
-await page.evaluate(({ jobA, urlA }) => window.BeeZillaWhiteboard.current().flow({ kind: "output", id: "out:video:" + jobA, title: "clip-old.mp4", state: "done", url: String(urlA || "").split("#")[0], contentType: "video/mp4", detail: "" }), { jobA, urlA });
-await page.waitForTimeout(600);
+// The card is running with no job id: a late done for the previous take is not its to settle.
+await page.evaluate(({ jobA }) => window.BeeZillaWhiteboard.current().flow({ kind: "output", id: "out:video:" + jobA, title: "clip-old.mp4", state: "done", url: "/api/buzzy/assets/999999", contentType: "video/mp4", detail: "" }), { jobA });
+await page.waitForTimeout(400);
 const i1 = (await videoCards()).find((v) => v.id === fNew.id);
 const i1chat = (await askCards()).find((a) => a.id === foxChatId);
-check("I1. a late 'done' for the first take leaves the new take running", Boolean(jobA) && i1 && i1.running && /^Making it/.test(i1chat.a[i1chat.a.length - 1] || ""), JSON.stringify({ jobA, i1, a: i1chat && i1chat.a }));
+check("I1. a late 'done' that arrives before the new job id leaves the new take running", Boolean(jobA) && heldPosts === 1 && i1 && i1.running && !/999999/.test(String(i1.src || "")) && /^Making it/.test(i1chat.a[i1chat.a.length - 1] || ""), JSON.stringify({ jobA, heldPosts, i1, a: i1chat && i1chat.a }));
+await page.unroute("**/api/buzzy/video");
 check("I1. …and the new take still finishes", await waitVideoDone(fNew.id, 60000));
+const i1done = (await videoCards()).find((v) => v.id === fNew.id);
+check("I1. …and plays its own take, never the late one", i1done && !/999999/.test(String(i1done.src || "")), JSON.stringify(i1done));
 const i1after = (await askCards()).find((a) => a.id === foxChatId);
 check("I1. …each exchange says its own take is done", i1after.a.length === 2 && i1after.a.every((x) => /^Done/.test(x)), JSON.stringify(i1after.a));
+
+// I1b. The same race, deterministically: a card that already holds a job, "Make it again" with
+// the new POST held (so the card has no new job id), and the old take's done fired in that window.
+const i1bId = await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({
+  kind: "video", title: "A heron", body: "a heron standing in a pond", maker: true, exact: true,
+  flow: "out:video:clip-standin_hold", taskId: "clip-standin_hold", url: "/api/buzzy/assets/1", contentType: "video/mp4",
+}).id);
+await page.waitForTimeout(600);
+let heldB = 0;
+await page.route("**/api/buzzy/video", async (route) => {
+  if (route.request().method() !== "POST") return route.continue();
+  heldB += 1;
+  await new Promise((r) => setTimeout(r, 2500));
+  return route.continue();
+});
+await page.locator(`.wb-card[data-id="${i1bId}"] .wb-vgo`).click();
+await page.waitForTimeout(400);
+await page.evaluate(() => window.BeeZillaWhiteboard.current().flow({ kind: "output", id: "out:video:clip-standin_hold", title: "clip-old.mp4", state: "done", url: "/api/buzzy/assets/999999", contentType: "video/mp4", detail: "" }));
+await page.waitForTimeout(300);
+const i1b = await page.evaluate((id) => {
+  const n = document.querySelector(`.wb-card[data-id="${id}"]`);
+  const v = n && n.querySelector("video.wb-video");
+  return { running: !!n && n.classList.contains("wb-s-running"), src: v ? v.getAttribute("src") : null };
+}, i1bId);
+check("I1b. a late 'done' cannot land on a start with no new job id", heldB === 1 && i1b.running && !/999999/.test(String(i1b.src || "")), JSON.stringify({ heldB, i1b }));
+await page.unroute("**/api/buzzy/video");
 
 // I2. "At night, a fox crosses the road" is a new scene, not a change to the last one.
 before = clipLog().length;

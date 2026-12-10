@@ -5736,6 +5736,10 @@
     // keeps the finished file in the Library either way.
     var videoFollow = {};       // video card id → the job being followed to its end
     var videoAttempt = {};      // video card id → this page's start still waiting for its job id
+    // Video card id → the job id of the take on it before this start. Kept here, not only on the
+    // card, because a save/merge can replace the card object mid-start (the new take has no id
+    // yet, and a late step for the take before must not land on it — board review, #681).
+    var videoPrevJob = {};
     var videoGone = {};         // flow ids of Talk videos whose card was taken away (not put back)
     var VIDEO_MAKING = "Making it — it plays in the video card in a minute or two.";
     var VIDEO_DONE = "Done — it's playing in the video card.";
@@ -5848,6 +5852,11 @@
       if (v.url) { v.thumb = v.url; v.url = ""; }
       v.state = "running";
       v.err = "";
+      // The take before keeps its job id until this start returns with one of its own:
+      // a late "done" for the earlier take must not land on a take with no id yet
+      // (board review, #681).
+      v.prevTaskId = v.taskId || "";
+      videoPrevJob[v.id] = v.prevTaskId;
       v.taskId = "";
       v.body = scene;
       v.user = true;
@@ -5879,6 +5888,8 @@
             return;
           }
           cur.taskId = String(res.j.jobId);
+          cur.prevTaskId = "";
+          delete videoPrevJob[cur.id];
           if (chat) tagExchange(chat.id, cur.taskId);
           persist();
           followVideo(cur);
@@ -5931,7 +5942,18 @@
             }
             later(Date.now() - began < 5 * 60000 ? 6000 : 15000);
           })
-          .catch(function () { misses += 1; later(Math.min(60000, 8000 * misses)); });
+          .catch(function () {
+            // A dropped connection is waited out too, but the hour is the hour on this
+            // path as well: before, only the JSON success path checked it (#681 review).
+            var cur = current();
+            if (!cur) { stop(); return; }
+            if (Date.now() - began > 60 * 60000) {
+              stop();
+              videoFailed(cur, "The video is taking far longer than it should. If it finishes, it will be in your Library.", job);
+              return;
+            }
+            misses += 1; later(Math.min(60000, 8000 * misses));
+          });
       }
       later(3500);
     }
@@ -8373,7 +8395,13 @@
         // nothing, and a finished take is never put back to "still being made".
         var stepJob = /^out:video:(.+)$/.exec(fid);
         stepJob = stepJob ? stepJob[1] : "";
-        if (madeVideo && stepJob && c.taskId && stepJob !== c.taskId) return c;
+        // A step for another take than the one on the card changes nothing. While a start is in
+        // flight the card has no new job id yet, so EVERY video step is for a take that is over
+        // (the earlier id is kept for exactly this comparison — board review, #681). And a finished
+        // take is never put back to "still being made".
+        var knownJob = c.taskId || "";
+        var startingTake = !knownJob && !!videoPrevJob[c.id];
+        if (madeVideo && stepJob && (startingTake || (knownJob && stepJob !== knownJob))) return c;
         if (madeVideo && c.url && c.state !== "running" && step.state === "running") return c;
         if (step.title && !(c.user && step.kind === "agent") && !madeVideo) c.title = String(step.title).slice(0, 140);
         if (step.url) { c.url = String(step.url); if (madeVideo) c.thumb = ""; }
