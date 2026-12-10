@@ -1693,7 +1693,7 @@
          is read like an attached paper. No plus button (owner's reference A6b7ky7). -->
     <div class="composer-card talk-card" id="composerCard">
       <div class="talk-bar" id="talkBar">
-        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pause whenever you like; send when you're ready.">
+        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.">
           <svg class="tb-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
           <svg class="tb-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>
           <span class="tb-label">Talk to BeeZilla</span>
@@ -4387,24 +4387,36 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);
+        // CR-57 (owner's call, 2026-12-10): dictation stays tap-to-send. Pause
+        // ends the listen and KEEPS the words; it never sends. Say that, because
+        // "then pause" read as "pausing sends it".
         m.setAttribute("aria-label", voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho() : "Talk to " + talkWho());
         // The hover words name whoever you are talking to, in every state (an agent's too).
         m.title = voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho()
-          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
+          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
       }
       var s = document.getElementById("voiceStatus");
       if (s) {
+        // CR-53: what the last thing that happened SAID comes first. A note is
+        // the error a turn produced — a microphone that would not open, a
+        // transcriber that could not be reached, a clip too short to hear. It
+        // used to be read only when every state was idle, so anything holding
+        // voice.mic up painted "Listening — speak, then tap Send." over the error
+        // and the person never saw why nothing happened. Speaking still wins:
+        // the mic is off while the reply is read out.
         var msg = voice.speaking
           ? "Speaking — mic off until I finish. (Tap the mic to cut me off.)"
-          : voice.mic
-            ? "Listening — speak, then pause."
-            : voice.armed
-              ? "Paused — touch the page and I'll listen again."
-              : (voice.note || "");
+          : voice.note
+            ? voice.note
+            : voice.mic
+              ? "Listening — speak, then tap Send."
+              : voice.armed
+                ? "Paused — touch the page and I'll listen again."
+                : "";
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
       }
@@ -4460,6 +4472,27 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var mb = document.getElementById("micBtn");
       if (mb) mb.title = msg;
       paintVoice();
+    }
+
+    // CR-53: a listen session that cannot hear is over. The error IS the state
+    // ("tap the mic to try again"), so the session goes idle here — nothing
+    // re-arms onto the same failure every 400 ms, and the status line keeps the
+    // words instead of repainting "Listening — speak, then tap Send." over them.
+    function micErrorText(e) {
+      var name = (e && e.name) || "";
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        return "Microphone blocked — allow the mic for this site, then tap it again.";
+      }
+      return "Couldn't open the microphone" + (name ? " (" + name + ")" : "") + " — tap the mic to try again.";
+    }
+    function listenFailed(msg) {
+      voice.mic = false;
+      voice.paused = false;
+      voice.armed = false;
+      saveListenPref(false);
+      stopListening();
+      releaseMic();
+      stageNote(msg);
     }
 
     function voiceUnavailable() {
@@ -4586,10 +4619,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!keepClip) dropCapture();
         if (err === "not-allowed") {
           // A denied permission has no route around it.
-          stageNote("Microphone blocked — allow the mic for this site, then tap it again.");
-          voice.mic = false;
-          saveListenPref(false);
-          paintVoice();
+          listenFailed("Microphone blocked — allow the mic for this site, then tap it again.");
+        } else if (err === "audio-capture") {
+          // No device, or the operating system refused it: the same failure the
+          // capture path reports, said once (whichever fires first keeps its
+          // better wording — the capture's carries the DOMException's name).
+          listenFailed(voice.note || "Couldn't open the microphone — no microphone was found. Tap the mic to try again.");
         } else if (err === "service-not-allowed" || err === "network") {
           // Brave exposes SpeechRecognition but blocks Google's service, and a
           // blocked service hits Chrome the same way. Recording needs nothing
@@ -5595,17 +5630,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           paintVoice();
         })
         .catch(function (e) {
-          var name = (e && e.name) || "";
-          if (name === "NotAllowedError" || name === "SecurityError") {
-            stageNote("Microphone blocked — allow the mic for this site, then tap it again.");
-            voice.mic = false;
-            saveListenPref(false);
-          } else {
-            stageNote("Couldn't open the microphone" + (name ? " (" + name + ")" : "") + " — tap the mic to try again.");
-            releaseMic();
-            rearmListening();
-          }
-          paintVoice();
+          listenFailed(micErrorText(e));
         });
     }
 
@@ -5723,7 +5748,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           capState = { src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false, quietSince: 0 };
         })
-        .catch(function () {});
+        // CR-53: this used to be an empty catch, so a microphone that would not
+        // open (NotFoundError — no device; NotReadableError — held by another
+        // app) failed in total silence: no words, no error, and the recogniser's
+        // own window kept re-arming. Say it, and end the session.
+        .catch(function (e) { listenFailed(micErrorText(e)); });
     }
 
     // The clip as WAV, or null if nothing usable was captured (a failed mic, a
@@ -5865,13 +5894,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // cannot see the title of.
           var text = data && data.ok ? jobNameFix(brandName(data.text)).trim() : "";
           if (!text && fallback) text = fallback;
-          if (!text && (!data || !data.ok)) stageNote((data && data.error) || "Couldn't transcribe that — try again.");
-          else if (text) voice.note = "";
+          if (!text && (!data || !data.ok)) {
+            // CR-53: nothing was heard and no guess was kept, so there is
+            // nothing to send — the session ends on the error rather than
+            // repainting "Listening" over the server's own words.
+            listenFailed((data && data.error) || "Couldn't transcribe that — try again.");
+          } else if (text) voice.note = "";
           dictFinal(id, text);
           paintVoice();
         })
         .catch(function () {
-          if (!fallback) stageNote("Couldn't reach the transcriber — check the connection.");
+          if (!fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
           dictFinal(id, fallback || "");
           paintVoice();
         });
@@ -5885,6 +5918,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // sent with the turn; a typed turn sends the view as it is sent (whiteboard.js).
     function bzBoard() { return window.BeeZillaWhiteboard || null; }
     function bzSpeechHeard() {
+      // CR-53: words are being heard again, so the last failure's line is
+      // stale — the status goes back to the live state.
+      voice.note = "";
       var W = bzBoard();
       if (W && W.markSpeech) setTimeout(function () { try { W.markSpeech(); } catch (_) { /* the board's view is a help, never a gate */ } }, 0);
     }
