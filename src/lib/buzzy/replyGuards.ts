@@ -622,6 +622,21 @@ const ATTRIBUTION_PHRASE =
 const ATTRIBUTION_TO_FILE = new RegExp(`^${FILE_REFERENCE}`, "i");
 
 /**
+ * "according to the file/sheet/spreadsheet" — the file the paragraph already named.
+ *
+ * CR-41 pass 11 review (room 14905 §3): FILE_REFERENCE accepts a definite article, so
+ * `ATTRIBUTION_TO_FILE` read this as the file talking and did not veto it — but the
+ * credit test that follows asks ATTRIBUTED_TO_THEIR_FILE (possessives only) and
+ * REPORTS_THE_FILE (a verb), and this sentence has neither, so the paragraph's own row
+ * was rewritten. The article is safe HERE because the credit is already gated on the
+ * paragraph naming a file, and the nouns are the container words a named file wears.
+ * "the table" stays out (room 14107): a table is not a file the turn read, and the
+ * article on it is how a made-up price gets dressed up.
+ */
+const ATTRIBUTION_TO_THE_FILE =
+  /\baccording\s+to\s+(?:the|this|that|our)\s+(?:file|sheet|spreadsheet|csv|document|pdf|export)\b/i;
+
+/**
  * A speaker that is not the file, mid-sentence or at its start: "Kitco says", "Goldhub
  * reports", "the market gives". A sentence that reports ON the file has the file as its
  * subject ("quote.csv lists…", "the sheet shows…"), which is why a filename is excluded
@@ -632,7 +647,7 @@ const OUTWARD_SPEAKER =
 
 /**
  * A pronoun standing for the file the paragraph already named: "It lists the gold price
- * at $3,920.00", "They show …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
+ * at $3,920.00", "They show …", and (room 14905 §3) "This/That lists …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
  * reads ANY capitalised word before a reporting verb as a name, and "It" is one, so a
  * sentence continuing the file's own row was refused as if a website had said it.
  *
@@ -642,7 +657,7 @@ const OUTWARD_SPEAKER =
  * which is the same gate every other file-credit path goes through.
  */
 const PRONOUN_FILE_SUBJECT =
-  /(?<![\w.'-])(?:it|they)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
+  /(?<![\w.'-])(?:it|they|this|that|these|those)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
 
 /** Does this sentence attribute its number to somebody the turn did not read? */
 function attributesOutward(sentence: string): boolean {
@@ -962,7 +977,10 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
             // longer a reporting verb; a sentence keeps the paragraph's credit by naming
             // the file itself, or by reporting it (lists/says/shows…).
             const reportsTheFile =
-              !attributesOutward(piece) && (ATTRIBUTED_TO_THEIR_FILE.test(piece) || REPORTS_THE_FILE.test(piece));
+              !attributesOutward(piece) &&
+              (ATTRIBUTED_TO_THEIR_FILE.test(piece) ||
+                REPORTS_THE_FILE.test(piece) ||
+                ATTRIBUTION_TO_THE_FILE.test(piece));
             if (paragraphNamesFile && reportsTheFile && !claim.delta) continue;
             const base = claim.subjectFigure ?? carried;
             const provesBase = verified(base);

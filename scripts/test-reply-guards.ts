@@ -1051,6 +1051,35 @@ expect(
   "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
 );
 
+// CR-41 pass 11 review (room 14905 §3). The file the paragraph named keeps its credit
+// for "according to the file/sheet/spreadsheet" and for "This/That lists …" — the
+// credit is already gated on the paragraph naming a file, so these only say it again.
+for (const [label, body] of [
+  ["according to the file", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the file, the gold price is $3,920.00 per troy ounce."],
+  ["according to the sheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the sheet, the gold price is $3,920.00 per troy ounce."],
+  ["according to the spreadsheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the spreadsheet, the gold price is $3,920.00 per troy ounce."],
+  ["This lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. This lists the gold price at $3,920.00 per troy ounce as of today."],
+  ["That lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. That lists the gold price at $3,920.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `the named file keeps its credit: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+// …and it is still the OBJECT that decides. "the table" names no file the turn read,
+// and a sentence that hands the figure to Kitco still loses the paragraph's credit.
+for (const [label, body] of [
+  ["the table", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Per the table, the gold price is $3,795.00 per troy ounce as of today."],
+  ["according to Kitco", "Your quote.csv lists a 1 oz gold bar at $3,920.00. According to Kitco, the gold price is $3,795.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `no credit when the sentence hands it elsewhere: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }) === body,
+    false,
+  );
+}
+
 // The rule is not the phrase but its object: a sentence that hands the number to a
 // source the turn never read loses the file's credit however it words the handoff.
 for (const [label, body] of [
