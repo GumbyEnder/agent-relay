@@ -33,6 +33,7 @@
  */
 
 import type { Sql } from "@/lib/db";
+import { displayJobStatus } from "./jobLifecycle";
 import { searchTagged, type TaggedHit } from "./tags";
 
 /** Below this a "search" is a typo: the route answers 400, the tool refuses. */
@@ -132,7 +133,10 @@ export async function searchWork(sql: Sql, userId: string, opts: SearchWorkOptio
 
   const jobRows = typeFilter === "documents" ? [] : await sql`
       SELECT j.id, j.title, j.status, j.company_id, c.name AS company_name, j.updated_at,
-        COALESCE(j.data->>'problem', j.data->'slots'->>'challenge', '') AS snippet
+        COALESCE(j.data->>'problem', j.data->'slots'->>'challenge', '') AS snippet,
+        (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                  WHERE m.job_id = j.id AND m.user_id = j.user_id)
+         OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)) AS has_started
       FROM buzzy_jobs j
       LEFT JOIN buzzy_companies c ON c.id = j.company_id AND c.user_id = j.user_id
       WHERE j.user_id = ${userId}
@@ -197,7 +201,9 @@ export async function searchWork(sql: Sql, userId: string, opts: SearchWorkOptio
     jobs: jobRows.map((r) => ({
       id: String(r.id),
       title: String(r.title ?? ""),
-      status: r.status,
+      // Legacy 'Discovering' rows read as what their evidence says, never as
+      // the raw column (see displayJobStatus in jobLifecycle.ts).
+      status: displayJobStatus(r.status, r.has_started === true),
       companyId: typeof r.company_id === "string" ? r.company_id : null,
       companyName: typeof r.company_name === "string" ? r.company_name : null,
       snippet: typeof r.snippet === "string" ? r.snippet.slice(0, SEARCH_SNIPPET_MAX) : "",

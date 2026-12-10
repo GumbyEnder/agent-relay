@@ -63,6 +63,8 @@ const OTHER_JOB = `job_${run}_zebra`;
 const LEASE_SESSION = `sess_${run}_lease`;
 const OTHER_SESSION = `sess_${run}_zebra`;
 const LEASE_DOC = `doc_${run}_lease1`;
+const LEGACY_STARTED = `job_${run}_legacy1`;
+const LEGACY_EMPTY = `job_${run}_legacy2`;
 const OTHER_DOC = `doc_${run}_zebra1`;
 
 const OTHER_SECRET = "zebraphrase private: the other person's cafe lease notes";
@@ -197,6 +199,23 @@ async function main() {
     VALUES (${OTHER_JOB}, ${OTHER}, NULL, 'Zebraphrase plan', 'Not started', ${OTHER_CO},
             ${JSON.stringify({ problem: OTHER_SECRET, board: null })}::jsonb, now())
   `;
+  // Two rows that still carry the legacy 'Discovering' status: one had a turn
+  // (a message exists), one never began. The page must not print the word, and
+  // must not flatten both to the same label.
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${LEGACY_STARTED}, ${USER}, NULL, 'Legacy start with a turn', 'Discovering', ${CO},
+            ${JSON.stringify({ problem: "Legacy start marker" })}::jsonb, now())
+  `;
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${LEGACY_EMPTY}, ${USER}, NULL, 'Legacy start never begun', 'Discovering', ${CO},
+            ${JSON.stringify({ board: null })}::jsonb, now())
+  `;
+  await sql`
+    INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+    VALUES (${USER}, ${LEGACY_STARTED}, NULL, 'user', 'I want to review the legacy start marker.')
+  `;
 
   await sql`
     INSERT INTO buzzy_sessions (id, user_id, job_id, company_id, title, summary, updated_at)
@@ -282,6 +301,18 @@ async function main() {
     Object.keys(payload).join(","),
   );
   check("the route list stays at 25 per kind", (await searchWork(sql, USER, { query: "warehouse" })).jobs.length === SEARCH_HITS_PER_KIND);
+
+  // 6f2. a legacy 'Discovering' row never reaches the page as that word.
+  const legacy = await searchWork(sql, USER, { query: "Legacy start" });
+  const startedHit = legacy.jobs.find((j) => j.id === LEGACY_STARTED);
+  const emptyHit = legacy.jobs.find((j) => j.id === LEGACY_EMPTY);
+  check("a legacy start with a turn reads as In progress", startedHit?.status === "In progress", JSON.stringify(startedHit));
+  check("a legacy start that never began reads as Not started", emptyHit?.status === "Not started", JSON.stringify(emptyHit));
+  check("no hit says Discovering", legacy.jobs.every((j) => j.status !== "Discovering"), JSON.stringify(legacy.jobs.map((j) => j.status)));
+  const stored = (await sql`
+    SELECT id, status FROM buzzy_jobs WHERE id IN (${LEGACY_STARTED}, ${LEGACY_EMPTY}) ORDER BY id
+  `) as Array<{ id: string; status: string }>;
+  check("the stored column is left alone (display-only)", stored.length === 2 && stored.every((r) => r.status === "Discovering"), JSON.stringify(stored));
 
   // 6g. reading changes nothing.
   async function snapshot() {

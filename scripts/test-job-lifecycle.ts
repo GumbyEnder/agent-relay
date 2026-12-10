@@ -13,11 +13,13 @@
  *   7. the boot sweep in scripts/retention.mjs and the app's reap agree;
  *   8. a job carrying a filed paper is never reaped by either sweep — a document
  *      dropped with no job and no turn is a filed document, not an abandoned start.
+ *   9. a legacy 'Discovering' row is labelled from its own evidence on the way
+ *      out ('In progress' with a turn, 'Not started' without), never printed raw.
  *
  *   npx tsx scripts/test-job-lifecycle.ts
  */
 import { PGlite } from "@electric-sql/pglite";
-import { markJobStarted, reapAbandonedJobs } from "../src/lib/buzzy/jobLifecycle";
+import { displayJobStatus, markJobStarted, reapAbandonedJobs } from "../src/lib/buzzy/jobLifecycle";
 import { sweepAbandonedJobs } from "./retention.mjs";
 import type { Sql } from "../src/lib/db";
 
@@ -29,6 +31,12 @@ function check(name: string, cond: unknown, detail = "") {
 }
 
 async function main() {
+  // ── 9. the label a legacy row is allowed to carry ─────────────────────
+  check("legacy 'Discovering' with a turn reads as 'In progress'", displayJobStatus("Discovering", true) === "In progress");
+  check("legacy 'Discovering' with nothing reads as 'Not started'", displayJobStatus("Discovering", false) === "Not started");
+  check("a real status passes through untouched", displayJobStatus("Draft ready", false) === "Draft ready");
+  check("no stored status reads as 'Not started'", displayJobStatus(null, false) === "Not started");
+
   const db = new PGlite();
   const run = async (parts: TemplateStringsArray, ...values: unknown[]) => {
     let text = parts[0] ?? "";
