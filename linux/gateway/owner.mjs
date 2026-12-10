@@ -405,7 +405,7 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     // Event names are fixed labels from the gateway. Admit only known metadata
     // so a request body, user agent, header, or credential never enters this log.
     const name = String(event).toLowerCase().replace(/[ _]+/g, "-");
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(name)) {
+    if (!/^[a-z][a-z0-9.-]{0,63}$/.test(name)) {
       throw new Error("Use a fixed event name when recording a BeeZilla audit entry.");
     }
     const entry = { ts: new Date(now()).toISOString(), event: name };
@@ -416,7 +416,7 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
 
     const failedSignIn = ["sign-in-failed", "signin-failed", "login-failed"].includes(name)
       || ((name === "sign-in" || name === "signin") && entry.ok === false);
-    const summary = failedSignIn ? "sign-in failed for " + (entry.ip ?? "unknown IP") : name.replaceAll("-", " ");
+    const summary = failedSignIn ? "sign-in failed for " + (entry.ip ?? "unknown IP") : name.replace(/[.-]/g, " ");
     log("beezilla-gateway: " + summary);
 
     // O_APPEND and one write keep concurrent CLI/service entries together

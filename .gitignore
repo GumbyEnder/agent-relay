@@ -23,3 +23,6 @@ dist-desktop/
 
 # test outputs
 fixtures/results/
+/linux/stage/
+/dist-linux/
+/linux/.cache/

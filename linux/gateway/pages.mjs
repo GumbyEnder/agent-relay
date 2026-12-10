@@ -15,6 +15,7 @@ body{margin:0;min-height:100svh;display:grid;place-items:center;padding:1rem;bac
 main{width:min(100%,28rem);min-width:0;padding:clamp(1rem,5vw,2rem);border:1px solid #323232;border-radius:1rem;background:#141414;overflow-wrap:anywhere}
 h1{margin:.75rem 0 .5rem;font-size:1.65rem;line-height:1.2}
 p{margin:.75rem 0;color:#d0d0d0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
 label{display:block;margin:.85rem 0 .25rem;font-weight:600}
 input:not([type=hidden]),button{width:100%;min-height:2.75rem;border-radius:.5rem;padding:.55rem .7rem;font:inherit}
 input:not([type=hidden]){background:#0A0A0A;color:inherit;border:1px solid #737373}
@@ -22,12 +23,13 @@ button{margin-top:1rem;border:0;background:#FFC107;color:#0A0A0A;font-weight:700
 :focus-visible{outline:2px solid #FFC107;outline-offset:3px}
 .error{color:#ffb1b1}`;
 
-function page(title, content) {
+function page(title, content, refreshSeconds) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  ${Number.isInteger(refreshSeconds) && refreshSeconds > 0 ? `<meta http-equiv="refresh" content="${refreshSeconds}">` : ""}
   <title>${html(title)} · BeeZilla</title>
   <style>${style}</style>
 </head>
@@ -44,12 +46,17 @@ function page(title, content) {
 // A hidden username lets password managers associate both forms with one login.
 const username = '<input type="hidden" name="username" value="owner" autocomplete="username">';
 const errorText = (error) => `<p id="error" class="error" role="alert" aria-live="assertive"${error ? "" : " hidden"}>${html(error)}</p>`;
+function retryText(seconds) {
+  const retry = Number.isFinite(seconds) ? Math.ceil(seconds) : 0;
+  return retry > 0 ? `<p role="status">Try again in ${retry} ${retry === 1 ? "second" : "seconds"}.</p>` : "";
+}
 
-export function setupPage({ error, codeHint, fingerprint } = {}) {
+export function setupPage({ error, codeHint, fingerprint, retryAfterSec } = {}) {
   return page("Set up BeeZilla", `<p>Run <code>sudo beezilla setup</code> on the server, or look in the service log.</p>
     ${codeHint ? `<p>${html(codeHint)}</p>` : ""}
     ${fingerprint ? `<p>Server certificate fingerprint <code>${html(fingerprint)}</code></p>` : ""}
     ${errorText(error)}
+    ${retryText(retryAfterSec)}
     <form method="post" action="/_bz/setup">
       ${username}
       <label for="code">Setup code</label>
@@ -58,13 +65,13 @@ export function setupPage({ error, codeHint, fingerprint } = {}) {
       <p id="password-hint">Use at least 15 characters. This password is only for this server.</p>
       <input id="password" type="password" name="password" autocomplete="new-password" aria-describedby="password-hint" required>
       <button type="submit">Create owner</button>
-    </form>`);
+    </form>
+    <script src="/_bz/static/setup.js" defer></script>`);
 }
 
 export function loginPage({ error, next, retryAfterSec } = {}) {
-  const retry = Number.isFinite(retryAfterSec) ? Math.ceil(retryAfterSec) : 0;
   return page("Sign in", `${errorText(error)}
-    ${retry > 0 ? `<p role="status">Try again in ${retry} ${retry === 1 ? "second" : "seconds"}.</p>` : ""}
+    ${retryText(retryAfterSec)}
     <form method="post" action="/_bz/login">
       ${username}
       <input type="hidden" name="next" value="${html(safeNext(next))}">
@@ -74,7 +81,15 @@ export function loginPage({ error, next, retryAfterSec } = {}) {
     </form>`);
 }
 
-export function messagePage({ title, body, status } = {}) {
+export function messagePage({ title, body, status, refreshSeconds } = {}) {
   const heading = title || (status === 404 ? "Page not found" : "BeeZilla");
-  return page(heading, `<p>${html(body)}</p>`);
+  return page(heading, `<p>${html(body)}</p>`, refreshSeconds);
+}
+
+export function connectPage(body) {
+  return page("Connect BeeZilla", `<p>${html(body)}</p><script src="/_bz/static/connect.js" defer></script>`);
+}
+
+export function logsPage(lines) {
+  return page("BeeZilla logs", `<pre>${html(lines)}</pre>`);
 }
