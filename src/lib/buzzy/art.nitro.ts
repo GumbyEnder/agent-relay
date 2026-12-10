@@ -18,7 +18,7 @@ import { defineEventHandler, getMethod, setResponseStatus } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { checkQuota, recordUsage } from "./entitlements";
-import { artConfigured, generateImage, storeImage, imageModel } from "./art";
+import { ASPECTS, artConfigured, generateImage, imageModel, imageModels, imageSize, isAspect, pickImageModel, storeImage } from "./art";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -48,6 +48,11 @@ export default defineEventHandler(async (event) => {
   const qs = fullPath.includes("?") ? fullPath.slice(fullPath.indexOf("?") + 1) : "";
   const params = new URLSearchParams(qs);
   const sql = await getSql();
+
+  if (method === "GET" && params.has("models")) {
+    // The picture card's choices (whiteboard.js): which models, which proportions.
+    return json(200, { ok: true, configured: artConfigured(), models: imageModels(), aspects: ASPECTS });
+  }
 
   if (method === "GET") {
     const jobId = params.get("job");
@@ -182,6 +187,36 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // A picture on the board changed in words (owner, 2026-12-08: "When you click on edit, it'll give
+  // you a text field to edit the image. Along with a model selector … the proportions you want").
+  // The picture itself is the reference; "keep" keeps its own shape.
+  let keepRatio: number | undefined;
+  if (action === "change") {
+    const fromUrl = typeof body.url === "string" ? /\/api\/buzzy\/assets\/(\d{1,12})(?:[/?#]|$)/.exec(body.url) : null;
+    const imageId = Number(body.imageId ?? (fromUrl ? fromUrl[1] : NaN));
+    const instruction = typeof body.instruction === "string" ? body.instruction.trim().slice(0, 1000) : "";
+    if (!Number.isFinite(imageId) || imageId <= 0) return json(400, { error: "Which picture? Send its imageId.", code: "bad_request" });
+    if (!instruction) return json(400, { error: "Say how the picture should change.", code: "bad_request" });
+    const rows = await sql`
+      SELECT body, content_type FROM buzzy_assets
+      WHERE id = ${imageId} AND user_id = ${user.id} LIMIT 1`;
+    if (!rows.length) return json(404, { error: "That picture isn't in your Library.", code: "not_found" });
+    const row = rows[0] as { body: Uint8Array | Buffer; content_type: string | null };
+    const type = String(row.content_type || "");
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(type)) return json(400, { error: "That file isn't a picture BeeZilla can change.", code: "not_a_picture" });
+    const raw = Buffer.from(row.body);
+    if (raw.byteLength > 12 * 1024 * 1024) return json(413, { error: "That picture is too big to change (over 12 MB).", code: "too_big" });
+    if (!isAspect(body.aspect) || body.aspect === "keep") {
+      const size = imageSize(raw);
+      if (size && size.w > 0 && size.h > 0) keepRatio = size.w / size.h;
+      body.aspect = "keep";
+    }
+    body.prompt =
+      `${instruction}\n\nThe attached image is the person's own picture. Change it as asked and keep everything else ` +
+      "as it is — the same subject, layout, colours, light and style — unless the words ask for more.";
+    body.refs = [`data:${type};base64,${raw.toString("base64")}`];
+  }
+
   // Region edit. "Make the coat red" on a finished picture used to mean re-rolling
   // the whole image and hoping the rest survived. A mask turns it into a change to
   // one part of the picture the owner actually chose, and the reference is the
@@ -278,10 +313,16 @@ export default defineEventHandler(async (event) => {
       }
     } catch { /* a reference that cannot be stored must not block the render */ }
   }
-  const made = await generateImage(prompt, { referenceImages: refs });
+  const chosenModel = pickImageModel(body.model);
+  const made = await generateImage(prompt, {
+    referenceImages: refs,
+    model: chosenModel,
+    aspect: isAspect(body.aspect) ? body.aspect : undefined,
+    ratio: keepRatio,
+  });
   await recordUsage({
     userId: user.id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
-    status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
+    status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: chosenModel,
   }).catch(() => {});
 
   if (!made.ok || !made.bytes) {

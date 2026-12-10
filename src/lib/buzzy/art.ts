@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
 import { hostBlocked } from "./website";
+import { traceModel } from "./turnTrace";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
@@ -26,6 +27,160 @@ export function imageModel(): string {
   return IMAGE_MODEL;
 }
 
+// ── Picture models and proportions (owner, 2026-12-08: "a model selector allowing you to choose
+// what sort of edit you want, the proportions you want, 1:1, 16:9") ──────────────────────────
+
+/** One picture model the person may choose, and what it is good at. */
+export interface ImageModelChoice {
+  id: string;
+  label: string;
+  note: string;
+}
+
+/** The proportions offered. "keep" = the picture's own shape (a new picture: square). */
+export const ASPECTS = ["keep", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"] as const;
+export type Aspect = (typeof ASPECTS)[number];
+
+export function isAspect(v: unknown): v is Aspect {
+  return typeof v === "string" && (ASPECTS as readonly string[]).includes(v);
+}
+
+/** "google/gemini-3-pro-image" → "Gemini 3 Pro Image". */
+export function modelWords(id: string): string {
+  const name = String(id || "").split("/").pop() || String(id || "");
+  return name
+    .replace(/[-_]+/g, " ")
+    .replace(/\b(gpt|glm|flux|sdxl|sd)\b/gi, (m) => m.toUpperCase())
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase())
+    .trim() || "Picture model";
+}
+
+/** What a model is good at, when its family is known; the person sees it under the name. */
+function noteFor(id: string): string {
+  const m = id.toLowerCase();
+  if (/gemini|nano.?banana/.test(m)) return "Keeps your picture and changes just what you say";
+  if (/gpt|openai|dall/.test(m)) return "Follows long, detailed instructions";
+  if (/flux.*kontext|kontext/.test(m)) return "Careful edits that keep the rest exactly";
+  if (/flux/.test(m)) return "Photographic detail and texture";
+  if (/seedream|seededit/.test(m)) return "Bold restyles and new scenes";
+  if (/recraft/.test(m)) return "Clean design, logos and vector looks";
+  if (/ideogram/.test(m)) return "Words and lettering inside the picture";
+  return "BeeZilla's picture maker";
+}
+
+/**
+ * The picture models offered on this deployment. BZ_IMAGE_MODELS lists them
+ * ([{ "model": "…", "label": "…", "note": "…" }], at most 8); without it, the one picture
+ * model BeeZilla is set up with. Only a listed model is ever sent to the provider.
+ */
+export function imageModels(): ImageModelChoice[] {
+  const out: ImageModelChoice[] = [];
+  const raw = env("BZ_IMAGE_MODELS");
+  if (raw) {
+    try {
+      const list = JSON.parse(raw) as unknown;
+      if (Array.isArray(list)) {
+        for (const x of list.slice(0, 8)) {
+          const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+          const id = String(o.model ?? o.id ?? "").trim().slice(0, 120);
+          if (!id || !/^[A-Za-z0-9._:/@-]+$/.test(id) || out.some((m) => m.id === id)) continue;
+          out.push({
+            id,
+            label: String(o.label ?? "").trim().slice(0, 60) || modelWords(id),
+            note: String(o.note ?? "").trim().slice(0, 120) || noteFor(id),
+          });
+        }
+      }
+    } catch {
+      console.warn("[buzzy/art] BZ_IMAGE_MODELS is not valid JSON — offering the one picture model");
+    }
+  }
+  if (!out.length) out.push({ id: IMAGE_MODEL, label: modelWords(IMAGE_MODEL), note: noteFor(IMAGE_MODEL) });
+  return out;
+}
+
+/** A model the person chose, if it is one offered here; otherwise the default. */
+export function pickImageModel(asked: unknown): string {
+  const id = typeof asked === "string" ? asked.trim() : "";
+  const list = imageModels();
+  return list.find((m) => m.id === id)?.id ?? list[0]!.id;
+}
+
+/** Width over height of an aspect like "16:9". */
+export function ratioOf(aspect: string): number | null {
+  const m = /^(\d{1,2}):(\d{1,2})$/.exec(aspect);
+  if (!m) return null;
+  const w = Number(m[1]), h = Number(m[2]);
+  return w > 0 && h > 0 ? w / h : null;
+}
+
+/** A picture's size, read from its first bytes (PNG, JPEG, GIF, WebP). Null when it can't be read. */
+export function imageSize(buf: Buffer): { w: number; h: number } | null {
+  try {
+    if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    if (buf.length > 10 && buf.toString("ascii", 0, 3) === "GIF") return { w: buf.readUInt16LE(6), h: buf.readUInt16LE(8) };
+    if (buf.length > 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+      const kind = buf.toString("ascii", 12, 16);
+      if (kind === "VP8X") return { w: 1 + buf.readUIntLE(24, 3), h: 1 + buf.readUIntLE(27, 3) };
+      if (kind === "VP8 ") return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff };
+      if (kind === "VP8L") { const b = buf.readUInt32LE(21); return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }; }
+    }
+    if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) { i++; continue; }
+        const marker = buf[i + 1]!;
+        const len = buf.readUInt16BE(i + 2);
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { w: buf.readUInt16BE(i + 7), h: buf.readUInt16BE(i + 5) };
+        }
+        i += 2 + len;
+      }
+    }
+  } catch { /* unreadable: no size */ }
+  return null;
+}
+
+/**
+ * The picture trimmed from its centre to the asked shape, when the model sent another shape back
+ * (some ignore the ratio: Google's own forum reports it for Gemini). A picture already within 2% of
+ * the shape, or one that can't be decoded (not PNG or JPEG), comes back as it was.
+ */
+export async function fitAspect(bytes: Buffer, contentType: string, ratio: number | null): Promise<{ bytes: Buffer; contentType: string; trimmed: boolean }> {
+  const same = { bytes, contentType, trimmed: false };
+  if (!ratio) return same;
+  const size = imageSize(bytes);
+  if (!size || !size.w || !size.h) return same;
+  const now = size.w / size.h;
+  if (Math.abs(now - ratio) / ratio <= 0.02) return same;
+  const w = now > ratio ? Math.max(1, Math.round(size.h * ratio)) : size.w;
+  const h = now > ratio ? size.h : Math.max(1, Math.round(size.w / ratio));
+  const x0 = Math.floor((size.w - w) / 2), y0 = Math.floor((size.h - h) / 2);
+  try {
+    const isPng = bytes.readUInt32BE(0) === 0x89504e47;
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+    if (!isPng && !isJpeg) return same;
+    const { PNG } = await import("pngjs");
+    let data: Buffer, width: number;
+    if (isPng) {
+      const png = PNG.sync.read(bytes);
+      data = png.data; width = png.width;
+    } else {
+      const jpeg = (await import("jpeg-js")).default;
+      const raw = jpeg.decode(bytes, { useTArray: true, maxMemoryUsageInMB: 512 });
+      data = Buffer.from(raw.data); width = raw.width;
+    }
+    const out = new PNG({ width: w, height: h });
+    for (let y = 0; y < h; y++) {
+      const from = ((y0 + y) * width + x0) * 4;
+      data.copy(out.data, y * w * 4, from, from + w * 4);
+    }
+    return { bytes: PNG.sync.write(out), contentType: "image/png", trimmed: true };
+  } catch {
+    return same;
+  }
+}
+
 export interface ArtResult {
   ok: boolean;
   bytes?: Buffer;
@@ -36,9 +191,50 @@ export interface ArtResult {
   model?: string;
 }
 
+/** What a picture is made with: references (data URLs), the model, and the shape. */
+export interface ImageOptions {
+  referenceImages?: string[];
+  /** One of imageModels(); anything else is the default model. */
+  model?: string;
+  /** "16:9" and the like; "keep" or nothing leaves the shape to the model. */
+  aspect?: string;
+  /** An exact width-over-height to trim to (a picture keeping its own shape), when no named aspect fits it. */
+  ratio?: number;
+}
+
+/** The offered aspect nearest a width-over-height, when one is within 3% of it. */
+export function nearestAspect(ratio: number): Aspect | null {
+  let best: Aspect | null = null, gap = Infinity;
+  for (const a of ASPECTS) {
+    const r = ratioOf(a);
+    if (!r) continue;
+    const d = Math.abs(r - ratio) / ratio;
+    if (d < gap) { gap = d; best = a; }
+  }
+  return gap <= 0.03 ? best : null;
+}
+
 /** Turn a board or a prompt into one image. */
-export async function generateImage(prompt: string, opts?: { referenceImages?: string[] }): Promise<ArtResult> {
+export async function generateImage(prompt: string, opts?: ImageOptions): Promise<ArtResult> {
+  const model = pickImageModel(opts?.model);
+  // The "How it works" box (turnTrace.ts): making a picture is a model call too.
+  const span = traceModel({ model, url: `${BASE_URL}/chat/completions`, purpose: "make a picture" });
+  const out = await generateImageOnce(prompt, { ...opts, model });
+  if (out.ok) span.done(`Made a picture (${out.contentType || "image"}, ${Math.round((out.bytes?.byteLength ?? 0) / 1024).toLocaleString("en-US")} KB)`, { served: out.model });
+  else span.fail(String(out.error || out.code || "No picture came back").slice(0, 200));
+  return out;
+}
+
+async function generateImageOnce(prompt: string, opts: ImageOptions & { model: string }): Promise<ArtResult> {
   const started = Date.now();
+  const model = opts.model;
+  // The shape goes to the model two ways: in words (every picture model reads them) and as
+  // OpenRouter's image_config (the Gemini picture models read it). A provider that refuses the
+  // field gets the call again without it.
+  const named = opts.aspect && opts.aspect !== "keep" ? opts.aspect : opts.ratio ? nearestAspect(opts.ratio) : null;
+  const ratio = named ? ratioOf(named) : opts.ratio && opts.ratio > 0 ? opts.ratio : null;
+  if (named) prompt = `${prompt}\n\nMake the picture ${named} (width:height).`;
+  else if (ratio) prompt = `${prompt}\n\nKeep the picture's own shape (${ratio.toFixed(2)} times as wide as it is tall).`;
   if (!API_KEY) return { ok: false, code: "not_configured", error: "BZ_CHAT_KEY is not set" };
 
   // Board references arrive as data URLs; the provider accepts them inline, so the
@@ -50,18 +246,24 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
     }
   }
 
+  const ask = (withShape: boolean) => fetch(`${BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${API_KEY}` },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content }],
+      modalities: ["image", "text"],
+      ...(withShape && named ? { image_config: { aspect_ratio: named } } : {}),
+    }),
+    signal: AbortSignal.timeout(180_000),
+  });
   let res: Response;
   try {
-    res = await fetch(`${BASE_URL}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${API_KEY}` },
-      body: JSON.stringify({
-        model: IMAGE_MODEL,
-        messages: [{ role: "user", content }],
-        modalities: ["image", "text"],
-      }),
-      signal: AbortSignal.timeout(180_000),
-    });
+    res = await ask(true);
+    if (named && (res.status === 400 || res.status === 422)) {
+      await res.text().catch(() => "");
+      res = await ask(false);
+    }
   } catch (err) {
     return {
       ok: false,
@@ -106,7 +308,8 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
     if (!bytes.byteLength) {
       return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
     }
-    return { ok: true, bytes, contentType: inline[1]!, ms: Date.now() - started, model: IMAGE_MODEL };
+    const fitted = await fitAspect(bytes, inline[1]!, ratio);
+    return { ok: true, bytes: fitted.bytes, contentType: fitted.contentType, ms: Date.now() - started, model };
   }
 
   // Not every deployment inlines the bytes. A signed or plain https URL is just
@@ -114,7 +317,11 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
   // Library must hold the bytes, not a link that dies tomorrow.
   if (/^https?:\/\//i.test(picked.url)) {
     const got = await fetchImageUrl(picked.url, started);
-    return got;
+    if (got.ok && got.bytes && ratio) {
+      const fitted = await fitAspect(got.bytes, got.contentType || "image/png", ratio);
+      return { ...got, bytes: fitted.bytes, contentType: fitted.contentType, model };
+    }
+    return got.ok ? { ...got, model } : got;
   }
 
   return {

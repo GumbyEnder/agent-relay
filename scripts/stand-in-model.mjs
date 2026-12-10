@@ -20,6 +20,8 @@
 //
 // usage: node scripts/stand-in-model.mjs [--port 8246] [--delay 3500]
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import pngjs from "pngjs";
 
 const num = (flag, env, fallback) => {
   const i = process.argv.indexOf(flag);
@@ -87,10 +89,37 @@ function remember(messages) {
   if (seen.length > 50) seen.splice(0, seen.length - 50);
 }
 
+// The picture maker (art.ts asks with modalities ["image", …]): a square picture, its colour from the
+// words, always 200 x 200 whatever shape was asked — so a probe sees BeeZilla trim it to the shape
+// (probe-see-how-it-works.mjs). What was asked is kept for GET /images.
+const images = [];
+function pictureFor(body) {
+  const text = (body.messages || []).map(contentOf).join(" ");
+  const refs = (body.messages || []).flatMap((m) => (Array.isArray(m?.content) ? m.content : [])).filter((p) => p && p.type === "image_url").length;
+  images.push({ at: Date.now(), model: body.model || "", aspect: body.image_config?.aspect_ratio || "", refs, words: text.slice(0, 300) });
+  if (images.length > 50) images.splice(0, images.length - 50);
+  const h = createHash("sha1").update(text).digest();
+  const png = new pngjs.PNG({ width: 200, height: 200 });
+  for (let i = 0; i < 200 * 200; i++) {
+    const x = i % 200, y = Math.floor(i / 200);
+    const edge = x < 6 || y < 6 || x > 193 || y > 193;
+    png.data[i * 4] = edge ? 255 : h[0];
+    png.data[i * 4 + 1] = edge ? 193 : h[1];
+    png.data[i * 4 + 2] = edge ? 7 : h[2];
+    png.data[i * 4 + 3] = 255;
+  }
+  return "data:image/png;base64," + pngjs.PNG.sync.write(png).toString("base64");
+}
+
 const server = createServer((req, res) => {
   if (req.method === "GET" && /\/models$/.test(req.url || "")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "stand-in", object: "model" }] }));
+    return;
+  }
+  if (req.method === "GET" && /\/images$/.test(req.url || "")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(images));
     return;
   }
   if (req.method === "GET" && /\/last$/.test(req.url || "")) {
@@ -108,6 +137,18 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     let body = {};
     try { body = JSON.parse(raw); } catch { body = {}; }
+    if (Array.isArray(body.modalities) && body.modalities.includes("image")) {
+      const url = pictureFor(body);
+      console.log(`[stand-in] picture ${body.model || "?"} ${body.image_config?.aspect_ratio || "(no shape)"}`);
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          id: "stand-in", object: "chat.completion", model: body.model || "stand-in",
+          choices: [{ index: 0, message: { role: "assistant", content: "Here it is.", images: [{ type: "image_url", image_url: { url } }] }, finish_reason: "stop" }],
+        }));
+      }, DELAY);
+      return;
+    }
     if (body.messages) remember(body.messages);
     const reply = replyTo(body.messages, body.tools);
     const text = reply.content || "";

@@ -42,6 +42,10 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |
 | **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
+| **Chat card** | The card on the Idea Board that holds the chat with BeeZilla (id `chat`) | "conversation card", "Conversation" in UI copy |
+| **How it works box** | The small card beside the Chat card that draws each command's real steps and model calls (`turnTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
+| **inference** | One call to an AI model: drawn as a blue striped line from the model into the step it answered | "LLM call", "completion" in UI copy |
+| **the BeeZilla folder** | Documents › BeeZilla in the BeeZilla app on a computer: everything BeeZilla keeps, as files laid out like Memory (`localFolder.ts`) | "export", "mirror", "cache" in UI copy |
 | **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |
 | **Push to the cloud** | What the person chooses, item by item and with a yes, to put something made on the computer into their cloud account | "upload", "sync", "backup" in UI copy |
 | **link a computer** | Connect the BeeZilla app on a computer to an account: a code shown on the computer, a yes on the website | "pair", "register a device" |

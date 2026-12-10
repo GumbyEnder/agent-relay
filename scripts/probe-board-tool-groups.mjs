@@ -5,7 +5,7 @@
 // create an image" — and: "They position all 4 images together and they say, okay, I'd like
 // you to make that into one bigger image").
 //
-//   A. the rail: seven group buttons, every one inside the window at 1280×620 (his main zoom),
+//   A. the rail: eight group buttons, every one inside the window at 1280×620 (his main zoom),
 //      1366×768 and 1920×1080; on a window too short for one column, two columns
 //   B. each group's options: the right names, all on screen; a click elsewhere leaves them open;
 //      Esc, their X, the group's button again and a choice close them; after an option done at
@@ -157,9 +157,11 @@ const rail = () => page.evaluate(() => [...document.querySelectorAll(".wb-toolba
 }));
 let r0 = await rail();
 // Chat and writing comes third, on C (owner, 2026-12-07: "just under that as chat … just have it with C").
-check("seven group buttons: Select, Move the board, Chat and writing, Agent, Draw, Video, Attach", r0.map((b) => b.g).join() === "select,hand,chat,agent,draw,video,upload", r0.map((b) => b.g).join());
-check("their letters are V, H, C, A, D, F, U", r0.map((b) => b.key).join() === "V,H,C,A,D,F,U", r0.map((b) => b.key).join());
-check("each group with more tools says so (a menu); Attach opens its card", r0.every((b) => b.popup === (b.g === "upload" ? "dialog" : "menu")), r0.map((b) => b.popup).join());
+// Image (I) came last (owner, 2026-12-08: "You need to be able to have an image section"): a tool of
+// its own, so pressing it takes it up with no list beside the rail.
+check("eight group buttons: Select, Move the board, Chat and writing, Agent, Draw, Video, Attach, Image", r0.map((b) => b.g).join() === "select,hand,chat,agent,draw,video,upload,image", r0.map((b) => b.g).join());
+check("their letters are V, H, C, A, D, F, U, I", r0.map((b) => b.key).join() === "V,H,C,A,D,F,U,I", r0.map((b) => b.key).join());
+check("each group with more tools says so (a menu); Attach opens its card; Image is a tool", r0.every((b) => b.popup === (b.g === "upload" ? "dialog" : b.g === "image" ? null : "menu")), r0.map((b) => b.popup).join());
 for (const [w, h] of [[1280, 620], [1366, 768], [1920, 1080], [1280, 470]]) {
   await page.setViewportSize({ width: w, height: h });
   await page.waitForTimeout(400);

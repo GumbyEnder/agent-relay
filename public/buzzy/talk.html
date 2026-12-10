@@ -1611,6 +1611,7 @@
   <link rel="stylesheet" href="/buzzy/voice-stage.css" />
   <link rel="stylesheet" href="/buzzy/whiteboard.css" />
   <link rel="stylesheet" href="/buzzy/board-nodes.css" />
+  <link rel="stylesheet" href="/buzzy/board-trace.css" />
   <link rel="stylesheet" href="/buzzy/calm.css" />
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
@@ -6581,6 +6582,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 metrics.spoken = true;
               }
             }
+          } else if (ev === "trace") {
+            // The "How it works" box: each step of this turn and each model it calls, as it happens.
+            if (current() && window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             // The live whiteboard: agent.md, each skill, each output, as it happens —
             // on this turn's own board only.
@@ -6700,6 +6704,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               mountLiveBubble(liveBubble);
             }
             liveBubble.textContent = liveText;
+          } else if (ev === "trace") {
+            if (current() && window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
@@ -9217,6 +9223,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/page-share.js"></script>
 <script src="/buzzy/waveform.js"></script>
 <script src="/buzzy/orchestration.js"></script>
+<script src="/buzzy/board-trace.js"></script>
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>

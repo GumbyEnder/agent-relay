@@ -100,6 +100,19 @@
     return w;
   }
   function shapeFor(path, px) { var b = branchOf(path); return shape(b.shape, b.color, px); }
+  // In the BeeZilla app on a computer everything here is also a file in one folder, laid out like
+  // this tree (localFolder.ts, owner 2026-12-08: "you should be able to click anything, including chat
+  // history, and see the actual thing in your folder"). The website has no such folder: nothing shows.
+  var folderHere = null;
+  var folderAsked = null;
+  function askFolder() {
+    if (!folderAsked) {
+      folderAsked = fetch("/api/buzzy/folder", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { folderHere = !!(j && j.local); return folderHere; }, function () { folderHere = false; return false; });
+    }
+    return folderAsked;
+  }
   function api(method, path, body) {
     var opts = { method: method, credentials: "same-origin", headers: {} };
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
@@ -153,7 +166,17 @@
     var newBtn = text("button", "bzb-btn", "New folder");
     newBtn.type = "button";
     newBtn.setAttribute("data-act", "new-folder");
-    tools.appendChild(tidyNote); tools.appendChild(newBtn); tools.appendChild(tidyBtn);
+    var folderBtn = text("button", "bzb-btn", "Show the BeeZilla folder");
+    folderBtn.type = "button";
+    folderBtn.setAttribute("data-act", "show-folder");
+    folderBtn.setAttribute("data-item", "root");
+    folderBtn.hidden = true;
+    tools.appendChild(tidyNote); tools.appendChild(folderBtn); tools.appendChild(newBtn); tools.appendChild(tidyBtn);
+    askFolder().then(function (here) {
+      if (!here || !root.isConnected) return;
+      folderBtn.hidden = false;
+      if (M.data) paintMain();
+    });
     top.appendChild(crumbs); top.appendChild(tools);
     var cols = el("div", "bzb-cols");
     var tree = el("nav", "bzb-tree", { "aria-label": "Your brain, A to Z" });
@@ -344,6 +367,8 @@
       }
       if (it.kind === "skill" && it.ask) act("Try it", "try-skill", { "data-ask": it.ask });
       if (it.kind === "recipe") act("Open Recipes", "recipes");
+      // The thing itself, in the computer's own file window (only in the BeeZilla app on a computer).
+      if (folderHere && it.kind !== "avatar") act("Show in folder", "show-folder");
       if (it.movable) act("Move…", "move");
       // A remembered decision of a job can be forgotten (the job's work stays: forget is not delete).
       if (it.kind === "memory" && /^fact:[^:]+:/.test(it.id)) act("Forget", "forget");
@@ -738,6 +763,18 @@
           return;
         }
         if (act === "new-folder") { newFolderDialog(actBtn); return; }
+        if (act === "show-folder") {
+          var was = actBtn.textContent;
+          actBtn.disabled = true;
+          actBtn.textContent = "Opening…";
+          api("POST", "/api/buzzy/folder", { thing: actBtn.getAttribute("data-item") }).then(function (r) {
+            actBtn.disabled = false;
+            actBtn.textContent = r.ok ? "Shown in your folder" : was;
+            if (!r.ok) actBtn.title = (r.body && r.body.error) || "It couldn't be shown.";
+            setTimeout(function () { if (actBtn.isConnected) actBtn.textContent = was; }, 4000);
+          }, function () { actBtn.disabled = false; actBtn.textContent = was; });
+          return;
+        }
         if (act === "open-chat") { openChat(actBtn.getAttribute("data-session")); return; }
         if (act === "open-file") { window.open(actBtn.getAttribute("data-url"), "_blank", "noopener"); return; }
         if (act === "edit-agent") { if (window.BeeZillaAgents && window.BeeZillaAgents.edit) window.BeeZillaAgents.edit(actBtn.getAttribute("data-agent"), actBtn); return; }

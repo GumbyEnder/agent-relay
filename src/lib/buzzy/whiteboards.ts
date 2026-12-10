@@ -53,6 +53,10 @@ const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const CHAT_TEXT_MAX = 24_000;
 /** An animation card: up to 12 frames, each two addresses (up to 2,048 characters each), a few words and how it went. */
 export const FRAMES_TEXT_MAX = 64_000;
+/** The "How it works" box (kind "trace", board-trace.js): its last commands' steps, as JSON text. */
+export const TRACE_TEXT_MAX = 48_000;
+/** A card's own colour (right-click → Colour): a #rrggbb colour, or none. */
+const CARD_COLOR = /^#[0-9a-f]{6}$/i;
 const CORNERS = new Set(["nw", "ne", "sw", "se"]);
 
 /** What a card may carry, and how much of it. Anything else is not kept. */
@@ -99,6 +103,12 @@ const CARD_FIELDS: Record<string, Field> = {
   // frames (Library pictures and drawings) and how it plays. Both re-checked by checkBoardJson.
   chat: { kind: "text", max: CHAT_TEXT_MAX },
   frames: { kind: "text", max: FRAMES_TEXT_MAX },
+  // The "How it works" box (kind "trace", owner 2026-12-08): what the last commands really did,
+  // step by step, with the models they called. Re-checked by checkBoardJson.
+  trace: { kind: "text", max: TRACE_TEXT_MAX },
+  // A card's own colour (owner 2026-12-08: "You should be able to change the card color on each
+  // card"). Only a #rrggbb colour is kept.
+  color: { kind: "text", max: 7 },
 };
 
 export type WhiteboardCard = Record<string, string | number | boolean>;
@@ -214,6 +224,12 @@ const FRAME_ID = /^[A-Za-z0-9_-]{1,24}$/;
  * and only with the keys the board writes (anything else is dropped, never stored).
  */
 export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
+  if (own(card, "color") && !CARD_COLOR.test(String(card.color))) delete card.color;
+  if (own(card, "trace")) {
+    const kept = card.kind === "trace" ? checkTrace(String(card.trace)) : "";
+    if (kept) card.trace = kept;
+    else delete card.trace;
+  }
   for (const key of ["chat", "frames"] as const) {
     if (!own(card, key)) continue;
     let j: Record<string, unknown> | null = null;
@@ -262,6 +278,53 @@ export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
     }
   }
   return card;
+}
+
+/**
+ * The "How it works" box's details: only the keys board-trace.js writes, every word clipped, at most
+ * 12 commands of 140 events each. Anything else is dropped, never stored.
+ */
+export function checkTrace(raw: string): string {
+  let j: Record<string, unknown> | null = null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    j = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    j = null;
+  }
+  if (!j || !Array.isArray(j.t)) return "";
+  const id = (v: unknown, max: number) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(v ?? "")) ? String(v).slice(0, max) : "");
+  const whole = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(Math.round(v), 1e9) : undefined);
+  const turns = (j.t as unknown[]).slice(-12).map((x) => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const events = (Array.isArray(o.e) ? o.e : []).slice(0, 140).map((y) => {
+      const e = (y && typeof y === "object" ? y : {}) as Record<string, unknown>;
+      const out: Record<string, unknown> = {
+        id: id(e.id, 12),
+        k: /^[cstmo]$/.test(String(e.k ?? "")) ? String(e.k) : "s",
+        l: text(e.l, 60),
+        s: e.s === "r" || e.s === "f" ? e.s : "d",
+        t: whole(e.t) ?? 0,
+      };
+      if (e.d != null) out.d = text(e.d, 300);
+      for (const k of ["a", "u", "n"] as const) if (e[k] != null && id(e[k], 12)) out[k] = id(e[k], 12);
+      const ms = whole(e.ms);
+      if (ms != null) out.ms = ms;
+      for (const k of ["m", "sv"] as const) if (e[k] != null) out[k] = text(e[k], 120);
+      if (e.p != null) out.p = text(e.p, 80);
+      if (e.w === "l" || e.w === "c") out.w = e.w;
+      if (e.pu != null) out.pu = text(e.pu, 60);
+      if (e.st === 1) out.st = 1;
+      for (const k of ["ti", "to"] as const) { const v = whole(e[k]); if (v != null) out[k] = v; }
+      return out;
+    }).filter((e) => e.id);
+    // `to`: the card the command answered in (the Chat card, or a chat on the board).
+    const to = id(o.to, 40);
+    return { id: id(o.id, 24), q: text(o.q, 120), at: text(o.at, 40), ...(to ? { to } : {}), e: events };
+  }).filter((t) => t.id);
+  const i = typeof j.i === "number" && Number.isFinite(j.i) ? Math.max(-1, Math.min(Math.round(j.i), 11)) : -1;
+  const out = JSON.stringify({ v: 1, i, t: turns });
+  return out.length <= TRACE_TEXT_MAX ? out : "";
 }
 
 /** The last few titles on the board, newest first: what the history list shows. */

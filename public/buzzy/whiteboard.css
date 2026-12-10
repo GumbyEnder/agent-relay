@@ -102,7 +102,11 @@
 .wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
 .wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
 .wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
-.wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; will-change: transform; }
+/* A layer of its own only while the view is moving (whiteboard.js applyView): once it settles the
+   browser draws the board again at the new zoom, so words stay sharp zoomed in (the "How it works"
+   box is read at up to 800%). A layer kept for good is drawn once at its first zoom and blurs. */
+.wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; }
+.wb-world.wb-viewing { will-change: transform; }
 .wb-world.wb-glide { transition: transform 0.38s ease; }
 @media (prefers-reduced-motion: reduce) { .wb-world.wb-glide { transition: none; } }
 .wb-links { position: absolute; left: 0; top: 0; pointer-events: none; }

@@ -183,6 +183,7 @@ import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
 import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
+import { n as traceN, traceMark, traceStep, traceToolAfter } from "./turnTrace";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 // One persona, ONE_PERSONA in oneMode.ts. There used to be two (Chat, and a Work
@@ -764,6 +765,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const ctxLimit = conversationWindowFor();
   const historyBudget = Math.max(8000, Math.floor(ctxLimit * CONTEXT_COMPACT_AT));
   const { messages: history, compacted, droppedCount } = compactHistory(rawHistory, historyBudget, 6);
+  // The "How it works" box (turnTrace.ts): each real step of this turn, as it is taken.
+  traceMark(
+    "Read the chat so far",
+    `${traceN(rawHistory.length)} earlier message${rawHistory.length === 1 ? "" : "s"} in this chat (newest 40 read)` +
+      (compacted ? ` · ${traceN(droppedCount)} older folded into a summary to fit` : "") +
+      ` · room for ${traceN(ctxLimit)} tokens`,
+  );
 
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
@@ -1060,12 +1068,24 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // answering a discovery question; for a meeting job the extractor used to fill
   // meeting_actions with the command itself (CR-47 B4). No questions, no answers.
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
+  const extractSpan = traceStep(
+    "Pull out what's decided",
+    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+      (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
+  );
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
     slotValues,
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
+  );
+  extractPromise.then(
+    (found) => {
+      const keys = Object.keys(found ?? {});
+      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+    },
+    () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1147,15 +1167,22 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
   }
   // Account-wide recall in every conversation: one indexed SELECT per turn.
-  const rememberedSection = rememberedPromptSection(
-    await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS),
-  );
+  const rememberedRows = await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS);
+  const rememberedSection = rememberedPromptSection(rememberedRows);
 
   // ── Build system prompt ────────────────────────────────────────────
   const factsText = await memory.get_facts();
   // Conversation bookkeeping (keys starting "_", like where the one-mode questions
   // are up to) is not a fact about the work: never shown to the model, never counted.
   const knownFacts = factsText.filter((f) => !f.key.startsWith("_") && String(f.value ?? "").trim());
+  traceMark(
+    "Load memory",
+    `${traceN(knownFacts.length)} fact${knownFacts.length === 1 ? "" : "s"} gathered for this work · ` +
+      `${traceN(Array.isArray(rememberedRows) ? rememberedRows.length : 0)} remembered about you` +
+      // Kinds of context, never their values: the box is kept with the board, and a board can be shared.
+      (companyName ? " · your company's facts" : "") +
+      (req.timeZone ? " · your time zone (from your browser)" : ""),
+  );
   const factsSection =
     knownFacts.length > 0
       ? "\n\nYou have gathered these details so far:\n" +
@@ -1368,6 +1395,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     makerLane,
   });
   const verdict = askOrGo(assessment);
+  traceMark(verdict.ask ? "Decide: ask first" : "Decide: just go", `${assessment.size} job · ${assessment.stakes} stakes · ${verdict.why}`);
   // A browser job that presses a door does not step aside like a build: what it would
   // press (post, send, publish, submit; or critical and can't-undo) is the question the
   // ladder asks. Laying a flow out runs nothing; the browser presses for real (oneMode.ts).
@@ -2495,6 +2523,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
   if (runWebPrepass) {
+    const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
       // reached here because the world test said "look it up", then needsWebLookup
@@ -2510,12 +2539,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
+      traceToolAfter(call.tool, `${call.tool}${call.path ? ` · ${String(call.path).slice(0, 120)}` : ""}${call.bytes ? ` · ${traceN(call.bytes)} bytes` : ""}${call.ok ? "" : ` · ${call.errorCode ?? "failed"}`}`, call.ok, call.ms);
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
         tool: call.tool, gate: "always", ms: call.ms, ok: call.ok,
         errorCode: call.errorCode ?? null, bytes: call.bytes ?? null, path: call.path ?? null,
       });
     }
+    webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
 
@@ -2830,6 +2861,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
   let renderedDocTitle: string | null = null;
+  // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
+  let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -2871,6 +2904,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     // A refusal routes nowhere: say why instead of quietly using the default.
     if (decision.refused) {
+      replySpan.fail(String(decision.reason ?? "No model may answer under your settings").slice(0, 200));
       return {
         ok: false,
         reply: "",
@@ -2880,6 +2914,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     const routedModel = decision.model || undefined;
     turnModel = routedModel || "";
+    replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
     // avatar talks on the first audio chunk instead of after the whole reply.
     // Deliverable turns stay on the text lane — a draft is announced, not
@@ -2902,6 +2937,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           `speechSink=${!!req.speech} available=${voiceAvailable()}`,
       );
     }
+    const streamsWords = typeof req.onText === "function" && !(loopTools && loopTools.length);
+    const toolNames = (loopTools as Array<{ function?: { name?: string } }>).map((t) => String(t?.function?.name ?? "")).filter(Boolean);
+    replySpan = traceStep(
+      useVoiceLane ? "Speak the reply" : toolNames.length ? "Write the reply (tools ready)" : "Write the reply",
+      `${traceN(messages.length)} messages in (${traceN(String(messages[0]?.content ?? "").length)} chars of instructions)` +
+        (useVoiceLane ? " · words and sound stream together" : streamsWords ? " · streams word by word" : " · waits for the whole answer") +
+        (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
+    );
     const llmStarted = Date.now();
     if (useVoiceLane) {
       const spoken = await voiceCompletion(
@@ -3977,8 +4020,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       );
     }
     const limitError = pendingToolError(reply.toolCalls, reply.content);
-    if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
+    if (limitError) { replySpan.fail(limitError.slice(0, 200)); return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx }; }
+    replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
+    replySpan.fail(err instanceof Error ? err.message.replace(/Bearer\s+\S+/gi, "Bearer …").slice(0, 200) : "The model call failed");
     // "The model said nothing" is not a connection problem (#541). Saying so sends
     // people to check their network for a provider-side empty completion, so it gets
     // its own code and its own sentence — and the message already carries the model
@@ -4043,6 +4088,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   });
 
   // ── Sanitize reply ─────────────────────────────────────────────────
+  const checkSpan = traceStep("Check the reply", "Guards read it before you do: no tool names as answers, no claims of files that were not made, sources named, the same voice");
   const sanitizedReply = sanitizeReplyText(reply.content);
   // User-visible reply has decision markers removed; slots parse the raw
   // sanitized text (markers are how the model reports decisions) — dogfood B1.
@@ -4467,6 +4513,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     void fixed;
   }
 
+  checkSpan.done();
+  traceMark("Save the chat", "Your message and this reply are written to the chat's history, so the next turn remembers them");
   // ── Persist assistant reply (with per-turn usage — Phase 0 accounting) ──
   await sql`
     INSERT INTO buzzy_chat_messages
