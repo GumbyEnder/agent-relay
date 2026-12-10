@@ -27,6 +27,12 @@ import pg from "pg";
 export const ADVISORY_LOCK_KEY = 4_202_081_117;
 
 export const RETENTION = {
+  /**
+   * A start that never got a single turn is not a stalled interview: it is an
+   * abandoned one. After this many days it is marked 'Abandoned' so the
+   * Library and every usage query stop counting it as live discovery.
+   */
+  abandonedJobDays: 14,
   rowMonths: 24,
   diagMonths: 12,
   ipDays: 90,
@@ -66,6 +72,30 @@ export async function sweepFeedback(sql) {
   };
 }
 
+/**
+ * Reap starts that never got a turn (see src/lib/buzzy/jobLifecycle.ts).
+ *
+ * Kept here rather than in the app so it runs once per boot under the same
+ * advisory lock as the other arms, and so the proof harness can call this exact
+ * statement instead of a copy. `updated_at` is deliberately untouched: the rows
+ * are old, and a fresh timestamp would sort them to the top of the Library and
+ * hide the only fact they carry.
+ */
+export async function sweepAbandonedJobs(sql, days = RETENTION.abandonedJobDays) {
+  const age = Math.max(1, Math.trunc(Number(days) || RETENTION.abandonedJobDays));
+  const res = await sql.query(
+    `UPDATE buzzy_jobs j
+        SET status = 'Abandoned'
+      WHERE j.status IN ('Not started', 'Discovering', 'Empty')
+        AND j.created_at < now() - ($1 || ' days')::interval
+        AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id)
+        AND NOT EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)
+      RETURNING j.id`,
+    [String(age)],
+  );
+  return Array.isArray(res) ? res.length : res?.rows?.length ?? res?.rowCount ?? 0;
+}
+
 export function retentionLine(counts, extra = {}) {
   const parts = [
     `feedback_rows=${counts.feedback_rows}`,
@@ -73,6 +103,7 @@ export function retentionLine(counts, extra = {}) {
     `ip_nulled=${counts.ip_nulled}`,
     `asr_hits=${counts.asr_hits}`,
   ];
+  if (counts.jobs_abandoned !== undefined) parts.push(`jobs_abandoned=${counts.jobs_abandoned}`);
   for (const [k, v] of Object.entries(extra)) parts.push(`${k}=${v}`);
   return `[retention] ${parts.join(" ")}`;
 }
@@ -95,6 +126,15 @@ async function main() {
     const waitedMs = Date.now() - waited;
     const started = Date.now();
     const counts = await sweepFeedback(client);
+    // Non-fatal on its own: a failed job reap must not lose the feedback sweep.
+    try {
+      counts.jobs_abandoned = await sweepAbandonedJobs(client);
+    } catch (err) {
+      counts.jobs_abandoned = 0;
+      console.error(
+        retentionLine(counts, { ok: false, arm: "jobs_abandoned", error: JSON.stringify(String(err?.message || err).slice(0, 200)) }),
+      );
+    }
     await client.query("SELECT pg_advisory_unlock($1)", [ADVISORY_LOCK_KEY]);
     console.log(
       retentionLine(counts, {

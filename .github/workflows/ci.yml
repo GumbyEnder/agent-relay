@@ -121,6 +121,19 @@ jobs:
           NODE_ENV: production
         run: npm run test:schedule-anchor-http
 
+      # CR-56 follow-up. The sweep test proves `asksForArithmetic()` classifies a sentence
+      # correctly; it cannot prove the decision reaches the model, because `chatLoop` builds
+      # the tool list again per turn. That gap shipped: the unit test was green while
+      # "what is 15/3" was handed no calculator. This probe boots the built server on its own
+      # port against a recording stand-in, signs in, and reads the tool names the server
+      # actually offered for ten sentences — six sums, and four shapes that are not sums
+      # (a habit "24/7", a date, a phone number, a 3-5 day booking on the schedule gate).
+      # Wired here for the same reason as the probes above: a file wired to nothing never fails.
+      - name: Probe — the arithmetic surface through the real /api/buzzy/chat (CR-56)
+        env:
+          NODE_ENV: production
+        run: node scripts/probe-calc-lane.mjs
+
       # The probes that boot the built server are NOT in test:ci: they need Chromium
       # and a listening port, and test:ci must stay hermetic and fast. They run here,
       # after Build, on the same .output — a probe that is a file in scripts/ and
