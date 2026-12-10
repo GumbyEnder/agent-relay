@@ -42,7 +42,9 @@
  *     connected to a step is the reference when BeeZilla draws or changes a picture.
  *     With no lines, BeeZilla still sees the whole board as a list, as before.
  *   - Click a step to light up everything that feeds it. Click a line to remove it.
- *     Let go of a line on empty board and a new step appears there, already connected.
+ *     Let go of a line on empty board and a chat about that card pops out, already
+ *     connected (2026-12-07: "rather than skill being the default, it should be chat";
+ *     docs/decisions/a-line-out-of-a-card-is-a-chat.md). It can still be made a step.
  *   - An area cordons off a piece of the board: select cards, Make an area. Drag its
  *     label to move everything inside; connect it to a step to bring all of it.
  *   - Sell this orchestration (coming soon), on an area or for the whole board: trade
@@ -128,6 +130,14 @@
     rect: "M4 6h16v12H4z",
     ellipse: "M3 12a9 6.5 0 1018 0a9 6.5 0 10-18 0",
     animate: "M3 6h12v10H3zM3 13.5l3.5-3.5 3 3 2-2 3.5 3.5M18.5 8v8M21.5 10v4",
+    // A chat on the board (owner, 2026-12-07: "chat as the default … so you can ask about this
+    // particular thing"): a speech bubble with three dots.
+    chat: "M4 5.5A1.5 1.5 0 015.5 4h13A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H10l-4.5 3.5V16H5.5A1.5 1.5 0 014 14.5zM8.5 10.2h.01M12 10.2h.01M15.5 10.2h.01",
+    // An animation from frames: a before and an after with an arrow between.
+    frames: "M2.5 6.5h7v11h-7zM14.5 6.5h7v11h-7zM10.5 12h3M12.2 10.3L13.9 12l-1.7 1.7",
+    undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11",
+    redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 000 11H13",
+    stop: "M7 7h10v10H7z",
   };
   // Dashed, like a selection's marching edge: the ellipse area.
   var ICON_DASH = { ellipseArea: "3 2.6" };
@@ -262,6 +272,13 @@
       if (body) bits.push("to become: " + body);
     } else if (k === "chat") {
       bits.push("the conversation with BeeZilla");
+    } else if (k === "ask") {
+      var talk = chatOf(c).m;
+      var last = talk.length ? talk[talk.length - 1] : null;
+      bits.push(last ? "a chat on the board; last asked: " + String(last.q || "").replace(/\s+/g, " ").slice(0, 80) : "a chat on the board, nothing asked yet");
+    } else if (k === "frames") {
+      var fr = framesOf(c).f;
+      bits.push("an animation from " + fr.length + " frames, " + fr.filter(function (f) { return f.u || f.d; }).length + " of them filled");
     } else if (body) {
       bits.push(body);
     }
@@ -450,7 +467,7 @@
   // What a card is, from whatever the source called it.
   function kindOf(c) {
     var k = String(c.kind || "").toLowerCase();
-    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser") return k;
+    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames") return k;
     if (k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "chat") return k;
     if (FLOW[k]) return k;
     var name = String(c.title || c.url || "").toLowerCase();
@@ -465,13 +482,197 @@
     if (k === "document" || k === "output" || /\.(docx?|md|txt|rtf)$/.test(name) || /word|text\//.test(t)) return "document";
     return "file";
   }
+  // ── A chat on the board (kind "ask") and an animation from frames (kind "frames") ─────────
+  // Owner, 2026-12-07: "The default interaction with Bzilla is that I must draw these different
+  // lines. And it turns it into a next step in a skill. But I think that the default should be
+  // chat … you draw a line from something and it pops out … so you can ask about this particular
+  // thing." The way Slashspace (the "/space" the owner named) and Poppy do it: a chat reads what
+  // is joined to it with a line, and nothing else from the board.
+  // Both keep their own details as JSON text in one field (whiteboards.ts checks it): a chat its
+  // conversation id and the exchanges shown on it; an animation its frames and how it plays.
+  var CHAT_KEEP = 8;              // exchanges shown on a chat card (the whole talk is in History)
+  var CHAT_Q_MAX = 1200, CHAT_A_MAX = 4000;
+  // What one chat card may hold in all (whiteboards.ts CHAT_TEXT_MAX): a board holds 1 MB, and a
+  // board of many chats must still save. The oldest exchanges go first.
+  var CHAT_CARD_MAX = 20000;
+  var FRAMES_MAX = 12;            // Before, up to ten steps, After
+  var FRAMES_CARD_MAX = 60000;    // an animation card's details in all (whiteboards.ts FRAMES_TEXT_MAX)
+  var SESSION_ID = /^sess_[A-Za-z0-9]{6,40}$/;
+  // A Mac's ⌘ is everyone else's Ctrl (a Mac's Ctrl + click is a right-click).
+  var IS_MAC = /Mac|iPhone|iPad/.test((typeof navigator !== "undefined" && (navigator.platform || navigator.userAgent)) || "");
+  function parseJson(text) {
+    try { var v = JSON.parse(String(text || "")); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch (_) { return null; }
+  }
+  // Only a Library file or a web address shows on a card: never a data: or javascript: address.
+  function safeUrl(u) {
+    var s = String(u || "");
+    return /^\/api\/buzzy\/assets\/\d{1,15}(?:[?#].*)?$/.test(s) || /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
+  }
+  function chatOf(c) {
+    var j = parseJson(c && c.chat) || {};
+    var m = Array.isArray(j.m) ? j.m : [];
+    return {
+      s: SESSION_ID.test(String(j.s || "")) ? String(j.s) : "",
+      m: m.filter(function (x) { return x && typeof x === "object"; }).slice(-CHAT_KEEP).map(function (x) {
+        var files = Array.isArray(x.f) ? x.f : [];
+        return {
+          q: String(x.q || "").slice(0, CHAT_Q_MAX),
+          a: String(x.a || "").slice(0, CHAT_A_MAX),
+          f: files.slice(0, 6).map(function (f) { return { u: safeUrl(f && f.u), t: String((f && f.t) || "").slice(0, 120), k: String((f && f.k) || "").slice(0, 16) }; })
+            .filter(function (f) { return f.u; }),
+        };
+      }),
+    };
+  }
+  // As JSON text for the card, within what the account keeps (whiteboards.ts CHAT_TEXT_MAX): the
+  // oldest exchanges go first (the whole conversation stays in History).
+  function chatText(chat) {
+    var m = (chat.m || []).slice(-CHAT_KEEP);
+    var t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m });
+    while (t.length > CHAT_CARD_MAX && m.length > 1) { m = m.slice(1); t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m }); }
+    // One very long answer alone: its end is kept on the card, cut (History has it all).
+    if (t.length > CHAT_CARD_MAX && m.length === 1) {
+      m = [{ q: m[0].q, a: String(m[0].a).slice(0, CHAT_CARD_MAX - 2000) + " …", f: m[0].f }];
+      t = JSON.stringify({ v: 1, s: chat.s || undefined, m: m });
+    }
+    return t;
+  }
+  var FRAME_SPEEDS = { slow: { hold: 700, move: 900 }, normal: { hold: 420, move: 520 }, fast: { hold: 200, move: 260 } };
+  function framesOf(c) {
+    var j = parseJson(c && c.frames) || {};
+    var list = (Array.isArray(j.f) ? j.f : []).filter(function (f) { return f && typeof f === "object"; }).slice(0, FRAMES_MAX).map(function (f, i) {
+      return {
+        id: /^[A-Za-z0-9_-]{1,24}$/.test(String(f.id || "")) ? String(f.id) : "f" + i,
+        u: safeUrl(f.u),            // the frame's picture: uploaded, from the board, or made from its drawing
+        d: safeUrl(f.d),            // the person's drawing of it, kept to draw on again
+        s: /^(?:draw|upload|board|made)$/.test(String(f.s || "")) ? String(f.s) : "",
+        w: String(f.w || "").slice(0, 300),     // what it should show, in their words
+        st: f.st === "failed" ? "failed" : "",
+        e: String(f.e || "").slice(0, 200),
+      };
+    });
+    while (list.length < 2) list.push({ id: "f" + list.length + "n", u: "", d: "", s: "", w: "", st: "", e: "" });
+    return {
+      f: list,
+      sp: FRAME_SPEEDS[j.sp] ? j.sp : "normal",
+      sm: j.sm === 0 ? 0 : 1,       // smooth: fade from frame to frame
+      lp: j.lp === "loop" ? "loop" : "bounce",   // back and forth, or round and round
+      rl: j.rl === 0 ? 0 : 1,       // drawings are made into finished pictures, each from the one before
+      from: /^[A-Za-z0-9_:-]{1,64}$/.test(String(j.from || "")) ? String(j.from) : "",
+      out: safeUrl(j.out),
+    };
+  }
+  // As JSON text for the card, within what the account keeps (whiteboards.ts FRAMES_TEXT_MAX): a
+  // frame's error words go first, then its words are shortened; its pictures always stay.
+  function framesText(fr) {
+    function text(errs, wordsMax) {
+      return JSON.stringify({
+        v: 1, sp: fr.sp, sm: fr.sm, lp: fr.lp, rl: fr.rl, from: fr.from || undefined, out: fr.out || undefined,
+        f: fr.f.map(function (f) {
+          return { id: f.id, u: f.u || undefined, d: f.d || undefined, s: f.s || undefined, w: String(f.w || "").slice(0, wordsMax) || undefined,
+            st: f.st || undefined, e: errs ? f.e || undefined : undefined };
+        }),
+      });
+    }
+    var t = text(true, 300);
+    if (t.length > FRAMES_CARD_MAX) t = text(false, 300);
+    if (t.length > FRAMES_CARD_MAX) t = text(false, 60);
+    return t;
+  }
+  // The name a frame goes by: Before, Step 1 … Step n, After.
+  function frameName(i, n) { return i === 0 ? "Before" : i === n - 1 ? "After" : "Step " + i; }
+  // The order the frames play in, with how long each shows (ms), for a looping animation:
+  // keyframes hold; with `smooth`, each move between two is drawn as in-between frames that fade
+  // one into the next. "bounce" plays to the end and back; "loop" goes round. Pure, so
+  // scripts/test-board-chat.ts holds it to account. Each step: { a, b, t, ms } — frame a, frame b,
+  // and how far from a to b (0 = a alone).
+  function framePlan(count, opts) {
+    opts = opts || {};
+    var sp = FRAME_SPEEDS[opts.sp] || FRAME_SPEEDS.normal;
+    var smooth = opts.sm !== 0;
+    var tweenMs = 80;                                   // about 12 pictures a second while it moves
+    var tweens = smooth ? Math.max(2, Math.round(sp.move / tweenMs)) : 0;
+    var out = [];
+    if (count < 2) { if (count === 1) out.push({ a: 0, b: 0, t: 0, ms: sp.hold }); return out; }
+    var order = [];
+    for (var i = 0; i < count; i++) order.push(i);
+    if (opts.lp !== "loop") for (var k = count - 2; k >= 1; k--) order.push(k);
+    for (var s = 0; s < order.length; s++) {
+      var a = order[s], b = order[(s + 1) % order.length];
+      out.push({ a: a, b: a, t: 0, ms: sp.hold });
+      for (var j = 1; j <= tweens; j++) out.push({ a: a, b: b, t: j / (tweens + 1), ms: Math.round(sp.move / (tweens + 1)) });
+    }
+    return out;
+  }
+  // The pictures a drawn frame is made from (owner, 2026-12-07: "the first one should become the
+  // input for the second one … So you get consistent animation throughout"): its own drawing, the
+  // nearest earlier frame that has a finished picture, and the first frame's picture when that is
+  // another one (keyframe tools keep a series consistent with "the anchor and the previous one").
+  function framesRefs(list, i) {
+    var f = (list || [])[i];
+    var prev = "", first = "";
+    for (var j = i - 1; j >= 0; j--) if (list[j] && list[j].u) { prev = list[j].u; break; }
+    for (var k = 0; k < i; k++) if (list[k] && list[k].u) { first = list[k].u; break; }
+    return { drawing: f ? f.d : "", prev: prev, first: first && first !== prev ? first : "" };
+  }
+  // What a chat on the board reads: everything joined to it with a line, followed back through
+  // other things (a chain), an area's contents, and another chat's own exchanges; never the rest
+  // of the board. Pure (scripts/test-board-chat.ts). Pictures that are Library files are named for
+  // the server (takeBoardPictures: drawn from; takeBoardSeen: looked at), at most four.
+  function askContext(chatId, cards, links) {
+    var list = (cards || []).filter(Boolean);
+    var byId = {};
+    list.forEach(function (c) { byId[c.id] = c; });
+    var into = {};
+    (links || []).forEach(function (l) {
+      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to]) return;
+      (into[l.to] = into[l.to] || []).push(l.from);
+    });
+    var seen = {};
+    seen[chatId] = true;
+    var items = [];
+    var queue = (into[chatId] || []).slice();
+    while (queue.length && items.length < 24) {
+      var id = queue.shift();
+      if (seen[id]) continue;
+      seen[id] = true;
+      var c = byId[id];
+      if (!c || String(c.kind || "") === "chat") continue;      // the main conversation is not read in here
+      if (kindOf(c) === "area") {
+        areaMembers(c, list).sort(byPlace).forEach(function (m) {
+          if (seen[m.id] || String(m.kind || "") === "chat") return;
+          seen[m.id] = true;
+          items.push(m);
+        });
+      } else items.push(c);
+      Array.prototype.push.apply(queue, into[id] || []);
+    }
+    var lines = [], pictures = [], looked = [];
+    items.forEach(function (c) {
+      lines.push(thingLine(c, kindOf(c) === "ask" ? 2400 : 1500));
+      var m = kindOf(c) === "image" ? ASSET_URL.exec(String(c.url || "")) : null;
+      if (m && pictures.indexOf(m[1]) < 0 && pictures.length < 4) {
+        pictures.push(m[1]);
+        looked.push(m[1] + ":" + String(c.title || "").replace(/[;:[\]\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 50));
+      }
+    });
+    var head = (pictures.length ? "[[board-pictures: " + pictures.join(",") + "]]\n" : "") + (looked.length ? "[[board-seen: " + looked.join("; ") + "]]\n" : "");
+    var text = items.length
+      ? "This question comes from a chat card on the person's Idea Board. It is about what is joined to that chat with a line — that is what “this”, “it” and “these” mean here. Answer about it:\n" + lines.join("\n")
+      : "This question comes from a chat card on the person's Idea Board that nothing is joined to yet: answer it on its own.";
+    return { text: (head + text).slice(0, 8000), pictures: pictures.map(Number), items: items.map(function (c) { return String(c.id); }) };
+  }
+
   // "chat" is the conversation itself, sitting on the board as a card (owner, 2026-11-20:
   // "The conversation history… would be on the board itself as a thing that you could
   // scroll by. It would just be sitting there."). It is never an instruction, a file or a
   // step of a recipe, and there is one per board (its id is always "chat").
   // "area" is the branch's grouping box: it is never an instruction either, it is a frame
   // the recipe graph flattens back into its contents.
-  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node" };
+  // "ask" is a chat of its own on the board (the Chat tool, C, or a line let go on empty board):
+  // a question about whatever is joined to it, answered in the card. "frames" is an animation
+  // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
+  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames" };
   var CHAT_ID = "chat";
   function roleOf(kind) { return ROLE[kind] || "output"; }
   Object.keys(FLOW).forEach(function (k) { ROLE[k] = "flow"; });
@@ -480,6 +681,7 @@
     agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Conversation", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
     area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
+    ask: "Chat", frames: "Animation",
   };
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
@@ -1565,6 +1767,9 @@
         return;
       }
       if (NODE_KINDS[k]) { if (nodeHasContent(c)) also.push(thingLine(c, 240)); return; }
+      // A chat on the board and an animation are seen in passing: the chat's latest exchange, the frames.
+      if (k === "ask") { if (chatOf(c).m.length) also.push(thingLine(c, 240)); return; }
+      if (k === "frames") { also.push(thingLine(c, 240)); return; }
       if (roleOf(k) !== "output") return;
       also.push(thingLine(c, 240));
     });
@@ -1780,6 +1985,18 @@
     var title = String(c.title || "").replace(/\s+/g, " ").trim();
     var body = String(c.body || "").replace(/\s+/g, " ").trim();
     if (k === "note") return "- Note" + (title ? " — " + title.slice(0, 120) : "") + (body ? ": " + body.slice(0, bodyMax) : "");
+    // A chat brings its exchanges (Slashspace: "a chat node: its full conversation"), newest last.
+    if (k === "ask") {
+      var talk = chatOf(c).m.map(function (x) {
+        return "They asked: " + String(x.q).replace(/\s+/g, " ").trim() + " — BeeZilla answered: " + String(x.a).replace(/\s+/g, " ").trim();
+      }).join(" | ");
+      return "- Chat" + (title && title !== "Chat" ? " — " + title.slice(0, 120) : "") + (talk ? ": " + talk.slice(-bodyMax) : " (nothing asked yet)");
+    }
+    if (k === "frames") {
+      var fr = framesOf(c);
+      return "- Animation" + (title && title !== "Animation" ? " — " + title.slice(0, 120) : "") + ": " + fr.f.length + " frames (" +
+        fr.f.map(function (f, i) { return frameName(i, fr.f.length) + (f.u ? " has a picture" : f.d ? " is drawn" : " is empty") + (f.w ? ", “" + f.w.slice(0, 80) + "”" : ""); }).join("; ") + ")";
+    }
     var url = String(c.url || "");
     var web = /^https?:\/\//i.test(url);
     var label = k === "file" && web ? "Link" : (KIND_LABEL[k] || "File");
@@ -1949,6 +2166,7 @@
       undo.push(JSON.stringify({ cards: state.cards, links: state.links }));
       if (undo.length > 60) undo.shift();
       redo = [];
+      paintUndo();
     }
     function restore(json) {
       closeNodes();                 // its window holds the card that is about to be replaced
@@ -2034,7 +2252,11 @@
         ["zoom", "Zoom", "Click to zoom in there. Alt/Option + click zooms out", "Z"],
         ["fit", "Fit everything", "Show the whole board", "Alt+1", "act"],
       ] },
-      { id: "text", label: "Text: note, text and heading", name: "Text", icon: "note", key: "N", tools: [
+      // Chat first, then everything else for writing (owner, 2026-12-07: "just under that as chat …
+      // Rather than starting with N, just have it with C. And then we'll have chat, or the note, or
+      // text, or heading. Anybody can write this way."). C is Slashspace's key for a chat too.
+      { id: "chat", label: "Chat and writing: chat, note, text and heading", name: "Chat and writing", icon: "chat", key: "C", tools: [
+        ["ask", "Chat", "Ask about something. Click the board, or drag a line out of any card and let go", "C"],
         ["note", "Note", "A sticky note. Click the board to put one down", "N"],
         ["text", "Text", "Words on the board, with no card around them", "T"],
         ["heading", "Heading", "A big title for part of the board", "Shift+T"],
@@ -2057,7 +2279,8 @@
       ] },
       { id: "video", label: "Video", name: "Video", icon: "video", key: "F", tools: [
         ["makeVideo", "Make a video", "Say what it's about, and BeeZilla makes it", "", "act"],
-        ["animate", "Animate a picture", "Pick a picture on the board, then press this", "", "act"],
+        // Before and after, with steps in between (owner, 2026-12-07): each frame drawn or uploaded.
+        ["animate", "Animate", "Before and after, with steps in between: draw or upload each frame", "", "act"],
         ["videoFile", "Add a video file", "From your computer, onto the board", "", "act"],
       ] },
       // Attach a file lives here, not on the Talk bar (owner, 2026-12-02: "why don't we move the
@@ -2069,10 +2292,10 @@
     var TOOL_ICON = {
       marquee: "marquee", ellipse: "ellipseArea", lasso: "lasso", zoom: "zoomIn", "sketch:pen": "sketch", "sketch:marker": "marker",
       "sketch:eraser": "eraser", "sketch:line": "line", "sketch:arrow": "arrow", "sketch:rect": "rect", "sketch:ellipse": "ellipse",
-      "sketch:text": "text", makeVideo: "video", animate: "animate", videoFile: "upload", upload: "attach",
+      "sketch:text": "text", makeVideo: "video", animate: "frames", videoFile: "upload", upload: "attach", ask: "chat",
     };
     var AREA_TOOLS = { marquee: 1, ellipse: 1, lasso: 1 };
-    var PLACING = { note: 1, text: 1, heading: 1, agent: 1, person: 1, skill: 1, browser: 1, api: 1, output: 1, sketch: 1 };
+    var PLACING = { ask: 1, note: 1, text: 1, heading: 1, agent: 1, person: 1, skill: 1, browser: 1, api: 1, output: 1, sketch: 1 };
     var toolBtns = {};          // the rail's buttons, by group
     var groupOf = {};           // a tool's group
     var toolInfo = {};          // a tool's line in GROUPS
@@ -2122,6 +2345,22 @@
       b.setAttribute("aria-label", label);
       b.title = label + (g.tools.length > 1 ? ". Press to see all of them" : "");
     }
+    // On a phone the zoom bar has no room for Undo and Redo: they sit at the end of the tool row
+    // there (whiteboard.css shows one pair or the other).
+    var undoRail = el("button", "wb-railundo");
+    undoRail.type = "button";
+    undoRail.appendChild(icon("undo"));
+    undoRail.setAttribute("aria-label", "Undo");
+    undoRail.disabled = true;
+    undoRail.addEventListener("click", function () { doUndo(); });
+    var redoRail = el("button", "wb-railundo");
+    redoRail.type = "button";
+    redoRail.appendChild(icon("redo"));
+    redoRail.setAttribute("aria-label", "Redo");
+    redoRail.disabled = true;
+    redoRail.addEventListener("click", function () { doRedo(); });
+    bar.appendChild(undoRail);
+    bar.appendChild(redoRail);
     var picker = el("input");
     picker.type = "file";
     picker.multiple = true;
@@ -2525,11 +2764,13 @@
         say(askTalk("Make a video about ") ? "Say or type what the video is about, then send it." : "Ask in the Talk box: “Make a video about …”", 5200);
         return;
       }
+      // Before and after (owner, 2026-12-07): an animation card, with the selected pictures as its
+      // frames (one picture: the Before), or empty to draw or upload into.
       if (id === "animate") {
-        var pics = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "image" && c.url; });
-        if (!pics.length) { say("Click a picture on the board first, then press Animate a picture.", 5200); return; }
-        var ask = pics.length === 1 ? "Animate this picture" : "Animate these " + pics.length + " pictures";
-        say(askTalk(ask) ? "Send it, and BeeZilla animates " + (pics.length === 1 ? "it" : "them") + "." : "Ask in the Talk box: “" + ask + "”", 4200);
+        var pics = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "image" && safeUrl(c.url); }).sort(byPlace);
+        var last = pics[pics.length - 1], ln = last ? nodes[last.id] : null;
+        var spot = last ? freeSpot(last.x + (ln ? ln.offsetWidth : 220) + COL_GAP, last.y, 560, 260) : attachSpot();
+        addFrames({ x: spot.x, y: spot.y }, pics);
       }
     }
     // What each kind starts with. A node's window (board-nodes.js) fills the rest in.
@@ -2668,6 +2909,12 @@
       zoom.appendChild(b);
       return b;
     }
+    // Undo and Redo as buttons too (Miro keeps them on the board), for anyone without the keys.
+    var undoBtn = zbtn("undo", "Undo (Ctrl/⌘+Z)", function () { doUndo(); });
+    var redoBtn = zbtn("redo", "Redo (Shift+Ctrl/⌘+Z)", function () { doRedo(); });
+    undoBtn.disabled = true;
+    redoBtn.disabled = true;
+    redoBtn.classList.add("wb-zsep");
     zbtn("minus", "Zoom out (−)", function () { zoomBy(1 / 1.25); });
     var zlabel = el("button", "wb-zlabel", "100%");
     zlabel.type = "button";
@@ -2690,12 +2937,20 @@
     keyList.setAttribute("aria-label", "Keyboard shortcuts");
     [["V", "Select"], ["M / O / L", "Rectangle / ellipse / lasso area: mark part of the board, then make a picture there, merge the pictures in it, and more"],
      ["H or Space", "Move the board"], ["Z", "Zoom: click to zoom in, Alt/Option + click to zoom out"],
-     ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
-     ["Alt/Option + 1", "Fit everything"], ["Alt/Option + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0", "Back to 100%"], ["F1", "This list"],
+     ["Press the board, then scroll", "Move the board (before that, scrolling moves the page)"], ["Shift + scroll", "Move the board sideways"],
+     ["Right-button drag", "Move the board"], ["Arrow keys, nothing selected", "Move the board (Shift: further)"],
+     ["Ctrl/⌘ + scroll, pinch", "Zoom"], ["+ / − (or Ctrl/⌘ + / −)", "Zoom in / out"],
+     ["Alt/Option + 1 or Shift + 1", "Fit everything"], ["Alt/Option + 2 or Shift + 2", "Zoom to the selection"], ["Ctrl/⌘ + 0 or Shift + 0", "Back to 100%"], ["F1", "This list"],
+     ["C", "Chat: ask about something"], ["Drag a card's dot out, let go", "A chat about that card pops out"], ["Double-click a card's dot", "A chat about it, to its right"],
+     [IS_MAC ? "⌘ + click on empty board" : "Ctrl + click on empty board", "A chat there"],
      ["N / T / Shift + T", "Note / text / heading"], ["A / P / K / B / E", "Core identity / who it serves / skill / browser skill / end result"],
-     ["D", "Draw"], ["F", "Video tools"], ["U", "Attach a file"], ["Drag on empty board", "Select several cards"],
-     ["Shift + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"], ["Delete", "Remove"], ["Ctrl/⌘ + D", "Duplicate"],
-     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Esc", "Clear the selection"],
+     ["D", "Draw"], ["F", "Video tools, and Animate (before and after)"], ["U", "Attach a file"], ["The same letter again", "Put the tool down"],
+     ["Drag on empty board", "Select several cards"], ["Shift or Ctrl/⌘ + click", "Add to the selection"], ["Ctrl/⌘ + A", "Select all"],
+     ["Tab / Shift + Tab", "The next / last card"], ["Enter", "Edit the selected card"], ["Arrow keys", "Nudge the selection (Shift: further)"],
+     ["Shift + drag", "Move straight across or up and down"], ["Alt/Option + drag", "Move a copy"], ["Alt/Option + arrow", "A copy beside it"],
+     ["Ctrl/⌘ + C / X / V", "Copy / cut / paste (pictures and words from elsewhere too)"], ["Ctrl/⌘ + D", "Duplicate"], ["Delete", "Remove"],
+     ["Ctrl/⌘ + G", "Group in an area"], ["Shift+Ctrl/⌘ + G", "Take the area away (the cards stay)"], ["] or Page Up / [ or Page Down", "Bring to front / send to back"],
+     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Right-click", "What you can do there"], ["Esc", "Clear the selection"],
      ["Press a tool on the left", "See all its options"]]
       .forEach(function (k) {
         var row = el("div", "wb-keyrow");
@@ -3365,6 +3620,10 @@
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
+      if (kindOf(c) === "ask") { fillAsk(n, c); return; }
+      if (kindOf(c) === "frames") { fillFrames(n, c); return; }
+      // Was a chat, an animation or a drawing (turned into a step or a note): none of their own bits stay.
+      if (n.hasAttribute("data-bz-resize")) { n.removeAttribute("data-bz-resize"); n.style.height = ""; }
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
       n.textContent = "";
       var k = kindOf(c);
@@ -3706,6 +3965,8 @@
       if (card.taskId) c.taskId = String(card.taskId);
       if (card.thumb) c.thumb = String(card.thumb);
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
+      if (c.kind === "ask") c.chat = chatText(chatOf(card));          // a chat's exchanges (a new one: none)
+      if (c.kind === "frames") c.frames = framesText(framesOf(card)); // an animation's frames (a new one: Before and After)
       var free = at && card.exact ? spot : isChat ? freeSpot(spot.x, spot.y, 360, 480) : freeSpot(spot.x, spot.y);
       c.x = free.x; c.y = free.y;
       state.cards.push(c);
@@ -3744,7 +4005,9 @@
     function paintSelection() {
       Object.keys(nodes).forEach(function (id) { nodes[id].classList.toggle("wb-on", !!selected[id]); });
       var n = Object.keys(selected).length;
-      selbar.hidden = n === 0;
+      // A chat or an animation alone has its own controls; the bar would sit over them.
+      var lone = n === 1 ? cardById(Object.keys(selected)[0]) : null;
+      selbar.hidden = n === 0 || !!(lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames"));
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
       selCount.textContent = n === 1 ? "1 card" : n + " cards";
       areaBtn.hidden = !state.cards.some(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
@@ -4485,33 +4748,69 @@
           return;
         }
         var hadSel = Object.assign({}, selected);
-        if (!selected[c.id]) select(c.id, e.shiftKey);
-        else if (e.shiftKey) { select(c.id, true); return; }
+        // Shift, or Ctrl/⌘ (Miro), adds the card to the selection or takes it out.
+        var adding = addKey(e);
+        if (!selected[c.id]) select(c.id, adding);
+        else if (adding) { select(c.id, true); return; }
         var moving = movingSet();
         var startP = toWorld(e.clientX, e.clientY);
         var orig = moving.map(function (x) { return { c: x, x: x.x, y: x.y }; });
         var moved = false;
+        // Alt/Option + drag moves a copy and leaves the card where it was (Miro, Figma, tldraw).
+        var copying = e.altKey && moving.some(function (x) { return x.id !== CHAT_ID; });
         var mv = function (ev) {
           var p = toWorld(ev.clientX, ev.clientY);
           var dx = p.x - startP.x, dy = p.y - startP.y;
           if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
-          if (!moved) { moved = true; snapshot(); n.classList.add("wb-moving"); selbar.classList.add("wb-quiet"); }
+          if (!moved) {
+            moved = true;
+            snapshot();
+            if (copying) {
+              var copies = copyInPlace(moving.filter(function (x) { return x.id !== CHAT_ID; }));
+              orig = copies.map(function (x) { return { c: x, x: x.x, y: x.y }; });
+              selectOnly(copies);
+            }
+            n.classList.add("wb-moving");
+            selbar.classList.add("wb-quiet");
+          }
+          // Shift keeps the move straight across or straight up and down.
+          if (ev.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
           orig.forEach(function (o) { o.c.x = Math.round(o.x + dx); o.c.y = Math.round(o.y + dy); place(o.c); });
           drawLinks();
           positionSelbar();
         };
-        var upm = function () {
+        var upm = function (ev) {
           n.classList.remove("wb-moving");
           selbar.classList.remove("wb-quiet");
           if (moved) {
+            // A picture let go on a frame of an animation goes into that frame, and back to its place.
+            var slot = ev && orig.length === 1 && kindOf(orig[0].c) === "image" && safeUrl(orig[0].c.url) ? frameSlotAt(ev.clientX, ev.clientY) : null;
+            if (slot && !libraryPicture(orig[0].c.url)) { say(NOT_LIBRARY, 7000); slot = null; }
+            if (slot) {
+              var pic = orig[0];
+              pic.c.x = pic.x; pic.c.y = pic.y;
+              place(pic.c);
+              drawLinks();
+              if (putFrame(slot.c, slot.fid, pic.c.url, "board")) {
+                var fi = frameIndex(slot.c, slot.fid);
+                say("“" + String(pic.c.title || "The picture").slice(0, 40) + "” is now " + frameName(fi, framesOf(slot.c).f.length) + " of the animation.", 3600);
+              }
+              return;
+            }
             persist();
             // Pictures just put together are what "make that into one picture" means.
             lastMoved = { ids: orig.map(function (o) { return o.c.id; }), at: Date.now() };
           }
         };
         var moveDrag = follow(n, e.pointerId, mv, upm, function () {
-          // Taken back: every card where it was, and the selection as it was.
-          orig.forEach(function (o) { o.c.x = o.x; o.c.y = o.y; place(o.c); });
+          // Taken back: every card where it was, and the selection as it was (and no copies made).
+          if (copying && moved) {
+            var made = orig.map(function (o) { return o.c.id; });
+            state.cards = state.cards.filter(function (k) { return made.indexOf(k.id) < 0; });
+            state.links = state.links.filter(function (l) { return made.indexOf(l.from) < 0 && made.indexOf(l.to) < 0; });
+            made.forEach(function (id) { if (nodes[id]) { nodes[id].remove(); delete nodes[id]; } });
+            refreshHint();
+          } else orig.forEach(function (o) { o.c.x = o.x; o.c.y = o.y; place(o.c); });
           if (moved) undo.pop();
           n.classList.remove("wb-moving");
           selbar.classList.remove("wb-quiet");
@@ -4523,6 +4822,17 @@
       });
       n.addEventListener("dblclick", function (e) {
         if (c.id === CHAT_ID) return;
+        // A double-click on the dot: a chat about this card, to its right. The dot's presses go
+        // to the card (it holds the pointer while a line might be drawn), so it is found by place.
+        var under = document.elementFromPoint ? document.elementFromPoint(e.clientX, e.clientY) : null;
+        if (under && under.closest && under.closest(".wb-port") && n.contains(under)) {
+          e.preventDefault();
+          var cur = cardById(c.id);
+          if (!cur) return;
+          var w0 = kindOf(cur) === "area" ? Number(cur.w) || 200 : n.offsetWidth || 210;
+          popAsk(cur, freeSpot(cur.x + w0 + 90, cur.y, ASK_W, 220));
+          return;
+        }
         if (e.target.closest && e.target.closest(".bzw,a,video")) return;
         var k = kindOf(c);
         if (k === "sketch") {
@@ -4545,6 +4855,7 @@
       closeEditor(c.id);
       var k = kindOf(c);
       if (NODE_KINDS[k]) { openNode(c); return; }
+      if (k === "ask") { focusAsk(c); return; }            // a chat is written in its own box
       editor = el("form", "wb-editor");
       editor.setAttribute("role", "dialog");
       var words = k === "note" && (c.style === "text" || c.style === "heading") ? c.style : "";
@@ -4572,6 +4883,7 @@
         roleOf(k) === "output" ? "What you want to have at the end — the finished thing." : "Anything.";
       b.setAttribute("aria-label", "Text");
       if (k === "area") { b.hidden = true; t.placeholder = "Name this area"; }
+      if (k === "frames") { b.hidden = true; t.placeholder = "Name this animation"; }
       // A heading is its title alone; text is its words alone.
       if (words === "heading") { b.hidden = true; t.placeholder = "The heading"; t.setAttribute("aria-label", "Heading"); }
       if (words === "text") { t.hidden = true; b.placeholder = "Write here."; }
@@ -4792,9 +5104,468 @@
       var h = el("span", "wb-handle wb-port");
       h.setAttribute("data-port", "out");
       h.title = kindOf(c) === "area"
-        ? "Drag onto a step: BeeZilla uses everything in this area there"
-        : "Drag onto another card to connect it. Into one of BeeZilla's steps, it means: use this here.";
+        ? "Drag out and let go to ask about everything in this area, or drag onto a step: BeeZilla uses it there"
+        : "Drag out and let go to ask about this (a chat pops out), or drag onto another card to connect them. Double-click: a chat to the right.";
+      // Double-click the dot: a chat about this card, to its right (Slashspace's way), for anyone
+      // who would rather not drag (the card's own double-click finds the dot: wireCard).
       return h;
+    }
+
+    // ── A chat on the board (kind "ask") ────────────────────────────────────
+    // Owner, 2026-12-07: "chat is like something where, you can just ask about a particular
+    // thing. That's the whole point, is you draw a line from something and it pops out." A chat
+    // reads only what is joined to it with a line (askContext), the way Slashspace and Poppy do,
+    // and answers in the card. Each chat is a conversation of its own, kept in History; what
+    // BeeZilla makes from it (a picture, a song) lands beside it, joined to it.
+    var ASK_W = 300;
+    var askDrafts = {};          // card id → what is typed in its box, not asked yet (kept across redraws)
+    var askBusy = {};            // card id → { ctl, turn, live } while BeeZilla answers
+    var freshAsk = null;         // a chat just put down: Esc with nothing typed takes it away again
+    var freshAskUndo = null;     // …and the undo step taken as it was made
+    // Shift, or Ctrl/⌘ (Miro's "select multiple items"), adds a card to the selection.
+    function addKey(e) { return !!(e.shiftKey || (IS_MAC ? e.metaKey : e.ctrlKey)); }
+    function popAsk(from, at) {
+      snapshot();
+      var step = undo[undo.length - 1];       // this chat's undo step (the stack may be full and drop its oldest)
+      var made = addCard({ kind: "ask", title: "Chat", user: true, exact: true }, at, true);
+      if (!made) { if (undo[undo.length - 1] === step) undo.pop(); return null; }
+      if (from) {
+        var joined = link(from.id, made.id, null, null, true);
+        if (joined) joined.user = true;
+      }
+      freshAsk = made.id;
+      freshAskUndo = step;
+      if (nodes[made.id]) fillCard(nodes[made.id], made);     // now joined: its words say what it is about
+      drawLinks();
+      persist();
+      reveal(made);
+      clearZoomBar(made);
+      select(made.id, false);
+      focusAsk(made);
+      return made;
+    }
+    // A chat's box is never under the zoom buttons in the corner: the board moves it up (or, when
+    // there is no room above, left) until it is clear of them.
+    function clearZoomBar(c, auto) {
+      var n = nodes[c.id];
+      if (!n || !zoom.offsetParent) return;
+      if (auto && Date.now() - steeredAt < 4000) return;
+      // Where the card will be (from the view's numbers: a glide may still be under way on screen).
+      var zr = zoom.getBoundingClientRect(), r = canvas.getBoundingClientRect();
+      var cl = r.left + c.x * view.z + view.x, ct = r.top + c.y * view.z + view.y;
+      var cr = { left: cl, top: ct, right: cl + n.offsetWidth * view.z, bottom: ct + n.offsetHeight * view.z };
+      if (!(cr.right > zr.left && cr.left < zr.right && cr.bottom > zr.top && cr.top < zr.bottom)) return;
+      var up = cr.bottom - zr.top + 12;
+      if (cr.top - up >= Math.max(r.top, 0) + 12) view.y -= up;
+      else view.x -= cr.right - zr.left + 12;
+      world.classList.add("wb-glide");
+      applyView();
+      setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+      persist();
+    }
+    function focusAsk(c) {
+      var n = nodes[c.id];
+      var box = n && n.querySelector(".wb-ask-in");
+      if (box) { try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); } }
+    }
+    // Esc in an empty chat that was just put down: it goes again, as if it was never made.
+    function dropFreshAsk(c) {
+      if (freshAsk !== c.id || askBusy[c.id] || chatOf(c).m.length || String(askDrafts[c.id] || "").trim()) return false;
+      freshAsk = null;
+      if (undo[undo.length - 1] === freshAskUndo) undo.pop();
+      paintUndo();
+      removeCards([c.id]);
+      canvas.focus({ preventScroll: true });
+      return true;
+    }
+    // "Make it a step" / "a note" on a chat that was just put down (what a let-go line made before).
+    function turnAskInto(c, kind) {
+      var typed = String(askDrafts[c.id] || "").trim();
+      snapshot();
+      delete askDrafts[c.id];
+      freshAsk = null;
+      c.kind = kind === "skill" ? "skill" : "note";
+      c.title = kind === "skill" ? "New step" : "Note";
+      c.body = typed.slice(0, 4000);
+      delete c.chat; delete c.w; delete c.h;
+      if (nodes[c.id]) { nodes[c.id].style.height = ""; fillCard(nodes[c.id], c); }
+      drawLinks();
+      persist();
+      select(c.id, false);
+      openEditor(c);
+      if (kind === "skill" && !typed) blankStep = c.id;
+    }
+    // The names of what a chat is about: the cards joined to it (and what feeds them), in words —
+    // “Sunset over the bay”, or "the picture" when it has no name of its own.
+    function askAbout(c) {
+      return askContext(c.id, state.cards, state.links).items
+        .map(function (id) {
+          var x = cardById(id);
+          if (!x) return "";
+          var t = String(x.title || "").replace(/\s+/g, " ").trim();
+          var k = kindOf(x);
+          var plain = !t || MADE_NAME.test(t) || t === KIND_LABEL[k] || (k === "note" && t === "Note") || t === "Untitled";
+          return plain ? "the " + String(KIND_LABEL[k] || "card").toLowerCase() : "“" + t.slice(0, 48) + "”";
+        })
+        .filter(Boolean);
+    }
+    function askFileEl(f) {
+      var a = el("a", "wb-ask-file" + (f.k === "image" ? " wb-ask-pic" : ""));
+      a.href = f.u;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.title = f.t || "Open it";
+      if (f.k === "image") {
+        var im = el("img");
+        im.src = f.u; im.alt = f.t || ""; im.loading = "lazy"; im.draggable = false;
+        a.appendChild(im);
+      } else a.textContent = f.t || "The file";
+      a.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      return a;
+    }
+    function askTurnEl(x, live) {
+      var t = el("div", "wb-ask-turn");
+      t.appendChild(el("p", "wb-ask-q", x.q));
+      var a = el("div", "wb-ask-a" + (live && !x.a ? " wb-ask-wait" : ""), x.a || (live ? "Thinking…" : ""));
+      t.appendChild(a);
+      if (x.f && x.f.length) {
+        var files = el("div", "wb-ask-files");
+        x.f.forEach(function (f) { files.appendChild(askFileEl(f)); });
+        t.appendChild(files);
+      }
+      return t;
+    }
+    function fillAsk(n, c) {
+      // Typing in its box (a follow-up while the answer arrived): the new box takes the keys.
+      var had = document.activeElement && n.contains(document.activeElement) && document.activeElement.classList.contains("wb-ask-in");
+      var caret = had ? document.activeElement.selectionStart : 0;
+      var chat = chatOf(c);
+      var busy = askBusy[c.id];
+      n.textContent = "";
+      n.className = "wb-card wb-k-ask wb-r-ask" + (selected[c.id] ? " wb-on" : "") + (busy ? " wb-s-running" : "");
+      n.style.width = (Number(c.w) > 0 ? clamp(Math.round(Number(c.w)), 240, 900) : ASK_W) + "px";
+      n.style.height = Number(c.h) > 0 ? clamp(Math.round(Number(c.h)), 170, 1400) + "px" : "";
+      var top = el("div", "wb-ctop");
+      top.appendChild(icon("chat", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", c.title && c.title !== "Chat" ? c.title : "Chat"));
+      if (busy) top.appendChild(el("span", "wb-badge wb-badge-run", "Answering"));
+      n.appendChild(top);
+      var about = askAbout(c);
+      n.appendChild(el("p", "wb-ask-about", about.length
+        ? "About " + about.slice(0, 2).join(" and ") + (about.length > 2 ? " and " + (about.length - 2) + " more" : "")
+        : "Ask anything. Drag a line into it from a card to ask about that card."));
+      var log = el("div", "wb-ask-log");
+      log.setAttribute("role", "log");
+      log.setAttribute("aria-label", "This chat");
+      log.tabIndex = 0;            // its own keys: arrows and Page Up / Down scroll the answers
+      chat.m.forEach(function (x) { log.appendChild(askTurnEl(x, false)); });
+      if (busy) { busy.live = askTurnEl(busy.turn, true); log.appendChild(busy.live); }
+      log.hidden = !chat.m.length && !busy;
+      n.appendChild(log);
+      var form = el("form", "wb-ask-form");
+      var box = el("textarea", "wb-ask-in");
+      box.rows = 2;
+      box.maxLength = CHAT_Q_MAX;
+      box.placeholder = about.length === 1 ? "Ask about " + about[0] + "…" : about.length ? "Ask about these…" : "Ask BeeZilla…";
+      box.setAttribute("aria-label", "Ask in this chat");
+      box.value = askDrafts[c.id] || "";
+      box.addEventListener("input", function () {
+        askDrafts[c.id] = box.value;
+        if (!box.value) delete askDrafts[c.id];
+      });
+      // Enter asks, Shift+Enter is a new line (Slashspace and every chat). Esc leaves the box; in a
+      // chat just put down with nothing in it, Esc takes it away again.
+      box.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(c, box.value); return; }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (dropFreshAsk(c)) return;
+          box.blur();
+          if (nodes[c.id]) nodes[c.id].focus({ preventScroll: true });
+        }
+      });
+      form.appendChild(box);
+      var row = el("div", "wb-ask-row");
+      var go = el("button", "wb-selbtn wb-primary wb-ask-go");
+      go.type = "submit";
+      if (busy) { go.type = "button"; go.appendChild(icon("stop")); go.appendChild(el("span", null, "Stop")); go.title = "Stop this answer"; }
+      else { go.appendChild(el("span", null, "Ask")); go.title = "Ask (Enter). Shift+Enter starts a new line"; }
+      go.addEventListener("click", function (e) {
+        if (!askBusy[c.id]) return;          // a submit: the form asks
+        e.preventDefault();
+        try { askBusy[c.id].ctl.abort(); } catch (_) { /* already over */ }
+      });
+      row.appendChild(go);
+      var speak = el("button", "wb-selbtn wb-ask-speak");
+      speak.type = "button";
+      speak.appendChild(icon("mic"));
+      speak.appendChild(el("span", null, "Speak"));
+      speak.title = "Say it instead of typing";
+      speak.addEventListener("click", function () { dictateInto(box, speak); box.focus(); });
+      row.appendChild(speak);
+      form.appendChild(row);
+      // Just put down and nothing asked yet: it can still be what a let-go line used to make.
+      if (freshAsk === c.id && !chat.m.length && !busy) {
+        var alt = el("div", "wb-ask-alt");
+        alt.appendChild(el("span", null, "Or make it"));
+        [["skill", "a step"], ["note", "a note"]].forEach(function (k) {
+          var b = el("button", "wb-ask-turninto", k[1]);
+          b.type = "button";
+          b.title = k[0] === "skill" ? "A step of the work instead of a chat (it was the old way)" : "A sticky note instead of a chat";
+          b.addEventListener("click", function () { turnAskInto(c, k[0]); });
+          alt.appendChild(b);
+        });
+        form.appendChild(alt);
+      }
+      form.addEventListener("submit", function (e) { e.preventDefault(); askSend(c, box.value); });
+      // Inside the chat the pointer types, reads and selects words; the card moves by its top bar.
+      [form, log].forEach(function (part) {
+        part.addEventListener("pointerdown", function (e) {
+          if (tool === "hand" || spaceDown || e.button === 1 || AREA_TOOLS[tool] || tool === "zoom") return;
+          e.stopPropagation();
+          if (!selected[c.id]) select(c.id, false);
+          if (part === log) { try { log.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+        });
+        part.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      });
+      log.addEventListener("wheel", function (e) {
+        if (e.ctrlKey || e.metaKey) return;
+        if (log.scrollHeight > log.clientHeight + 1) e.stopPropagation();
+      }, { passive: true });
+      n.appendChild(form);
+      var rm = el("button", "wb-rm");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "Remove this chat (it stays in History)");
+      rm.title = "Remove (the conversation stays in History)";
+      rm.addEventListener("click", function (e) { e.stopPropagation(); if (askBusy[c.id]) { try { askBusy[c.id].ctl.abort(); } catch (_) { /* over */ } } snapshot(); removeCards([c.id]); });
+      n.appendChild(rm);
+      n.appendChild(portDot(c));
+      n.setAttribute("aria-label", "Chat" + (about.length ? " about " + about.join(", ") : ""));
+      if (busy) requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; });
+      if (had) { try { box.focus({ preventScroll: true }); box.setSelectionRange(caret, caret); } catch (_) { /* gone */ } }
+      sizeAsk(c, n);
+    }
+    // A chat can be made bigger or smaller from its bottom edge and corners (resize.js; the
+    // right edge keeps the dot that joins it onward).
+    function sizeAsk(c, n) {
+      n.setAttribute("data-bz-resize", "s se sw");
+      n.setAttribute("data-bz-resize-min", "240 170");
+      n.setAttribute("data-bz-resize-max", "900 1400");
+      n.setAttribute("data-bz-resize-bound", "none");
+      n.setAttribute("data-bz-resize-name", "this chat");
+      if (n.bzSized) return;
+      n.bzSized = true;
+      n.addEventListener("bz:resizestart", pointerDown);
+      n.addEventListener("bz:resizeend", pointerDone);
+      n.addEventListener("bz:resize", function () { drawLinks(); });
+      n.addEventListener("bz:resized", function (e) {
+        var d = e.detail || {};
+        snapshot();
+        if (d.reset) { delete c.w; delete c.h; }
+        else { c.w = Math.round(d.w); c.h = Math.round(d.h); c.x = Math.round(d.x); c.y = Math.round(d.y); }
+        place(c);
+        fillCard(n, c);
+        drawLinks();
+        persist();
+      });
+    }
+    // One conversation per chat card, made the first time something is asked in it (fresh: never
+    // the conversation open in Talk), with the agent the person is talking to, if any.
+    function askSession(c, title) {
+      var have = chatOf(c).s;
+      if (have) return Promise.resolve(have);
+      var agent = window.BeeZillaAgents && window.BeeZillaAgents.current ? window.BeeZillaAgents.current() : null;
+      return fetch("/api/buzzy/sessions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title, fresh: true, agentId: agent && agent.id ? agent.id : undefined }),
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+        .then(function (res) {
+          var id = res.j && res.j.session && res.j.session.id;
+          if (!res.ok || !SESSION_ID.test(String(id || ""))) {
+            var err = new Error(res.status === 401 ? "Sign in to ask BeeZilla." : (res.j && res.j.error) || "The chat couldn't start.");
+            throw err;
+          }
+          return String(id);
+        });
+    }
+    // What a turn made: pictures, songs and papers, as files to show in the chat and put on the board.
+    function askFiles(res) {
+      var out = [];
+      function add(u, t, k) {
+        var url = safeUrl(u);
+        if (!url || out.some(function (f) { return f.u === url; })) return;
+        out.push({ u: url, t: String(t || "").slice(0, 120), k: k });
+      }
+      (res && res.artifacts || []).forEach(function (a) {
+        if (!a) return;
+        var k = a.kind === "image" ? "image" : a.kind === "audio" ? "audio" : "file";
+        add(a.url, a.name, k);
+      });
+      if (res && res.audio) add(res.audio.url, res.audio.name, "audio");
+      if (res && res.document) add(res.document.downloadUrl, res.document.filename, "file");
+      (res && res.animations || []).forEach(function (m) { if (m && m.gif) add(m.gif.url, m.gif.name || (m.title + " (GIF)"), "image"); });
+      return out.slice(0, 6);
+    }
+    // Ask in a chat card: its question, what is joined to it, its own conversation; the answer
+    // arrives word by word (the same stream as Talk's typed lane) and stays on the card.
+    function askSend(c, words) {
+      var text = String(words || "").replace(/^\s+|\s+$/g, "").slice(0, CHAT_Q_MAX);
+      if (!text || askBusy[c.id]) return;
+      if (!cardById(c.id)) return;
+      if (freshAsk === c.id) freshAsk = null;
+      delete askDrafts[c.id];
+      var ctx = askContext(c.id, state.cards, state.links);
+      var about = askAbout(c);
+      var before = chatOf(c);
+      var turn = { q: text, a: "", f: [] };
+      var ctl = typeof AbortController === "function" ? new AbortController() : { signal: undefined, abort: function () {} };
+      var busy = { ctl: ctl, turn: turn, live: null, stopped: false };
+      askBusy[c.id] = busy;
+      var typing = !!(document.activeElement && nodes[c.id] && nodes[c.id].contains(document.activeElement));
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      if (typing) focusAsk(c);
+      var timer = 0, started = Date.now();
+      function quiet() {
+        clearTimeout(timer);
+        // Two and a half minutes of silence ends it; a long job (BeeZilla's browser, the animator)
+        // keeps talking (the server sends a beat every 15 seconds), up to 15 minutes in all.
+        timer = setTimeout(function () { busy.why = "It took too long to answer."; try { ctl.abort(); } catch (_) { /* over */ } }, Math.max(1000, Math.min(150000, 15 * 60000 - (Date.now() - started))));
+      }
+      function paintLive() {
+        if (!busy.live || !busy.live.isConnected) return;
+        var a = busy.live.querySelector(".wb-ask-a");
+        if (a) { a.textContent = turn.a || "Thinking…"; a.classList.toggle("wb-ask-wait", !turn.a); }
+        var log = busy.live.parentNode;
+        if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
+      }
+      // When the person had been talking here before but the card lost its conversation (a copy):
+      // the exchanges on it go along, so "and the other one?" still makes sense.
+      var earlier = !before.s && before.m.length
+        ? "Earlier in this chat:\n" + before.m.map(function (x) { return "They asked: " + x.q + "\nBeeZilla answered: " + x.a; }).join("\n").slice(-2400) + "\n\n"
+        : "";
+      quiet();
+      askSession(c, ("Chat about " + (about.length ? about[0] : "“" + text + "”")).slice(0, 110)).then(function (sessionId) {
+        var cur = cardById(c.id);
+        if (cur) { var ch = chatOf(cur); ch.s = sessionId; cur.chat = chatText(ch); persist(); }
+        quiet();
+        return fetch("/api/buzzy/chat", {
+          method: "POST",
+          credentials: "same-origin",
+          signal: ctl.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            sessionId: sessionId,
+            stream: true,
+            attemptId: "att_" + uid() + uid(),
+            // The picture lines stay first (the server reads them off the top: takeBoardPictures, takeBoardSeen).
+            boardInstructions: (function () {
+              var marks = (/^(?:\[\[[^\n]*\]\]\n)*/.exec(ctx.text) || [""])[0];
+              return marks + earlier + ctx.text.slice(marks.length);
+            })(),
+            pictureIds: ctx.pictures.length ? ctx.pictures : undefined,
+            privacy: typeof window.bzPrivacy === "function" ? window.bzPrivacy() : undefined,
+            timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (_) { return undefined; } })(),
+          }),
+        });
+      }).then(function (res) {
+        var type = String(res.headers.get("content-type") || "");
+        if (!res.ok || !res.body || type.indexOf("text/event-stream") < 0) {
+          return res.json().catch(function () { return {}; }).then(function (j) {
+            if (res.ok && j && typeof j.reply === "string") return j;          // an answer that was not streamed
+            throw new Error(res.status === 401 ? "Sign in to ask BeeZilla." : (j && j.error) || "BeeZilla couldn't answer just now.");
+          });
+        }
+        var reader = res.body.getReader(), dec = new TextDecoder(), buf = "", final = null, failed = "";
+        function frame(chunk) {
+          var ev = "message", data = [];
+          chunk.split("\n").forEach(function (line) {
+            if (line.indexOf("event:") === 0) ev = line.slice(6).trim();
+            else if (line.indexOf("data:") === 0) data.push(line.slice(5).trim());
+          });
+          quiet();
+          if (!data.length) return;
+          var p;
+          try { p = JSON.parse(data.join("\n")); } catch (_) { return; }
+          if (ev === "text" && p && typeof p.t === "string") { turn.a = (turn.a + p.t).slice(0, CHAT_A_MAX); paintLive(); }
+          else if (ev === "done") final = p;
+          else if (ev === "error") failed = (p && p.error) || "The answer failed. Try again.";
+        }
+        function pump() {
+          return reader.read().then(function (r) {
+            if (r.done) {
+              if (buf.trim()) frame(buf);
+              if (failed && !final) throw new Error(failed);
+              return final || { reply: turn.a };
+            }
+            buf += dec.decode(r.value, { stream: true });
+            var at;
+            while ((at = buf.indexOf("\n\n")) >= 0) { frame(buf.slice(0, at)); buf = buf.slice(at + 2); }
+            return pump();
+          });
+        }
+        return pump();
+      }).then(function (result) {
+        clearTimeout(timer);
+        turn.a = String((result && result.reply) || turn.a || "").slice(0, CHAT_A_MAX) || "(No words came back.)";
+        turn.f = askFiles(result);
+        finish();
+      }, function (err) {
+        clearTimeout(timer);
+        var aborted = !!(err && (err.name === "AbortError" || err.name === "TimeoutError"));
+        if (aborted && !busy.why) {
+          turn.a = turn.a ? turn.a + " … (stopped)" : "(Stopped.)";      // they pressed Stop
+        } else {
+          var why = busy.why || String((err && err.message) || "BeeZilla couldn't answer just now.");
+          turn.a = (turn.a ? turn.a + "\n\n" : "") + why;
+          turn.failed = true;
+        }
+        finish();
+      });
+      function finish() {
+        delete askBusy[c.id];
+        if (gone) {
+          // The board was put away while it answered: the answer still goes on the card, in the saved board.
+          var kept = chatOf(c);
+          kept.m.push({ q: turn.q, a: turn.a, f: turn.f });
+          kept.m = kept.m.slice(-CHAT_KEEP);
+          patchCard(boardId, c.id, { chat: chatText(kept) });
+          return;
+        }
+        var cur = cardById(c.id);
+        if (!cur) return;                     // removed while it answered: nothing to put back
+        var ch = chatOf(cur);
+        ch.m.push({ q: turn.q, a: turn.a, f: turn.f });
+        ch.m = ch.m.slice(-CHAT_KEEP);
+        cur.chat = chatText(ch);
+        if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+        placeAskFiles(cur, turn.f);
+        drawLinks();
+        persist();
+        reveal(cur, true);          // the answer in sight (not while the person is moving the board)
+        clearZoomBar(cur, true);
+        if (turn.failed && !document.hidden) say(turn.a.split("\n").pop().slice(0, 160), 5200);
+      }
+    }
+    // What a chat made goes on the board beside it, joined to it, like BeeZilla's own work.
+    function placeAskFiles(c, files) {
+      if (!files || !files.length) return;
+      var n0 = nodes[c.id];
+      var x = c.x + (n0 ? n0.offsetWidth : ASK_W) + 80;
+      var y = c.y;
+      files.forEach(function (f) {
+        if (state.cards.some(function (k) { return k.url === f.u; })) return;      // already on the board
+        var kind = f.k === "image" ? "image" : f.k === "audio" ? "track" : "file";
+        var spot = freeSpot(x, y, 220, 160);
+        var made = addCard({ kind: kind, title: f.t || (kind === "image" ? "From the chat" : "File"), url: f.u,
+          contentType: kind === "image" ? (/\.gif(?:$|\?)/i.test(f.t || "") ? "image/gif" : "image/png") : kind === "track" ? "audio/mpeg" : "" }, { x: spot.x, y: spot.y, exact: true }, true);
+        if (made) link(c.id, made.id, null, null, true);
+        y = spot.y + 40;
+      });
     }
     function cardAt(x, y) {
       var t = document.elementFromPoint(x, y);
@@ -4842,25 +5613,835 @@
           if (isStep(to)) say("Connected. BeeZilla uses it for " + stepName(to) + " from your next message.", 4200);
           return;
         }
-        // Let go on empty board: a new step there, already connected (nothing dangles).
+        // Let go on empty board: a chat pops out there, joined to what the line came from, ready for
+        // a question about it (owner, 2026-12-07: "rather than skill being the default, it should be
+        // chat as the default. So you can ask about this particular thing"). It was a new step; the
+        // chat still offers to be a step or a note instead, until something is asked in it.
         var target = document.elementFromPoint(ev.clientX, ev.clientY);
         if (!target || !canvas.contains(target) || (target.closest && target.closest(".wb-card"))) return;
         var p = toWorld(ev.clientX, ev.clientY);
-        snapshot();
-        var made = addCard({ kind: "skill", title: "New step", user: true, exact: true }, { x: Math.round(p.x + 6), y: Math.round(p.y - 34) }, true);
-        if (!made) return;
-        var toNew = link(c.id, made.id, null, null, true);
-        if (toNew) toNew.user = true;
-        persist();
-        select(made.id, false);
-        openEditor(made);
-        blankStep = made.id;
+        popAsk(c, { x: Math.round(p.x + 6), y: Math.round(p.y - 40) });
       };
       var up = function (ev) { done(ev, false); };
       var drag = follow(n, e.pointerId, move, up, function () { done(null, true); });
       drag.held = { id: c.id, how: "drawing a line from it" };
       var esc = function (ev) { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); drag.abort(); } };
       document.addEventListener("keydown", esc, true);
+    }
+
+    // ── An animation from frames (kind "frames") ─────────────────────────────
+    // Owner, 2026-12-07: "When it comes to animating a picture, in Beezilla, it should not just
+    // bring up the draw tablet, it should say before and after. So you have 2, and then you can add
+    // a step midway through … And it should allow you to also upload one rather than just draw it
+    // out. And … if you just draw it out, the first one should become the input for the second one
+    // as far as the image is concerned. So you get consistent animation throughout. So you can draw a
+    // series of animated frames."
+    // The card: Before → After; a + between two frames adds a step there. Each frame is drawn (the
+    // pad below, with the frame before showing faintly underneath, an animator's onion skin, and
+    // "Start from the frame before"), uploaded, or a picture from the board dropped on it. A drawn
+    // frame is made into a finished picture with the frame before it and the first frame as its
+    // references (keyframe tools keep a series consistent that way), so the character, the style
+    // and the colours carry through. Make the animation puts the frames together into a looping GIF
+    // here in the browser (gifenc, vendored) and puts it beside the card, joined to it, and in the
+    // Library. No video model is involved: the frames are the animation.
+    var FRAME_SIDE = 480;        // the GIF's long side, as BeeZilla's own animations (animate.ts)
+    var FRAME_SLOT_W = 140, FRAME_GAP_W = 40;   // a frame on the card, and the + between two (whiteboard.css)
+    var PAD_SIDE = 800;          // the drawing pad's long side
+    var frameJob = {};           // card id → { fid, say } while a frame is made or the GIF put together
+    var frameQueue = {};         // card id → the promise of the work queued on it (frames, then the GIF, in order)
+    var frameUp = {};            // frame id → true while a picture for it is being added to the Library
+    function setFrames(c, fr, quiet) {
+      c.frames = framesText(fr);
+      c.user = true;
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      drawLinks();
+      if (!quiet) persist();
+    }
+    function blankFrame() { return { id: "f" + uid().slice(1), u: "", d: "", s: "", w: "", st: "", e: "" }; }
+    // A new animation card: empty Before and After, or the selected pictures as its frames.
+    // A frame's picture is a Library file: one from another website can't be read into a frame or a GIF.
+    var NOT_LIBRARY = "That picture is from another website, so it can't be a frame. Download it, then upload it into the frame.";
+    function libraryPicture(url) { return ASSET_URL.test(String(url || "")); }
+    function addFrames(at, pics) {
+      var fr = framesOf({});
+      var all = (pics || []).filter(function (p) { return p && safeUrl(p.url); });
+      pics = all.filter(function (p) { return libraryPicture(p.url); }).slice(0, FRAMES_MAX);
+      if (all.length > pics.length) setTimeout(function () { say(NOT_LIBRARY, 7000); }, 6200);
+      if (pics.length) {
+        fr.f = pics.map(function (p) { var f = blankFrame(); f.u = safeUrl(p.url); f.s = "board"; return f; });
+        if (fr.f.length === 1) fr.f.push(blankFrame());
+        if (pics.length === 1) fr.from = String(pics[0].id);
+      } else fr.f = [blankFrame(), blankFrame()];
+      snapshot();
+      var step = undo[undo.length - 1];
+      var c = addCard({ kind: "frames", title: "Animation", user: true, exact: !!at, frames: framesText(fr) }, at || nextSpot(), true);
+      if (!c) { if (undo[undo.length - 1] === step) undo.pop(); return null; }
+      if (pics.length === 1) link(pics[0].id, c.id, null, null, true);
+      drawLinks();
+      persist();
+      // Something to draw in and press: at a size it can be read, if the board was far out.
+      if (view.z < 0.75) { world.classList.add("wb-glide"); frame([c], 1); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); }
+      else reveal(c);
+      select(c.id, false);
+      say(pics.length ? "Your picture is the Before. Draw or upload the After; the + between them adds a step." :
+        "Draw or upload the Before and the After. The + between them adds a step in the middle.", 6000);
+      return c;
+    }
+    function fillFrames(n, c) {
+      var fr = framesOf(c);
+      var job = frameJob[c.id];
+      n.textContent = "";
+      n.className = "wb-card wb-k-frames wb-r-frames" + (selected[c.id] ? " wb-on" : "") + (job ? " wb-s-running" : "");
+      // The frames in a row, Before on the left (up to six a row, then the next row): a card on the
+      // board has no room of its own to grow into, so its width is said here.
+      var perRow = Math.min(6, Math.max(2, fr.f.length));
+      n.style.width = (perRow * FRAME_SLOT_W + (perRow - 1) * FRAME_GAP_W + 30) + "px";
+      var top = el("div", "wb-ctop");
+      top.appendChild(icon("frames", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", c.title && c.title !== "Animation" ? c.title : "Animation"));
+      if (job) top.appendChild(el("span", "wb-badge wb-badge-run", "Working"));
+      top.title = "Double-click here to name it";
+      n.appendChild(top);
+      var strip = el("div", "wb-fr-strip");
+      fr.f.forEach(function (f, i) {
+        if (i > 0) {
+          var plus = el("button", "wb-fr-add");
+          plus.type = "button";
+          plus.appendChild(icon("plus"));
+          plus.setAttribute("aria-label", "Add a step between " + frameName(i - 1, fr.f.length) + " and " + frameName(i, fr.f.length));
+          plus.title = "Add a step in between";
+          plus.disabled = fr.f.length >= FRAMES_MAX || !!job;
+          plus.addEventListener("click", function (e) {
+            e.stopPropagation();
+            var cur = framesOf(c);
+            if (cur.f.length >= FRAMES_MAX) { say("An animation holds up to " + FRAMES_MAX + " frames."); return; }
+            snapshot();
+            cur.f.splice(i, 0, blankFrame());
+            setFrames(c, cur);
+          });
+          strip.appendChild(plus);
+        }
+        strip.appendChild(frameSlot(c, fr, i, job));
+      });
+      // Inside the strip the pointer works the frames; the card moves by its top bar and its edges.
+      strip.addEventListener("pointerdown", function (e) {
+        if (tool === "hand" || spaceDown || e.button === 1 || AREA_TOOLS[tool] || tool === "zoom") return;
+        if (e.target.closest && e.target.closest("button, input")) e.stopPropagation();
+      });
+      strip.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      n.appendChild(strip);
+      // How it plays: four small switches, each said in full in its tooltip.
+      var opts = el("div", "wb-fr-opts");
+      function chip(label, on, tip, fn) {
+        var b = el("button", "wb-fr-chip" + (on ? " on" : ""), label);
+        b.type = "button";
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.title = tip;
+        b.disabled = !!job;
+        b.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); var cur = framesOf(c); fn(cur); setFrames(c, cur); });
+        opts.appendChild(b);
+        return b;
+      }
+      ["slow", "normal", "fast"].forEach(function (s) {
+        chip(s === "slow" ? "Slow" : s === "normal" ? "Normal" : "Fast", fr.sp === s, "How fast it plays", function (cur) { cur.sp = s; });
+      });
+      chip("Smooth", fr.sm === 1, "Fade from one frame into the next (off: frame by frame, like a flip book)", function (cur) { cur.sm = cur.sm ? 0 : 1; });
+      chip("Back and forth", fr.lp === "bounce", "Play to the end and back again (off: start again from the Before)", function (cur) { cur.lp = cur.lp === "bounce" ? "loop" : "bounce"; });
+      chip("Finished pictures", fr.rl === 1, "Make each drawing into a finished picture, from the frame before it, so they all match (off: use your drawings as they are)", function (cur) { cur.rl = cur.rl ? 0 : 1; });
+      n.appendChild(opts);
+      var act = el("div", "wb-fr-act");
+      var go = el("button", "wb-selbtn wb-primary wb-fr-go");
+      go.type = "button";
+      go.appendChild(icon("play"));
+      go.appendChild(el("span", null, fr.out ? "Make it again" : "Make the animation"));
+      go.title = "Put the frames together into a looping GIF, beside this card";
+      go.disabled = !!job;
+      go.addEventListener("click", function (e) { e.stopPropagation(); makeAnimation(c); });
+      act.appendChild(go);
+      var line = el("span", "wb-fr-say", job ? job.say || "Working…" : "");
+      line.setAttribute("role", "status");
+      line.setAttribute("aria-live", "polite");
+      act.appendChild(line);
+      // Made from one picture on the board: BeeZilla can still move that picture itself (the way it
+      // animated a picture before this card: animateTurn.ts), from the Talk box.
+      var src = fr.from ? cardById(fr.from) : null;
+      if (src && kindOf(src) === "image" && !job) {
+        var old = el("button", "wb-fr-old", "Or let BeeZilla move it");
+        old.type = "button";
+        old.title = "BeeZilla moves your picture itself (blinks, bounces, waves) into a looping GIF";
+        old.addEventListener("click", function (e) {
+          e.stopPropagation();
+          selectOnly([src]);
+          say(askTalk("Animate this picture") ? "Send it, and BeeZilla animates the picture." : "Ask in the Talk box: “Animate this picture”", 4200);
+        });
+        act.appendChild(old);
+      }
+      [act, opts].forEach(function (part) {
+        part.addEventListener("pointerdown", function (e) { if (e.target.closest && e.target.closest("button")) e.stopPropagation(); });
+        part.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      });
+      n.appendChild(act);
+      var rm = el("button", "wb-rm");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "Remove this animation (its pictures stay in your Library)");
+      rm.title = "Remove (its pictures stay in your Library)";
+      rm.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); removeCards([c.id]); });
+      n.appendChild(rm);
+      n.appendChild(portDot(c));
+      n.setAttribute("aria-label", "Animation: " + fr.f.length + " frames");
+    }
+    function frameSlot(c, fr, i, job) {
+      var f = fr.f[i], n = fr.f.length, name = frameName(i, n);
+      var pic = fr.rl ? f.u || f.d : f.d || f.u;
+      var adding = !!frameUp[f.id];
+      var working = (job && job.fid === f.id) || adding;
+      var slot = el("div", "wb-fr-slot" + (pic ? " wb-fr-full" : " wb-fr-empty") + (working ? " wb-fr-working" : "") + (f.st === "failed" ? " wb-fr-failed" : ""));
+      slot.setAttribute("data-frame", f.id);
+      slot.setAttribute("role", "group");
+      slot.setAttribute("aria-label", name + (pic ? "" : ", empty"));
+      slot.appendChild(el("span", "wb-fr-name", name));
+      var face = el("div", "wb-fr-face");
+      if (pic) {
+        var img = el("img", "wb-fr-img");
+        img.src = pic; img.alt = name; img.draggable = false; img.loading = "lazy";
+        face.appendChild(img);
+        if (f.d && !f.u && fr.rl) face.appendChild(el("span", "wb-fr-tag", "Drawing"));
+      }
+      if (working) face.appendChild(el("span", "wb-fr-busy", adding ? "Adding the picture…" : job.say || "Making it…"));
+      else if (f.st === "failed") face.appendChild(el("span", "wb-fr-bad", f.e || "Didn't work"));
+      slot.appendChild(face);
+      var tools = el("div", "wb-fr-tools");
+      function btn(label, tip, fn, cls) {
+        var b = el("button", "wb-fr-btn" + (cls ? " " + cls : ""), label);
+        b.type = "button";
+        b.title = tip;
+        b.disabled = !!job || adding;
+        b.addEventListener("click", function (e) { e.stopPropagation(); fn(); });
+        tools.appendChild(b);
+        return b;
+      }
+      btn(pic ? "Redraw" : "Draw", pic ? "Draw this frame again (it starts from what is there)" : "Draw this frame" + (i ? " (the frame before shows faintly underneath)" : ""), function () { openFramePad(c, f.id); });
+      btn(pic ? "Replace" : "Upload", "A picture from your computer" + (pic ? " instead" : ""), function () { pickFrameFile(c, f.id); });
+      if (f.d && !f.u && fr.rl && !working) btn("Make it", "Make this drawing into a finished picture now", function () { queueFrame(c, f.id); }, "wb-fr-make");
+      if (f.st === "failed" && !working) btn("Try again", "Make this frame again", function () { queueFrame(c, f.id); }, "wb-fr-make");
+      if (i > 0 && i < n - 1) btn("×", "Take this step out", function () {
+        snapshot();
+        var cur = framesOf(c);
+        cur.f = cur.f.filter(function (x) { return x.id !== f.id; });
+        setFrames(c, cur);
+      }, "wb-fr-x");
+      else if (pic) btn("×", "Empty this frame", function () {
+        snapshot();
+        var cur = framesOf(c);
+        cur.f.forEach(function (x) { if (x.id === f.id) { x.u = ""; x.d = ""; x.s = ""; x.st = ""; x.e = ""; } });
+        setFrames(c, cur);
+      }, "wb-fr-x");
+      slot.appendChild(tools);
+      // A picture from the computer, dropped on the frame, goes into it (not onto the board).
+      slot.addEventListener("dragover", function (e) {
+        if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0 || frameJob[c.id]) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        slot.classList.add("wb-fr-over");
+      });
+      slot.addEventListener("dragleave", function (e) { if (!slot.contains(e.relatedTarget)) slot.classList.remove("wb-fr-over"); });
+      slot.addEventListener("drop", function (e) {
+        slot.classList.remove("wb-fr-over");
+        var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        e.preventDefault();
+        e.stopPropagation();
+        uploadFrame(c, f.id, file);
+      });
+      return slot;
+    }
+    var framePicker = el("input");
+    framePicker.type = "file";
+    framePicker.accept = "image/png,image/jpeg,image/webp,image/gif";
+    framePicker.hidden = true;
+    var framePickFor = null;
+    framePicker.addEventListener("change", function () {
+      var file = framePicker.files && framePicker.files[0];
+      var to = framePickFor;
+      framePicker.value = "";
+      framePickFor = null;
+      if (file && to) uploadFrame(to.c, to.fid, file);
+    });
+    bar.appendChild(framePicker);
+    function pickFrameFile(c, fid) { framePickFor = { c: c, fid: fid }; framePicker.click(); }
+    function frameIndex(c, fid) { var fr = framesOf(c); for (var i = 0; i < fr.f.length; i++) if (fr.f[i].id === fid) return i; return -1; }
+    // Put a frame's picture in, by its address (a Library file); the rest of the frame is cleared.
+    function putFrame(c, fid, url, how) {
+      var cur = cardById(c.id);
+      if (!cur) return false;
+      var fr = framesOf(cur);
+      var f = fr.f.filter(function (x) { return x.id === fid; })[0];
+      if (!f) return false;
+      snapshot();
+      f.u = safeUrl(url); f.d = ""; f.s = how; f.st = ""; f.e = "";
+      setFrames(cur, fr);
+      return true;
+    }
+    function uploadFrame(c, fid, file) {
+      if (!/^image\//.test(file.type || "")) { say("That isn't a picture: a frame takes a PNG, JPEG, WebP or GIF."); return; }
+      var name = frameName(frameIndex(c, fid), framesOf(c).f.length);
+      frameUp[fid] = true;
+      if (nodes[c.id]) fillCard(nodes[c.id], c);
+      uploadBlob(file, file.name || "frame.png").then(function (url) {
+        delete frameUp[fid];
+        if (putFrame(c, fid, url, "upload")) say(name + " is in.", 2400);
+        else say("The animation (or that frame) was taken off the board, so the picture is only in your Library.", 5200);
+      }, function (err) {
+        delete frameUp[fid];
+        var cur = cardById(c.id);
+        if (cur && nodes[cur.id]) fillCard(nodes[cur.id], cur);
+        say("The picture couldn't be added: " + String((err && err.message) || "").replace(/^save:/, ""), 5200);
+      });
+    }
+    // A picture card from the board, let go on a frame: that picture goes into the frame.
+    function frameSlotAt(x, y) {
+      var list = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
+      for (var i = 0; i < list.length; i++) {
+        var s = list[i].closest ? list[i].closest(".wb-fr-slot") : null;
+        if (s && canvas.contains(s)) {
+          var card = s.closest(".wb-card");
+          var id = card && card.getAttribute("data-id");
+          var c = id ? cardById(id) : null;
+          if (c && kindOf(c) === "frames") return { c: c, fid: s.getAttribute("data-frame") };
+        }
+      }
+      return null;
+    }
+    // ── Making a drawn frame into a finished picture ─────────────────────────
+    // A picture as a reference for the picture maker: as a data address, at most 1024 on its long
+    // side (a 4K merge would be megabytes), PNG for a drawing (sharp lines), JPEG for a photo.
+    function refOf(url, drawn) {
+      return loadPicture(url).then(function (img) {
+        var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        var s = Math.min(1, 1024 / Math.max(1, w, h));
+        var cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
+        var g = cv.getContext("2d");
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, cv.width, cv.height);
+        g.drawImage(img, 0, 0, cv.width, cv.height);
+        return drawn ? cv.toDataURL("image/png") : cv.toDataURL("image/jpeg", 0.9);
+      });
+    }
+    // The pictures a drawn frame is made from: its own drawing, the frame before it (the nearest
+    // earlier frame with a picture) and the first frame, when that is another one. Pure but for the
+    // frames, so the test can hold the rule (framesRefs).
+    function queueFrame(c, fid) {
+      var prev = frameQueue[c.id] || Promise.resolve();
+      var next = prev.catch(function () { /* a frame that failed does not stop the next one being asked for */ })
+        .then(function () { return makeUpTo(c, fid); });
+      frameQueue[c.id] = next;
+      return next;
+    }
+    // Every drawn frame up to this one is made first, in order: each is the next one's reference.
+    function makeUpTo(c, fid) {
+      var cur = cardById(c.id);
+      if (!cur) return Promise.resolve();
+      var fr = framesOf(cur);
+      var upto = frameIndex(cur, fid);
+      var todo = [];
+      for (var i = 0; i <= upto; i++) if (fr.f[i].d && !fr.f[i].u) todo.push(fr.f[i].id);
+      return todo.reduce(function (p, id) { return p.then(function () { return makeFrame(c, id); }); }, Promise.resolve());
+    }
+    function makeFrame(c, fid) {
+      var cur = cardById(c.id);
+      if (!cur) return Promise.reject(new Error("gone"));
+      var fr = framesOf(cur);
+      var i = frameIndex(cur, fid);
+      var f = fr.f[i];
+      if (!f || !f.d || f.u) return Promise.resolve();
+      var refs = framesRefs(fr.f, i);
+      var name = frameName(i, fr.f.length);
+      frameJob[cur.id] = { fid: fid, say: "Making " + name + " into a picture…" };
+      f.st = ""; f.e = "";
+      setFrames(cur, fr, true);
+      var want = f.w ? " In this frame: " + f.w + "." : "";
+      var prompt = refs.prev
+        ? "This is " + name + ", frame " + (i + 1) + " of " + fr.f.length + " of a short animation." +
+          " Image 1 is the person's hand-drawn sketch of this frame: follow it for the pose, the layout and where everything is." +
+          " Image 2 is the frame before it, already finished: keep the same character, the same style, colours, lighting, background and framing, so the frames play as one smooth animation." +
+          (refs.first ? " Image 3 is the first frame: stay consistent with it too." : "") +
+          " Change only what the sketch changes." + want
+        : "Turn this sketch into a finished, polished picture: the first frame of a short animation." + want +
+          "\n\nThe attached image is the person's hand-drawn sketch: keep its layout, its shapes and what each mark shows, and honour any words written on it.";
+      return Promise.all([refOf(refs.drawing, true), refs.prev ? refOf(refs.prev, false) : null, refs.first ? refOf(refs.first, false) : null])
+        .then(function (data) {
+          return fetch("/api/buzzy/art", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "render", prompt: prompt, refs: data.filter(Boolean) }),
+          });
+        })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.j || !res.j.image || !safeUrl(res.j.image.url)) throw new Error((res.j && res.j.error) || "The picture maker didn't answer.");
+          delete frameJob[c.id];
+          var now = cardById(c.id);
+          if (!now) return;
+          var fr2 = framesOf(now);
+          var f2 = fr2.f.filter(function (x) { return x.id === fid; })[0];
+          // Drawn again while it was being made: this picture is of the old drawing, so it is not used.
+          if (f2 && f2.d === refs.drawing) { f2.u = safeUrl(res.j.image.url); f2.s = "made"; f2.st = ""; f2.e = ""; }
+          setFrames(now, fr2);
+        }, function (err) {
+          delete frameJob[c.id];
+          var now = cardById(c.id);
+          var why = err && err.message === "load" ? "Couldn't open a picture it needs." : String((err && err.message) || "It didn't work.");
+          if (now) {
+            var fr3 = framesOf(now);
+            fr3.f.forEach(function (x) { if (x.id === fid) { x.st = "failed"; x.e = why.slice(0, 200); } });
+            setFrames(now, fr3);
+          }
+          say(name + ": " + why, 6000);
+          throw err;
+        });
+    }
+    // ── Putting the frames together ───────────────────────────────────────────
+    // In the card's queue after any frame being made (and every drawn frame is made first), so
+    // the GIF is put together from the frames as they are when its turn comes.
+    function makeAnimation(c) {
+      if (frameJob[c.id]) return Promise.resolve();
+      var fr = framesOf(c);
+      var drawnLast = -1;
+      if (fr.rl) fr.f.forEach(function (f, i) { if (f.d && !f.u) drawnLast = i; });
+      var lastId = drawnLast >= 0 ? fr.f[drawnLast].id : null;
+      var next = (frameQueue[c.id] || Promise.resolve()).catch(function () { /* an earlier frame's trouble was said on it */ })
+        .then(function () { return lastId ? makeUpTo(c, lastId) : null; })
+        .then(function () { return buildGif(c); }, function () { /* said on the frame */ });
+      frameQueue[c.id] = next;
+      return next;
+    }
+    function buildGif(c) {
+      var cur = cardById(c.id);
+      if (!cur) return Promise.resolve();
+      var fr = framesOf(cur);
+      var used = [];
+      fr.f.forEach(function (f, i) { var u = fr.rl ? f.u : f.d || f.u; if (u) used.push({ u: u, i: i }); });
+      if (used.length < 2) { say("Fill at least two frames first: draw them, upload them, or drop pictures from the board on them.", 6000); return Promise.resolve(); }
+      var left = fr.f.length - used.length;
+      frameJob[cur.id] = { say: "Putting " + used.length + " frames together…" };
+      if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+      var lib;
+      return Promise.all([import("/buzzy/vendor/gifenc/gifenc.esm.js"), Promise.all(used.map(function (x) { return loadPicture(x.u); }))])
+        .then(function (got) {
+          lib = got[0];
+          var imgs = got[1];
+          var w0 = imgs[0].naturalWidth || imgs[0].width, h0 = imgs[0].naturalHeight || imgs[0].height;
+          var s = FRAME_SIDE / Math.max(1, w0, h0);
+          var W = Math.max(2, Math.round(w0 * s / 2) * 2), H = Math.max(2, Math.round(h0 * s / 2) * 2);
+          var cv = document.createElement("canvas");
+          cv.width = W; cv.height = H;
+          var g = cv.getContext("2d", { willReadFrequently: true });
+          // Each frame fitted whole on white, the first frame's shape for all.
+          var keys = imgs.map(function (img) {
+            var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+            var k = Math.min(W / Math.max(1, iw), H / Math.max(1, ih));
+            var dw = iw * k, dh = ih * k;
+            g.globalAlpha = 1;
+            g.fillStyle = "#ffffff";
+            g.fillRect(0, 0, W, H);
+            g.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+            return g.getImageData(0, 0, W, H).data;
+          });
+          var plan = framePlan(keys.length, fr);
+          var gif = lib.GIFEncoder();
+          var mix = new Uint8ClampedArray(W * H * 4);
+          var at = 0;
+          // A few frames at a time, so the page keeps answering while it works.
+          return new Promise(function (resolve, reject) {
+            function some() {
+              try {
+                var stop = Math.min(plan.length, at + 6);
+                for (; at < stop; at++) {
+                  var st = plan[at], data;
+                  if (!st.t) data = keys[st.a];
+                  else {
+                    var A = keys[st.a], B = keys[st.b], t = st.t, u = 1 - t;
+                    for (var p = 0; p < mix.length; p++) mix[p] = A[p] * u + B[p] * t;
+                    data = mix;
+                  }
+                  var palette = lib.quantize(data, 256);
+                  var index = lib.applyPalette(data, palette);
+                  gif.writeFrame(index, W, H, at === 0 ? { palette: palette, delay: st.ms, repeat: 0 } : { palette: palette, delay: st.ms });
+                }
+                if (frameJob[c.id]) frameJob[c.id].say = "Putting the frames together… " + Math.round(at / plan.length * 100) + "%";
+                var line = nodes[c.id] && nodes[c.id].querySelector(".wb-fr-say");
+                if (line && frameJob[c.id]) line.textContent = frameJob[c.id].say;
+                if (at < plan.length) { setTimeout(some, 0); return; }
+                gif.finish();
+                resolve(new Blob([gif.bytes()], { type: "image/gif" }));
+              } catch (e) { reject(e); }
+            }
+            some();
+          });
+        })
+        .then(function (blob) {
+          var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+          return uploadBlob(blob, "animation-" + stamp + ".gif");
+        })
+        .then(function (url) {
+          delete frameJob[c.id];
+          var now = cardById(c.id);
+          if (!now) return;
+          var fr2 = framesOf(now);
+          // The GIF this card made before, still on the board and joined to it, is brought up to date.
+          var had = fr2.out ? state.cards.filter(function (k) {
+            return k.url === fr2.out && state.links.some(function (l) { return l.from === now.id && l.to === k.id; });
+          })[0] : null;
+          snapshot();
+          fr2.out = url;
+          now.frames = framesText(fr2);
+          var gifCard = had;
+          if (had) { had.url = url; if (nodes[had.id]) fillCard(nodes[had.id], had); }
+          else {
+            var n0 = nodes[now.id];
+            var spot = freeSpot(now.x + (n0 ? n0.offsetWidth : 600) + COL_GAP, now.y, 260, 220);
+            gifCard = addCard({ kind: "image", title: (now.title && now.title !== "Animation" ? now.title : "Animation") + " (GIF)", url: url, contentType: "image/gif" },
+              { x: spot.x, y: spot.y, exact: true }, true);
+            if (gifCard) link(now.id, gifCard.id, null, null, true);
+          }
+          if (nodes[now.id]) fillCard(nodes[now.id], now);
+          drawLinks();
+          persist();
+          if (gifCard) reveal(gifCard);
+          say("Your animation is on the board, beside the frames, and in your Library." + (left ? " " + left + (left === 1 ? " empty frame was" : " empty frames were") + " left out." : ""), 6000);
+        })
+        .catch(function (err) {
+          delete frameJob[c.id];
+          var now = cardById(c.id);
+          if (now && nodes[now.id]) fillCard(nodes[now.id], now);
+          var m = String((err && err.message) || "");
+          if (err && err.name === "SecurityError") m = "tainted";
+          say(m === "load" ? "One of the frames' pictures couldn't be opened, so nothing was made." :
+            m === "tainted" ? "One of the frames comes from another website that doesn't allow its picture to be copied, so nothing was made. Upload it instead." :
+            /^save:/.test(m) ? "The animation couldn't be saved to your Library: " + m.slice(5) : "The animation couldn't be made: " + (m || "try again in a moment."), 6000);
+        });
+    }
+
+    // ── The drawing pad for one frame ─────────────────────────────────────────
+    // A big sheet over the board: the frame before shows faintly under it (on by default), "Start
+    // from the frame before" copies it in to change, the drawing tools, and Done. Like every pop-up
+    // here it closes only with Done, its X or Esc; with marks on it, the first Esc or X asks once.
+    var pad = null;
+    function openFramePad(c, fid) {
+      if (pad) closePad(true);
+      var fr = framesOf(c);
+      var i = frameIndex(c, fid);
+      if (i < 0) return;
+      var f = fr.f[i];
+      var name = frameName(i, fr.f.length);
+      var before = null;
+      for (var j = i - 1; j >= 0 && !before; j--) before = fr.f[j].u || fr.f[j].d || null;
+      var first = null;
+      for (var q = 0; q < fr.f.length && !first; q++) first = fr.f[q].u || fr.f[q].d || null;
+      var box = el("div", "wb-fpad");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-label", "Draw " + name);
+      var head = el("div", "wb-fpad-head");
+      head.appendChild(el("strong", null, "Draw “" + name + "”"));
+      var warn = el("span", "wb-fpad-warn");
+      warn.setAttribute("role", "status");
+      head.appendChild(warn);
+      var x = el("button", "wb-x");
+      x.type = "button";
+      x.setAttribute("aria-label", "Close without keeping this drawing (Esc)");
+      x.title = "Close (Esc)";
+      x.appendChild(icon("close"));
+      head.appendChild(x);
+      box.appendChild(head);
+      var tools = el("div", "wb-fpad-tools");
+      tools.setAttribute("role", "toolbar");
+      tools.setAttribute("aria-label", "Drawing tools");
+      box.appendChild(tools);
+      var stage = el("div", "wb-fpad-stage");
+      var onion = el("img", "wb-fpad-onion");
+      onion.alt = "";
+      onion.draggable = false;
+      var cv = el("canvas", "wb-fpad-cv");
+      var live = el("canvas", "wb-fpad-live");
+      stage.appendChild(onion);
+      stage.appendChild(cv);
+      stage.appendChild(live);
+      var room = el("div", "wb-fpad-room");
+      room.appendChild(stage);
+      box.appendChild(room);
+      var foot = el("div", "wb-fpad-foot");
+      var words = el("input", "wb-fpad-words");
+      words.type = "text";
+      words.maxLength = 300;
+      words.value = f.w || "";
+      words.placeholder = "What happens in this frame? (you can leave it)";
+      words.setAttribute("aria-label", "What happens in this frame");
+      foot.appendChild(words);
+      var done = el("button", "wb-selbtn wb-primary wb-fpad-done", "Done");
+      done.type = "button";
+      foot.appendChild(done);
+      box.appendChild(foot);
+      body.appendChild(box);
+      var st = { c: c, fid: fid, tool: "pen", color: INK[0], size: "m", dirty: false, undo: [], warned: false, box: box };
+      pad = st;
+      var g = cv.getContext("2d", { willReadFrequently: true });
+      var lg = live.getContext("2d");
+      // The sheet takes the shape of the first frame's picture, so every frame lines up.
+      function sizeTo(w, h) {
+        var s = PAD_SIDE / Math.max(1, w, h);
+        cv.width = live.width = Math.max(200, Math.round(w * s));
+        cv.height = live.height = Math.max(150, Math.round(h * s));
+        fitStage();
+      }
+      // The sheet as big as the room allows, in its own shape.
+      function fitStage() {
+        var rw = room.clientWidth, rh = room.clientHeight;
+        if (!rw || !rh) return;
+        var k = Math.min(rw / cv.width, rh / cv.height);
+        stage.style.width = Math.floor(cv.width * k) + "px";
+        stage.style.height = Math.floor(cv.height * k) + "px";
+      }
+      st.fit = fitStage;
+      window.addEventListener("resize", fitStage);
+      sizeTo(4, 3);
+      var onionBtn, startBtn;
+      function setOnion(on) {
+        st.onion = on && !!before;
+        onion.hidden = !st.onion;
+        if (onionBtn) { onionBtn.classList.toggle("on", st.onion); onionBtn.setAttribute("aria-pressed", st.onion ? "true" : "false"); }
+      }
+      // The tools: the same as a drawing on the board.
+      var PAD_TOOLS = [["pen", "Pen"], ["marker", "Marker"], ["eraser", "Eraser"], ["line", "Line"], ["arrow", "Arrow"], ["rect", "Rectangle"], ["ellipse", "Ellipse"]];
+      var toolBtns2 = {};
+      PAD_TOOLS.forEach(function (t) {
+        var b = el("button", "wb-sk-tool");
+        b.type = "button";
+        b.setAttribute("aria-label", t[1]);
+        b.title = t[1];
+        b.appendChild(icon(SK_ICON[t[0]]));
+        b.addEventListener("click", function () { st.tool = t[0]; paintPad(); });
+        tools.appendChild(b);
+        toolBtns2[t[0]] = b;
+      });
+      var inks = el("span", "wb-sk-swatches");
+      INK.forEach(function (col) {
+        var b = el("button", "wb-sk-ink");
+        b.type = "button";
+        b.style.background = col;
+        b.setAttribute("aria-label", "Colour " + col);
+        b.setAttribute("data-ink", col);
+        b.addEventListener("click", function () { st.color = col; paintPad(); });
+        inks.appendChild(b);
+      });
+      tools.appendChild(inks);
+      ["s", "m", "l"].forEach(function (k) {
+        var b = el("button", "wb-sk-size", k === "s" ? "Thin" : k === "m" ? "Medium" : "Thick");
+        b.type = "button";
+        b.setAttribute("data-size", k);
+        b.addEventListener("click", function () { st.size = k; paintPad(); });
+        tools.appendChild(b);
+      });
+      var undoB = el("button", "wb-sk-act", "Undo");
+      undoB.type = "button";
+      undoB.addEventListener("click", function () { padUndo(); });
+      tools.appendChild(undoB);
+      var clearB = el("button", "wb-sk-act", "Clear");
+      clearB.type = "button";
+      clearB.addEventListener("click", function () { keepUndo(); g.clearRect(0, 0, cv.width, cv.height); st.dirty = true; });
+      tools.appendChild(clearB);
+      if (before) {
+        onionBtn = el("button", "wb-sk-act wb-fpad-onionbtn", "See the frame before");
+        onionBtn.type = "button";
+        onionBtn.title = "Show the frame before faintly under your drawing, to draw in step with it";
+        onionBtn.addEventListener("click", function () { setOnion(!st.onion); });
+        tools.appendChild(onionBtn);
+        startBtn = el("button", "wb-sk-act", "Start from the frame before");
+        startBtn.type = "button";
+        startBtn.title = "Copy the frame before onto this sheet, then change what moves";
+        startBtn.addEventListener("click", function () {
+          loadPicture(before).then(function (img) { keepUndo(); fitInto(img, true); st.dirty = true; }, function () { say("The frame before couldn't be opened."); });
+        });
+        tools.appendChild(startBtn);
+        onion.src = before;
+      }
+      function fitInto(img, clear) {
+        var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+        var k = Math.min(cv.width / Math.max(1, iw), cv.height / Math.max(1, ih));
+        if (clear) g.clearRect(0, 0, cv.width, cv.height);
+        g.drawImage(img, (cv.width - iw * k) / 2, (cv.height - ih * k) / 2, iw * k, ih * k);
+      }
+      function paintPad() {
+        Object.keys(toolBtns2).forEach(function (k) { toolBtns2[k].classList.toggle("on", k === st.tool); toolBtns2[k].setAttribute("aria-pressed", k === st.tool ? "true" : "false"); });
+        Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("on", b.getAttribute("data-ink") === st.color); });
+        Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-size"), function (b) { b.classList.toggle("on", b.getAttribute("data-size") === st.size); });
+      }
+      function keepUndo() {
+        try { st.undo.push(g.getImageData(0, 0, cv.width, cv.height)); } catch (_) { /* a picture the browser won't let us read */ }
+        if (st.undo.length > 25) st.undo.shift();
+      }
+      function padUndo() {
+        var last = st.undo.pop();
+        if (last) { g.putImageData(last, 0, 0); st.dirty = true; }
+      }
+      st.undoFn = padUndo;
+      // What the sheet starts with: this frame's own drawing, else its picture (to draw over), else
+      // nothing; sized like the first frame of the animation.
+      var startWith = f.d || f.u || "";
+      var shapeOf = first || startWith;
+      (shapeOf ? loadPicture(shapeOf).then(function (img) { sizeTo(img.naturalWidth || img.width, img.naturalHeight || img.height); }, function () {}) : Promise.resolve())
+        .then(function () { return startWith ? loadPicture(startWith).then(function (img) { fitInto(img, true); }, function () {}) : null; })
+        .then(function () { setOnion(!!before && !startWith); paintPad(); });
+      setOnion(false);
+      paintPad();
+      function at(e) {
+        var r = cv.getBoundingClientRect();
+        return [(e.clientX - r.left) * cv.width / Math.max(1, r.width), (e.clientY - r.top) * cv.height / Math.max(1, r.height)];
+      }
+      // A mark on the sheet. The eraser takes marks off when it is let go; while it moves it shows as
+      // white over them (`preview`), like paper showing through.
+      function stroke(ctx, m, preview) {
+        var p = m.p, w = PEN_SIZES[m.size] * (cv.width / 440);
+        ctx.save();
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.strokeStyle = m.color;
+        ctx.lineWidth = m.tool === "marker" ? w * 2.2 : m.tool === "eraser" ? w * 3 : w;
+        if (m.tool === "marker") ctx.globalAlpha = 0.5;
+        if (m.tool === "eraser") {
+          if (preview) ctx.strokeStyle = "#ffffff";
+          else { ctx.globalCompositeOperation = "destination-out"; ctx.strokeStyle = "#000000"; }
+        }
+        ctx.beginPath();
+        if (m.tool === "rect") ctx.strokeRect(Math.min(p[0], p[2]), Math.min(p[1], p[3]), Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
+        else if (m.tool === "ellipse") { ctx.ellipse((p[0] + p[2]) / 2, (p[1] + p[3]) / 2, Math.abs(p[2] - p[0]) / 2 || 1, Math.abs(p[3] - p[1]) / 2 || 1, 0, 0, Math.PI * 2); ctx.stroke(); }
+        else if (m.tool === "line" || m.tool === "arrow") {
+          ctx.moveTo(p[0], p[1]); ctx.lineTo(p[2], p[3]); ctx.stroke();
+          if (m.tool === "arrow") {
+            var ang = Math.atan2(p[3] - p[1], p[2] - p[0]), len = 14 + ctx.lineWidth * 2;
+            ctx.beginPath();
+            ctx.moveTo(p[2], p[3]); ctx.lineTo(p[2] - len * Math.cos(ang - 0.45), p[3] - len * Math.sin(ang - 0.45));
+            ctx.moveTo(p[2], p[3]); ctx.lineTo(p[2] - len * Math.cos(ang + 0.45), p[3] - len * Math.sin(ang + 0.45));
+            ctx.stroke();
+          }
+        } else {
+          ctx.moveTo(p[0], p[1]);
+          for (var k = 2; k < p.length; k += 2) ctx.lineTo(p[k], p[k + 1]);
+          if (p.length === 2) ctx.lineTo(p[0] + 0.1, p[1] + 0.1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      live.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        live.setPointerCapture(e.pointerId);
+        var a = at(e);
+        var free = st.tool === "pen" || st.tool === "marker" || st.tool === "eraser";
+        var m = { tool: st.tool, color: st.color, size: st.size, p: free ? a.slice() : a.concat(a) };
+        function show() {
+          lg.clearRect(0, 0, live.width, live.height);
+          stroke(lg, m, true);
+        }
+        show();
+        function mv(ev) {
+          var b = at(ev);
+          if (free) { var q = m.p; if (Math.abs(b[0] - q[q.length - 2]) + Math.abs(b[1] - q[q.length - 1]) < 1.5 || q.length > 12000) return; q.push(b[0], b[1]); }
+          else { m.p[2] = b[0]; m.p[3] = b[1]; }
+          show();
+        }
+        function up() {
+          lg.clearRect(0, 0, live.width, live.height);
+          keepUndo();
+          stroke(g, m);
+          st.dirty = true;
+          warn.textContent = "";
+          st.warned = false;
+        }
+        // Through follow(), like every drag here: a mark taken back leaves nothing.
+        follow(live, e.pointerId, mv, up, function () { lg.clearRect(0, 0, live.width, live.height); });
+      });
+      // Keys in the pad are the pad's; Esc (twice, with marks on it) closes; Ctrl/⌘+Z takes back a mark.
+      box.addEventListener("keydown", function (e) {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); askClose(); return; }
+        if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z") && !typingInto(e.target)) { e.preventDefault(); padUndo(); }
+      });
+      st.esc = function (e) { if (e.key === "Escape" && pad === st && !box.contains(document.activeElement)) { e.preventDefault(); askClose(); } };
+      document.addEventListener("keydown", st.esc);
+      function askClose() {
+        // Closed while the drawing is being saved: it is not put in the frame after all.
+        if (st.saving) { st.cancelled = true; closePad(true); say("Closed: that drawing was not kept.", 3200); return; }
+        if (st.dirty && !st.warned) {
+          st.warned = true;
+          warn.textContent = "Press Esc or X again to close without keeping it, or Done to keep it.";
+          return;
+        }
+        closePad(true);
+      }
+      x.addEventListener("click", askClose);
+      done.addEventListener("click", function () {
+        var said = words.value.replace(/\s+/g, " ").trim().slice(0, 300);
+        if (!st.dirty) {
+          // Nothing drawn: only the words change.
+          var cur0 = cardById(c.id);
+          if (cur0 && said !== (f.w || "")) {
+            snapshot();
+            var frw = framesOf(cur0);
+            frw.f.forEach(function (x2) { if (x2.id === fid) x2.w = said; });
+            setFrames(cur0, frw);
+          }
+          closePad(true);
+          return;
+        }
+        done.disabled = true;
+        st.saving = true;
+        warn.textContent = "Saving the drawing… (Esc or X still closes without keeping it)";
+        var flat = document.createElement("canvas");
+        flat.width = cv.width; flat.height = cv.height;
+        var fg = flat.getContext("2d");
+        fg.fillStyle = "#ffffff";
+        fg.fillRect(0, 0, flat.width, flat.height);
+        fg.drawImage(cv, 0, 0);
+        canvasBlob(flat, "image/png").then(function (blob) {
+          var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+          return uploadBlob(blob, "frame-drawing-" + stamp + ".png");
+        }).then(function (url) {
+          st.saving = false;
+          if (st.cancelled) return;            // they closed it while it saved: not kept
+          closePad(true);
+          var cur = cardById(c.id);
+          if (!cur) return;
+          snapshot();
+          var fr2 = framesOf(cur);
+          var target = fr2.f.filter(function (x2) { return x2.id === fid; })[0];
+          if (!target) return;
+          target.d = safeUrl(url); target.u = ""; target.s = "draw"; target.w = said; target.st = ""; target.e = "";
+          setFrames(cur, fr2);
+          // Made into a finished picture at once, from the frame before it, when the card says so.
+          if (fr2.rl) queueFrame(cur, fid).catch(function () { /* said on the frame */ });
+        }, function (err) {
+          st.saving = false;
+          if (st.cancelled) return;
+          done.disabled = false;
+          warn.textContent = "The drawing couldn't be saved: " + String((err && err.message) || "").replace(/^save:/, "") + ". Try Done again.";
+        });
+      });
+      // The keys go to the pad (Esc, Ctrl/⌘+Z) without a button being the one in focus.
+      box.tabIndex = -1;
+      requestAnimationFrame(function () { fitStage(); try { box.focus({ preventScroll: true }); } catch (_) { /* best effort */ } });
+    }
+    function closePad(focusCard) {
+      if (!pad) return;
+      var st = pad;
+      pad = null;
+      document.removeEventListener("keydown", st.esc);
+      if (st.fit) window.removeEventListener("resize", st.fit);
+      if (st.box && st.box.parentNode) st.box.parentNode.removeChild(st.box);
+      var n = nodes[st.c.id];
+      if (focusCard && n) { try { n.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
     }
 
     // ── Areas: cordon off a piece of the board ─────────────────────────────
@@ -5208,6 +6789,9 @@
       // The hand (or Space, or the middle button) moves the board from anywhere on it, the
       // cards included (owner, 2026-12-05: "the hand tool should allow people to move around
       // the board"); every other tool leaves a press on a card to the card.
+      // The right button: a drag moves the board too (Miro's way), and a click without moving
+      // opens the board's menu (rightPan, and contextmenu below).
+      if (e.button === 2 && e.pointerType !== "touch") { rightPan(e); return; }
       var pan = e.button === 1 || spaceDown || tool === "hand";
       // An area or the zoom tool works over the cards too: it never moves one.
       var overAll = pan || (e.button === 0 && (!!AREA_TOOLS[tool] || tool === "zoom"));
@@ -5254,6 +6838,14 @@
         var nodeKind = tool;
         setTool("select");
         addNode(nodeKind, { x: gp.x - 110, y: gp.y - 40 });
+        return;
+      }
+      // A chat, where the board was pressed: with the Chat tool (C), or ⌘-click (Ctrl-click on
+      // Windows) on empty board with any other, Slashspace's quick chat.
+      if (tool === "ask" || (e.button === 0 && !e.shiftKey && (IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey)) {
+        var qp = toWorld(e.clientX, e.clientY);
+        setTool("select");
+        popAsk(null, { x: Math.round(qp.x - 24), y: Math.round(qp.y - 24) });
         return;
       }
       if (tool === "note" || tool === "text" || tool === "heading" || tool === "agent" || tool === "skill" || tool === "output" || tool === "person") {
@@ -5328,6 +6920,11 @@
     function wheelPan(e) {
       var k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(200, canvas.clientHeight * 0.8) : 1;
       var dx = (Number(e.deltaX) || 0) * k, dy = (Number(e.deltaY) || 0) * k;
+      // Shift + scroll moves the board sideways (owner, 2026-12-07: "I forgot if it's holding Shift
+      // or Alt that's supposed to scroll sideways. Put that in." It is Shift: FigJam, Figma, tldraw
+      // and every browser page). A Mac turns a mouse wheel's Shift-scroll sideways itself; Windows
+      // and Linux send it up and down with Shift held, so it is turned here.
+      if (e.shiftKey && !dx && dy) { dx = dy; dy = 0; }
       var notch = e.deltaMode !== 0 || Math.abs(dx) >= 50 || Math.abs(dy) >= 50;
       if (!notch) { stopGlide(); view.x -= dx; view.y -= dy; applyView(); persist(); return; }
       dx = clamp(dx, -400, 400) * WHEEL_NOTCH;
@@ -5447,6 +7044,354 @@
       persist();
     });
 
+    // ── The defaults people bring from Miro, FigJam and tldraw (owner, 2026-12-07) ─────────
+    // "Whatever defaults are missing from products like Miro, bring those in here. So anybody can
+    // understand it, use it easily." Copy, cut and paste (pictures and words from elsewhere too),
+    // Alt/Option + drag to copy, front and back, group (an area), Enter to edit, the arrows moving
+    // the board when nothing is selected, Shift+0 and Shift+2, Undo and Redo buttons, a right-click
+    // menu and a right-button drag that moves the board. All of them are in the keys list (F1).
+    function doUndo() {
+      if (pointerBusy) return;
+      stopBuild();   // an undo mid-build ends the build: nothing lands on the board it took back
+      if (undo.length) { redo.push(JSON.stringify({ cards: state.cards, links: state.links })); restore(undo.pop()); }
+      paintUndo();
+    }
+    function doRedo() {
+      if (pointerBusy) return;
+      stopBuild();
+      if (redo.length) { undo.push(JSON.stringify({ cards: state.cards, links: state.links })); restore(redo.pop()); }
+      paintUndo();
+    }
+    function paintUndo() {
+      if (undoBtn) undoBtn.disabled = !undo.length;
+      if (redoBtn) redoBtn.disabled = !redo.length;
+      if (undoRail) undoRail.disabled = !undo.length;
+      if (redoRail) redoRail.disabled = !redo.length;
+    }
+    // Copied cards, for this page (the computer's clipboard gets their words, and a copy BeeZilla
+    // knows again: pasting into another conversation's board brings the cards).
+    var clip = null;
+    var CLIP_TYPE = "application/x-beezilla-cards";
+    function wordsOf(c) {
+      var t = String(c.title || "").trim(), b = String(c.body || "").trim();
+      if (kindOf(c) === "ask") return chatOf(c).m.map(function (x) { return x.q + "\n" + x.a; }).join("\n\n");
+      return [t, b, safeUrl(c.url) && /^https:/.test(c.url) ? c.url : ""].filter(Boolean).join("\n");
+    }
+    function copyCards(cut) {
+      var list = state.cards.filter(function (c) { return selected[c.id] && c.id !== CHAT_ID; });
+      if (!list.length) return null;
+      var ids = {};
+      list.forEach(function (c) { ids[c.id] = true; });
+      clip = {
+        cards: JSON.parse(JSON.stringify(list)),
+        links: state.links.filter(function (l) { return ids[l.from] && ids[l.to]; }).map(function (l) { return { from: l.from, to: l.to, label: l.label }; }),
+        times: 0,
+      };
+      clip.text = list.map(wordsOf).filter(Boolean).join("\n\n") || list.map(function (c) { return KIND_LABEL[kindOf(c)] || "Card"; }).join(", ");
+      if (cut) { snapshot(); removeCards(Object.keys(ids)); say(list.length === 1 ? "Cut. Ctrl/⌘+V puts it back." : "Cut " + list.length + " cards. Ctrl/⌘+V puts them back."); }
+      else say(list.length === 1 ? "Copied." : "Copied " + list.length + " cards.", 1800);
+      return clip;
+    }
+    // Where pasted things go: under the pointer when it is on the board, else beside the copies.
+    function pasteSpot() {
+      if (look.on) {
+        var r = canvas.getBoundingClientRect();
+        if (look.cx >= r.left && look.cx <= r.right && look.cy >= r.top && look.cy <= r.bottom) return toWorld(look.cx, look.cy);
+      }
+      return null;
+    }
+    // `exact`: the cards go where they say (a copy beside the selection), not to the pointer.
+    function pasteCards(from, exact) {
+      if (!from || !from.cards || !from.cards.length) return false;
+      var room = MAX_CARDS - state.cards.length;
+      if (room < from.cards.length) { say("The board is full — remove a few cards first."); return true; }
+      snapshot();
+      from.times = (from.times || 0) + 1;
+      var minX = Math.min.apply(null, from.cards.map(function (c) { return Number(c.x) || 0; }));
+      var minY = Math.min.apply(null, from.cards.map(function (c) { return Number(c.y) || 0; }));
+      var at = exact ? null : pasteSpot();
+      var dx = exact ? 0 : at ? at.x - minX : 30 * from.times, dy = exact ? 0 : at ? at.y - minY : 30 * from.times;
+      var map = {}, fresh = {};
+      from.cards.forEach(function (orig) {
+        var copy = JSON.parse(JSON.stringify(orig));
+        if (copy.id === CHAT_ID || kindOf(copy) === "chat") return;      // one conversation per board
+        copy.id = uid();
+        delete copy.flow; delete copy.share; delete copy.examples; delete copy.shareAt;
+        // A copied chat keeps its exchanges but asks as a conversation of its own.
+        if (kindOf(copy) === "ask") { var ch = chatOf(copy); ch.s = ""; copy.chat = chatText(ch); }
+        copy.x = Math.round((Number(copy.x) || 0) + dx);
+        copy.y = Math.round((Number(copy.y) || 0) + dy);
+        map[orig.id] = copy.id;
+        state.cards.push(copy);
+        renderCard(copy);
+        fresh[copy.id] = true;
+      });
+      (from.links || []).forEach(function (l) {
+        if (!map[l.from] || !map[l.to]) return;
+        var made = link(map[l.from], map[l.to], null, null, false, l.label);
+        if (made) made.user = true;
+      });
+      selected = fresh;
+      selectedLink = null;
+      drawLinks(); paintSelection(); refreshHint(); persist();
+      return true;
+    }
+    // Pasted from elsewhere: pictures and files onto the board (and the Library), a web address as a
+    // link, words as a note.
+    function pasteOutside(dt) {
+      var files = dt && dt.files ? Array.prototype.slice.call(dt.files) : [];
+      var at = pasteSpot() || viewCentre();
+      if (files.length) { var made = uploadFiles(files, at); if (made && made[0]) reveal(made[0]); return true; }
+      var words = "";
+      try { words = String(dt && dt.getData("text/plain") || "").trim(); } catch (_) { words = ""; }
+      if (!words) return false;
+      snapshot();
+      var url = /^https?:\/\/\S+$/i.test(words) ? words : "";
+      var c = url ? addCard({ title: url.replace(/^https?:\/\//i, "").slice(0, 120), url: url, user: true, exact: true }, at, true)
+        : addCard({ kind: "note", title: "Note", body: words.slice(0, 4000), user: true, exact: true }, at, true);
+      if (c) { if (nodes[c.id]) fillCard(nodes[c.id], c); select(c.id, false); reveal(c); }
+      return true;
+    }
+    var pasteSeen = 0;
+    var pastedByKey = 0;          // the cards pasted from the keys (the browser sent no paste event in time)
+    var pasteKeyAt = 0;           // the last Ctrl/⌘ + V on the board
+    function boardHasKeys(t) {
+      var a = document.activeElement;
+      if (!root.isConnected || typingInto(t) || !a || !body.contains(a) || side.contains(a) || hist.contains(a)) return false;
+      return !(a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-ask-form, .wb-menu"));
+    }
+    var copySeen = 0;
+    function onCopy(e) {
+      if (!boardHasKeys(e.target)) return;
+      copySeen = Date.now();
+      var sel = window.getSelection ? String(window.getSelection() || "") : "";
+      if (sel) return;                                   // words picked out on a card: the browser copies them
+      var got = copyCards(e.type === "cut");
+      if (!got || !e.clipboardData) return;
+      e.preventDefault();
+      try {
+        e.clipboardData.setData("text/plain", got.text);
+        e.clipboardData.setData(CLIP_TYPE, JSON.stringify({ cards: got.cards, links: got.links }));
+      } catch (_) { /* the words alone, or nothing: the copy on this page still pastes */ }
+    }
+    function onPaste(e) {
+      if (!boardHasKeys(e.target)) return;
+      pasteSeen = Date.now();
+      // Late, for a press the keys already pasted the board's own copy for: not pasted twice.
+      if (pastedByKey && pastedByKey >= pasteKeyAt && Date.now() - pastedByKey < 3000) { pastedByKey = 0; e.preventDefault(); return; }
+      var dt = e.clipboardData;
+      var raw = "";
+      try { raw = dt ? dt.getData(CLIP_TYPE) : ""; } catch (_) { raw = ""; }
+      var text = "";
+      try { text = dt ? String(dt.getData("text/plain") || "") : ""; } catch (_) { text = ""; }
+      var done = false;
+      if (raw) { try { var j = JSON.parse(raw); done = pasteCards({ cards: (j.cards || []).slice(0, MAX_CARDS), links: j.links || [], times: 0 }); } catch (_) { done = false; } }
+      if (!done && clip && text && text === clip.text) done = pasteCards(clip);
+      if (!done) done = pasteOutside(dt);
+      if (done) e.preventDefault();
+    }
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCopy);
+    document.addEventListener("paste", onPaste);
+    // Front and back (Miro: PgUp / PgDn; tldraw: ] / [): the order cards are drawn in.
+    function restack(front) {
+      var list = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
+      if (!list.length) return;
+      snapshot();
+      var picked = {};
+      list.forEach(function (c) { picked[c.id] = true; });
+      var rest = state.cards.filter(function (c) { return !picked[c.id]; });
+      state.cards = front ? rest.concat(list) : list.concat(rest);
+      var firstCard = null;
+      Array.prototype.some.call(world.children, function (ch) {
+        if (ch.classList && ch.classList.contains("wb-card") && !ch.classList.contains("wb-k-area") && !picked[ch.getAttribute("data-id")]) { firstCard = ch; return true; }
+        return false;
+      });
+      list.forEach(function (c) {
+        var n = nodes[c.id];
+        if (!n) return;
+        if (front) world.appendChild(n);
+        else world.insertBefore(n, firstCard);
+      });
+      persist();
+      say(front ? "Brought to the front." : "Sent to the back.", 1600);
+    }
+    // Copies of the selection beside it, toward an arrow (Miro: Alt/Option + arrow).
+    function duplicateToward(d) {
+      var list = state.cards.filter(function (c) { return selected[c.id] && c.id !== CHAT_ID && kindOf(c) !== "area"; });
+      if (!list.length) return;
+      var b = bounds(list);
+      if (!b) return;
+      var dx = d[0] ? d[0] * (b.x2 - b.x1 + 40) : 0, dy = d[1] ? d[1] * (b.y2 - b.y1 + 40) : 0;
+      var ids = {};
+      list.forEach(function (c) { ids[c.id] = true; });
+      pasteCards({ cards: JSON.parse(JSON.stringify(list.map(function (c) { return Object.assign({}, c, { x: c.x + dx, y: c.y + dy }); }))),
+        links: state.links.filter(function (l) { return ids[l.from] && ids[l.to]; }).map(function (l) { return { from: l.from, to: l.to, label: l.label }; }), times: 0 }, true);
+    }
+    // Tab and Shift+Tab go through the cards in reading order, top left to bottom right (Miro); from
+    // the last one, Tab leaves the board as usual.
+    function tabCard(back) {
+      var list = state.cards.filter(function (c) { return kindOf(c) !== "area" && nodes[c.id]; }).sort(function (a, b) {
+        return Math.round(a.y / 80) - Math.round(b.y / 80) || a.x - b.x;
+      });
+      if (!list.length) return false;
+      var ids = Object.keys(selected);
+      var at = ids.length === 1 ? list.indexOf(cardById(ids[0])) : -1;
+      var to = at < 0 ? (back ? list.length - 1 : 0) : at + (back ? -1 : 1);
+      if (to < 0 || to >= list.length) return false;
+      var c = list[to];
+      selectOnly([c]);
+      reveal(c);
+      try { nodes[c.id].focus({ preventScroll: true }); } catch (_) { /* gone */ }
+      return true;
+    }
+    // ── The right-click menu ──────────────────────────────────────────────────
+    // On a card: what can be done to it; on empty board: put something there, paste, select all, fit.
+    // Like every pop-up here (docs/BEEZILLA-SCREEN-RULES.md) it closes when something is chosen, with
+    // its X or Esc, or when another right-click opens it somewhere else; never on a press outside it.
+    var menu = el("div", "wb-menu");
+    menu.hidden = true;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Board menu");
+    body.appendChild(menu);
+    var rightDown = null;
+    function rightPan(e) {
+      stopGlide();
+      var sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y, moved = false;
+      var at = { x: e.clientX, y: e.clientY, target: e.target };
+      rightDown = at;
+      closeMenu();
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* already lifted */ }
+      canvas.focus({ preventScroll: true });
+      follow(canvas, e.pointerId, function (ev) {
+        if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
+        if (!moved) { moved = true; canvas.classList.add("wb-panning"); steer(); }
+        steeredAt = Date.now();
+        view.x = ox + ev.clientX - sx;
+        view.y = oy + ev.clientY - sy;
+        applyView();
+      }, function () {
+        rightDown = null;
+        canvas.classList.remove("wb-panning");
+        if (moved) { persist(); return; }
+        openMenu(at.x, at.y, at.target);
+      }, function () { rightDown = null; canvas.classList.remove("wb-panning"); });
+    }
+    canvas.addEventListener("contextmenu", function (e) {
+      // In words (a chat, an editor, the conversation) the browser's own menu: copy, paste, spelling.
+      if (typingInto(e.target) || (e.target.closest && e.target.closest(".wb-ask-log, .wb-ask-form, .wb-chat-body, .wb-editor, .wb-node-pop, .wb-fpad, a"))) return;
+      e.preventDefault();
+      if (rightDown) return;           // a right press in progress: a drag moves the board, a click opens the menu
+      openMenu(e.clientX, e.clientY, e.target);
+    });
+    function menuItem(label, keys, fn, off) {
+      var b = el("button", "wb-menu-item");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.appendChild(el("span", null, label));
+      if (keys) b.appendChild(el("kbd", null, keys));
+      b.disabled = !!off;
+      b.addEventListener("click", function () { closeMenu(); fn(); });
+      menu.appendChild(b);
+      return b;
+    }
+    var MOD = IS_MAC ? "⌘" : "Ctrl+";
+    var ALT = IS_MAC ? "⌥" : "Alt+";
+    function openMenu(x, y, target) {
+      closeFly();
+      menu.textContent = "";
+      var n = target && target.closest ? target.closest(".wb-card") : null;
+      var c = n && canvas.contains(n) ? cardById(n.getAttribute("data-id")) : null;
+      var p = toWorld(x, y);
+      if (c && !selected[c.id]) selectOnly([c]);
+      var list = state.cards.filter(function (k) { return selected[k.id]; });
+      var mhead = el("div", "wb-menu-head");
+      mhead.appendChild(el("span", "wb-menu-title", c ? (list.length > 1 ? list.length + " cards" : (KIND_LABEL[kindOf(c)] || "Card")) : "The board"));
+      var mx = el("button", "wb-menu-x");
+      mx.type = "button";
+      mx.setAttribute("aria-label", "Close the menu (Esc)");
+      mx.title = "Close (Esc)";
+      mx.appendChild(icon("close"));
+      mx.addEventListener("click", function () { closeMenu(); canvas.focus({ preventScroll: true }); });
+      mhead.appendChild(mx);
+      menu.appendChild(mhead);
+      if (c) {
+        var one = list.length === 1 ? list[0] : null;
+        var notChat = list.filter(function (k) { return k.id !== CHAT_ID; });
+        if (one && one.id !== CHAT_ID) menuItem(kindOf(one) === "ask" ? "Ask in this chat" : "Ask about this", "", function () {
+          if (kindOf(one) === "ask") { focusAsk(one); return; }
+          var on = nodes[one.id];
+          var ow = kindOf(one) === "area" ? Number(one.w) || 200 : on ? on.offsetWidth : 210;
+          popAsk(one, freeSpot(one.x + ow + 90, one.y, ASK_W, 220));
+        });
+        if (one && one.id !== CHAT_ID && kindOf(one) !== "ask") menuItem("Edit", "Enter", function () { openEditor(one); });
+        var pics = list.filter(function (k) { return kindOf(k) === "image" && safeUrl(k.url); });
+        if (pics.length) menuItem(pics.length === 1 ? "Animate it" : "Animate these", "", function () { doTool("animate"); });
+        // The browser's own menu (Save image as…) gives way to this one on the board: Download keeps it.
+        var file = one && safeUrl(one.url) ? one : null;
+        if (file) menuItem("Download", "", function () {
+          var a = document.createElement("a");
+          a.href = file.url;
+          a.download = String(file.title || "download").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 120) || "download";
+          a.rel = "noopener";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
+        menuItem("Copy", MOD + "C", function () { copyCards(false); }, !notChat.length);
+        menuItem("Cut", MOD + "X", function () { copyCards(true); }, !notChat.length);
+        menuItem("Duplicate", MOD + "D", function () { duplicateSelected(); }, !notChat.length);
+        menuItem("Bring to front", "]", function () { restack(true); });
+        menuItem("Send to back", "[", function () { restack(false); });
+        if (list.some(function (k) { return kindOf(k) !== "area"; })) menuItem("Group in an area", MOD + "G", function () { var a = makeArea(list.filter(function (k) { return kindOf(k) !== "area"; })); if (a) say("Grouped in an area. " + MOD + "Shift+G takes the area away (the cards stay).", 4200); });
+        if (list.some(function (k) { return kindOf(k) === "area"; })) menuItem("Ungroup (take the area away)", MOD + "Shift+G", function () { ungroup(); });
+        menuItem("Remove", "Delete", function () { removeSelected(); }, !notChat.length);
+      } else {
+        menuItem("Chat here", "C", function () { popAsk(null, { x: Math.round(p.x - 24), y: Math.round(p.y - 24) }); });
+        menuItem("Note here", "N", function () { placeWords("note", p); });
+        menuItem("Text here", "T", function () { placeWords("text", p); });
+        menuItem("Paste", MOD + "V", function () { pasteCards(clip); }, !(clip && clip.cards.length));
+        menuItem("Select all", MOD + "A", function () { selected = {}; state.cards.forEach(function (k) { selected[k.id] = true; }); paintSelection(); }, !state.cards.length);
+        menuItem("Fit everything", ALT + "1", function () { fit(); }, !state.cards.length);
+      }
+      menu.hidden = false;
+      var br = body.getBoundingClientRect();
+      var mw = menu.offsetWidth || 220, mh = menu.offsetHeight || 200;
+      menu.style.left = clamp(x - br.left, 8, Math.max(8, br.width - mw - 8)) + "px";
+      menu.style.top = clamp(y - br.top, 8, Math.max(8, br.height - mh - 8)) + "px";
+      document.addEventListener("keydown", menuKeys, true);
+      var first = menu.querySelector(".wb-menu-item:not([disabled])");
+      if (first) first.focus({ preventScroll: true });
+    }
+    function closeMenu() {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      document.removeEventListener("keydown", menuKeys, true);
+    }
+    function menuKeys(e) {
+      if (menu.hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); canvas.focus({ preventScroll: true }); return; }
+      var items = Array.prototype.slice.call(menu.querySelectorAll(".wb-menu-item:not([disabled])"));
+      var i = items.indexOf(document.activeElement);
+      var to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
+      if (to !== null && items.length) { e.preventDefault(); e.stopPropagation(); items[(to + items.length) % items.length].focus({ preventScroll: true }); }
+    }
+    // A note or words where the menu was opened.
+    function placeWords(kind, p) {
+      var words = kind === "text";
+      var made = addCard({ kind: "note", style: words ? "text" : "", title: words ? "Text" : "Note", user: true, exact: words },
+        words ? { x: p.x - 8, y: p.y - 16 } : { x: p.x - 90, y: p.y - 30 });
+      if (made) { select(made.id, false); openEditor(made); }
+    }
+    // Ungroup: the selected areas go; what was inside them stays where it is.
+    function ungroup() {
+      var areas = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "area"; });
+      if (!areas.length) return;
+      snapshot();
+      removeCards(areas.map(function (c) { return c.id; }));
+      say(areas.length === 1 ? "Area taken away; its cards stay." : areas.length + " areas taken away; their cards stay.", 3200);
+    }
+
     // ── Keyboard ─────────────────────────────────────────────────────────
     function onKeyDown(e) {
       if (!root.isConnected || typingInto(e.target)) return;
@@ -5456,7 +7401,9 @@
       if (!a || !body.contains(a) || sideWrap.contains(a) || side.contains(a) || hist.contains(a)) return;
       // The keys inside an editor or a node's window are its own (Backspace on a button
       // there must never remove the selected card).
-      if (a.closest && a.closest(".wb-editor, .wb-node-pop")) return;
+      if (a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-menu")) return;
+      // Reading a chat's answers: the arrows and Page Up / Down scroll them (Esc still lets go).
+      if (a.closest && a.closest(".wb-ask-log") && /^(?:Arrow\w+|PageUp|PageDown|Home|End| )$/.test(e.key)) return;
       var mod = e.ctrlKey || e.metaKey;
       // In an open tool list only a tool's letter reaches the board: Backspace or Delete there
       // is not "remove the selected cards", and Ctrl/⌘ keys do nothing to the board.
@@ -5465,22 +7412,55 @@
       if (mod && (e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y") && pointerBusy) { e.preventDefault(); return; }
       if (mod && (e.key === "z" || e.key === "Z")) {
         e.preventDefault();
-        stopBuild();   // an undo mid-build ends the build: nothing lands on the board it took back
-        if (e.shiftKey) { if (redo.length) { undo.push(JSON.stringify({ cards: state.cards, links: state.links })); restore(redo.pop()); } }
-        else if (undo.length) { redo.push(JSON.stringify({ cards: state.cards, links: state.links })); restore(undo.pop()); }
+        if (e.shiftKey) doRedo(); else doUndo();
         return;
       }
-      if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); stopBuild(); if (redo.length) { undo.push(JSON.stringify({ cards: state.cards, links: state.links })); restore(redo.pop()); } return; }
+      if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); doRedo(); return; }
       if (mod && (e.key === "a" || e.key === "A")) { e.preventDefault(); selected = {}; state.cards.forEach(function (c) { selected[c.id] = true; }); paintSelection(); return; }
       if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); duplicateSelected(); return; }
+      // Copy, cut and paste: the browser's own copy, cut and paste events do it (onCopy, onPaste), so
+      // the computer's clipboard gets the words too. A browser that sends no event still does it here.
+      if (mod && !e.altKey && /^[cxv]$/i.test(e.key)) {
+        var asked = Date.now(), which = e.key.toLowerCase();
+        if (which === "v") pasteKeyAt = asked;
+        setTimeout(function () {
+          if (which === "v") { if (pasteSeen < asked && clip) { pastedByKey = Date.now(); pasteCards(clip); } }
+          else if (copySeen < asked) copyCards(which === "x");
+        }, 250);
+        return;
+      }
+      // Group and ungroup (Miro, tldraw): an area around the selection, or the area taken away.
+      if (mod && (e.key === "g" || e.key === "G")) {
+        e.preventDefault();
+        if (e.shiftKey) { ungroup(); return; }
+        var grp = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
+        if (grp.length && makeArea(grp)) say("Grouped in an area. " + MOD + "Shift+G takes the area away (the cards stay).", 4200);
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && drawing) { e.preventDefault(); return; }   // drawing: never removes the card
+      // On a button inside a chat or an animation (Ask, Draw, a speed…), Delete is not "remove this card".
+      if ((e.key === "Delete" || e.key === "Backspace") && a !== canvas && a.closest && a.closest(".wb-k-ask, .wb-k-frames") && !(a.classList && a.classList.contains("wb-card"))) return;
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
-      if (e.key === "Escape") { stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
-      // Miro's keys: Alt/Option+1 fits everything, Alt/Option+2 zooms to the
-      // selection, Ctrl/⌘+0 goes back to 100%, F1 lists the shortcuts.
+      if (e.key === "Escape") { closeMenu(); stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
+      // Enter edits the card that is selected (Miro); in a chat, it goes to its box.
+      if (e.key === "Enter" && !mod && !e.altKey && a === canvas) {
+        var only = Object.keys(selected);
+        var one = only.length === 1 ? cardById(only[0]) : null;
+        if (one && one.id !== CHAT_ID) { e.preventDefault(); openEditor(one); return; }
+      }
+      // Tab goes from card to card, top left to bottom right (Miro), and leaves the board at the end.
+      if (e.key === "Tab" && !mod && !e.altKey && (a === canvas || (a.classList && a.classList.contains("wb-card")))) {
+        if (tabCard(e.shiftKey)) e.preventDefault();
+        return;
+      }
+      // Miro's keys: Alt/Option+1 fits everything, Alt/Option+2 zooms to the selection, Ctrl/⌘+0
+      // goes back to 100%, F1 lists the shortcuts; and Figma's and tldraw's: Shift+1, Shift+2, Shift+0.
       if ((e.altKey || e.shiftKey) && e.code === "Digit1") { e.preventDefault(); fit(); return; }
-      if (e.altKey && e.code === "Digit2") { e.preventDefault(); zoomToSelection(); return; }
-      if (mod && (e.key === "0" || e.code === "Digit0")) { e.preventDefault(); zoomTo(1); return; }
+      if ((e.altKey || e.shiftKey) && e.code === "Digit2") { e.preventDefault(); zoomToSelection(); return; }
+      if ((mod && (e.key === "0" || e.code === "Digit0")) || (e.shiftKey && !mod && e.code === "Digit0")) { e.preventDefault(); zoomTo(1); return; }
+      // Front and back: PgUp / PgDn (Miro), ] / [ (tldraw).
+      if (!mod && (e.key === "PageUp" || e.key === "]")) { if (Object.keys(selected).length) { e.preventDefault(); restack(true); } return; }
+      if (!mod && (e.key === "PageDown" || e.key === "[")) { if (Object.keys(selected).length) { e.preventDefault(); restack(false); } return; }
       // Ctrl/⌘ + and − zoom the board too, as Ctrl/⌘ 0 does: never the page behind it
       // (the browser keeps a page's zoom, so the whole site would stay big).
       if (mod && !e.altKey && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_")) {
@@ -5491,7 +7471,9 @@
       }
       if (e.key === "F1" || e.key === "?") { e.preventDefault(); showKeys(keyList.hidden); return; }
       var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (d && Object.keys(selected).length) {
+      // Alt/Option + an arrow: a copy of the selection beside it, that way (Miro).
+      if (d && e.altKey && !mod && Object.keys(selected).length) { e.preventDefault(); duplicateToward(d); return; }
+      if (d && !mod && !e.altKey && Object.keys(selected).length) {
         e.preventDefault();
         var step = e.shiftKey ? 100 : 10;
         snapshot();
@@ -5499,11 +7481,25 @@
         drawLinks(); positionSelbar(); persist();
         return;
       }
+      // Nothing selected: the arrows move the board itself (Miro's "move items / canvas").
+      if (d && !mod && !e.altKey) {
+        e.preventDefault();
+        stopGlide();
+        var pan = e.shiftKey ? 320 : 60;
+        view.x -= d[0] * pan;
+        view.y -= d[1] * pan;
+        applyView();
+        persist();
+        return;
+      }
       if (mod || e.altKey) return;
       var k = e.key.toLowerCase();
       // Each tool's own letter takes it up without opening its group's options (Photoshop's way).
-      var map = { v: "select", m: "marquee", o: "ellipse", l: "lasso", h: "hand", z: "zoom", n: "note", t: e.shiftKey ? "heading" : "text",
+      // C is the chat (Slashspace's key; the owner's "just have it with C").
+      var map = { v: "select", m: "marquee", o: "ellipse", l: "lasso", h: "hand", z: "zoom", c: "ask", n: "note", t: e.shiftKey ? "heading" : "text",
         a: "agent", p: "person", k: "skill", e: "output", b: "browser" };
+      // The same letter again puts the tool down (Slashspace: "press Esc, or the same key again, to cancel").
+      if (map[k] && map[k] === tool && PLACING[tool]) { e.preventDefault(); setTool("select"); return; }
       if (map[k]) { e.preventDefault(); setTool(map[k]); return; }
       if (k === "d") { e.preventDefault(); setTool("sketch:" + sketchPen); return; }
       if (k === "f") { e.preventDefault(); openFly("video"); return; }
@@ -5516,6 +7512,30 @@
     }
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
+    // Copies of these cards exactly where they are (and of the lines between them), for Alt/Option +
+    // drag: the copies are what moves. No undo step of its own (the drag took one).
+    function copyInPlace(list) {
+      var map = {}, out = [];
+      list.forEach(function (c) {
+        if (state.cards.length >= MAX_CARDS) return;
+        var copy = JSON.parse(JSON.stringify(c));
+        copy.id = uid();
+        delete copy.flow; delete copy.share; delete copy.examples; delete copy.shareAt;
+        if (kindOf(copy) === "ask") { var ch = chatOf(copy); ch.s = ""; copy.chat = chatText(ch); }
+        map[c.id] = copy.id;
+        state.cards.push(copy);
+        renderCard(copy);
+        out.push(copy);
+      });
+      state.links.slice().forEach(function (l) {
+        if (!map[l.from] || !map[l.to]) return;
+        var copy = Object.assign({}, l, { id: uid(), from: map[l.from], to: map[l.to] });
+        delete copy.fresh;
+        state.links.push(copy);
+      });
+      refreshHint();
+      return out;
+    }
     function duplicateSelected() {
       var list = state.cards.filter(function (c) { return selected[c.id] && c.id !== CHAT_ID; });
       if (!list.length) return;
@@ -5532,6 +7552,8 @@
         delete copy.flow;
         copy.x += 30; copy.y += 30;
         delete copy.share; delete copy.examples; delete copy.shareAt;   // a copy is not yet shared
+        // A copied chat asks as a conversation of its own (plain JSON here: scripts/test-sweep-board-sketch-saving-*.mjs run this alone).
+        if (copy.kind === "ask" && copy.chat) { try { var ch = JSON.parse(copy.chat); delete ch.s; copy.chat = JSON.stringify(ch); } catch (_) { delete copy.chat; } }
         map[c.id] = copy.id;
         state.cards.push(copy);
         renderCard(copy);
@@ -7724,6 +9746,10 @@
     settle: settle,
     merge: merge3,
     graft: graft,
+    /** A chat on the board: what it reads (askContext) and its saved details (scripts/test-board-chat.ts). */
+    chat: { context: askContext, parse: chatOf, text: chatText },
+    /** An animation from frames: how it plays, what a drawn frame is made from, its saved details. */
+    frames: { plan: framePlan, refs: framesRefs, parse: framesOf, text: framesText, name: frameName },
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */
     zoomFactor: zoomFactor,
     /** Where cards that went far off the board come back to (scripts/test-board-zoom.ts). */
