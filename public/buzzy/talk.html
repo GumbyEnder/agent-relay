@@ -1693,7 +1693,7 @@
          is read like an attached paper. No plus button (owner's reference A6b7ky7). -->
     <div class="composer-card talk-card" id="composerCard">
       <div class="talk-bar" id="talkBar">
-        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pause whenever you like; send when you're ready.">
+        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.">
           <svg class="tb-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
           <svg class="tb-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>
           <span class="tb-label">Talk to BeeZilla</span>
@@ -4387,14 +4387,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);
+        // CR-57 (owner's call, 2026-12-10): dictation stays tap-to-send. Pause
+        // ends the listen and KEEPS the words; it never sends. Say that, because
+        // "then pause" read as "pausing sends it".
         m.setAttribute("aria-label", voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho() : "Talk to " + talkWho());
         // The hover words name whoever you are talking to, in every state (an agent's too).
         m.title = voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho()
-          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
+          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
       }
       var s = document.getElementById("voiceStatus");
       if (s) {
@@ -4402,7 +4405,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // the error a turn produced — a microphone that would not open, a
         // transcriber that could not be reached, a clip too short to hear. It
         // used to be read only when every state was idle, so anything holding
-        // voice.mic up painted "Listening — speak, then pause." over the error
+        // voice.mic up painted "Listening — speak, then tap Send." over the error
         // and the person never saw why nothing happened. Speaking still wins:
         // the mic is off while the reply is read out.
         var msg = voice.speaking
@@ -4410,7 +4413,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : voice.note
             ? voice.note
             : voice.mic
-              ? "Listening — speak, then pause."
+              ? "Listening — speak, then tap Send."
               : voice.armed
                 ? "Paused — touch the page and I'll listen again."
                 : "";
@@ -4474,7 +4477,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // CR-53: a listen session that cannot hear is over. The error IS the state
     // ("tap the mic to try again"), so the session goes idle here — nothing
     // re-arms onto the same failure every 400 ms, and the status line keeps the
-    // words instead of repainting "Listening — speak, then pause." over them.
+    // words instead of repainting "Listening — speak, then tap Send." over them.
     function micErrorText(e) {
       var name = (e && e.name) || "";
       if (name === "NotAllowedError" || name === "SecurityError") {

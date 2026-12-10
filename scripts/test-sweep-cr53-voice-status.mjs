@@ -104,7 +104,7 @@ if (fnSrc) {
   // No note: the ordinary lines are unchanged.
   const d = sandbox();
   d.call({ speaking: false, mic: true, armed: false, sending: false, note: "" });
-  check("listening line is unchanged with no note", d.els.voiceStatus.textContent === "Listening — speak, then pause.", JSON.stringify(d.els.voiceStatus.textContent));
+  check("listening line is unchanged with no note", d.els.voiceStatus.textContent === "Listening — speak, then tap Send.", JSON.stringify(d.els.voiceStatus.textContent));
 
   const e = sandbox();
   e.call({ speaking: false, mic: false, armed: false, sending: false, note: "" });
@@ -125,6 +125,37 @@ check("an unreachable transcriber ends the session", /listenFailed\("Couldn't re
 check("a refused clip ends the session", /listenFailed\(\(data && data\.error\) \|\| "Couldn't transcribe that — try again\."\)/.test(talk));
 check("hearing words again clears the note", /function bzSpeechHeard\(\) \{[\s\S]{0,160}voice\.note = "";/.test(talk));
 check("the page still never uses speechSynthesis", !/speechSynthesis/.test(talk));
+
+// ── 4. CR-57: dictation stays tap-to-send, and the copy says so ──────────
+// The owner's call (2026-12-10): Pause ends the listen and KEEPS the words;
+// only Send sends. The old status line ended "…speak, then pause", which read
+// as "pausing sends it". These guards name code context (`? "`, `: "`) so a
+// comment quoting the old line cannot trip them or hide a real regression.
+{
+  const pub = path.join(root, "public/buzzy");
+  const stage = readFileSync(path.join(pub, "voice-stage.js"), "utf8");
+  const agents = readFileSync(path.join(pub, "agents.js"), "utf8");
+  const KEEPS = "Pausing only stops the listen — your words stay; tap Send when you're ready.";
+
+  check("the status line names Send", /\? "Listening — speak, then tap Send\."/.test(talk));
+  check("the composer hint names Send", /: "Listening — speak, then tap Send\.";/.test(stage));
+
+  // The mic's own words, while it listens: both the aria-label and the hover.
+  check("the listening mic says the words stay until Send", (talk.match(/stops listening; your words stay in the box until you tap Send"/g) || []).length === 2);
+  // The idle hover, in all three places a person can meet it.
+  check("the idle mic says pausing keeps the words", talk.split(KEEPS).length - 1 === 2, "talk.html");
+  check("the agents page says it too", agents.split(KEEPS).length - 1 === 1, "agents.js");
+
+  check("no copy still ends 'speak, then pause.'", !/"[^"\n]*then pause\.[^"\n]*"/.test(talk));
+  check("no copy still ties pause to sending", !/Pause whenever you like; send/.test(talk) && !/Pause whenever you like; send/.test(agents));
+  check("the composer hint no longer says 'Just talk.'", !/[:?]\s*"Listening\. Just talk\."/.test(talk) && !/[:?]\s*"Listening\. Just talk\."/.test(stage));
+
+  // Tap-to-send is still the only way a dictated turn leaves the box: Pause
+  // stops the listen, and the send path hangs off the Send button alone.
+  const stopBody = (talk.match(/function stopListening\(\) \{[\s\S]*?\n {4}\}/) || [""])[0];
+  check("stopListening() sends nothing", !!stopBody && !/sendFromBox|sendHeardTurn|submitHeard/.test(stopBody));
+  check("Send is wired to the button", /getElementById\("chatSend"\)\.onclick = sendFromBox/.test(talk));
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
