@@ -53,6 +53,15 @@ export async function markJobStarted(sql: Sql, jobId: string, userId: string): P
  * "Never got a turn" is two negative checks, not one: no chat message carrying
  * the job id AND no job event. A job with a message is a real conversation;
  * a job with events (including a delete) is already accounted for.
+ *
+ * A third negative check: no filed paper. paper.ts savePaper() creates its own
+ * 'Not started' job when a document is dropped with no job and no session, and
+ * writes no chat message for it — so a person who files a document and never
+ * types a word looked exactly like an abandoned start, and the sweep marked
+ * their document Abandoned 14 days later. A job carrying a buzzy_papers row is
+ * a filed document, not a start that went nowhere. Keep this in step with
+ * sweepAbandonedJobs() in scripts/retention.mjs (test-job-lifecycle.ts asserts
+ * the two agree).
  */
 export async function reapAbandonedJobs(sql: Sql, days = 14): Promise<number> {
   const age = Math.max(1, Math.trunc(days));
@@ -63,6 +72,7 @@ export async function reapAbandonedJobs(sql: Sql, days = 14): Promise<number> {
        AND j.created_at < now() - (${age} || ' days')::interval
        AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id)
        AND NOT EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)
+       AND NOT EXISTS (SELECT 1 FROM buzzy_papers p WHERE p.job_id = j.id)
     RETURNING j.id
   `) as Array<{ id: string }>;
   return rows.length;
