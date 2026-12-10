@@ -102,8 +102,11 @@ serving a real (non-self-signed) certificate.
   31-symbol alphabet (≈49 bits), shown as `XXXXX-XXXXX`, valid 24 h, rate-limited, single
   use. Written to the journal and to `/var/lib/beezilla/gateway/setup-code` (0600);
   `sudo beezilla setup` prints the link and code (and makes a new code if expired).
-  This closes the "first visitor takes over the server" hole that unauthenticated setup
-  pages have had.
+  The printed link carries the code in the URL fragment (`/_bz/setup#code=…`): one click
+  fills it in, and a fragment never reaches a request line, a proxy log or a Referer.
+  This closes the "first visitor takes over the server" hole — Portainer shipped exactly
+  that fix (a setup token) in its 2026-07-02 advisory after unclaimed instances were taken
+  over through their first-run page.
 - **Password**: at least 15 characters (NIST SP 800-63B rev. 4 for password-only sign-in),
   no composition rules, checked against a short list of common passwords; hashed with
   Node's built-in scrypt (N=2^15, r=8, p=3 — OWASP's 32 MiB profile, so a 1 GB VPS cannot be
@@ -140,6 +143,12 @@ device authorization grant (RFC 8628)**:
 4. The runtime never restarts for a token refresh: it is pointed at a loopback endpoint
    on the gateway that forwards to the BeeZilla gateway with the current token.
 
+Why a purpose-built grant instead of Better Auth's own device-authorization plugin (which
+exists): the plugin hands the device a full website session, so a compromised server could
+act as the person on beezilla.net. Our device credential can do exactly one thing — mint
+the short-lived inference/search/music tokens — and is revocable on its own. Least
+privilege for a machine that sits on the internet.
+
 The cloud half (endpoints, approval page, "your servers" list with Revoke) lives on `main`
 (the hosted site). Until it is deployed, a server works with the owner's own provider key
 (Settings → "my own key"), exactly like a Windows install that never connects an account.
@@ -149,12 +158,19 @@ the page says plainly to approve only a code you started yourself.
 
 ### TLS
 
-See "TLS modes" in `linux/README.md`. Default for a fresh install: HTTPS on port 7331
-with a certificate the server makes for itself, shown with its fingerprint at setup;
-built-in Let's Encrypt for a domain (ports 80/443) when one is configured; "behind a
-proxy" mode (listen on 127.0.0.1, trust `X-Forwarded-*` from loopback only) for servers
-that already run Apache/nginx/Caddy (cPanel, Plesk, CloudPanel…); plain HTTP only on
-loopback or when explicitly forced.
+Browsers only give a page the microphone (voice) in a secure context, so HTTPS is the
+normal way in. Modes (`BZ_TLS`):
+
+| Mode | When | What happens |
+|---|---|---|
+| `self-signed` (**default**) | fresh install, any network | HTTPS on `BZ_LISTEN` (default `:7331`) with a certificate the server makes for itself (ECDSA P-256, all host addresses as names). The browser warns once; the setup output prints the certificate's SHA-256 fingerprint so the owner can check it. |
+| `letsencrypt` | the server has a public address and ports 80/443 are free | Built-in ACME client. For a domain (`BZ_PUBLIC_HOSTS`), or for the bare public IP: Let's Encrypt has issued publicly trusted IP-address certificates since 2026-01-15 through its 160-hour `shortlived` profile, so a VPS gets a padlock with no domain at all. Listens on :443, answers challenges and redirects on :80, renews unattended at a third of the remaining lifetime (Let's Encrypt shortens default lifetimes to 64 days on 2027-02-10 and 45 days on 2028-02-16, so renewal must never need a person). |
+| `proxy` | the server already runs Apache/nginx/Caddy (cPanel, Plesk, CloudPanel…) | Plain HTTP on 127.0.0.1 only; `X-Forwarded-*` trusted from loopback only. `beezilla tls proxy` prints ready snippets for Caddy, nginx and Apache (cPanel userdata include) with SSE buffering off, and the SELinux switch nginx/Apache need (`setsebool -P httpd_can_network_connect 1`). |
+| `files` | certificates managed elsewhere (certbot, a company CA) | Reads `BZ_TLS_CERT` / `BZ_TLS_KEY`, reloads when they change. |
+| `off` | testing | Plain HTTP; refused on non-loopback addresses unless `BZ_ALLOW_PLAIN_HTTP=1`, and the pages then say the microphone will not work. |
+
+Private access needs no open port at all: `tailscale serve --bg 7331` gives a trusted
+HTTPS name inside a tailnet, and `ssh -L 7331:127.0.0.1:7331 server` works anywhere.
 
 ## Files on a server
 
@@ -195,9 +211,40 @@ loopback or when explicitly forced.
 - `main` gets: `/api/buzzy/desktop-release?platform=linux` reading `linux.json`, and a Linux
   section on `/buzzy/download` (architecture-aware buttons, the one-line installer, checksums).
 
+## What the research changed (570 searches, 2026-12-10)
+
+- **AlmaLinux first, but not alone.** Among websites, W3Techs counts Ubuntu at 15.3%,
+  Debian 5.0%, CentOS 0.9%, AlmaLinux 0.3% and Rocky 0.2% (2026-12-10). AlmaLinux leads
+  among RHEL rebuilds and on cPanel-style hosting, so it is the first test target — but
+  `.deb` and Ubuntu/Debian get the same care.
+- **Node.js 24, not 26.** Official Node 22/24 Linux binaries need glibc ≥ 2.28 (EL8 and
+  later); Node 27 builds move to glibc 2.34, which would drop AlmaLinux 8 (security
+  support to 2029-05-31). Node 24 is supported upstream until 2028-04-30 and is what
+  Electron 42 runs on Windows.
+- **x86-64-v2 matters.** RHEL 10 and Rocky 10 require x86-64-v3 CPUs; AlmaLinux 10 also
+  ships v2 builds for older hardware. Node's official binaries run on both.
+- **Self-hosters use containers.** The selfh.st 2025 survey (4,081 answers) and others
+  show near-universal container use at home, so the container files ship with v1 and the
+  published image follows.
+- **Prior installer bugs to avoid.** A 2026 installer missed AlmaLinux because it matched
+  `alma`, not the literal `ID=almalinux`; native modules failed on EL8's GCC 8.5. Our
+  install has no compile step and matches IDs exactly with `ID_LIKE` as fallback.
+- **PGlite is one process, one connection.** Fine for one owner; a known PGlite issue
+  (#1065, closed 2026-11-04) let a `transaction()` resolve before syncing a custom
+  filesystem — our durability test kills the service mid-write and checks every
+  acknowledged change survived. Large or shared installs will want PostgreSQL
+  (`DATABASE_URL`), which the local runtime currently ignores — a follow-up for the
+  runtime, not this layer.
+- **Never `MemoryDenyWriteExecute=yes`** for a Node service: it breaks V8's JIT and
+  WebAssembly (others removed it in 2026 for exactly that).
+
 ## Out of scope for v1 (next)
 
 dnf/apt repositories with signed metadata and unattended upgrades · a root-side one-click
 updater · published container image (the Containerfile/compose/Quadlet are included) ·
-passkeys and TOTP · more than one person per server · marketplace one-clicks (DigitalOcean,
+passkeys and TOTP · one-click account linking in the browser (authorization code + PKCE,
+redirecting back to the server) next to the device code · a sandbox boundary (Landlock /
+bubblewrap) for coding and browser jobs, which Windows does not have either ·
+PostgreSQL (`DATABASE_URL`) for the local runtime · more than one person per server ·
+marketplace one-clicks (DigitalOcean,
 Hetzner, Proxmox community scripts, Unraid, TrueNAS, Umbrel, CasaOS) · Cockpit plugin.
