@@ -34,19 +34,39 @@ export function stripCitationMarkers(text: string): string {
  * quotient: 400 / (7 - 1.45) = 72.0720720720721, and the answer a person needs is
  * 73 loaves. The model was repeating the quotient ("You need to sell
  * 72.0720720720721 loaves"), so the ceiling is written here, after the tool has
- * already decided the number: every face of that quotient (72.072…, 72.07, 72) is
- * replaced with the whole count. Only called when the ask was a count and the
- * calculator's answer was not an integer.
+ * already decided the number.
+ *
+ * Room 14989 — the first version replaced every bare copy of the floor integer,
+ * so "About 72.07 loaves, call it 72." became "…, call it 73." and a reply that
+ * mentions the same figure for another reason was rewritten too. It is narrowed
+ * to two shapes:
+ *   1. the quotient itself, however many of its decimals the model wrote —
+ *      72.0720720720721, 72.07, 72.0. Only a prefix of THIS quotient's decimals
+ *      counts: "72.5 kg" is a different number and is left alone;
+ *   2. a bare floor integer, only when the reply carries no decimal form of the
+ *      quotient at all (the model rounded down by itself and wrote just "72") and
+ *      the integer is not hedged ("about 72", "call it 72", "~72"). Those are the
+ *      model's own rounding words, and rewriting half of them makes a reply argue
+ *      with itself.
  */
 export function wholeCountAnswer(text: string, value: number): string {
   const body = String(text || "");
   if (!Number.isFinite(value) || Number.isInteger(value) || value <= 0) return body;
   const whole = String(Math.ceil(value));
-  const floorInt = String(Math.floor(value));
-  // (?<![\d.,]) keeps "172" and "1,072" from being read as "72"; (?!\d) the same
-  // on the right. The optional tail eats "72.0720720720721" and "72.07" whole.
-  const bare = new RegExp(`(?<![\\d.,])${floorInt}(?:[.,]\\d+)?(?!\\d)`, "g");
-  return body.replace(bare, whole);
+  const floorInt = Math.floor(value);
+  const fraction = String(value).includes(".") ? String(value).split(".")[1] : "";
+  // (?<![\d.,]) keeps "172" and "1,072" from being read as "72"; (?![\d]) the same
+  // on the right. The tail eats "72.0720720720721" and "72.07" whole.
+  const quotient = new RegExp(`(?<![\\d.,])${floorInt}\\.(\\d+)(?![\\d])`, "g");
+  const out = body.replace(quotient, (hit: string, decimals: string) =>
+    fraction.startsWith(decimals) ? whole : hit,
+  );
+  if (out !== body) return out; // the quotient was named: leave the prose's own rounding alone
+  const hedged = /(?:about|around|roughly|approximately|approx\.?|call it|say|nearly|almost|just under|give or take|~)\s*$/i;
+  const bare = new RegExp(`(?<![\\d.,])${floorInt}(?![\\d.,])`, "g");
+  return body.replace(bare, (hit: string, offset: number) =>
+    hedged.test(body.slice(Math.max(0, offset - 16), offset)) ? hit : whole,
+  );
 }
 
 /**

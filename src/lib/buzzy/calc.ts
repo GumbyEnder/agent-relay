@@ -120,9 +120,32 @@ export function asksForArithmetic(message: string): boolean {
   // BETWEEN numbers is unambiguous, whether or not the words ask. "Unambiguous" is
   // the operative word: realOperatorIn() is what keeps a date, a phone number, a
   // ratio, a dimension and a range out of it.
-  if (realOperatorIn(m)) return true;
+  if (realOperatorIn(m, asksForResult(m))) return true;
   return asks && numbers.length >= 2;
 }
+
+/**
+ * Room 14989 — a question that asks for the RESULT reopens the small sums.
+ *
+ * The first realOperatorIn() fixed the false positives (a date, 24/7, a phone
+ * number, "3-5") and paid for it with false negatives: "what is 15/3", "what's
+ * 9/3?", "can you do 8/2 for me" and "what is 7-3" all stopped reaching the
+ * calculator, because "/" refused any pair of two-digit numbers and "-" wanted
+ * money, a decimal or a side over 100. On the voice lane that put the sum back
+ * on the audio model — the drift CR-56 was for.
+ *
+ * The words are the tie-breaker. "Are you open 24/7?" is a statement about a
+ * habit; "what is 15/3" is a request for a number, so an operator between two
+ * numbers IS the sum there, however small the numbers are. The hard shapes — a
+ * three-part date, a phone number, a clock time, an unspaced dimension — stay
+ * masked on both paths: "what is 2026-12-10" is still not a sum.
+ */
+function asksForResult(message: string): boolean {
+  return /\b(?:what(?:'s| is| are)|whats|how much (?:is|does|do)|how many (?:is|does)|calculate|compute|work (?:it|that)? ?out|figure out|evaluate|solve|can you (?:do|work out)|do the math)\b/i.test(
+    String(message || ""),
+  );
+}
+
 
 /**
  * CR-56 follow-up (room 14983) — is one of these operators actually a sum?
@@ -137,26 +160,34 @@ export function asksForArithmetic(message: string): boolean {
  * a false positive is not free: a tool surface on a plain chat turn turns streaming
  * off, and on the voice lane it takes the turn off the audio model.
  *
- * The rules, per operator:
- *   - `-` is a sum when it is not a date and either (a) spaced with money, a decimal
- *     or a number over 100 on a side — "$400 - $90", "400 - 90", "7-1.45" — or
- *     (b) unspaced with a decimal. "3-5", "12 - 5", "2026-2027" and "2026 - 10 - 12"
- *     are ranges and dates, not sums.
- *   - `/` is a sum unless both sides are 31 or less: "12/15", "24/7" and "9/11" are
- *     dates and ratios, while "240/6" and "400/7" compute.
+ * The rules, per operator (with `resultAsk` when the words ask for the result —
+ * "what is 15/3", "what is 7-3" — and without it otherwise):
+ *   - `-` is a sum when it is not a date and either the words ask for the result,
+ *     or it is spaced with money, a decimal or a number of 100 or more on a side —
+ *     "$400 - $90", "400 - 90", "100 - 40" — or unspaced with a decimal ("7-1.45").
+ *     "3-5", "12 - 5" and "2026-2027" are ranges, not sums.
+ *   - `/` is a sum unless both sides are 31 or less and it is written small-over-
+ *     large: "12/15", "9/11" and "24/7" are dates and ratios, while "240/6"
+ *     computes — and so do "15/3" and "12/6", because a division puts the larger
+ *     number first (room 14989).
  *   - `x` / `×` is a sum only when spaced: 1920x1080 and 2x4 are dimensions.
  *   - `+`, `*`, `%`, `÷` are always a sum: no everyday token is shaped like them.
  *
  * Shapes that are never a sum are masked out before the scan (a date, a phone
- * number, a clock time, an unspaced dimension, a two-number date or range), so a
- * match that starts inside one of them is skipped rather than argued about.
+ * number, a clock time, an unspaced dimension), so a match that starts inside one
+ * of them is skipped rather than argued about.
+ *
+ * Room 14989 — the first version also masked every two-number shape ("3-5",
+ * 12/15, 15/3), which swallowed the small sums. That mask is gone: the
+ * per-operator rules below carry those shapes instead — a range with no ask is
+ * still a range, a ratio is still written small-over-large, and "24/7" is an
+ * idiom — while a result ask or a larger-over-smaller division computes.
  */
 function notASumSpans(m: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   const shapes = [
     /\b\d{4}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,2}\b/g, // 2026-12-10, 2026 / 10 / 12
     /\b\d{1,2}\s*[/.]\s*\d{1,2}\s*[/.]\s*\d{2,4}\b/g, // 10/12/2026, 10.12.26 (never "7-1.45")
-    /\b\d{1,2}\s*[-/]\s*\d{1,2}(?![.,]\d)\b/g, // 3-5, 12 / 15, 24/7, 9/11 — never "7-1.45"
     /\b[+(\s]?\d{3}\s*[-.]\s*\d{3}\s*[-.]\s*\d{4}\b/g, // 555-123-4567, (555) 123-4567
     /\b\d{1,2}:\d{2}(?::\d{2})?\b/g, // 14:30, 09:00:00
     /\b\d+[x×]\d+\b/g, // 1920x1080, 2x4 — a dimension, no spaces
@@ -170,7 +201,7 @@ function notASumSpans(m: string): Array<[number, number]> {
   return spans;
 }
 
-function realOperatorIn(m: string): boolean {
+function realOperatorIn(m: string, resultAsk: boolean): boolean {
   const masked = notASumSpans(m);
   // An optional currency sign on either side, so "$400 - $90" is seen as one line.
   const line = /([$€£]?)(\d[\d,]*(?:\.\d+)?)(\s*)([+\-*/×÷%xX])(\s*)([$€£]?)(\d[\d,]*(?:\.\d+)?)/g;
@@ -189,12 +220,22 @@ function realOperatorIn(m: string): boolean {
     if (op === "-") {
       const years = (v: number) => v >= 1900 && v <= 2100;
       if (years(left) && years(right)) continue;
-      if (spaced && (money || decimal || Math.max(left, right) > 100)) return true;
+      // A result ask ("what is 7-3") makes the small spaced and unspaced sums real;
+      // without one, a small pair is a range ("3-5", "12 - 5") and is left alone.
+      if (resultAsk) return true;
+      if (spaced && (money || decimal || Math.max(left, right) >= 100)) return true;
       if (!spaced && decimal) return true;
       continue;
     }
     if (op === "/") {
-      if (left <= 31 && right <= 31) continue; // a date or a ratio
+      if (left === 24 && right === 7) continue; // "open 24/7" is not a division
+      if (resultAsk) return true;
+      if (left <= 31 && right <= 31) {
+        // A bare small pair is a date or a ratio ("12/15", "9/11") unless it reads
+        // as a division (15/3, 12/6) — smaller-over-larger is how a ratio is written.
+        if (left > right) return true;
+        continue;
+      }
       return true;
     }
     if (op === "x") {

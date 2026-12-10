@@ -36,6 +36,18 @@ const asks: string[] = [
   "$400 - $90",
   "12 x 7",
   "7-1.45",
+  // Room 14989: the small sums the first mask swallowed. A question that asks for
+  // the result is a sum even when the numbers are small, and a bare division puts
+  // the larger number first.
+  "what is 15/3",
+  "what's 9/3?",
+  "what is 20/4",
+  "15/3",
+  "12/6",
+  "can you do 8/2 for me",
+  "what is 7-3",
+  "what is 30 - 12",
+  "100 - 40",
 ];
 for (const m of asks) check(`asks for arithmetic: ${JSON.stringify(m.slice(0, 46))}`, asksForArithmetic(m));
 
@@ -64,6 +76,10 @@ const notAsks: string[] = [
   "We are open 9-5.",
   "The plan covers 2026-2027.",
   "Call me on (555) 123-4567.",
+  // Room 14989: the widened detector must still refuse these — an idiom, and a date
+  // that is also a "what is" question.
+  "What is your 24/7 support number?",
+  "What is 2026-12-10?",
 ];
 for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 46))}`, !asksForArithmetic(m));
 
@@ -105,8 +121,14 @@ for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 4
   check("the raw quotient is replaced by the ceiling",
     wholeCountAnswer("You need to sell 72.0720720720721 loaves to cover your $400 rent.", 72.0720720720721) ===
       "You need to sell 73 loaves to cover your $400 rent.");
-  check("the rounded quotient is replaced too",
-    wholeCountAnswer("About 72.07 loaves, call it 72.", 72.0720720720721) === "About 73 loaves, call it 73.");
+  check("the rounded quotient is rewritten, the model's own rounding is left alone",
+    wholeCountAnswer("About 72.07 loaves, call it 72.", 72.0720720720721) === "About 73 loaves, call it 72.");
+  check("a bare whole count is lifted to the ceiling",
+    wholeCountAnswer("You need 72 loaves.", 72.0720720720721) === "You need 73 loaves.");
+  check("a hedged bare count is the model's own rounding and is left alone",
+    wholeCountAnswer("About 72 loaves should cover it.", 72.0720720720721) === "About 72 loaves should cover it.");
+  check("a different decimal is not the quotient",
+    wholeCountAnswer("That tray is 72.5 cm wide.", 72.0720720720721) === "That tray is 72.5 cm wide.");
   check("a longer number is not rewritten",
     wholeCountAnswer("That is 172 units and 1,072 in total.", 72.0720720720721) === "That is 172 units and 1,072 in total.");
   check("a whole answer is left alone", wholeCountAnswer("You need 73 loaves.", 73) === "You need 73 loaves.");
