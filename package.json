@@ -134,6 +134,7 @@
     "test:buzzy-art": "node scripts/test-buzzy-art-cap.mjs",
     "test:draw-board": "npx tsx scripts/test-draw-board.ts",
     "test:sketch-load": "node scripts/test-sketch-load-gate.mjs",
+    "test:sketch-footer": "node scripts/test-sketch-footer.mjs",
     "test:studio-load": "node scripts/test-studio-load-gate.mjs",
     "test:code-monkey-http-start": "npx tsx scripts/test-code-monkey-http-start.ts",
     "test:orch-tools": "npx tsx scripts/test-orch-tools.ts",
