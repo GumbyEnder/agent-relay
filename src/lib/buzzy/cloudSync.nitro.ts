@@ -31,6 +31,7 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { CLOUD_COMES_DOWN, NEVER_OVERWRITTEN, isLocalRuntime } from "./cloudSync";
+import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import {
   FILE_MAX_BYTES, approveLinkCode, collectDeviceKey, describeLinkCode, deviceOf, deviceStatus, fileForDevice, listDevices,
   pullPage, receiveFile, receiveRows, startLinkCode, unlinkDevice,
@@ -55,7 +56,7 @@ function headersFromEvent(event: any): Headers {
 function originOf(h: Headers): string {
   const host = (h.get("x-forwarded-host") || h.get("host") || "").split(",")[0]!.trim();
   const proto = (h.get("x-forwarded-proto") || "").split(",")[0]!.trim() || (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? "http" : "https");
-  return host ? `${proto}://${host}` : "https://beezilla.net";
+  return host ? `${proto}://${host}` : CONSUMER_ORIGIN;
 }
 
 const bearer = (h: Headers) => {

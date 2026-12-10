@@ -253,7 +253,7 @@ export async function callApi(input: ApiCallInput, options: { allowPrivate?: boo
   // The secrets for this call: from the keys list only, never from a plain header.
   const secrets: string[] = [];
   const headers: Record<string, string> = {
-    "user-agent": "BeeZilla-API-node/1 (+https://beezilla.net)",
+    "user-agent": "BeeZilla-API-node/1 (+https://app.beezilla.net)",
     accept: "application/json, text/plain;q=0.9, */*;q=0.5",
     "accept-encoding": "gzip, deflate, br",
   };

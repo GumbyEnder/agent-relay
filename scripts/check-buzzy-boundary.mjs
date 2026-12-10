@@ -57,8 +57,16 @@ const BUZZY = join(LIB, "buzzy");
  *                           `analytics.ts` — that would drag the browser SDK into
  *                           the server bundle — and because the two projects must
  *                           stay one mapping in one place.
+ *   product-hosts         — which hostname is which product, and the canonical
+ *                           consumer origin. Dependency-free by construction (no
+ *                           h3, no React, no DB handle, no `ar_*`), and the ONE
+ *                           place the product's own address is written down. The
+ *                           desktop ships that address inside the app, so a second
+ *                           copy under `src/lib/buzzy` is how a client keeps
+ *                           dialling the old host after a move — the reason this
+ *                           entry exists rather than a duplicated constant.
  */
-const ALLOWED = new Set(["db", "auth/verify.server", "operator-prefs.server", "board-server", "analytics-id"]);
+const ALLOWED = new Set(["db", "auth/verify.server", "operator-prefs.server", "board-server", "analytics-id", "product-hosts"]);
 
 /**
  * The console may import exactly one thing from `src/lib/buzzy`: the package

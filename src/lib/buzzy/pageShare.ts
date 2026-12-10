@@ -42,7 +42,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { DEFAULT_MODE } from "./openBoards";
+import { CONSUMER_HOST_LABEL, DEFAULT_MODE } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -192,7 +192,7 @@ type Gate = { ok: true } | { ok: false; code: string; error: string };
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
   const local = (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
   if (local) {
-    return { ok: false, code: "not_available_here", error: "Sharing a page works on beezilla.net. The desktop app has no public address to share from." };
+    return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const mode = rows[0]?.mode ?? DEFAULT_MODE;
