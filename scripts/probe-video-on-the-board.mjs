@@ -58,7 +58,11 @@ async function devSignIn() {
 
 const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn());
 const eqAt = cookie.indexOf("=");
-const browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch({ args: ["--no-sandbox"] });
+// The fake media device is what lets step H ("Speak in Brave") record at all in a headless
+// browser: without it getUserMedia yields no audio and the probe answers "heardBlob: 0".
+const browser = process.env.BZ_PROBE_CDP
+  ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP)
+  : await chromium.launch({ args: ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addCookies([{ name: cookie.slice(0, eqAt), value: cookie.slice(eqAt + 1), domain: new URL(ORIGIN).hostname, path: "/", httpOnly: true, secure: ORIGIN.startsWith("https:"), sameSite: "Lax" }]);
 const page = await context.newPage();
@@ -389,6 +393,45 @@ const i1b = await page.evaluate((id) => {
 check("I1b. a late 'done' cannot land on a start with no new job id", heldB === 1 && i1b.running && !/999999/.test(String(i1b.src || "")), JSON.stringify({ heldB, i1b }));
 await page.unroute("**/api/buzzy/video");
 
+// I1c. The same hold, but after a start that FAILED and a Try again: the retry used to take its
+// empty taskId as "the take before", wiping the stored earlier id, so the earlier take's late
+// "done" landed on the retry while that retry's own POST was still out (review, #681).
+const i1cId = await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({
+  kind: "video", title: "A heron", body: "a heron standing in a pond", maker: true, exact: true,
+  flow: "out:video:clip-standin_done", taskId: "clip-standin_done", url: "/api/buzzy/assets/1", contentType: "video/mp4",
+}).id);
+await page.waitForTimeout(600);
+await page.route("**/api/buzzy/video", (route) => route.request().method() === "POST"
+  ? route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "The video maker answered 500.", code: "provider_error" }) })
+  : route.continue());
+await page.locator(`.wb-card[data-id="${i1cId}"] .wb-vgo`).click();
+await page.waitForTimeout(1200);
+const i1cFail = await page.evaluate((id) => {
+  const n = document.querySelector(`.wb-card[data-id="${id}"]`);
+  return n ? { failed: n.classList.contains("wb-s-failed"), go: (n.querySelector(".wb-vgo") || {}).textContent || "", before: (n.querySelector(".wb-vbefore") || {}).textContent || "" } : null;
+}, i1cId);
+check("I1c. Make it again with the POST refused fails, shows the take before, and offers Try again", i1cFail && i1cFail.failed && i1cFail.before === "The take before" && /Try again/.test(i1cFail.go), JSON.stringify(i1cFail));
+await page.unroute("**/api/buzzy/video");
+let heldC = 0;
+await page.route("**/api/buzzy/video", async (route) => {
+  if (route.request().method() !== "POST") return route.continue();
+  heldC += 1;
+  await new Promise((r) => setTimeout(r, 2500));   // the retry's job id is still out
+  return route.continue();
+});
+await page.locator(`.wb-card[data-id="${i1cId}"] .wb-vgo`).click();
+await page.waitForTimeout(400);
+await page.evaluate(() => window.BeeZillaWhiteboard.current().flow({ kind: "output", id: "out:video:clip-standin_done", title: "clip-old.mp4", state: "done", url: "/api/buzzy/assets/999999", contentType: "video/mp4", detail: "" }));
+await page.waitForTimeout(400);
+const i1c = await page.evaluate((id) => {
+  const n = document.querySelector(`.wb-card[data-id="${id}"]`);
+  const v = n && n.querySelector("video.wb-video");
+  return { running: !!n && n.classList.contains("wb-s-running"), failed: !!n && n.classList.contains("wb-s-failed"), src: v ? v.getAttribute("src") : null };
+}, i1cId);
+check("I1c. the earlier take's done cannot land on the retry after a failed start", heldC === 1 && i1c.running && !i1c.failed && !/999999/.test(String(i1c.src || "")), JSON.stringify({ heldC, i1c }));
+await page.unroute("**/api/buzzy/video");
+check("I1c. …and the retry still finishes on its own take", await waitVideoDone(i1cId, 60000) && !/999999/.test(String(((await videoCards()).find((v) => v.id === i1cId) || {}).src || "")), JSON.stringify((await videoCards()).find((v) => v.id === i1cId)));
+
 // I2. "At night, a fox crosses the road" is a new scene, not a change to the last one.
 before = clipLog().length;
 await page.locator(`.wb-card[data-id="${chatId}"] .wb-ask-in`).fill("At night, a fox crosses the road");
@@ -428,6 +471,12 @@ await page.evaluate((id) => window.bzOpenSession && window.bzOpenSession({ id })
 await page.waitForTimeout(1500);
 await openBoard();
 await page.waitForTimeout(800);
+// The reload put the view back at the saved pan, which can leave a card's own button under the
+// panel's head bar — Playwright cannot click through that. Fit the whole board first, as step D
+// does, so the card being clicked is really in view.
+await page.locator(".wb-canvas").focus();
+await page.locator(".wb-canvas").press("Shift+Digit1");
+await page.waitForTimeout(600);
 const i4 = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { failed: n.classList.contains("wb-s-failed"), running: n.classList.contains("wb-s-running"), err: (n.querySelector(".wb-err") || {}).textContent || "", go: (n.querySelector(".wb-vgo") || {}).textContent || "" } : null; }, i3id);
 check("I4. a start cut off by a reload is not stuck: it says so and offers Try again", i4 && i4.failed && !i4.running && /didn't finish starting|Couldn't reach BeeZilla/.test(i4.err) && /Try again/.test(i4.go), JSON.stringify(i4));
 before = clipLog().length;
@@ -453,10 +502,27 @@ const upload = await page.evaluate(async (src) => {
 }, (await videoCards()).find((v) => v.src).src);
 await page.waitForTimeout(600);
 const up = page.locator(`.wb-card[data-id="${upload.id}"]`);
+// Fit the whole board (Shift+1), then hover the card: its port dot is the 4 px target a person's
+// pointer aims at. If a neighbour's resize grip or a panel is over that dot, nudge the board until
+// the dot really is the topmost pixel there.
+await page.locator(".wb-canvas").focus();
 await page.locator(".wb-canvas").press("Shift+Digit1").catch(() => {});
 await page.waitForTimeout(600);
-await up.hover();
-const upPort = await up.locator(".wb-port").boundingBox();
+const dotUnder = (b) => page.evaluate(({ x, y }) => {
+  const e = document.elementFromPoint(x, y);
+  return e ? (e.closest && e.closest(".wb-port") ? "wb-port" : String(e.className || e.id || e.tagName)) : null;
+}, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+let upPort = null, upPortUnder = null;
+for (let i = 0; i < 10; i++) {
+  await up.hover({ timeout: 2500 }).catch(() => {});
+  upPort = await up.locator(".wb-port").boundingBox();
+  if (!upPort) break;
+  upPortUnder = await dotUnder(upPort);
+  if (upPortUnder === "wb-port") break;
+  await page.mouse.move(700, 760);              // open canvas
+  await page.mouse.wheel(60, -60);              // pan the board left and down
+  await page.waitForTimeout(350);
+}
 const upSpot = await page.evaluate(({ x, y }) => {
   for (let dx = 120; dx < 600; dx += 40) for (let dy = -200; dy < 300; dy += 40) {
     const e = document.elementFromPoint(x + dx, y + dy);
@@ -465,6 +531,9 @@ const upSpot = await page.evaluate(({ x, y }) => {
   return null;
 }, { x: upPort.x, y: upPort.y });
 const asksI5 = (await askCards()).map((a) => a.id);
+const under = (x, y) => page.evaluate(({ x, y }) => { const e = document.elementFromPoint(x, y); return e ? (e.className || e.id || e.tagName) + "" : null; }, { x, y });
+const underPort = await under(upPort.x + upPort.width / 2, upPort.y + upPort.height / 2);
+const underSpot = await under(upSpot[0], upSpot[1]);
 await page.mouse.move(upPort.x + upPort.width / 2, upPort.y + upPort.height / 2);
 await page.mouse.down();
 await page.mouse.move(upSpot[0] - 40, upSpot[1], { steps: 6 });
@@ -472,7 +541,7 @@ await page.mouse.move(upSpot[0], upSpot[1], { steps: 3 });
 await page.mouse.up();
 await page.waitForTimeout(700);
 const i5 = (await askCards()).find((a) => !asksI5.includes(a.id));
-check("I5. a chat out of an uploaded video asks about it (not a video maker)", i5 && !i5.video && /Ask/.test(i5.go) && /my-holiday/.test(i5.placeholder), JSON.stringify(i5));
+check("I5. a chat out of an uploaded video asks about it (not a video maker)", i5 && !i5.video && /Ask/.test(i5.go) && /my-holiday/.test(i5.placeholder), JSON.stringify({ i5, upPort, upPortUnder, upSpot, underPort, underSpot, asks: (await askCards()).length, links: await page.evaluate(() => document.querySelectorAll("path.wb-link").length) }));
 const upFace = await page.evaluate((id) => { const n = document.querySelector(`.wb-world > .wb-card[data-id="${id}"]`); return n ? { go: !!n.querySelector(".wb-vgo"), screen: !!n.querySelector(".wb-vscreen"), video: !!n.querySelector("video") } : null; }, upload.id);
 check("I5. …and the uploaded video looks as it always did (no Make video)", upFace && upFace.video && !upFace.go && !upFace.screen, JSON.stringify(upFace));
 await shot("I-review-cases");

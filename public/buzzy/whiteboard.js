@@ -5854,9 +5854,14 @@
       v.err = "";
       // The take before keeps its job id until this start returns with one of its own:
       // a late "done" for the earlier take must not land on a take with no id yet
-      // (board review, #681).
-      v.prevTaskId = v.taskId || "";
-      videoPrevJob[v.id] = v.prevTaskId;
+      // (board review, #681). A failed start, then Try again, must not lose it either: this is
+      // the Nth start on the card, so taskId is already "" and taking only that would replace
+      // the stored earlier id with "" — the retry would then look like no take before it and
+      // the earlier take's done could land on it while its own POST is still out
+      // (review, #681). An empty id never replaces one that is there.
+      var beforeTake = v.taskId || v.prevTaskId || videoPrevJob[v.id] || "";
+      v.prevTaskId = beforeTake;
+      if (beforeTake) videoPrevJob[v.id] = beforeTake;
       v.taskId = "";
       v.body = scene;
       v.user = true;
@@ -8398,9 +8403,11 @@
         // A step for another take than the one on the card changes nothing. While a start is in
         // flight the card has no new job id yet, so EVERY video step is for a take that is over
         // (the earlier id is kept for exactly this comparison — board review, #681). And a finished
-        // take is never put back to "still being made".
+        // take is never put back to "still being made". The earlier id is read from the card too,
+        // so the guard survives a reload, and a start still waiting for its job id (videoAttempt)
+        // counts as in flight even when there was no take before it.
         var knownJob = c.taskId || "";
-        var startingTake = !knownJob && !!videoPrevJob[c.id];
+        var startingTake = !knownJob && !!(videoPrevJob[c.id] || c.prevTaskId || videoAttempt[c.id]);
         if (madeVideo && stepJob && (startingTake || (knownJob && stepJob !== knownJob))) return c;
         if (madeVideo && c.url && c.state !== "running" && step.state === "running") return c;
         if (step.title && !(c.user && step.kind === "agent") && !madeVideo) c.title = String(step.title).slice(0, 140);
