@@ -594,9 +594,14 @@ function stripUnreadInlineLinks(text: string, opts: LiveFigureOptions): string {
 }
 
 /** A file reference — the same shapes ATTRIBUTED_TO_THEIR_FILE accepts, without the
- * sentence-wide test: "<filename>", "your sheet", "the row", "row 3". */
+ * sentence-wide test: "<filename>", "your quote.csv", "your sheet", "the row", "row 3".
+ *
+ * The possessive form comes FIRST because `^` anchoring is what decides an attribution:
+ * `according to your quote.csv` puts the possessive in front of the filename, and an
+ * alternative that only matches a filename at the start of the object read that as
+ * "somebody other than the file said it" (CR-41 pass 11 review, room 14883 §1). */
 const FILE_REFERENCE =
-  "(?:(?:the|your|their|my|our)\\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?|list)\\b|rows?\\s+\\d+\\b|[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b)";
+  "(?:(?:the|your|their|my|our)\\s+[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b|(?:the|your|their|my|our)\\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?|list)\\b|rows?\\s+\\d+\\b|[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b)";
 
 /**
  * Phrases that hand the number to somebody else: "according to Kitco", "as reported by
@@ -625,9 +630,27 @@ const ATTRIBUTION_TO_FILE = new RegExp(`^${FILE_REFERENCE}`, "i");
 const OUTWARD_SPEAKER =
   /\b(?!(?:[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?))\b)(?:[A-Z][A-Za-z0-9&.'-]{1,}|(?:the\s+)?market|dealers?|analysts?|brokers?)\s+(?:says?|said|reports?|reported|states?|stated|lists?|listed|shows?|showed|gives?|gave)\b/;
 
+/**
+ * A pronoun standing for the file the paragraph already named: "It lists the gold price
+ * at $3,920.00", "They show …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
+ * reads ANY capitalised word before a reporting verb as a name, and "It" is one, so a
+ * sentence continuing the file's own row was refused as if a website had said it.
+ *
+ * Removed for the speaker test only, never for the attribution test: "It says the market
+ * price is …, according to Kitco" still names Kitco and still loses the credit. A pronoun
+ * only ever earns anything inside a paragraph that named the file (`paragraphNamesFile`),
+ * which is the same gate every other file-credit path goes through.
+ */
+const PRONOUN_FILE_SUBJECT =
+  /(?<![\w.'-])(?:it|they)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
+
 /** Does this sentence attribute its number to somebody the turn did not read? */
 function attributesOutward(sentence: string): boolean {
-  if (OUTWARD_SPEAKER.test(sentence)) return true;
+  // A pronoun that continues the file is the file talking, not a name: "It lists the
+  // gold price at $3,920.00" (CR-41 pass 11 review, room 14883 §2). Dropped before the
+  // speaker test only — the attribution phrases below still see the whole sentence.
+  PRONOUN_FILE_SUBJECT.lastIndex = 0;
+  if (OUTWARD_SPEAKER.test(sentence.replace(PRONOUN_FILE_SUBJECT, ""))) return true;
   ATTRIBUTION_PHRASE.lastIndex = 0;
   for (let m = ATTRIBUTION_PHRASE.exec(sentence); m; m = ATTRIBUTION_PHRASE.exec(sentence)) {
     const object = sentence.slice(m.index + m[0].length);

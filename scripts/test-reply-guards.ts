@@ -1078,6 +1078,42 @@ for (const [label, body] of [
   );
 }
 
+// The two shapes main 2dca1219 keeps and pass 11 lost (buzzygrok, room 14883). Both are
+// the file's OWN credit, not a website's: a possessive in front of the filename, and a
+// pronoun that continues the file from the sentence before.
+const POSSESSIVE_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to your quote.csv, the gold price is $3,920.00 per troy ounce.";
+expect(
+  "…'according to your quote.csv' is file credit too — the possessive sits in front of the filename, the row is kept",
+  rewriteUnverifiedLiveFigures(POSSESSIVE_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  POSSESSIVE_FILE,
+);
+const PRONOUN_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the gold price at $3,920.00 per troy ounce as of today.";
+expect(
+  "…'It lists the gold price…' continues the file — the row is kept, not read as an outside speaker",
+  rewriteUnverifiedLiveFigures(PRONOUN_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  PRONOUN_FILE,
+);
+// …and the pronoun is not a blanket pass: it earns nothing when the sentence still hands
+// the number to somebody else, and nothing outside a paragraph that named the file.
+expect(
+  "…but 'It says …, according to Kitco' still hands the figure to a website: it goes, the row stays",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. It says the market gold price is $3,797.40 per troy ounce as of today, according to Kitco.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a pronoun with no file named in the paragraph earns nothing at all",
+  rewriteUnverifiedLiveFigures("It lists the gold price at $3,797.40 per troy ounce as of today.", {
+    searchedThisTurn: true,
+    readPages: [GOLDHUB],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
