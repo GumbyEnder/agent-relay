@@ -387,8 +387,10 @@ section("One mode lets a browser job go");
   ok("the browser gate and one mode's documents-only gate are both on the turn",
     /const toolCtx = \{[^}]*\n\s+browser: browserTurn,\n/.test(src) && /const toolCtx = \{[^}]*\n\s+documentsOnly: goMakesSomething/.test(src) &&
       // CR-16 widened the set: a diagram turn also needs a tool surface, so the
-      // expression now names all three gates instead of two.
-      /const toolTurnNeeded = explicitDocumentRequest \|\| browserTurn \|\| diagramIntent \|\| arithmeticAsk;/.test(src));
+      // expression now names all three gates instead of two. CR-56 follow-up (room
+      // 14983) keys the lane on arithmeticTool — the tool that is actually forced —
+      // so a detector false positive cannot take a turn off the audio model.
+      /const toolTurnNeeded = explicitDocumentRequest \|\| browserTurn \|\| diagramIntent \|\| arithmeticTool;/.test(src));
   ok("documents-only never holds a browser job back", offeredToolNames({ draftGateOpen: true, browser: true, documentsOnly: true }).includes("use_browser") && refusalFor("use_browser", { draftGateOpen: true, browser: true, documentsOnly: true }) === null);
 }
 

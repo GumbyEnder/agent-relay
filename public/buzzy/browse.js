@@ -633,7 +633,7 @@
       if (window.BeeZillaInspiration && window.BeeZillaInspiration.mount) {
         // Tailored by an explicit choice (roadmap phase 5): which kinds of finished
         // work the owner wants to see. Remembered in this browser; never inferred.
-        var KINDS = [["all", "All"], ["photo", "Pictures"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
+        var KINDS = [["all", "All"], ["photo", "Pictures"], ["video", "Videos"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
         var want = store("bz.insp.kind") || "all";
         if (!KINDS.some(function (k) { return k[0] === want; })) want = "all";
         // Open boards first (changes sent to you, opportunities, shared boards), then the

@@ -104,7 +104,7 @@ var BZOrchestration = (() => {
       name: "read_table",
       scope: "read",
       runnable: false,
-      withheldReason: "it reads a spreadsheet the person uploaded, and a run has no file chosen yet."
+      withheldReason: "it reads a spreadsheet the person uploaded or a table on a page, and a run has neither a file nor a page chosen yet."
     },
     {
       // CR-39: outbound by the table's own definition — it "starts work" and spends the
