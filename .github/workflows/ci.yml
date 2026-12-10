@@ -137,6 +137,13 @@ jobs:
       - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
         run: node scripts/probe-sketch-tools.mjs
 
+      # #684: Sketch's footer was clipped on a phone, Create cut and the status hint
+      # entirely off screen, and no source-level test can see a layout. Same rule as
+      # #410 above, a probe wired to nothing passes only when a person runs it. This
+      # one serves public/ itself on an ephemeral port and needs no account.
+      - name: Probe — Sketch's footer fits a phone, Create and the hint on screen (#684)
+        run: node scripts/probe-cr684-footer.mjs
+
       # CR-48 QA (room 14074, P1/P3). The Planner shipped with its only link under
       # "More", and "More" lives in a row that is hidden on every page with the
       # website's header — so at 1280 and 390 it had no visible door at all. The
