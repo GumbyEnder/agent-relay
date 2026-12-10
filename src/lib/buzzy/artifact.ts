@@ -18,7 +18,7 @@ import {
   type IStylesOptions,
 } from "docx";
 import { withoutPlaceholderExamples } from "./placeholderText";
-import { stripInlineMarkup } from "./inlineMarkup";
+import { MONO_FONT, inlineRuns, stripInlineMarkup } from "./inlineMarkup";
 
 /** A section of the document: heading + paragraph list. */
 export interface DocSection {
@@ -215,6 +215,20 @@ export function isDocumentTitleLine(line: string, title: string, exactOnly = fal
   return short.length >= 12 && long.startsWith(`${short} `);
 }
 
+/**
+ * A printed line as Word runs (#658).
+ *
+ * The PDF has one face and keeps the backticks as the only signal that a span is
+ * code. Word has a second face, so it gets the real signal: the span is its own
+ * `Consolas` run and no marker prints. Before this, the same minutes line read
+ * "`npm run build`" in the PDF and "npm run build" in the Word file.
+ */
+function printedRuns(line: string): TextRun[] {
+  return inlineRuns(line).map((run) =>
+    new TextRun(run.code ? { text: run.text, font: MONO_FONT } : { text: run.text }),
+  );
+}
+
 export async function renderDocument(
   raw: unknown,
   options?: { whole?: boolean; brand?: DocumentBrand },
@@ -233,12 +247,12 @@ export async function renderDocument(
     // that is the title with a different separator is the same mistake (room
     // 13859 B1b).
     if (s.heading.trim() && !isDocumentTitleLine(s.heading, title)) {
-      children.push(new Paragraph({ text: stripInlineMarkup(s.heading), heading: HeadingLevel.HEADING_1 }));
+      children.push(new Paragraph({ children: printedRuns(s.heading), heading: HeadingLevel.HEADING_1 }));
     }
     for (const p of s.paragraphs) {
       // Inline markdown is not Word: `**x**` printed its asterisks into the
       // exported minutes (room 13888 b).
-      children.push(new Paragraph({ children: [new TextRun(stripInlineMarkup(p))] }));
+      children.push(new Paragraph({ children: printedRuns(p) }));
     }
   }
 
@@ -311,7 +325,10 @@ export async function renderVersionDocx(
   for (const raw of text.split("\n")) {
     const h = raw.match(/^#{1,3}\s+(.*)$/);
     if (h && h[1].trim()) {
-      const heading = stripInlineMarkup(h[1]).trim();
+      // `code: "keep"` here is deliberate: the backticks must survive shaping so
+      // the Word renderer can turn the span into a mono run (#658). Stripping them
+      // at this step is what made the export print plain text for a command.
+      const heading = stripInlineMarkup(h[1], { code: "keep" }).trim();
       if (!heading) continue;
       if (titleLine(heading)) {
         // The title line: keep any words written above it, then start afresh.
@@ -324,7 +341,7 @@ export async function renderVersionDocx(
     } else if (raw.trim()) {
       // Inline markdown is not Word: a paragraph that is only markers is not a
       // paragraph, and `**x**` must not print its asterisks (room 13888 b).
-      const paragraph = stripInlineMarkup(raw).trim();
+      const paragraph = stripInlineMarkup(raw, { code: "keep" }).trim();
       if (!paragraph) continue;
       // A plain first line that is exactly the title is the title printed as
       // text — one title, not two (room 13859 B1b). Exact only: a letter's
