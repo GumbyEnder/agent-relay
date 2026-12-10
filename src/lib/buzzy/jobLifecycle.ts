@@ -17,7 +17,7 @@
  *   finished/delivered -> untouched         (never demoted by this module)
  */
 
-import type { Sql } from "../db";
+import type { Sql } from "@/lib/db";
 
 /** Statuses that mean "a start that has not begun". Only these get promoted. */
 const UNSTARTED = ["Not started", "Discovering", "Empty"];
