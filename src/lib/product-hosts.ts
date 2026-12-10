@@ -20,8 +20,18 @@
 /** The address the product is meant to be reached at. */
 const DEFAULT_CONSUMER_ORIGIN = "https://app.beezilla.net";
 
-/** Hosts that present the consumer (BeeZilla) product. */
-const DEFAULT_CONSUMER_HOSTS = ["app.beezilla.net"];
+/**
+ * Hosts that present the consumer (BeeZilla) product.
+ *
+ * Review (room 14771 §1): the apex and www stay on this list by default. The split
+ * puts the marketing service on `beezilla.net`, but a request for the apex that still
+ * reaches THIS service is stale DNS — and with the apex removed from the compiled
+ * default it would be a 404 instead of the 302 to /buzzy/talk, and analytics-id would
+ * stop classifying beezilla.net as the BeeZilla project. Serving the front door during
+ * propagation is the safe failure. `BZ_CONSUMER_HOSTS` can drop them once the marketing
+ * service owns the apex; nothing about the canonical origin changes.
+ */
+const DEFAULT_CONSUMER_HOSTS = ["app.beezilla.net", "beezilla.net", "www.beezilla.net"];
 
 /**
  * `BZ_CONSUMER_ORIGIN` exists because a merge to `main` deploys production: an
@@ -67,7 +77,9 @@ export function consumerHosts(env: NodeJS.ProcessEnv | undefined = safeEnv()): s
 
 /** True when this hostname serves the BeeZilla product. Port is ignored. */
 export function isConsumerHost(host: string | null | undefined): boolean {
-  const h = (host ?? "").trim().toLowerCase().replace(/:\\d+$/, "");
+  // A port on the Host header is not part of the name. `/:\\d+$/` (two backslashes)
+  // matches a colon, a backslash and a "d" — review, room 14771 §2.
+  const h = (host ?? "").trim().toLowerCase().replace(/:\d+$/, "");
   if (!h) return false;
   return consumerHosts().includes(h);
 }

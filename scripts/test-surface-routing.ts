@@ -94,12 +94,13 @@ const cases: Case[] = [
   { name: "buzzy service · agent key refused", surface: "buzzy", host: RAILWAY, path: "/api/agent/keys", want: "404 deny" },
   { name: "buzzy service · consumer host still wins", surface: "buzzy", host: CONSUMER, path: "/buzzy/talk", want: "allow" },
   { name: "buzzy service · consumer host front door", surface: "buzzy", host: CONSUMER, path: "/", want: "302 /buzzy/talk" },
-  // The apex is the marketing service since the 2026-12-09 split. A request for
-  // it that still reaches this service is stale DNS — the consumer service serves
-  // product paths on ANY host (the railway.app host needs that), so /buzzy/* still
-  // answers during propagation, but the apex gets no front door: no `/` → talk.
+  // The apex is the marketing service since the 2026-12-09 split. A request for it
+  // that still reaches this service is stale DNS, and the safe answer is the front
+  // door it always gave: `/` → /buzzy/talk (review, room 14771 §1 — a 404 during DNS
+  // propagation is a broken link, not a safety property). BZ_CONSUMER_HOSTS can drop
+  // the apex once the marketing service owns it.
   { name: "buzzy service · legacy apex serves paths (stale DNS grace)", surface: "buzzy", host: LEGACY_APEX, path: "/buzzy/talk", want: "allow" },
-  { name: "buzzy service · legacy apex front door", surface: "buzzy", host: LEGACY_APEX, path: "/", want: "404 deny" },
+  { name: "buzzy service · legacy apex front door", surface: "buzzy", host: LEGACY_APEX, path: "/", want: "302 /buzzy/talk" },
 
   // ── console service (`BZ_SURFACE=console`) ─────────────────────────────────
   { name: "console service · board API", surface: "console", host: CONSOLE, path: "/api/agent/boards", want: "allow" },
@@ -161,11 +162,19 @@ for (const [env, want, name] of originCases) {
 }
 
 const hostCases: Array<[Record<string, string | undefined>, string[], string]> = [
-  [{}, ["app.beezilla.net"], "unset → the app host only"],
-  [{ BZ_CONSUMER_HOSTS: "" }, ["app.beezilla.net"], "empty → the app host only"],
+  [{}, ["app.beezilla.net", "beezilla.net", "www.beezilla.net"], "unset → app, apex and www during the cutover"],
+  [{ BZ_CONSUMER_HOSTS: "" }, ["app.beezilla.net", "beezilla.net", "www.beezilla.net"], "empty → the same three"],
   [{ BZ_CONSUMER_HOSTS: "beezilla.net,www.beezilla.net" }, ["beezilla.net", "www.beezilla.net"], "legacy pair still expressible during a rollback"],
   [{ BZ_CONSUMER_HOSTS: " App.BeeZilla.net , " }, ["app.beezilla.net"], "case and padding tolerated"],
 ];
+// The Host header may carry a port (probes, local dev). §2 of the review: `/:\\d+$/`
+// matched a colon, a backslash and a "d", so the port was never stripped.
+console.log(
+  `${isConsumerHost("app.beezilla.net:8080") && isConsumerHost("BEEZILLA.NET:443") ? "ok  " : "FAIL"} isConsumerHost strips a port`,
+);
+if (!(isConsumerHost("app.beezilla.net:8080") && isConsumerHost("BEEZILLA.NET:443"))) failures += 1;
+if (isConsumerHost("app.beezilla.net\u0000evil")) failures += 1;
+
 for (const [env, want, name] of hostCases) {
   const got = consumerHosts(env);
   const ok = JSON.stringify(got) === JSON.stringify(want);
