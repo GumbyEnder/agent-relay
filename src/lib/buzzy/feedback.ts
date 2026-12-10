@@ -306,28 +306,86 @@ export function newFeedbackId(): string {
  * a parseable WAV; the caller then refuses the clip rather than guessing.
  */
 export function wavDurationSeconds(bytes: Uint8Array): number | null {
+  const wav = readWav(bytes);
+  if (!wav || !wav.byteRate || !wav.dataSize) return null;
+  return wav.dataSize / wav.byteRate;
+}
+
+/** The fmt and data chunks of a RIFF/WAVE clip, or null when it is not one. */
+function readWav(bytes: Uint8Array): {
+  view: DataView;
+  format: number;
+  channels: number;
+  bits: number;
+  sampleRate: number;
+  byteRate: number;
+  dataOffset: number;
+  dataSize: number;
+} | null {
   if (bytes.byteLength < 44) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (off: number) =>
     String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
   if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-  let byteRate = 0;
-  let dataSize = 0;
+  const out = { view, format: 0, channels: 0, bits: 0, sampleRate: 0, byteRate: 0, dataOffset: -1, dataSize: 0 };
   let off = 12;
   while (off + 8 <= bytes.byteLength) {
     const id = tag(off);
     const size = view.getUint32(off + 4, true);
     const body = off + 8;
     if (id === "fmt " && body + 16 <= bytes.byteLength) {
-      byteRate = view.getUint32(body + 8, true);
+      out.format = view.getUint16(body, true);
+      out.channels = view.getUint16(body + 2, true);
+      out.sampleRate = view.getUint32(body + 4, true);
+      out.byteRate = view.getUint32(body + 8, true);
+      out.bits = view.getUint16(body + 14, true);
     } else if (id === "data") {
       // A truncated upload still declares a size; trust the smaller of the two.
-      dataSize = Math.min(size, bytes.byteLength - body);
+      out.dataOffset = body;
+      out.dataSize = Math.min(size, bytes.byteLength - body);
     }
     off = body + size + (size % 2);
   }
-  if (!byteRate || !dataSize) return null;
-  return dataSize / byteRate;
+  return out;
+}
+
+/**
+ * Below this, a clip has nothing in it to transcribe: the loudest 20 ms of it is
+ * quieter than about -50 dBFS. A working microphone picking up speech is tens of
+ * dB above that (speech peaks sit around -20 dBFS, quiet speech with the
+ * browser's auto-gain around -35), so only a dead, muted or wrong microphone
+ * lands here.
+ */
+export const SILENCE_LEVEL = 0.003;
+
+/**
+ * How loud the loudest moment of a 16-bit PCM WAV clip is: the RMS of its loudest
+ * 20 ms frame, from 0 (digital silence) to 1 (full scale). Null when the bytes are
+ * not 16-bit PCM WAV, the only kind the feedback page records.
+ *
+ * Why it exists: to the speech model a silent clip is not "nothing to say". On
+ * 2026-12-07 a clip of pure zeros (a microphone that delivered nothing) came back
+ * from the live transcriber as "I'm going to be a doctor." — a sentence nobody
+ * said, typed into the person's report as if they had. The feedback route answers
+ * "nothing heard" for a clip under SILENCE_LEVEL without asking the model.
+ */
+export function wavLoudestLevel(bytes: Uint8Array): number | null {
+  const wav = readWav(bytes);
+  if (!wav || wav.format !== 1 || wav.bits !== 16 || !wav.channels || !wav.sampleRate || wav.dataOffset < 0) return null;
+  const total = Math.floor(wav.dataSize / 2);
+  const frame = Math.max(1, Math.round(wav.sampleRate * 0.02)) * wav.channels;
+  let loudest = 0;
+  for (let start = 0; start < total; start += frame) {
+    const end = Math.min(total, start + frame);
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      const s = wav.view.getInt16(wav.dataOffset + i * 2, true) / 32768;
+      sum += s * s;
+    }
+    const rms = Math.sqrt(sum / (end - start));
+    if (rms > loudest) loudest = rms;
+  }
+  return loudest;
 }
 
 /**

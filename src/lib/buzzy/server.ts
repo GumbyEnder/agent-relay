@@ -40,7 +40,7 @@ import {
   fetchWebsitePage,
   searchKnowledge,
 } from "./info";
-import { calculate } from "./calc";
+import { calculate, asksForArithmetic } from "./calc";
 import { askBudget, askOrGo, assessRequest, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
@@ -87,6 +87,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn } from "./replyGuards";
+import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
@@ -177,7 +178,7 @@ import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
-import { VIDEO_RECIPES, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
+import { VIDEO_RECIPES, chalkBoardForBrand, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import type { VideoTopicInput } from "./video";
 import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./browserRun";
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
@@ -2135,11 +2136,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       req.onStage?.({ phase: "video", label: `Making your ${label.toLowerCase()}`, etaMs: 8000 });
       req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "running", detail: label });
       // `needsTable` was excluded above, so this is one of the four topic recipes.
+      // CR-45: a chalkboard video is made in the palette nearest the owner's brand.
+      // The kit takes a named board, not a palette (see chalkBoardForBrand), so this
+      // is the only honest way the kit can hear the brand.
+      const videoBrand = await getBrandKit(sql, userId);
       const started = await createVideoJob(
         topicJobInput({
           recipe: videoRequest.recipe as VideoTopicInput["recipe"],
           topic: videoRequest.topic,
           userId,
+          board: chalkBoardForBrand(videoBrand.colors),
         }),
       );
       if (started.ok) {
@@ -2706,13 +2712,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // quote spreadsheet", "read the csv")? Same cost as the recall ask: one buffered
   // turn, answered from the file's real cells instead of a guess.
   const readTableAsk = asksToReadTable(message);
+  // CR-56: did the owner ask for arithmetic? "Loaves at $7, cost $1.45 each,
+  // cover $400 rent" was answered 57 and then 58 on a voice turn — the margin
+  // never entered the sum (400 / 5.55 = 72.07 → 73 loaves). The calculator is
+  // deterministic, free and read-only, so a numeric ask gets a tool surface and
+  // the tool is forced below. This is the one ask that must also hold on the
+  // audio lane's turn: the lane carries no tools at all, which is how a spoken
+  // sum reached the model as prose. Such a turn takes the text lane and is read
+  // back through the audio model, so the voice never changes.
+  const arithmeticAsk = asksForArithmetic(message);
+  // CR-56 review: naming numbers is not the same as asking for a sum. "Use your browser
+  // to compare 2 sites and 3 prices?" is the browser's turn and "schedule a reminder every
+  // Monday at 9 about the 2 invoices?" is the schedule's. Those tools win; arithmetic never
+  // takes the turn from them.
+  const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;
   // CR-24: a message that asks BeeZilla to WORK OUT WHEN opens the surface too, for the
   // same reason and with the same cost as the paper-cards ask above — one buffered turn
   // (a "how long will this take?" answered from real arithmetic beats a fast invented
   // date). Nothing else changes: every other chat turn still offers no tool list.
   // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
   // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || scheduleAsk || scheduleJobAsk || runFlowAsk;
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2754,6 +2774,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ? { type: "function", function: { name: "plan_dates" } }
     : draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
+    // CR-56: the message asks for arithmetic. Force the calculator, for the same
+    // reason an optional tool is optional: the owner asked for the right number,
+    // not prose about it. The model supplies the expression; calc.ts does the
+    // arithmetic; the answer's number comes from there and nowhere else.
+    : arithmeticTool
+      ? { type: "function", function: { name: "calculate" } }
     // Asked for a sketch: force it, for the same reason (an optional tool is optional,
     // and the owner asked for a changeable diagram, not prose about one).
     : diagramIntent && draftGateOpen
@@ -2896,7 +2922,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // A brief left over from earlier must not push every reply onto the slow lane —
     // that is what made a two-second answer take 21 seconds. (One mode dropped the
     // old Work-mode clause: there is no mode any more.)
-    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent;
+    const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticAsk;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
     if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
@@ -3698,6 +3724,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                         recipe: known.id as VideoTopicInput["recipe"],
                         topic,
                         userId,
+                        // CR-45: the chalk palette follows the brand kit.
+                        board: chalkBoardForBrand((await getBrandKit(sql, userId)).colors),
                       }),
                     );
               if (!started.ok) {
@@ -3744,7 +3772,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               if (!jobBoard.found) {
                 return { message: "draw_board refused: that project is not this owner's, so nothing was drawn.", errorCode: "no_job" };
               }
-              const made = drawBoard(jobBoard.board, content);
+              // CR-45: the account's brand kit is what makes the sketch look like the
+              // owner's work. Read here, beside the draw, so a conversational turn
+              // pays nothing for it.
+              const drawBrand = await getBrandKit(sql, userId);
+              const made = drawBoard(jobBoard.board, content, {
+                colors: drawBrand.colors,
+                headingFont: drawBrand.headingFont,
+              });
               if (!made.ok || !made.board) {
                 return {
                   message:
@@ -4500,15 +4535,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   // ── Persist assistant reply (with per-turn usage — Phase 0 accounting) ──
+  // The cost comes from the gateway's own published prices (pricing.ts), so a
+  // turn is priced the moment it lands. Before this, cost_usd was written as
+  // NULL on every row and `sum(cost_usd)` read that as 0 — the spend screen said
+  // £0.00 while a million tokens went through, and the monthly cap had nothing
+  // to count. An unpriced model still writes NULL, which is a different claim
+  // from free: `modelPrefs.ts` reports those turns as unpriced, not as spend.
+  const turnCost = await costOf(
+    reply.model,
+    reply.usage?.promptTokens ?? null,
+    reply.usage?.completionTokens ?? null,
+  ).catch(() => null);
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,
-       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, attempt_id)
+       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
     VALUES
       (${userId}, ${jobId}, ${sessionId}, 'assistant', ${cleanReply},
        ${reply.usage?.promptTokens ?? null}, ${reply.usage?.completionTokens ?? null},
        ${reply.usage?.totalTokens ?? null}, ${reply.latencyMs}, ${reply.model},
-       ${req.attemptId ?? null})
+       ${turnCost}, ${req.attemptId ?? null})
   `;
 
   // ── Persist any inline markers the reply emitted (empty-current returns

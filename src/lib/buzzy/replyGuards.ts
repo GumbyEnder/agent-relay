@@ -593,9 +593,99 @@ function stripUnreadInlineLinks(text: string, opts: LiveFigureOptions): string {
   return changed ? out : text;
 }
 
-/** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
+/** A file reference — the same shapes ATTRIBUTED_TO_THEIR_FILE accepts, without the
+ * sentence-wide test: "<filename>", "your quote.csv", "your sheet", "the row", "row 3".
+ *
+ * The possessive form comes FIRST because `^` anchoring is what decides an attribution:
+ * `according to your quote.csv` puts the possessive in front of the filename, and an
+ * alternative that only matches a filename at the start of the object read that as
+ * "somebody other than the file said it" (CR-41 pass 11 review, room 14883 §1). */
+const FILE_REFERENCE =
+  "(?:(?:the|your|their|my|our)\\s+[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b|(?:the|your|their|my|our)\\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?|list)\\b|rows?\\s+\\d+\\b|[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b)";
+
+/**
+ * Phrases that hand the number to somebody else: "according to Kitco", "as reported by
+ * gold.org", "data from the LBMA". CR-41 live on 2dca1219 (cases D/F): the market
+ * sentence said "according to Kitco", the paragraph's first sentence named quote.csv,
+ * and the file's credit covered it — "according to" was even listed as a reporting verb,
+ * so the sentence read as the file talking and two replies shipped a price no page had
+ * read. The same hole sits under "as reported by": any phrase that names a source is the
+ * opposite of a file report, so the sentence loses the paragraph's credit and falls
+ * through to "is this number in a body this turn read?".
+ *
+ * `FILE_REFERENCE` is the exception, and it is the object that matters, not the phrase:
+ * "according to quote.csv" and "according to your sheet" say the FILE stated it.
+ */
+const ATTRIBUTION_PHRASE =
+  /\b(?:according\s+to|as\s+reported\s+by|reported\s+by|quoted\s+by|published\s+by|sourced\s+from|data\s+from|figures?\s+from)\s+/gi;
+/** …unless what follows it is the file itself. */
+const ATTRIBUTION_TO_FILE = new RegExp(`^${FILE_REFERENCE}`, "i");
+
+/**
+ * "according to the file/sheet/spreadsheet" — the file the paragraph already named.
+ *
+ * CR-41 pass 11 review (room 14905 §3): FILE_REFERENCE accepts a definite article, so
+ * `ATTRIBUTION_TO_FILE` read this as the file talking and did not veto it — but the
+ * credit test that follows asks ATTRIBUTED_TO_THEIR_FILE (possessives only) and
+ * REPORTS_THE_FILE (a verb), and this sentence has neither, so the paragraph's own row
+ * was rewritten. The article is safe HERE because the credit is already gated on the
+ * paragraph naming a file, and the nouns are the container words a named file wears.
+ * "the table" stays out (room 14107): a table is not a file the turn read, and the
+ * article on it is how a made-up price gets dressed up.
+ */
+const ATTRIBUTION_TO_THE_FILE =
+  /\baccording\s+to\s+(?:the|this|that|our)\s+(?:file|sheet|spreadsheet|csv|document|pdf|export)\b/i;
+
+/**
+ * A speaker that is not the file, mid-sentence or at its start: "Kitco says", "Goldhub
+ * reports", "the market gives". A sentence that reports ON the file has the file as its
+ * subject ("quote.csv lists…", "the sheet shows…"), which is why a filename is excluded
+ * first — the shapes this must catch are the ones a market sentence wears.
+ */
+const OUTWARD_SPEAKER =
+  /\b(?!(?:[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?))\b)(?:[A-Z][A-Za-z0-9&.'-]{1,}|(?:the\s+)?market|dealers?|analysts?|brokers?)\s+(?:says?|said|reports?|reported|states?|stated|lists?|listed|shows?|showed|gives?|gave)\b/;
+
+/**
+ * A pronoun standing for the file the paragraph already named: "It lists the gold price
+ * at $3,920.00", "They show …", and (room 14905 §3) "This/That lists …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
+ * reads ANY capitalised word before a reporting verb as a name, and "It" is one, so a
+ * sentence continuing the file's own row was refused as if a website had said it.
+ *
+ * Removed for the speaker test only, never for the attribution test: "It says the market
+ * price is …, according to Kitco" still names Kitco and still loses the credit. A pronoun
+ * only ever earns anything inside a paragraph that named the file (`paragraphNamesFile`),
+ * which is the same gate every other file-credit path goes through.
+ */
+const PRONOUN_FILE_SUBJECT =
+  /(?<![\w.'-])(?:it|they|this|that|these|those)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
+
+/** Does this sentence attribute its number to somebody the turn did not read? */
+function attributesOutward(sentence: string): boolean {
+  // A pronoun that continues the file is the file talking, not a name: "It lists the
+  // gold price at $3,920.00" (CR-41 pass 11 review, room 14883 §2). Dropped before the
+  // speaker test only — the attribution phrases below still see the whole sentence.
+  PRONOUN_FILE_SUBJECT.lastIndex = 0;
+  if (OUTWARD_SPEAKER.test(sentence.replace(PRONOUN_FILE_SUBJECT, ""))) return true;
+  ATTRIBUTION_PHRASE.lastIndex = 0;
+  for (let m = ATTRIBUTION_PHRASE.exec(sentence); m; m = ATTRIBUTION_PHRASE.exec(sentence)) {
+    const object = sentence.slice(m.index + m[0].length);
+    // A sentence that names the file anywhere and attributes to the file keeps its
+    // credit; one that attributes to anything else does not get it from a verb.
+    if (!ATTRIBUTION_TO_FILE.test(object)) return true;
+  }
+  return false;
+}
+
+/**
+ * Verbs that report the file rather than the world: "<file> lists/shows/says 3,795".
+ *
+ * "according to" is deliberately absent — it is an attribution, and its object decides
+ * who is talking (see ATTRIBUTION_PHRASE. CR-41 live, 2dca1219, cases D/F). The verbs
+ * left here are only credit when the sentence is not handing the number to a website:
+ * attributesOutward() vetoes that, because "Kitco says $3,797" says "says" too.
+ */
 const REPORTS_THE_FILE =
-  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|according\s+to|row|rows)\b/i;
+  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|row|rows)\b/i;
 
 /** A global copy of the subject test, for walking every subject in a sentence. */
 const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
@@ -886,7 +976,11 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
             // price in it. "per" is a unit as often as it is an attribution, so it is no
             // longer a reporting verb; a sentence keeps the paragraph's credit by naming
             // the file itself, or by reporting it (lists/says/shows…).
-            const reportsTheFile = ATTRIBUTED_TO_THEIR_FILE.test(piece) || REPORTS_THE_FILE.test(piece);
+            const reportsTheFile =
+              !attributesOutward(piece) &&
+              (ATTRIBUTED_TO_THEIR_FILE.test(piece) ||
+                REPORTS_THE_FILE.test(piece) ||
+                ATTRIBUTION_TO_THE_FILE.test(piece));
             if (paragraphNamesFile && reportsTheFile && !claim.delta) continue;
             const base = claim.subjectFigure ?? carried;
             const provesBase = verified(base);
