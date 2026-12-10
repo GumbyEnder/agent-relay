@@ -5,7 +5,8 @@
  *
  *   - A pinch follows the fingers: Chromium sends a trackpad pinch as Ctrl + wheel steps
  *     of −100·ln(scale), and the board's zoom is exactly that scale; a mouse wheel's notch
- *     zooms about 28%; no step is ever more than ×2 or less than ×½.
+ *     zooms about 15% (it was 28% until the owner, 2026-12-05: "I feel the board is too
+ *     sensitive"); no step is ever more than ×2 or less than ×½.
  *   - Cards far off the board (or with broken numbers) come back beside the rest when
  *     it opens; a group flung off together keeps its shape; a board laid out on purpose,
  *     even a full one, is never touched.
@@ -72,10 +73,10 @@ ok("slow and quick pinches agree (no jump at a step size)", () => {
   near(Math.log(quick) / Math.log(slow), 31 / 29, 1e-9, "same rate either side of 30:");
 });
 
-ok("a mouse wheel notch zooms about 28% (in or out), in pixels or in lines", () => {
-  near(api.zoomFactor(-100, 0), Math.exp(0.25), 1e-9, "notch in:");
-  near(api.zoomFactor(100, 0), Math.exp(-0.25), 1e-9, "notch out:");
-  near(api.zoomFactor(-3, 1), Math.exp(99 * 0.0025), 1e-9, "Firefox's 3 lines:");
+ok("a mouse wheel notch zooms about 15% (in or out), in pixels or in lines", () => {
+  near(api.zoomFactor(-100, 0), Math.exp(0.14), 1e-9, "notch in:");
+  near(api.zoomFactor(100, 0), Math.exp(-0.14), 1e-9, "notch out:");
+  near(api.zoomFactor(-3, 1), Math.exp(99 * 0.0014), 1e-9, "Firefox's 3 lines:");
 });
 
 ok("no single step zooms more than ×2 or less than ×½, and nonsense zooms nothing", () => {
@@ -148,14 +149,15 @@ ok("Ctrl/⌘ + and − zoom the board, like Ctrl/⌘ 0", () => {
 
 ok("two fingers are caught before the board's own pointer handling, and take back the first finger's drag", () => {
   const pinchAt = source.indexOf('canvas.addEventListener("pointerdown", function (e) {\n      if (e.pointerType !== "touch") return;');
-  const boardAt = source.indexOf('canvas.addEventListener("pointerdown", function (e) {\n      if (e.target.closest && (e.target.closest(".wb-card")');
+  const boardAt = source.indexOf('canvas.addEventListener("pointerdown", function (e) {\n      // The hand (or Space, or the middle button) moves the board');
   truthy(pinchAt > 0 && boardAt > pinchAt, "the two-finger handler is registered first");
   truthy(/e\.stopImmediatePropagation\(\);\s*\/\/ the second finger starts nothing of its own/.test(source));
   truthy(/if \(dragging\) dragging\.abort\(\);/.test(source), "the first finger's drag is taken back");
   // Every drag goes through follow(), so it can be taken back; no drag listens on its own.
   const raw = source.match(/\.addEventListener\("pointermove", (?!function \(e\) \{\s*if \(!fingers)[a-z]+\)/g) || [];
   eq(raw, ['.addEventListener("pointermove", mv)'], "only follow() itself adds a drag's pointermove:");
-  eq((source.match(/follow\((n|canvas|cv), e\.pointerId,/g) || []).length, 7, "seven drags (line, move, connect, resize, pan, box, stroke):");
+  // The right button's drag (2026-12-07: it moves the board, Miro's way) is the ninth.
+  eq((source.match(/follow\((n|canvas|cv), e\.pointerId,/g) || []).length, 9, "nine drags (line, move, connect, resize, pan, right-button pan, box, area, stroke):");
 });
 
 ok("BeeZilla's own new steps don't pull the view away while the person zooms", () => {

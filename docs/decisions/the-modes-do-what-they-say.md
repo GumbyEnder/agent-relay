@@ -1,0 +1,55 @@
+# The modes do what they say
+
+**Date:** 2026-11-28 · **Status:** decided
+
+**Owner's words:** "The tooltip for advocacy mode. Should be, BZilla looks for opportunities. for
+collaboration between your account and others to your benefit.
+Lockdown: Beezilla goes the extra mile to protect your data. no web lookups, and no music,
+picture or 3D makers. The Inspiration wall is hidden. But your messages still reach the AI
+provider that answers you; that is how the website works.
+Open: Your boards and work are shared with everyone so they can build on your work and send you
+back positive changes.
+You should also update them to work like that"
+
+**Decision:** each mode's description is the owner's sentence (spelled "BeeZilla"), shown under
+the slider and when hovering each choice, and each mode does what its sentence says:
+
+- **Advocate** — the person's own work stays private. BeeZilla compares it, on the server, with
+  the boards people share in Open and shows the ones that could help ("Opportunities for you",
+  with the words they have in common and Build on it). Nothing of the person's is sent anywhere
+  or shown to anyone to do this.
+- **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
+  hidden; messages still reach the AI provider. Changes already sent to the person can still be
+  read and answered (that sends nothing).
+- **Open** — the person's boards, and the work on them (the pictures, music, videos and 3D
+  models their cards hold), can be seen by everyone signed in to BeeZilla, live (never a
+  drawing, node setting, a file that is not on a shared board, an id or email, or the
+  conversation). Anyone can **build on** a board (a copy, files included, in their own account,
+  as a new conversation; one copy per person and board) and **send back** what they added or
+  improved. Removals are never sent, and instruction cards (agent.md, skills, API and browser
+  nodes) never change by an offer: a change to one arrives as a note to read. Each send is its
+  own offer, so the owner accepts exactly what they looked at. Nothing reaches the owner's board
+  until they accept; Accept never writes over a card they changed since (the suggestion goes
+  beside it), and keeps the board as it was in its history. An answered offer is not sent again.
+
+Because Open now shares, two things follow:
+
+1. **Everyone starts on Advocate** (website and desktop app), and **choosing Open asks first**
+   ("Share your boards with everyone?" · Yes, share my boards · Not now). The server refuses Open
+   without that yes (`confirm: true`), so no page, voice command or script can skip it.
+   The desktop app has no one to share with, so it does not offer Open at all. This keeps
+   the owner's 2026-11-21 rule for page links ("a little pop-up to say yes and confirm before
+   they do that").
+2. **Nobody was moved into sharing.** A saved Open from before (when it meant "nothing is
+   published automatically") became Advocate in migration 0065.
+
+**In the code:** `src/lib/buzzy/openBoards.ts` (`MODE_WORDS`, `CONFIRM_OPEN`, `DEFAULT_MODE`,
+`setMode`, `positiveChanges`, the open-boards routes), `openBoards.nitro.ts`,
+`migrations/0080_buzzy_open_boards.sql`, `public/buzzy/privacy.js` (the words, the question),
+`public/buzzy/open-boards.js` (the Inspiration wall's sections). Guarded by
+`scripts/test-open-boards.ts`, `scripts/test-privacy-words.mjs` (the page says exactly the
+server's words), `scripts/test-open-boards-ui.mjs`, and the real-browser
+`scripts/probe-open-boards.mjs`.
+
+**Supersedes:** the descriptions in `public/buzzy/privacy.js` from the roadmap's phase 5 (Open as
+the website's default, "Publishing is not switched on yet"; Advocate as "nothing is published").

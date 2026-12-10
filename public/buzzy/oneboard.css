@@ -20,7 +20,7 @@
   --ob-card-edge: #2f343c;
   --ob-text: #f2f2f2;
   --ob-muted: #9aa0a8;
-  --ob-yellow: #ffc107;
+  --ob-yellow: var(--bz-accent);
   --ob-skill: #9b8ec4;
   --ob-out: #5baf6b;
   --ob-red: #e07a7a;
@@ -40,7 +40,9 @@ html.bz-on-talk main { padding: 0 var(--ob-gutter) 40px; max-width: none; }
 /* ── Header: the face top-left, the account top-right; the links moved down ── */
 html.bz-on-talk .bz-navbar,
 html.bz-on-talk #bzNav { display: none !important; } /* the places live under the search on Talk */
-html.bz-on-talk header { border-bottom: 0 !important; background: transparent !important; }
+/* The pinned name row must be OPAQUE: a transparent one shows the page scrolling
+   through the face while the bar holds still (CR-14). */
+html.bz-on-talk header { border-bottom: 0 !important; background: var(--bz-panel, #0A0A0A) !important; }
 .bz-brandrow .bz-brand img.bz-face,
 html.bz-on-talk .bz-brandrow .bz-brand img {
   width: 44px;
@@ -65,9 +67,9 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 .chat-mascot { display: none !important; }
 
 /* ── Talk to BeeZilla, on top while the board is folded ──────────────── */
-.ob-start { order: 1; margin-top: 4px; }
+.ob-start { order: 1; margin-top: 2px; }
 .ob-start:empty { display: none; }
-.ob-start .talk-bar { padding: 0.6rem; }
+.ob-start .talk-bar { --tb-min: 3.4rem; padding: 0.6rem; }
 .ob-start .talk-btn { min-height: 3.4rem; font-size: 1.15rem; }
 
 /* ── The board's place on the page (its own look is in whiteboard.css) ── */
@@ -121,13 +123,43 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 .bz-head > .ob-board { order: 2; }
 .bz-head > #chatError { order: 4; }
 .bz-head > .bz-browse { order: 5; }
+
+/* ── The bar holds still (CR-14, owner via buzzygrok 2026-11-25) ──────────
+   "A slim pinned bar: face/name + Talk to BeeZilla + search + places row,
+   position:sticky; top:0 … Waiting items scroll under it."
+
+   The chrome head above pins at top:0 and this pins directly under it, at the
+   head's MEASURED height (--bz-chrome-h, set by nav.js). Between them they are one
+   bar: face and name, the Talk row, the search, the places. Everything in the page
+   — the paper you dropped, a draft waiting, the transcript — scrolls behind them.
+
+   The paper panel and the draft banner used to live INSIDE this element, which is why
+   an open paper added ~267px to the header and pushed the row of places to y=748 on a
+   390px phone. They are page content now (talk.html, top of .chat-main).
+
+   Not while the Idea board is open: the board is a workspace inside this element, and
+   pinning 520-1100px of board over the page is not a bar. */
+.bz-head {
+  position: sticky;
+  top: var(--bz-chrome-h, 0px);
+  z-index: 40;
+  /* One stacking context for the bar, so a child's own z-index can never lift part of
+     it over a dialog (all 1000+) or the gear (45). This is 40 on purpose: under both. */
+  isolation: isolate;
+}
+.bz-head:has(.ob-board:not(.hidden)) { position: static; }
+@media (max-width: 760px) {
+  /* Keyboard up on a phone: only the Talk row stays pinned (html.bz-kb, nav.js). */
+  html.bz-kb .bz-head { top: 0 !important; }
+  html.bz-kb .bz-head .bz-browse { display: none !important; }
+}
 /* Talk's own page under the header: what the chosen place holds. */
 .chat-main > * { order: 3; }
 .chat-main > #recentBelow { order: 6; }
 
 /* ── Under the board: one search, then the places ───────────────────── */
-.bz-browse { margin-top: 18px; }
-.bz-tabrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 36px; margin: 1.1rem 0.6rem 0.4rem; border-bottom: 1px solid #1e1e1e; }
+.bz-browse { margin-top: 10px; }
+.bz-tabrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 36px; margin: 0.6rem 0.6rem 0.3rem; border-bottom: 1px solid #1e1e1e; }
 /* The settings gear (#326) is fixed to the bottom-right corner of the viewport,
    nowhere near the search, so the old 80px reservation only stole width: at 390px
    it left a 290px bar with a 106px input (CR-13). The search takes the row. */
@@ -136,8 +168,8 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
    shouldn't be 2"). The live-mic pill beside the gear shows a running session on
    the other pages. */
 html.bz-on-talk #bzMicLive { display: none !important; }
-.bz-pane-head .ob-new { min-height: 0; padding: 0.4rem 0.95rem; border-radius: 999px; border: 1px solid #6b5a1e; background: transparent; color: var(--ob-yellow); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
-.bz-pane-head .ob-new:hover { background: #2a2204; }
+.bz-pane-head .ob-new { min-height: 0; padding: 0.4rem 0.95rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); background: transparent; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.bz-pane-head .ob-new:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
 a.ob-item { text-decoration: none; }
 /* Rows that move to the Idea Board show the grabbing hand, like Inspiration. */
 .ob-item.ob-drag, .rw-item[draggable="true"] { cursor: grab; }
@@ -169,10 +201,10 @@ a.ob-item { text-decoration: none; }
   white-space: nowrap;
 }
 .bz-places > a:hover { color: #f2f2f2; }
-.bz-places > a:focus-visible { outline: 2px solid #ffc107; outline-offset: 2px; border-radius: 4px; }
+.bz-places > a:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; border-radius: 4px; }
 /* The page you are on, in the row: same yellow word and underline as a chosen tab. */
 .bz-places > a.on,
-.bz-tabs > button.here { color: #ffc107; font-weight: 700; }
+.bz-tabs > button.here { color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
 .bz-places > a.on::after,
 .bz-tabs > button.here::after {
   content: "";
@@ -182,12 +214,14 @@ a.ob-item { text-decoration: none; }
   bottom: -1px;
   height: 3px;
   border-radius: 3px;
-  background: #ffc107;
+  background: var(--bz-accent);
 }
 #voiceToggle, #sessionsToggle { display: none !important; }
 
 /* ── Beside the box: the paper clip and the privacy control ─────────── */
-.talk-extras { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
+/* The paper clip and privacy keep the height of one line of the box and stay at the top
+   when the box grows (talk.html, --tb-h); their buttons are centred in that line. */
+.talk-extras { flex: 0 0 auto; align-self: flex-start; height: var(--tb-h); display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
 .talk-extras .talk-privacy { align-self: center; }
 .talk-extras .privacy-btn { margin-top: 0; height: 2.5rem; padding: 0 0.75rem; }
 .talk-icon {
@@ -207,8 +241,8 @@ a.ob-item { text-decoration: none; }
   cursor: pointer;
 }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.talk-icon:hover, .talk-icon[aria-expanded="true"] { color: #ffc107; border-color: #4a3b0a; }
-.talk-icon:focus-visible { outline: 2px solid #ffc107; outline-offset: 2px; }
+.talk-icon:hover, .talk-icon[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: #4a3b0a; }
+.talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 
 /* Search results: pictures look like pictures, music shows its waveform. */
 .bz-results-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -231,7 +265,7 @@ a.ob-item { text-decoration: none; }
   text-decoration: none;
   cursor: pointer;
 }
-.bz-hit-tools button:hover, .bz-hit-tools a:hover { border-color: var(--ob-yellow); color: var(--ob-yellow); }
+.bz-hit-tools button:hover, .bz-hit-tools a:hover { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
 .bz-hit-img .bz-hit-tools { position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity 0.15s; }
 .bz-hit-img:hover .bz-hit-tools, .bz-hit-img:focus-within .bz-hit-tools { opacity: 1; }
 .bz-hit-img .bz-hit-tools button { background: rgba(0, 0, 0, 0.6); border-color: rgba(255, 255, 255, 0.25); color: #fff; }
@@ -249,6 +283,8 @@ a.ob-item { text-decoration: none; }
 }
 .ob-item-main { flex: 1 1 auto; min-width: 0; }
 .ob-item-title { margin: 0; font-weight: 700; font-size: 0.95rem; color: #f2f2f2; }
+/* A conversation where bots talked to each other: their faces before its title (agents.js draws them). */
+.ob-item-title .ob-faces { display: inline-flex; margin-right: 0.45rem; vertical-align: -0.3em; }
 .ob-item-sub { margin: 3px 0 0; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
 .ob-item-tools { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .ob-item-tools button {
@@ -262,7 +298,7 @@ a.ob-item { text-decoration: none; }
   font-size: 0.82rem;
   cursor: pointer;
 }
-.ob-item-tools button.ob-go { background: var(--ob-yellow); border-color: var(--ob-yellow); color: #141414; font-weight: 700; }
+.ob-item-tools button.ob-go { background: var(--ob-yellow); border-color: var(--ob-yellow); color: var(--bz-accent-ink); font-weight: 700; }
 .ob-item-tools button:hover { border-color: var(--ob-yellow); }
 .ob-section { margin: 18px 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.07em; color: #8a8a8a; }
 .ob-empty { color: #9a9a9a; font-size: 0.92rem; line-height: 1.5; }
@@ -290,9 +326,9 @@ a.ob-item { text-decoration: none; }
 .ob-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #bdbdbd; }
 .ob-field[hidden] { display: none; }
 .ob-field input, .ob-field select { height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid #333; background: #0d0d0d; color: #fff; font: inherit; }
-.ob-key-msg { margin: 0; min-height: 1.2em; font-size: 0.88rem; color: #ffd54f; }
+.ob-key-msg { margin: 0; min-height: 1.2em; font-size: 0.88rem; color: var(--bzag-text, var(--bz-accent)); }
 .ob-dialog-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.ob-primary { background: var(--ob-yellow); color: #141414; border: 0; border-radius: 999px; padding: 0.6rem 1.2rem; font-weight: 700; cursor: pointer; }
+.ob-primary { background: var(--ob-yellow); color: var(--bz-accent-ink); border: 0; border-radius: 999px; padding: 0.6rem 1.2rem; font-weight: 700; cursor: pointer; }
 .ob-forget { background: transparent; color: #e6e6e6; border: 1px solid #3a3a3a; border-radius: 999px; padding: 0.6rem 1.1rem; cursor: pointer; }
 .ob-forget[hidden] { display: none; }
 
@@ -310,6 +346,9 @@ a.ob-item { text-decoration: none; }
      under it, at any header height or scroll position. 50px clears the 44px gear with a
      gap, and the divider line still spans the row (padding sits inside the border box). */
   .bz-tabrow { padding-right: 50px; }
+  /* A pinned bar cannot spend four lines of a 390px phone on the menu: same labels,
+     tighter rows, still ONE wrapping flow that never scrolls sideways. */
+  .bz-tabrow .bz-tabs > *, .bz-tabrow .bz-places > a { font-size: 0.95rem; padding: 0.3rem 0.1rem 0.45rem; }
   /* The six tabs and the seven links are one menu, so they wrap as one flow:
      two flex containers gave two independent wrap groups of 2 + 3 rows (5 rows
      of places on a 360px phone). display:contents joins them into one row that
@@ -320,13 +359,53 @@ a.ob-item { text-decoration: none; }
   .talk-icon, .talk-extras .privacy-btn { height: 2.3rem; }
   .talk-icon { width: 2.3rem; }
 }
+/* ── A phone: the places row ends above the gear, never under it ────────
+   The settings gear (nav.js #bzDock) floats 16px in from the bottom-right and is
+   44px across. #bzHead is pinned under the chrome (top: --bz-chrome-h) and on a
+   short phone — or with a paper block open — it grows past the screen: its height
+   at 360 was 515px against 411px of room, so the places row's last line
+   ("Honey · Publish") came to rest on the gear's corner, cut by the viewport edge
+   and under the gear; at 390x664 the row's bottom (622) sat inside the gear's band
+   (604-648). No label can move sideways out of that (the 50px reserve above
+   already keeps the row's right edge 15.6px clear of the gear's column), so the
+   cap is vertical.
+   84px, not 72: at 72 a tap on #dl at 360 had a 2px window of scroll in which the
+   whole 71.5px installer was on screen, #paperPaste had 4px, and Sketch #clear at
+   390 (93x26.6, top 0.8px under the head at rest) had its centre — x344, inside
+   the gear's 330-374 column — land on #bzDock, leaving only its left 33px live.
+   Hittable is not usable. At 84 the header keeps itself to the room above the gear
+   (399px on Talk, 417px elsewhere at 360x640; 423/441 at 390x664 — Talk's chrome
+   head is 18px taller) and scrolls inside it: the talk bar is
+   complete on the first paint — #paperToggle, #privacyBtn and See board all take a
+   press on themselves — and the places row sits at the end of that inner scroll,
+   where #clear's centre still clears the gear's top edge by 12px. It only bites
+   when the header would otherwise overflow — at 360x800 and at 1280 nothing
+   changes. The board owns the screen while it is open, so html.ob-open is left
+   alone. */
+@media (max-width: 640px) {
+  html.bz-has-head:not(.ob-open) .bz-head {
+    max-height: calc(100vh - var(--bz-chrome-h, 0px) - 84px);
+    max-height: calc(100svh - var(--bz-chrome-h, 0px) - 84px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* No sticky on the block that ends in the places row. A sticky bottom:0 block pins
+     itself to the bottom of THIS scrollport, so at rest it sat on top of the talk bar
+     above it: at 360 #paperToggle, #privacyBtn and See board all took a press that
+     landed on the browse block instead, and at 390 See board did (buzzygrok,
+     27 Nov 2026). The two do not both fit: the talk bar is 183px and the browse block
+     275-313px, against 399-417px (360x640) and 423-441px (390x664) of room above the
+     gear, and the band is 84 with the head's type and height untouched. Talk controls win:
+     browse is a static last row in flow, so the first paint is the talk bar complete
+     and the places row is one inner scroll of the header away — not zero. */
+}
 /* A phone: the paper clip and privacy take a short second line on the right, so the box
    keeps its width; the QR and copy buttons show their signs only (their names are in
    their tooltips), so the search box keeps room to type. */
 @media (max-width: 520px) {
   .ob-start .talk-bar { flex-wrap: wrap; row-gap: 6px; }
   .ob-start .talk-bar .talk-field { flex: 1 1 calc(100% - 4.4rem); }
-  .ob-start .talk-bar .talk-extras { flex: 1 0 100%; justify-content: flex-end; }
+  .ob-start .talk-bar .talk-extras { flex: 1 0 100%; justify-content: flex-end; height: auto; }
   .bz-search-tools .bz-share-btn > span { display: none; }
   .bz-search-tools .bz-share-btn { padding: 0.2rem 0.5rem; }
   .ob-item { flex-direction: column; }
@@ -338,9 +417,13 @@ a.ob-item { text-decoration: none; }
    Owner, 2026-11-20: "Everything on this website has got to be movable to the
    whiteboard." Shown at the top of the window while something is dragged, and when
    an Inspiration card is pressed. */
+/* Below the pinned chrome, never under it. The strip is mounted on <body>
+   (voice-stage.js) so its z-index is its own; it starts at the chrome head's
+   *measured* height (--bz-chrome-h, set by nav.js) rather than 14px, so it never
+   covers the face/name row and the whole bar is a drop target. */
 .bz-dropstrip {
   position: fixed;
-  top: 14px;
+  top: calc(var(--bz-chrome-h, 0px) + 14px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 2000;
@@ -364,7 +447,7 @@ a.ob-item { text-decoration: none; }
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
 .bz-dropstrip[hidden] { display: none; }
-.bz-ds-ico { flex: 0 0 auto; display: inline-flex; color: var(--ob-yellow); }
+.bz-ds-ico { flex: 0 0 auto; display: inline-flex; color: var(--bzag-text, var(--bz-accent)); }
 .bz-ds-ico svg { width: 28px; height: 28px; display: block; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .bz-ds-text { flex: 1 1 auto; min-width: 0; }
 .bz-dropstrip.bz-ds-over { background: #3a2f05; color: #fff; border-style: solid; }

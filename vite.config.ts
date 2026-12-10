@@ -436,6 +436,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/auth-api.nitro.ts",
               },
               {
+                // Code Monkey's workshop: coding projects, their slices and proof
+                // (src/lib/buzzy/codeMonkey.server.ts).
+                route: "/api/buzzy/code",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/code/**",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
+              },
+              {
                 // What this deployment can actually do, answered from the same
                 // registry the chat loop uses.
                 route: "/api/buzzy/capabilities",
@@ -549,6 +559,27 @@ export default defineConfig(({ command }) => ({
               {
                 route: "/buzzy/p/**",
                 handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                // Open shares boards with everyone signed in; Advocate looks through them
+                // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
+                route: "/api/buzzy/open-boards",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/open-boards/**",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                // The cloud comes down to a linked computer by itself; what is made on the
+                // computer goes up only when the person pushes it (cloudSync.ts, owner
+                // 2026-11-30). Before the wildcard.
+                route: "/api/buzzy/sync",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/sync/**",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
               },
               {
                 route: "/api/buzzy/**",

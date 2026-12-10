@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — Planner</title>
+  <!--
+    CR-48 slice 1: the Planner, over the scheduled-jobs store that already exists
+    (src/lib/buzzy/scheduled.ts). One place to see what BeeZilla repeats, in the
+    person's own words, and to pause or remove one. It is not a second scheduler:
+    every read is GET /api/buzzy/scheduled, pause/resume is PATCH
+    /api/buzzy/scheduled/:id, and delete is the route Talk already uses. Nothing
+    here sends anything; a run lands as a draft for approval.
+
+    State is the server's, so a refresh shows the same jobs and the same on/off
+    switches. No localStorage copy of the list, ever.
+  -->
+  <style>
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-good:#6ee7a8; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    * { box-sizing: border-box; }
+    body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    header { padding: 0.85rem 1.5rem; border-bottom: 1px solid #222; background: var(--bz-panel); }
+    .header-inner { max-width: 820px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+    .brand { display: flex; align-items: center; gap: 0.6rem; }
+    .brand strong { letter-spacing: .06em; font-size: 1.05rem; color: var(--bz-yellow); text-transform: uppercase; font-weight: 800; }
+    .brand .mascot-mark { width: 26px; height: 26px; border-radius: 4px; }
+    .brand-link { text-decoration: none; color: inherit; }
+    header nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+    header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
+    header nav a:hover { color: var(--bz-yellow); }
+    header nav a.active { color: var(--bz-yellow); font-weight: 600; }
+    main { max-width: 820px; margin: 0 auto; padding: 2.2rem 1.1rem 4rem; }
+    h1 { font-size: 1.7rem; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
+    .lede { margin: 0 0 1.6rem; color: #C8C8C8; font-size: 0.95rem; max-width: 62ch; }
+    .card { background: var(--bz-panel); border: 1px solid var(--bz-line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+    .muted { color: var(--bz-muted); font-size: 0.86rem; }
+    .hidden { display: none !important; }
+    ul.jobs { list-style: none; margin: 0; padding: 0; }
+    ul.jobs > li { border-top: 1px solid #222; padding: 0.95rem 0; display: grid; gap: 0.55rem; }
+    ul.jobs > li:first-child { border-top: 0; }
+    .job-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.8rem; justify-content: space-between; }
+    .job-name { color: #fff; font-weight: 650; overflow-wrap: anywhere; }
+    .pill { font-size: 0.72rem; letter-spacing: .08em; text-transform: uppercase; border-radius: 999px; padding: 0.12rem 0.55rem; border: 1px solid #3a3a3a; color: var(--bz-muted); white-space: nowrap; }
+    .pill.on { color: var(--bz-good); border-color: #2f5a42; }
+    .pill.paused { color: #d8b45a; border-color: #5a4a2f; }
+    .fact { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.15rem 0.8rem; font-size: 0.9rem; }
+    .fact dt { color: var(--bz-muted); }
+    .fact dd { margin: 0; color: #D6D6D6; overflow-wrap: anywhere; }
+    .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.88rem; padding: 0.45rem 0.95rem; border-radius: 6px; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
+    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
+    button.btn.danger { background: transparent; color: var(--bz-bad); border-color: #4a2d2d; }
+    button.btn:disabled { opacity: .55; cursor: default; }
+    .note { font-size: 0.86rem; margin-top: 0.6rem; min-height: 1.2em; }
+    .note.bad { color: var(--bz-bad); }
+    .note.good { color: var(--bz-good); }
+    .empty { color: #C8C8C8; font-size: 0.95rem; }
+    .empty strong { color: #fff; }
+    .empty .example { color: var(--bz-yellow); }
+    /* Delete's question: closes with its X, Esc, or an answer — never a click beside it. */
+    .ask-back { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 11000; }
+    .ask { background: #161616; border: 1px solid #3a3a3a; border-top: 3px solid var(--bz-yellow); border-radius: 10px; max-width: 520px; width: 100%; padding: 1.1rem 1.2rem 1rem; position: relative; }
+    .ask h2 { margin: 0 2rem 0.5rem 0; font-size: 1.1rem; color: #fff; }
+    .ask p { margin: 0 0 0.6rem; font-size: 0.92rem; }
+    .ask .x { position: absolute; top: 0.5rem; right: 0.6rem; background: none; border: 0; color: #bbb; font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; }
+    .ask .acts { margin-top: 0.9rem; }
+    @media (max-width: 520px) {
+      main { padding: 1.6rem 0.9rem 3.5rem; }
+      .fact { grid-template-columns: 1fr; gap: 0; }
+      .fact dt { margin-top: 0.35rem; font-size: 0.8rem; }
+    }
+  </style>
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body data-bz-active="planner">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav">
+      <a href="/buzzy/talk" data-nav="talk">Talk</a>
+      <a href="/buzzy/library" data-nav="library">Library</a>
+      <a href="/buzzy/memory" data-nav="memory">Memory</a>
+      <a href="/buzzy/planner" data-nav="planner">Planner</a>
+      <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
+    </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Planner</h1>
+    <p class="lede">Everything BeeZilla does on a schedule is here. Each run lands as a draft for you to approve — nothing is sent for you.</p>
+
+    <div class="card" id="jobsCard">
+      <div class="muted" id="loading" role="status">Loading your Planner…</div>
+      <div class="empty hidden" id="empty">
+        <p><strong>Nothing is scheduled yet.</strong></p>
+        <p>Tell BeeZilla in Talk, for example <span class="example">“remind me every Monday to check the invoices”</span>, and the job appears here.</p>
+        <p><a class="btn alt" href="/buzzy/talk">Open Talk</a></p>
+      </div>
+      <ul class="jobs hidden" id="jobs" aria-label="Scheduled jobs"></ul>
+      <div class="note" id="note" role="status"></div>
+    </div>
+
+    <div class="card hidden" id="signedOut"><div class="acts" style="justify-content:space-between;align-items:center"><span>Sign in to see your Planner.</span><a class="btn" href="/buzzy/landing">Sign in</a></div></div>
+  </main>
+
+  <div class="ask-back hidden" id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <div class="ask">
+      <button type="button" class="x" id="askX" aria-label="Close">&times;</button>
+      <h2 id="askTitle"></h2>
+      <p id="askText"></p>
+      <div class="acts"><button type="button" class="btn" id="askYes"></button><button type="button" class="btn alt" id="askNo">Keep it</button></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var API = "/api/buzzy/scheduled";
+  var WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var $ = function (id) { return document.getElementById(id); };
+  var busy = false;
+
+  function call(method, path, body) {
+    return fetch(API + path, {
+      method: method, credentials: "same-origin",
+      headers: body ? { "content-type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { j.httpStatus = r.status; return j; });
+    }).catch(function () { return { ok: false, error: "BeeZilla couldn't be reached. Try again." }; });
+  }
+  function say(text, kind) {
+    var el = $("note");
+    el.textContent = text || "";
+    el.className = "note" + (kind ? " " + kind : "");
+  }
+
+  // ── Plain words for what the store keeps ────────────────────────────────
+  function clock(minute) {
+    var h = Math.floor(minute / 60), m = minute % 60;
+    var ampm = h < 12 ? "am" : "pm";
+    var h12 = h % 12 || 12;
+    return h12 + ":" + (m < 10 ? "0" : "") + m + " " + ampm;
+  }
+  // "Every week", plus the day and time they named — never a raw cadence or a
+  // zone id. A job created before the wall clock was kept has neither, so it
+  // falls back to the cadence alone.
+  function cadenceWords(j) {
+    var base = j.cadence === "daily" ? "Every day" : j.cadence === "monthly" ? "Every month" : "Every week";
+    var day = "";
+    if (j.cadence === "weekly" && j.day_of_week != null && j.day_of_week >= 0 && j.day_of_week <= 6) {
+      day = " on " + WEEKDAYS[j.day_of_week];
+    }
+    if (j.cadence === "monthly" && j.day_of_month != null) day = " on day " + j.day_of_month;
+    var time = j.at_minute != null && j.at_minute >= 0 && j.at_minute < 1440 ? " at " + clock(j.at_minute) : "";
+    return base + day + time;
+  }
+  // The next run is stated in the job's OWN zone, and the zone is named. The
+  // repeat clock ("at 9:00 am") is the wall clock the job was created on, so
+  // rendering the instant in the device's zone put "12:00 PM" beside "at 9:00 am"
+  // on a New York browser for a Hong Kong job (room 14074, P3). A job with no zone
+  // was anchored in UTC (scheduled.ts), so it is shown in UTC rather than in a
+  // local time that no column in the store agrees with.
+  function whenWords(value, zone) {
+    var t = Date.parse(String(value || ""));
+    if (isNaN(t)) return "";
+    try {
+      return new Date(t).toLocaleString(undefined, {
+        weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+        timeZone: zone || "UTC", timeZoneName: "short",
+      });
+    } catch (e) {
+      try { return new Date(t).toLocaleString(); } catch (e2) { return ""; }
+    }
+  }
+  // The store keeps a short machine note in last_result. Show what happened in
+  // plain words, never the raw text: a failure line can name an internal error.
+  function lastWords(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "Hasn't run yet";
+    if (/^draft created/i.test(s)) return "Last run made a draft for you";
+    if (/^(run failed|run threw)/i.test(s)) return "Last run didn't finish";
+    return "Last run finished";
+  }
+
+  // ── The list ────────────────────────────────────────────────────────────
+  function makeButton(label, cls, onClick) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn" + (cls ? " " + cls : "");
+    b.textContent = label;
+    b.addEventListener("click", function () { if (!busy) onClick(b); });
+    return b;
+  }
+  function row(j) {
+    var li = document.createElement("li");
+    // Everything a person can see is a thing they can put on the Idea Board
+    // (docs/BEEZILLA-SCREEN-RULES.md): the row carries its card and drags it.
+    li.draggable = true;
+    li.setAttribute("data-bz-card", JSON.stringify({
+      kind: "note",
+      title: j.name,
+      body: cadenceWords(j) + ". Next: " + (j.enabled ? (whenWords(j.next_run_at, j.time_zone) || "not scheduled") : "paused") + ". " + lastWords(j.last_result) + ".",
+    }));
+    li.addEventListener("dragstart", function (e) {
+      try {
+        e.dataTransfer.setData("application/x-beezilla-card", li.getAttribute("data-bz-card"));
+        e.dataTransfer.effectAllowed = "copy";
+      } catch (err) { /* best effort */ }
+    });
+
+    var top = document.createElement("div");
+    top.className = "job-top";
+    var name = document.createElement("span");
+    name.className = "job-name";
+    name.textContent = j.name || "Untitled job";
+    var pill = document.createElement("span");
+    pill.className = "pill " + (j.enabled ? "on" : "paused");
+    pill.textContent = j.enabled ? "On" : "Paused";
+    top.appendChild(name);
+    top.appendChild(pill);
+    li.appendChild(top);
+
+    var facts = document.createElement("dl");
+    facts.className = "fact";
+    function fact(term, value) {
+      var dt = document.createElement("dt"); dt.textContent = term;
+      var dd = document.createElement("dd"); dd.textContent = value;
+      facts.appendChild(dt); facts.appendChild(dd);
+    }
+    fact("Repeats", cadenceWords(j));
+    fact("Next run", j.enabled ? (whenWords(j.next_run_at, j.time_zone) || "Not scheduled yet") : "Paused — nothing runs until you turn it back on");
+    fact("Last result", lastWords(j.last_result));
+    li.appendChild(facts);
+
+    var acts = document.createElement("div");
+    acts.className = "acts";
+    var toggle = makeButton(j.enabled ? "Pause" : "Turn back on", "alt", function () {
+      setEnabled(j, !j.enabled, toggle);
+    });
+    toggle.setAttribute("aria-pressed", j.enabled ? "true" : "false");
+    acts.appendChild(toggle);
+    acts.appendChild(makeButton("Delete", "danger", function () { askDelete(j); }));
+    li.appendChild(acts);
+    return li;
+  }
+
+  function show(rows) {
+    $("loading").classList.add("hidden");
+    $("signedOut").classList.add("hidden");
+    $("empty").classList.toggle("hidden", rows.length > 0);
+    var list = $("jobs");
+    list.classList.toggle("hidden", rows.length === 0);
+    list.textContent = "";
+    rows.forEach(function (j) { list.appendChild(row(j)); });
+  }
+
+  function load() {
+    $("loading").classList.remove("hidden");
+    return call("GET", "").then(function (d) {
+      if (d.httpStatus === 401) {
+        $("loading").classList.add("hidden");
+        $("jobsCard").classList.add("hidden");
+        $("signedOut").classList.remove("hidden");
+        return;
+      }
+      if (!d.ok) {
+        $("loading").classList.add("hidden");
+        say(d.error || "The Planner couldn't be loaded. Try again in a moment.", "bad");
+        return;
+      }
+      show(Array.isArray(d.scheduled) ? d.scheduled : []);
+    });
+  }
+
+  function setEnabled(j, enabled, button) {
+    busy = true;
+    button.disabled = true;
+    say(enabled ? "Turning it back on…" : "Pausing it…");
+    call("PATCH", "/" + encodeURIComponent(j.id), { enabled: enabled }).then(function (r) {
+      busy = false;
+      if (!r.ok) {
+        button.disabled = false;
+        say(r.error || "That didn't change. Nothing was lost — try again.", "bad");
+        return;
+      }
+      // A resumed job is next run by its own schedule; the old wording promised a
+      // check that no longer exists (room 14107 §1 nit b — scheduled.ts recomputes
+      // the next run from now on enable).
+      say(enabled ? "It's back on — it runs at its next scheduled time." : "Paused. It is still here whenever you want it back.", "good");
+      load();
+    });
+  }
+
+  // ── Delete: a question first, and it closes with X, Esc or an answer ────
+  var answer = null;
+  function askDelete(j) {
+    return new Promise(function (resolve) {
+      $("askTitle").textContent = "Delete “" + (j.name || "this job") + "”?";
+      $("askText").textContent = "It stops for good, and its schedule is not kept. Pausing it instead keeps it here to turn back on.";
+      $("askYes").textContent = "Delete it";
+      $("ask").classList.remove("hidden");
+      answer = function (v) { $("ask").classList.add("hidden"); answer = null; resolve(v); };
+      $("askYes").focus();
+    }).then(function (yes) {
+      if (!yes) return;
+      busy = true;
+      say("Deleting…");
+      call("DELETE", "/" + encodeURIComponent(j.id)).then(function (r) {
+        busy = false;
+        if (!r.ok) { say(r.error || "That didn't delete. Nothing was lost — try again.", "bad"); return; }
+        say("Deleted.", "good");
+        load();
+      });
+    });
+  }
+  $("askYes").addEventListener("click", function () { if (answer) answer(true); });
+  $("askNo").addEventListener("click", function () { if (answer) answer(false); });
+  $("askX").addEventListener("click", function () { if (answer) answer(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && answer) { e.preventDefault(); answer(false); } });
+
+  load();
+})();
+</script>
+</body>
+</html>

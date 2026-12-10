@@ -28,6 +28,7 @@ var BZOrchestration = (() => {
     NODE_TYPES: () => NODE_TYPES,
     ORCH_SCHEMA: () => ORCH_SCHEMA,
     ORCH_SCHEMA_VERSION: () => ORCH_SCHEMA_VERSION,
+    ORCH_TOOLS: () => ORCH_TOOLS,
     PORTS: () => PORTS,
     boardCardType: () => boardCardType,
     boardToSpec: () => boardToSpec,
@@ -54,6 +55,261 @@ var BZOrchestration = (() => {
     toYaml: () => toYaml,
     validateOrchestration: () => validateOrchestration
   });
+
+  // src/lib/buzzy/orchTools.ts
+  var ORCH_TOOLS = Object.freeze([
+    // ── read — Phase 1, executable ───────────────────────────────────────
+    {
+      name: "web_search",
+      scope: "read",
+      runnable: true
+    },
+    {
+      name: "read_web_page",
+      scope: "read",
+      runnable: true
+    },
+    {
+      name: "search_knowledge",
+      scope: "read",
+      runnable: true
+    },
+    {
+      name: "search_inspiration",
+      scope: "read",
+      runnable: true
+    },
+    {
+      // CR-36: it opens the person's own card, paper or Library document by id. A flow
+      // run has no board description and no job, so a step cannot name an item to open
+      // yet; listed so a flow naming it is refused in words, not called unknown.
+      name: "open_item",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it opens an item on the person's board or in their Library, and a run has no board to read."
+    },
+    {
+      // CR-37: it searches the person's own jobs, chats and Library documents. A flow
+      // run has no signed-in conversation to search from yet, so it is listed (a flow
+      // naming it is refused in words) but not in Phase 1's runnable nine.
+      name: "search_my_work",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it searches the person's own chats and documents, and a run has no conversation to search from."
+    },
+    {
+      // CR-41: reads a CSV/XLSX from the person's Library. A pre-approved flow step
+      // has no uploaded file chosen, so it is listed (a flow naming it is refused in
+      // words) and kept out of Phase 1's runnable nine.
+      name: "read_table",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it reads a spreadsheet the person uploaded or a table on a page, and a run has neither a file nor a page chosen yet."
+    },
+    {
+      // CR-39: outbound by the table's own definition — it "starts work" and spends the
+      // owner's model calls — but declared only: a run may not start another flow (that
+      // is how a loop of runs is born), and it has no board or conversation to resolve a
+      // flow name from. A step naming it is refused in words.
+      name: "run_orchestration",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "a run cannot start another flow — start it from Talk instead."
+    },
+    {
+      name: "calculate",
+      scope: "read",
+      runnable: true
+    },
+    {
+      name: "plan_dates",
+      scope: "read",
+      runnable: true
+    },
+    {
+      name: "lookup_market_rate",
+      scope: "read",
+      runnable: true
+    },
+    // ── read — real tools a flow may not run yet ─────────────────────────
+    {
+      // Superseded in chat by read_web_page (it fetches, then renders when the page
+      // needs JavaScript). Kept listed so a flow naming it is refused by name, with
+      // the same reason the chat loop gives.
+      name: "fetch_website",
+      scope: "read",
+      runnable: false,
+      withheldReason: "read_web_page replaces it — use that step instead."
+    },
+    {
+      name: "check_paper",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it needs a paper on a job, and a run has no job."
+    },
+    {
+      name: "compare_paper_versions",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it needs a paper on a job, and a run has no job."
+    },
+    {
+      name: "check_paper_dates",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it needs a paper on a job, and a run has no job."
+    },
+    {
+      name: "check_paper_parties",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it needs a paper on a job, and a run has no job."
+    },
+    {
+      name: "check_paper_money",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it needs a paper on a job, and a run has no job."
+    },
+    {
+      name: "ask_bzilla",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it is a question between bots, and a flow step has no conversation to ask in."
+    },
+    {
+      name: "ask_agent",
+      scope: "read",
+      runnable: false,
+      withheldReason: "it is a question between bots, and a flow step has no conversation to ask in."
+    },
+    // ── internal-write — the person's own rows, nothing leaves BeeZilla ──
+    {
+      // CR-35's first internal write: a draft in the person's Library. A draft is not
+      // an accepted version, so a wrong step cannot overwrite what the owner approved.
+      name: "save_draft",
+      scope: "internal-write",
+      runnable: true
+    },
+    {
+      // Append a card to the person's own Idea Board through the existing
+      // revision-checked save, so two computers cannot silently overwrite each other.
+      name: "add_idea_board_card",
+      scope: "internal-write",
+      runnable: true
+    },
+    {
+      name: "write_paper_cards",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "it puts a paper's lines on a board, and a run has no paper."
+    },
+    {
+      name: "render_document",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "rendering a deliverable is not a Phase 1 step; it lands with the runner's deliverable work."
+    },
+    {
+      name: "render_presentation",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "rendering a deliverable is not a Phase 1 step; it lands with the runner's deliverable work."
+    },
+    {
+      name: "render_sheet",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "rendering a deliverable is not a Phase 1 step; it lands with the runner's deliverable work."
+    },
+    {
+      name: "draw_board",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "it draws on the conversation's board, and a run has no conversation board."
+    },
+    {
+      name: "make_agent",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "making an agent is something BeeZilla does on a turn where the person asks for one."
+    },
+    {
+      // CR-38: it creates/lists/cancels one of the person's own scheduled jobs. A flow
+      // run has no one to confirm a cadence with, and a scheduled run that schedules
+      // itself is a loop nobody asked for — listed so a flow naming it is refused in
+      // words, never run.
+      name: "schedule_job",
+      scope: "internal-write",
+      runnable: false,
+      withheldReason: "it sets up a repeating job from a conversation, and a run has no one to confirm the cadence with."
+    },
+    // ── outbound — declared now, executable never in Phase 1 ─────────────
+    // None of these four has a backend anywhere in the repo: the outbound approval
+    // route records `not_sent` because no delivery channel is configured. They are
+    // listed so the validator can reason about them and a run can refuse them in
+    // plain words. A real channel is CR-42, parked until Shane decides.
+    {
+      name: "send_email",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "sending email needs a delivery channel BeeZilla does not have yet (CR-42, parked)."
+    },
+    {
+      name: "send_slack",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "Slack is not connected; there is no Slack code in BeeZilla yet."
+    },
+    {
+      name: "publish_post",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "publishing to a site needs a connected account BeeZilla does not have yet."
+    },
+    {
+      name: "call_webhook",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "calling a webhook is a send, and no webhook channel is configured."
+    },
+    {
+      name: "generate_music",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "it spends metered provider credit, which a step may not do."
+    },
+    {
+      name: "generate_video",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "it spends Honey and plan minutes, which a step may not do."
+    },
+    {
+      name: "use_browser",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "it drives a live browser session, which a step may not do."
+    },
+    {
+      name: "start_code_project",
+      scope: "outbound",
+      runnable: false,
+      withheldReason: "it starts agents building software, which a step may not do."
+    }
+  ]);
+  var BY_NAME = new Map(ORCH_TOOLS.map((t) => [t.name, t]));
+  function orchTool(name) {
+    return BY_NAME.get(String(name ?? "").trim());
+  }
+  function isKnownOrchTool(name) {
+    return orchTool(name) !== void 0;
+  }
+  function isOutboundOrchTool(name) {
+    return orchTool(name)?.scope === "outbound";
+  }
+
+  // src/lib/buzzy/orchestration.ts
   var ORCH_SCHEMA = "beezilla/orchestration";
   var ORCH_SCHEMA_VERSION = 1;
   var NODE_TYPES = [
@@ -83,7 +339,9 @@ var BZOrchestration = (() => {
     "ORCH013",
     "ORCH015",
     "ORCH017",
-    "ORCH020"
+    "ORCH020",
+    // CR-35: an outbound tool step with a path that skips the approval.
+    "ORCH021"
   ]);
   var PORTS = {
     start: ["out"],
@@ -618,6 +876,46 @@ var BZOrchestration = (() => {
       const ref = isObj(n.config.ref) ? n.config.ref : null;
       if (ref && str(ref.graphId) === name) add("ORCH020", "error", `"${n.name}" references this orchestration.`, n.id);
     }
+    if (entry) {
+      const adjacency = /* @__PURE__ */ new Map();
+      for (const n of nodes) adjacency.set(n.id, []);
+      for (const e of edges) adjacency.get(e.from.node)?.push(e);
+      const reachAll = reachableNodes(entry, byId, adjacency, true);
+      const reachWithoutApproval = reachableNodes(entry, byId, adjacency, false);
+      for (const n of nodes.filter((x) => x.type === "tool")) {
+        if (!reachAll.has(n.id)) continue;
+        const tool = str(n.config.tool).trim();
+        if (!tool) continue;
+        if (!isKnownOrchTool(tool)) {
+          add(
+            "ORCH022",
+            "warn",
+            `"${n.name}" names "${tool}", which is not a tool BeeZilla has — a run will refuse that step.`,
+            n.id
+          );
+          continue;
+        }
+        if (isOutboundOrchTool(tool) && reachWithoutApproval.has(n.id)) {
+          add(
+            "ORCH021",
+            "error",
+            `"${n.name}" (${tool}) acts outside BeeZilla, and there is a path to it that does not pass an approval step's approved exit. Put an approval on every path, or use a step that stays inside BeeZilla.`,
+            n.id
+          );
+        }
+      }
+      for (const n of nodes.filter((x) => x.type === "subflow")) {
+        if (!reachAll.has(n.id)) continue;
+        const ref = isObj(n.config.ref) ? str(n.config.ref.graphId).trim() : "";
+        if (!ref) continue;
+        add(
+          "ORCH023",
+          "warn",
+          `"${n.name}" runs another flow (${ref}), and its own tool steps are not checked here — treat it as possibly outbound.`,
+          n.id
+        );
+      }
+    }
     const spec = {
       schema: ORCH_SCHEMA,
       schemaVersion: ORCH_SCHEMA_VERSION,
@@ -672,6 +970,22 @@ var BZOrchestration = (() => {
     };
     for (const id of ids) if (!idx.has(id)) strong(id);
     return out;
+  }
+  function reachableNodes(entry, byId, adjacency, followApproved) {
+    const seen = /* @__PURE__ */ new Set([entry]);
+    const queue = [entry];
+    while (queue.length) {
+      const at = queue.shift();
+      const leavingApproval = byId.get(at)?.type === "approval";
+      for (const e of adjacency.get(at) || []) {
+        if (!followApproved && leavingApproval && e.from.port === "approved") continue;
+        if (!seen.has(e.to.node)) {
+          seen.add(e.to.node);
+          queue.push(e.to.node);
+        }
+      }
+    }
+    return seen;
   }
   var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   function toBase64Url(text) {

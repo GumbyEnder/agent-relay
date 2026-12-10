@@ -21,14 +21,33 @@
 .chat-header-row:has(#backToRecent.hidden) { display: none; }
 
 /* ── The bar: one button, one box, one More ── */
+/* Owner, 2026-12-01: "the Talk to Zilla button is lost its randomness, like the Talk to
+   Code Monkey button has a randomness still". BeeZilla's own button wears what an agent's
+   does (agents.css): a shine from top to bottom, a soft glow at rest, a stronger one under
+   the pointer, and a glow that breathes while it listens, beside the level inside. */
 .talk-btn {
   min-height: 2.9rem;
   padding: 0 1.25rem 0 1.05rem;
   font-size: 1rem;
-  filter: none;
+  --bz-talk-shine: linear-gradient(180deg,
+    color-mix(in srgb, var(--bz-accent) 72%, #ffffff) 0%,
+    var(--bz-accent) 55%,
+    color-mix(in srgb, var(--bz-accent) 86%, #000000) 100%);
+  background: var(--bz-talk-shine);
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bz-accent) 45%, transparent));
 }
-.talk-btn:hover { filter: drop-shadow(0 0 8px rgba(255, 193, 7, 0.45)); }
-.talk-btn.on { animation: none; } /* the level inside says it hears you; no glow */
+/* Under the pointer it keeps its shine (Talk's plain `button:hover` turned it a flat dim
+   yellow, which an agent's button never did). */
+.talk-btn:hover {
+  background: var(--bz-talk-shine);
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--bz-accent) 75%, transparent));
+}
+.talk-btn.on { animation: bzTalkBreathe 1.6s ease-in-out infinite; }
+@keyframes bzTalkBreathe {
+  0%, 100% { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--bz-accent) 45%, transparent)); }
+  50% { filter: drop-shadow(0 0 20px color-mix(in srgb, var(--bz-accent) 75%, transparent)); }
+}
+@media (prefers-reduced-motion: reduce) { .talk-btn.on { animation: none; } }
 .talk-btn .tb-level { display: none; width: 26px; height: 18px; flex: 0 0 auto; }
 .talk-btn[aria-pressed="true"] .tb-mic { display: none; }
 .talk-btn[aria-pressed="true"] .tb-pause { display: block; }
@@ -52,7 +71,7 @@
   cursor: pointer;
 }
 .talk-more-btn:hover,
-.talk-more-btn[aria-expanded="true"] { color: #ffc107; border-color: #6b5a1e; }
+.talk-more-btn[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: color-mix(in srgb, var(--bz-accent) 35%, #141414); }
 .talk-more-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tm-sr {
   position: absolute;
@@ -99,7 +118,7 @@
 }
 .talk-more-panel > button:hover,
 .talk-more-panel > button:focus-visible { background: #222; outline: none; }
-.talk-more-panel > button[aria-pressed="true"] { color: #ffc107; }
+.talk-more-panel > button[aria-pressed="true"] { color: var(--bzag-text, var(--bz-accent)); }
 .talk-more-panel .voice-toggle .vt-icon { font-size: 0.95rem; }
 .tm-row {
   display: flex;
@@ -176,6 +195,7 @@
 /* The numbers under a reply (model, time, tools): there when you look, quiet otherwise. */
 .talk-ws .bz-what { opacity: 0; transition: opacity 0.15s; }
 .talk-ws .bz-what:hover { opacity: 0.85; }
+.talk-ws .bz-what.bz-live { opacity: 1; }
 /* "Copy page link" is back beside the QR code (owner, 2026-11-20: "the search, or enter
    a URL with the QR code and the copy button"). */
 
@@ -198,10 +218,10 @@
 .talk-ws-status button {
   margin-left: auto;
   padding: 0.25rem 0.85rem;
-  border: 1px solid #6b5a1e;
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414);
   border-radius: 999px;
   background: transparent;
-  color: #ffc107;
+  color: var(--bzag-text, var(--bz-accent));
   font: inherit;
   font-size: 0.85rem;
   cursor: pointer;

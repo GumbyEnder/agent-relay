@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Code Monkey research conclusions</title>
+<style>
+  :root {
+    --bg: #f7f5f1;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #63636a;
+    --line: #e5e1d9;
+    --monkey: #b8591f;
+    --monkey-soft: #f8ebe1;
+    --ink-soft: #eef1f7;
+    --warn: #8a5a00;
+    --warn-soft: #fdf3dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151516;
+      --surface: #1e1e20;
+      --text: #f1f1f3;
+      --muted: #a6a6ad;
+      --line: #313136;
+      --monkey: #e58a4f;
+      --monkey-soft: #2d1f16;
+      --ink-soft: #1b2030;
+      --warn: #ffc261;
+      --warn-soft: #32260f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 18px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 56px 20px 80px; }
+  header { margin-bottom: 34px; }
+  .kicker { color: var(--monkey); font-weight: 700; letter-spacing: .02em; margin: 0 0 6px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.18rem; color: var(--muted); margin: 0; }
+  .updated { font-size: .85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.4rem; margin: 0 0 14px; }
+  h3 { font-size: 1.08rem; margin: 0 0 4px; }
+  section { margin: 0 0 46px; }
+  p { margin: 0 0 12px; }
+  .key { background: var(--monkey-soft); border-radius: 18px; padding: 24px 28px; }
+  .key ol { margin: 0; padding-left: 1.3em; }
+  .key li + li { margin-top: 12px; }
+  .key b { color: var(--monkey); }
+  .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; }
+  .card .q { font-weight: 700; display: block; margin-bottom: 2px; }
+  .card .a { color: var(--text); }
+  .card .src { display: block; color: var(--muted); font-size: .86rem; margin-top: 6px; }
+  .formula { background: var(--surface); border: 2px solid var(--monkey); border-radius: 16px; padding: 20px 22px; font-size: 1.12rem; text-align: center; margin: 6px 0 18px; }
+  .formula .op { color: var(--monkey); font-weight: 800; padding: 0 .25em; }
+  .formula .side { display: inline-block; padding: 4px 8px; border-radius: 8px; background: var(--ink-soft); margin: 4px 0; }
+  table.k { width: 100%; border-collapse: collapse; margin: 6px 0 16px; font-size: .98rem; }
+  table.k td { padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+  table.k td:first-child { font-weight: 700; white-space: nowrap; width: 1%; }
+  .tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 10px 0 6px; }
+  .tier { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .shape { font-size: 1.4rem; line-height: 1; color: var(--monkey); margin-right: 6px; }
+  .tier p { margin: 6px 0 0; font-size: .95rem; color: var(--muted); }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+  .steps li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px 14px 58px; position: relative; }
+  .steps li::before { content: counter(s); position: absolute; left: 16px; top: 13px; width: 28px; height: 28px; border-radius: 50%; background: var(--monkey); color: #fff; font-weight: 800; display: grid; place-items: center; font-size: .95rem; }
+  .note { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; }
+  .how { color: var(--muted); font-size: .95rem; }
+  details { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 10px; }
+  summary { cursor: pointer; font-weight: 700; }
+  details ul { padding-left: 1.2em; }
+  details li { margin: 6px 0; font-size: .97rem; }
+  a { color: var(--monkey); }
+  @media (max-width: 640px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+    .tiers { grid-template-columns: 1fr; }
+    .key { padding: 20px 20px; }
+  }
+  @media print { body { background: #fff; color: #000; } .card, .tier, .steps li { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="kicker">🐒 Code Monkey · research</p>
+    <h1>How the top 1% code with AI — and what Code Monkey does with it</h1>
+    <p class="lede">1,000 different topics, about 3,000 searches, checked down to the original sources. What the best engineers actually do today, where they disagree, the rule for when to ask you anything, and the coding workspace I'm building from it.</p>
+    <p class="updated">23 November 2026, updated with your own report and the Fable video · built for mid-2027, when AI should cost about 4× less</p>
+  </header>
+
+  <section>
+    <h2>What's built now</h2>
+    <ul class="cards">
+      <li class="card"><span class="q">Code Monkey's workshop</span><span class="a">Say what you want made in Talk; it becomes a result card and a plain list of steps, agents build each step, a model from another company checks every step, and you see the proof. Points of no return wait for your OK (or your own words). <a href="https://github.com/GumbyEnder/agent-relay/pull/372">Pull request #372</a></span></li>
+      <li class="card"><span class="q">One mode instead of plan mode and do mode</span><span class="a">Clear or small → it just does it; big and easy to misread → one quick choice, asked once and remembered. <a href="https://github.com/GumbyEnder/agent-relay/pull/371">Pull request #371</a> (built in its own session)</span></li>
+      <li class="card"><span class="q">Our setup for every AI on BeeZilla</span><span class="a">One short index file, your life-first principle, a glossary, a decision log with your words, and the full local testing manual. <a href="https://github.com/GumbyEnder/agent-relay/pull/373">Pull request #373</a></span></li>
+    </ul>
+    <p class="how" style="margin-top:10px">All three passed their tests on this Mac. GitHub's own checks are running now; anything they or a reviewer flag gets fixed without you. They go live when GumbyEnder approves them.</p>
+  </section>
+
+  <section class="key">
+    <h2>The five conclusions</h2>
+    <ol>
+      <li><b>Describe the result, not the plan.</b> The best engineers stopped reading plans before work. They give a short brief — what, what not to touch, and "done when" checks that can pass or fail — then look at proof afterwards. The person who invented plan mode now says it <a href="https://news.ycombinator.com/item?id=49850929">"was useful, and is no longer useful"</a>. Planning survives only as a short conversation about the result, when the work is big, unclear or can't be undone.</li>
+      <li><b>Proof is the product.</b> "Done" means a check passed, not that the AI said so. A second AI that didn't build the work catches more — <a href="https://arxiv.org/abs/2610.34577">4 to 10 points more accurate</a> for 0–25% more cost. People look at screenshots, demos and test results, not code.</li>
+      <li><b>Friction only where it can't be undone.</b> Asking permission for everything doesn't protect people: they approve <a href="https://www.anthropic.com/research/how-we-contain-claude">about 93% of prompts</a>, and pay less attention the more they see. Top teams make everything undoable and fenced in (that alone cut prompts <a href="https://www.anthropic.com/research/claude-code-sandboxing">by 84%</a>), and stop for a person only at the points of no return: sending, paying, publishing, deleting, and who can sign in.</li>
+      <li><b>Every correction becomes an automatic check.</b> Instead of writing "don't do X" in a note the AI may ignore, top teams turn each mistake into a test or rule that fails loudly. <a href="https://www.youtube.com/watch?v=O_zcc6Xl12g">One team ships 11,000 changes a month</a> with about 0.5% ever undone.</li>
+      <li><b>A smart judge, cheap workers, and spend the savings on checking.</b> A strong model plans and judges; cheaper ones do the bulk. The same AI ability gets <a href="https://epoch.ai/publications/the-plunging-price-of-thought">about 13× cheaper every year</a> (≈3.6× in six months), so by mid-2027 checking everything twice is nearly free. The winners spend that on verification, not on more agents.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Your decisions — where they change the research</h2>
+    <p>Your own report settles these; where it differs from what the research said, yours wins and is what got built.</p>
+    <ul class="cards">
+      <li class="card"><span class="q">Every review comes from another company's AI</span><span class="a">The research only said an independent reviewer helps. You made it the rule for every step — and if no reviewer from another company is available, the step says "not independently reviewed", never "passed".</span></li>
+      <li class="card"><span class="q">Many skills, kept in an index</span><span class="a">The research warned that loading big skill libraries makes AIs worse. Your version — lots of skills, loaded only when needed, each measured — keeps the benefit without that cost.</span></li>
+      <li class="card"><span class="q">Full manuals, short index</span><span class="a">The research favoured tiny instruction files. You want complete manuals; both fit: a short index every AI reads, pointing to the full manual for each area.</span></li>
+      <li class="card"><span class="q">A plain task list for people</span><span class="a">The dependency board stays inside; you see an ordinary list of steps.</span></li>
+      <li class="card"><span class="q">Your words are kept exactly</span><span class="a">Summaries point back to what you actually said and never replace it.</span></li>
+      <li class="card"><span class="q">Launching</span><span class="a">The first public launch waits for your OK unless you asked for it in so many words; after that the project's launch choice stands.</span></li>
+      <li class="card"><span class="q">Nothing stalls for one answer</span><span class="a">While one thing waits for you, everything that doesn't depend on it keeps going.</span></li>
+      <li class="card"><span class="q">Left open on purpose</span><span class="a">How much planning by default, how many agents, which model plays which role, and local vs cloud — to be tested, not guessed.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What the Fable video adds</h2>
+    <ul class="cards">
+      <li class="card"><span class="q">Start on Opus; bring in Fable for the big jobs</span><span class="a">Fable 5.2 costs about twice as much per token. Use it for whole big jobs, 3D and games, the hardest problems, or to lead and judge other agents; Opus does most of the building, cheaper models the searching.</span></li>
+      <li class="card"><span class="q">The lead runs on "high" — not lower, not max</span><span class="a">Lower makes a long unattended run stop early; above high adds little for many more tokens.</span></li>
+      <li class="card"><span class="q">Reports for someone who never watched</span><span class="a">Most important first, plain words, real results. Every Code Monkey step now has to report this way, including what it did not check.</span></li>
+      <li class="card"><span class="q">A strict reviewer</span><span class="a">The reviewer is told not to soften a fail because the builder disagrees. (The video has Fable review Opus — both Anthropic — so under your rule that's an extra check, not the independent one.)</span></li>
+      <li class="card"><span class="q">Smaller habits</span><span class="a">Tell the lead that helpers cost money so it starts fewer; say exactly what you're saying yes to so it doesn't ask again; switch models only between tasks. These are now in the project's shared Claude file.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Where the videos disagree — and where it lands</h2>
+    <ul class="cards">
+      <li class="card"><span class="q">Plan first, or just go?</span><span class="a">Both camps are right about different work. It depends on two things: <b>how unclear</b> the request is and <b>whether it can be undone</b>. Clear or undoable → just do it and show proof. Big, unclear, or impossible to undo → a few questions about the result first — not a plan document to read. Plans built in stages with feedback beat one big plan up front.</span><span class="src">Boris Cherny (Claude Code), Dex Horthy, Mitchell Hashimoto, Matt Pocock; Anthropic docs</span></li>
+      <li class="card"><span class="q">Read every line of code, or never look?</span><span class="a">By stakes. Throwaway and family projects: nobody needs to read it. Published products: every change must be explainable — by a person or a second, independent AI. Money, health, sign-in or other people's data: a human expert looks before it goes live.</span><span class="src">Simon Willison, Armin Ronacher, Addy Osmani, Thoughtworks</span></li>
+      <li class="card"><span class="q">Does AI actually make experts faster?</span><span class="a">The best measurement found experts <a href="https://metr.org/blog/2026-02-24-uplift-update/">19% slower in early 2025, and the same people about 18% faster a year later</a> — while feeling faster both times. Feelings aren't evidence, so Code Monkey measures finished results, not activity.</span><span class="src">METR randomized studies</span></li>
+      <li class="card"><span class="q">Run many agents at once?</span><span class="a">Only for separate pieces of work. Checking the results is the real bottleneck, so an orchestrator should juggle the agents — never the person.</span><span class="src">Anthropic, Cognition, Simon Willison, METR</span></li>
+      <li class="card"><span class="q">Does AI ask too much or too little?</span><span class="a">Both. Models under-ask on genuinely unclear work and over-ask on clear work. A fixed script of questions makes both worse; a rule for when asking is worth your time fixes both (next section).</span><span class="src">Horvitz's mixed-initiative principles (Microsoft Research); 2026 clarification benchmarks</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>The equation: life first</h2>
+    <p>BeeZilla's job is your satisfaction with your life over years — not your attention today. So every question, approval or plan it puts in front of you has to pay for itself. Code Monkey only asks, or stops to confirm, when:</p>
+    <div class="formula">
+      <span class="side">chance I misread you × cost if I get it wrong × can't-undo × stakes</span>
+      <span class="op">&gt;</span>
+      <span class="side">your time to answer × hurry</span>
+    </div>
+    <table class="k">
+      <tr><td>Can't-undo</td><td>1 if it can be undone, 10 if it can't (sending, paying, publishing, deleting, sign-in).</td></tr>
+      <tr><td>Stakes</td><td>Play 1 · Product 3 · Critical 10 — read from what you say, and only ever raised by the code, never talked down.</td></tr>
+      <tr><td>Your time</td><td>About 1–2 minutes per real question; a tap on my suggested answer, about 10 seconds. (The one-mode code counts the quick choice plus a few suggested answers as about 3 minutes.)</td></tr>
+      <tr><td>Hurry</td><td>Normal is 1; up to 4 when you're clearly short on time ("quick", "just do it", kids waiting).</td></tr>
+    </table>
+    <div class="tiers">
+      <div class="tier"><h3><span class="shape">●</span>Play</h3><p>"Fun with my kids at bedtime." Just build it and send a link tonight. Nothing to approve.</p></div>
+      <div class="tier"><h3><span class="shape">■</span>Product</h3><p>"A game kids everywhere will love." Worth one quick choice first: questions, or just go? A second AI checks every piece.</p></div>
+      <div class="tier"><h3><span class="shape">▲</span>Critical</h3><p>"Take payments for my salon." A few real questions, a second AI checks, and you say go before anything goes live.</p></div>
+    </div>
+    <p style="margin-top:16px">Three habits follow from it:</p>
+    <ul>
+      <li><b>Proof after beats permission before</b> for anything that can be undone — a 5-second look at a screenshot catches a misread more cheaply than a question.</li>
+      <li><b>Ask once, remember forever.</b> "A few questions first, or should I just go for it?" is asked the first time per kind of project, then remembered — so the questions get fewer every month.</li>
+      <li><b>If you want questions, the best two come first:</b> "What problem are you trying to solve?" and "What would make you incredibly satisfied with how this turns out?" After that, only questions whose answer changes the result, each with my recommended answer ready to tap.</li>
+    </ul>
+    <p class="how">Same idea outside coding: updates arrive in a few predictable batches, not a drip — in a <a href="https://doi.org/10.1016/j.chb.2019.07.016">237-person experiment</a>, notifications three times a day made people more attentive, calmer and more in control; none at all made them more anxious.</p>
+  </section>
+
+  <section>
+    <h2>What happens when you click Code Monkey (built — pull request #372)</h2>
+    <ol class="steps">
+      <li><b>You say what you want, in your words.</b> Code Monkey reads everything it can first, sets the stakes (● ■ ▲), and either just goes or asks the one quick choice.</li>
+      <li><b>One card holds the result:</b> who it's for, what changes for them, "done when" checks that pass or fail, what it won't do, and the decisions it made for you — each one changeable.</li>
+      <li><b>The work comes as a plain list of steps you can try</b> — each one working end to end ("pick a hero and see the first scene"), moving through Waiting · Working · Needs you · Checking · Done.</li>
+      <li><b>Every step brings proof and a second opinion:</b> a link to try, screenshots, test results (plus a recording for products), and a check by an AI from another company before it counts. Your own words stay attached, exactly as you typed them.</li>
+      <li><b>It only stops you at points of no return</b> — sending, paying, publishing, deleting, sign-in — and for critical work, and even then other steps keep going. If you already said "publish it" in your request, it doesn't ask again.</li>
+      <li><b>It gets better by itself:</b> every mistake becomes an automatic check, and the shared words and decisions of each project are written down so the next session starts smart.</li>
+    </ol>
+    <p class="how" style="margin-top:12px">Underneath, each slice is a job on Dev Boards (BeeZilla's own agent work board): a builder agent does it, a reviewer agent from another AI company checks it.</p>
+  </section>
+
+  <section>
+    <h2>What I changed in our own setup (pull request #373)</h2>
+    <ul class="cards">
+      <li class="card"><span class="q">One short instruction file for every AI on BeeZilla</span><span class="a">Only what an AI can't see in the code: how changes go live, the review process, how to test signed in, the design rules. Files like this made AI work <a href="https://aaif.io/blog/writing-an-effective-agents-md">29% faster with 17% less output</a> in one study.</span></li>
+      <li class="card"><span class="q">BeeZilla's words and decisions, written down</span><span class="a">A glossary (so "job", "board", "mission" always mean one thing) and a decision log, so no AI re-argues settled choices.</span></li>
+      <li class="card"><span class="q">Hard rules become automatic blocks</span><span class="a">Things that must never happen (reading secret keys, forcing over someone's work) are blocked by settings, not left to instructions.</span></li>
+      <li class="card"><span class="q">The design philosophy, in the repo</span><span class="a">Life first, the equation above, and "friction must pay for itself" — so every AI building BeeZilla works from it.</span></li>
+      <li class="card"><span class="q">Your report, kept word for word</span><span class="a">Saved privately with this project's notes, not in the public code, so future sessions can read your exact words.</span></li>
+      <li class="card"><span class="q">Kept as is</span><span class="a">Your own instructions are already 7 lines and your skills are small — exactly what works (<a href="https://arxiv.org/abs/2610.18522">big skill libraries make AIs worse</a>). Strong model as the judge with cheap DeepSeek helpers already matches the winning pattern. Claude's thinking level for this project is still "max" as you set it; the guides say "high" is enough for long runs.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <p class="note">The web-search service hit its hourly limit at topic 966. The last 34 (mostly named top engineers' habits) used Hacker News plus the articles it links to instead, so they lean a little more on discussion than the rest.</p>
+  </section>
+
+  <p class="how">How this was made: about 3,000 searches — 966 web searches through Ollama Cloud and 2,002 Hacker News searches, plus 174 pages read directly — across 1,000 topics in 40 categories. DeepSeek v4.1 Flash read every result and pulled out 5,859 practices from 4,627 sources; each category was then weighed for agreement, and the numbers on this page were re-checked against their original pages.</p>
+
+  <details>
+    <summary>More detail: the 40 categories in one line each</summary>
+    <ul id="cats"></ul>
+  </details>
+</main>
+<script>
+  const CATS = [["Plan first vs. goal first", "The top 1% have moved from reading plans before work to writing a short brief (task + guardrails + definition of done) and verifying results after — plan mode is falling, but planning itself survives as intent capture and executable acceptance checks."], ["Describing the result", "The top 1% treat intent as the product: they lock a short outcome spec plus 3-5 checkable acceptance criteria and an evidence-based definition of done before any code, then let agents iterate autonomously underneath that human approval gate — because generation is becoming free while intent capture and verification are the scarce resources."], ["When to ask questions", "Top engineers in late 2026 treat asking as a scarce, budgeted resource: they front-load ambiguity into a short spec or plan interview, cap questions to a few behavior-changing ones, and otherwise act on stated assumptions with cheap reversibility — because question cost is human attention, which does not get cheaper as inference does."], ["Interviews before building", "The top 1% treat the coding agent as a fast, over-confident junior that must be fed a short human-reviewed spec, a visible plan, a lean curated context, and an independent verification harness — because the bottleneck has moved from generation to review, and every measured study shows humans misjudge their own AI speedup."], ["Matching care to stakes", "Top engineers in late 2026 calibrate rigor to blast radius: they let agents run fast and unreviewed only on throwaway or two-way-door work, and hard-gate anything irreversible, production-bound, or shared behind specs, locked tests, deterministic checks, and explicit human sign-off."], ["Proof and verification", "Verification is the product: the top 1% treat a mechanical, evidence-backed gate — not the model's summary — as the definition of done, and spend most of their tokens and engineering time on checks, independent reviewers, and attached proof artifacts."], ["Tests written first", "The top 1% treat a green agent test run as a claim to verify, not proof: they lock tests and CI out of the agent's reach, run red-green-refactor as separate gated phases with a fast sub-minute check, and audit the suite with mutation and property-based tests before believing it."], ["Corrections become checks", "The consensus of the top 1% is that every repeated correction must become a deterministic, agent-readable check — a lint rule with a fix-it message, a strict type, a banned-API denylist, an import boundary, or a hook/CI gate that exits non-zero — because prose instructions in AGENTS.md/CLAUDE.md are suggestions the model can drop, while a failing build is enforcement."], ["Code that AIs work well in", "The consensus of the top 1% is that agents amplify whatever structure they are fed, so the winning move is to make the repo itself the interface — deep modules, machine-enforced checks, a fresh structural map, and a human review gate on anything irreversible — rather than to prompt harder or hand over more autonomy."], ["Shared words and decisions", "The top 1% treat the shared domain language as versioned, agent-readable infrastructure — a short glossary/CONTEXT.md plus gated ADRs and a spec-with-acceptance-criteria — enforced by deterministic checks and human review gates, not by longer prompts."], ["Keeping the AI's memory clean", "The top 1% treat the context window as a small, curated, restartable attention budget — keep each task inside a fresh ~100k–150k-token smart zone, compact or clear deliberately before degradation, isolate exploration in read-only subagents, and offload state to files — because measured effective context is far shorter than advertised and quality rot, not token cost, is the binding constraint."], ["Instruction files", "The top 1% treat the instruction file as a tiny, pruned, pointer-based briefing that states only what the agent cannot infer from code, enforce hard rules with hooks not prose, and re-audit it after every model upgrade — the edge is deletion, not accumulation."], ["Skills", "The top 1% treat a skill as a measured, minimal, progressively-disclosed correction set — written from real failures, A/B-tested with and without it, pruned for description collisions, and paired with a separate verifier — because generation is cheap and verification is the bottleneck."], ["Long-term memory", "The top 1% treat agent memory as versioned, auditable infrastructure — a small always-loaded index, an agent-maintained wiki/log of decisions and dead-ends, scheduled offline consolidation, and hard code-level guards — rather than a growing prompt file, and they measure real speedup instead of trusting it."], ["Permission prompts", "The top 1% have stopped treating per-command approval as a safety control — humans catch only ~13.6% of dangerous commands and approve ~93-97% of prompts — and instead run agents at full autonomy inside default-on OS-level sandboxes with deny/ask rules and classifier auto mode as convenience layers, gating only irreversible and credential-touching edges."], ["Fencing agents in", "By late 2026 the top 1% have stopped treating permission prompts as the safety control and instead run every coding agent inside an OS-enforced or microVM sandbox with deny-by-default egress, a host-side credential proxy so the model never holds a real key, and disposable cloud machines for long unattended runs — the sandbox, not the prompt, is the product's safety story."], ["Judge and workers", "The top 1% run one strong orchestrator that plans, judges and reviews while a small, hard-capped pool of cheaper workers does isolated, verifiable work — and they spend the savings on verification, not on more agents."], ["Many agents at once", "The top 1% treat parallel agents as a review-and-merge problem, not a generation problem: slice work into small vertical tickets with enforced blocking edges, run each in an isolated git worktree/branch, and land them through a merge queue with human-only approval — because measured evidence (METR) shows human review and waiting, not coding, is the bottleneck."], ["Agents that start on their own", "The top 1% treat agents as a supervised, verification-first harness: they write a short spec or brief, give the agent a check that can actually fail, isolate every run in its own worktree with hard blocks on irreversible actions, and move humans from in-the-loop to on-the-loop — approving a concrete artifact rather than reading every diff."], ["Automatic checks before merging", "The top 1% treat CI as the verifier and the merge gate, not the agent's self-report: every AI change runs the same required checks as human code, auto-fix loops are hard-capped and never auto-merge, and revert/churn rate — not lines written — is the quality number that decides whether a change sticks."], ["Reviewing lots of AI work", "By late 2026 the top 1% treat review capacity, not code generation, as the bottleneck: agents write, a fresh-context AI reviewer checks the diff against spec and tests, risk tiers decide who (if anyone) reads code, and humans spend their scarce attention on auth, money, schema/migrations, CI and the tests themselves."], ["Effort and model choice", "The top 1% treat model choice and reasoning effort as a cost-per-completed-task budget: cheap models and medium effort do the bulk work, a strong model plans and verifies, and escalation is triggered by failed verification rather than by default — because measured studies show max effort and same-model self-review often cost more and code worse."], ["Where AI prices are going", "Cheap tokens don't automatically cut bills or buy trust: the top 1% win by routing to the cheapest capable model, measuring cost per completed task, and spending the savings on verification loops (tests, plans, provenance) rather than on more unreviewed output."], ["How to talk to the AI", "The top 1% have stopped prompt-engineering and started harness-engineering: short plain-language briefs, thin instruction files, a runnable check the agent must pass, and human review of the diff — clever wording is no longer the lever."], ["Wellbeing of the people", "The top 1% treat agents as supervised junior collaborators: they isolate parallel work, plan before executing, verify against measured outcomes rather than vibes, and cap concurrency to what they can actually review — because the binding constraint in late 2026 is human trust calibration and review load, not generation speed."], ["Technology and life satisfaction", "The strongest evidence-backed consensus is that protecting user time means designing for closure, batching, and explicit stopping points with measured satisfaction signals, not engagement metrics — but almost none of the digests contain direct evidence on what top engineers do when coding with AI, so these are transferable design principles rather than observed elite AI-coding practice."], ["When friction helps", "Allocate friction by reversibility and blast radius: make almost everything undoable and sandboxed, and reserve rare, specific, runtime-enforced human gates for irreversible or outward-facing actions (deploy, spend, delete, publish, permission grants) — because confirmation dialogs are reflexively clicked through and consent fatigue turns approval gates into rubber stamps."], ["Earning trust step by step", "The top 1% in late 2026 treat AI code as a fast junior engineer inside a hard, environment-enforced trust ladder: sandboxed execution, spec-first work, independent verifiable checks, and a small number of real human gates at merge/release — autonomy is earned per repo and per risk tier on measured track record, never granted by prompt."], ["Screens and visual checks", "The top 1% treat generation as cheap and verification as the scarce resource: they plan first, generate multiple throwaway variants, and gate every visual change behind a real-browser screenshot-diff loop with a human approving taste and risk."], ["Security", "The top 1% treat AI-generated code, agent config files, and every dependency as untrusted execution surface: they break the lethal trifecta structurally, gate installs and merges with deterministic controls the agent cannot skip, and budget the verification tax as product UX rather than trusting prompts, scanners, or model capability."], ["Going live for non-experts", "The top 1% treat the coding agent as a narrow-permission, auditable client that provisions and deploys through platform MCP/CLI surfaces inside a durable, sandboxed harness — with deterministic gates, private-by-default databases, per-run preview branches, and a human approval step — because the deployment wall (infra, DNS, TLS, RLS, secrets), not code generation, is what stops non-experts shipping."], ["Learning in the AI era", "The top 1% treat AI as a fast, over-confident pair programmer inside a human-owned strategic layer: they pin behavior with tests, keep context small, turn every correction into a deterministic gate, verify by execution, and stay accountable for what ships — the scarce resource is design judgment and verification capacity, not tokens."], ["Vibe coding vs. engineering", "The top 1% treat the coding agent as a bounded worker inside funded verification infrastructure — plan first, test-first with locked tests, isolated worktrees, proof-of-work checks, a named human merge gate — and reserve vibe coding for disposable prototypes, because with generation getting ~4x cheaper the binding constraint is human review attention and comprehension, not code volume."], ["Software for one person", "The top 1% treat AI coding as a verification problem, not a generation problem: plan first, give the agent executable checks (tests, static analysis, sandboxes), keep a human owning intent and merge, and measure real completion time rather than trusting enthusiasm."], ["Coding with and for kids", "The top 1% have converged on a plan-first, verify-always harness — a reviewable spec/plan, small playable or testable milestones, deterministic checks the agent runs itself, and a human gate at commit — and they treat the model as swappable while the harness, context curation and verification carry the quality; for a family coding agent the same shape works if you swap 'tests pass' for 'the kid's game is fun and works' and keep the child as author."], ["Making games with AI", "The top 1% treat agentic coding as a verification-engineering discipline: short maintained context files, test-first loops, isolated parallel subagents, independent multi-model review, and hard sandboxing — with humans holding the merge gate — because measured evidence shows generation is cheap and trust is the bottleneck."], ["Open source", "The elite pattern in late 2026 is verification-first agent work: humans own the spec and the gate, agents do the typing and the repro, and every change ships with checkable evidence — because cheap code has made review, trust and maintainer attention the scarce resources."], ["Seeing what agents did", "The top 1% have converged on one thing: an agent run must leave a readable, attributable flight recorder — session trace, per-step tokens/cost, and a plain-language report — because felt speed and agent self-reports are not measured truth; everything else (which vendor, which dashboard, which diagram format) is contested."], ["Agents talking to agents", "The top 1% treat agent-to-agent communication as a typed, resumable, human-gated protocol: one structured ask-question tool at the root, non-blocking subagents that escalate options to a parent approval broker, durable pull-based inboxes and shared task/ticket state, deterministic orchestration with a single writer, and every permission prompt funneled to one human-facing queue."], ["Named top engineers", "The top practitioners have converged on agentic engineering: agents write most of the code, but humans own the spec, the plan, the verification oracle and the review — and the measured evidence says verification, not generation, is the bottleneck and the product."]];
+  const ul = document.getElementById("cats");
+  for (const [name, line] of CATS) {
+    const li = document.createElement("li");
+    const b = document.createElement("b");
+    b.textContent = name + ": ";
+    li.appendChild(b);
+    li.appendChild(document.createTextNode(line));
+    ul.appendChild(li);
+  }
+</script>
+</body>
+</html>

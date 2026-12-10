@@ -15,7 +15,8 @@ export interface ReviewCheck {
   detail?: string;
 }
 
-const AMOUNT = /\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)/g;
+const AMOUNT = /(-?)\$\s?(-?[\d,.]+)/g;
+const VALID_AMOUNT = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/;
 
 function toCents(s: string): number {
   return Math.round(Number(s.replace(/,/g, "")) * 100);
@@ -33,7 +34,15 @@ export function checkArithmetic(text: string): ReviewCheck | null {
   let totalCents: number | null = null;
   for (const raw of lines) {
     const line = raw.trim();
-    const amounts = [...line.matchAll(AMOUNT)].map((m) => toCents(m[1]));
+    // A sentence's own punctuation is not part of the amount ("The total is $300.").
+    const matches = [...line.matchAll(AMOUNT)].map((m) => { const c = [...m] as string[]; c[2] = c[2].replace(/[.,]+$/, ""); return c; });
+    if (matches.some((m) => !VALID_AMOUNT.test(m[2].replace(/^-/, "")) || (m[1] === "-" && m[2].startsWith("-")))) {
+      return { label: "Line items add up to the stated total", verdict: "warning", detail: "The calculator could not verify an unclear currency amount." };
+    }
+    const amounts = matches.map((m) => (m[1] === "-" ? -1 : 1) * toCents(m[2]));
+    if (amounts.some((amount) => !Number.isSafeInteger(amount))) {
+      return { label: "Line items add up to the stated total", verdict: "warning", detail: "The calculator could not verify an amount beyond its precision limit." };
+    }
     if (!amounts.length) continue;
     if (/total|sum|amount due|balance due|grand total/i.test(line)) {
       totalCents = amounts[amounts.length - 1];

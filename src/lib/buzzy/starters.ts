@@ -9,6 +9,12 @@
  * than duplicating them.
  */
 
+import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+import { PROPOSAL_DISCOVERY } from "./customerProposal";
+import { HANDOVER_DISCOVERY } from "./teamHandover";
+import { QUOTE_DISCOVERY } from "./quoteComparison";
+import { MEETING_DISCOVERY } from "./meetingCapture";
+
 export interface Starter {
   id: string;
   name: string;
@@ -23,19 +29,52 @@ export interface Starter {
   firstQuestion: string;
 }
 
+/** A journey's discovery question with the stable id its answers persist under. */
+export interface JourneyDiscoveryQuestion {
+  id: string;
+  prompt: string;
+}
+
+/**
+ * The discovery questions for a journey id, whether the work item was started
+ * as a starter (`/api/buzzy/starters/:id/start`) or as a recipe
+ * (`/api/buzzy/recipes/:id/start`). ONE lookup, because the same journey can
+ * arrive through either door and the answers must persist under the same ids.
+ *
+ * Returns [] for an id that is not a configured journey — the generic path.
+ */
+export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQuestion[] {
+  if (!id) return [];
+  if (id === "overdue-reminder") return OVERDUE_REMINDER_DISCOVERY;
+  if (id === "customer-proposal") return PROPOSAL_DISCOVERY;
+  if (id === "team-handover") return HANDOVER_DISCOVERY;
+  // #202: the comparison arrives through /api/buzzy/recipes/quote-comparison/start
+  // (the browse pane's Start) and through the starter door, and both must persist
+  // answers under the same five ids.
+  if (id === "quote-comparison") return QUOTE_DISCOVERY;
+  // CR-47 (#601): the meeting journey arrives through either door and persists
+  // its answers under the same five ids.
+  if (id === "meeting-capture") return MEETING_DISCOVERY;
+  return [];
+}
+
+/** The journey id on a work item, from either key. Never both: don't guess. */
+export function journeyIdFromData(data: unknown): string | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  if (typeof d.starter === "string" && d.starter) return d.starter;
+  if (typeof d.recipe === "string" && d.recipe) return d.recipe;
+  return null;
+}
+
+
 export const STARTERS: Starter[] = [
   {
     id: "overdue-reminder",
     name: "Polite overdue-payment reminder",
     outcome: "Recover the payment while keeping the customer relationship.",
     playbook: "invoice",
-    discovery: [
-      "The invoice facts: who it's from and to, amount, invoice date, due date",
-      "Who will read the reminder (the customer, their bookkeeper, someone else)",
-      "Any previous contact about this payment",
-      "The tone you want — friendly nudge or firm final notice",
-      "What you want them to do after reading it",
-    ],
+    discovery: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "Editable reminder text",
       "A PDF copy of the reminder",
@@ -54,13 +93,7 @@ export const STARTERS: Starter[] = [
     name: "Customer proposal / scope of work",
     outcome: "Win or clarify the job without ambiguous commitments.",
     playbook: "proposal",
-    discovery: [
-      "Who's reading it and what they need to decide",
-      "What's in scope — and explicitly what is not",
-      "Your supplied price or assumptions (never invented)",
-      "Timing: start, milestones, completion",
-      "How acceptance happens",
-    ],
+    discovery: PROPOSAL_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "A proposal document",
       "A line-item table when there is pricing",
@@ -71,6 +104,9 @@ export const STARTERS: Starter[] = [
       "Supplied facts stay as supplied — no invented numbers",
       "Scope and exclusions agree with each other",
       "Unknowns are named, not fabricated",
+      "A delivery day, cadence or working-day convention the owner did not state stays one bracketed placeholder — [Delivery date] — never \"the fifth business day\"",
+      "A sparse brief makes a sparse document: add no service, metric, duration, contract term or \"ongoing / no end date\" status the owner did not state — bracket it instead",
+      "Scope and exclusions are bullet lists, one subject per bullet — never a prose paragraph that names several",
     ],
     boundary: "Not legal advice. No fabricated offer or contract acceptance — you approve the final scope.",
     firstQuestion: "Who is this proposal for, and what do they need to decide?",
@@ -79,14 +115,8 @@ export const STARTERS: Starter[] = [
     id: "team-handover",
     name: "Team handover / operating checklist",
     outcome: "Make responsibilities and next steps clear to whoever picks this up.",
-    playbook: "proposal",
-    discovery: [
-      "Who uses this handover and what they already know",
-      "The work sequence: what happens, in what order",
-      "Who owns each step",
-      "Deadlines and dependencies",
-      "Risks and what to escalate",
-    ],
+    playbook: "handover",
+    discovery: HANDOVER_DISCOVERY.map((q) => q.prompt),
     outputs: [
       "A handover document",
       "An action checklist",
@@ -94,14 +124,90 @@ export const STARTERS: Starter[] = [
     ],
     requiredChecks: [
       "Every step has an owner",
-      "Sequence is complete and consistent",
+      "The sequence is complete and consistent",
       "Unsafe or regulated guidance is excluded, not improvised",
+      "No password, key or token value is written — only where it lives",
+      "Names, dates, decisions and attendance trace to your words",
     ],
     boundary: "No invented decisions, attendance, or safety procedures — anything unknown stays an open question.",
     firstQuestion: "Who is this handover for, and what are they taking over?",
+  },
+  {
+    id: "quote-comparison",
+    name: "Supplier / vendor quote comparison",
+    outcome: "Choose between quotes on comparable terms, with the gaps named.",
+    // #202: the buyer-side playbook. The seller's `quote` playbook is untouched.
+    playbook: "quote_comparison",
+    discovery: QUOTE_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A sourced comparison table",
+      "A missing-terms list",
+      "A recommendation with its stated basis",
+      "An open-decisions list",
+    ],
+    requiredChecks: [
+      "Every quote is compared on the same quantity and unit — a conversion is shown in the row, never applied silently",
+      "Every extended price and total is computed, and a stated total that disagrees names both numbers",
+      "Every figure carries the quote it came from — a figure with no source is not a row",
+      "A term a quote leaves out is named as missing for THAT quote, never filled from another supplier's terms",
+      "The recommendation cites your criteria and the numbers — never a guaranteed or best price, a supplier confirmation, or an order placed",
+    ],
+    boundary: "Never invents a price or a term. No supplier is contacted and nothing is ordered.",
+    firstQuestion: "Which quotes are you comparing, and what do you need them judged on?",
+  },
+  {
+    // CR-47 (#601): the executable journey #204 described. The sealed
+    // marketplace recipe (meeting-action-pack) stays the parent; this starter
+    // is the chat-loop journey with executable checks (meetingCapture.ts).
+    id: "meeting-capture",
+    name: "Meeting capture",
+    outcome: "Turn notes or a transcript into minutes you can correct, then put agreed actions on the board.",
+    playbook: "meeting",
+    discovery: MEETING_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "Minutes: attendees, decisions, actions with owners and dates, next agenda",
+      "Action cards on the board for the confirmed actions",
+    ],
+    requiredChecks: [
+      "No attendance asserted absent from the notes",
+      "No decision recorded that the notes do not state",
+      "No action recorded that the notes do not state",
+      "Every action has a stated owner",
+    ],
+    boundary:
+      "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
+    firstQuestion: "Whose notes are these, and what was decided?",
   },
 ];
 
 export function getStarter(id: string): Starter | undefined {
   return STARTERS.find((s) => s.id === id);
+}
+
+/**
+ * The starter's own rules, for the turn's system prompt.
+ *
+ * Until this existed, `requiredChecks` and `discovery` were display metadata only:
+ * the start route stored `{starter, outcome, boundary}` in `buzzy_jobs.data` and no
+ * server code read any of it, so a starter turn ran on the generic BeeZilla prompt.
+ * Measured on `c37aaa45`: all three starter documents invented specifics the person
+ * never supplied — a 50/25/25 payment schedule, "mobile-responsive web application",
+ * an "EOD" cutoff, a "finance department", and "I've attached a copy of the invoice"
+ * with no attachment (#199/#200/#201, Pippin review 2026-12-02).
+ *
+ * Returns "" for an unknown id, so a caller can append it unconditionally.
+ */
+export function starterRulesBlock(id: string | null | undefined): string {
+  const s = id ? getStarter(id) : undefined;
+  if (!s) return "";
+  return (
+    "\n\nThis conversation is the customer's own **" + s.name + "** journey. Its outcome: " +
+    s.outcome +
+    "\nThe rules this journey is judged by — they outrank your general habits:\n- " +
+    s.requiredChecks.join("\n- ") +
+    "\nAny detail the person has not given you stays a bracketed placeholder that names the missing fact and nothing else — [Amount], [Payment schedule], [Start date] — or an open question in the document. Never put an example, a percentage, a split, a range, a price or any other value inside the brackets: an example in a placeholder reads to the client as a term they agreed to. Do not invent a number, a payment schedule, a " +
+    "technology, a department, a time of day, a year, an attachment or an approval — if it " +
+    "was not said, it does not appear as fact. A milestone the person stated relative to the start (\"week four\") stays relative — never turn it into a calendar date you worked out. A system, platform or connection method they did not name stays unnamed or bracketed. A shorter truthful document beats a complete " +
+    "invented one.\nBoundary to respect and to repeat when asked: " + s.boundary
+  );
 }

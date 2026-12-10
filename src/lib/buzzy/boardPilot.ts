@@ -20,7 +20,10 @@ export interface BoardStep {
   do: "board";
   /** The verb: fit, zoomIn, zoomOut, zoom100, focus, enlarge, note, step, agent, end, connect,
    *  disconnect, select, deselect, remove, rename, write, edit, duplicate, move, area,
-   *  sell, recipe, history, keys, undo, redo, find, start, orchestrate. */
+   *  sell, recipe, history, keys, undo, redo, find, start, browser, orchestrate, animations, merge.
+   *  merge: put several pictures on the board together into one bigger picture (no target: the
+   *  selected pictures, else those in a marked area, else the group sitting together; with a
+   *  target: the pictures it names). */
   value: string;
   /** The card(s) it works on, in the person's words ("the beach photo", "everything"). */
   target?: string;
@@ -42,6 +45,8 @@ export interface BoardStep {
   url?: string;
   contentType?: string;
   graph?: unknown;
+  /** animations: each GIF made this turn, put beside the picture it came from (`near`, its Library url). */
+  items?: Array<{ url: string; title: string; contentType: string; near?: string }>;
   say: string;
   ask?: boolean;
 }
@@ -92,6 +97,37 @@ const KIND_OF_FIND: Record<string, string> = {
   document: "file", documents: "file", doc: "file", file: "file", files: "file",
 };
 
+// ── Merging pictures: "make that into one bigger image", "merge these pictures" ──
+// (owner, 2026-12-05). Only pictures merge: "merge the two notes" is not this. A pronoun or a
+// bare group ("these 4 images") means the pictures they have together; named pictures ("the
+// cat picture and the dog picture") are the target. "make a picture of a cat" is art, no match.
+const PICN = "(?:pictures?|images?|photos?|pics?)";
+const MERGE_ONE = "(?:one|1|a single)";
+const MERGE_BIG = "(?:big|bigger|large|larger|huge|giant|single|\\d+k|hd|high[- ]?res\\w*|combined|merged)";
+const MERGE_TAIL =
+  `(?: together)? (?:in ?to|as) (?:${MERGE_ONE}(?:(?: [a-z0-9-]+){0,3}? ${PICN})?|an? (?=.*\\b${MERGE_BIG}\\b)(?:[a-z0-9-]+ ){0,3}${PICN})$`;
+const MERGE_PRONOUN = /^(?:that|these|those|them|it|this|these ones|those ones|the selection|what(?:'s| is) selected)$/;
+const MERGE_NOT_PICTURES = /\b(?:notes?|steps?|cards?|skills?|songs?|tracks?|music|videos?|clips?|documents?|docs?|files?|links?|areas?|boxes|box|drawings?|sketch(?:es)?|models?)\b/;
+function mergeStep(verb: string, rest: string): BoardStep | null {
+  const r = rest.replace(ON_BOARD, "").trim();
+  let obj: string | undefined;
+  let m: RegExpMatchArray | null;
+  if (verb === "make" && (m = r.match(new RegExp(`^${MERGE_ONE}(?: [a-z0-9-]+){0,3}? ${PICN} (?:out of|from) (.+)$`)))) obj = m[1];
+  else if ((verb === "make" || verb === "turn") && (m = r.match(new RegExp(`^(that|these|those|them|it|this) ${MERGE_ONE}(?: [a-z0-9-]+){0,2}? ${PICN}$`)))) obj = m[1];
+  else if ((m = r.match(new RegExp(`^(.+?)${MERGE_TAIL}`)))) obj = m[1];
+  else if (!/^(?:make|turn)$/.test(verb) && (m = r.match(/^(.+?) together$/))) obj = m[1];
+  else if (/^(?:merge|combine|stitch|fuse|blend|mash|glue)$/.test(verb)) obj = r;
+  if (!obj) return null;
+  obj = clean(obj);
+  if (!obj || MERGE_NOT_PICTURES.test(obj)) return null;
+  const say = "Merge the pictures into one";
+  if (MERGE_PRONOUN.test(obj)) return { do: "board", value: "merge", say };
+  const rest2 = obj.replace(/^(?:all (?:of )?)?(?:the |these |those |my |our )?(?:all )?(?:(?:selected|chosen|marked|highlighted|\d+|two|three|four|five|six|seven|eight|nine|ten|several|both|few) )*/, "");
+  if (new RegExp(`^${PICN}$`).test(rest2)) return { do: "board", value: "merge", say };
+  if (!new RegExp(`\\b${PICN}\\b`).test(obj)) return null;
+  return { do: "board", value: "merge", target: obj, say: `Merge ${quote(obj)} into one` };
+}
+
 const RULES: Rule[] = [
   // ── Seeing the board ─────────────────────────────────────────────────
   {
@@ -127,6 +163,10 @@ const RULES: Rule[] = [
     re: /^(?:make|show) (.+?) (?:bigger|larger)(?: on (?:the |my )?screen)?$/,
     make: (m) => { const t = clean(m[1]); return POINTED.test(t) ? { do: "board", value: "enlarge", target: t, say: "Show it bigger" } : null; },
   },
+  {
+    re: /^(merge|combine|stitch|join|fuse|blend|mash|glue|put|make|turn)(?: (?:me|us))? (.+)$/,
+    make: (m) => mergeStep(m[1]!, m[2]!),
+  },
   // ── Making cards ─────────────────────────────────────────────────────
   {
     re: new RegExp(
@@ -154,6 +194,11 @@ const RULES: Rule[] = [
   {
     re: /^(?:(?:add|set|make|change|update|write)(?: a| the)? )?who it serves(?: card)?(?:(?:,|:)?\s*(?:is|to|as|:|saying|that says)\s*(.+))?$/,
     make: (m) => ({ do: "board", value: "person", text: m[1] ? clean(m[1]) : undefined, say: m[1] ? "Write who it serves" : "Add who it serves" }),
+  },
+  // ── The globe: a job BeeZilla does in its own browser ─────────────────
+  {
+    re: new RegExp(`^(?:add|make|create|put|drop|give me|open)(?: me)?(?: a| an| another| one more| the)?(?: new)? (?:globe|browser (?:node|job|card|step|use)|web browser(?: node)?)(?: (?:on|to|onto) ${BOARD})?$`),
+    make: () => ({ do: "board", value: "browser", say: "Add a browser node (the globe)" }),
   },
   // ── Drawing on the board ─────────────────────────────────────────────
   {
@@ -356,6 +401,30 @@ const RULES: Rule[] = [
   },
 ];
 
+/**
+ * The globe joined to a step, in one sentence (owner, 2026-11-23): "OK, when you get to that step,
+ * go to [the site] and, you know, go to /create and then type in these instructions to create the
+ * sound and then download the sound and send it elsewhere." The whole rest of the sentence is the
+ * job, in their words — so this is matched before a message is cut into clauses (pilot.ts), and only
+ * when the job is something done on a website (a site, the browser or a website is named).
+ */
+const AT_STEP = /^(?:(?:ok(?:ay)?|so|and|alright|right|now)[,.]?\s+)*(?:when(?:ever)?|once|as soon as|after) (?:you|we|it|beezilla|bee zilla) (?:get|gets|come|comes|reach|reaches|are|is|hit|hits)(?: (?:to|at|on))? (.{2,70}?) step\b[,:;.]?\s+(?:(?:please|then|just|you|i want you to|i need you to|go ahead and)\s+)*(.{6,1200})$/;
+const AT_STEP_TOO = /^(?:at|for|in|on|during) (.{2,70}?) step\b[,:;]?\s+(?:(?:please|then|just|you)\s+)*(?:use (?:your|the|beezilla'?s) (?:own )?browser (?:to|and)\s+)?(.{6,1200})$/;
+const WEBBY = /(?:https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|ai|io|net|org|app|co|dev|me|so|xyz|fm|tv|studio|music|art|us|uk|de|fr|ca|site|online|tech|gg|ly|to|sh)\b|\bbrowser\b|\bwebsite\b|\bweb ?site\b|\bweb page\b|\blog ?in\b|\bsign ?in\b)/;
+// The job says to DO something there: not "for this step we need a website", not a question.
+const DOING = /^(?:(?:please|then|just|and|you)\s+)*(?:go|head|navigate|open|visit|log ?in|sign ?in|use (?:your|the|beezilla'?s) (?:own )?browser|type|fill|click|press|download|upload|search|make|create|generate|post|send|record|browse|find)\b/;
+export function browserAtStep(body: string): BoardStep | null {
+  const m = AT_STEP.exec(body) ?? AT_STEP_TOO.exec(body);
+  if (!m) return null;
+  const task = clean(m[2]).replace(/^(?:to|and)\s+/, "");
+  if (!task || !WEBBY.test(task) || !DOING.test(task) || /\?\s*$/.test(task)) return null;
+  let which = clean(m[1]).replace(/^(?:the|my|your|our)\s+/, "");
+  // "that step", "this step", "the next step": the one they mean on the board (the selection).
+  const target = /^(?:that|this|it|the one|that one|this one)$/.test(which) || !which ? "that" : `the ${which} step`;
+  which = which || "that";
+  return { do: "board", value: "browser", target, text: task, say: target === "that" ? "Join a browser job to that step" : `Join a browser job to ${quote(target)}` };
+}
+
 /** A whole message that is one fixed board phrase ("zoom out and show me the whole board"). */
 export function closedBoardStep(body: string): BoardStep | null {
   for (const rule of RULES) {
@@ -389,10 +458,88 @@ export function boardStep(clause: string): BoardStep | null {
 // them up one by one. A question about orchestrations ("what's an orchestration?")
 // stays chat, and "a starting board / template" stays the simple starting boards.
 const FLOW_NOUN =
-  "(?:orchestrations?|work ?flows?|flow ?charts?|flows?|pipelines?|automations?|process(?:es)?|agent teams?|teams? of (?:ai )?agents|" +
+  "(?:orchestrations?|work ?flows?|flow ?charts?|flows?|pipelines?|automations?|process(?:es)?|routines?|agent teams?|teams? of (?:ai )?agents|" +
   "multi-?agent (?:systems?|teams?|flows?|workflows?|setups?)|(?:ai )?agents? (?:flows?|workflows?|pipelines?|teams?|setups?)|sequences? of (?:steps|agents))";
 const MAKE_VERB =
   "(?:make|build|create|design|set up|setup|put together|lay out|layout|map out|draw|sketch(?: out)?|plan(?: out)?|wire up|give me|draft|generate|construct|assemble|whip up|spin up|come up with)";
+// Things a step does, for the flows people describe instead of naming ("every Monday pull my
+// sales numbers, summarize them and email them to me after I approve").
+const ACTION_WORDS = [
+  "check", "pull", "get", "grab", "gather", "collect", "fetch", "read", "scan", "write", "draft", "send", "text", "message",
+  "post", "publish", "make", "create", "build", "run", "update", "save", "remind", "tell", "notify", "ask", "review", "research",
+  "find", "search", "download", "upload", "share", "schedule", "book", "call", "clean", "sort", "tag", "file", "move", "copy",
+  "translate", "transcribe", "compile", "report", "track", "monitor", "watch", "record", "log", "plan", "prepare", "generate",
+  "turn", "convert", "resize", "edit", "proofread", "approve", "alert", "ping", "forward", "reply", "respond", "answer",
+  "archive", "delete", "list", "count", "compare", "calculate", "order", "pay", "invoice", "bill", "test", "deploy", "release",
+  "ship", "merge", "label", "rate", "score", "grade", "pick", "choose", "transfer", "sync", "import", "export", "revise",
+  "rewrite", "polish", "outline", "design", "fix", "improve", "refine", "format", "summarize", "summarise", "organize",
+  "organise", "analyze", "analyse", "email", "explain", "describe", "personalize", "personalise",
+];
+const ACTION_PHRASES = ["look (?:at|through|for|up)", "go through", "sum up", "e-mail", "back ?up", "clean up"];
+/** Every everyday form of a word: check/checks/checked/checking, write/writing, plan/planning. */
+function formsOf(w: string): string[] {
+  const out = [w, w + "s", w + "es", w + "ed", w + "ing"];
+  if (w.endsWith("e")) out.push(w + "d", w.slice(0, -1) + "ing");
+  if (w.endsWith("y") && !/[aeiou]y$/.test(w)) out.push(w.slice(0, -1) + "ies", w.slice(0, -1) + "ied");
+  // One syllable ending consonant-vowel-consonant doubles: plan → planning, ship → shipped.
+  if (/^[^aeiou]*[aeiou][bdfgklmnprtv]$/.test(w)) out.push(w + w.slice(-1) + "ing", w + w.slice(-1) + "ed");
+  return out;
+}
+// An action word in any form ("check", "checks", "checked", "checking", "writing", "planning").
+const ACTED = `(?:${[...new Set(ACTION_WORDS.flatMap(formsOf))].join("|")}|${ACTION_PHRASES.join("|")})\\b`;
+// When it runs: "every Monday", "each morning at 8", "whenever a new lead comes in, …".
+const WHEN_LEAD =
+  "(?:every|each|once (?:a|every)) (?:single )?(?:other )?(?:day|morning|afternoon|evening|night|week|weekday|weekend|month|hour|" +
+  "monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?(?: (?:at|around|before|after|by) [a-z0-9:. ]{1,12}?)?";
+const TRIGGER_LEAD =
+  "(?:whenever|every time|each time|as soon as|when|once|if) (?:a |an |new |someone |somebody |anyone |a customer |a client |i get |i receive |there'?s |there is )[^,]{2,80}?";
+// The person approving or checking a step: "after I approve", "then I check it".
+const OWNER_STEP = "i (?:approve|review|check|look (?:at|over)|ok|okay|sign off|say (?:go|yes))";
+// A step that hands something on or does something in the world (not "tell me what's wrong").
+const DELIVER =
+  "(?:post|publish|send|e-?mail|text|message|share|upload|deploy|release|ship|pay|order|book|forward|file|save|store|archive|" +
+  "notify|alert|ping|schedule|invoice|bill|back ?up|sync|export)";
+const SCHEDULED = /\b(?:every|each|daily|weekly|nightly|monthly|hourly|whenever|every time|each time|as soon as)\b/;
+// Flow words that only mean a flow when the words around them describe one ("a routine for my
+// back pain would help" is chat; "a routine where you check my calendar every morning" is a flow).
+const SOFT_NOUN = /^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple|small|little|new|quick|daily|weekly|nightly|monthly|morning|evening|full|whole|ai)\s+){0,2}(?:flows?|process(?:es)?|routines?) /;
+/** The words hand work on: a schedule or a trigger, the person's own check, or a hand-off. */
+function handsOn(t: string): boolean {
+  return SCHEDULED.test(t) || new RegExp(`\\b${OWNER_STEP}\\b|\\b${DELIVER}(?:s|es|ed|ing)?\\b`).test(t);
+}
+// Told as something that happened ("first you checked my answer, then you texted me…", "first
+// you checked my email, then sent a reply, then filed it"): a story, not a request (review,
+// OpenAI gpt-6.1-terra). Two steps told in the past — with or without their "you" — make one.
+const NARRATED = /\b(?:you|i|we|it|they|he|she)\s+(?:\w+ed|did|went|wrote|made|sent|told|got|took|gave|ran|built|found|saw|said|was|were)\b/g;
+const PAST_FORMS = new Set<string>([
+  ...ACTION_WORDS.flatMap((w) => formsOf(w).filter((f) => /(?:ed|ied)$/.test(f) || (w.endsWith("e") && f === w + "d"))),
+  "sent", "wrote", "made", "told", "got", "took", "ran", "built", "found", "paid", "bought", "gave", "did", "went", "came", "chose", "sold",
+]);
+const STEP_VERB = /\b(?:first(?:ly)?|then|next|after that|finally|lastly)\s*,?\s+(?:you\s+|we\s+|it\s+|i\s+|and\s+)?([a-z]+)/g;
+// Spelled the same in the past ("first you read my email, then read my reply, then sent it"):
+// past only beside a step that is plainly past (review, OpenAI gpt-6.1-terra).
+const SAME_IN_PAST = new Set(["read", "put", "set", "cut", "let", "hit", "quit", "split", "spread", "cast", "broadcast"]);
+function narrated(t: string): boolean {
+  if ((t.match(NARRATED) ?? []).length >= 2) return true;
+  let past = 0, either = 0;
+  for (const m of t.matchAll(STEP_VERB)) {
+    if (PAST_FORMS.has(m[1]!)) past++;
+    else if (SAME_IN_PAST.has(m[1]!)) either++;
+  }
+  return past >= 2 || (past >= 1 && past + either >= 2);
+}
+// A lesson or a back-and-forth with the person, not work to hand off ("…tell me what is wrong, and
+// then I will try again").
+const BACK_AND_FORTH = /\b(?:tell me (?:what|if|whether|how|why)|show me (?:what|where|how)|explain (?:it |this |that )?(?:to me|why|how|what i|what's wrong|my mistakes?)|explain\b[^.,;!?]{1,40}?\bto me|quiz me|test me|correct me|my (?:answers?|guess|attempt)|(?:another|the next|a new) (?:question|problem|exercise)|i(?:'ll| will)? (?:try|answer|guess|respond|repeat|practi[cs]e|say))\b/;
+/** Steps in order are a flow with a hand-off, the person's check or a schedule — or three steps of work that isn't a lesson. */
+function orderedWork(t: string): boolean {
+  if (narrated(t) || BACK_AND_FORTH.test(t)) return false;
+  return handsOn(t) || (t.match(new RegExp(`\\b${ACTED}`, "g")) ?? []).length >= 3;
+}
+/** The words describe a flow's working: what handsOn says, or two actions. */
+function describesWork(t: string): boolean {
+  return handsOn(t) || (t.match(new RegExp(`\\b${ACTED}`, "g")) ?? []).length >= 2;
+}
 // Asking for a new one: "orchestrate …", "an orchestration for …", "build me a workflow …".
 const MAKE_RULES: RegExp[] = [
   // "orchestrate a weekly newsletter…", "orchestrate this"
@@ -401,7 +548,22 @@ const MAKE_RULES: RegExp[] = [
   /^(?:an? |the |my |our )?orchestration (?:for|to|that|of|about|where|which|so|when)\b/,
   // "build me a workflow that…", "set up an automation for…", "make a content pipeline"
   new RegExp(`^${MAKE_VERB}(?: me| us)?(?: an?| the| my| our| another| one)?(?: (?!of\\b|for\\b|with\\b)[a-z0-9'-]+){0,2}? ${FLOW_NOUN}\\b`),
+  // The thing, said with what it does (owner, 2026-12-01: spoken to any bot): "a flow where it
+  // checks my inbox every morning…", "an automated pipeline for my podcast: …".
+  new RegExp(`^(?:an? |the |my |our |one )?(?:(?:automated|automatic|simple|small|little|new|quick|daily|weekly|nightly|monthly|morning|evening|full|whole|ai)\\s+){0,2}${FLOW_NOUN} (?:for|to|that|where|which|so|when|with|in which)\\b`),
+  // A system that runs on its own: "set up a system that every night backs up my notes and…".
+  new RegExp(`^${MAKE_VERB}(?: me| us)?(?: an?| the| my| our)? (?:[a-z-]+ )?(?:system|setup|set-up) (?:that|to|which|where|so)\\b.{0,200}?\\b(?:every|each|whenever|daily|weekly|nightly|monthly|then|after)\\b`),
+  // Steps on a schedule or a trigger, at least two of them: "every monday pull my sales numbers,
+  // summarize them and email them to me after i approve", "whenever a new lead comes in, research
+  // them, then write an intro".
+  new RegExp(`^(?:${WHEN_LEAD}|${TRIGGER_LEAD})[, ]+(?:(?:you|please|go|have it|let it|it should|you should|can you|could you)\\s+)?${ACTED}.{2,}?(?:\\bthen\\b|\\band\\b|\\bafter\\b|,).{0,80}?\\b(?:${ACTED}|${OWNER_STEP}\\b)`),
+  // Steps in order: "first you research the topic, then you write a draft, then i check it…".
+  new RegExp(`^(?:(?:so|basically|ok|okay|alright|well|like)\\s*,?\\s+)*first(?:ly)?,?\\s+(?:you\\s+|we\\s+|it\\s+)?${ACTED}.{2,}?\\bthen\\b.{2,}?\\b(?:then|after that|finally|next|lastly|and then|at the end)\\b`),
 ];
+// Steps in order are a flow only with the person's own check, a hand-off or a schedule in them:
+// "first you check my answer, then you tell me what's wrong, then I try again" is a lesson.
+const ORDERED = MAKE_RULES[MAKE_RULES.length - 1]!;
+const SCHEDULED_STEPS = MAKE_RULES[MAKE_RULES.length - 2]!;
 // Changing the one on the board. Only when the board has one (the server knows from the
 // board it is sent), so "make the song repeat" or "add a review after the intro" with
 // no flow on the board stay what they were.
@@ -436,7 +598,9 @@ export function orchestrateStep(body: string, opts: { boardHasFlow?: boolean } =
   if (!t || STARTER_WORDS.test(t) || CODE.test(t)) return null;
   // A question is not a request ("what is an orchestration?", "how do I build a workflow?").
   if (/^(?:what|why|how|who|when|where|which|is|are|does|do|did|can orchestration|should)\b/.test(t) || /\?$/.test(t)) return null;
-  const making = MAKE_RULES.some((re) => re.test(t)) && !DELIVERABLE.test(t);
+  const making = MAKE_RULES.some((re) => re.test(t) && (re !== ORDERED || orderedWork(t)) && (re !== SCHEDULED_STEPS || !narrated(t))) && !DELIVERABLE.test(t) &&
+    // "a flow / a process / a routine for …" said on its own needs its work described.
+    (!SOFT_NOUN.test(t) || describesWork(t) || MAKE_RULES.slice(0, 3).some((re) => re.test(t)));
   const changing = !making && !!opts.boardHasFlow && !MEDIA.test(t) && CHANGE_RULES.some((re) => re.test(t));
   if (!making && !changing) return null;
   return { do: "board", value: "orchestrate", query: t, say: "Build it on the Idea Board, piece by piece" };

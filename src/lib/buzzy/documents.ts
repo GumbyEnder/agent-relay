@@ -201,3 +201,25 @@ export async function setDocumentAcceptance(
   }
   return { ok: true };
 }
+
+/** The approval is stale when the text approved is not the document's current version. Read-only. */
+export async function staleApproval(sql: Sql, userId: string, jobId: string, approvedText: string): Promise<{ currentVersion: number } | null> {
+  const id = documentIdForJob(jobId);
+  const rows = await sql<{ current_version: number; content: string }>`
+    SELECT d.current_version, v.content FROM buzzy_documents d
+    JOIN buzzy_document_versions v ON v.doc_id = d.id AND v.version = d.current_version
+    WHERE d.id = ${id} AND d.user_id = ${userId} LIMIT 1
+  `;
+  return rows.length && rows[0].content !== approvedText ? { currentVersion: rows[0].current_version } : null;
+}
+
+/** The accepted version's own text, for the work that follows an approval. */
+export async function acceptedDocumentForExecution(sql: Sql, userId: string, jobId: string): Promise<{ acceptedVersion: number; content: string } | null> {
+  const id = documentIdForJob(jobId);
+  const rows = await sql<{ accepted_version: number; content: string }>`
+    SELECT d.accepted_version, v.content FROM buzzy_documents d
+    JOIN buzzy_document_versions v ON v.doc_id = d.id AND v.version = d.accepted_version
+    WHERE d.id = ${id} AND d.user_id = ${userId} AND d.accepted_version IS NOT NULL LIMIT 1
+  `;
+  return rows.length ? { acceptedVersion: rows[0].accepted_version, content: rows[0].content } : null;
+}

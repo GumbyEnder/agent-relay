@@ -12,6 +12,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -156,12 +157,175 @@ export interface FullCompletion {
   finishReason: string | null;
 }
 
+// ── A system message after the person's ──────────────────────────────────────
+// Some providers refuse a system message anywhere but first: local Qwen through Ollama
+// ("System message must be at the beginning."), Mistral ("Expected last role User or
+// Tool (or Assistant with prefix True) for serving but got system"). A person's own AI
+// key (withLlmOverride) can point at any of them. BeeZilla says its last word AFTER the
+// person's message on purpose (server.ts `afterNotes`: production models obeyed a note
+// only there, measured 2026-11-17), so on such a model every turn that carried one
+// failed whole (docs/beezilla/CODE-MONKEY.md, "Not done yet", 2026-11-25).
+//
+// When a provider refuses it, the same request goes once more with each late system
+// message folded onto the person's message before it, in their voice (the shape
+// pilot.ts ORCHESTRATE_USER_LINE already uses), and that endpoint and model are sent the
+// folded shape from then on, in this process. A model that takes the late note is sent
+// exactly what it was sent before.
+
+// Consulted only when the request has a late system message, so a match on wording that
+// can have another cause ("roles must alternate", from Hugging Face chat templates) costs
+// at most one folded resend, whose own error then comes back unchanged.
+const LATE_SYSTEM_REFUSAL =
+  /system message[s]? (?:must|should|can only|may only) (?:be|appear|come) (?:at the (?:beginning|start)|first)|expected last role\b[\s\S]{0,160}\bbut got system|system (?:role|messages?) (?:is|are) only (?:allowed|supported|permitted) (?:at|as) the (?:beginning|start|first)|conversation roles must alternate/i;
+
+/** True when a provider's error says it refuses a system message after the first message. */
+export function refusesLateSystem(errorText: string): boolean {
+  return LATE_SYSTEM_REFUSAL.test(errorText);
+}
+
+/**
+ * The provider's words on a failed request: the error's message and, when the lane kept it,
+ * more of the body than the message shows (a gateway can put the reason after an echo of
+ * the request).
+ */
+export function providerWords(err: unknown): string {
+  if (!(err instanceof Error)) return "";
+  const body = (err as Error & { body?: unknown }).body;
+  return typeof body === "string" ? err.message + "\n" + body : err.message;
+}
+
+/** An Error for a refused request that keeps up to 4,000 characters of the provider's body. */
+export function requestFailed(lane: string, status: number, text: string, shown = 500): Error {
+  const e = new Error(`${lane} request failed (${status}): ${text.slice(0, shown)}`) as Error & { body?: string };
+  e.body = text.slice(0, 4000);
+  return e;
+}
+
+/**
+ * True when a system message comes anywhere but first. The templates that refuse check the
+ * very first message only (Qwen: `message.role == "system" and not loop.first`), so a
+ * second system message before the person's is late too.
+ */
+export function hasLateSystem(messages: ReadonlyArray<{ role: string }>): boolean {
+  return messages.some((m, i) => i > 0 && m.role === "system");
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+function withNote(content: unknown, note: string): unknown {
+  if (Array.isArray(content)) return [...content, { type: "text", text: note }];
+  const own = textOf(content);
+  return own ? own + "\n\n" + note : note;
+}
+
+/**
+ * The same messages with every system message but the first folded away: onto the nearest
+ * person's message before it, or, with none before it, onto the first system message (or
+ * sent as a person's message when there is none). Every other message stays where it is,
+ * pictures and tool calls included; an empty note is dropped; the input is not changed.
+ */
+export function foldLateSystem<T extends { role: string; content: unknown }>(messages: ReadonlyArray<T>): T[] {
+  const out: T[] = [];
+  messages.forEach((m, index) => {
+    if (index === 0 || m.role !== "system") { out.push({ ...m }); return; }
+    const note = textOf(m.content);
+    if (!note.trim()) return;
+    let i = out.length - 1;
+    while (i >= 0 && out[i]!.role !== "user") i--;
+    if (i < 0 && out[0] && out[0].role === "system") i = 0;
+    if (i < 0) { out.push({ ...m, role: "user" }); return; }
+    out[i] = { ...out[i]!, content: withNote(out[i]!.content, note) } as T;
+  });
+  return out;
+}
+
+/** Endpoints, models and keys that refused a late system message (this process only). */
+const foldsLateSystem = new Set<string>();
+
+/** Test seam: forget which endpoints refused. Never called from runtime code. */
+export function __resetLateSystemForTests(): void {
+  foldsLateSystem.clear();
+}
+
+/**
+ * Send `messages` with `send`; when the provider refuses a late system message, send them
+ * once more folded, and fold at once for that endpoint, model and key from then on. The
+ * key is remembered only as a short hash, so one person's provider never decides another
+ * person's (a router can serve one model id from several upstreams). `send` must throw,
+ * with the provider's words, before it hands anything on, so a refused request has shown
+ * the person nothing. Used by the text lanes here and by the spoken lane (voice.ts).
+ */
+export async function sendLateSystemSafely<T extends { role: string; content: unknown }, R>(
+  ep: { url: string; model: string; key?: string },
+  messages: ReadonlyArray<T>,
+  send: (messages: T[]) => Promise<R>,
+): Promise<R> {
+  if (!hasLateSystem(messages)) return send([...messages]);
+  const who = createHash("sha256").update(ep.key || "").digest("hex").slice(0, 12);
+  const remembered = ep.url + " " + ep.model + " " + who;
+  if (foldsLateSystem.has(remembered)) return send(foldLateSystem(messages));
+  try {
+    return await send([...messages]);
+  } catch (err) {
+    if (!refusesLateSystem(providerWords(err))) throw err;
+    const folded = foldLateSystem(messages);
+    if (hasLateSystem(folded)) throw err; // a shape folding can't fix: neither remembered nor resent
+    // At most 256 remembered: the oldest is forgotten first (a Set keeps insertion order).
+    if (foldsLateSystem.size >= 256) foldsLateSystem.delete(foldsLateSystem.values().next().value as string);
+    foldsLateSystem.add(remembered);
+    console.warn(`[buzzy/llm] ${ep.model} refuses a system message after the person's; sending it inside their message`);
+    return send(folded);
+  }
+}
+
 /**
  * Call the chat completions endpoint, returning everything the wire offers:
  * assistant text, tool calls, token usage, and latency.
  * @param messages — chat messages.
  * @param opts — optional model override, temperature, max tokens, tool schemas.
  */
+/**
+ * The model answered with nothing: an empty first choice, or thinking with no
+ * answer. It is a distinct failure from "the request failed" — one provider having
+ * a bad turn — so it carries its own code and the finish reason, and it is the ONLY
+ * error that advances the model ladder below (#541).
+ */
+export class EmptyCompletionError extends Error {
+  readonly code = "empty_completion";
+  constructor(message: string, readonly model: string, readonly finishReason: string | null, readonly reasoningOnly: boolean) {
+    super(message);
+    this.name = "EmptyCompletionError";
+  }
+}
+
+export function isEmptyCompletion(err: unknown): err is EmptyCompletionError {
+  return err instanceof EmptyCompletionError;
+}
+
+/**
+ * The models to try for one turn, in order: the routed model first, then the rest
+ * of the deployment's own catalog. A person's turn should not die because one
+ * provider returned an empty completion four times in a row (#541) — but the list
+ * never leaves the catalog, so an operator's model choice is still respected.
+ */
+export function modelLadder(model: string, limit = 3): string[] {
+  const out = [model];
+  for (const m of getModels()) {
+    if (m.model && !out.includes(m.model)) out.push(m.model);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function chatCompletionFull(
   messages: Array<{ role: string; content: string }>,
   opts?: {
@@ -174,40 +338,68 @@ export async function chatCompletionFull(
 ): Promise<FullCompletion> {
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
   // (an absolute path would REPLACE the base path and drop "/v1").
-  const model = endpoint(opts?.model).model;
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    temperature: opts?.temperature ?? 0.7,
-    // Reasoning/thinking models (glm, qwen-thinking, kimi) burn output budget
-    // on chain-of-thought before emitting the answer. 512 tokens often left
-    // content null (answer never reached), which made the old reasoning-tail
-    // fallback surface raw thinking. Give the answer room to appear.
-    max_tokens: opts?.maxTokens ?? 2048,
-    stream: false,
-  };
-  if (opts?.tools?.length) {
-    body.tools = opts.tools;
-    if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
-  }
-
-  // One retry on an empty/failed completion — glm occasionally returns an
-  // empty first choice; a single immediate retry usually recovers (dogfood #10004).
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) {
-      body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
+  const ep = endpoint(opts?.model);
+  const model = ep.model;
+  // A provider that refuses a system message after the person's gets it inside their
+  // message instead (sendLateSystemSafely, above).
+  return sendLateSystemSafely(ep, messages, async (sent) => {
+    const body: Record<string, unknown> = {
+      model,
+      messages: sent,
+      temperature: opts?.temperature ?? 0.7,
+      // Reasoning/thinking models (glm, qwen-thinking, kimi) burn output budget
+      // on chain-of-thought before emitting the answer. 512 tokens often left
+      // content null (answer never reached), which made the old reasoning-tail
+      // fallback surface raw thinking. Give the answer room to appear.
+      max_tokens: opts?.maxTokens ?? 2048,
+      stream: false,
+    };
+    if (opts?.tools?.length) {
+      body.tools = opts.tools;
+      if (opts.toolChoice !== undefined) body.tool_choice = opts.toolChoice;
     }
-    try {
-      return await postCompletionFull(body);
-    } catch (err) {
-      lastError = err;
-      if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
-        throw err; // auth/permission errors won't fix themselves — fail fast
+
+    // Two tries per model (glm occasionally returns an empty first choice and an
+    // immediate retry recovers — dogfood #10004), then the next model in the
+    // catalog. Measured on glm-5.3-flash: a fact-bearing message returned an empty
+    // first choice 8 times in a row, so two tries on one model is not a ceiling
+    // that survives a bad provider day (#541).
+    const ladder = modelLadder(model);
+    let lastError: unknown = null;
+    for (let m = 0; m < ladder.length; m++) {
+      const attemptModel = ladder[m]!;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        body.model = attemptModel;
+        if (attempt > 0) {
+          body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
+        }
+        try {
+          return await postCompletionFull(body);
+        } catch (err) {
+          lastError = err;
+          if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
+            throw err; // auth/permission errors won't fix themselves — fail fast
+          }
+          // A refused late system message fails the same way every time: no second try.
+          if (refusesLateSystem(providerWords(err))) throw err;
+          // Only "the model said nothing" moves to the next model. A transport error
+          // is the same request on a different model, not a fix, and retrying it
+          // against a second provider can double a charge for no benefit.
+          if (!isEmptyCompletion(err)) throw err;
+        }
+      }
+      if (m + 1 < ladder.length) {
+        console.warn(`[buzzy/llm] empty completion twice on ${attemptModel} — trying ${ladder[m + 1]!}`);
       }
     }
-  }
-  throw lastError instanceof Error ? lastError : new Error("LLM call failed");
+    const last = lastError instanceof Error ? lastError : new Error("LLM call failed");
+    if (isEmptyCompletion(lastError)) {
+      console.error(
+        `[buzzy/llm] gave up after ${ladder.length} model(s) [${ladder.join(", ")}]: ${last.message}`,
+      );
+    }
+    throw last;
+  });
 }
 
 /**
@@ -222,32 +414,46 @@ export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
   opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
   onText: (delta: string) => void,
+  // Internal: the ladder this call belongs to, so a retry moves to the next model
+  // instead of restarting at the top. Callers never pass this.
+  _ladder?: string[],
 ): Promise<FullCompletion> {
   const ep = endpoint(opts?.model);
   const model = ep.model;
+  const ladder = _ladder ?? modelLadder(model);
   const started = Date.now();
-  const res = await fetch(ep.url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.key}` },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: opts?.temperature ?? 0.7,
-      max_tokens: opts?.maxTokens ?? 2048,
-      stream: true,
-    }),
+  // A refusal comes back before any words, so resending it folded never repeats a word.
+  const res = await sendLateSystemSafely(ep, messages, async (sent) => {
+    const r = await fetch(ep.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.key}` },
+      body: JSON.stringify({
+        model,
+        messages: sent,
+        temperature: opts?.temperature ?? 0.7,
+        max_tokens: opts?.maxTokens ?? 2048,
+        stream: true,
+      }),
+    });
+    if (!r.ok || !r.body) {
+      const text = r.ok ? "no body" : await r.text();
+      throw requestFailed("LLM", r.status, text);
+    }
+    return r;
   });
-  if (!res.ok || !res.body) {
-    const text = res.ok ? "no body" : await res.text();
-    throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 500)}`);
-  }
 
+  // send() above already threw when there was no body; this only tells TypeScript.
+  if (!res.body) throw new Error(`LLM request failed (${res.status}): no body`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let content = "";
   let finishReason: string | null = null;
+  let completed = false;
   let servedModel = model;
+  // Whether any word reached the person. A retry is only safe while nothing did:
+  // resending after a partial answer would say the first half twice (#541).
+  let emitted = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -258,19 +464,37 @@ export async function chatCompletionStream(
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
+      if (!payload) continue;
+      if (payload === "[DONE]") { completed = true; continue; }
       let parsed: any;
       try { parsed = JSON.parse(payload); } catch { continue; }
+      if (parsed.error) throw new Error("LLM stream interrupted by provider error");
       if (parsed.model) servedModel = String(parsed.model);
       const choice = parsed.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta?.content;
       if (typeof delta === "string" && delta) {
         content += delta;
+        emitted = true;
         onText(delta);
       }
       if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
+  }
+  if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
+  // A provider can end a stream cleanly having said nothing (glm-5.3-flash does
+  // this on fact-bearing input — #541). Nothing was emitted, so another model can
+  // answer without the person ever seeing the failed attempt.
+  if (!content.trim()) {
+    const next = ladder[ladder.indexOf(model) + 1];
+    if (next && !emitted) {
+      console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
+      return chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+    }
+    throw new EmptyCompletionError(
+      `LLM streamed no content [model=${servedModel} finish=${finishReason ?? "none"}]`,
+      servedModel, finishReason, false,
+    );
   }
   return {
     content: content.trim(),
@@ -297,7 +521,7 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`LLM request failed (${res.status}): ${text.slice(0, 500)}`);
+    throw requestFailed("LLM", res.status, text);
   }
 
   const json = (await res.json()) as {
@@ -348,13 +572,21 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
   // thought: if content is present, use it as-is; `reasoning` is disregarded
   // entirely (the old fallback leaked raw reasoning — dogfood B1).
   if (!content && toolCalls.length === 0) {
+    const servedModel = String(json.model ?? body.model ?? "");
+    const finish = json.choices?.[0]?.finish_reason ?? null;
     if (msg?.reasoning?.trim()) {
       // No answer text this turn — the model spent the budget on thinking.
       // Throw so the retry loop recovers rather than ever returning
       // chain-of-thought as the reply.
-      throw new Error("LLM returned reasoning only (no content)");
+      throw new EmptyCompletionError(
+        `LLM returned reasoning only (no content) [model=${servedModel} finish=${finish ?? "none"}]`,
+        servedModel, finish, true,
+      );
     }
-    throw new Error("LLM returned no content in first choice");
+    throw new EmptyCompletionError(
+      `LLM returned no content in first choice [model=${servedModel} finish=${finish ?? "none"}]`,
+      servedModel, finish, false,
+    );
   }
 
   return {

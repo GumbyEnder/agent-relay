@@ -28,6 +28,7 @@ import type {
   Project,
 } from "./types";
 import { uid } from "./utils";
+import { countByColumn, laneCounts } from "./live-counts";
 import type { BoardData, EngineResult } from "./board-engine";
 import * as engine from "./board-engine";
 import {
@@ -56,7 +57,13 @@ import {
 
 const globalRef = globalThis as typeof globalThis & {
   __arBoardReady__?: Promise<void>;
-  __arBoardChain__?: Promise<unknown>;
+  /**
+   * #226: the process-wide write chain, keyed by the lock constant. It is a Map
+   * with one live key (`GLOBAL_LOCK`) only because a keyed per-board variant was
+   * built, measured and rejected: the lock is effectively global (see withLock).
+   * The win in this change is the write diff, not the lock.
+   */
+  __arBoardChains__?: Map<string, Promise<unknown>>;
 };
 
 function ts(n: number | null | undefined): Date | null {
@@ -128,8 +135,23 @@ function rowMissionUsage(raw: unknown): Mission["usage"] {
         : u.pricing_source != null
           ? String(u.pricing_source)
           : undefined,
-    raw: u,
+    // The stored blob is the agent's self-reported usage envelope. Individual
+    // missions carry up to ~90 KB of raw provider/tool chains, and the board
+    // snapshot returns every mission — 136 missions of raw was 11 MB of a
+    // 12.6 MB /api/agent/admin response. Keep the envelope only when it is
+    // small; the typed fields above are what every surface reads.
+    raw: rawUsageWithinBudget(u),
   };
+}
+
+/** Raw usage envelope, but only when it is small enough to ship per-mission. */
+const RAW_USAGE_BUDGET = 2048;
+function rawUsageWithinBudget(u: Record<string, unknown>): Record<string, unknown> | undefined {
+  try {
+    return JSON.stringify(u).length <= RAW_USAGE_BUDGET ? u : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rowMission(r: Record<string, unknown>): Mission {
@@ -316,6 +338,85 @@ async function loadBoard(sql: Sql, projectId?: string | null): Promise<BoardData
   };
 }
 
+/**
+ * Missions, events, calls and history for many boards in one round trip.
+ * `projectIds` is the caller's allow-list (already ids). Nothing outside that
+ * list is selected: a null project_id only comes back when its mission is on
+ * one of these boards.
+ */
+async function loadScopedBoards(sql: Sql, projectIds: string[]): Promise<{
+  missions: Mission[];
+  events: MissionEvent[];
+  calls: HumanCall[];
+  history: MissionHistoryEntry[];
+}> {
+  if (projectIds.length === 0) {
+    return { missions: [], events: [], calls: [], history: [] };
+  }
+  const [missionRows, eventRows, callRows, historyRows] = await Promise.all([
+    sql.query(
+      `select * from ar_missions
+        where project_id = any($1::text[])
+        order by updated_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_events
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 2000`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_calls
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by created_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_mission_history
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 150`,
+      [projectIds],
+    ),
+  ]);
+  const allow = new Set(projectIds);
+  const missions = missionRows
+    .map((r) => rowMission(r))
+    .filter((m) => allow.has(m.projectId));
+  const mid = new Set(missions.map((m) => m.id));
+  const events = eventRows
+    .map((r) => rowEvent(r))
+    .filter(
+      (e) =>
+        (e.projectId != null && allow.has(e.projectId)) ||
+        (e.missionId != null && mid.has(e.missionId)),
+    );
+  const calls = callRows
+    .map((r) => rowCall(r))
+    .filter(
+      (c) =>
+        (c.projectId != null && allow.has(c.projectId)) || mid.has(c.missionId),
+    );
+  const history = historyRows
+    .map((r) => rowHistory(r))
+    .filter(
+      (h) =>
+        (h.projectId != null && allow.has(h.projectId)) || mid.has(h.missionId),
+    );
+  return { missions, events, calls, history };
+}
+
 async function insertAgent(sql: Sql, a: Agent) {
   // Name-unique table: upsert by name so a re-seed / re-register with a fresh
   // id can't trip ar_agents_name_key.
@@ -489,18 +590,70 @@ function historyEntry(opts: {
   };
 }
 
-/** Diff boards and write full snapshot + any new history rows. */
+/**
+ * Write only the rows the engine changed (#226).
+ *
+ * The engine works on a snapshot, so an untouched mission comes back
+ * byte-identical and re-upserting it is pure cost. This used to write **every**
+ * mission on every mutation: at 1.2k missions a single heartbeat re-upserted
+ * 1,212 rows (12 ms at 38 missions, 230 ms at 1,212 — measured, see
+ * scripts/bench-board-write-path.ts). Now the write is proportional to what the
+ * turn actually touched.
+ *
+ * Nothing is deleted here: the old behaviour did not delete either (a removed
+ * mission was left in place; demo reset truncates the tables outright), so the
+ * diff does not change deletion semantics — it only stops rewriting rows that
+ * are already correct.
+ */
+function sameRow(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  // Key order must not decide whether a row is rewritten: the loader builds rows
+  // from SQL columns and the engine builds them from its own objects, so two
+  // equal rows can stringify differently. `undefined` is normalised away for the
+  // same reason — it means "column absent", not "different value".
+  const canon = (v: unknown): string =>
+    JSON.stringify(v, (_k, val) => {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        return Object.fromEntries(Object.entries(val as Record<string, unknown>)
+          .filter(([, x]) => x !== undefined)
+          .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+      }
+      return val;
+    });
+  return canon(a) === canon(b);
+}
+
 async function persistBoard(
   sql: Sql,
+  before: BoardData,
   next: BoardData,
   history: MissionHistoryEntry[] = [],
 ) {
-  for (const a of next.agents) await insertAgent(sql, a);
-  for (const m of next.missions) await insertMission(sql, m);
-  // Soft-delete removed missions? For demo reset we truncate first.
-  for (const c of next.calls) await insertCall(sql, c);
-  // Only insert newest events (first 50) that might be new
-  for (const e of next.events.slice(0, 30)) await insertEvent(sql, e);
+  const beforeAgents = new Map(before.agents.map((a) => [a.id, a]));
+  for (const a of next.agents) {
+    const old = beforeAgents.get(a.id);
+    if (old && sameRow(old, a)) continue;
+    await insertAgent(sql, a);
+  }
+  const beforeMissions = new Map(before.missions.map((m) => [m.id, m]));
+  for (const m of next.missions) {
+    const old = beforeMissions.get(m.id);
+    if (old && sameRow(old, m)) continue;
+    await insertMission(sql, m);
+  }
+  const beforeCalls = new Map(before.calls.map((c) => [c.id, c]));
+  for (const c of next.calls) {
+    const old = beforeCalls.get(c.id);
+    if (old && sameRow(old, c)) continue;
+    await insertCall(sql, c);
+  }
+  // Events are append-only and keyed by id; only the new ones are inserted.
+  const beforeEvents = new Set(before.events.map((e) => e.id));
+  for (const e of next.events) {
+    if (beforeEvents.has(e.id)) continue;
+    await insertEvent(sql, e);
+  }
   for (const h of history) await insertHistory(sql, h);
 }
 
@@ -575,21 +728,46 @@ export async function ensureBoardReady(): Promise<void> {
   await globalRef.__arBoardReady__;
 }
 
+/**
+ * Serialize a write (#226).
+ *
+ * One chain for the whole process, as before. A keyed version (`board:<pid>`
+ * for comment/heartbeat/escalate) was built, measured and **rejected**: the
+ * verbs are not actually per-board. `heartbeatMission` writes the claiming
+ * agent's `lastHeartbeat`, `status` and `currentMissionId` — global rows — so
+ * two boards' heartbeats for the same agent must not run concurrently, and
+ * `escalateMission` also writes the global `calls` table. The key also had to
+ * be resolved by a lock-free SELECT, which can be stale if the mission moves
+ * board between the read and the load. Keying it bought nothing measurable
+ * (6.0 vs 5.9 ms; 6.3 vs 6.6 ms under a 6x30 storm) and would have traded a
+ * real lost-update bug for that nothing. The speed-up in this change is the
+ * write diff, not the lock.
+ *
+ * Keys are per process, like the chain they replaced: two instances still rely
+ * on the database for cross-instance serialisation, exactly as before.
+ */
+const GLOBAL_LOCK = "all";
+
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  // Serialize via a promise chain that always advances (even on throw).
-  const prev = globalRef.__arBoardChain__ ?? Promise.resolve();
+  const chains = (globalRef.__arBoardChains__ ??= new Map());
+  const key = GLOBAL_LOCK;
+  const prev = chains.get(key) ?? Promise.resolve();
   let release!: () => void;
   const done = new Promise<void>((r) => {
     release = r;
   });
   // Next waiter waits on our "done", not a separate gate that can deadlock.
-  globalRef.__arBoardChain__ = prev.then(() => done);
+  const next = prev.then(() => done);
+  chains.set(key, next);
   await prev.catch(() => undefined);
   try {
     await ensureBoardReady();
     return await fn();
   } finally {
     release();
+    // If nothing queued behind us, drop the entry: otherwise the map holds a
+    // dead promise for the life of the process.
+    if (chains.get(key) === next) chains.delete(key);
   }
 }
 
@@ -680,7 +858,7 @@ async function applyEngine<T>(
       // keep
     }
     const hist = collectHistory(before, result.board, { ...actor, kind: actorKind }, note);
-    await persistBoard(sql, result.board, hist);
+    await persistBoard(sql, before, result.board, hist);
     return result;
   });
 }
@@ -885,6 +1063,13 @@ export const durableBoard = {
       return loadBoard(sql, projectId);
     }),
 
+  /** One locked read of every board in an allow-list. Ids only; caller resolved slugs. */
+  snapshotAllowed: (projectIds: string[]) =>
+    withLock(async () => {
+      const sql = await getSql();
+      return loadScopedBoards(sql, projectIds);
+    }),
+
   /**
    * Full client-agent fleet for the operator UI.
    * Includes non-demo agents that:
@@ -918,6 +1103,9 @@ export const durableBoard = {
         where agent_id is not null
       `) as Array<Record<string, unknown>>;
 
+      // Board ids only. ar_board_agents.project_id and ar_api_keys.project_id
+      // reference ar_projects.id, so a slug is resolved once on the request
+      // (lookupProjectId) rather than by reading every project on each poll.
       const byAgent = new Map<string, string[]>();
       for (const m of memberships) {
         const aid = String(m.agent_id);
@@ -1399,8 +1587,8 @@ export const durableBoard = {
       );
       const missionCounts = (await sql`
         select project_id, count(*)::int as n,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready
         from ar_missions
         group by project_id
       `) as Array<Record<string, unknown>>;
@@ -1788,10 +1976,10 @@ export const durableBoard = {
           p.owner_user_id as owner_id,
           count(distinct p.id)::int as boards,
           count(m.id)::int as missions,
-          count(*) filter (where m.column = 'done')::int as done,
-          count(*) filter (where m.column = 'running')::int as running,
-          count(*) filter (where m.column = 'ready')::int as ready,
-          count(*) filter (where m.column = 'needs_human')::int as needs_human,
+          count(*) filter (where m.column_id = 'done')::int as done,
+          count(*) filter (where m.column_id = 'running')::int as running,
+          count(*) filter (where m.column_id = 'ready')::int as ready,
+          count(*) filter (where m.column_id = 'needs_human')::int as needs_human,
           max(m.updated_at) as last_mission_at
         from ar_projects p
         left join ar_missions m
@@ -1846,10 +2034,10 @@ export const durableBoard = {
       const totals = (await sql`
         select
           count(*)::int as missions,
-          count(*) filter (where column = 'done')::int as done,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready,
-          count(*) filter (where column = 'needs_human')::int as needs_human
+          count(*) filter (where column_id = 'done')::int as done,
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready,
+          count(*) filter (where column_id = 'needs_human')::int as needs_human
         from ar_missions
         where updated_at >= ${sinceTs}
       `) as Array<Record<string, unknown>>;
@@ -2068,7 +2256,7 @@ export const durableBoard = {
         name: result.data.agent.name,
         kind: "agent",
       }, "claim");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, before, result.board, hist);
       const m = result.board.missions.find((x) => x.id === missionId);
       if (m?.projectId) {
         await ensureBoardAgent(sql, m.projectId, result.data.agent.id);
@@ -2089,10 +2277,20 @@ export const durableBoard = {
     ),
 
   comment: (missionId: string, agent: string, note: string) =>
-    applyEngine((b) => engine.commentMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.commentMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   heartbeat: (missionId: string, agent: string, note?: string) =>
-    applyEngine((b) => engine.heartbeatMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.heartbeatMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   escalate: (missionId: string, agent: string, question: string) =>
     applyEngine(
@@ -2231,6 +2429,22 @@ export const durableBoard = {
   ) =>
     withLock(async () => {
       const sql = await getSql();
+      const rawProject = input.projectId?.trim();
+      let projectId: string | null = null;
+      if (rawProject) {
+        // Resolve before any write. An unknown id or slug used to skip
+        // membership and still return success, so the agent looked registered
+        // and then counted as zero on every board.
+        projectId = await lookupProjectId(sql, rawProject);
+        if (!projectId) {
+          return {
+            ok: false as const,
+            status: 404,
+            error: `Unknown board "${rawProject}"`,
+            code: "not_found",
+          };
+        }
+      }
       // Full agent list for uniqueness check
       const board = await loadBoard(sql, null);
       const result = engine.registerAgent(board, input);
@@ -2240,11 +2454,8 @@ export const durableBoard = {
         name: input.name,
         kind: "operator",
       }, "register agent");
-      await persistBoard(sql, result.board, hist);
-      const projectId = input.projectId?.trim();
-      if (projectId) {
-        await ensureBoardAgent(sql, projectId, result.data.agent.id);
-      }
+      await persistBoard(sql, board, result.board, hist);
+      if (projectId) await ensureBoardAgent(sql, projectId, result.data.agent.id);
       return result;
     }),
 
@@ -2268,7 +2479,7 @@ export const durableBoard = {
         name: "operator",
         kind: "operator",
       }, "update agent");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, board, result.board, hist);
       return result;
     }),
 
@@ -2520,53 +2731,121 @@ export const durableBoard = {
     opts?: { allowedProjectIds?: string[] | null },
   ) => {
     const allBoards = !projectId || projectId === "all";
-    const board = await durableBoard.snapshot(allBoards ? null : projectId);
-    let history = await durableBoard.recentHistory(150, allBoards ? null : projectId);
-    let missions = board.missions;
-    let events = board.events;
-    let calls = board.calls;
     // Tenancy: null/undefined allowedProjectIds = unrestricted (open mode / admin-all).
     // [] = signed-in user with zero readable boards — MUST return empty, not all data.
-    // Non-empty = filter to those project ids only.
+    // Non-empty = those project ids only, for a single board and for all boards.
     // BUG (2026-08-05): `allowed && allowed.length > 0` failed open on [] and leaked
     // every private board to new operators (e.g. re-registered gumbyender@gmail.com).
+    // A later gap: the allow-list was applied only when scope was "all", so asking
+    // for one board outside the list still returned that board's missions, and the
+    // agent count was the caller's whole fleet rather than the selected board.
     const allowed = opts?.allowedProjectIds;
-    if (allBoards && allowed != null) {
-      if (allowed.length === 0) {
-        missions = [];
-        events = [];
-        calls = [];
-        history = [];
-      } else {
-        const allow = new Set(allowed);
-        missions = missions.filter((m) => allow.has(m.projectId));
-        const mid = new Set(missions.map((m) => m.id));
-        events = events.filter(
-          (e) =>
-            (e.projectId != null && allow.has(e.projectId)) ||
-            (e.missionId != null && mid.has(e.missionId)),
-        );
-        calls = calls.filter(
-          (c) =>
-            (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
-        );
-        history = history.filter(
-          (h) =>
-            (h.projectId && allow.has(h.projectId)) ||
-            mid.has(h.missionId),
-        );
-      }
+    // A slug is resolved once, with `where id = $ref or slug = $ref`, before
+    // the allow-list (which stores ids) is consulted. An unknown ref is empty,
+    // not a scan of every board.
+    let resolvedId: string | null = null;
+    if (!allBoards && projectId) {
+      resolvedId = await durableBoard.resolveProjectId(projectId);
     }
-    let agents = board.agents;
+    const scope = allBoards ? ("all" as const) : ("board" as const);
+    const empty = () => {
+      const byColumn: Record<string, number> = {};
+      return {
+        serverTime: Date.now(),
+        agents: [] as Agent[],
+        missions: [] as Mission[],
+        events: [] as MissionEvent[],
+        calls: [] as HumanCall[],
+        history: [] as MissionHistoryEntry[],
+        stats: {
+          missions: 0,
+          agents: 0,
+          openCalls: 0,
+          events: 0,
+          history: 0,
+          byColumn,
+          lanes: laneCounts(byColumn),
+          scope,
+        },
+      };
+    };
+    if (allBoards && allowed != null && allowed.length === 0) return empty();
+    if (!allBoards && (!resolvedId || (allowed != null && !allowed.includes(resolvedId)))) {
+      return empty();
+    }
+
+    let missions: Mission[] = [];
+    let events: MissionEvent[] = [];
+    let calls: HumanCall[] = [];
+    let history: MissionHistoryEntry[] = [];
+    // Signed-in allow-list: one query per table, scoped to those ids.
+    // Open mode (allowed null) keeps the single unscoped snapshot.
     if (allowed != null) {
-      const fleet = await durableBoard.listFleetAgents(allowed);
-      const allow = new Set(allowed);
-      agents = fleet.filter((a) => (a.boardIds ?? []).some((id) => allow.has(id)));
+      const ids = allBoards ? allowed : [resolvedId!];
+      const packed = await durableBoard.snapshotAllowed(ids);
+      missions = packed.missions;
+      events = packed.events;
+      calls = packed.calls;
+      history = packed.history;
+    } else {
+      const board = await durableBoard.snapshot(allBoards ? null : resolvedId);
+      missions = board.missions;
+      events = board.events;
+      calls = board.calls;
+      history = await durableBoard.recentHistory(150, allBoards ? null : resolvedId);
     }
-    const byColumn: Record<string, number> = {};
-    for (const m of missions) {
-      byColumn[m.column] = (byColumn[m.column] ?? 0) + 1;
+
+    if (allowed != null) {
+      // One board stays that board. The allow-list only decides whether the
+      // caller may open it; it must not pull their other boards into the count.
+      const scopeIds = allBoards ? allowed : [resolvedId!];
+      const allow = new Set(scopeIds);
+      missions = missions.filter((m) => allow.has(m.projectId));
+      const mid = new Set(missions.map((m) => m.id));
+      events = events.filter(
+        (e) =>
+          (e.projectId != null && allow.has(e.projectId)) ||
+          (e.missionId != null && mid.has(e.missionId)),
+      );
+      calls = calls.filter(
+        (c) => (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
+      );
+      history = history.filter(
+        (h) => (h.projectId && allow.has(h.projectId)) || mid.has(h.missionId),
+      );
     }
+    const seenEvents = new Set<string>();
+    events = events.filter((e) => {
+      if (seenEvents.has(e.id)) return false;
+      seenEvents.add(e.id);
+      return true;
+    });
+    const seenCalls = new Set<string>();
+    calls = calls.filter((c) => {
+      if (seenCalls.has(c.id)) return false;
+      seenCalls.add(c.id);
+      return true;
+    });
+
+    const missionIds = new Set(missions.map((m) => m.id));
+    // One board → agents on that board only. All boards → agents on the allow-list
+    // (or the whole fleet in open mode). Never another tenant, never the other board.
+    let agentBoardIds: string[] | null = null;
+    if (!allBoards && resolvedId) {
+      agentBoardIds = [resolvedId];
+    } else if (allowed != null) {
+      agentBoardIds = allowed;
+    }
+    const fleet = await durableBoard.listFleetAgents(allowed ?? null);
+    const idSet = agentBoardIds ? new Set(agentBoardIds) : null;
+    const agents = fleet.filter((a) => {
+      if (a.isDemo) return false;
+      if (!idSet) return true;
+      if ((a.boardIds ?? []).some((id) => idSet.has(id))) return true;
+      return Boolean(a.currentMissionId && missionIds.has(a.currentMissionId));
+    });
+
+    const byColumn = countByColumn(missions);
     return {
       serverTime: Date.now(),
       agents,
@@ -2581,7 +2860,8 @@ export const durableBoard = {
         events: events.length,
         history: history.length,
         byColumn,
-        scope: allBoards ? ("all" as const) : ("board" as const),
+        lanes: laneCounts(byColumn),
+        scope,
       },
     };
   },

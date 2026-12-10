@@ -18,8 +18,9 @@
  *     are links;
  *   - sharing again keeps the address and refreshes the copy; turning off empties the copy,
  *     the address says "turned off" (410), and a later share is a new address;
- *   - only the person's own conversation and links; Advocate, Lockdown and the desktop app
- *     refuse; 20 live links at most; a page too big to read is refused;
+ *   - only the person's own conversation and links; Advocate (everyone's starting mode since
+ *     2026-11-28, openBoards.ts), Lockdown and the desktop app refuse; 20 live links at most;
+ *     a page too big to read is refused;
  *   - deleting the account deletes the copies.
  * Part 2 — the real handler (pageShare.nitro.ts) with a real sign-in: 401 signed out, the
  *   public address needs no cookie and sets none, crawler headers on every answer.
@@ -78,6 +79,9 @@ const route = (user: string, method: string, rest: string, body?: unknown, query
 const mode = (user: string, m: string) => db.query("INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
 const shares = async (user: string) => (await db.query("SELECT * FROM buzzy_page_shares WHERE user_id = $1 ORDER BY created_at", [user])).rows as Array<Record<string, unknown>>;
 const tokenOf = (url: unknown) => String(url).replace("/buzzy/p/", "");
+// Everyone starts on Advocate now (owner, 2026-11-28), and only Open shares. The people in
+// these tests chose Open (and said yes to it), except where a test says otherwise.
+for (const u of ["u1", "u2", "u4", "u5", "u6", "u7", "u8", "u9"]) await mode(u, "open");
 
 console.log("\nSharing a page — the logic\n");
 
@@ -207,7 +211,7 @@ await ok("sharing again keeps the address and refreshes the copy; unticking says
   assert.ok(!/noindex/.test(page.html));
   const h = publicHeaders(page.status, page.searchBlocked);
   assert.equal(h["x-robots-tag"], "index, follow");
-  assert.equal(h["cache-control"], "public, max-age=60");
+  assert.equal(h["cache-control"], "private, no-store");
   // and the tick can go back on
   const back = await route("u1", "POST", "", { board: "sess_a1", confirm: true, searchBlocked: true });
   assert.equal((back.body.share as { searchBlocked: boolean }).searchBlocked, true);
@@ -243,12 +247,14 @@ await ok("nobody else can share, see or turn off a person's page", async () => {
 await ok("Advocate, Lockdown and the desktop app refuse, in plain words; Open shares", async () => {
   await session("sess_m1", "u3");
   await say("sess_m1", "u3", "user", "hello");
-  assert.equal((await route("u3", "GET", "preview", undefined, "board=sess_m1")).body.canShare, true, "no choice made yet: the website's default, Open");
-  await mode("u3", "advocate");
   let r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
+  assert.equal(r.body.canShare, false, "no choice made yet: everyone starts on Advocate");
+  assert.equal(r.body.code, "privacy_advocate");
+  await mode("u3", "advocate");
+  r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
   assert.equal(r.body.canShare, false);
   assert.equal(r.body.code, "privacy_advocate");
-  assert.match(String(r.body.message), /nothing is published/);
+  assert.match(String(r.body.message), /your pages stay private/);
   assert.match(String(r.body.message), /Switch to Open/);
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 409);
@@ -435,6 +441,9 @@ await ok("signed in: preview, confirm, share, read with no cookie, turn off", as
   const board = wb.cleanWhiteboard({ v: 2, cards: [card("k1", { title: "Real card", body: "hello from the handler" })], links: [], view: { x: 0, y: 0, z: 1 } });
   assert.ok(board.ok);
   await wb.saveWhiteboard(realSql, me!.id, "talk", board as wb.CleanBoard, null);
+  // A real person starts on Advocate; sharing a page needs Open (said yes to).
+  await realSql`INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, open_handle) VALUES (${me!.id}, 'open', now(), ${"oh_" + "a".repeat(20)})
+    ON CONFLICT (user_id) DO UPDATE SET mode = 'open', open_since = now()`;
 
   const pre = await ask("/api/buzzy/page-shares/preview?board=talk", { cookie });
   assert.equal(pre.status, 200);

@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PGlite} from '@electric-sql/pglite';
+const src=readFileSync('src/lib/buzzy/chat.nitro.ts','utf8');
+const section=src.slice(src.indexOf('// ── GET /api/buzzy/documents —'),src.indexOf('// ── GET /api/buzzy/documents/:id?'));
+const query=section.match(/const rows = await sql`([\s\S]*?)`/); assert.ok(query);
+const db=new PGlite();
+await db.exec(`CREATE TABLE buzzy_documents(id text,job_id text,title text,type text,status text,current_version int,expert text,created_at timestamptz,updated_at timestamptz,user_id text);
+CREATE TABLE buzzy_document_versions(doc_id text,version int,content text);
+INSERT INTO buzzy_documents SELECT 'd'||n,'job','title','document','ready',1,NULL,now(),now(),'owner' FROM generate_series(1,201) n;`);
+const sql=async (parts,...values)=>(await db.query(parts.reduce((a,p,i)=>a+p+(i<values.length?'$'+(i+1):''),''),values)).rows;
+const run=new (Object.getPrototypeOf(async function(){}).constructor)('sql','user','jobFilter','statusFilter','offset','return sql`'+query[1]+'`');
+const first=await run(sql,{id:'owner'},null,null,0); const second=await run(sql,{id:'owner'},null,null,200);
+assert.equal(first.length,200);assert.equal(second.length,1);assert.equal(new Set([...first,...second].map(x=>x.id)).size,201);
+await db.close();

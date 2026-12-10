@@ -24,6 +24,14 @@ import type {
   MissionHistoryEntry,
 } from "@/lib/types";
 import { COLUMN_STATUS_COLOR, COLUMNS, HARNESS_LABELS } from "@/lib/types";
+import { useBoard } from "@/lib/store";
+import {
+  BOARD_LANES,
+  countByColumn,
+  countLiveAgentsOnBoards,
+  laneCount,
+  scopeBoardIds,
+} from "@/lib/live-counts";
 import { cn, formatTime } from "@/lib/utils";
 import {
   filterEvents,
@@ -297,6 +305,59 @@ export function AdminPortal({
   const currentBoardLabel =
     boards.find((b) => b.id === projectId)?.name ?? "This board";
 
+  // Counters follow the selected board the column headers already use.
+  // The admin payload is the fallback before the board store has hydrated;
+  // once it has, a failed or empty /admin response cannot leave these at 0.
+  const store = useBoard();
+  const liveCounts = useMemo(() => {
+    const pid = scope === "board" ? projectId : null;
+    const slug = boards.find((b) => b.id === pid)?.slug;
+    const projectIds = pid
+      ? [pid, ...(slug && slug !== pid ? [slug] : [])]
+      : null;
+    const allow = projectIds ? new Set(projectIds) : null;
+    const inScope = (rowProject: string | null | undefined) =>
+      !allow || (rowProject != null && allow.has(rowProject));
+    // The board store is what the column headers count. The admin payload is
+    // the same rows once it has loaded; use whichever already has this board
+    // so a slow or empty /admin response cannot leave the tiles at 0.
+    const storeMissions = store.missions.filter((m) => inScope(m.projectId));
+    const apiMissions = (data?.missions ?? []).filter((m) => inScope(m.projectId));
+    const missions = storeMissions.length ? storeMissions : apiMissions;
+    const missionIds = new Set(missions.map((m) => m.id));
+    // All boards is still a set of boards: the catalog the caller can read.
+    // The fleet list also carries agents that belong to no board, so counting
+    // it unscoped reported every registered agent in the account (QA of #627).
+    const scopeIds = scopeBoardIds(boards, pid);
+    const storeAgents = countLiveAgentsOnBoards(store.agents, scopeIds, missionIds);
+    const apiAgents = countLiveAgentsOnBoards(data?.agents ?? [], scopeIds, missionIds);
+    const calls = (store.calls.length ? store.calls : (data?.calls ?? [])).filter(
+      (c) => !c.resolvedAt && (inScope(c.projectId) || missionIds.has(c.missionId)),
+    );
+    const byColumn = countByColumn(missions);
+    return {
+      byColumn,
+      missions: missions.length,
+      // Without a catalog (standalone mount) the server-scoped payload is the
+      // only source that knows membership; the store cannot be scoped.
+      agents: scopeIds.length ? storeAgents || apiAgents : apiAgents,
+      openCalls: calls.length,
+      events: data?.events?.length ?? data?.stats.events ?? 0,
+    };
+  }, [
+    scope,
+    projectId,
+    boards,
+    data?.missions,
+    data?.agents,
+    data?.calls,
+    data?.events,
+    data?.stats.events,
+    store.missions,
+    store.agents,
+    store.calls,
+  ]);
+
   return (
     <div className={cn("flex flex-col overflow-hidden bg-bg text-fg", embedded ? "h-full min-h-0" : "h-dvh")}>
       <header className="shrink-0 border-b border-border bg-bg-elevated/90 backdrop-blur-sm">
@@ -417,14 +478,13 @@ export function AdminPortal({
         <div className="grid grid-cols-2 gap-2 border-t border-border px-4 py-3 sm:grid-cols-4 lg:grid-cols-7">
           {(
             [
-              ["Missions", data?.stats.missions ?? "—"],
-              ["Agents", data?.stats.agents ?? "—"],
-              ["Open calls", data?.stats.openCalls ?? "—"],
-              ["Events", data?.stats.events ?? "—"],
-              ...COLUMNS.slice(0, 3).map((c) => [
-                c.label,
-                data?.stats.byColumn?.[c.id] ?? 0,
-              ]),
+              ["Missions", liveCounts.missions],
+              ["Agents", liveCounts.agents],
+              ["Open calls", liveCounts.openCalls],
+              ["Events", liveCounts.events],
+              ["Inbox", laneCount(liveCounts.byColumn, "inbox")],
+              ["Ready", liveCounts.byColumn.ready ?? 0],
+              ["Running", laneCount(liveCounts.byColumn, "running")],
             ] as [string, string | number][]
           ).map(([label, value]) => (
             <div
@@ -782,8 +842,9 @@ export function AdminPortal({
           <div className="px-4 py-3">
             <h2 className="mb-2 text-sm font-medium">Columns</h2>
             <ul className="space-y-1.5">
-              {COLUMNS.map((c) => {
-                const n = data?.stats.byColumn?.[c.id] ?? 0;
+              {BOARD_LANES.map((id) => {
+                const c = COLUMNS.find((col) => col.id === id)!;
+                const n = laneCount(liveCounts.byColumn, id);
                 return (
                   <li key={c.id} className="flex items-center gap-2 text-xs">
                     <span

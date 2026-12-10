@@ -19,7 +19,7 @@
  * The Idea Board's own steps (zoom, add a note, connect two cards, make an area…)
  * are listed in boardPilot.ts and run by the board itself (whiteboard.js `act`).
  */
-import { acceptedOffer, boardStep, closedBoardStep, orchestrateStep, type BoardStep } from "./boardPilot";
+import { acceptedOffer, boardStep, browserAtStep, closedBoardStep, orchestrateStep, type BoardStep } from "./boardPilot";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 
@@ -38,6 +38,9 @@ const MAX_STEPS = 4;
 const MAX_LENGTH = 160;
 /** An orchestration can take a few sentences to describe ("…then I approve it, then…"). */
 const ORCH_MAX_LENGTH = 1500;
+// "When you get to the song step, go to … and download the song" can run long: the whole
+// sentence is the browser job (boardPilot.ts browserAtStep).
+const BROWSER_AT_STEP_MAX_LENGTH = 1300;
 
 function normal(message: string): string {
   return String(message || "")
@@ -48,7 +51,34 @@ function normal(message: string): string {
 }
 
 // "Hey BeeZilla, could you please …", "Um, okay, so can you …", "… for me now please!"
-const LEAD = /^(?:(?:hey|hi|ok|okay|um+|uh+|so|alright|all right|right|now|and)\s*[,.]?\s+)*(?:(?:bee ?zilla|buzzy|debzilla|gzilla)\s*[,:!]?\s+)?(?:please\s+|pls\s+|kindly\s+)?(?:(?:can|could|would|will) you\s+(?:please\s+)?|i want you to\s+|i'd like you to\s+|i need you to\s+)?/;
+// Any of the bots may be the one spoken to (owner, 2026-12-01: "orchestration should be
+// spoken to any of these bots, and they just create the orchestration that you have in
+// mind"): "Hey Code Monkey, …", "Bunnyzilla build me …", or the agent's own name. A bare
+// creature word ("bunny", "monkey") only counts as a name with a greeting or a comma.
+const GREETING = "(?:(?:hey|hi|hello|yo|ok|okay|um+|uh+|so|alright|all right|right|now|and)\\s*[,.]?\\s+)*";
+const BOT_NAMES = "bee ?zilla|b ?zilla|buzzy|debzilla|gzilla|code ?monkey|[a-z]+ ?zilla";
+const CREATURE_WORDS = "bee|bunny|bull|frog|monkey";
+const ASK = "(?:please\\s+|pls\\s+|kindly\\s+)?(?:(?:can|could|would|will) you\\s+(?:please\\s+)?|i want you to\\s+|i'd like you to\\s+|i need you to\\s+)?";
+function escapeName(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+const leads = new Map<string, RegExp>();
+/** The words before the ask: greetings, the bot's name, "can you". */
+function leadFor(agentName?: string | null): RegExp {
+  const own = normal(String(agentName ?? "")).replace(/[^a-z0-9' -]/g, "").slice(0, 40).trim();
+  const hit = leads.get(own);
+  if (hit) return hit;
+  const names = (own ? escapeName(own) + "|" : "") + BOT_NAMES;
+  const re = new RegExp(
+    "^(?:(?:hey|hi|hello|yo|ok|okay)\\s*[,.]?\\s+(?:" + CREATURE_WORDS + ")\\s*[,:!.]?\\s+)?" + GREETING +
+    "(?:(?:" + names + ")\\s*[,:!.]?\\s+|(?:" + CREATURE_WORDS + ")\\s*[,:!]\\s+)?" +
+    GREETING + ASK,
+  );
+  if (leads.size > 50) leads.clear();
+  leads.set(own, re);
+  return re;
+}
+const LEAD = leadFor(null);
 const TAIL = /(?:\s+(?:please|pls|for me|now|right now|thanks|thank you))*\s*[.!?]*$/;
 
 const PLACES: Record<string, string> = {
@@ -187,6 +217,8 @@ export interface PlanContext {
   startingBoards?: string[];
   /** The board this turn was sent with has a flow on it: "add a check before…" changes it. */
   boardHasFlow?: boolean;
+  /** The agent this conversation is with ("Code Monkey"): its name, said first, isn't part of the ask. */
+  agentName?: string | null;
 }
 
 /** Does the board text a turn carries (whiteboard.js compile) hold a flow to change? */
@@ -225,8 +257,23 @@ export function planAppActions(message: string, current?: PrivacyMode | null, ct
     : plan;
 }
 function planInLowerCase(message: string, current?: PrivacyMode | null, ctx?: PlanContext): AppAction[] | null {
+  // The words as they are first: an agent whose name is also a word ("Add", "Open") must not
+  // eat the command ("add a step"). Then without the agent's name said first ("Penny, orchestrate…").
+  // (Review, OpenAI gpt-6.1-terra.)
+  const plain = planWithLead(message, leadFor(null), current, ctx);
+  if (plain || !ctx?.agentName) return plain;
+  return planWithLead(message, leadFor(ctx.agentName), current, ctx);
+}
+function planWithLead(message: string, LEAD: RegExp, current?: PrivacyMode | null, ctx?: PlanContext): AppAction[] | null {
   const m = normal(message);
   if (!m) return null;
+  // "When you get to the song step, go to … and download the song": a job for BeeZilla's own
+  // browser, joined to that step. The whole sentence is the job, however long, so it comes first.
+  // (It starts "when/once/at … step", which no orchestration request below does.)
+  if (m.length <= BROWSER_AT_STEP_MAX_LENGTH) {
+    const atStep = browserAtStep(m.replace(LEAD, "").replace(TAIL, ""));
+    if (atStep) return [atStep];
+  }
   // Building or changing an orchestration on the board (boardPilot.ts orchestrateStep):
   // the whole message is the request, however long, so it is never split into clauses.
   if (m.length <= ORCH_MAX_LENGTH) {
@@ -267,10 +314,22 @@ function planInLowerCase(message: string, current?: PrivacyMode | null, ctx?: Pl
  * The person asked BeeZilla to build or change an orchestration on the Idea Board, or
  * to open the one there in the Orchestrate editor: a turn whose work is on the board.
  */
+/**
+ * The message sets a job up for BeeZilla's own browser on a step of the board ("when you
+ * get to the song step, go to mureka.ai/create … and download the song"): the page puts a
+ * globe on that step, so the turn is that action, like a build on the board (server.ts).
+ */
+export function setsUpBrowserJob(message: string): boolean {
+  const m = normal(message);
+  return !!m && m.length <= BROWSER_AT_STEP_MAX_LENGTH && !!browserAtStep(m.replace(LEAD, "").replace(TAIL, ""));
+}
+
 export function asksToOrchestrate(message: string, ctx?: PlanContext): boolean {
   const m = normal(message);
   if (!m || m.length > ORCH_MAX_LENGTH) return false;
-  if (orchestrateStep(m.replace(LEAD, "").replace(TAIL, ""), { boardHasFlow: ctx?.boardHasFlow })) return true;
+  for (const lead of ctx?.agentName ? [leadFor(null), leadFor(ctx.agentName)] : [leadFor(null)]) {
+    if (orchestrateStep(m.replace(lead, "").replace(TAIL, ""), { boardHasFlow: ctx?.boardHasFlow })) return true;
+  }
   const plan = planAppActions(message, null, ctx);
   return !!plan && plan.some((s) => s.do === "board" && s.value === "openOrchestrate");
 }

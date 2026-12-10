@@ -27,8 +27,11 @@
  * nothing still runs the product Shane signed off. Every one of them can be
  * overridden by the service environment.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { fetchClip, isClipJob, providerIdOf, readClip, startClip } from "./clip";
+import type { ClipAsk, ClipFailure, ClipStarted } from "./clip";
+import { pictureDataUrl } from "./pictureChange";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 
@@ -89,6 +92,49 @@ export type KitKind = "tips" | "chart" | "reel" | "explainer";
 /** The seven chalk board colours (`board` is tips-only; paper ignores it). */
 export const CHALK_BOARDS = ["forest", "ocean", "clay", "code", "crimson", "sky", "lagoon"] as const;
 export type ChalkBoard = (typeof CHALK_BOARDS)[number];
+
+/**
+ * Which chalkboard palette is the owner's brand nearest (CR-45, #599).
+ *
+ * The kit's job body accepts one of seven named boards and no custom palette —
+ * `serve.py` ignores unknown keys silently, so sending colours looks like success
+ * and does nothing (video-kit-contract.md). The honest consumer is therefore a
+ * choice, not a payload: the kit's first colour picks the palette family, by hue,
+ * and the video is made in it. No colour means no choice: the kit's own default.
+ *
+ * The families are the kit's names, not measured hexes: reading a hue window is
+ * defensible without the proprietary palettes, and inventing a hex per board would
+ * be a guess dressed as a fact.
+ */
+export function chalkBoardForBrand(colors: string[]): ChalkBoard | undefined {
+  const hex = (colors ?? []).find((c) => /^#[0-9a-f]{6}$/i.test(String(c ?? "")));
+  if (!hex) return undefined;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const light = (max + min) / 2;
+  const sat = max === min ? 0 : (max - min) / (1 - Math.abs(2 * light - 1));
+  // A pale, washed-out colour reads as a light board before it reads as a hue.
+  if (light > 0.8 && sat < 0.5) return "sky";
+  let hue = 0;
+  if (max !== min) {
+    if (max === r) hue = ((g - b) / (max - min)) % 6;
+    else if (max === g) hue = (b - r) / (max - min) + 2;
+    else hue = (r - g) / (max - min) + 4;
+    hue *= 60;
+    if (hue < 0) hue += 360;
+  }
+  if (hue < 20 || hue >= 335) return "crimson";
+  if (hue < 50) return "clay";
+  if (hue < 95) return "forest"; // yellow-green still reads as green on a board
+  if (hue < 165) return "forest";
+  if (hue < 200) return "lagoon";
+  if (hue < 255) return "ocean";
+  if (hue < 300) return "code"; // violet/purple
+  return "crimson";
+}
 
 /**
  * One thing the person must give for a recipe. This is the card's form, taken
@@ -234,6 +280,9 @@ export const ALL_VIDEO_RECIPES: VideoRecipe[] = [
  * recipe card, the tool enum and the chat pre-pass all read VIDEO_RECIPES.
  */
 export const HELD_BACK_RECIPES: readonly VideoRecipeId[] = ["picture-reel"];
+
+/** The `generate_video` recipe that is real footage (clip.ts), not one of the kit's. */
+export const REAL_VIDEO = "real-video";
 
 /** What the Recipes page, the chat pre-pass and `generate_video` offer. */
 export const VIDEO_RECIPES: VideoRecipe[] = ALL_VIDEO_RECIPES.filter(
@@ -691,26 +740,36 @@ export const GENERATE_VIDEO_TOOL = {
   function: {
     name: "generate_video",
     description:
-      "Make a short vertical video (about 45 seconds, 1080x1350, with voice, captions, music, " +
-      "thumbnail and post text) and save it to the owner's Library. Use when the owner asks for " +
-      "an infographic, a chalkboard video, a chart race, a paper-cut tips video, a picture reel " +
-      "or a narrated explainer. Pass the topic in the owner's words, not the whole request. " +
-      "The render takes minutes and returns a job; never claim a video exists until the job is done.",
+      "Make a video and save it to the owner's Library. recipe real-video (the usual one) is real " +
+      "footage of what they describe — 'a squirrel running up a tree' shows a squirrel running up a " +
+      "tree, a few seconds long, with natural sound and no text or narration. The other recipes are " +
+      "explainers (about 45 seconds, with voice, captions and music): use one ONLY when the owner asks " +
+      "for an explanation, an infographic, a chalkboard video, a chart race, paper-cut tips or a " +
+      "narrated explainer. Pass the topic in the owner's words, not the whole request. " +
+      "It takes minutes and returns a job; never claim a video exists until the job is done.",
     parameters: {
       type: "object",
       properties: {
         recipe: {
           type: "string",
-          enum: VIDEO_RECIPES.map((r) => r.id),
+          enum: [REAL_VIDEO, ...VIDEO_RECIPES.map((r) => r.id)],
           description:
-            "Which recipe to run. explain-on-a-chalkboard is the hand-drawn explainer; " +
+            "Which kind. real-video is footage of the thing itself (the default for 'a video of …'). " +
+            "explain-on-a-chalkboard is the hand-drawn explainer; " +
             "ai-creator-tips-paper-cut is cut-out creator tips; chart-race-from-your-numbers is a " +
             "racing bar chart and needs the person's own table, so ask for the numbers first; " +
             "narrated-explainer is a plain narrated explainer.",
         },
         topic: {
           type: "string",
-          description: "What the video explains, in the owner's own words. Example: 'the water cycle'.",
+          description:
+            "For real-video: what the video shows, in the owner's words ('a squirrel running up a tree'). " +
+            "For an explainer: what it explains ('the water cycle').",
+        },
+        shape: {
+          type: "string",
+          enum: ["wide", "tall", "square"],
+          description: "real-video only: wide (16:9, the default), tall (9:16, for phones) or square.",
         },
         chart: {
           type: "object",
@@ -751,7 +810,7 @@ function topicHash(topic: string): string {
 export async function recordVideoJob(
   userId: string,
   jobId: string,
-  recipe: VideoRecipeId,
+  recipe: VideoRecipeId | "clip",
   topic: string,
 ): Promise<void> {
   const sql = await getSql();
@@ -760,6 +819,236 @@ export async function recordVideoJob(
     VALUES (${jobId}, ${userId}, ${recipe}, ${topicHash(topic)}, 'queued')
     ON CONFLICT (job_id) DO NOTHING
   `;
+}
+
+// ── Real video (clip.ts): the same record, the same daily count ─────────
+
+/**
+ * Start a clip AND record who owns it, before the id leaves the server — the same rule as
+ * createVideoJob. A clip counts against the same daily number as a kit video: one flat cap
+ * for every video BeeZilla makes (room 6615).
+ *
+ * The day's slot is RESERVED first (a "pending-…" row), then counted: two requests at once
+ * (two tabs, a double press) can't both slip under the cap, because each counts the other's
+ * reservation (DeepSeek's review). The provider job is started only with a slot in hand, and
+ * the row takes the provider's id when it answers; a refused start gives the slot back.
+ */
+export async function createClipJob(
+  userId: string,
+  ask: ClipAsk,
+  limit = videoDailyLimit(),
+): Promise<ClipStarted | ClipFailure> {
+  const sql = await getSql();
+  const slot = `pending-${randomUUID()}`;
+  await sql`
+    INSERT INTO buzzy_video_jobs (job_id, user_id, recipe, topic_sha, state, created_at, updated_at)
+    VALUES (${slot}, ${userId}, 'clip', ${topicHash(ask.scene || "(from a picture)")}, 'queued', clock_timestamp(), clock_timestamp())
+  `;
+  const release = async () => {
+    try {
+      await sql`DELETE FROM buzzy_video_jobs WHERE job_id = ${slot} AND user_id = ${userId}`;
+    } catch {
+      /* a slot left behind counts for today only */
+    }
+  };
+  // This slot's place in the day: the videos started (or reserved) before it, and itself.
+  // Counting only those, five requests at once against a cap of five all go, and the sixth
+  // waits for tomorrow, whatever order they land in.
+  const place = await sql<{ n: string }>`
+    SELECT count(*)::text AS n FROM buzzy_video_jobs j, (SELECT created_at FROM buzzy_video_jobs WHERE job_id = ${slot}) me
+    WHERE j.user_id = ${userId}
+      AND j.state <> 'failed'
+      AND j.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+      AND (j.created_at < me.created_at OR (j.created_at = me.created_at AND j.job_id <= ${slot}))
+  `;
+  if (Number(place[0]?.n ?? 0) > limit) {
+    await release();
+    return { ok: false, code: "daily_limit", error: `Today's ${limit}-video limit is used up — it resets tomorrow.` };
+  }
+  const started = await startClip(ask);
+  if (!started.ok) {
+    await release();
+    return started;
+  }
+  try {
+    await sql`UPDATE buzzy_video_jobs SET job_id = ${started.jobId}, updated_at = now() WHERE job_id = ${slot} AND user_id = ${userId}`;
+  } catch {
+    // Started (and paid for) but not on record: nobody can poll it. Say so; the provider's id
+    // goes to the server log (never the person's words) so it can be found.
+    console.error("[buzzy/clip] a started video could not be recorded:", started.providerId);
+    return { ok: false, code: "not_recorded", error: "A video was started, but BeeZilla couldn't keep track of it. Please tell us." };
+  }
+  followClipJob(userId, started.jobId);
+  return started;
+}
+
+/** One of the person's own pictures, as the first frame of a clip (null: not theirs, or not a picture). */
+export async function clipFirstFrame(userId: string, assetId: number): Promise<string | null> {
+  if (!Number.isSafeInteger(assetId) || assetId <= 0) return null;
+  const sql = await getSql();
+  const rows = await sql<{ body: Uint8Array | Buffer; content_type: string | null }>`
+    SELECT body, content_type FROM buzzy_assets WHERE user_id = ${userId} AND id = ${assetId} LIMIT 1
+  `;
+  if (!rows.length) return null;
+  return pictureDataUrl(rows[0]!.body, rows[0]!.content_type);
+}
+
+/** The job's own row: which lane it is (a kit recipe or "clip"), how it ended, and how old it is. */
+export async function videoJobRow(
+  userId: string,
+  jobId: string,
+): Promise<{ recipe: string; state: string; message: string | null; ageMs: number } | null> {
+  const sql = await getSql();
+  const rows = await sql<{ recipe: string; state: string; message: string | null; created_at: string | Date }>`
+    SELECT recipe, state, message, created_at FROM buzzy_video_jobs WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1
+  `;
+  const r = rows[0];
+  if (!r) return null;
+  const at = new Date(r.created_at as string).getTime();
+  return { recipe: r.recipe, state: r.state, message: r.message, ageMs: Number.isFinite(at) ? Date.now() - at : 0 };
+}
+
+/**
+ * One look at a real video, answered as the poll route answers (the same shape as a kit job, so
+ * Talk, the Idea Board and the Library need nothing new). When it is finished the file is kept
+ * in the Library ONCE and the row says which file it is ("asset:<id>"), so a later look (a
+ * reload, the board tomorrow) answers from that, never from the provider, whose copy expires.
+ * The server's own follower (followClipJob) and every page that asks share one look at a time.
+ */
+export interface ClipPoll {
+  status: number;
+  body: Record<string, unknown>;
+  /** The job is over (kept, or not to be had). */
+  over: boolean;
+}
+const REVIEW_NOTE = "Review before posting - this video was made with AI";
+const looking = new Map<string, Promise<ClipPoll>>();
+
+export function pollClipJob(userId: string, jobId: string): Promise<ClipPoll> {
+  const key = `${userId}\u0000${jobId}`;
+  const busy = looking.get(key);
+  if (busy) return busy;
+  const p = lookAtClip(userId, jobId).finally(() => looking.delete(key));
+  looking.set(key, p);
+  return p;
+}
+
+async function lookAtClip(userId: string, jobId: string): Promise<ClipPoll> {
+  const row = await videoJobRow(userId, jobId);
+  if (!row) return { status: 404, body: { ok: false, error: "No such video job.", code: "not_found" }, over: true };
+  const kept = /^asset:(\d{1,15})$/.exec(String(row.message ?? ""));
+  if (row.state === "done" && kept) {
+    const sql = await getSql();
+    const a = await sql<{ id: number; filename: string; bytes: number; content_type: string | null }>`
+      SELECT id, filename, bytes, content_type FROM buzzy_assets WHERE id = ${Number(kept[1])} AND user_id = ${userId} LIMIT 1`;
+    if (a.length) {
+      const f = a[0]!;
+      return {
+        status: 200,
+        over: true,
+        body: {
+          ok: true, jobId, state: "done", reviewNote: REVIEW_NOTE,
+          video: { id: Number(f.id), url: `/api/buzzy/assets/${f.id}`, name: f.filename, bytes: Number(f.bytes), type: f.content_type || "video/mp4" },
+        },
+      };
+    }
+  }
+  if (row.state === "failed" || row.state === "lost") {
+    return { status: 200, over: true, body: { ok: true, jobId, state: "failed", message: row.message || "The video didn't finish. Nothing was charged." } };
+  }
+  const providerId = providerIdOf(jobId);
+  if (!providerId) return { status: 404, body: { ok: false, error: "No such video job.", code: "not_found" }, over: true };
+  const read = await readClip(providerId);
+  if (!read.ok) {
+    // A job the provider can't find, long after it began, is gone. Anything else (a busy
+    // provider, a timeout, a region that hasn't caught up) is a pause, never the end: the
+    // video is still being made, and paid for, so it is still waited for.
+    if (read.code === "no_such_job" && row.ageMs > 15 * 60_000) {
+      const message = "The video maker has no record of this video any more. Nothing was charged.";
+      await noteVideoState(jobId, "failed", message);
+      return { status: 200, over: true, body: { ok: true, jobId, state: "failed", message } };
+    }
+    if (read.retryable || read.code === "no_such_job") {
+      return { status: 200, over: false, body: { ok: true, jobId, state: "running", message: "Still working on it…" } };
+    }
+    return { status: read.code === "not_configured" ? 503 : 502, over: false, body: { ok: false, error: read.error, code: read.code, retryable: false } };
+  }
+  if (read.state === "failed") {
+    await noteVideoState(jobId, "failed", read.message ?? null);
+    return { status: 200, over: true, body: { ok: true, jobId, state: "failed", message: read.message || "The video didn't finish." } };
+  }
+  if (read.state !== "done" || !read.contentUrl) {
+    if (row.state !== read.state) await noteVideoState(jobId, read.state, null);
+    return { status: 200, over: false, body: { ok: true, jobId, state: read.state } };
+  }
+  const got = await fetchClip(read.contentUrl);
+  if (!got.ok) {
+    if (got.retryable) return { status: 200, over: false, body: { ok: true, jobId, state: "running", message: "Almost ready…" } };
+    // Made (and paid for) but not to be had: "lost", which still counts toward the day (the
+    // provider charged for it) and is never described as uncharged.
+    await noteVideoState(jobId, "lost", got.error);
+    return { status: 200, over: true, body: { ok: true, jobId, state: "failed", message: got.error } };
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  const name = `clip-${day}-${createHash("sha256").update(jobId).digest("hex").slice(0, 8)}.mp4`;
+  const stored = await storeVideoAsset(userId, got.bytes, name, got.contentType || "video/mp4");
+  await noteVideoState(jobId, "done", `asset:${stored.id}`);
+  return {
+    status: 200,
+    over: true,
+    body: {
+      ok: true, jobId, state: "done", reviewNote: REVIEW_NOTE,
+      video: { id: stored.id, url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: got.contentType || "video/mp4" },
+    },
+  };
+}
+
+/**
+ * The server follows every real video it starts to its end and keeps the file, so it reaches
+ * the Library even when the page that asked is closed (DeepSeek's review: "close or reload the
+ * tab during the wait and the render is never downloaded"). One follower per job; every 15
+ * seconds, for up to 40 minutes. A server restart loses the followers: resumeClipJobs starts
+ * them again when the person's work is next listed.
+ */
+const followers = new Set<string>();
+export function followClipJob(userId: string, jobId: string): void {
+  if (!isClipJob(jobId) || followers.has(jobId)) return;
+  followers.add(jobId);
+  let looks = 0;
+  const next = (ms: number) => {
+    const t = setTimeout(look, ms);
+    (t as { unref?: () => void }).unref?.();
+  };
+  const look = () => {
+    looks += 1;
+    pollClipJob(userId, jobId)
+      .then((p) => {
+        if (p.over || looks >= 160) followers.delete(jobId);
+        else next(15_000);
+      })
+      .catch(() => {
+        if (looks >= 160) followers.delete(jobId);
+        else next(30_000);
+      });
+  };
+  next(20_000);
+}
+
+const resumedAt = new Map<string, number>();
+/** Start the server's follower again for the person's real videos still being made (after a restart). */
+export async function resumeClipJobs(userId: string): Promise<void> {
+  const last = resumedAt.get(userId) ?? 0;
+  if (Date.now() - last < 60_000) return;
+  if (resumedAt.size > 5000) resumedAt.clear();
+  resumedAt.set(userId, Date.now());
+  const sql = await getSql();
+  const rows = await sql<{ job_id: string }>`
+    SELECT job_id FROM buzzy_video_jobs
+    WHERE user_id = ${userId} AND recipe = 'clip' AND state IN ('queued', 'running')
+      AND job_id LIKE 'clip-%' AND created_at >= now() - interval '1 day'
+    LIMIT 20
+  `;
+  for (const r of rows) followClipJob(userId, r.job_id);
 }
 
 /** Does this user own this kit job? The only thing that makes an id pollable. */

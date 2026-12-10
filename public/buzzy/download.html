@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Download for Windows</title>
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; --bz-yellow-dim:#B8860B; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-yellow-dim:#B8860B; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     body { font-family: var(--bz-font); color:#E8E8E8; background: var(--bz-black); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }
     main { max-width: 780px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
@@ -15,7 +15,7 @@
     .dl-card .kicker { font-size:0.72rem; letter-spacing:.11em; text-transform:uppercase; color:#8A8A8A; }
     .dl-card .ver { font-size:1.35rem; font-weight:700; color:#fff; margin:0.15rem 0 0.1rem; font-variant-numeric: tabular-nums; }
     .dl-card .meta { font-size:0.82rem; color:#8A8A8A; margin-bottom:1rem; }
-    .btn { display:inline-block; background: var(--bz-yellow); color:#0A0A0A; font-weight:700; font-size:0.95rem;
+    .btn { display:inline-block; background: var(--bz-yellow); color:var(--bz-accent-ink); font-weight:700; font-size:0.95rem;
            padding:0.7rem 1.35rem; border-radius:6px; text-decoration:none; border:1px solid var(--bz-yellow); }
     .btn:hover { background:#FFD24A; }
     .btn[aria-disabled="true"] { background:#2A2A2A; border-color:#2A2A2A; color:#7A7A7A; cursor:default; }

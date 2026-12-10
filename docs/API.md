@@ -175,6 +175,58 @@ Action bus matching `PROTOCOL.md`:
 | GET | `/export` | — |
 | POST | `/reset` | — (restore seed demo) |
 
+## Quotas
+
+Two counters protect the deployment. Both are counted in the database, so the
+ceiling is the same on every instance and does not reset on a deploy.
+
+| Allowance | Default | Env var | Window |
+|---|---|---|---|
+| Ingest writes per API key | 500 | `AGENT_INGEST_PER_KEY_DAY` | UTC day, rolls at 00:00 |
+| All keyed requests, deployment-wide | 600 | `AGENT_REQUESTS_PER_MIN` | one minute |
+
+A *write* is any non-`GET`/`HEAD` call with a key (create, claim, heartbeat,
+escalate, deliver, move, `POST /v1`). Reads only count against the deployment
+window — a poller can keep polling after its write allowance is spent. A
+same-origin browser session is not counted at all: it is already gated by a
+human login.
+
+Set either var to `0` to disable that counter. A non-numeric value falls back to
+the default rather than to zero, so a typo cannot silently remove the ceiling.
+
+**Refusal** — HTTP `429`, with a `Retry-After` in seconds:
+
+```json
+{
+  "ok": false,
+  "error": "This API key has used its 500 writes for today (UTC). Reads still work; writes resume at 2026-12-02T00:00:00.000Z.",
+  "code": "quota_exceeded",
+  "scope": "key",
+  "limit": 500,
+  "used": 501,
+  "retryAfterSec": 40412
+}
+```
+
+`scope` is `key` (this key's daily ingest allowance) or `global` (the
+deployment's per-minute window) — a client should not retry a key refusal inside
+the same day. Refused requests are still counted, so a client that keeps hammering
+stays refused instead of oscillating around the limit. Headers:
+`retry-after`, `x-ratelimit-limit`, `x-ratelimit-remaining`.
+
+**Knowing your allowance before you hit it** — `GET /api/agent/me` returns the
+counters your key is spending, from the same rows the gate charges:
+
+```json
+{
+  "ok": true,
+  "quota": {
+    "perKey": { "used": 12, "limit": 500, "resetsInSec": 40412 },
+    "global": { "used": 31, "limit": 600, "resetsInSec": 42 }
+  }
+}
+```
+
 ## curl examples
 
 ```bash

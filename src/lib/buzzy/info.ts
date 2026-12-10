@@ -163,6 +163,7 @@ export async function searchKnowledge(
     SELECT key AS label, value FROM buzzy_user_memory
     WHERE user_id = ${userId}
       AND (key ILIKE ${like} OR value ILIKE ${like})
+      AND left(key, 8) <> 'profile_'
     LIMIT 6
   `;
   return [

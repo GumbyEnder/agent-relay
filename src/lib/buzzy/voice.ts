@@ -18,6 +18,8 @@
  * with modalities returns 400 "Audio output requires stream: true".
  */
 
+import { requestFailed, sendLateSystemSafely } from "./llm";
+
 const env = (key: string): string => process.env[key]?.trim() ?? "";
 
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
@@ -75,28 +77,34 @@ export async function voiceCompletion(
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   const started = Date.now();
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      modalities: ["text", "audio"],
-      audio: { voice: opts.voice || VOICE_NAME, format },
-      temperature: opts.temperature ?? 0.6,
-      max_tokens: opts.maxTokens ?? 400,
-      stream: true,
-    }),
-    signal: opts.signal,
+  // A provider that refuses a system message after the person's gets the late notes
+  // inside their message instead (llm.ts sendLateSystemSafely); the refusal arrives
+  // before any word or sound, so nothing is said twice.
+  const res = await sendLateSystemSafely({ url, model, key: API_KEY }, messages, async (sent) => {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${API_KEY}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: sent,
+        modalities: ["text", "audio"],
+        audio: { voice: opts.voice || VOICE_NAME, format },
+        temperature: opts.temperature ?? 0.6,
+        max_tokens: opts.maxTokens ?? 400,
+        stream: true,
+      }),
+      signal: opts.signal,
+    });
+    if (!r.ok || !r.body) {
+      const text = await r.text().catch(() => "");
+      throw requestFailed("Voice", r.status, text, 300);
+    }
+    return r;
   });
-
-  if (!res.ok || !res.body) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Voice request failed (${res.status}): ${text.slice(0, 300)}`);
-  }
+  if (!res.body) throw new Error(`Voice request failed (${res.status}): no body`);
 
   let text = "";
   let transcript = "";

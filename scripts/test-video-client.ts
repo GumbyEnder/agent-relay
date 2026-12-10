@@ -305,6 +305,29 @@ ok("410 file expired is a failure, not a crash", !expired.ok && expired.code ===
 const missing = await video.readVideoJob("job_nope");
 ok("an unknown job is a kit failure, not a crash", !missing.ok && missing.code === "kit_failed", missing);
 
+// CR-45 (#599): the kit takes a named board, never a palette. The brand can only
+// choose among the seven, and an account with no colour gets the kit's own default.
+console.log("the brand kit's chalkboard (CR-45):");
+ok("a red brand picks crimson", video.chalkBoardForBrand(["#c0392b"]) === "crimson");
+ok("an orange/brown brand picks clay", video.chalkBoardForBrand(["#b5651d"]) === "clay");
+ok("a green brand picks forest", video.chalkBoardForBrand(["#2e7d32"]) === "forest");
+ok("a teal brand picks lagoon", video.chalkBoardForBrand(["#00897b"]) === "lagoon");
+ok("a blue brand picks ocean", video.chalkBoardForBrand(["#1565c0"]) === "ocean");
+ok("a violet brand picks code", video.chalkBoardForBrand(["#6a1b9a"]) === "code");
+ok("a pale brand picks sky", video.chalkBoardForBrand(["#e8eef5"]) === "sky");
+ok("no colour means no choice", video.chalkBoardForBrand([]) === undefined);
+ok("junk is not a colour", video.chalkBoardForBrand(["navy", "#xyz"]) === undefined);
+const withBoard = video.kitJobBody({
+  recipe: "explain-on-a-chalkboard",
+  userId: "u1",
+  topic: "How our returns policy works",
+  board: video.chalkBoardForBrand(["#1565c0"]),
+});
+ok("the chosen board rides the job body", withBoard.ok && withBoard.body.board === "ocean", withBoard);
+const noBoard = video.kitJobBody({ recipe: "explain-on-a-chalkboard", userId: "u1", topic: "How our returns policy works" });
+ok("no brand is the kit's own default board", noBoard.ok && noBoard.body.board === "forest", noBoard);
+ok("no palette key is ever sent", withBoard.ok && !("brand" in withBoard.body) && !("colors" in withBoard.body), withBoard);
+
 server.close();
 console.log("");
 if (failures) {

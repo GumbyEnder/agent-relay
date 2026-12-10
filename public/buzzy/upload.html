@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Learn a recipe</title>
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; --bz-yellow-dim:#B8860B; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-yellow-dim:#B8860B; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     body { font-family: var(--bz-font); color:#E8E8E8; background: var(--bz-black); margin:0; line-height:1.55; }
     main { max-width: 860px; margin:0 auto; padding:2rem 1.25rem 4rem; }
@@ -21,9 +21,9 @@
     .job { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.7rem 0.85rem; border:1px solid #232323; background:var(--bz-panel); border-radius:6px; margin-bottom:0.5rem; }
     .job .t { font-size:0.92rem; color:#fff; }
     .job .m { font-size:0.73rem; color:#7A7A7A; }
-    .job button { background:var(--bz-yellow); color:#111; border:0; font-weight:700; font-size:0.78rem; padding:0.4rem 0.8rem; }
+    .job button { background:var(--bz-yellow); color:var(--bz-accent-ink); border:0; font-weight:700; font-size:0.78rem; padding:0.4rem 0.8rem; }
     .job button:disabled { opacity:0.45; cursor:default; }
-    .publish { background:var(--bz-yellow); color:#111; border:0; font-weight:700; font-size:0.95rem; padding:0.7rem 1.4rem; margin-top:1.5rem; }
+    .publish { background:var(--bz-yellow); color:var(--bz-accent-ink); border:0; font-weight:700; font-size:0.95rem; padding:0.7rem 1.4rem; margin-top:1.5rem; }
     .publish:disabled { opacity:0.5; cursor:default; }
     .msg { margin-top:1rem; font-size:0.9rem; }
     .msg.ok { color:#67D99B; } .msg.err { color:#FF8A80; }

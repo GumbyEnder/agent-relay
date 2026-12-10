@@ -1,16 +1,17 @@
 // The Idea Board's nodes, in a real browser, signed in, on a production build
 // (owner, 21 Nov 2026: "you should be able to add a node and connect nodes. But add a node
-// under more for API use and add another one for browser use. And you should be able to
+// under more for API use and add another one for browser use. (More is now the Agent panel, 5 Dec 2026.) And you should be able to
 // record yourself using the browser… via a non-residential IP, so you can see it as the AI
 // would see it").
 //
 //   A. add a node and connect nodes: a note and a skill, joined by a line; the editor stays
 //      open on a click outside it and keeps what was typed (nothing closes on an outside click)
-//   B. More: opens beside the tools; stays open on an outside click; closes with Esc, its
-//      Close, or a choice; M opens it
-//   C. API use: set up, Try it (the answer, a key kept out), joined to a step, saved to the
+//   B. The Agent panel (API skill and Browser skill live there now, the old More list is gone):
+//      opens beside the tools; stays open on an outside click; closes with Esc, its X, the
+//      group button again, or a choice; B takes up the browser tool without opening it
+//   C. API skill: set up, Try it (the answer, a key kept out), joined to a step, saved to the
 //      account without the key
-//   D. Browser use: Record in a server browser, steps in words, a password never written down,
+//   D. Browser skill: Record in a server browser, steps in words, a password never written down,
 //      Watch it run, closing closes the browser, the time is counted
 //   E. refusals: not signed in, from another site, in Lockdown
 //
@@ -122,7 +123,8 @@ const cardBox = (sel) => page.locator(sel).first().boundingBox();
 
 // ── A. add a node and connect nodes ───────────────────────────────────────
 console.log("\nA. Adding and connecting nodes");
-await page.locator('.wb-tool[data-tool="note"]').click();
+await page.locator('.wb-tool[data-group="chat"]').click();            // opens the Chat and writing panel
+await page.locator('.wb-fly-item[data-tool="note"]').click();         // choosing closes the panel so the board click lands clear of it
 await page.mouse.click(canvasBox.x + 220, canvasBox.y + 140);
 await page.waitForSelector(".wb-editor");
 await page.locator(".wb-editor .wb-ed-title").fill("Parameters");
@@ -132,7 +134,8 @@ await page.waitForTimeout(250);
 check("the editor stays open on a click outside it", await page.locator(".wb-editor").count() === 1);
 check("…and keeps what was typed", await page.locator(".wb-editor .wb-ed-body").inputValue() === "city = Paris");
 await page.locator(".wb-editor button[type=submit]").click();
-await page.locator('.wb-tool[data-tool="skill"]').click();
+await page.locator('.wb-tool[data-group="agent"]').click();            // the Agent panel opens
+await page.locator('.wb-fly-item[data-tool="skill"]').click();        // choosing closes it and takes up Skill
 await page.mouse.click(canvasBox.x + 900, canvasBox.y + 140);
 await page.waitForSelector(".wb-editor");
 await page.locator(".wb-editor .wb-ed-title").fill("Look up weather");
@@ -152,33 +155,38 @@ async function connect(fromSel, toSel) {
 await connect('.wb-card[aria-label^="Note"]', '.wb-card[aria-label^="Skill"]');
 check("dragging a card's dot onto another joins them, and BeeZilla is told", /Into the step “Look up weather”:\n- Note — Parameters: city = Paris/.test(await instructions()), await instructions());
 
-// ── B. More ───────────────────────────────────────────────────────────────
-console.log("\nB. More");
-await page.locator(".wb-more-btn").click();
-check("More opens a list beside the tools", await page.locator(".wb-more").isVisible());
-const items = await page.locator(".wb-more-item strong").allInnerTexts();
-check("the list holds API use and Browser use", items.join() === "API use,Browser use", items.join());
-await page.mouse.click(canvasBox.x + 600, canvasBox.y + 450);
-check("a click outside does not close it", await page.locator(".wb-more").isVisible());
-await page.keyboard.press("Escape");
-check("Esc closes it", !(await page.locator(".wb-more").isVisible()));
-await page.locator(".wb-more-btn").click();
-await page.locator(".wb-more-x").click();
-check("its Close closes it", !(await page.locator(".wb-more").isVisible()));
+// ── B. The Agent panel ────────────────────────────────────────────────────
+console.log("\nB. The Agent panel");
+await page.locator('.wb-tool[data-group="agent"]').click();
+check("pressing Agent opens a panel beside the tools", await page.locator(".wb-fly").isVisible());
+check("the panel is named for a screen reader", /Agent tools/.test(await page.locator(".wb-fly").getAttribute("aria-label")));
+const items = await page.locator(".wb-fly-item strong").allInnerTexts();
+check("the panel holds Browser skill and API skill", items.includes("Browser skill") && items.includes("API skill"), items.join());
+// a click elsewhere (not on the board, not on the panel) does not close it
 await page.locator("body").click({ position: { x: 5, y: 5 } });
-await page.locator(".wb-canvas").focus();
-await page.keyboard.press("m");
-check("the M key opens it", await page.locator(".wb-more").isVisible());
+check("a click outside does not close it", await page.locator(".wb-fly").isVisible());
 await page.keyboard.press("Escape");
-check("the tool is named for a screen reader", /More nodes/.test(await page.locator(".wb-more-btn").getAttribute("aria-label")));
+check("Esc closes it", !(await page.locator(".wb-fly").isVisible()));
+await page.locator('.wb-tool[data-group="agent"]').click();
+await page.locator(".wb-fly-x").click();
+check("its X closes it", !(await page.locator(".wb-fly").isVisible()));
+await page.locator('.wb-tool[data-group="agent"]').click();
+await page.locator('.wb-tool[data-group="agent"]').click();
+check("pressing the group button again closes it", !(await page.locator(".wb-fly").isVisible()));
+await page.locator(".wb-canvas").focus();
+await page.keyboard.press("b");
+check("the B key takes up the browser tool without opening the panel", !(await page.locator(".wb-fly").isVisible()));
+await page.keyboard.press("Escape");
+check("the group button is named for a screen reader", /Agent/.test(await page.locator('.wb-tool[data-group="agent"]').getAttribute("aria-label")));
 
-// ── C. API use ────────────────────────────────────────────────────────────
-console.log("\nC. API use");
-await page.locator(".wb-more-btn").click();
-await page.locator('.wb-more-item[data-node="api"]').click();
+// ── C. API skill ──────────────────────────────────────────────────────────
+console.log("\nC. API skill");
+await page.locator('.wb-tool[data-group="agent"]').click();
+await page.locator('.wb-fly-item[data-tool="api"]').click();
+await page.mouse.click(canvasBox.x + 500, canvasBox.y + 440);         // the next click on empty board puts the card there
 await page.waitForSelector(".wb-nwin-api");
-check("choosing API use adds a card and opens its window", await page.locator('.wb-card.wb-k-api').count() === 1 && await page.locator(".wb-nwin-api").isVisible());
-check("the More list closes on a choice", !(await page.locator(".wb-more").isVisible()));
+check("choosing API skill adds a card and opens its window", await page.locator('.wb-card.wb-k-api').count() === 1 && await page.locator(".wb-nwin-api").isVisible());
+check("the Agent panel closes on a choice", !(await page.locator(".wb-fly").isVisible()));
 await page.locator(".wb-nwin-api .wb-nf-input").first().fill("Weather lookup");
 await page.locator(".wb-nwin-api .wb-nf-url").fill(`${apiBase}/weather?city=Paris&api_key=${SECRET}`);
 await page.locator(".wb-nwin-api .wb-nf-url").blur();
@@ -207,17 +215,20 @@ check("…and the key is nowhere in it", !saved.includes(SECRET), "the key reach
 check("…nor in this browser's copy", !(await page.evaluate(() => Object.keys(localStorage).map((k) => localStorage.getItem(k)).join("\n"))).includes("SECRETKEY"));
 await page.screenshot({ path: process.env.BZ_PROBE_SHOTS ? `${process.env.BZ_PROBE_SHOTS}/api-node.png` : undefined }).catch(() => {});
 
-// ── D. Browser use ────────────────────────────────────────────────────────
+// ── D. Browser skill ──────────────────────────────────────────────────────
 if (browserOn) {
-  console.log("\nD. Browser use");
-  await page.locator(".wb-more-btn").click();
-  await page.locator('.wb-more-item[data-node="browser"]').click();
+  console.log("\nD. Browser skill");
+  await page.locator('.wb-tool[data-group="agent"]').click();
+  await page.locator('.wb-fly-item[data-tool="browser"]').click();
+  await page.mouse.click(canvasBox.x + 700, canvasBox.y + 440);       // the next click on empty board puts the card there
   await page.waitForSelector(".wb-nwin-browser");
-  check("choosing Browser use adds a card and opens its window", await page.locator(".wb-card.wb-k-browser").count() === 1);
+  check("choosing Browser skill adds a card and opens its window", await page.locator(".wb-card.wb-k-browser").count() === 1);
   const intro = await page.locator(".wb-nw-where").innerText();
   check("before anything starts it says the browser is on a server, not this computer", /on a server, not on this computer/.test(intro), intro);
   const win0 = await page.locator(".wb-nwin-browser").boundingBox();
   check("the window is big enough to use a page in (picture at least 600 px wide)", win0.width >= 760, String(win0.width));
+  // A new browser node starts on "Do this" (the globe, 2026-11-23); recording is the other tab.
+  await page.locator(".wb-nw-tab", { hasText: "Follow a recording" }).click();
   await page.locator(".wb-nw-rec").click();
   await page.waitForFunction(() => { const c = document.querySelector(".wb-nw-canvas"); return c && getComputedStyle(c).visibility === "visible"; }, null, { timeout: 40000 });
   const whereText = await page.locator(".wb-nw-where").innerText();
@@ -236,7 +247,7 @@ if (browserOn) {
   await page.keyboard.type("hunter22", { delay: 30 });
   await page.mouse.click(...at(100, 350));                            // Say hello
   await page.waitForTimeout(1500);
-  const steps = await page.locator(".wb-nw-step").allInnerTexts();
+  const steps = await page.locator(".wb-nw-steps:not(.wb-nw-acts) .wb-nw-step").allInnerTexts();
   const flat = steps.map((t) => t.replace(/\s+/g, " ")).join(" | ");
   check("every move is a step in words", steps.length === 4 && /Go to 127\.0\.0\.1/.test(flat) && /Type into “Your name” “Ada”/.test(flat) && /Click the button “Say hello”/.test(flat), flat);
   check("a password is a step, passed on, never written down", /Type your own password or code into “Password” \(not recorded\)/.test(flat) && !flat.includes("hunter22"), flat);
@@ -244,11 +255,11 @@ if (browserOn) {
   await page.waitForTimeout(700);
   const bCard = await page.locator(".wb-card.wb-k-browser").innerText();
   check("the card shows what was recorded", /4 steps recorded/.test(bCard), bCard);
-  await page.locator(".wb-nw-play").click();
+  await page.locator(".wb-nw-runbtn").click();                        // Run the recording
   await page.waitForSelector(".wb-nw-runok, .wb-nw-runbad", { timeout: 45000 });
   const run = await page.locator(".wb-nw-run").innerText();
   check("Watch it run plays the steps and lands where it did, with the typed name", /It worked/.test(run) && /Hello Ada/.test(run), run);
-  check("…and says a password was left for the person", /left for you|enter this yourself/.test(run + (await page.locator(".wb-nw-steps").innerText())), run);
+  check("…and says a password was left for the person", /left for you|enter this yourself/.test(run + (await page.locator(".wb-nw-steps:not(.wb-nw-acts)").innerText())), run);
   const win1 = await page.locator(".wb-nwin-browser").boundingBox();
   // Resize by the left edge.
   const edge = await page.locator(".wb-nwin-browser .wb-rs-l").boundingBox();
@@ -265,17 +276,17 @@ if (browserOn) {
   check("the seconds it was open are counted against the plan", after.secondsLeft < info.secondsLeft, `${info.secondsLeft} → ${after.secondsLeft}`);
   await connect(".wb-card.wb-k-browser", '.wb-card[aria-label^="Skill"]');
   const told2 = await instructions();
-  check("joined to a step, BeeZilla is told the steps, in words", /Browser job the owner recorded/.test(told2) && /Type “Ada” into “Your name”/.test(told2) && /Click the button “Say hello”/.test(told2), told2);
+  check("joined to a step, BeeZilla is told the steps, in words", /Browser node \(the globe\)/.test(told2) && /It follows their recording exactly/.test(told2) && /Type “Ada” into “Your name”/.test(told2) && /Click the button “Say hello”/.test(told2), told2);
   check("…with the password step as the person's own", /Type your own password or code into “Password”/.test(told2) && !told2.includes("hunter22"));
-  check("…and how the last play went", /Last played .*it worked/.test(told2), told2);
+  check("…and how the last run went", /Last run .*it worked/.test(told2), told2);
   await page.waitForTimeout(2200);
   const saved2 = await (await fetch(`${ORIGIN}/api/buzzy/whiteboards/talk`, { headers: authHeaders })).text();
   check("the recording is saved to the account, without the password", /"kind":"browser"/.test(saved2) && /Ada/.test(saved2) && !saved2.includes("hunter22"));
   // Opened again: the saved recording shows at once, and Watch it run opens a browser by itself.
   await page.locator(".wb-card.wb-k-browser .wb-nd-btn").click();
   await page.waitForSelector(".wb-nwin-browser");
-  check("opened again, the recording is still there", (await page.locator(".wb-nw-step").count()) === 4);
-  await page.locator(".wb-nw-play").click();
+  check("opened again, the recording is still there", (await page.locator(".wb-nw-steps:not(.wb-nw-acts) .wb-nw-step").count()) === 4);
+  await page.locator(".wb-nw-runbtn").click();
   await page.waitForSelector(".wb-nw-runok, .wb-nw-runbad", { timeout: 60000 });
   check("Watch it run works from a closed browser too", /It worked/.test(await page.locator(".wb-nw-run").innerText()));
   await page.keyboard.press("Escape");                                // focus is in the window, not the page

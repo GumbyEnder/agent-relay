@@ -1,0 +1,74 @@
+/* Shared BeeZilla controls. Privacy modes and brain branch shapes keep their colours. */
+:root {
+  color-scheme: dark;
+  --bz-accent: #ffc107;
+  --bz-accent-ink: #141414;
+  --bzag-hi: color-mix(in srgb, var(--bz-accent) 72%, white);
+  --bzag-hi-ink: #141414;
+  --bz-accent-soft: color-mix(in srgb, var(--bz-accent) 16%, transparent);
+  --bz-yellow: var(--bz-accent) !important;
+  --ob-yellow: var(--bz-accent) !important;
+  --cm: var(--bz-accent) !important;
+  --cm-text: var(--bzag-text, var(--bz-accent)) !important;
+  --cm-soft: color-mix(in srgb, var(--bz-accent) 12%, #101010) !important;
+}
+:root[data-theme="light"] { color-scheme: light; }
+html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto; }
+@media (forced-colors: active) { html, body, body * { scrollbar-color: auto; } }
+/* Buttons and explicit button-like links; document links and canvas shapes remain untouched. */
+:where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
+  a[class*="btn"], a[class*="button"], a[class*="chip"], select) {
+  --bz-tip: .7em;
+  --bz-control-padding: .6em;
+  clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  border-radius: 0 !important;
+}
+:where(button:has(> svg:only-child), button:has(> img:only-child),
+  button[aria-label*="Close"], button[aria-label*="close"],
+  button[aria-label*="Zoom"], button[aria-label*="zoom"],
+  .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear, .wb-tool, .wb-zoom button, #toolbar .tool) {
+  clip-path: polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%) !important;
+}
+/* The phone Talk button hides its label with font-size: 0, so em-based points
+   would collapse to zero there. Keep the original fixed 14px/10px tips. */
+.talk-btn { --bz-tip: 14px; --bz-control-padding: .6rem; }
+@media (max-width: 640px) {
+  .talk-btn { --bz-tip: 10px; }
+  /* The label is hidden on phones. Keep the remaining icon square and hexagonal,
+     including in the header copied onto other pages. */
+  #micBtn.talk-btn {
+    width: 2.9rem; min-width: 2.9rem; max-width: 2.9rem;
+    height: 2.9rem !important; min-height: 2.9rem !important; max-height: 2.9rem;
+    padding-inline: 0 !important; justify-content: center; gap: 0;
+    clip-path: polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%) !important;
+  }
+}
+
+/* Labels start beyond the points; regular icon hexagons and tabs keep their size. */
+:where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
+  a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
+  :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
+  [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
+  .wb-tool, .wb-zoom button, #toolbar .tool, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
+  [role="tab"], .bz-tabs > button, .bz-places > button) {
+  padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) !important;
+}
+
+/* The agents strip's plus is a face-sized ring in the faces' column, not a labelled button: no
+   points and no label padding, or it sits off to the right of the faces and its ring is cut
+   (owner, 2026-12-02: "Plus for add an agent is misaligned with the rest"). */
+#bzAgents .bzag-add { clip-path: none !important; }
+
+/* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
+   Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
+  clip-path: none !important;
+}
+
+/* A computed border opts a shaped control into a complete inset outline. */
+[data-bz-outline] { isolation: isolate !important; background: var(--bz-outline-stroke) !important; }
+[data-bz-outline]::before {
+  content: ""; position: absolute; inset: 1.5px; z-index: -1;
+  pointer-events: none; background: var(--bz-outline-image), linear-gradient(var(--bz-outline-fill), var(--bz-outline-fill)), var(--bz-outline-underlay); clip-path: inherit;
+}
+@media (forced-colors: active) { [data-bz-outline]::before { background: Canvas; } }

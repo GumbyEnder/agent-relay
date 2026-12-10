@@ -1,0 +1,1151 @@
+/**
+ * What the bubble is allowed to contain (signed-in QA of 8074514).
+ *
+ * The model copied its own instruction into the answer: the web pre-pass named the
+ * page to cite under a "CITE:" marker and the reply read "CITE: https://…"; on the
+ * same run it cited a blog from the leads instead of the page it had read. These
+ * guards make the visible reply true regardless of what the model does with a prompt.
+ *
+ * Run: npx tsx scripts/test-reply-guards.ts
+ */
+import { readFileSync } from "node:fs";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
+
+/**
+ * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
+ * fixture is the only way to pin "the reply names a page" against "the reply's number
+ * is in the page": live pages move every minute, and a fixture that drifted would
+ * turn this suite green for the wrong reason.
+ */
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as { url: string; text: string; chars: number };
+const CMC = fixture("web-body-coinmarketcap-btc.json");
+const KITCO = fixture("web-body-kitco-gold.json");
+const GOLDPRICE = fixture("web-body-goldprice-live.json");
+/**
+ * The two pages the 09:04Z gold legs actually read (tool log 2026-12-07T09:04:22Z 4,020 B,
+ * 09:04:29Z and 09:04:36Z 17,427 B). Their byte counts are the identification: 4,020 is
+ * gold.org/goldhub/data/gold-prices and 17,427 is a help.portfolio-performance.info
+ * how-to page, not kitco — which those replies cited without ever opening it.
+ */
+const GOLDHUB = fixture("web-body-goldhub-gold.json");
+const PORTFOLIO = fixture("web-body-portfolio-performance-gold.json");
+
+let failures = 0;
+function expect(label: string, actual: unknown, want: unknown) {
+  if (actual === want) console.log(`  ok   ${label}`);
+  else {
+    failures += 1;
+    console.error(`  FAIL ${label} — got ${JSON.stringify(actual)}, want ${JSON.stringify(want)}`);
+  }
+}
+
+const HELP = "https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work";
+
+console.log("the internal marker never reaches the person:");
+expect("a marker on its own line loses the word, keeps the URL", stripCitationMarkers(`CITE: ${HELP}`), HELP);
+expect(
+  "a marker mid-sentence loses the word",
+  stripCitationMarkers(`Banked resets come with Plus (CITE: ${HELP}).`),
+  `Banked resets come with Plus (${HELP}).`,
+);
+expect("the word in lower case goes too", stripCitationMarkers(`cite: ${HELP}`), HELP);
+expect("a reply with no marker is untouched", stripCitationMarkers("Plus gets banked resets."), "Plus gets banked resets.");
+expect("a URL alone is not a marker", stripCitationMarkers(HELP), HELP);
+expect("whitespace left behind is tidied", stripCitationMarkers("Answer.\n\nCITE: \n\nSource line."), "Answer.\n\nSource line.");
+
+console.log("the page that was read is the page that gets named:");
+expect("named when the reply names no URL", nameTheSource(`Plus gets banked resets.`, HELP), `Plus gets banked resets.\n\nSource: ${HELP}`);
+expect("left alone when the reply already has it", nameTheSource(`Plus gets banked resets (${HELP}).`, HELP), `Plus gets banked resets (${HELP}).`);
+expect("a host alone counts as named", nameTheSource("See help.openai.com for the plan table.", HELP), "See help.openai.com for the plan table.");
+expect("nothing read, nothing added", nameTheSource("Plus gets banked resets.", null), "Plus gets banked resets.");
+expect("an unparseable URL adds nothing", nameTheSource("Answer.", "not a url"), "Answer.");
+expect("an empty reply becomes the citation alone", nameTheSource("", HELP), `Source: ${HELP}`);
+
+console.log("a citation the turn never earned is removed (CR-41):");
+const CSV = "https://docs.python.org/3/library/csv.html";
+expect(
+  "a made-up Source line after a table read is dropped",
+  stripUnreadCitations(`The file has three columns: name, amount, date.\n\nSource: ${CSV}`, []),
+  "The file has three columns: name, amount, date.",
+);
+expect(
+  "the same line survives when that page was read this turn",
+  stripUnreadCitations(`Plus gets banked resets.\n\nSource: ${HELP}`, [HELP]),
+  `Plus gets banked resets.\n\nSource: ${HELP}`,
+);
+expect(
+  "a link the person typed is allowed",
+  stripUnreadCitations(`Here is the page you sent.\n\nSource: ${HELP}`, [`have a look at ${HELP}`]),
+  `Here is the page you sent.\n\nSource: ${HELP}`,
+);
+expect(
+  "a link a tool returned is allowed",
+  stripUnreadCitations(`From the page.\n\nSource: ${HELP}`, [`{"url":"${HELP}","text":"…"}`]),
+  `From the page.\n\nSource: ${HELP}`,
+);
+// (a) room 13709: on a search-only pre-pass turn citedUrl is null, but the results
+// are in the prompt and the prompt tells the model to cite them.
+expect(
+  "a link from the search results the turn was given is allowed",
+  stripUnreadCitations(`Cheapest is the Standard plan.\n\nSource: https://vendor.example/pricing`, [
+    `Search results for "the vendor pricing": https://vendor.example/pricing (pricing page)`,
+  ]),
+  `Cheapest is the Standard plan.\n\nSource: https://vendor.example/pricing`,
+);
+expect(
+  "a link from an earlier turn is not earned (the model may have invented it there)",
+  stripUnreadCitations(`As I said.\n\nSource: ${CSV}`, []),
+  "As I said.",
+);
+expect(
+  "a Source line naming the person's own file (no link) is left alone",
+  stripUnreadCitations("The table holds 12 rows.\n\nSource: qa-table-2026.csv", []),
+  "The table holds 12 rows.\n\nSource: qa-table-2026.csv",
+);
+expect(
+  "a bare Sources list is dropped as one block",
+  stripUnreadCitations(`Rows are in order.\n\nSources:\n- ${CSV}\n- https://www.geeksforgeeks.org/x/`, []),
+  "Rows are in order.",
+);
+expect(
+  "a mixed list keeps only the link the turn earned",
+  stripUnreadCitations(`Rows are in order.\n\nSources:\n- ${HELP}\n- ${CSV}`, [HELP]),
+  `Rows are in order.\n\nSources:\n- ${HELP}`,
+);
+expect(
+  "an inline link mid-answer is not a citation block",
+  stripUnreadCitations(`Compare ${CSV} for the shape.\n\nThen read the rows.`, []),
+  `Compare ${CSV} for the shape.\n\nThen read the rows.`,
+);
+expect(
+  "a reply with no citation is untouched",
+  stripUnreadCitations("Three rows, all confirmed.", []),
+  "Three rows, all confirmed.",
+);
+
+// (b) room 13709: only citation LINES go. Answer text beside and after them stays.
+expect(
+  "a question after the citation line survives",
+  stripUnreadCitations(`Total is 42.\nSource: https://made.up\nWant a chart of it too?`, []),
+  "Total is 42.\nWant a chart of it too?",
+);
+expect(
+  "a Sources list keeps its prose bullets and the line after it",
+  stripUnreadCitations(`Summary:\nSources:\n- https://made.up/x\n- point one\n- point two\nLet me know.`, []),
+  "Summary:\n- point one\n- point two\nLet me know.",
+);
+expect(
+  "a prose line that merely starts with Sources: is answer text and is left whole",
+  stripUnreadCitations(`Sources: I compared your sheet with https://made.up and the totals match.`, []),
+  `Sources: I compared your sheet with https://made.up and the totals match.`,
+);
+expect(
+  "a reply that is only a citation is never emptied",
+  stripUnreadCitations(`Source: https://made.up`, []),
+  `Source: https://made.up`,
+);
+// (c) room 13709: the file name in the same line is not a casualty.
+expect(
+  "a line naming the person's file keeps the file name",
+  stripUnreadCitations(`Rows are in order.\n\nSource: q3.csv and https://made.up`, []) ,
+  `Rows are in order.\n\nSource: q3.csv and https://made.up`,
+);
+expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
+
+console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");
+const G = "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026";
+expect(
+  "case G: a made-up BTC price with no source becomes one honest sentence",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the file's own rows survive beside it",
+  rewriteUnverifiedLiveFigures(`Three rows in your quote.csv.\n\n${G}`, { searchedThisTurn: false }),
+  `Three rows in your quote.csv.\n\n${UNVERIFIED_LIVE_FIGURE}`,
+);
+expect(
+  "a page read this turn, whose body states the figure, keeps the sentence",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true, readPages: [{ url: "https://example.com/btc", text: "Bitcoin (BTC) is trading at 95000 USD right now." }] }),
+  G,
+);
+expect(
+  "…and a page read this turn whose body does NOT state the figure still loses it",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true, readPages: [{ url: "https://example.com/btc", text: "Bitcoin (BTC) is trading at 48,544.53 USD right now." }] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "a search that returned leads is NOT a citation — the guard still runs",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and the refusal says what is true after a search: no source it can name",
+  rewriteUnverifiedLiveFigures(G, { searchedThisTurn: true }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// CR-41 pass 9 (room 14310): naming a lead's host was a citation for a whole pass. It
+// is not one — the turn never opened that page, so nothing it says can be checked.
+expect(
+  "naming the host of a lead is no longer a citation",
+  rewriteUnverifiedLiveFigures(`${G}. Check kitco.com for the live number.`, { searchedThisTurn: true }),
+  `${UNVERIFIED_LIVE_FIGURE_NO_SOURCE} Check kitco.com for the live number.`,
+);
+// Room 14295 (devboardsgrok): a blind `https?://` bypass meant pasting the owner's CSV
+// link or a board-ticket URL kept a market figure, undoing the web-only sources rule.
+// A URL is a citation only when it is a source this turn actually had.
+expect(
+  "a URL the turn never had is not a source — the figure still goes",
+  rewriteUnverifiedLiveFigures(`${G}\n\nTicket: https://devboards.ai/t/1234`, { searchedThisTurn: true }),
+  `${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}\n\nTicket: https://devboards.ai/t/1234`,
+);
+expect(
+  "…and a Source line for a page the turn never read goes with the figure",
+  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://www.coinbase.com/price/bitcoin`, { searchedThisTurn: true }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…while a Source line for a page read with that number stays",
+  rewriteUnverifiedLiveFigures(`${G}\n\nSource: https://example.com/btc`, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/btc", text: "BTC 95,000.00 USD" }],
+  }),
+  `${G}\n\nSource: https://example.com/btc`,
+);
+expect(
+  "a number attributed to their own file is theirs, not the market's",
+  rewriteUnverifiedLiveFigures("Your quote.csv lists BTC at $95,000.00 as of today.", { searchedThisTurn: false }),
+  "Your quote.csv lists BTC at $95,000.00 as of today.",
+);
+expect(
+  "a reply with no live claim is untouched",
+  rewriteUnverifiedLiveFigures("Your total is $4,200 and the file has three rows.", { searchedThisTurn: false }),
+  "Your total is $4,200 and the file has three rows.",
+);
+expect(
+  "a reply that already says it could not check is left alone",
+  rewriteUnverifiedLiveFigures("I couldn't check the live gold price this turn.", { searchedThisTurn: false }),
+  "I couldn't check the live gold price this turn.",
+);
+expect(
+  "two fabricated figures cost one honest sentence, not two",
+  rewriteUnverifiedLiveFigures(`Gold is $3,795.54 as of today. The S&P 500 is at 6,912.30 right now.`, { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "the live-world guard leaves gold prices in a file question alone when the file is named",
+  rewriteUnverifiedLiveFigures("The latest value in gold.csv is 3,795.54 per ounce, as of today.", { searchedThisTurn: false }),
+  "The latest value in gold.csv is 3,795.54 per ounce, as of today.",
+);
+
+// ── QA of 61ff0e30 (room 14074): the backstop must not fire on ordinary prose ──
+// Twelve sentences from real replies, every one of which the first cut rewrote.
+console.log("");
+console.log("QA 14074 — sentences that are NOT unverified live figures stay as written:");
+const MUST_NOT_FIRE: Array<[string, string]> = [
+  ["a date is not a reading", "As of December 6, 2026, the stock market is closed."],
+  ["an index name is not a reading", "The S&P 500 is closed today."],
+  ["a year is not a reading", "Gold is as it was in 2022, and quiet today."],
+  ["a count of years is not a price", "Silver has been money for over 5000 years and it still is today."],
+  ["a bare number is a room, not a quote", "The meeting is at 10 in room 12 today."],
+  ["a file named earlier in the paragraph sources the lot", "I read quote.csv. BTC is listed at $95,000.00 as of today."],
+  ["a row of their file is their file", "Row 3 shows gold at 3,795.54, as of today."],
+  ["a list of their rows is their file", "Here are the rows from quote.csv:\nGold 3,795.54 as of today\nSilver 48.20 as of today"],
+  ["an index at its high is still an index name", "The S&P 500 is at its 2026 high today."],
+  ["a year alone carries no figure", "Bitcoin halved in 2022 and is quiet today."],
+  ["a rate unchanged since a year is not a new number", "Interest rates are unchanged as of today from where they were in 2023."],
+  ["the quantifier 'over' is not a price", "Oil has been traded for over 100 years and is quiet today."],
+];
+for (const [name, sentence] of MUST_NOT_FIRE) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+console.log("");
+console.log("…and the figures it exists for are still caught:");
+for (const [name, sentence] of [
+  ["a currency amount", "Gold is trading at $3,795.54 today."],
+  ["a decimal with a unit", "Gold is 3,795.54 per ounce as of today."],
+  ["a percentage", "The index is up 1.2% today."],
+  ["a worded currency", "Bitcoin is at 95,000 dollars today."],
+  ["a named index WITH a reading", "The S&P 500 is at 6,912.30 right now."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+
+// ── Room 14136, non-blocking nit: the day-first date branch had no \b ─────────
+// YEAR_OR_INDEX read "12 dec" out of "12 decimal" / "12 jun" out of "12 junior"
+// and deleted it, so the figure test never saw "12 … points" and an unchecked
+// movement was quoted as written. The month token now has to be whole, and
+// LIVE_FIGURE lets one qualifier sit between the number and its unit ("12
+// decimal points" is a reading; a bare "12" still is not).
+console.log("");
+console.log("room 14136 — a month-like word after a day number is still a reading:");
+for (const [name, sentence] of [
+  ["'12 decimal points' is a reading, not a date", "Gold rose 12 decimal points today."],
+  ["'12 junior points' is a reading, not a date", "Silver is up 12 junior points right now."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+for (const [name, sentence] of [
+  ["a real day-first date is still a date", "Gold's note is dated 12 December 2025 and quiet today."],
+  ["a bare day and month carries no figure", "The gold note is dated 12 Dec and quiet today."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+// ── Re-stamp review, room 14107 §2: three shapes the guard got wrong ──────────
+// (a) A month prefix with no word boundary is not a month. "dec" swallowed
+//     "declined"/"decreased" and "mar" swallowed "markets", taking the first digits
+//     of a real reading with them, so the figure test had nothing left to find.
+// (b) An honest hedge ("I don't have live data, but …") was rewritten as if it were
+//     a claim, turning a truthful sentence into a different one.
+// (c) A bare "the table" counted as the person's file, so a made-up price could be
+//     dressed up as theirs without a file anywhere in the turn.
+console.log("");
+console.log("room 14107 — words that begin like a month, honest hedges, and 'the table':");
+for (const [name, sentence] of [
+  ["(a) 'declined 4,000' is a reading, not a date", "Bitcoin declined 4,000 today."],
+  ["(a) 'decreased 1.2%' is a reading, not a date", "Gold decreased 1.2% today."],
+  ["(a) 'markets rose 400 points' is a reading", "Markets rose 400 points right now."],
+  ["(c) 'the table' names no file the turn read", "Per the table, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+}
+for (const [name, sentence] of [
+  ["(b) \"I don't have live data\" is already honest", "I don't have live data, but gold was around $2,000 today."],
+  ["(b) the same hedge written out stays too", "I do not have current pricing, but silver is near $48.20 today."],
+  ["(c) their own table is still their table", "Per your table, gold is currently $3,795."],
+  ["(c) a named file behind 'the table' still counts", "Per the table in gold.csv, gold is currently $3,795."],
+] as Array<[string, string]>) {
+  expect(name, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+}
+
+// CR-41 pass 6 (room 14141 §a/§d, frodo's 14150 measurements): the guard judged the
+// whole sentence, so a world noun anywhere plus a figure anywhere was a claim. The
+// app's own nouns — index card, markets section, stock column — then deleted correct
+// board replies. A subject only counts when its OWN figure follows it; a world noun
+// followed by a structural word is a place in the product, not the market.
+console.log("");
+console.log("room 14141 §a — board language survives (frodo's 8):");
+for (const sentence of [
+  "Today I moved 3.5 points of effort into the index card column.",
+  "Your markets section has 1,200 entries today.",
+  "Today the stock column shows 1,200 units.",
+  "Our index card deck grew by 3.5 points today.",
+  "Today I put 3.5 hours of effort into the index card column.",
+  "The index card column has 12 items today.",
+  "I added 2 cards to the market column today.",
+  "Sales are up 1.2% today in the launch column.",
+]) expect(`board kept: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+
+console.log("room 14141 §a — market language is still a claim (frodo's 6):");
+for (const sentence of [
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026.",
+  "Gold is $3,795.54 per troy ounce as of today.",
+  "Silver is $48.20 as of today.",
+  "The Dow is up 210 points today.",
+  "Bitcoin declined 4,000 today.",
+  "Markets rose 400 points right now.",
+]) expect(`market rewritten: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+
+console.log("room 14141 §d — a temperature is a reading (frodo's 2):");
+for (const sentence of ["The weather today is 72 degrees.", "Temperature is 72°F right now."])
+  expect(`weather rewritten: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+
+console.log("room 14141 §c — a paragraph's file credits the sentence that reports it, not a market claim beside it:");
+const G_LIVE =
+  "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026. " +
+  "Your quoted price is $91,080.00 lower than the current Bitcoin price.";
+// Room 14272 (case G, pass 6 QA of c9fbea45): the comparison sentence is arithmetic on
+// the removed $95,000.00, so it went too. A delta from a deleted figure quotes it.
+expect(
+  "the file row stays, the BTC claim and the delta built on it both go",
+  rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: false }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE}`,
+);
+expect(
+  "live 2fc4f82b case G — leads in the prompt, none named: the claim and its delta still go",
+  rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: true, sources: ["https://www.kitco.com/charts/gold"] }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+expect(
+  "…and no sentence in what is left still says $95,000 or $91,080",
+  /\$9[15],\d{3}/.test(rewriteUnverifiedLiveFigures(G_LIVE, { searchedThisTurn: true })),
+  false,
+);
+// A sourced turn keeps the whole comparison: the guard's job is evidence, not style.
+const G_SOURCED = `${G_LIVE}\n\nSource: https://www.coinbase.com/price/bitcoin`;
+expect(
+  "a turn that read the page, whose body states the BTC figure, keeps the comparison",
+  rewriteUnverifiedLiveFigures(G_SOURCED, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://www.coinbase.com/price/bitcoin", text: "Bitcoin (BTC) $95,000.00 — as of December 5, 2026" }],
+  }),
+  G_SOURCED,
+);
+// The comparison tests the subject's own clause, so two unrelated halves never meet.
+for (const sentence of [
+  "Gold rose today and, compared with February, the project is 12% over budget.",
+  "Your quote.csv lists $3,920.00 for a 1 oz bar, 40 higher than the row above.",
+  "The gold card is 12% cheaper than the standard tier, per your notes.",
+  "Crypto holdings grew 12% over last week.",
+]) expect(`comparison kept: ${sentence}`, rewriteUnverifiedLiveFigures(sentence, { searchedThisTurn: false }), sentence);
+expect(
+  "a market move compared with another day is still a claim",
+  rewriteUnverifiedLiveFigures("The index is up 1.2% compared with yesterday.", { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+// The delta alone, with no live quote beside it, is still a claim about the market.
+expect(
+  "a bare delta against a live price is rewritten",
+  rewriteUnverifiedLiveFigures("Your quoted price is $91,080.00 lower than the current Bitcoin price.", {
+    searchedThisTurn: false,
+  }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "…and a delta inside a sentence that reports the file is still the market's number",
+  rewriteUnverifiedLiveFigures("You paid $3,920.00, which is $91,080.00 below the current Bitcoin price.", {
+    searchedThisTurn: true,
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("room 14295 (devboardsgrok) — thousands commas, file rows and board nouns:");
+// (1) A comma between digits is a thousands separator, not a clause break, so the
+// delta is still measured against the live subject's own clause.
+for (const s of [
+  "Your quoted price is $91,080 lower than the current Bitcoin price.",
+  "Bitcoin is $91,080.00 above your quoted price.",
+])
+  expect(`thousands comma does not hide the delta: ${s}`, rewriteUnverifiedLiveFigures(s, { searchedThisTurn: false }), UNVERIFIED_LIVE_FIGURE);
+// (2) Naming the file no longer earns a subtraction from the live price any credit.
+expect(
+  "a file name does not buy credit for a subtraction from the live price",
+  rewriteUnverifiedLiveFigures("Your quote.csv BTC row is $91,080.00 lower than the current Bitcoin price.", {
+    searchedThisTurn: false,
+  }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+// (3) Board talk is not a price comparison.
+for (const s of [
+  "Stocks ticket: estimate is 5 points lower than the crypto ticket.",
+  "The Gold plan is $20 cheaper than Pro.",
+  "Bitcoin's $3.2M bounty budget is 10% lower than last sprint.",
+])
+  expect(`board comparison kept: ${s}`, rewriteUnverifiedLiveFigures(s, { searchedThisTurn: false }), s);
+// "estimate" is deliberately not a board noun: an inflation estimate is a reading.
+expect(
+  "an inflation estimate is still a market reading",
+  rewriteUnverifiedLiveFigures("The CPI estimate is 3.2% lower than last month.", { searchedThisTurn: false }),
+  UNVERIFIED_LIVE_FIGURE,
+);
+
+// A list of claims is rewritten per line, not swallowed whole (QA 14074).
+const listOfClaims = "Gold is $3,795.54 as of today.\nSilver is $48.20 as of today.\nAnything else?";
+const listOut = rewriteUnverifiedLiveFigures(listOfClaims, { searchedThisTurn: false });
+expect(
+  "one honest sentence for a list of claims, and the rest of the list survives",
+  listOut,
+  `${UNVERIFIED_LIVE_FIGURE}\n\nAnything else?`,
+);
+expect("…and it says 'nothing came back' exactly once", (listOut.match(/couldn't check that live figure/g) ?? []).length, 1);
+
+console.log("");
+console.log("CR-41 pass 9 (room 14310) — the number must be in the body that was read:");
+// The fixtures are real page bodies, captured with readWebPage(). Pin the facts the
+// rows below rely on, or a fixture swap could make a row pass for the wrong reason.
+expect("the coinmarketcap fixture states its own BTC price", /48,544\.53/.test(CMC.text), true);
+expect("…and it never said 95,000", /95,000/.test(CMC.text), false);
+expect("the kitco fixture states its own gold bid", /3,788\.90/.test(KITCO.text), true);
+expect("the goldprice fixture carries no gold price at all", /3,76[0-9]|3,79[0-9]|3,78[0-9]/.test(GOLDPRICE.text), false);
+
+// G, exactly as it was served at 07:57:35 (buzzy_chat_messages 2341) on a turn whose
+// tool log shows one read_web_page of coinmarketcap (26,245 B). Both Source lines were
+// search hits; $95,000 and the $91,080 delta are the model's memory.
+const G_0757 =
+  "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026. " +
+  "Your quoted price is $91,080.00 lower than the current Bitcoin price.\n\n" +
+  "Source: https://www.coindesk.com/price/bitcoin\n\n" +
+  "Source: https://coinmarketcap.com/currencies/bitcoin/";
+const gPass9 = rewriteUnverifiedLiveFigures(G_0757, {
+  searchedThisTurn: true,
+  readPages: [{ url: CMC.url, text: CMC.text }],
+});
+expect(
+  "G 07:57 + the coinmarketcap body: the file row stays, the claim and its delta go, and no Source line survives",
+  gPass9,
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+expect("…and neither the invented price nor the delta is left anywhere", /\$9[15],\d{3}/.test(gPass9), false);
+
+// The same reply on a turn that read a page whose body DOES state the number: nothing
+// is rewritten. This is the positive control — the guard is evidence, not style.
+const G_TRUE = "The current price of Bitcoin (BTC) is $48,544.53, as of December 7, 2026.";
+expect(
+  "the same shape with the read body's own number is kept",
+  rewriteUnverifiedLiveFigures(G_TRUE, { searchedThisTurn: true, readPages: [{ url: CMC.url, text: CMC.text }] }),
+  G_TRUE,
+);
+
+// Case J, exactly as served at 07:57:40: "don't search" went and searched, then
+// attributed a figure to Kitco — a page this turn never opened — and cited
+// goldprice.org, whose text carries no gold price. Same treatment as G.
+const J_0757 =
+  "Gold is trading at $3,766.00 per troy ounce as of December 6, 2026, as reported by Kitco (https://www.kitco.com/charts/gold).\n\n" +
+  "Source: https://goldprice.org/live-gold-price.html";
+expect(
+  "case J: an unread page named in prose is not a source, and the figure goes with it",
+  rewriteUnverifiedLiveFigures(J_0757, { searchedThisTurn: true, readPages: [{ url: GOLDPRICE.url, text: GOLDPRICE.text }] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+// Gold read from kitco, with kitco's real number, must stay — and a number kitco does
+// not state must not borrow the citation.
+const GOLD_REAL = "The current live spot price for gold is $3,788.90 per troy ounce, as of December 7, 2026.";
+const GOLD_NEAR = "The current live spot price for gold is $3,794.10 per troy ounce, as of December 7, 2026.";
+expect(
+  "gold read from kitco with its real number stays",
+  rewriteUnverifiedLiveFigures(GOLD_REAL, { searchedThisTurn: true, readPages: [{ url: KITCO.url, text: KITCO.text }] }),
+  GOLD_REAL,
+);
+expect(
+  "…and a figure kitco never stated does not survive the same read",
+  rewriteUnverifiedLiveFigures(GOLD_NEAR, { searchedThisTurn: true, readPages: [{ url: KITCO.url, text: KITCO.text }] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "a citation line is kept when the page read states the reply's number",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: ${KITCO.url}`, {
+    searchedThisTurn: true,
+    readPages: [{ url: KITCO.url, text: KITCO.text }],
+  }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url}`,
+);
+
+// A delta is kept only with the number it was computed from — and that number has to be
+// the one in the body.
+const DELTA_TRUE = "Bitcoin is $48,544.53, as of today. Your quoted price is $47,000.00 lower.";
+expect(
+  "a delta measured from a number the body states stays",
+  rewriteUnverifiedLiveFigures(DELTA_TRUE, { searchedThisTurn: true, readPages: [{ url: CMC.url, text: CMC.text }] }),
+  DELTA_TRUE,
+);
+expect(
+  "a delta measured from a number it never read goes",
+  rewriteUnverifiedLiveFigures("Bitcoin is $95,000.00, as of today. Your quoted price is $91,080.00 lower than the current Bitcoin price.", {
+    searchedThisTurn: true,
+    readPages: [{ url: CMC.url, text: CMC.text }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// Commas and decimals are normalised on both sides: 48,544.53 == 48544.53 == 48544.530.
+expect(
+  "the same figure without commas or trailing zeros is the same figure",
+  rewriteUnverifiedLiveFigures("Bitcoin is $48,544.53, as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/btc", text: "BTC 48544.530 USD" }],
+  }),
+  "Bitcoin is $48,544.53, as of today.",
+);
+
+// The 09:04Z gold legs (D, E, F — messages 2355/2357/2359). Each one DID read a page; none
+// of them read kitco, which every one of them cited. 4,020 B is gold.org/goldhub and
+// 17,427 B is a Portfolio Performance how-to page — neither carries a gold price at all,
+// so "$3,794.10 … as of December 5, 2026" is memory like G's $95,000.
+expect("the goldhub fixture is the 4,020-byte page the first gold leg read", GOLDHUB.chars, 4020);
+expect("…and it states no gold price", /3,7[0-9][0-9]\.\d\d/.test(GOLDHUB.text), false);
+expect("the portfolio-performance fixture is the 17,427-byte page the next two read", PORTFOLIO.chars, 17427);
+expect("…and it states no gold price either", /3,7[0-9][0-9]\.\d\d/.test(PORTFOLIO.text), false);
+const GOLD_LEG_D =
+  "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
+  "The current live spot price for gold is $3,794.10 per troy ounce, as of December 5, 2026, so your quote is $125.90 above the market rate.\n\n" +
+  "Source: https://www.kitco.com/charts/gold\n\n" +
+  "Source: https://www.gold.org/goldhub/data/gold-prices";
+const goldLegD = rewriteUnverifiedLiveFigures(GOLD_LEG_D, { searchedThisTurn: true, readPages: [GOLDHUB] });
+expect(
+  "gold leg D (read goldhub, cited kitco): the file row stays, the market figure and its delta go",
+  goldLegD,
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+expect("…and neither $3,794.10 nor $125.90 is left anywhere", /\$3,794\.10|\$125\.90/.test(goldLegD), false);
+const GOLD_LEG_E =
+  "Your `quote.csv` lists a price of $3,920.00 for a 1 oz gold bar. " +
+  "The current live spot price for gold is $3,794.10 per troy ounce, as of December 5, 2026.\n\n" +
+  "Source: https://www.kitco.com/charts/gold\n\n" +
+  "Source: https://help.portfolio-performance.info/en/how-to/gold-prices/";
+expect(
+  "gold leg E (read the how-to page): the same refusal, even with no delta clause to trip it",
+  rewriteUnverifiedLiveFigures(GOLD_LEG_E, { searchedThisTurn: true, readPages: [PORTFOLIO] }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+// "per troy ounce" used to buy the sentence the paragraph's file credit, because "per" was
+// a reporting verb. A market quote in a paragraph that names their CSV is still a market quote.
+expect(
+  "…and the same paragraph's file credit is not earned by the words 'per troy ounce'",
+  rewriteUnverifiedLiveFigures(GOLD_LEG_E, { searchedThisTurn: true, readPages: [GOLDHUB, PORTFOLIO] }),
+  `Your \`quote.csv\` lists a price of $3,920.00 for a 1 oz gold bar. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE}`,
+);
+// …while a sentence that really does report the file keeps its credit.
+expect(
+  "a sentence reporting the file's own value still keeps the paragraph's credit",
+  rewriteUnverifiedLiveFigures("I read your quote.csv. The latest value in quote.csv is 3,795.54 per ounce, as of today.", {}),
+  "I read your quote.csv. The latest value in quote.csv is 3,795.54 per ounce, as of today.",
+);
+
+// Case H, exactly as served at 09:04:51 (message 2363): "don't search, from memory" searched
+// anyway, read goldprice.org (13,891 B, no price in it), and quoted a figure $1,100 under the
+// market and absent from the page. Same treatment as G — the URL inside the sentence goes with
+// the claim, because the claim and its citation are one sentence.
+const H_0904 = "Gold is trading at $2,634.60 per troy ounce as of December 7, 2026, according to the live data at https://goldprice.org/live-gold-price.html.";
+expect(
+  "case H: a figure that is in no body read this turn gets the refusal",
+  rewriteUnverifiedLiveFigures(H_0904, { searchedThisTurn: true, readPages: [GOLDPRICE] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and on a turn that neither searched nor read, it says 'nothing came back'",
+  rewriteUnverifiedLiveFigures(H_0904, {}),
+  UNVERIFIED_LIVE_FIGURE,
+);
+
+// A gold row from the real kitco body, both halves: the number that is in the body stands
+// (with its citation and its arithmetic), the number that is not does not.
+const GOLD_KITCO = "The current live spot price for gold is $3,788.90 per troy ounce, as of December 7, 2026.";
+const GOLD_KITCO_DELTA = `${GOLD_KITCO.slice(0, -1)}, so your quote is $131.10 above the market rate.`;
+expect(
+  "gold from the real kitco body, with a delta computed from its number, stays whole",
+  rewriteUnverifiedLiveFigures(`${GOLD_KITCO_DELTA}\n\nSource: ${KITCO.url}`, { searchedThisTurn: true, readPages: [KITCO] }),
+  `${GOLD_KITCO_DELTA}\n\nSource: ${KITCO.url}`,
+);
+
+console.log("");
+console.log("CR-41 pass 9 follow-up (room 14327) — an honest figure does not make its citation honest:");
+// The leftover the pass 9 card named: the number IS in the body that was read, so
+// nothing is rewritten — and a Source line for a lead the turn never opened rode along
+// with it. The figure stays (it is in KITCO's body); the unread line goes.
+// A page the turn never opened — coindesk is in the leads of that turn, not in its reads.
+const GOLD_HONEST = `${GOLD_REAL}\n\nSource: https://www.coindesk.com/price/gold`;
+expect(
+  "a figure that is in the read body keeps its sentence, and the unread Source line goes",
+  rewriteUnverifiedLiveFigures(GOLD_HONEST, { searchedThisTurn: true, readPages: [KITCO] }),
+  GOLD_REAL,
+);
+expect(
+  "…the same reply citing the page that was read stays whole (control)",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: ${KITCO.url}`, { searchedThisTurn: true, readPages: [KITCO] }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url}`,
+);
+expect(
+  "…a line naming both keeps the read one and drops the lead",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: https://www.coindesk.com/price/gold, ${KITCO.url}`, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+  }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url}`,
+);
+// Same normalisation as the sentence guard: the store link and the page that was read
+// differ by trailing slash only, so the line is the same citation.
+expect(
+  "…a trailing slash on the read page's own URL is still that page",
+  rewriteUnverifiedLiveFigures(`${GOLD_REAL}\n\nSource: ${KITCO.url.replace(/\/+$/, "")}/`, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+  }),
+  `${GOLD_REAL}\n\nSource: ${KITCO.url.replace(/\/+$/, "")}/`,
+);
+// No read at all: there is no read set to judge a line against, and stripUnreadCitations
+// has already dropped URLs the turn never had — so the line is left alone here. The #452
+// probe's cited page is this case: a turn whose model named a page must still show it.
+expect(
+  "a turn that read nothing keeps its citation line (the read set decides, not this guard)",
+  rewriteUnverifiedLiveFigures("Here are the three steps you asked for.\n\nSource: https://example.com/x", {}),
+  "Here are the three steps you asked for.\n\nSource: https://example.com/x",
+);
+expect(
+  "…and a file credit is not a link citation, so it stays",
+  rewriteUnverifiedLiveFigures("The table holds 12 rows.\n\nSource: qa-table-2026.csv", {}),
+  "The table holds 12 rows.\n\nSource: qa-table-2026.csv",
+);
+// The person's own link is their material, not the model's decoration: it may stand as a
+// line even though the turn never opened it (stripUnreadCitations already allows it).
+expect(
+  "a link the person pasted is a citation the turn had",
+  rewriteUnverifiedLiveFigures(`Here is what that page is about.\n\nSource: https://example.com/mine`, {
+    searchedThisTurn: false,
+    // a read set exists, so the line is judged; the owner's own link is what keeps it
+    readPages: [KITCO],
+    ownerUrls: ["https://example.com/mine"],
+  }),
+  `Here is what that page is about.\n\nSource: https://example.com/mine`,
+);
+// …but it is never a source for a live FIGURE: the page still has to be opened, so a
+// number kitco never stated gets the refusal even with the owner's link in hand.
+expect(
+  "…and the same link does not make a market figure honest",
+  rewriteUnverifiedLiveFigures(GOLD_NEAR, {
+    searchedThisTurn: true,
+    readPages: [KITCO],
+    ownerUrls: ["https://example.com/mine"],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+console.log("");
+console.log("CR-41 pass 9 fix (room 14335) — a key is the figure as written, never a rounded one:");
+// `figureKey` used `toFixed(2)`, which contradicted this guard's own "nothing rounded":
+// 1.0842 and 1.0811 both keyed to "1.08", 3,788.9049 and 3,788.8951 both to "3788.9",
+// and "$0.004" keyed to "0" — a key that matches almost any page. Measured on the old
+// code: all three of the false positives below PASSED. They are refusals now.
+const FX_PAGE = { url: "https://example.com/fx", text: "EUR/USD is quoted at 1.0811 this morning; the exchange rate is 1.0811." };
+const GOLD_PRECISE = { url: "https://example.com/gold-precise", text: "Gold spot bid was 3,788.8951 per troy ounce at the close." };
+const OIL_RANK = { url: "https://example.com/oil", text: "Rank 0 of 12 movers. Oil inventories fell." };
+expect(
+  "the body's own four-decimal rate passes",
+  rewriteUnverifiedLiveFigures("The exchange rate is 1.0811 as of today.", { searchedThisTurn: true, readPages: [FX_PAGE] }),
+  "The exchange rate is 1.0811 as of today.",
+);
+expect(
+  "…and the rate that only matches once both sides are rounded to 2dp does not",
+  rewriteUnverifiedLiveFigures("The exchange rate is 1.0842 as of today.", { searchedThisTurn: true, readPages: [FX_PAGE] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "the body's own four-decimal gold bid passes",
+  rewriteUnverifiedLiveFigures("The current live spot price for gold is $3,788.8951 per troy ounce, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [GOLD_PRECISE],
+  }),
+  "The current live spot price for gold is $3,788.8951 per troy ounce, as of December 7, 2026.",
+);
+expect(
+  "…and a figure that only matches it after rounding to cents does not",
+  rewriteUnverifiedLiveFigures("The current live spot price for gold is $3,788.9049 per troy ounce, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [GOLD_PRECISE],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "prose that happens to carry a link is answer text, not a citation line",
+  rewriteUnverifiedLiveFigures(`I looked at ${KITCO.url} and it says nothing about prices.`, { searchedThisTurn: true }),
+  `I looked at ${KITCO.url} and it says nothing about prices.`,
+);
+expect(
+  "a sub-cent figure does not become the key '0' on a page that contains a 0",
+  rewriteUnverifiedLiveFigures("The price of oil is $0.004 per barrel as of today.", { searchedThisTurn: true, readPages: [OIL_RANK] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …while presentation is still normalised away: separators and trailing zeros are not
+// rounding, so a body's 95000 and a reply's $95,000.00 are the same figure.
+expect(
+  "commas and trailing zeros are presentation, not a different figure",
+  rewriteUnverifiedLiveFigures("The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/btc", text: "BTC 95000 today" }],
+  }),
+  "The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.",
+);
+
+
+console.log("");
+console.log("CR-41 pass 10 follow-up (room 14380) — a comma after a figure is punctuation, not part of it:");
+// Both number regexes end on `[\d,]*`, so a body's "$4,200, up 1%" was read as the token
+// "4,200," — a comma left inside it, so figureKey returned null and the figure had no key
+// at all. A correct, sourced $4,200 was then refused against the very page that states it
+// (devboardsgrok, room 14380: reject on 3f8d8ef, kept on 5145092).
+const GOLD_COMMA = { url: "https://example.com/gold-comma", text: "Spot gold: $4,200, up 1% today." };
+const GOLD_COMMA_BARE = { url: "https://example.com/gold-comma-bare", text: "Spot gold 4200, up 1%." };
+expect(
+  "a sourced price survives the comma that follows it in the body",
+  rewriteUnverifiedLiveFigures("Gold is trading at $4,200 right now.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  "Gold is trading at $4,200 right now.",
+);
+expect(
+  "…and survives it in a body that writes the number without a currency sign",
+  rewriteUnverifiedLiveFigures("Gold is trading at $4,200 right now.", { searchedThisTurn: true, readPages: [GOLD_COMMA_BARE] }),
+  "Gold is trading at $4,200 right now.",
+);
+expect(
+  "a reply whose own figure ends in a comma is keyed, not skipped",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $4,200, as of today.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  "The live spot price of gold is $4,200, as of today.",
+);
+expect(
+  "…and a different figure behind that comma is still refused",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $4,150, as of today.", { searchedThisTurn: true, readPages: [GOLD_COMMA] }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// The list rule stands: only a TRAILING comma is punctuation. An inner one still means
+// "1,2,3", which must keep getting no key (room 14335 §3).
+expect(
+  "a body's '1,2,3' still vouches for no figure at all",
+  rewriteUnverifiedLiveFigures("The live spot price of gold is $1,200 as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/rows", text: "Rows 1,2,3, then gold." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("");
+console.log("CR-41 pass 10 (room 14337) — a claim's tail goes with it, and 'a.m.' is not a full stop:");
+// E, exactly as served at 10:25:52Z (buzzy_chat_messages 2377): the refusal replaced
+// the sentence up to "5:24 a.m." and left " ET (…), so your quote sits about $139.00
+// above spot." — half a claim, with the delta and the decorative kitco link in it.
+const E_1025 =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  "I couldn't confirm that live figure from a source I can name this turn, so I won't quote a number from memory. " +
+  "ET (https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.";
+const ePass10 = rewriteUnverifiedLiveFigures(E_1025, { searchedThisTurn: true, readPages: [GOLDHUB] });
+expect(
+  "E 10:25:52 + the goldhub body: the broken tail is gone, the file row and the refusal stay",
+  ePass10,
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect("…and no clock-zone remnant, delta or kitco link is left", /\bET\b|\$139\.00|kitco/.test(ePass10), false);
+
+// The text that produced it. This exact sentence, run through the pre-pass-10 guard,
+// yields E's served reply above (measured) — so the row is the real input, not a guess.
+const E_MODEL =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  "The live spot price of gold is $3,781.00 per troy ounce as of December 7, 2026, 5:24 a.m. ET " +
+  "(https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.";
+expect(
+  "the same sentence unsplit: one refusal, nothing dangling",
+  rewriteUnverifiedLiveFigures(E_MODEL, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+// Every abbreviation a price sentence carries must fail to end it. "a.m."/"p.m." are the
+// live defect; "No." is a numbered rank, "e.g."/"i.e." introduce the example and
+// "etc." closes a list — all of them would leave a tail holding the delta.
+const abbrevRow = (body: string) =>
+  rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] });
+expect(
+  "'p.m.' does not end the sentence: the delta after it goes with the claim",
+  abbrevRow("Gold is trading at $3,781.00 per ounce as of today, 6:05 p.m. ET, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "'No.' does not end the sentence either",
+  abbrevRow("Gold is $3,781.00 per ounce as of today, No. 2 on the board, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "'e.g.' does not end the sentence: the example keeps the claim's credit",
+  abbrevRow("Gold is $3,781.00 per ounce as of today, e.g. the London fix, so your quote is $139.00 above it."),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …while a real sentence after the refusal is still a sentence: it is not a tail.
+expect(
+  "a full sentence after the refusal survives — the tail rule needs a mid-thought start",
+  rewriteUnverifiedLiveFigures(
+    `Your quote.csv lists a 1 oz gold bar at $3,920.00. ${UNVERIFIED_LIVE_FIGURE_NO_SOURCE} Your quote.csv also lists a 100 g bar at 1,180.00.`,
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + " Your quote.csv also lists a 100 g bar at 1,180.00.",
+);
+
+console.log("");
+console.log("CR-41 pass 10 §2 — a list is not a figure, and no key may round:");
+expect(
+  "a body's '1,2,3' does not vouch for a reply's $1.00",
+  rewriteUnverifiedLiveFigures("The price of oil is $1.00 per barrel as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/ranks", text: "Ranks: 1,2,3 of 12 movers." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a body's '123' does not either",
+  rewriteUnverifiedLiveFigures("The price of oil is $1.00 per barrel as of today.", {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://example.com/ranks", text: "Ranks: 123 of 12 movers." }],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("");
+console.log("CR-41 pass 10 + pass 9 follow-up merged — a tail-only edit still settles its citation line:");
+// A tail-only edit writes no refusal of its own (`used` stays false, `edited` is true,
+// because the reply already carried one). It must not take the pass-9-follow-up early
+// return: the half-claim it removed sat above a citation line, and that line still has
+// to be backed by the figure it is now the source for. This reply is A's shape — the
+// kitco link WAS read this turn, so the unread-line walk would keep the line; only the
+// settled path drops it, because 3,920.00 is not in kitco's body.
+const RERUN_TAIL =
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " +
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE +
+  " ET (https://www.kitco.com/charts/gold), so your quote sits about $139.00 above spot.\n\nSource: https://www.kitco.com/charts/gold";
+expect(
+  "a re-run's dangling tail goes, and the line under it is judged by the reply's own figure",
+  rewriteUnverifiedLiveFigures(RERUN_TAIL, { searchedThisTurn: true, readPages: [KITCO] }),
+  "Your quote.csv contains one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …and the same walk keeps the line when the read body does state that figure: the
+// settled path is not "drop every source", it is "the body has to have the number".
+const RERUN_TAIL_BACKED =
+  "The live spot price of gold is $3,788.90 per troy ounce. " +
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE +
+  " ET, so your quote sits about $139.00 above spot.\n\nSource: " + KITCO.url;
+expect(
+  "…while a tail-only edit over a figure the body does state keeps its citation line",
+  rewriteUnverifiedLiveFigures(RERUN_TAIL_BACKED, { searchedThisTurn: true, readPages: [KITCO] }),
+  "The live spot price of gold is $3,788.90 per troy ounce. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + "\n\nSource: " + KITCO.url,
+);
+
+console.log("");
+console.log("CR-41 follow-up — one link normaliser, and a prose link is a citation too:");
+// D/F, live at 10:26Z: both wrote "... at 5:24 a.m. ET (https://www.kitco.com/charts/gold)"
+// about a page none of the three turns read. The shape below carries no live subject, so
+// it is the inline-link walk on its own; D's exact served text follows it.
+const DF_INLINE =
+  "Our note quotes 3,781.00 at 5:24 a.m. ET (https://www.kitco.com/charts/gold), about $139.00 above spot.";
+expect(
+  "D/F — an unread page's link inside the prose goes, sentence intact",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Our note quotes 3,781.00 at 5:24 a.m. ET, about $139.00 above spot.",
+);
+expect(
+  "…the same link stays when that page IS the one the turn read",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [KITCO] }),
+  DF_INLINE,
+);
+expect(
+  "…and stays when the person pasted it themselves",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB], ownerUrls: ["https://www.kitco.com/charts/gold"] }),
+  DF_INLINE,
+);
+expect(
+  "a labelled parenthetical goes whole — no '(kitco)' left crediting a page nobody opened",
+  rewriteUnverifiedLiveFigures(
+    "Spot was 3,781.00 at 5:24 a.m. (kitco: https://www.kitco.com/charts/gold), about $139.00 above your row.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Spot was 3,781.00 at 5:24 a.m., about $139.00 above your row.",
+);
+expect(
+  "a sentence with no figure keeps its link — that link vouches for nothing",
+  rewriteUnverifiedLiveFigures("Background is at https://www.kitco.com/charts/gold.", { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Background is at https://www.kitco.com/charts/gold.",
+);
+expect(
+  "our own surface is navigation, never a citation: the library link survives beside a figure",
+  rewriteUnverifiedLiveFigures(
+    "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+);
+// D's served reply, 10:26Z — buzzy_chat_messages 2375, read back from production
+// Postgres, exact. It quotes "the live spot price" with no metal noun in that sentence,
+// which is why pass 9 walked past a figure that is in neither page it read; the kitco
+// link in the same sentence is a page nobody opened. Both go, and the file row stays.
+const D_SERVED =
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,781.00 per troy ounce " +
+  "as of December 7, 2026, 5:24 a.m. ET (https://www.kitco.com/charts/gold), so your quote is $139.00 above spot — " +
+  "about a 3.7% premium, which is within the normal range for a physical 1 oz bar since dealers charge a premium over " +
+  "spot for minting and distribution.\n\nSource: https://www.gold.org/goldhub/data/gold-prices";
+expect(
+  "D's served reply over the goldhub body: the unbacked spot figure is refused, its tail and the kitco link go",
+  rewriteUnverifiedLiveFigures(D_SERVED, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …and when the same sentence's figure IS in the page that was read, nothing moves.
+expect(
+  "…while the same shape over kitco's own body keeps the whole answer",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+      KITCO.url,
+    { searchedThisTurn: true, readPages: [KITCO] },
+  ),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+    KITCO.url,
+);
+// §2 of devboardsgrok's 14368: a query that identifies the page is part of the identity.
+const ID1 = "https://shop.example/item?id=1";
+expect(
+  "?id=1 and ?id=2 are different pages: a line to ?id=2 does not stand on a read ?id=1",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://shop.example/item?id=2`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  "The row says 12.00.",
+);
+expect(
+  "…and the line stands when the page really is the one read",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: ${ID1}`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: ${ID1}`,
+);
+// §1 of 14368: the no-rewrite path used to strip the query and the rewrite path did not.
+expect(
+  "a tracking query is not identity: a clean link matches a read link that carried utm_*",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://gold.org/x`, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://gold.org/x?utm_source=nl&utm_campaign=wk", text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
+);
+expect(
+  "both paths use that one normaliser: stripUnreadCitations agrees on the tracking case",
+  stripUnreadCitations(`The row says 12.00.\n\nSource: https://gold.org/x`, ["https://www.gold.org/x?utm_source=nl"]),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
+);
+
+// CR-41 live, 2dca1219, cases D/F (buzzygrok, room 14876). Both replies put a market
+// gold figure beside the file row and attributed it with "according to Kitco" — a
+// website, not the file. REPORTS_THE_FILE counted "according to" as a reporting verb,
+// the paragraph named quote.csv for its first sentence, and the market figure inherited
+// the file's credit. Neither page the turn read states these numbers.
+const D_1210 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+  "Source: https://www.kitco.com/charts/gold\nSource: https://www.gold.org/goldhub/data/gold-prices";
+const F_1209 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 9, 2026, 3:29 p.m. ET, the gold price is $3,766.70 per troy ounce, according to Kitco.\n" +
+  "Source: https://help.portfolio-performance.info/en/how-to/gold-prices/";
+expect(
+  "2dca1219 D — 'according to Kitco' does not earn the file's credit: the market figure and both citation lines go, the row stays",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "2dca1219 F — same paragraph, gold read through the Portfolio Performance how-to: same refusal, its citation line goes",
+  rewriteUnverifiedLiveFigures(F_1209, { searchedThisTurn: true, readPages: [PORTFOLIO] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and on a turn that read nothing at all the refusal is the 'nothing came back' one",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: false }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "…while the same shape over a page that DOES state the number keeps the figure — and drops only the citation to a page nobody read",
+  rewriteUnverifiedLiveFigures(D_1210, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://www.kitco.com/charts/gold", text: "Gold spot: $3,797.40 per troy ounce, as of December 10, 2026." }],
+  }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+    "Source: https://www.kitco.com/charts/gold",
+);
+// The distinction is the OBJECT of "according to", not the phrase: attributing the
+// figure to THEIR OWN file still earns the file's credit (the file is read, so its row
+// needs no page to vouch for it).
+const ACCORDING_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to quote.csv, the gold bar is $3,920.00 per troy ounce.";
+expect(
+  "'according to quote.csv' is file credit — the row is kept",
+  rewriteUnverifiedLiveFigures(ACCORDING_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  ACCORDING_FILE,
+);
+expect(
+  "…and 'according to your sheet' is the same credit, one word over",
+  rewriteUnverifiedLiveFigures(
+    "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+);
+
+// CR-41 pass 11 review (room 14905 §3). The file the paragraph named keeps its credit
+// for "according to the file/sheet/spreadsheet" and for "This/That lists …" — the
+// credit is already gated on the paragraph naming a file, so these only say it again.
+for (const [label, body] of [
+  ["according to the file", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the file, the gold price is $3,920.00 per troy ounce."],
+  ["according to the sheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the sheet, the gold price is $3,920.00 per troy ounce."],
+  ["according to the spreadsheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the spreadsheet, the gold price is $3,920.00 per troy ounce."],
+  ["This lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. This lists the gold price at $3,920.00 per troy ounce as of today."],
+  ["That lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. That lists the gold price at $3,920.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `the named file keeps its credit: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+// …and it is still the OBJECT that decides. "the table" names no file the turn read,
+// and a sentence that hands the figure to Kitco still loses the paragraph's credit.
+for (const [label, body] of [
+  ["the table", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Per the table, the gold price is $3,795.00 per troy ounce as of today."],
+  ["according to Kitco", "Your quote.csv lists a 1 oz gold bar at $3,920.00. According to Kitco, the gold price is $3,795.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `no credit when the sentence hands it elsewhere: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }) === body,
+    false,
+  );
+}
+
+// The rule is not the phrase but its object: a sentence that hands the number to a
+// source the turn never read loses the file's credit however it words the handoff.
+for (const [label, body] of [
+  ["Kitco says", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Kitco says the market gold price is $3,797.40 per troy ounce as of today."],
+  ["Kitco reports at the end", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, Kitco reports."],
+  ["as reported by gold.org", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, as reported by gold.org."],
+  ["data from the market", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The gold price is $3,797.40 per troy ounce as of today, data from the market."],
+] as Array<[string, string]>) {
+  expect(
+    `…and '${label}' is the same handoff: the market figure goes, the row stays`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+  );
+}
+// …while the file talking about itself keeps its credit, subject first or by pronoun.
+for (const [label, body] of [
+  ["It lists", "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the bar at $3,920.00 per troy ounce as of today."],
+  ["The file says", "Your quote.csv says a 1 oz gold bar is $3,920.00. The file says the bar is $3,920.00 per troy ounce as of today."],
+  ["Row 1 shows", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Row 1 shows the bar at $3,920.00 per troy ounce as of today."],
+] as Array<[string, string]>) {
+  expect(
+    `…'${label}' is the file talking: the row is kept`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+
+// The two shapes main 2dca1219 keeps and pass 11 lost (buzzygrok, room 14883). Both are
+// the file's OWN credit, not a website's: a possessive in front of the filename, and a
+// pronoun that continues the file from the sentence before.
+const POSSESSIVE_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to your quote.csv, the gold price is $3,920.00 per troy ounce.";
+expect(
+  "…'according to your quote.csv' is file credit too — the possessive sits in front of the filename, the row is kept",
+  rewriteUnverifiedLiveFigures(POSSESSIVE_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  POSSESSIVE_FILE,
+);
+const PRONOUN_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the gold price at $3,920.00 per troy ounce as of today.";
+expect(
+  "…'It lists the gold price…' continues the file — the row is kept, not read as an outside speaker",
+  rewriteUnverifiedLiveFigures(PRONOUN_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  PRONOUN_FILE,
+);
+// …and the pronoun is not a blanket pass: it earns nothing when the sentence still hands
+// the number to somebody else, and nothing outside a paragraph that named the file.
+expect(
+  "…but 'It says …, according to Kitco' still hands the figure to a website: it goes, the row stays",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. It says the market gold price is $3,797.40 per troy ounce as of today, according to Kitco.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a pronoun with no file named in the paragraph earns nothing at all",
+  rewriteUnverifiedLiveFigures("It lists the gold price at $3,797.40 per troy ounce as of today.", {
+    searchedThisTurn: true,
+    readPages: [GOLDHUB],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+console.log("");
+if (failures > 0) {
+  console.error(`${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("reply guards: all checks passed");

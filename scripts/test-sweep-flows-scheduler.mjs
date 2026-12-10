@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { createJiti } from 'jiti';
+const { dueScheduledJobs } = await createJiti(import.meta.url).import('../src/lib/buzzy/scheduled.ts');
+const db = new PGlite();
+await db.exec(`CREATE TABLE buzzy_scheduled_jobs (id text, user_id text, company_id text, name text, prompt text, cadence text, enabled boolean, next_run_at timestamptz, updated_at timestamptz, day_of_week smallint, day_of_month smallint, at_minute smallint, time_zone text); INSERT INTO buzzy_scheduled_jobs VALUES ('1','u',null,'job','do','daily',true,'2020-01-01 00:00:00+00','2020-01-01 00:00:00+00');`);
+let clock = '2020-01-02 00:00:00+00';
+const sql = (strings, ...values) => db.query(strings.reduce((out, part, i) => out + part + (i < values.length ? '$' + (i + 1) : ''), '').replaceAll('now()', `TIMESTAMPTZ '${clock}'`), values).then(r => r.rows);
+const [a,b] = await Promise.all([dueScheduledJobs(sql), dueScheduledJobs(sql)]);
+assert.equal(a.length + b.length, 1);
+assert.equal((a[0] || b[0]).cadence, 'daily');
+clock = '2020-01-02 00:30:00+00';
+assert.equal((await dueScheduledJobs(sql)).length, 1, 'abandoned lease becomes due again');
+await db.close();

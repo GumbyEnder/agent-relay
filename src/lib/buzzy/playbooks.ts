@@ -10,6 +10,31 @@
  * stay universal and FIRST; playbook questions slot in after them.
  */
 
+import { ownerAssignedCheck } from "./ownerCoverage";
+import {
+  HANDOVER_DISCOVERY,
+  ownersOnStepsCheck,
+  sequenceConsistentCheck,
+  unsupportedGuidanceCheck,
+  credentialsNotWrittenCheck,
+  handoverFactsCheck,
+} from "./teamHandover";
+import {
+  QUOTE_DISCOVERY,
+  comparableBasisCheck,
+  computedTotalsCheck,
+  figuresSourcedCheck,
+  missingTermsCheck,
+  recommendationGroundedCheck,
+} from "./quoteComparison";
+import {
+  MEETING_DISCOVERY,
+  attendanceSourcedCheck,
+  decisionsSourcedCheck,
+  actionsSourcedCheck,
+  actionsOwnedCheck,
+} from "./meetingCapture";
+
 export interface PlaybookQuestion {
   /** Slot id for memory (extends REQUIRED/DEEPENING slots for this job only). */
   id: string;
@@ -79,34 +104,6 @@ function payRangeCheck(draft: string, ownerText: string): { verdict: "verified" 
   };
 }
 
-/**
- * Every step must have a name against it.
- *
- * The team-handover starter promises this check ("Every step has an owner"), and
- * for a while the playbook ran no checks at all — so the promise was prose only.
- * Deliberately conservative: only checklist-shaped lines are examined, and the
- * result is a warning the owner can act on, never a block.
- */
-function ownerAssignedCheck(draft: string): { verdict: "verified" | "stated" | "warning"; detail: string } {
-  const stepLines = draft
-    .split(/\n/)
-    .filter((l) => /^\s*(?:[-*•]|\d+[.)])\s+\S/.test(l) && l.trim().length > 8);
-  if (stepLines.length === 0) {
-    return { verdict: "stated", detail: "No step list to check for owners." };
-  }
-  // An owner is a named party attached to the step: "— Dana", "Owner: Dana",
-  // "@dana", or a bolded name at the start of the item.
-  const ownerAttached = /(?:—|–|\s-\s)\s*[A-Z][a-zA-Z]+|owner\s*:|@[A-Za-z0-9_.-]+/i;
-  const missing = stepLines.filter((l) => !ownerAttached.test(l));
-  return {
-    verdict: missing.length === 0 ? "verified" : "warning",
-    detail:
-      missing.length === 0
-        ? `All ${stepLines.length} steps name an owner.`
-        : `${missing.length} of ${stepLines.length} steps have no owner against them — someone has to be accountable for each.`,
-  };
-}
-
 function lengthCheck(maxWords: number) {
   return (draft: string): { verdict: "verified" | "stated" | "warning"; detail: string } => {
     const words = draft.split(/\s+/).filter(Boolean).length;
@@ -131,6 +128,25 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     artifactHint: "One-page .docx plus a line-item .xlsx — use render_sheet for the numbers so the math is computed.",
     checks: [{ id: "price_math", label: "Price math", run: moneyMathCheck }],
   },
+  // #202: the BUYER's playbook. `quote` above stays exactly as it was (it is
+  // the seller's interview: what is excluded, how you want to be paid, how long
+  // the price holds). A comparison asks different questions and runs different
+  // checks, so it gets its own key — the same split #201 made for `handover`.
+  quote_comparison: {
+    name: "a quote comparison",
+    extraQuestions: QUOTE_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx comparison document plus an .xlsx via render_sheet: a comparison table with one row per item (quantity and unit), one column per supplier, and a source column naming each quote; each supplier's computed total; a missing-terms section (delivery, tax basis, validity, lead time, payment) that says \"Not stated in <quote>\" where a quote is silent; a recommendation with its stated basis; and the open decisions. Never assume a tax rate or a currency rate: if a quote is ex tax and the rate is not stated, say the like-for-like total cannot be computed and leave it open. No offer, no order, no supplier contact.",
+    // The five checks the starter promises in prose, executable and warning —
+    // they never block the owner's approval.
+    checks: [
+      { id: "comparable_basis", label: "Comparable basis", run: comparableBasisCheck },
+      { id: "computed_totals", label: "Computed totals", run: computedTotalsCheck },
+      { id: "figures_sourced", label: "Figures sourced", run: figuresSourcedCheck },
+      { id: "missing_terms", label: "Missing terms", run: missingTermsCheck },
+      { id: "recommendation_grounded", label: "Recommendation grounded", run: recommendationGroundedCheck },
+    ],
+  },
   contract: {
     name: "an agreement",
     extraQuestions: [
@@ -150,13 +166,42 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
       { id: "alternatives", prompt: "What else are they considering, if you know?" },
     ],
     artifactHint: "Multi-section .docx; offer a .pptx summary when the audience will present it.",
-    // Two starters map to this playbook — customer proposal (#200) and team
-    // handover (#201) — and both promise checks that used to be prose only.
-    // Price math covers the proposal's line items; owner coverage covers the
-    // handover's "every step has an owner". Both are warnings, never blocks.
+    // #200: the customer proposal's own four executable checks live in
+    // customerProposal.ts and are wired by the journey, not this table. These
+    // two stay exactly as they were; the handover has its own playbook now.
     checks: [
       { id: "price_math", label: "Price math", run: moneyMathCheck },
       { id: "owners_assigned", label: "Owners", run: ownerAssignedCheck },
+    ],
+  },
+  handover: {
+    name: "a handover",
+    extraQuestions: HANDOVER_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx handover document with what is being handed over, current state, where things live (location, never secrets), numbered steps with owners, decisions made vs pending, contacts, routines, risks, boundaries/escalation, acceptance record and open questions. No pricing, no offer, no presentation.",
+    // #201: the five checks are the ones the starter promised in prose. They are
+    // executable and warn — they never block the approval.
+    checks: [
+      { id: "owners_on_steps", label: "Owners on steps", run: ownersOnStepsCheck },
+      { id: "sequence_consistent", label: "Sequence consistent", run: sequenceConsistentCheck },
+      { id: "unsupported_guidance", label: "Unsafe guidance", run: unsupportedGuidanceCheck },
+      { id: "credentials_not_written", label: "Credentials not written", run: credentialsNotWrittenCheck },
+      { id: "handover_facts", label: "Handover facts", run: handoverFactsCheck },
+    ],
+  },
+  // CR-47 (#601): the meeting capture journey's own playbook. The four checks
+  // are the ones the starter promises in prose — executable and warning, they
+  // never block the owner's approval.
+  meeting: {
+    name: "meeting minutes",
+    extraQuestions: MEETING_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint:
+      ".docx minutes document: attendees only when the notes state them, decisions only what the notes record, actions each with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. No calendar, no email, no send.",
+    checks: [
+      { id: "attendance_sourced", label: "Attendance sourced", run: attendanceSourcedCheck },
+      { id: "decisions_sourced", label: "Decisions sourced", run: decisionsSourcedCheck },
+      { id: "actions_sourced", label: "Actions sourced", run: actionsSourcedCheck },
+      { id: "actions_owned", label: "Actions owned", run: actionsOwnedCheck },
     ],
   },
   invoice: {
@@ -200,8 +245,48 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
   },
 };
 
+/** Recipe-specific guidance: the reminder's own interview replaces the playbook's. */
+export interface RecipeGuidance {
+  name: string;
+  outputContract: string[];
+  boundary: string;
+  /** The recipe's discovery questions, in order. */
+  questions: string[];
+  /** Answers already captured (id → owner's words). */
+  answers?: Record<string, string>;
+  /**
+   * The journey's own "never state this" sentence. Omitted for the overdue
+   * reminder, whose penalty sentence below is unchanged byte for byte; the
+   * proposal supplies its own list instead of inheriting the reminder's.
+   */
+  neverState?: string;
+}
+
 /** Civilian guidance block appended to the system prompt for this job type. */
-export function playbookGuidance(jobType: string, opts: { questions?: boolean } = {}): string {
+export function playbookGuidance(
+  jobType: string,
+  opts: { questions?: boolean; recipe?: RecipeGuidance } = {},
+): string {
+  // A configured recipe owns its interview and its deliverable shape. The
+  // invoice playbook's extra questions (tax, due date, late fee) must never
+  // replace the reminder interview — `late_fee` is the invented-penalty trap.
+  if (opts.recipe) {
+    const r = opts.recipe;
+    let out = `\n\nThis is ${r.name} work.`;
+    if (opts.questions !== false && r.questions.length) {
+      out += ` Its discovery questions, in order: ${r.questions.join(" ")}`;
+    }
+    const answers = Object.entries(r.answers ?? {}).filter(([, v]) => v && v.trim());
+    if (answers.length) {
+      out += ` Already answered (use these, do not ask again): ${answers.map(([id, v]) => `${id}: ${v}`).join("; ")}.`;
+    }
+    out += ` Deliverable shape: ${r.outputContract.join("; ")}.`;
+    out += ` Boundary: ${r.boundary}`;
+    out += r.neverState
+      ? ` ${r.neverState}`
+      : ` Never state a late fee, penalty, interest, legal threat or promise of payment that is not in the answers above.`;
+    return out;
+  }
   const pb = TYPE_PLAYBOOKS[jobType];
   if (!pb) return "";
   let out = `\n\nThis is ${pb.name} work.`;

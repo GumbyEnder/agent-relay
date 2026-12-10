@@ -24,6 +24,8 @@
 //      pill again, with no strips and none of the size, and unfolded it has its size back.
 //  12. A phone: the Idea Board has no strip and keeps none of its height; back on a wide window
 //      it has it again.
+//  13. The 3D painter's window: Esc while dragging its corner takes the drag back and closes nothing;
+//      it has a usable minimum size.
 //
 // usage: node scripts/probe-resizable-boxes.mjs [origin]      (BZ_PROBE_CDP=<DevTools URL> to reuse a browser)
 //   Needs a session: BZ_PROBE_COOKIE="name=value", or leave it unset against a local server
@@ -305,6 +307,10 @@ const board2 = await page.evaluate(() => document.getElementById("obBoard").offs
 check("…and it stops at its smallest height (360)", near(board2, 360), String(board2));
 await drag("#obBoard > .bz-rs-s", 0, 120);
 const board3 = await page.evaluate(() => document.getElementById("obBoard").offsetHeight);
+// The conversation card's size is part of the board's data, not this browser's, so a reload
+// must draw the card at the size it was left at. Grown here, read again below.
+await drag(H("se"), 80, 40);
+const keptCard = await card();
 await page.reload({ waitUntil: "load" });
 await page.waitForSelector("#chatInput:not([disabled])", { timeout: 30000 });
 await page.focus("#chatInput");
@@ -314,6 +320,12 @@ await page.waitForSelector("#obBoard:not(.hidden) .wb-panel", { timeout: 20000 }
 await page.waitForTimeout(800);
 const board4 = await page.evaluate(() => document.getElementById("obBoard").offsetHeight);
 check("the board is the height you left it at, on the next visit", near(board4, board3), `${board3} vs ${board4}`);
+const cardBack = await card();
+check("the conversation card comes back at the size you left it, after a reload", cardBack && near(cardBack.w, keptCard.w) && near(cardBack.h, keptCard.h), `${JSON.stringify(keptCard)} -> ${JSON.stringify(cardBack)}`);
+await page.dblclick(H("se"));
+await page.waitForTimeout(150);
+const cardReset = await card();
+check("…and a double-click after the reload puts it back at 360 x 480", near(cardReset.w, 360) && near(cardReset.h, 480), JSON.stringify(cardReset));
 await page.dblclick("#obBoard > .bz-rs-s");
 await page.waitForTimeout(150);
 check("a double-click on its bottom edge puts it back", await page.evaluate(() => !document.getElementById("obBoard").style.height));
@@ -336,7 +348,8 @@ await page.waitForTimeout(200);
 // 9b. the step editor: a note on the board opens it
 await page.keyboard.press("Escape");
 await page.waitForTimeout(150);
-await page.locator('.wb-tool[data-tool="note"]').click();
+await page.locator('.wb-tool[data-tool="note"]').click();             // takes up Note and opens the Text panel
+await page.locator('.wb-fly-item[data-tool="note"]').click();         // choosing closes the panel so the board click lands clear of it
 const canvasBox = await page.evaluate(() => { const r = document.querySelector(".wb-canvas").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width }; });
 await page.mouse.click(canvasBox.x + canvasBox.w * 0.45, canvasBox.y + 90);   // high on the board: the editor opens beside it, with room below
 await page.waitForSelector(".wb-editor", { timeout: 5000 });
@@ -397,6 +410,26 @@ check("on a phone the Idea Board has no strip and none of that height", phone.in
 await page.setViewportSize({ width: 1500, height: 1400 });
 await page.waitForTimeout(400);
 check("back on a wide window it has its height again", await page.evaluate((t) => document.getElementById("obBoard").style.height === t, tall));
+
+// 12. the 3D painter's window (model-paint.js): Esc, while dragging its corner, takes the drag back and does not
+// close it; it never gets smaller than the canvas, tools and button need. (A model that cannot be read still
+// opens the window, with its message: that is all this needs.)
+await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({ kind: "model", title: "Resize test model.glb", url: "/api/buzzy/assets/987654", contentType: "model/gltf-binary", user: true }));
+await page.waitForTimeout(500);
+await page.locator(".wb-card.wb-k-model .wb-paint3d").evaluate((b) => b.click());
+await page.waitForSelector(".mp-box > .bz-rs-se", { timeout: 15000 });
+const pw = () => page.evaluate(() => { const b = document.querySelector(".mp-box"); return { w: b.offsetWidth, h: b.offsetHeight }; });
+const p0 = await pw();
+await drag(".mp-box > .bz-rs-se", -160, -120, { esc: true });
+await page.waitForTimeout(150);
+const p1 = await pw();
+check("Esc, while dragging the 3D painter's corner, takes the drag back and does not close the window", p1.w === p0.w && p1.h === p0.h && !!(await page.$(".mp-dialog")), JSON.stringify([p0, p1]));
+await drag(".mp-box > .bz-rs-se", -2000, -2000);
+const p2 = await pw();
+check("…and pulled as small as it goes it is still big enough to use (480 × 480)", p2.w >= 480 && p2.h >= 480, JSON.stringify(p2));
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check("Esc, with no drag, closes it", !(await page.$(".mp-dialog")));
 
 check("no script errors", errors.length === 0, errors.join(" | "));
 await context.close();

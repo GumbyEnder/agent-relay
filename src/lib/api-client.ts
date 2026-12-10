@@ -106,6 +106,12 @@ export const agentApi = {
       "/me/prefs",
       patch,
     ),
+  // #224 operator mail. The answer is the SERVER's stored value, not the one we
+  // sent, so a switch bound to `saved.enabled` never lies after a reload.
+  getDigestPrefs: () =>
+    req<{ ok: true; enabled: boolean; week: string }>("GET", "/ops/digest/prefs"),
+  setDigestPrefs: (enabled: boolean) =>
+    req<{ ok: true; enabled: boolean }>("POST", "/ops/digest/prefs", { enabled }),
 
   board: (projectId?: string | null) => {
     // null / "all" / "*" → every board the operator can access
@@ -144,6 +150,16 @@ export const agentApi = {
         updatedAt?: number;
       }>;
     }>("GET", "/boards"),
+  /**
+   * #225: the commands that put an agent on a board, from the one place that
+   * writes them (server `connectSnippet`). Same-origin session; the server
+   * refuses a board the caller does not own.
+   */
+  connect: (projectId: string) =>
+    req<{ ok: true; boardId: string; snippet: string }>(
+      "GET",
+      `/connect?board=${encodeURIComponent(projectId)}`,
+    ),
   createProject: (input: { name: string; slug?: string; description?: string }) =>
     req<{
       ok: true;

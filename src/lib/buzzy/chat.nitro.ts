@@ -22,6 +22,12 @@
  *   POST /api/buzzy/sessions/:id/summary — generate AI summary
  *   POST /api/buzzy/papers          — read a dropped or pasted paper into proposed lines
  *   GET  /api/buzzy/papers          — latest paper on the active company (?companyId, ?jobId)
+ *                                     with no jobId: only a paper whose job is still open
+ *   DELETE /api/buzzy/papers/:id    — take the paper off the landing (accepted lines stay)
+ *   GET  /api/buzzy/papers/:id/check — the inbound check: confirmed lines only, each with its place,
+ *                                     the gaps, and up to three questions. No arithmetic verdict.
+ *   POST /api/buzzy/papers/:id/check/cards — the tap: the obligation and question cards onto the
+ *                                     Talk job's job.data.board. Idempotent; no mission, no spend.
  *   POST /api/buzzy/papers/:id/lines — confirm, correct, or drop one line
  *   POST /api/buzzy/money-check — compare a draft to the paper and the brief
  *   POST /api/buzzy/promise-check — mark a committing sentence; do not approve or send
@@ -29,44 +35,89 @@
  *   PUT  /api/buzzy/whiteboards/:id — save it ({ state, baseRev }; 409 + the account's copy on a clash)
  *   GET  /api/buzzy/whiteboards/:id/versions — its history, newest first
  *   POST /api/buzzy/whiteboards/:id/versions/:vid/restore — go back to an earlier version
+ *   GET  /api/buzzy/agents          — the Zilla agents (BeeZilla herself first), what + adds next, the colours
+ *   POST /api/buzzy/agents          — add an agent ({ creature?, look?, name?, size?, color? })
+ *   PATCH /api/buzzy/agents/:id     — change its name, colour, size, job or face
+ *   DELETE /api/buzzy/agents/:id    — remove it (its conversations stay in History)
+ *   POST /api/buzzy/agents/:id/identity — tell it its job ({ text, sessionId? })
+ *   POST /api/buzzy/agents/colonies — make a colony from a drop ({ name?, purpose?, agents: [id, …] })
+ *   PATCH /api/buzzy/agents/colonies/:id — change its name, purpose or whether it is open
+ *   DELETE /api/buzzy/agents/colonies/:id — ungroup it (its agents stay, in its place)
+ *   PUT  /api/buzzy/agents/layout   — the whole order and who is in which colony ({ items })
+ *   GET  /api/buzzy/brain           — the brain: every folder and thing in it, A to Z (tidies when due)
+ *   GET  /api/buzzy/brain/folder    — one folder (?path=): the bots that work there, its recent conversations
+ *   GET  /api/buzzy/brain/agent/:id — an agent's folders (lit on top, grey below) and its History
+ *   POST /api/buzzy/brain/tidy      — tidy now
+ *   POST /api/buzzy/brain/folders   — make a folder ({ parent, name }); DELETE ?path= removes one you made
+ *   PUT  /api/buzzy/brain/place     — move a memory, conversation, file or recipe ({ item, path })
  */
 
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
+import { normalizeTimeZone } from "./scheduleJob";
+import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
-import { enrichLater, backfillTags, searchTagged, recallPrompt } from "./tags";
+import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
+import { searchWork, validateSearchQuery } from "./searchWork";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
+import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
+import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
+import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
+import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
 import { honchoAvailable } from "./honcho";
-import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision } from "./graphs";
+import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
+import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
 import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
-import { createModelTask, readModelTask, storeModel, threeDConfigured } from "./models3d";
+import { conversationPictures } from "./chatPictures";
+import { recordPolledVideoState } from "./videoPoll";
+import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
+  clipFirstFrame,
+  createClipJob,
   fetchVideoFile,
+  followClipJob,
   noteVideoState,
+  pollClipJob,
   readVideoJob,
+  resumeClipJobs,
   storeVideoAsset,
   videoConfigured,
   videoDailyLimit,
   videoJobOwnedBy,
   videoJobsToday,
 } from "./video";
+import { clipConfigured, isClipJob } from "./clip";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
-import { getProfile, saveProfile, reuseDefaults, PROFILE_FIELDS } from "./profile";
+import { assetResponsePolicy, mediaRange } from "./assetPolicy";
+import {
+  getProfile,
+  saveProfile,
+  reuseDefaults,
+  PROFILE_FIELDS,
+  getBrandKit,
+  saveBrandKit,
+  getBrandKitLogo,
+  brandForRender,
+  type RenderBrand,
+} from "./profile";
+import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./remember";
+import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
+import { MODEL_POLICY_VERSION } from "./modelPolicy";
 import {
   checkQuota,
   describeEntitlement,
@@ -85,21 +136,43 @@ import {
 import { fallbackCompanyName, readPublicWebsite, WEBSITE_SOURCE } from "./website";
 import { checkMoney, type MoneyBriefLine, type MoneyFact } from "./money";
 import { checkPromise } from "./promise";
-import { cleanFilename, latestPaper, savePaper, updatePaperLine } from "./paper";
+import { cleanFilename, deletePaper, latestPaper, paperForConversation, savePaper, updatePaperLine } from "./paper";
+import { inboundCheck, inboundWriteCards } from "./inboundCheck";
+import { readQuoteCheck } from "./quoteCheck";
+import { readPaperChanges } from "./paperChanges";
+import { readTimeCheck } from "./timeCheck";
+import { readPaperParties } from "./paperParties";
+import { readPaperMoney } from "./paperMoney";
 import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
-import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
-import { setDocumentAcceptance, materializeDraft, summarizeChanges } from "./documents";
+import {
+  cancelScheduledJob,
+  createScheduledJob,
+  dueScheduledJobs,
+  listScheduledJobs,
+  markScheduledRun,
+  normalizeCadence,
+  saveScheduledDraft,
+  scheduleAgentId,
+  setScheduledEnabled,
+} from "./scheduled";
+import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
-import { renderDocument } from "./artifact";
+import { renderVersionDocx } from "./artifact";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
-import { STARTERS, getStarter } from "./starters";
+import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
+import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
+import { customerProposalChecks } from "./customerProposal";
+import { teamHandoverChecks } from "./teamHandover";
+import { quoteComparisonChecks } from "./quoteComparison";
+import { meetingChecks, meetingSourceText } from "./meetingCapture";
+import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
@@ -120,6 +193,8 @@ import {
   pathOnly,
   sanitizeDiag,
   wavDurationSeconds,
+  wavLoudestLevel,
+  SILENCE_LEVEL,
   checkScreenshot,
   listFeedback,
   feedbackScreenshot,
@@ -180,6 +255,19 @@ async function recordVoiceMetrics(
   } catch (err) {
     // A lost metric must never break a turn.
     console.warn("[buzzy/voice-metrics] insert failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Lockdown, from the account's saved privacy mode: nothing leaves BeeZilla. A mode that cannot be read counts as Lockdown
+ * here, so the worst a failed read costs is plainer search words, never a file's name sent to a model.
+ */
+async function lockdownOn(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
+    return pm[0]?.mode === "lockdown";
+  } catch {
+    return true;
   }
 }
 
@@ -445,6 +533,46 @@ async function readDesktopRelease(): Promise<DesktopRelease> {
   return body;
 }
 
+// ── Finished 3D models (GET /api/buzzy/model3d/:id) ──────────────────
+// A finished model, per person and job, for half an hour: a poll after the first (another
+// tab, or the page coming back for the FBX copy) gets the same answer without fetching the
+// model from Meshy again, and two polls at the same moment share one fetch.
+type ModelAnswer = { status: number; body: Record<string, unknown> };
+type FbxAsset = { id: number; url: string; name: string; bytes: number; type: string };
+const MODEL_KEEP_MS = 30 * 60 * 1000;
+const finishedModels = new Map<string, { at: number; body: Record<string, unknown> }>();
+const finishingModels = new Map<string, Promise<ModelAnswer>>();
+// The FBX copy (the quad mesh, for Blender), fetched once per job in the background: the
+// .glb is never held back by a slow FBX host.
+const modelCompanions = new Map<string, { at: number; fbx: FbxAsset | null | undefined; p: Promise<FbxAsset | null> }>();
+// Models known to have come back bare and waiting to be painted again (Lockdown on, or the
+// privacy setting unread): a poll checks whether it may go on before fetching the model again.
+const bareWaiting = new Map<string, number>();
+function forgetOldModels(now: number): void {
+  for (const [k, v] of finishedModels) if (now - v.at > MODEL_KEEP_MS) finishedModels.delete(k);
+  for (const [k, v] of modelCompanions) if (now - v.at > MODEL_KEEP_MS) modelCompanions.delete(k);
+  for (const [k, at] of bareWaiting) if (now - at > 24 * 60 * 60 * 1000) bareWaiting.delete(k);
+}
+function fetchCompanion(key: string, userId: string, fbxUrl: string, name: string): void {
+  if (modelCompanions.has(key)) return;
+  const entry: { at: number; fbx: FbxAsset | null | undefined; p: Promise<FbxAsset | null> } = { at: Date.now(), fbx: undefined, p: Promise.resolve(null) };
+  entry.p = (async () => {
+    const bytes = await fetchModel(fbxUrl);
+    if (!bytes) return null;
+    const kept = await storeModel(userId, bytes, name, "model/fbx");
+    return kept ? { id: kept.id, url: `/api/buzzy/assets/${kept.id}`, name, bytes: kept.bytes, type: "model/fbx" } : null;
+  })().catch(() => null).then((fbx) => { entry.fbx = fbx; return fbx; });
+  modelCompanions.set(key, entry);
+}
+/** The finished answer with its FBX copy when that is in (waited for a few seconds at most). */
+async function withCompanion(key: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const c = modelCompanions.get(key);
+  if (!c) return body;
+  if (c.fbx === undefined) await Promise.race([c.p, new Promise((r) => setTimeout(r, 4000))]);
+  if (c.fbx) return { ...body, fbx: c.fbx };
+  return c.fbx === undefined ? { ...body, fbxPending: true } : body;
+}
+
 export default defineEventHandler(async (event) => {
   const method = getMethod(event);
   // In this (tanstack/nitro) runtime `event.path` carries the query string, so
@@ -673,6 +801,13 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 413);
       return { ok: false, error: `That clip is ${seconds.toFixed(0)}s — feedback audio is capped at ${ASR_MAX_SECONDS}s.`, code: "audio_too_long", seconds: Math.round(seconds * 10) / 10 };
     }
+    // A silent clip never reaches the model: given nothing, it makes a sentence up
+    // (pure zeros came back as "I'm going to be a doctor.", 2026-12-07). Nothing is
+    // asked of anyone, so it is not counted against the hourly cap either.
+    const level = wavLoudestLevel(audio);
+    if (level !== null && level < SILENCE_LEVEL) {
+      return { ok: true, text: "", heard: false, code: "no_speech" };
+    }
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
@@ -846,14 +981,38 @@ export default defineEventHandler(async (event) => {
         }
       }
     }
+    // Which of the person's Zilla agents this conversation belongs to (null: BeeZilla's
+    // own), so reopening it from History can carry on as that agent.
+    let agentId: string | null = null;
+    if (sessionId) {
+      try {
+        const ag = await sql<{ agent_id: string | null }>`
+          SELECT agent_id FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${user.id} LIMIT 1
+        `;
+        agentId = typeof ag[0]?.agent_id === "string" ? ag[0].agent_id : null;
+      } catch { agentId = null; }
+    }
+    // The pictures they added to this conversation (Talk's paperclip, 0073), newest first:
+    // reopened from History, "make this photo 3D" still means that photo.
+    let pictures: number[] = [];
+    if (sessionId) {
+      try { pictures = await conversationPictures(sql, user.id, sessionId); }
+      catch { /* an older schema: the conversation still opens */ }
+    }
+    const messages = rows.map((r) => ({
+      jobId: ("job_id" in r && typeof r.job_id === "string") ? r.job_id : null,
+      role: String(r.role),
+      content: r.content,
+      createdAt: r.created_at,
+    }));
+    // What the bots said to each other in it (agentTalk.ts), each with the reply it was asked for:
+    // the conversation shows it there again, with both bots' faces (owner, 2026-11-30).
+    const talks = sessionId ? await talksIn(sql, user.id, sessionId) : [];
     return {
-      messages: rows.map((r) => ({
-        jobId: ("job_id" in r && typeof r.job_id === "string") ? r.job_id : null,
-        role: r.role,
-        content: r.content,
-        createdAt: r.created_at,
-      })),
+      messages: talks.length ? attachTalks(messages, talks) : messages,
       slots,
+      agentId,
+      pictures,
     };
   }
 
@@ -987,6 +1146,8 @@ export default defineEventHandler(async (event) => {
       return {
         ok: true,
         configured: videoConfigured(),
+        // Real video (clip.ts): footage of what the person describes.
+        realVideo: clipConfigured(),
         // One flat cap for every plan (room 6615). The page shows this number,
         // so it must be the same one the chat turn enforces.
         dailyLimit: videoDailyLimit(),
@@ -994,9 +1155,69 @@ export default defineEventHandler(async (event) => {
         recipes: VIDEO_RECIPES,
       };
     }
+    // ── Start a real video from the Idea Board (a video card) ──────────────
+    // { prompt, pictureId?, aspect?, seconds?, privacy? } → { jobId }; the page then
+    // polls GET /api/buzzy/video/<jobId> exactly as for a video the chat started.
+    // Same rules as the chat turn: Lockdown sends nothing, one flat daily cap, the
+    // picture must be the person's own, and ownership is recorded before the id
+    // leaves the server.
+    if (method === "POST" && !kitJobId) {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await event.req.json()) as Record<string, unknown>;
+      } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON: { prompt, pictureId? }.", code: "bad_json" };
+      }
+      if (!body || typeof body !== "object") body = {};
+      const sqlStart = await getSql();
+      if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+      }
+      if (!clipConfigured()) {
+        setResponseStatus(event, 503);
+        return { ok: false, error: "Real video isn't switched on here yet.", code: "not_configured" };
+      }
+      const limit = videoDailyLimit();
+      if ((await videoJobsToday(user.id)) >= limit) {
+        setResponseStatus(event, 429);
+        return { ok: false, error: `Today's ${limit}-video limit is used up — it resets tomorrow.`, code: "daily_limit" };
+      }
+      const scene = String(body.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      const pictureId = Number(body.pictureId);
+      let firstFrame: string | null = null;
+      if (body.pictureId != null && body.pictureId !== "") {
+        firstFrame = Number.isSafeInteger(pictureId) && pictureId > 0 ? await clipFirstFrame(user.id, pictureId) : null;
+        if (!firstFrame) {
+          setResponseStatus(event, 400);
+          return { ok: false, error: "That picture can't start a video — it has to be one of yours, a PNG, JPEG, WebP or GIF under 8 MB.", code: "bad_picture" };
+        }
+      }
+      if (!scene && !firstFrame) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Say what the video should show.", code: "needs_words" };
+      }
+      const aspect = body.aspect === "9:16" || body.aspect === "1:1" ? body.aspect : "16:9";
+      const seconds = Number(body.seconds);
+      const started = await createClipJob(user.id, {
+        scene,
+        aspect,
+        seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
+        firstFrame: firstFrame ?? undefined,
+      }, limit);
+      if (!started.ok) {
+        setResponseStatus(
+          event,
+          started.code === "not_configured" ? 503 : started.code === "busy" || started.code === "daily_limit" ? 429 : started.code === "invalid_input" || started.code === "no_words" ? 400 : 502,
+        );
+        return { ok: false, error: started.error, code: started.code, retryable: Boolean(started.retryable) };
+      }
+      return { ok: true, jobId: started.jobId, state: started.state, etaMinutes: started.etaMinutes, seconds: started.seconds };
+    }
     if (method !== "GET") {
       setResponseStatus(event, 405);
-      return { ok: false, error: "Use GET to read a job; videos are started from the chat.", code: "method_not_allowed" };
+      return { ok: false, error: "Use GET to read a job, or POST to start a real video.", code: "method_not_allowed" };
     }
     if (!kitJobId) {
       setResponseStatus(event, 400);
@@ -1009,19 +1230,33 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: "No such video job.", code: "not_found" };
     }
 
+    // A real video (clip.ts): its own provider, the same answers as a kit job.
+    if (isClipJob(kitJobId)) {
+      const looked = await pollClipJob(user.id, kitJobId);
+      // Still being made: the server keeps following it too (a restart lost its follower).
+      if (!looked.over) followClipJob(user.id, kitJobId);
+      setResponseStatus(event, looked.status);
+      return looked.body;
+    }
+
     const job = await readVideoJob(kitJobId);
     if (!job.ok) {
       // A queue that is full is temporary; a rejected token is not.
       setResponseStatus(event, job.code === "not_configured" ? 503 : job.retryable ? 503 : 502);
       return { ok: false, error: job.error, code: job.code, retryable: Boolean(job.retryable) };
     }
-    await noteVideoState(kitJobId, job.state, job.message ?? null).catch(() => {});
+    const state = await recordPolledVideoState(noteVideoState, kitJobId, job);
+    if (job.state === "done" && state === "failed") {
+      return { ok: true, jobId: kitJobId, state: "failed", message: "The render finished but produced no video file. Nothing was charged." };
+    }
 
     if (job.state === "failed") {
       return { ok: true, jobId: kitJobId, state: "failed", message: job.message || "The render failed. Nothing was charged." };
     }
-    if (job.state !== "done" || !job.files?.video) {
-      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message };
+    if (job.state !== "done") {
+      // `attempt` lets the page say "second try" instead of a countdown that quietly
+      // restarted: the kit re-renders a video that failed its own check.
+      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message, attempt: job.attempt };
     }
 
     // Done: pull the three outputs that matter and put them on the same asset
@@ -1029,11 +1264,10 @@ export default defineEventHandler(async (event) => {
     // a reload) stores nothing twice. `files` is an object keyed by role
     // ({video, thumbnail, post}) — the kit names each file after the recipe, so
     // the role is the only key that is stable across all five.
-    const pick = { video: job.files.video, thumb: job.files.thumbnail, postText: job.files.post };
-    if (!pick.video) {
-      await noteVideoState(kitJobId, "failed", "the kit finished without an mp4").catch(() => {});
+    if (!job.files?.video) {
       return { ok: true, jobId: kitJobId, state: "failed", message: "The render finished but produced no video file. Nothing was charged." };
     }
+    const pick = { video: job.files.video, thumb: job.files.thumbnail, postText: job.files.post };
     const stem = `video-${kitJobId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24)}`;
     const got = await fetchVideoFile(kitJobId, pick.video);
     if (!got.ok) {
@@ -1079,54 +1313,165 @@ export default defineEventHandler(async (event) => {
     return out;
   }
 
+  // The words that asked for a 3D model follow it from step to step (shape → paint),
+  // so the finished file is still tagged with them and filed with its conversation.
+  const carryAsk = (from: string, to: string, userId: string) => {
+    const asked = recallPrompt("3d:" + from, userId);
+    if (asked) rememberPrompt("3d:" + to, { userId, prompt: asked.prompt, sessionId: asked.sessionId });
+  };
   // ── /api/buzzy/model3d — make a 3D model, poll it, keep the .glb ──────
   // Two calls because generation outlives a proxy's patience: POST creates the
-  // task, GET polls it and stores the file the first time it is finished.
+  // task, GET polls it. The poll also moves the job along (models3d.ts): a shape made
+  // from words gets its paint next, a model that came back bare is painted again, and
+  // the .glb is stored the first time the last step is done. When a step starts the
+  // answer carries `next` — the id to poll from then on — and `stage`, what it is doing.
   if (path === "/api/buzzy/model3d" || path.startsWith("/api/buzzy/model3d/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
-    const taskId = path.startsWith("/api/buzzy/model3d/") ? path.split("/").pop()! : "";
+    const taskId = path.startsWith("/api/buzzy/model3d/") ? decodeURIComponent(path.split("/").pop()!) : "";
 
     if (method === "GET" && !taskId) return { ok: true, configured: threeDConfigured() };
 
     if (method === "GET" && taskId) {
+      const job = parseJobId(taskId);
+      // Only the person who started a job may poll it (and keep its file): its owner is on
+      // record (buzzy_model3d_jobs, 0072); an unknown job is nobody's.
+      if (!job || (await jobOwner(job.meshyId)) !== user.id) {
+        setResponseStatus(event, 404);
+        return { ok: false, error: "No such 3D model.", code: "not_found" };
+      }
+      // Finished already (this tab, another one, or the page back for the FBX copy): the
+      // same answer, without asking Meshy again — a hiccup there never hides a kept file.
+      const key = `${user.id}:${taskId}`;
+      forgetOldModels(Date.now());
+      const kept = finishedModels.get(key);
+      if (kept) return withCompanion(key, kept.body);
       const state = await readModelTask(taskId);
       if (!state) {
         setResponseStatus(event, 503);
         return { ok: false, error: "No 3D provider is configured.", code: "not_configured" };
       }
       if (state.status !== "SUCCEEDED" || !state.glbUrl) {
-        return { ok: true, taskId, status: state.status, progress: state.progress, error: state.error };
+        const stage = job.kind === "txt" || job.kind === "legacy" ? "Shaping the model" : job.kind === "ref" ? "Painting the textures" : job.kind === "rtx" ? "Painting it again" : "Building the model from your picture";
+        return { ok: true, taskId, status: state.status, progress: state.progress, stage, error: state.error };
       }
-      const name = `model-${taskId.slice(0, 8)}.glb`;
-      const stored = await storeModel(user.id, state.glbUrl, name);
-      if (!stored) {
-        setResponseStatus(event, 502);
-        return { ok: false, error: "Meshy finished but the file could not be fetched.", code: "download_failed" };
-      }
-      if (!stored.duplicate) {
-        // Tag the model from the words that asked for it (kept since the turn started it).
-        const asked = recallPrompt("3d:" + taskId, user.id);
-        const sqlTags = await getSql();
-        if (asked?.sessionId) {
-          try {
-            await sqlTags`UPDATE buzzy_assets SET session_id = ${asked.sessionId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
-          } catch { /* older schema: the link is a bonus */ }
-        }
-        void enrichLater(sqlTags, user.id, stored.id, { prompt: asked?.prompt || "", filename: name, contentType: "model/gltf-binary" });
-      }
-      return {
-        ok: true,
-        taskId,
-        status: "SUCCEEDED",
-        progress: 100,
-        thumbnail: state.thumbnailUrl,
-        asset: { id: stored.id, url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: "model/gltf-binary" },
-        duplicate: stored.duplicate,
+      const sqlJob = await getSql();
+      // The next step starts only while the account allows outside makers: switched to
+      // Lockdown mid-job, it waits (the request is not standing permission). When the
+      // setting can't be read, nothing is started either: the poll asks again.
+      const privacyNow = async (): Promise<"lockdown" | "open" | "unknown"> => {
+        try {
+          const pm = await sqlJob<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
+          return pm[0]?.mode === "lockdown" ? "lockdown" : "open";
+        } catch { return "unknown"; }
       };
+      const paused = { ok: true, taskId, status: "PAUSED", progress: 100, stage: "Paused while Lockdown is on — switch privacy back to finish it" };
+      const checking = { ok: true, taskId, status: "IN_PROGRESS", progress: 100, stage: "Checking your privacy setting before the next step" };
+      const busy = { ok: true, taskId, status: "IN_PROGRESS", progress: 100, stage: "Checking the next step" };
+      const failedStep = (next: { code: string; error: string }) => {
+        setResponseStatus(event, next.code === "no_credits" ? 402 : 502);
+        return { ok: false, error: next.error, code: next.code };
+      };
+      // A repaint uses the person's own picture, read by its Library id (never kept in memory).
+      const loadPicture = async (id: number) => {
+        try {
+          const rows = await sqlJob<{ body: Uint8Array; content_type: string | null }>`
+            SELECT body, content_type FROM buzzy_assets WHERE user_id = ${user.id} AND id = ${id} LIMIT 1`;
+          const r = rows[0];
+          if (!r || !/^image\/(?:png|jpe?g|webp)$/i.test(String(r.content_type || "")) || r.body.byteLength > 20 * 1024 * 1024) return null;
+          return `data:${r.content_type};base64,${Buffer.from(r.body).toString("base64")}`;
+        } catch { return null; }
+      };
+      // The shape from words is done: paint it (Text to 3D refine) before anything is kept.
+      if (job.kind === "txt" || job.kind === "legacy") {
+        const pv = await privacyNow();
+        if (pv === "lockdown") return paused;
+        if (pv === "unknown") return checking;
+        const next = await nextStep(job.kind === "legacy" ? `txt.${job.meshyId}` : taskId, user.id, "shape-done");
+        if (next && next.ok && "pending" in next) return { ok: true, taskId, status: "IN_PROGRESS", progress: 100, stage: "Starting the paint" };
+        if (next && next.ok) {
+          carryAsk(taskId, next.taskId, user.id);
+          return { ok: true, taskId, next: next.taskId, status: "IN_PROGRESS", progress: 0, stage: next.label };
+        }
+        if (next && next.code === "busy") return busy;
+        if (next) return failedStep(next);
+      }
+      let finishing = finishingModels.get(key);
+      if (!finishing) {
+        finishing = (async (): Promise<ModelAnswer> => {
+          // Known to be bare and waiting for privacy to allow the repaint: asked first, so a
+          // tab left open in Lockdown doesn't fetch the whole model on every poll.
+          if (bareWaiting.has(key) && job.kind !== "rtx") {
+            const pv = await privacyNow();
+            if (pv === "lockdown") return { status: 200, body: paused };
+            if (pv === "unknown") return { status: 200, body: checking };
+            bareWaiting.delete(key);
+          }
+          const bytes = await fetchModel(state.glbUrl!);
+          if (!bytes) return { status: 502, body: { ok: false, error: "Meshy finished but the file could not be fetched.", code: "download_failed" } };
+          // A model with no texture is not finished: paint it again from the same picture or
+          // words, once (testers: "kinda disappointing and textureless").
+          const look = glbSummary(bytes);
+          const bareModel = look.ok && look.texturedMaterials === 0 && look.images === 0;
+          let warning = "";
+          if (bareModel) {
+            if (job.kind !== "rtx") {
+              const pv = await privacyNow();
+              if (pv !== "open") bareWaiting.set(key, Date.now());
+              if (pv === "lockdown") return { status: 200, body: paused };
+              if (pv === "unknown") return { status: 200, body: checking };
+            }
+            const again = await nextStep(taskId, user.id, "bare", loadPicture);
+            if (again && again.ok && "pending" in again) return { status: 200, body: { ok: true, taskId, status: "IN_PROGRESS", progress: 100, stage: "Starting the repaint" } };
+            if (again && again.ok) {
+              carryAsk(taskId, again.taskId, user.id);
+              return { status: 200, body: { ok: true, taskId, next: again.taskId, status: "IN_PROGRESS", progress: 0, stage: again.label } };
+            }
+            if (again && again.code === "busy") return { status: 200, body: busy };
+            // It stays bare (already repainted once, or the repaint was refused): kept, and said.
+            warning = again
+              ? `This model came back without colour, and painting it again failed: ${again.error}`
+              : "This model came back without colour, even after painting it again.";
+          }
+          const name = `model-${job.meshyId.slice(0, 8)}.glb`;
+          const stored = await storeModel(user.id, bytes, name);
+          if (!stored) return { status: 502, body: { ok: false, error: "Meshy finished but the file could not be kept.", code: "store_failed" } };
+          // The quad mesh as FBX too (glTF holds only triangles), for editing in Blender:
+          // fetched in the background, once; the .glb doesn't wait for it.
+          if (state.fbxUrl) fetchCompanion(key, user.id, state.fbxUrl, `model-${job.meshyId.slice(0, 8)}.fbx`);
+          if (!stored.duplicate) {
+            // Tag the model from the words that asked for it (kept since the turn started it).
+            const asked = recallPrompt("3d:" + taskId, user.id);
+            if (asked?.sessionId) {
+              try {
+                await sqlJob`UPDATE buzzy_assets SET session_id = ${asked.sessionId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+              } catch { /* older schema: the link is a bonus */ }
+            }
+            void enrichLater(sqlJob, user.id, stored.id, { prompt: asked?.prompt || "", filename: name, contentType: "model/gltf-binary" });
+          }
+          const body: Record<string, unknown> = {
+            ok: true,
+            taskId,
+            status: "SUCCEEDED",
+            progress: 100,
+            thumbnail: state.thumbnailUrl,
+            ...(state.thumbnailUrls ? { views: state.thumbnailUrls } : {}),
+            model: look.ok ? { faces: look.triangles, textured: !bareModel, maps: look.images, uvs: look.hasUvs } : undefined,
+            ...(warning ? { warning } : {}),
+            asset: { id: stored.id, url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: "model/gltf-binary" },
+            duplicate: stored.duplicate,
+          };
+          finishedModels.set(key, { at: Date.now(), body });
+          return { status: 200, body };
+        })().finally(() => finishingModels.delete(key));
+        finishingModels.set(key, finishing);
+      }
+      const answer = await finishing;
+      if (answer.status !== 200) setResponseStatus(event, answer.status);
+      return answer.body.asset ? withCompanion(key, answer.body) : answer.body;
     }
 
     if (method === "POST" && !taskId) {
@@ -1137,7 +1482,7 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: "Send JSON: { prompt }.", code: "bad_json" };
       }
-      const r = await createModelTask(String(body.prompt || ""));
+      const r = await createModelTask(String(body.prompt || ""), user.id);
       if (!r.ok) {
         setResponseStatus(event, r.code === "not_configured" ? 503 : r.code === "no_credits" ? 402 : 502);
         return { ok: false, error: r.error, code: r.code };
@@ -1275,11 +1620,13 @@ export default defineEventHandler(async (event) => {
     // Search words for the upload, from its name, its folder and any note the page
     // sent about it (x-bz-note: what the person said the file is).
     const note = Array.from(getHeader(event, "x-bz-note") || "", (ch) => (ch.charCodeAt(0) < 32 ? " " : ch)).join("").trim().slice(0, 600);
+    // In Lockdown nothing leaves BeeZilla: the file's name and note are not sent to a model to be tagged (the 3D painter saves
+    // a changed model here), and the words are written locally from them instead.
     void enrichLater(sql, user.id, inserted[0]!.id, {
       prompt: [note, relPath.replace(/[/_-]+/g, " ")].filter(Boolean).join(" — "),
       filename,
       contentType,
-    });
+    }, { local: await lockdownOn(sql, user.id) });
     return {
       ok: true,
       duplicate: false,
@@ -1297,6 +1644,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
+    // Real videos still being made when the server last restarted are followed again, so they
+    // reach this list (Library, Inspiration) without anyone waiting on a page.
+    if (clipConfigured()) void resumeClipJobs(user.id).catch(() => undefined);
     const qs = new URLSearchParams(fullPath.split("?")[1] || "");
     const prefix = (qs.get("prefix") || "").slice(0, 200);
     const want = Math.min(Math.max(Number(qs.get("limit") || 200), 1), 1000);
@@ -1360,9 +1710,89 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: "No such file on this account.", code: "not_found" };
     }
     const row = rows[0]!;
+    const policy = assetResponsePolicy(row.content_type || "application/octet-stream");
     setResponseHeader(event, "content-type", row.content_type || "application/octet-stream");
-    setResponseHeader(event, "content-disposition", `inline; filename="${row.filename.replace(/"/g, "")}"`);
+    setResponseHeader(event, "x-content-type-options", "nosniff");
+    if (policy.sandbox) setResponseHeader(event, "content-security-policy", "sandbox");
+    // A name with letters beyond plain ASCII (a song called “Don’t Stop”) can't go in a header as it
+    // is: an ASCII stand-in, and the real name encoded (RFC 6266).
+    const asciiName = row.filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
+    setResponseHeader(event, "content-disposition", `${policy.disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
+    // A video or a song is played in parts: Safari asks for byte ranges and won't play
+    // a video that can't be sent that way, and every browser needs it to jump ahead.
+    const range = mediaRange(row.content_type, getHeader(event, "range"), row.body.byteLength);
+    if (range.media) setResponseHeader(event, "accept-ranges", "bytes");
+    if (range.unsatisfiable) {
+      setResponseStatus(event, 416);
+      setResponseHeader(event, "content-range", `bytes */${row.body.byteLength}`);
+      return new Uint8Array(0);
+    }
+    if (range.part) {
+      setResponseStatus(event, 206);
+      setResponseHeader(event, "content-range", `bytes ${range.part.start}-${range.part.end}/${row.body.byteLength}`);
+      return new Uint8Array(row.body.subarray(range.part.start, range.part.end + 1));
+    }
     return new Uint8Array(row.body);
+  }
+
+  // ── DELETE /api/buzzy/assets/:id — remove one stored file from this account ──
+  // Bytes are content-addressed per (user_id, sha256) (0048), so a delete can only
+  // ever reach the caller's own row: another account's id is indistinguishable
+  // from a missing one and must stay that way (404, no 403, no hint it exists).
+  // What a delete must not do is leave a surface holding a broken pointer: the
+  // tags row cascades (0060 FK), graph thumbnails are nulled here so a board
+  // renders its default instead of an <img> that 404s. Music-edit history keeps
+  // its rows — the instruction still happened; only the version link goes.
+  if (method === "DELETE" && /^\/api\/buzzy\/assets\/\d+$/.test(path)) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const id = Number(path.split("/").pop());
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such file on this account.", code: "not_found" };
+    }
+    const sql = await getSql();
+    // Count the tags before the row goes: the FK cascade removes them with it, and
+    // afterwards there is nothing left to count.
+    const tagRows = await sql<{ tags: string }>`
+      SELECT COUNT(*)::text AS tags FROM buzzy_asset_tags
+      WHERE asset_id = ${id} AND user_id = ${user.id}
+    `;
+    const removed = await sql<{ id: number; filename: string; bytes: number }>`
+      DELETE FROM buzzy_assets WHERE id = ${id} AND user_id = ${user.id}
+      RETURNING id, filename, bytes
+    `;
+    if (!removed.length) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such file on this account.", code: "not_found" };
+    }
+    const row = removed[0]!;
+    // thumb_asset_id is TEXT (0063) while the asset id is BIGINT: compare as text.
+    const graphThumbs = await sql`
+      UPDATE buzzy_graphs SET thumb_asset_id = NULL
+      WHERE user_id = ${user.id} AND thumb_asset_id = ${String(id)}
+      RETURNING 1
+    `;
+    const revisionThumbs = await sql`
+      UPDATE buzzy_graph_revisions SET thumb_asset_id = NULL
+      WHERE user_id = ${user.id} AND thumb_asset_id = ${String(id)}
+      RETURNING 1
+    `;
+    return {
+      ok: true,
+      id: row.id,
+      filename: row.filename,
+      bytes: row.bytes,
+      deleted: {
+        asset: 1,
+        tags: Number(tagRows[0]?.tags ?? 0),
+        thumbnails: graphThumbs.length + revisionThumbs.length,
+      },
+      note: "The file is gone. Cards and links that pointed at it will no longer open it. This does not reach encrypted backups, which age out on their own schedule.",
+    };
   }
 
   // ── GET /api/buzzy/pricing — what a model costs and who is on the frontier ──
@@ -1601,8 +2031,33 @@ export default defineEventHandler(async (event) => {
       return { ok: true, id: saved.id, version: saved.version };
     }
 
+    if (method === "DELETE") {
+      // A graph a person created is theirs to remove. Before this branch the
+      // request fell through to the 405 below, so the only copy of a scratch
+      // workflow could never be deleted.
+      if (!graphId) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Name the graph to delete: DELETE /api/buzzy/graphs/:id", code: "graph_id_required" };
+      }
+      const r = await deleteGraph(user.id, graphId);
+      if (!r.ok && r.code === "not_found") {
+        setResponseStatus(event, 404);
+        return { ok: false, error: "No such graph on this account.", code: "not_found" };
+      }
+      if (!r.ok) {
+        setResponseStatus(event, 409);
+        return {
+          ok: false,
+          error: `This graph has a run that is still ${r.status === "awaiting_approval" ? "waiting for approval" : r.status === "running" ? "running" : "queued"} — finish or cancel it first.`,
+          code: "active_run",
+          status: r.status,
+        };
+      }
+      return { ok: true, deleted: graphId, runsDeleted: r.runs };
+    }
+
     setResponseStatus(event, 405);
-    return { ok: false, error: "Use GET or POST.", code: "method_not_allowed" };
+    return { ok: false, error: "Use GET, POST or DELETE.", code: "method_not_allowed" };
   }
 
   // ── POST /api/buzzy/chat — session-gated ─────────────────────────────
@@ -1616,11 +2071,12 @@ export default defineEventHandler(async (event) => {
 
     let body: Record<string, unknown> = {};
     try {
-      const parsed = await event.req.json();
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
+      body = await readChatBody(event.req);
+    } catch (err) {
+      if (err instanceof ChatBodyTooLarge) {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "This message is too large. Please shorten it and try again.", code: "message_too_large" };
       }
-    } catch {
       /* empty body → bad_request from chatLoop */
     }
 
@@ -1628,6 +2084,9 @@ export default defineEventHandler(async (event) => {
     const sessionId: string | null = typeof body.sessionId === "string" ? body.sessionId : null;
     const message: string = typeof body.message === "string" ? body.message : "";
     const model: string | undefined = typeof body.model === "string" ? body.model : undefined;
+    // The browser's own IANA timezone. Only used to date a created job's first run
+    // on the owner's calendar; validated in scheduleJob.ts, UTC when absent.
+    const timeZone = normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null);
     const attemptId: string | null = typeof body.attemptId === "string" && body.attemptId.trim()
       ? body.attemptId.trim().slice(0, 80)
       : null;
@@ -1640,14 +2099,53 @@ export default defineEventHandler(async (event) => {
     // old page's `mode: "work"` means nothing any more and is ignored.
     const choice: "ask" | "go" | "accept" | "amount" | null =
       body.choice === "ask" || body.choice === "go" || body.choice === "accept" || body.choice === "amount" ? body.choice : null;
+    // Yes / Not now under "Push this to the cloud?" in the BeeZilla app (cloudSync.ts): the
+    // person's press, the only thing that lets a conversation push anything to the cloud.
+    const cloudChoice: string | null =
+      typeof body.choice === "string" && /^cloud-push(?::off_[a-f0-9]{24}|-no)$/.test(body.choice) ? body.choice : null;
     // The person's own process from the whiteboard (edited agent.md, skills, output,
     // or a recipe they ran). Their instructions; chatLoop caps and appends them.
     const boardInstructions = typeof body.boardInstructions === "string"
       ? body.boardInstructions.slice(0, 8200)    // the summary (up to 7,800) and its pictures line
       : null;
+    // The browser nodes (globes) on the board, with what BeeZilla needs to run one (browserRun.ts
+    // cleans them): at most six.
+    const browserNodes = Array.isArray(body.boardNodes) ? (body.boardNodes as unknown[]).slice(0, 6) : undefined;
     // What the owner is looking at on the Idea Board as this turn started (whiteboard.js
     // viewOf): read for this turn only, never stored with the conversation (boardView.ts).
     const boardView = cleanBoardView(body.boardView);
+    // Pictures they added to the conversation since their last message (Talk's paper
+    // clip or a drop on the chat): their own Library ids; BeeZilla looks at them.
+    const pictureIds = Array.isArray(body.pictureIds)
+      ? (body.pictureIds as unknown[])
+          .map((v) => (typeof v === "number" ? v : typeof v === "string" && /^\d{1,15}$/.test(v) ? Number(v) : NaN))
+          .filter((n) => Number.isSafeInteger(n) && n > 0)
+          .slice(0, 4)
+      : [];
+    // Every picture on the board (whiteboard.js picturesOfCards): ids of their own Library files
+    // (only ever read with their own user id), the card's name, the card and where it sits.
+    const boardPictures = (Array.isArray(body.boardPictures) ? (body.boardPictures as unknown[]) : [])
+      .slice(0, 160)
+      .map((v) => {
+        const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+        const id = Number(o.file);
+        if (!Number.isSafeInteger(id) || id <= 0) return null;
+        const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.max(-1e6, Math.min(1e6, n))) : undefined);
+        return {
+          id,
+          title: typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 140) : "",
+          card: typeof o.card === "string" && /^[A-Za-z0-9_:-]{1,64}$/.test(o.card) ? o.card : undefined,
+          x: num(o.x),
+          y: num(o.y),
+        };
+      })
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+    // Pictures added earlier in this conversation (Talk keeps them with the conversation).
+    const chatPictureIds = Array.isArray(body.chatPictureIds)
+      ? (body.chatPictureIds as unknown[]).map((v) => Number(v)).filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 6)
+      : [];
+    // The expert they came from on the Experts page (a known id only).
+    const expert = typeof body.expert === "string" && /^[a-z0-9]{2,20}$/.test(body.expert) ? body.expert : null;
     // The Talk bar's privacy control. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
@@ -1659,6 +2157,15 @@ export default defineEventHandler(async (event) => {
 
     const sql = await getSql();
 
+    // Who answers: the conversation decides. A session that belongs to one of the person's
+    // Zilla agents is spoken by that agent (agents.ts: its name, its job, in the prompt);
+    // any other conversation is BeeZilla's own. Never a field of the request: a page that
+    // says "agent: x" cannot make a conversation speak as an agent it does not belong to.
+    let agent: AgentTurn | null = null;
+    if (sessionId) {
+      try { agent = await agentForSession(sql, userId, sessionId); } catch { agent = null; }
+    }
+
     // The account's privacy mode wins when it is Lockdown: a second device, or a
     // page whose slider was never touched, must not run outside calls the owner
     // turned off. (Table from migration 0057; absent on an older database.)
@@ -1668,6 +2175,38 @@ export default defineEventHandler(async (event) => {
       if (accountMode === "lockdown") privacy = "lockdown";
       else if (!privacy && (accountMode === "advocate" || accountMode === "open")) privacy = accountMode;
     } catch { /* no table yet: the request's own value stands */ }
+
+    // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
+    // A cancelled or paused job takes no new turns — no further model calls
+    // happen against it until the owner deliberately resumes. Plain-language
+    // consequences, never a silent no-op.
+    if (jobId) {
+      const access = await jobAccess(sql, jobId, userId);
+      if (access === "foreign") {
+        setResponseStatus(event, 404);
+        return { error: "Job not found", code: "not_found" };
+      }
+      const st = access === "own" ? await sql<{ status: string | null }>`
+        SELECT status FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1
+      ` : [];
+      const status = st[0]?.status ?? null;
+      if (status === "Cancelled") {
+        setResponseStatus(event, 409);
+        return {
+          ok: false,
+          error: "This job is cancelled — nothing more will run on it. Start a new job if you want to pick the idea up again.",
+          code: "job_cancelled",
+        };
+      }
+      if (status === "Paused") {
+        setResponseStatus(event, 409);
+        return {
+          ok: false,
+          error: "This job is paused — no work (and no spend) is happening. Resume it when you're ready and we'll pick up where we stopped.",
+          code: "job_paused",
+        };
+      }
+    }
 
     // ── Plan + quota, before any provider call ───────────────────────────────
     // The web app calls the provider from OUR server, not through /api/inference,
@@ -1691,33 +2230,6 @@ export default defineEventHandler(async (event) => {
     }
     // A turn is charged when it runs: the provider cost is incurred by starting it.
     await recordUsage({ userId, scope: "inference", units: 1, ms: 0, status: "ok", model: modelId ?? null });
-
-    // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
-    // A cancelled or paused job takes no new turns — no further model calls
-    // happen against it until the owner deliberately resumes. Plain-language
-    // consequences, never a silent no-op.
-    if (jobId) {
-      const st = await sql<{ status: string | null }>`
-        SELECT status FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1
-      `;
-      const status = st[0]?.status ?? null;
-      if (status === "Cancelled") {
-        setResponseStatus(event, 409);
-        return {
-          ok: false,
-          error: "This job is cancelled — nothing more will run on it. Start a new job if you want to pick the idea up again.",
-          code: "job_cancelled",
-        };
-      }
-      if (status === "Paused") {
-        setResponseStatus(event, 409);
-        return {
-          ok: false,
-          error: "This job is paused — no work (and no spend) is happening. Resume it when you're ready and we'll pick up where we stopped.",
-          code: "job_paused",
-        };
-      }
-    }
 
     // ── BZ-F024: attempt reconciliation (QA-09/10) ─────────────────────
     // A retried send with the same attemptId returns the STORED reply —
@@ -1775,6 +2287,11 @@ export default defineEventHandler(async (event) => {
       } catch { /* memory is additive — never block the chat */ }
     }
 
+    // The brain (brain.ts): which folder this turn is about, and who is speaking, so an agent's
+    // panel can show the folders it often works in and a folder its recent conversations.
+    // One small write; it never throws, and a message about nothing in particular writes nothing.
+    await noteTurn(sql, userId, { agentId: agent?.id ?? null, sessionId, message });
+
     const turnStarted = Date.now();
     await recordTelemetry(sql, { userId, jobId, event: "run_started", props: { surface } });
 
@@ -1789,6 +2306,7 @@ export default defineEventHandler(async (event) => {
       onTool?: (e: { name: string; state: "running" | "done" | "failed"; ms?: number }) => void;
       onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
       onFlow?: (f: FlowStep) => void;
+      onTalk?: (e: TalkEvent) => void;
     }) =>
       withLlmOverride(ownKey, () => chatLoop({
         userId,
@@ -1797,13 +2315,16 @@ export default defineEventHandler(async (event) => {
         message,
         model,
         attemptId,
+        timeZone,
         jobContext,
         execute,
         choice,
+        cloudChoice,
         privacy,
         companyName: company?.name ?? null,
         companyFacts: company?.facts ?? [],
         customerMemoryBlock,
+        agent,
         surface,
         speech: opts?.speech,
         voiceName,
@@ -1815,8 +2336,16 @@ export default defineEventHandler(async (event) => {
         onTool: (e) => { turnTools.push(e); opts?.onTool?.(e); },
         onStage: (st) => { turnStages.push({ ...st, atMs: Date.now() - turnStarted }); opts?.onStage?.(st); },
         onFlow: opts?.onFlow,
+        // talk {state,thread,from,to,question,answer?}: one bot asking another, so the page shows
+        // both faces in the conversation while it happens (agentTalk.ts).
+        onTalk: opts?.onTalk,
         boardInstructions,
         boardView,
+        pictureIds,
+        browserNodes,
+        chatPictureIds,
+        boardPictures,
+        expert,
       })).then(async (result) => {
         try {
           await sql`
@@ -1850,6 +2379,12 @@ export default defineEventHandler(async (event) => {
               closed = true;
             }
           };
+          // A turn that waits on a long tool (BeeZilla's browser doing a job) still says something
+          // every 15 s: a proxy on the way closes a connection that goes quiet.
+          const beat = setInterval(() => {
+            if (closed) return;
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+          }, 15_000);
           try {
             const result = await runTurn({
               speech: {
@@ -1862,6 +2397,8 @@ export default defineEventHandler(async (event) => {
               onStage: (st) => send("stage", st),
               // flow {kind,id,title,parent,state,url} — the live whiteboard.
               onFlow: (f) => send("flow", f),
+              // talk {state,thread,from,to,question,answer?} — one bot asking another, with both faces.
+              onTalk: (t) => send("talk", t),
             });
             send("done", result);
             if (result.timings) {
@@ -1888,6 +2425,7 @@ export default defineEventHandler(async (event) => {
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
+            clearInterval(beat);
             closed = true;
             try {
               controller.close();
@@ -1925,18 +2463,24 @@ export default defineEventHandler(async (event) => {
               closed = true;
             }
           };
+          const beat = setInterval(() => {
+            if (closed) return;
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+          }, 15_000);
           try {
             const result = await runTurn({
               onText: (t) => send("text", { t }),
               onTool: (e) => send("tool", e),
               onStage: (st) => send("stage", st),
               onFlow: (f) => send("flow", f),
+              onTalk: (t) => send("talk", t),
             });
             send("done", result);
           } catch (err) {
             console.error("[buzzy/text] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The turn failed. Try again." });
           } finally {
+            clearInterval(beat);
             closed = true;
             try { controller.close(); } catch { /* already closed */ }
           }
@@ -2311,21 +2855,38 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const body = await event.req.json().then((b: any) => (b && typeof b === "object" ? b : {})).catch(() => ({}));
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
-    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 2000) : "";
-    const cadence = ["daily", "weekly", "monthly"].includes(body.cadence) ? body.cadence : "weekly";
+    // CR-38: the row is written by the same store function the Talk tool calls
+    // (`createScheduledJob`), so the two paths cannot drift. The route keeps its
+    // historical default for a cadence it does not recognise.
+    const cadence = normalizeCadence(body.cadence) ?? "weekly";
     const companyId = typeof body.companyId === "string" && isCompanyId(body.companyId) ? body.companyId : null;
-    if (!name || !prompt) {
-      setResponseStatus(event, 400);
-      return { error: "name and prompt are required", code: "bad_request" };
-    }
+    // #636 follow-up: the route may pass the wall clock the person asked for, in
+    // their own zone. Absent fields mean the old cadence-step behaviour, exactly
+    // as before, so an older client keeps working.
+    const anchor = {
+      dayOfWeek: Number.isInteger(body.dayOfWeek) ? Number(body.dayOfWeek) : null,
+      dayOfMonth: Number.isInteger(body.dayOfMonth) ? Number(body.dayOfMonth) : null,
+      atMinute: Number.isInteger(body.atMinute) ? Number(body.atMinute) : null,
+      timeZone: normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null),
+    };
     const sql = await getSql();
-    const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-    await sql`
-      INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence)
-      VALUES (${id}, ${user.id}, ${companyId}, ${name}, ${prompt}, ${cadence})
-    `;
-    return { ok: true, scheduled: { id, name, cadence } };
+    // The Scheduled tab (owner, 2026-12-08): a job may belong to one of the person's own Zilla
+    // agents. Only an agent they own is kept; anything else (or none) is BeeZilla's.
+    const wantAgent = scheduleAgentId(body.agentId);
+    const agentId = wantAgent && (await ownsAgent(sql, user.id, wantAgent)) ? wantAgent : null;
+    const created = await createScheduledJob(sql, user.id, {
+      name: body.name,
+      prompt: body.prompt,
+      cadence,
+      companyId,
+      anchor,
+      agentId,
+    });
+    if (!created.ok) {
+      setResponseStatus(event, 400);
+      return { error: created.error, code: created.code };
+    }
+    return { ok: true, scheduled: { id: created.job.id, name: created.job.name, cadence: created.job.cadence } };
   }
   if (method === "GET" && path === "/api/buzzy/scheduled") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2334,12 +2895,39 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const rows = await sql`
-      SELECT id, name, prompt, cadence, next_run_at, last_result, enabled
-      FROM buzzy_scheduled_jobs WHERE user_id = ${user.id}
-      ORDER BY created_at DESC LIMIT 50
-    `;
+    const rows = await listScheduledJobs(sql, user.id);
     return { ok: true, scheduled: rows };
+  }
+  // ── PATCH /api/buzzy/scheduled/:id — turn one job on or off ─────────
+  // CR-48 slice 1: the Planner's pause/resume switch. The same store function
+  // the page calls; the row is found by id AND the signed-in person, so an id
+  // belonging to another account changes nothing (404, never a cross-account
+  // write). The body is exactly `{ enabled: boolean }` — no other column can be
+  // changed through this route.
+  if (method === "PATCH" && path.startsWith("/api/buzzy/scheduled/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const body = await event.req.json().then((b: any) => (b && typeof b === "object" ? b : {})).catch(() => ({}));
+    if (typeof body.enabled !== "boolean") {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Say whether the job should be on: { enabled: true } or { enabled: false }." };
+    }
+    let jobId = "";
+    try {
+      jobId = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length));
+    } catch {
+      jobId = path.slice("/api/buzzy/scheduled/".length);
+    }
+    const sql = await getSql();
+    const changed = await setScheduledEnabled(sql, user.id, jobId, body.enabled);
+    if (!changed.ok) {
+      setResponseStatus(event, 404);
+      return { ok: false, code: changed.code, error: changed.error };
+    }
+    return { ok: true, job: changed.job };
   }
   if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2348,8 +2936,25 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    await sql`DELETE FROM buzzy_scheduled_jobs WHERE id = ${path.slice("/api/buzzy/scheduled/".length)} AND user_id = ${user.id}`;
-    return { ok: true };
+    // CR-38: the same removal the `schedule_job` tool performs. An id that is not
+    // this account's is a no-op, exactly as before; `removed` says which it was.
+    // CR-38c: the path segment is an ID and nothing else (`by: "id"`). It used to
+    // reach the name matcher, so `DELETE /api/buzzy/scheduled/Monday` could remove
+    // a job whose name merely contained "Monday" — a deletion with no confirmation,
+    // driven by a URL anyone can type. A name is not an id; this route deletes by
+    // id, and a body-less cancel by name goes through the tool (exact match only).
+    let jobId = "";
+    try {
+      jobId = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length));
+    } catch {
+      jobId = path.slice("/api/buzzy/scheduled/".length);
+    }
+    const cancelled = await cancelScheduledJob(sql, user.id, jobId, { by: "id" });
+    return {
+      ok: true,
+      removed: cancelled.ok ? 1 : 0,
+      ...(cancelled.ok ? { remaining: cancelled.remaining } : { code: cancelled.code }),
+    };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {
@@ -2376,14 +2981,14 @@ export default defineEventHandler(async (event) => {
         });
         if (result.ok && result.reply) {
           const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job.id, "draft created: " + draftId, "weekly");
+          await markScheduledRun(sql, job, "draft created: " + draftId);
           results.push({ id: job.id, draftId });
         } else {
-          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), "weekly");
+          await markScheduledRun(sql, job, "run failed: " + (result.error ?? "unknown"));
           results.push({ id: job.id, error: result.error ?? "unknown" });
         }
       } catch (err) {
-        await markScheduledRun(sql, job.id, "run threw: " + String(err), "weekly");
+        await markScheduledRun(sql, job, "run threw: " + String(err));
         results.push({ id: job.id, error: String(err) });
       }
     }
@@ -2678,6 +3283,41 @@ export default defineEventHandler(async (event) => {
     };
   }
 
+  // ── PUT /api/buzzy/memory — edit one remembered fact (CR-18) ─────────
+  // Account-scope only (jobId null) and `remembered:` keys only, so this can
+  // never rewrite a profile field or an ask-preference row — both also live at
+  // job_id = NULL. The chat's own writes use the same helpers.
+  if (method === "PUT" && path === "/api/buzzy/memory") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch { /* handled below */ }
+    const rawJobId = body.jobId;
+    const key = typeof body.key === "string" ? body.key.trim().slice(0, 120) : "";
+    const value = typeof body.value === "string" ? body.value : "";
+    if (rawJobId !== null && rawJobId !== undefined && rawJobId !== "") {
+      setResponseStatus(event, 400);
+      return { error: "Remembered facts are account-wide; there is no job to edit.", code: "bad_request" };
+    }
+    if (!isRememberedKey(key)) {
+      setResponseStatus(event, 400);
+      return { error: "Only facts you asked me to remember can be edited here.", code: "bad_request" };
+    }
+    const sql = await getSql();
+    const result = await updateRememberedFact(sql, user.id, key, value);
+    if (!result.ok) {
+      setResponseStatus(event, result.code === "cap" ? 409 : 400);
+      return { error: result.reason, code: result.code };
+    }
+    return { ok: true, updated: result.updated, key: result.key, value: result.value };
+  }
+
   // ── DELETE /api/buzzy/memory — forget, with propagation (BZ-F031) ─────
   // Removes remembered facts for one job (or one key). Memory is derived at
   // READ time from buzzy_user_memory, so the next chat turn provably no
@@ -2695,12 +3335,24 @@ export default defineEventHandler(async (event) => {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
     } catch { /* handled below */ }
     const jobId = typeof body.jobId === "string" && body.jobId.trim() ? body.jobId.trim().slice(0, 120) : null;
-    const key = typeof body.key === "string" && body.key.trim() ? body.key.trim().slice(0, 80) : null;
-    if (!jobId) {
+    const key = typeof body.key === "string" && body.key.trim() ? body.key.trim().slice(0, 120) : null;
+    // A remembered fact is account-wide (job_id NULL), so the page deletes it by
+    // key with no jobId. Only `remembered:` keys are admitted: profile defaults
+    // and ask-preference rows also sit at job_id NULL and must stay out of reach.
+    const accountKey = !jobId && !!key && isRememberedKey(key);
+    if (!jobId && !accountKey) {
       setResponseStatus(event, 400);
       return { error: "Tell me which job to forget memory for.", code: "bad_request" };
     }
     const sql = await getSql();
+    if (accountKey && key) {
+      const forgotten = await deleteRememberedFact(sql, user.id, key);
+      return {
+        ok: true,
+        forgotten,
+        note: "That remembered fact is gone and won't be used again. Approved documents and your Library are untouched.",
+      };
+    }
     const rows = key
       ? await sql`
           DELETE FROM buzzy_user_memory
@@ -2759,10 +3411,12 @@ export default defineEventHandler(async (event) => {
   }
 
   // ── /api/buzzy/privacy — the owner's privacy mode, per account ─────────
-  // GET → { mode, saved, defaultMode }. Until the owner chooses, the mode is this
-  // deployment's default: Open on the hosted site, Advocate in the desktop app
-  // (BZ_RUNTIME=local) — roadmap phase 5. PUT { mode } → saves it. The chat reads
-  // the same row on every turn, so Lockdown holds on every device and page.
+  // GET → { mode, saved, defaultMode, sharing, words, confirm }. Until the owner chooses,
+  // the mode is Advocate everywhere (owner, 2026-11-28: Open now shares boards with
+  // everyone, so nobody starts there). PUT { mode } saves it; PUT { mode: "open" } is
+  // refused unless it carries confirm: true — the privacy window's "Yes, share my
+  // boards". The chat reads the same row on every turn, so Lockdown holds on every
+  // device and page. openBoards.ts holds the rules.
   if (path === "/api/buzzy/privacy" && (method === "GET" || method === "PUT")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -2771,25 +3425,101 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     if (method === "PUT") {
-      let body: Record<string, unknown> = {};
-      try {
-        const parsed = await event.req.json();
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
-      } catch { /* handled below */ }
-      const mode = body.mode;
-      if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
-        setResponseStatus(event, 400);
-        return { error: "mode must be advocate, lockdown or open", code: "bad_mode" };
-      }
-      await sql`
-        INSERT INTO buzzy_privacy_mode (user_id, mode, updated_at) VALUES (${user.id}, ${mode}, now())
-        ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()
-      `;
-      return { ok: true, mode };
+      let body: unknown = {};
+      try { body = await event.req.json(); } catch { /* handled below */ }
+      const out = await setPrivacyMode(sql, user.id, body);
+      setResponseStatus(event, out.status);
+      return out.body;
     }
-    const defaultMode = (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local" ? "advocate" : "open";
-    const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-    return { ok: true, mode: rows[0]?.mode ?? defaultMode, saved: rows.length > 0, defaultMode };
+    const out = await getPrivacyModeReply(sql, user.id);
+    return out.body;
+  }
+
+  // ── /api/buzzy/model-prefs — the seven model controls, per account ────
+  // GET → the account's effective controls, plus the option list this build
+  //   understands. PATCH { modelPreference?, provider?, localOnly?,
+  //   budgetCapCents? } → validated, saved, and answered with the read-back.
+  //
+  // The controls existed only in the server policy (modelPolicy read them every
+  // turn) and in the console's /api/agent/me/prefs, which speaks agent keys. A
+  // person on beezilla.net had no way to set any of them, so the seven promises
+  // in #124–#130 were unkeepable despite the machinery being live. This route is
+  // the consumer half, on the human session, and it returns exactly what
+  // `readModelPrefs` will give the next turn — a panel cannot show a preference
+  // the chat loop would ignore.
+  //
+  // The option labels live here, next to the values, so a renamed control is one
+  // edit rather than a page and a server that drift apart.
+  if (path === "/api/buzzy/model-prefs" && (method === "GET" || method === "PATCH" || method === "PUT")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+
+    const controls = [
+      {
+        key: "modelPreference",
+        // The card is already titled "How BeeZilla answers"; this row asks the
+        // narrower question so the page does not say the same thing twice.
+        label: "Answer style",
+        kind: "choice",
+        options: [
+          { value: "value", label: "Best value", hint: "the default — good answers without the top price" },
+          { value: "thorough", label: "Best quality", hint: "the strongest model it can reach, slower and dearer" },
+          { value: "faster", label: "Fastest", hint: "the quickest reply it can get" },
+          { value: "cheapest", label: "Lowest cost", hint: "the cheapest model that can still do the job" },
+        ],
+      },
+      {
+        key: "localOnly",
+        label: "Private — stay on this machine",
+        kind: "toggle",
+        hint: "only models that run here; nothing leaves your computer",
+      },
+      {
+        key: "provider",
+        label: "Preferred provider",
+        kind: "text",
+        hint: "leave empty to let BeeZilla choose; a name it does not have is ignored, never guessed into",
+      },
+      {
+        key: "budgetCapCents",
+        label: "Ask me before I spend more than",
+        kind: "money",
+        hint: "per calendar month, in dollars; empty means no cap",
+      },
+    ];
+
+    if (method === "GET") {
+      return {
+        ok: true,
+        policyVersion: MODEL_POLICY_VERSION,
+        prefs: await readModelPrefs(sql, user.id),
+        controls,
+      };
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch { /* answered below */ }
+
+    const patch =
+      body.prefs && typeof body.prefs === "object" && !Array.isArray(body.prefs)
+        ? (body.prefs as Record<string, unknown>)
+        : body;
+
+    const saved = await writeModelPrefs(sql, user.id, patch);
+    if (!saved.ok) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: saved.error, code: "invalid_preference" };
+    }
+    return { ok: true, policyVersion: MODEL_POLICY_VERSION, prefs: saved.prefs, controls };
   }
 
   // ── GET /api/buzzy/profile — account-scoped business profile + defaults ──
@@ -2801,7 +3531,12 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const profile = await getProfile(sql, user.id);
-    return { fields: PROFILE_FIELDS, profile };
+    // The brand kit (CR-45) rides on the same account row set as the profile.
+    // The logo is returned with a served address only if the asset is still
+    // this account's image; a deleted asset reads as "no logo", not an error.
+    const brand = await getBrandKit(sql, user.id);
+    const logo = await getBrandKitLogo(sql, user.id, brand);
+    return { fields: PROFILE_FIELDS, profile, brand, logo };
   }
 
   // ── PUT /api/buzzy/profile — save profile fields (closed key set) ──────
@@ -2823,9 +3558,27 @@ export default defineEventHandler(async (event) => {
         ? (body.fields as Record<string, unknown>)
         : {};
     const sql = await getSql();
+    // A brand kit (CR-45) is validated as a whole and refused as a whole: one
+    // bad colour must not leave the other four fields half-saved.
+    let brand: Awaited<ReturnType<typeof getBrandKit>> | undefined;
+    let logo: Awaited<ReturnType<typeof getBrandKitLogo>> | null | undefined;
+    if (body.brand !== undefined) {
+      const result = await saveBrandKit(sql, user.id, body.brand);
+      if (!result.ok) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: result.error, code: "invalid_brand" };
+      }
+      brand = result.kit;
+      logo = await getBrandKitLogo(sql, user.id, result.kit);
+    }
     const { saved, rejected } = await saveProfile(sql, user.id, values);
     const profile = await getProfile(sql, user.id);
-    return { saved, rejected, profile };
+    return {
+      saved,
+      rejected,
+      profile,
+      ...(brand === undefined ? {} : { brand, logo: logo ?? null }),
+    };
   }
 
   // ── POST /api/buzzy/profile/reuse — copy chosen defaults into a job ─────
@@ -3350,6 +4103,76 @@ export default defineEventHandler(async (event) => {
     return out.body;
   }
 
+  // ── /api/buzzy/agents — the Zilla agents in the left sidebar ──────────────
+  // Owner, 2026-11-21: dedicated helpers, each with a name, a size, a colour and a job;
+  // the bee (BeeZilla herself) first, one greyed-out bunny under her, and a plus to add
+  // more. The person's own agents only; agents.ts has the rules (list, add, change,
+  // remove, POST :id/identity, where they tell an agent its job, and the colonies that
+  // agents are grouped into: POST/PATCH/DELETE colonies, PUT layout).
+  if (path === "/api/buzzy/agents" || path.startsWith("/api/buzzy/agents/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    let body: unknown = undefined;
+    // PUT too: PUT /api/buzzy/agents/layout carries the whole order (agents.ts).
+    if (method === "POST" || method === "PATCH" || method === "PUT") {
+      const tooBig = () => {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "That is more than an agent needs. A few sentences are plenty.", code: "too_big" };
+      };
+      if (Number(getHeader(event, "content-length") || 0) > AGENT_BODY_MAX_BYTES) return tooBig();
+      let raw = "";
+      try { raw = await event.req.text(); } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "That could not be read.", code: "bad_body" };
+      }
+      if (new TextEncoder().encode(raw).length > AGENT_BODY_MAX_BYTES) return tooBig();
+      try { body = raw ? JSON.parse(raw) : {}; } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON.", code: "bad_json" };
+      }
+    }
+    const sql = await getSql();
+    const out = await agentsRoute(sql, user.id, method, path.slice("/api/buzzy/agents".length), body);
+    setResponseStatus(event, out.status);
+    return out.body;
+  }
+
+  // ── /api/buzzy/brain — the brain: one tree for everything that is kept ────────────
+  // Owner, 2026-11-23: "/brain at the very core… /knowledge… /systems… assets". The tree, one
+  // folder (who works there, its recent conversations), an agent's folders and History, tidy
+  // now, make or remove a folder, move a thing. The person's own only; brain.ts has the rules.
+  if (path === "/api/buzzy/brain" || path.startsWith("/api/buzzy/brain/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    let body: unknown = undefined;
+    if (method === "POST" || method === "PUT" || method === "DELETE") {
+      const tooBig = () => {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "That is more than a folder needs.", code: "too_big" };
+      };
+      if (Number(getHeader(event, "content-length") || 0) > AGENT_BODY_MAX_BYTES) return tooBig();
+      let raw = "";
+      try { raw = await event.req.text(); } catch { raw = ""; }
+      if (new TextEncoder().encode(raw).length > AGENT_BODY_MAX_BYTES) return tooBig();
+      try { body = raw ? JSON.parse(raw) : {}; } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON.", code: "bad_json" };
+      }
+    }
+    const sql = await getSql();
+    const out = await brainRoute(sql, user.id, method, path.slice("/api/buzzy/brain".length), body, {
+      path: queryValue(fullPath, "path"),
+    });
+    setResponseStatus(event, out.status);
+    return out.body;
+  }
+
   // ── GET /api/buzzy/search — work search across ALL of the user's companies
   // Matches job titles, captured problem text, and chat message content, so a
   // user can find work by what was said in it, not just its title. Archived
@@ -3360,115 +4183,26 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { error: "Sign in required", code: "signed_out" };
     }
-    const raw = (queryValue(fullPath, "q") ?? "").trim();
+    const check = validateSearchQuery(queryValue(fullPath, "q"));
     // A one-character search is not a search — say so instead of returning an
-    // empty 200 that looks like "no matches" (BZ-F019 contract, kept).
-    if (raw.length === 1) {
-      setResponseStatus(event, 400);
-      return { error: "Type at least 2 characters to search.", code: "bad_query" };
-    }
-    if (raw.length === 0) {
+    // empty 200 that looks like "no matches" (BZ-F019 contract, kept). The rule
+    // lives in searchWork.ts, beside the query both this route and the Talk tool
+    // (`search_my_work`) run, so the search box and the model cannot disagree.
+    if (!check.ok) {
+      if (check.code === "bad_query") {
+        setResponseStatus(event, 400);
+        return { error: check.error, code: check.code };
+      }
       return { ok: true, query: "", jobs: [], documents: [], sessions: [], assets: [], totals: { jobs: 0, documents: 0, sessions: 0, assets: 0 } };
     }
-    const statusFilter = queryValue(fullPath, "status");
-    const typeFilter = queryValue(fullPath, "type"); // "jobs" | "documents" | null
-    const pattern = "%" + raw.slice(0, 120).replace(/[%_]/g, (m) => "\\" + m) + "%";
     const sql = await getSql();
-    const jobRows = await sql`
-      SELECT j.id, j.title, j.status, j.company_id, c.name AS company_name, j.updated_at,
-        COALESCE(j.data->>'problem', j.data->'slots'->>'challenge', '') AS snippet
-      FROM buzzy_jobs j
-      LEFT JOIN buzzy_companies c ON c.id = j.company_id AND c.user_id = j.user_id
-      WHERE j.user_id = ${user.id}
-        AND j.status IS DISTINCT FROM 'Archived'
-        AND (
-          j.title ILIKE ${pattern}
-          OR COALESCE(j.data->>'problem', '') ILIKE ${pattern}
-          OR COALESCE(j.data->'slots'->>'challenge', '') ILIKE ${pattern}
-          OR COALESCE(j.data->'slots'->>'end_goal', '') ILIKE ${pattern}
-          OR EXISTS (
-            SELECT 1 FROM buzzy_chat_messages m
-            WHERE m.job_id = j.id AND m.user_id = ${user.id} AND m.content ILIKE ${pattern}
-          )
-        )
-      ORDER BY j.updated_at DESC
-      LIMIT 25
-    `;
-    const sessionRows = await sql`
-      SELECT s.id, s.title, s.job_id, s.company_id, c.name AS company_name, s.updated_at,
-        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-        COALESCE(s.summary, '') AS snippet
-      FROM buzzy_sessions s
-      LEFT JOIN buzzy_companies c ON c.id = s.company_id AND c.user_id = s.user_id
-      WHERE s.user_id = ${user.id}
-        AND (
-          s.title ILIKE ${pattern}
-          OR COALESCE(s.summary, '') ILIKE ${pattern}
-          OR EXISTS (
-            SELECT 1 FROM buzzy_chat_messages m
-            WHERE m.session_id = s.id AND m.user_id = ${user.id} AND m.content ILIKE ${pattern}
-          )
-        )
-      ORDER BY s.updated_at DESC
-      LIMIT 25
-    `;
-    // Documents are part of "find my work" — title OR current-version content,
-    // with a snippet so the result explains itself (BZ-F019).
-    const docRows = typeFilter === "jobs" ? [] : await sql`
-      SELECT d.id, d.job_id, d.title, d.status, d.current_version, d.updated_at,
-             (SELECT content FROM buzzy_document_versions v
-               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content
-      FROM buzzy_documents d
-      WHERE d.user_id = ${user.id}
-        AND (d.title ILIKE ${pattern}
-             OR (SELECT content FROM buzzy_document_versions v
-                  WHERE v.doc_id = d.id AND v.version = d.current_version) ILIKE ${pattern})
-        AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
-      ORDER BY d.updated_at DESC LIMIT 25
-    `;
-    const ql = raw.toLowerCase();
-    // Saved pictures, music, 3D and files, found by their search words (tags.ts):
-    // "house" finds the house picture, not only a file named house.png. Older files
-    // without words get them a few at a time as people search.
-    const assetHits = typeFilter === "jobs" ? [] : await searchTagged(sql, user.id, raw, 24);
-    void backfillTags(sql, user.id, 4).catch(() => {});
-    return {
-      assets: assetHits,
-      ok: true,
-      query: raw,
-      jobs: typeFilter === "documents" ? [] : jobRows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        status: r.status,
-        companyId: typeof r.company_id === "string" ? r.company_id : null,
-        companyName: typeof r.company_name === "string" ? r.company_name : null,
-        snippet: typeof r.snippet === "string" ? r.snippet.slice(0, 180) : "",
-        updatedAt: r.updated_at,
-      })),
-      sessions: sessionRows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        jobId: typeof r.job_id === "string" ? r.job_id : null,
-        companyId: typeof r.company_id === "string" ? r.company_id : null,
-        companyName: typeof r.company_name === "string" ? r.company_name : null,
-        snippet: typeof r.snippet === "string" ? r.snippet.slice(0, 180) : "",
-        messageCount: Number(r.message_count),
-        updatedAt: r.updated_at,
-      })),
-      documents: docRows.map((d) => {
-        const content = String(d.content ?? "");
-        const at = content.toLowerCase().indexOf(ql);
-        const snippet = at >= 0
-          ? content.slice(Math.max(0, at - 60), at + raw.length + 60).replace(/\s+/g, " ").trim()
-          : "";
-        return {
-          id: d.id, jobId: d.job_id, title: d.title, status: d.status,
-          currentVersion: d.current_version, updatedAt: d.updated_at,
-          ...(snippet ? { snippet } : {}),
-        };
-      }),
-      totals: { jobs: typeFilter === "documents" ? 0 : jobRows.length, documents: docRows.length, sessions: sessionRows.length, assets: assetHits.length },
-    };
+    const found = await searchWork(sql, user.id, {
+      query: check.query,
+      type: queryValue(fullPath, "type"), // "jobs" | "documents" | null
+      status: queryValue(fullPath, "status"),
+    });
+    if (!(await lockdownOn(sql, user.id))) void backfillTags(sql, user.id, 4).catch(() => {});     // it asks a model: not in Lockdown
+    return found;
   }
 
   // ── POST /api/buzzy/jobs — upsert a job (durable persistence) ───────
@@ -3504,6 +4238,13 @@ export default defineEventHandler(async (event) => {
         return { error: "That company isn't on your account.", code: "bad_company" };
       }
     }
+    // The row is shared by several surfaces (Library's interview flow, the Sketch
+    // canvas, the Studio plan, the research sources, the filed document, the
+    // approval). A POST carries only the caller's own keys, so a thin client must
+    // never delete a key it did not write: merge into what the row already holds
+    // instead of replacing the blob. This is the same jsonb || shape PATCH and
+    // /api/buzzy/art already use — a caller that means to blank a key sends it
+    // explicitly as null (CR-20).
     const dataObj: Record<string, unknown> =
       body.data && typeof body.data === "object" && !Array.isArray(body.data)
         ? { ...(body.data as Record<string, unknown>) }
@@ -3529,7 +4270,7 @@ export default defineEventHandler(async (event) => {
             title = EXCLUDED.title,
             status = EXCLUDED.status,
             company_id = EXCLUDED.company_id,
-            data = EXCLUDED.data,
+            data = COALESCE(buzzy_jobs.data, '{}'::jsonb) || EXCLUDED.data,
             updated_at = now()
           WHERE buzzy_jobs.user_id = EXCLUDED.user_id
           RETURNING id
@@ -3541,7 +4282,7 @@ export default defineEventHandler(async (event) => {
             template = EXCLUDED.template,
             title = EXCLUDED.title,
             status = EXCLUDED.status,
-            data = EXCLUDED.data,
+            data = COALESCE(buzzy_jobs.data, '{}'::jsonb) || EXCLUDED.data,
             updated_at = now()
           WHERE buzzy_jobs.user_id = EXCLUDED.user_id
           RETURNING id
@@ -3639,6 +4380,19 @@ export default defineEventHandler(async (event) => {
     if (hasDueDate) dataPatch.due_date = body.dueDate;
     let executionInfo: { projectId: string; created: boolean } | null = null;
     const sql = await getSql();
+    // A stale approval (the text approved is no longer the current version) is refused
+    // BEFORE anything is written: the job must not take an approval its document refuses.
+    if (hasApproved && body.approved === true && typeof body.draft === "string") {
+      const stale = await staleApproval(sql, user.id, id, body.draft);
+      if (stale) {
+        setResponseStatus(event, 409);
+        return {
+          error: "That draft changed since you opened it — review the latest version, then approve.",
+          code: "stale_version",
+          currentVersion: stale.currentVersion,
+        };
+      }
+    }
     const rows = await sql`
       UPDATE buzzy_jobs SET
         title = COALESCE(${title}, title),
@@ -3733,12 +4487,63 @@ export default defineEventHandler(async (event) => {
           )
           ON CONFLICT (id) DO UPDATE SET
             value = EXCLUDED.value, updated_at = now()
+          WHERE buzzy_company_facts.user_id = EXCLUDED.user_id AND buzzy_company_facts.company_id = EXCLUDED.company_id
         `;
+      }
+    }
+    // BZ-J01 (#199): the reminder's executable checks also run on approval,
+    // against the approved draft and the answers persisted on the item. They are
+    // returned as warnings — they never refuse the approval.
+    let reminderChecks: ReturnType<typeof overdueReminderChecks> | undefined;
+    let proposalChecks: ReturnType<typeof customerProposalChecks> | undefined;
+    let handoverChecks: ReturnType<typeof teamHandoverChecks> | undefined;
+    let quoteChecks: ReturnType<typeof quoteComparisonChecks> | undefined;
+    let meetingChecksOut: ReturnType<typeof meetingChecks> | undefined;
+    if (hasApproved && body.approved === true) {
+      const jr = await sql`SELECT data FROM buzzy_jobs WHERE id = ${id} AND user_id = ${user.id} LIMIT 1`;
+      const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
+        ? (jr[0].data as Record<string, unknown>)
+        : {};
+      if (jd.starter === "overdue-reminder" || jd.recipe === "overdue-reminder") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        reminderChecks = overdueReminderChecks(approvedDraft, reminderOwnerText(jd));
+      }
+      // BZ-J02 (#200): the proposal's four checks also run on approval, against
+      // the approved draft and the answers persisted on the item. Warnings only.
+      if (jd.starter === "customer-proposal" || jd.recipe === "customer-proposal") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        proposalChecks = customerProposalChecks(approvedDraft, ownerWordsFromJobData(jd));
+      }
+      // BZ-J03 (#201): the handover's five checks also run on approval, against
+      // the approved draft and the answers persisted on the item. Warnings only.
+      if (jd.starter === "team-handover" || jd.recipe === "team-handover") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        handoverChecks = teamHandoverChecks(approvedDraft, ownerWordsFromJobData(jd));
+      }
+      // BZ-J04 (#202): the comparison's five checks also run on approval,
+      // against the approved draft and the answers persisted on the item.
+      // Warnings only.
+      if (jd.starter === "quote-comparison" || jd.recipe === "quote-comparison") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        quoteChecks = quoteComparisonChecks(approvedDraft, ownerWordsFromJobData(jd));
+      }
+      // CR-47 (#601): the meeting journey's four checks also run on approval,
+      // against the approved draft and the source: the notes on the job, the
+      // owner's confirmations, and the persisted answers. Warnings only.
+      if (jd.starter === "meeting-capture" || jd.recipe === "meeting-capture") {
+        const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
+        const source = await meetingSourceText(sql, user.id, id, [ownerWordsFromJobData(jd)]);
+        meetingChecksOut = meetingChecks(approvedDraft, source);
       }
     }
     return {
       job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
       ...(executionInfo ? { execution: executionInfo } : {}),
+      ...(reminderChecks ? { reminderChecks } : {}),
+      ...(proposalChecks ? { proposalChecks } : {}),
+      ...(handoverChecks ? { handoverChecks } : {}),
+      ...(quoteChecks ? { quoteChecks } : {}),
+      ...(meetingChecksOut ? { meetingChecks: meetingChecksOut } : {}),
     };
   }
 
@@ -3754,6 +4559,8 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const jobFilter = queryValue(fullPath, "jobId");
     const statusFilter = queryValue(fullPath, "status");
+    const offsetRaw = Number(queryValue(fullPath, "offset") ?? "0");
+    const offset = Number.isSafeInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0;
     const rows = await sql`
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
@@ -3763,7 +4570,7 @@ export default defineEventHandler(async (event) => {
       WHERE d.user_id = ${user.id}
         AND (${jobFilter}::text IS NULL OR d.job_id = ${jobFilter})
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
-      ORDER BY d.updated_at DESC LIMIT 200
+      ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
     return { documents: rows };
   }
@@ -3832,29 +4639,22 @@ export default defineEventHandler(async (event) => {
         });
       }
       if (format === "docx") {
-        // Map canonical text to the typed renderer: markdown-ish headings are
-        // sections, everything else is paragraphs. Unsupported shapes are a
-        // useful error, never a silent empty file (QA-11).
-        const sections: Array<{ heading: string; paragraphs: string[] }> = [];
-        let current: { heading: string; paragraphs: string[] } = { heading: title, paragraphs: [] };
-        for (const raw of text.split("\n")) {
-          const h = raw.match(/^#{1,3}\s+(.*)$/);
-          if (h) {
-            if (current.paragraphs.length || sections.length === 0) sections.push(current);
-            current = { heading: h[1].slice(0, 120), paragraphs: [] };
-          } else if (raw.trim()) {
-            current.paragraphs.push(raw.trim().slice(0, 2000));
-          }
+        // CR-45: the export is the file the person actually downloads from Talk,
+        // so it carries the saved brand kit as well as the job artifact does. A
+        // kit that cannot be read must never fail the export — no brand is the
+        // fallback, exactly like an account with no kit.
+        let exportBrand: RenderBrand | undefined;
+        try {
+          exportBrand = brandForRender(await getBrandKit(sql, user.id));
+        } catch {
+          exportBrand = undefined;
         }
-        sections.push(current);
-        const shaped = sections.filter((s) => s.paragraphs.length).slice(0, 25);
-        if (!shaped.length) {
-          setResponseStatus(event, 422);
-          return { error: "That version has no readable text to put in a Word file — download the Markdown instead.", code: "empty_document" };
-        }
-        const rendered = await renderDocument({ title, sections: shaped });
+        const rendered = await renderVersionDocx(title, text, exportBrand);
         if (!rendered.ok || !rendered.bytes) {
           setResponseStatus(event, 422);
+          if (rendered.error === "empty_document") {
+            return { error: "That version has no readable text to put in a Word file — download the Markdown instead.", code: "empty_document" };
+          }
           return { error: rendered.error ?? "The Word render failed — the Markdown download still works.", code: "render_failed" };
         }
         return new Response(rendered.bytes as unknown as BodyInit, {
@@ -4052,6 +4852,11 @@ export default defineEventHandler(async (event) => {
         acceptedVersion: doc.accepted_version,
       };
     }
+    const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
+    if (modes[0]?.mode === "lockdown") {
+      setResponseStatus(event, 403);
+      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes on the Talk bar if you want to share this document." };
+    }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.
     const active = await sql`
@@ -4086,7 +4891,7 @@ export default defineEventHandler(async (event) => {
       SELECT s.id, s.doc_id, s.version, s.expires_at, s.revoked_at, s.created_at, d.title
       FROM buzzy_share_links s JOIN buzzy_documents d ON d.id = s.doc_id
       WHERE s.user_id = ${user.id}
-      ORDER BY s.created_at DESC LIMIT 100
+      ORDER BY s.created_at DESC
     `;
     return { shares: rows };
   }
@@ -4300,6 +5105,10 @@ export default defineEventHandler(async (event) => {
         return { error: decision.reason, code: "role_denied", role: acting.role, via: decision.via };
       }
     }
+    if (action === "accept" && (!Number.isInteger(body.version) || Number(body.version) < 1)) {
+      setResponseStatus(event, 400);
+      return { error: "Choose the version you reviewed before accepting.", code: "version_required" };
+    }
     const version = typeof body.version === "number" ? body.version : (doc.accepted_version ?? doc.current_version);
     // Decisions bind to a version that must exist (and, to accept, the current
     // one — a stale accept is refused, never silently applied).
@@ -4318,23 +5127,45 @@ export default defineEventHandler(async (event) => {
         currentVersion: doc.current_version,
       };
     }
-    await sql`
-      INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
-      VALUES (${doc.id}, ${acting.accountId}, ${version}, ${action}, ${role}, ${note})
-    `;
+    if (action === "accept") {
+      // One statement locks and compares the current version before recording
+      // the decision, so a concurrent revision cannot approve unseen work.
+      const reviewedVersion = version;
+      const draft = typeof body.draft === "string" ? body.draft : null;
+      const accepted = await sql`
+        WITH matched AS (
+          UPDATE buzzy_documents d
+          SET status = CASE WHEN ${role} = 'internal' THEN 'accepted' ELSE d.status END,
+              accepted_version = CASE WHEN ${role} = 'internal' THEN ${reviewedVersion} ELSE d.accepted_version END,
+              updated_at = CASE WHEN ${role} = 'internal' THEN now() ELSE d.updated_at END
+          WHERE d.id = ${doc.id} AND d.user_id = ${acting.accountId}
+            AND d.current_version = ${reviewedVersion}
+            AND (${draft}::text IS NULL OR EXISTS (
+              SELECT 1 FROM buzzy_document_versions v WHERE v.doc_id = d.id
+                AND v.version = ${reviewedVersion} AND v.content = ${draft}))
+          RETURNING d.id
+        ), version_update AS (
+          UPDATE buzzy_document_versions v SET accepted_at = now(), accepted_by = ${user.id}
+          WHERE ${role} = 'internal' AND v.doc_id IN (SELECT id FROM matched)
+            AND v.version = ${reviewedVersion} RETURNING v.doc_id
+        )
+        INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
+        SELECT id, ${acting.accountId}, ${reviewedVersion}, ${action}, ${role}, ${note} FROM matched
+        RETURNING doc_id
+      `;
+      if (!accepted.length) {
+        setResponseStatus(event, 409);
+        return { error: "That version changed — review the current one before accepting.", code: "stale_version" };
+      }
+    } else {
+      await sql`
+        INSERT INTO buzzy_document_decisions (doc_id, user_id, version, action, role, note)
+        VALUES (${doc.id}, ${acting.accountId}, ${version}, ${action}, ${role}, ${note})
+      `;
+    }
     await recordTelemetry(sql, { userId: user.id, jobId: String(doc.job_id ?? doc.id), docId: String(doc.id),
       event: action === "accept" ? "human_accepted" : action === "request_changes" ? "reopened" : "needs_you_answered",
       props: { action, role, version } });
-    if (action === "accept" && role === "internal") {
-      // Internal acceptance moves the document lifecycle (customer acceptance
-      // is a distinct record and never flips the internal state by itself).
-      try {
-        await setDocumentAcceptance(sql, user.id, String(doc.job_id ?? doc.id), true,
-          typeof body.draft === "string" ? body.draft : null);
-      } catch (derr) {
-        console.error("[buzzy/documents] acceptance sync failed:", derr instanceof Error ? derr.message : derr);
-      }
-    }
     if (action === "request_changes") {
       await recordJobEvent(sql, String(doc.job_id ?? doc.id), user.id, "correction_requested",
         JSON.stringify({ version, bound: "one revision", note: note.slice(0, 200) }));
@@ -4381,26 +5212,51 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
+    // BZ-J01 (#199) / BZ-J02 (#200): the five discovery answers and the four
+    // universal statements live on the work item from its first turn. The start
+    // control creates the shell; the conversation fills these in. An API client
+    // may hand over answers it already holds. Every configured journey gets its
+    // own questions by id — the reminder's five, the proposal's five — not just
+    // whichever one was wired first.
+    const discoveryQuestions = discoveryFor(starter.id);
+    const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (ids.includes(k) && typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, 300);
+      }
+      return out;
+    };
+    const discovery = answerMap(body.discovery, discoveryQuestions.map((q) => q.id));
+    const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Discovering', ${companyId},
-              ${JSON.stringify({ starter: starter.id, outcome: starter.outcome, boundary: starter.boundary })}::jsonb, now())
+      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Not started', ${companyId},
+              ${JSON.stringify({
+                starter: starter.id,
+                outcome: starter.outcome,
+                boundary: starter.boundary,
+                discoveryQuestions,
+                discovery,
+                statements,
+              })}::jsonb, now())
     `;
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: starter.id, playbook: starter.playbook } });
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: starter.name, status: "Discovering", starter: starter.id },
+      job: { id: jobId, title: starter.name, status: "Not started", starter: starter.id },
       firstQuestion: starter.firstQuestion,
       boundary: starter.boundary,
+      ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
     };
   }
 
   // ── POST /api/buzzy/jobs/:id/repeat — clone structure, ask fresh inputs ──
   // BZ-F029: repeating a job copies the playbook/template and permitted
   // reusable structure — NEVER the old approval, draft or document. The new
-  // job starts in Discovering and explicitly asks for a fresh time period,
+  // job starts 'Not started' and explicitly asks for a fresh time period,
   // party details and changed goals.
   const jobRepeat = path.match(/^\/api\/buzzy\/jobs\/([A-Za-z0-9_-]{3,120})\/repeat$/);
   if (method === "POST" && jobRepeat) {
@@ -4427,7 +5283,7 @@ export default defineEventHandler(async (event) => {
     const title = `${(src.title ?? "Job").slice(0, 60)} (repeat)`;
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Discovering', ${src.company_id},
+      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Not started', ${src.company_id},
               ${JSON.stringify({
                 repeatedFrom: src.id,
                 starter: starterId,
@@ -4443,7 +5299,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: newId, title, status: "Discovering", repeatedFrom: src.id },
+      job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
       firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
@@ -4596,10 +5452,18 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 409);
       return { error: "You already own this account.", code: "already_owner" };
     }
-    await sql`
+    const activated = await sql`
       UPDATE buzzy_team_members SET member_user_id = ${user.id}, status = 'active', accepted_at = now()
-      WHERE id = ${inv.member_id}
+      WHERE id = ${inv.member_id} AND status = 'invited'
+        AND EXISTS (SELECT 1 FROM buzzy_team_invites i
+          WHERE i.token = ${token} AND i.member_id = buzzy_team_members.id
+            AND i.used_at IS NULL AND i.expires_at > now())
+      RETURNING id
     `;
+    if (!activated.length) {
+      setResponseStatus(event, 409);
+      return { error: "That invitation is no longer available — ask for a new one.", code: "invite_unavailable" };
+    }
     await sql`UPDATE buzzy_team_invites SET used_at = now() WHERE token = ${token}`;
     return {
       ok: true,
@@ -4623,9 +5487,15 @@ export default defineEventHandler(async (event) => {
       return { error: deny, code: "role_denied", role: acting.role };
     }
     const rows = await sql`
-      UPDATE buzzy_team_members SET status = 'revoked', member_user_id = NULL
-      WHERE id = ${teamMember[1]} AND owner_user_id = ${acting.accountId}
-      RETURNING id, email, role
+      WITH revoked AS (
+        UPDATE buzzy_team_members SET status = 'revoked', member_user_id = NULL
+        WHERE id = ${teamMember[1]} AND owner_user_id = ${acting.accountId}
+        RETURNING id, email, role
+      ), revoked_delegations AS (
+        UPDATE buzzy_delegations SET revoked_at = now()
+        WHERE member_id IN (SELECT id FROM revoked) AND revoked_at IS NULL
+      )
+      SELECT id, email, role FROM revoked
     `;
     if (!rows.length) {
       setResponseStatus(event, 404);
@@ -4782,7 +5652,8 @@ export default defineEventHandler(async (event) => {
       universalStatements: UNIVERSAL_STATEMENTS,
       recipes: RECIPES.map((r) => ({
         id: r.id, name: r.name, outcome: r.outcome, playbook: r.playbook,
-        discovery: r.discovery, checklist: r.checklist,
+        discovery: r.discovery, discoveryIds: r.discoveryIds ?? null,
+        checklist: r.checklist,
         permittedSources: r.permittedSources, tools: r.tools,
         outputContract: r.outputContract, domainChecks: r.domainChecks,
         boundary: r.boundary, firstQuestion: r.firstQuestion,
@@ -4823,12 +5694,33 @@ export default defineEventHandler(async (event) => {
       }
     }
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 18)}`;
+    // BZ-J01 (#199) / BZ-J02 (#200): same shape as the starter — questions and
+    // any answers the client already holds travel with the work item. A recipe
+    // that is also a configured starter (the reminder, the proposal) persists its
+    // id under BOTH keys: the rules reader and the approval checks accept either.
+    const discoveryQuestions = discoveryFor(recipe.id);
+    const starterId = getStarter(recipe.id)?.id ?? null;
+    const answerMap = (value: unknown, ids: string[]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (ids.includes(k) && typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, 300);
+      }
+      return out;
+    };
+    const discovery = answerMap(body.discovery, discoveryQuestions.map((q) => q.id));
+    const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Discovering', ${companyId},
+      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Not started', ${companyId},
               ${JSON.stringify({
-                recipe: recipe.id, outcome: recipe.outcome, boundary: recipe.boundary,
+                recipe: recipe.id,
+                ...(starterId ? { starter: starterId } : {}),
+                outcome: recipe.outcome, boundary: recipe.boundary,
                 outputContract: recipe.outputContract,
+                discoveryQuestions,
+                discovery,
+                statements,
               })}::jsonb, now())
     `;
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
@@ -4836,11 +5728,12 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: recipe.name, status: "Discovering", recipe: recipe.id, template: recipe.playbook },
+      job: { id: jobId, title: recipe.name, status: "Not started", recipe: recipe.id, template: recipe.playbook },
       firstQuestion: recipe.firstQuestion,
       checklist: recipe.checklist,
       outputContract: recipe.outputContract,
       boundary: recipe.boundary,
+      ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
     };
   }
 
@@ -4867,16 +5760,53 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { error: "Give me the draft text to check.", code: "bad_request" };
     }
+    const sql = await getSql();
+    // BZ-J01 (#199): the reminder's domain checks are pure (draft, ownerText)
+    // warnings. The ownerText may be handed in directly; otherwise it comes from
+    // the answers persisted on the named job (never from the draft itself).
+    let ownerText = typeof body.ownerText === "string" ? body.ownerText : "";
+    const jobRef = typeof body.jobId === "string" ? body.jobId : "";
+    if (!ownerText && jobRef) {
+      const rows = await sql`
+        SELECT data FROM buzzy_jobs WHERE id = ${jobRef} AND user_id = ${user.id} LIMIT 1
+      `;
+      if (rows.length) {
+        // CR-47 (#601): the meeting journey's source is the notes on the job
+        // plus the owner's confirmations, not only the persisted answers.
+        ownerText = recipe.id === "meeting-capture"
+          ? await meetingSourceText(sql, user.id, jobRef, [ownerWordsFromJobData(rows[0].data)])
+          : ownerWordsFromJobData(rows[0].data);
+      }
+    }
+    // BZ-J01/J02: each configured journey's own domain checks are pure
+    // (draft, ownerText) warnings. The ownerText may be handed in directly;
+    // otherwise it comes from the answers persisted on the named job (never
+    // from the draft itself).
+    const warnings = recipe.id === "overdue-reminder"
+      ? overdueReminderChecks(draft, ownerText)
+      : recipe.id === "customer-proposal"
+        ? customerProposalChecks(draft, ownerText)
+        : recipe.id === "team-handover"
+          ? teamHandoverChecks(draft, ownerText)
+          : recipe.id === "quote-comparison"
+            ? quoteComparisonChecks(draft, ownerText)
+            : recipe.id === "meeting-capture"
+              ? meetingChecks(draft, ownerText)
+              : [];
     const hits = boundaryViolations(recipe, draft);
     return {
       ok: true,
       recipe: recipe.id,
       blocked: hits.length > 0,
       violations: hits,
+      warnings,
+      warningCount: warnings.filter((w) => w.verdict === "warning").length,
       boundary: recipe.boundary,
       note: hits.length
         ? `This crosses the recipe's line: ${recipe.boundary} Fix those before it can be accepted.`
-        : `Within the recipe's boundary: ${recipe.boundary}`,
+        : warnings.some((w) => w.verdict === "warning")
+          ? `Within the recipe's boundary, with ${warnings.filter((w) => w.verdict === "warning").length} thing(s) to check before you rely on it. Nothing is blocked.`
+          : `Within the recipe's boundary: ${recipe.boundary}`,
     };
   }
 
@@ -5332,7 +6262,7 @@ export default defineEventHandler(async (event) => {
     }
     const rows = companyFilter
       ? await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.created_at, s.updated_at,
+          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
             (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
             (SELECT left(m.content, 220) FROM buzzy_chat_messages m
               WHERE m.session_id = s.id AND m.role = 'user'
@@ -5343,7 +6273,7 @@ export default defineEventHandler(async (event) => {
           LIMIT 100
         `
       : await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.created_at, s.updated_at,
+          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
             (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
             (SELECT left(m.content, 220) FROM buzzy_chat_messages m
               WHERE m.session_id = s.id AND m.role = 'user'
@@ -5353,6 +6283,10 @@ export default defineEventHandler(async (event) => {
           ORDER BY s.updated_at DESC
           LIMIT 100
         `;
+    // The bots that spoke to each other in each conversation (agentTalk.ts): a list shows their
+    // faces, the conversation's own bot first (owner, 2026-11-30: "you will see in the session…
+    // the two faces"). Only conversations where one bot asked another have it.
+    const talkers = await talkersIn(sql, user.id, rows.map((r) => String(r.id)));
     return {
       sessions: rows.map((r) => ({
         id: r.id,
@@ -5360,6 +6294,13 @@ export default defineEventHandler(async (event) => {
         title: r.title,
         summary: r.summary,
         companyId: typeof r.company_id === "string" ? r.company_id : null,
+        // The Zilla agent this conversation is with (null: BeeZilla's own).
+        agentId: typeof r.agent_id === "string" ? r.agent_id : null,
+        // Who spoke to whom in it, own bot first, when bots talked; absent otherwise.
+        faces: facesFor(
+          typeof r.agent_id === "string" ? { id: r.agent_id, name: "" } : BEEZILLA,
+          talkers.get(String(r.id)),
+        ),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         messageCount: Number(r.message_count),
@@ -5399,27 +6340,40 @@ export default defineEventHandler(async (event) => {
     }
     const id = `sess_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
     const sql = await getSql();
+    // A conversation with one of the person's Zilla agents carries its id (agents.ts):
+    // only the person's own agents, so a conversation can't be tagged with someone else's.
+    let agentId: string | null = null;
+    if (typeof body.agentId === "string" && body.agentId) {
+      if (!(await ownsAgent(sql, user.id, body.agentId))) {
+        setResponseStatus(event, 400);
+        return { error: "That agent isn't on your account.", code: "bad_agent" };
+      }
+      agentId = body.agentId;
+    }
     // Resume, don't multiply. Every POST used to mint a new session, and a new
     // session mints its own job: one lullaby request left 56 identical work items
     // in the list. An open thread for this account (same company scope, touched in
     // the last 12 hours) IS the thread the next turn belongs to. `fresh: true`
     // is the explicit opt-out, which is what the New chat button sends.
     if (body.fresh !== true) {
+      // An agent's conversations and BeeZilla's own never stand in for each other.
       const recent = companyId
         ? await sql<{ id: string; job_id: string | null; title: string; company_id: string | null }>`
             SELECT id, job_id, title, company_id FROM buzzy_sessions
             WHERE user_id = ${user.id} AND company_id = ${companyId}
+              AND agent_id IS NOT DISTINCT FROM ${agentId}
               AND updated_at > now() - interval '12 hours'
             ORDER BY updated_at DESC LIMIT 1
           `
         : await sql<{ id: string; job_id: string | null; title: string; company_id: string | null }>`
             SELECT id, job_id, title, company_id FROM buzzy_sessions
             WHERE user_id = ${user.id} AND company_id IS NULL
+              AND agent_id IS NOT DISTINCT FROM ${agentId}
               AND updated_at > now() - interval '12 hours'
             ORDER BY updated_at DESC LIMIT 1
           `;
       if (recent.length) {
-        return { ok: true, resumed: true, session: { id: recent[0]!.id, jobId: recent[0]!.job_id, title: recent[0]!.title, companyId: recent[0]!.company_id } };
+        return { ok: true, resumed: true, session: { id: recent[0]!.id, jobId: recent[0]!.job_id, title: recent[0]!.title, companyId: recent[0]!.company_id, agentId } };
       }
     }
     if (companyId) {
@@ -5432,9 +6386,9 @@ export default defineEventHandler(async (event) => {
       }
     }
     const rows = await sql`
-      INSERT INTO buzzy_sessions (id, user_id, job_id, title, company_id)
-      VALUES (${id}, ${user.id}, ${jobId}, ${title}, ${companyId})
-      RETURNING id, job_id, title, summary, company_id, created_at, updated_at
+      INSERT INTO buzzy_sessions (id, user_id, job_id, title, company_id, agent_id)
+      VALUES (${id}, ${user.id}, ${jobId}, ${title}, ${companyId}, ${agentId})
+      RETURNING id, job_id, title, summary, company_id, agent_id, created_at, updated_at
     `;
     const s = rows[0];
     setResponseStatus(event, 201);
@@ -5442,6 +6396,7 @@ export default defineEventHandler(async (event) => {
       session: {
         id: s.id, jobId: s.job_id, title: s.title, summary: s.summary,
         companyId: typeof s.company_id === "string" ? s.company_id : null,
+        agentId: typeof s.agent_id === "string" ? s.agent_id : null,
         createdAt: s.created_at, updatedAt: s.updated_at, messageCount: 0,
       },
     };
@@ -5508,7 +6463,10 @@ export default defineEventHandler(async (event) => {
     return { summary, note: summary ? undefined : "No messages to summarize yet." };
   }
 
-  // ── GET /api/buzzy/papers — latest paper on this company, not another ──
+  // ── GET /api/buzzy/papers — the paper THIS conversation is working from ──
+  // A paper belongs to a job; a landing with no job has no sheet. See
+  // paperForConversation() — this used to answer "the newest open paper on the
+  // company", which put a six-week-old tax letter on a blank Talk page (CR-14).
   if (method === "GET" && path === "/api/buzzy/papers") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -5529,7 +6487,7 @@ export default defineEventHandler(async (event) => {
       return { error: "Company not found", code: "not_found" };
     }
     const jobId = queryValue(fullPath, "jobId");
-    const paper = await latestPaper(sql, user.id, companyId, jobId);
+    const paper = await paperForConversation(sql, user.id, companyId, jobId);
     return { paper };
   }
 
@@ -5604,6 +6562,25 @@ export default defineEventHandler(async (event) => {
     return { ok: true, paper: saved.paper, reply: saved.paper.reply };
   }
 
+  // ── DELETE /api/buzzy/papers/:id — take the paper off the landing ──────
+  // The X on the paper panel (CR-14). Confirmed lines stay: they are company
+  // facts, and closing the sheet must not delete a line the owner accepted.
+  const paperDelete = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})$/);
+  if (method === "DELETE" && paperDelete) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const gone = await deletePaper(sql, user.id, paperDelete[1]);
+    if (!gone.ok) {
+      setResponseStatus(event, gone.status);
+      return { error: gone.error, code: gone.code };
+    }
+    return { ok: true };
+  }
+
   // ── POST /api/buzzy/papers/:id/lines — confirm or correct one line ──
   const paperLine = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/lines$/);
   if (method === "POST" && paperLine) {
@@ -5641,6 +6618,189 @@ export default defineEventHandler(async (event) => {
       return { error: updated.error, code: updated.code };
     }
     return { ok: true, paper: updated.paper };
+  }
+
+  // ── GET /api/buzzy/papers/:id/check — the inbound check (CR-21) ────────
+  // The lines the owner CONFIRMED, each with the place it came from, what is
+  // still unconfirmed, and up to three questions — plus (CR-23) exact stored
+  // clause quotes picked by the server, never by the model. A quote is what the
+  // page says, never a confirmed line. It writes nothing — calling it twice
+  // leaves the account byte-identical. A locked PDF has no row at all (savePaper
+  // refuses it before the INSERT), so it is a 404 here like any other paper that
+  // is not on this account.
+  const paperCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/check$/);
+  if (method === "GET" && paperCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const checked = await inboundCheck(sql, user.id, paperCheck[1]);
+    if (!checked.ok) {
+      // no_confirmed_fact is a 200 on purpose: the paper is theirs and the answer
+      // is the sentence ("nothing is confirmed yet"), not a failed request. The
+      // body still says ok:false so no caller reads it as a report.
+      setResponseStatus(event, checked.status);
+      return { ok: false, error: checked.error, code: checked.code };
+    }
+    return { ok: true, check: checked.check };
+  }
+
+  // ── GET /api/buzzy/papers/:id/quote-check — CR-25, the other side's page ──
+  // The quote the person pasted or uploaded for this job, read ONCE, owner-scoped.
+  // The answer is one short note: the one-sided or vague clauses quoted from the
+  // page with their line, one plain sentence on why each matters, and the one
+  // thing to ask for. No legal opinion, no price opinion, no rewrite, and no
+  // write: calling it twice leaves the account byte-identical. A paper with no
+  // readable words is a 200 with ok:false (code no_text), not a crash and not a
+  // note that pretends to have read it.
+  const paperQuoteCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/quote-check$/);
+  if (method === "GET" && paperQuoteCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const checked = await readQuoteCheck(sql, user.id, paperQuoteCheck[1]);
+    if (!checked.ok) {
+      setResponseStatus(event, checked.status);
+      return { ok: false, error: checked.error, code: checked.code };
+    }
+    return { ok: true, check: checked.check };
+  }
+
+  // ── GET /api/buzzy/papers/:id/changes — CR-26, the revision check ─────────
+  // The page asked for, compared with the version just before it on the same
+  // job. The unit is the sentence: a PDF re-wrap changes line breaks but not
+  // sentences, so this reports what the page actually changed, not how it was
+  // typeset. Each change is an exact stored sentence (a page.slice at its
+  // offset), material changes first, at most twelve. It gives no verdict, does
+  // no arithmetic and writes nothing — two GETs leave the account byte-identical.
+  // A page with no earlier version is a 200 with ok:false (code no_previous): it
+  // never diffs against nothing.
+  const paperChanges = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/changes$/);
+  if (method === "GET" && paperChanges) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const compared = await readPaperChanges(sql, user.id, paperChanges[1]);
+    if (!compared.ok) {
+      setResponseStatus(event, compared.status);
+      return { ok: false, error: compared.error, code: compared.code };
+    }
+    return { ok: true, change: compared.change };
+  }
+
+  // ── GET /api/buzzy/papers/:id/time-check — CR-27, the clock check ────────
+  // The dates the page itself states: offer expiry, start, notice, payment due,
+  // defects, acceptance window. Each finding is the stored line verbatim (an
+  // exact page.slice at its offset) with the date the module read and how that
+  // date sits against today. `expired` is a comparison, not a verdict; a stated
+  // duration with no anchor date on the page is needs_a_date, never a guess.
+  // It writes nothing — two GETs leave the account byte-identical. A page with
+  // no clock language is a 200 with ok:false (code no_dates), never an empty
+  // all-clear.
+  const paperTimeCheck = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/time-check$/);
+  if (method === "GET" && paperTimeCheck) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const timed = await readTimeCheck(sql, user.id, paperTimeCheck[1]);
+    if (!timed.ok) {
+      setResponseStatus(event, timed.status);
+      return { ok: false, error: timed.error, code: timed.code };
+    }
+    return { ok: true, check: timed.check };
+  }
+
+  // ── GET /api/buzzy/papers/:id/parties — CR-28, who's named ───────────────
+  // The names and roles the page itself prints next to field labels: From, To,
+  // Bill to, Client, Prepared for, attention/FAO, Between clauses and signature
+  // blocks. Each entry is the stored line verbatim (an exact page.slice at its
+  // offset); a labelled line with no name after it is a gap, never a name. It
+  // reports what the page prints and nothing about who is bound or who may sign.
+  // It writes nothing — two GETs leave the account byte-identical. A page with no
+  // field label at all is a 200 with ok:false (code no_parties), never an empty
+  // all-clear.
+  const paperParties = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/parties$/);
+  if (method === "GET" && paperParties) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const read = await readPaperParties(sql, user.id, paperParties[1]);
+    if (!read.ok) {
+      setResponseStatus(event, read.status);
+      return { ok: false, error: read.error, code: read.code };
+    }
+    return { ok: true, parties: read.parties };
+  }
+
+  // ── GET /api/buzzy/papers/:id/money — CR-29, the money figures ───────────
+  // Every labelled money line the page itself prints: subtotal, tax, discount,
+  // deposit, delivery and total together, in page order. Each entry is the
+  // stored line verbatim (an exact page.slice at its offset) with the label and
+  // amount exactly as printed; a labelled line with no amount after it is a gap,
+  // never a zero. It performs no arithmetic and says nothing about what is owed.
+  // It writes nothing — two GETs leave the account byte-identical. A page with no
+  // money label at all is a 200 with ok:false (code no_money), never an empty
+  // all-clear; a page with no readable words is a 200 no_text.
+  const paperMoney = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/money$/);
+  if (method === "GET" && paperMoney) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const read = await readPaperMoney(sql, user.id, paperMoney[1]);
+    if (!read.ok) {
+      setResponseStatus(event, read.status);
+      return { ok: false, error: read.error, code: read.code };
+    }
+    return { ok: true, money: read.money };
+  }
+
+  // ── POST /api/buzzy/papers/:id/check/cards — the tap (CR-21) ──────────
+  // The one write: the obligation and question cards go onto the Talk job's
+  // job.data.board. Not ensureExecutionBoard — no mission, no spend, no Honey
+  // Drops, no plan. A board that is not the four Talk columns (a Sketch canvas)
+  // is refused by name and left untouched; a job with no board gets the four
+  // empty columns first. Upsert is by the deterministic inbound:… ids, so a
+  // second POST writes nothing and a card the owner moved stays where they put it.
+  const paperCheckCards = path.match(/^\/api\/buzzy\/papers\/(pp_[a-z0-9]{8,32})\/check\/cards$/);
+  if (method === "POST" && paperCheckCards) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const tapped = await inboundWriteCards(sql, user.id, paperCheckCards[1]);
+    if (!tapped.ok) {
+      setResponseStatus(event, tapped.status);
+      return { ok: false, error: tapped.error, code: tapped.code };
+    }
+    return {
+      ok: true,
+      paperId: tapped.paperId,
+      jobId: tapped.jobId,
+      wrote: tapped.written,
+      kept: tapped.kept,
+      createdBoard: tapped.createdBoard,
+      cards: tapped.cards,
+      board: tapped.board,
+    };
   }
 
   // ── POST /api/buzzy/review — the SEPARATE risk-aware check (BZ-F014) ────

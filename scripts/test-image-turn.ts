@@ -165,7 +165,7 @@ try {
 
 console.log("the server names the art time separately:");
 expect("artMs is declared", /let artMs = 0;/.test(server), true);
-expect("artMs is subtracted from extractMs", /Date\.now\(\) - extractStarted - artMs/.test(server), true);
+expect("artMs is subtracted from extractMs", /slotExtractionMs\(\{[^}]*artMs/.test(server), true);
 expect("artMs is in the timings", /timings: \{\s*extractMs,\s*artMs,/.test(server), true);
 expect("a failed draw names the real error", /artRefusal && \(deniesImageCapability/.test(server), true);
 
@@ -187,7 +187,7 @@ expect("a track was made → the claim stands", deliveryClaimIsFalse({ document:
 expect("a document was made → the claim stands", deliveryClaimIsFalse({ document: true, audio: false, image: false }), false);
 expect(
   "the guard asks that helper rather than re-deriving it",
-  /CLAIMS_DELIVERY\.test\(finalReply\) &&\s*deliveryClaimIsFalse\(\{ document: deliversThisTurn, audio: Boolean\(renderedAudio\), image: Boolean\(renderedImage\) \}\)/.test(server),
+  /claimsDelivery\(finalReply\) &&\s*deliveryClaimIsFalse\(\{ document: deliversThisTurn, audio: Boolean\(renderedAudio\), image: Boolean\(renderedImage\) \}\)/.test(server),
   true,
 );
 expect("an image turn echoes its project id", /response\.jobId = artJobId;/.test(server), true);

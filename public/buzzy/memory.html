@@ -15,7 +15,7 @@
       --line: #2a2a2a;
       --text: #f2f2f2;
       --muted: #9a9a9a;
-      --yellow: #ffc107;
+      --yellow: var(--bz-accent);
     }
     * { box-sizing: border-box; }
     body {
@@ -52,80 +52,47 @@
        "Memory has a different header" report (BZ-15 follow-up, Nov 2026). A page
        styles its own content; the header belongs to the shell. */
     .brand-link { text-decoration: none; cursor: pointer; display: flex; align-items: center; gap: 0.75rem; }
-    main { max-width: 960px; margin: 0 auto; padding: 1.5rem; }
-    /* Memory redesign: digest card + per-job drill-down */
-    .mem-digest {
-      border: 1px solid var(--line);
-      background: var(--panel2);
-      border-radius: 8px;
-      padding: 1rem 1.2rem;
-      margin: 1.2rem 0;
-    }
-    .mem-digest h2 { margin: 0 0 0.4rem; color: var(--yellow); font-size: 1rem; }
-    .mem-digest p { margin: 0; color: var(--text); font-size: 0.92rem; line-height: 1.5; }
-    .mem-job {
+    main { max-width: 1280px; margin: 0 auto; padding: 1.5rem; }
+    /* The page itself is the brain explorer (brain.js + brain.css). */
+    .empty { color: var(--muted); padding: 1rem 0; }
+    /* Remembered (CR-18): facts the person dictated with "remember that…".
+       Account-wide by construction, so this section renders even when a company
+       tab is active. Rows wrap at 390px instead of pushing the page sideways. */
+    .mem-remembered { margin: 1.2rem 0; }
+    .rf-row { align-items: flex-start; flex-wrap: wrap; }
+    .rf-body { flex: 1 1 220px; min-width: 0; }
+    .rf-value { overflow-wrap: anywhere; word-break: break-word; }
+    .rf-key { margin-top: 0.15rem; overflow-wrap: anywhere; }
+    .rf-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
+    .rf-btn {
+      font: inherit;
+      font-size: 0.8rem;
+      min-height: 34px;
+      padding: 0.3rem 0.7rem;
       border: 1px solid var(--line);
       border-radius: 6px;
-      margin-bottom: 0.6rem;
-      overflow: hidden;
-    }
-    .mem-job-head {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      gap: 0.8rem;
-      background: none;
-      border: none;
+      background: var(--panel2);
       color: var(--text);
+      cursor: pointer;
+    }
+    .rf-btn:hover { border-color: var(--yellow); }
+    .rf-del:hover { border-color: #e05252; color: #ff9b9b; }
+    .rf-input {
+      width: 100%;
       font: inherit;
-      text-align: left;
-      padding: 0.7rem 0.9rem;
-      cursor: pointer;
-    }
-    .mem-job-head:hover { background: rgba(255,193,7,0.05); }
-    .mem-job-head .mj-title { font-weight: 600; color: #fff; min-width: 90px; }
-    .mem-job-head .mj-digest {
-      flex: 1;
-      color: var(--muted);
-      font-size: 0.82rem;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .mem-job-head .mj-count {
-      background: rgba(255,193,7,0.12);
-      color: var(--yellow);
-      border-radius: 10px;
-      font-size: 0.72rem;
-      padding: 0.1rem 0.55rem;
-      font-weight: 600;
-    }
-    .mem-job-detail { padding: 0.4rem 0.9rem 0.8rem; border-top: 1px solid var(--line); }
-    .mem-conv { margin-top: 1.5rem; }
-    .mem-conv summary {
-      cursor: pointer;
-      color: var(--yellow);
-      font-weight: 600;
-      font-size: 1rem;
-      margin-bottom: 0.6rem;
-    }
-    .muted { color: var(--muted); }
-    .mem-status {
-      display: flex;
-      gap: 1rem;
-      flex-wrap: wrap;
-      margin-bottom: 1.5rem;
-    }
-    .stat {
-      background: var(--panel);
+      padding: 0.45rem 0.6rem;
       border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 0.9rem 1.2rem;
-      min-width: 140px;
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--text);
     }
-    .stat b { font-size: 1.5rem; display: block; color: var(--yellow); }
-    .stat span { font-size: 0.8rem; color: var(--muted); }
-    section h2 {
+    .rf-edit-actions { display: flex; gap: 0.4rem; margin-top: 0.5rem; }
+    .rf-note { color: var(--muted); font-size: 0.78rem; margin-top: 0.35rem; overflow-wrap: anywhere; }
+    .rf-note:empty { display: none; }
+    /* The old Memory page's row and heading styles, scoped to the Remembered section
+       (the brain explorer below brings its own, brain.css). */
+    .mem-remembered { max-width: 960px; }
+    .mem-remembered h2 {
       font-size: 0.95rem;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -133,7 +100,7 @@
       border-bottom: 1px solid var(--line);
       padding-bottom: 0.4rem;
     }
-    .fact {
+    .mem-remembered .fact {
       background: var(--panel);
       border: 1px solid var(--line);
       border-left: 3px solid var(--yellow);
@@ -145,21 +112,8 @@
       gap: 1rem;
       align-items: baseline;
     }
-    .fact .v { font-weight: 600; }
-    .fact .k { color: var(--muted); font-size: 0.85rem; }
-    .fact .j { color: var(--muted); font-size: 0.75rem; }
-    .msg {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 0.6rem 0.9rem;
-      margin-bottom: 0.5rem;
-      font-size: 0.9rem;
-    }
-    .msg.assistant { border-left: 3px solid #6c7bd9; }
-    .msg.user { border-left: 3px solid var(--yellow); }
-    .msg .who { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 0.2rem; }
-    .empty { color: var(--muted); padding: 1rem 0; }
+    .mem-remembered .fact .v { font-weight: 600; }
+    .mem-remembered .fact .k { color: var(--muted); font-size: 0.85rem; }
     .signout {
       text-align: center;
       padding: 3rem 0;
@@ -193,8 +147,33 @@
       padding: 0.4rem 0.6rem;
     }
     .header-inner, header { position: relative; }
+    /* A phone: the tree is the page, so it comes first. The site's bar above it is
+       ~441px at 390 (the composer, the search, the twelve-link places row), and with
+       the facts list first the brain tree began at y=970 on a 664px screen — buzzygrok,
+       signed-in QA of 7121752: "Memory only shows the REMEMBERED heading in view; the
+       new /brain tree is below the fold". Nothing below a pinned bar of that height can
+       be seen (it leaves an 84px band forever), so nav.js unpins the bar on this page
+       the way it already does for Library, Orchestrate and Sketch; this rule then puts
+       the explorer directly under it and the facts one flick below, where they are still
+       editable and removable. Desktop keeps Remembered on top. */
+    @media (max-width: 640px) {
+      main { display: flex; flex-direction: column; padding: 0.5rem; }
+      #content { order: 1; }
+      #remembered { order: 2; }
+      .mem-remembered { margin: 0.9rem 0 1.5rem; }
+      .mem-remembered h2 { margin: 0 0 0.35rem; }
+      .mem-remembered p.empty { padding: 0.4rem 0; }
+    }
+  /* The Memory page is an app workspace beneath the shared chrome. */
+  html.bz-on-memory main { max-width: none; width: 100%; height: var(--memory-height, 70vh); min-height: 260px; padding: 0; margin: 0; display: block; }
+  html.bz-on-memory #content { height: 100%; min-height: 0; }
+  @media (max-width: 699px) {
+    html.bz-on-memory main, html.bz-on-memory #content { height:auto; min-height:0; }
+  }
+  html.bz-on-memory .mem-remembered { max-width: none; margin: 0; padding: 0 18px 20px; }
 </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<link rel="stylesheet" href="/buzzy/brain.css" />
 </head>
 <body>
   <header>
@@ -250,7 +229,13 @@
   </div>
   </header>
   <main>
-    <div id="content"><p class="empty">Loading memory…</p></div>
+    <!-- The brain (brain.js, owner 2026-11-23): the whole tree from brain at the core down, A to
+         Z, the same explorer as Talk's Memory tab, on a page of its own. The address keeps the
+         folder you are in (#brain/knowledge/programming), so it can be bookmarked or shared. -->
+    <!-- Remembered (CR-18): facts the person asked BeeZilla to keep ("remember that…"), each one
+         editable or removable here. Account-wide, above the brain explorer. -->
+    <section id="remembered" class="mem-remembered" hidden></section>
+    <div id="content"><p class="empty">Loading your brain…</p></div>
   </main>
   <script src="/buzzy/companies.js"></script>
   <script>
@@ -272,131 +257,157 @@
         })
         .catch(function () {});
     })();
-    // esc is hoisted via function declaration, but keep it above the IIFE for
-    // safety — the memory render previously could throw mid-template and leave
-    // "Loading memory…" stuck (dogfood 10016).
+    // ── Remembered (CR-18) ──────────────────────────────────────────────────
+    // Only keys the chat writes and the PUT route admits (remembered:…, job_id null). Profile
+    // defaults and ask-preference rows also live at job_id null and stay out of this list.
+    // Escapes for text AND for a quoted attribute (data-key="…"): quotes too, not only < > &.
     function esc(s) {
-      const d = document.createElement("div");
-      d.textContent = String(s ?? "");
-      return d.innerHTML;
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
-    var memGen = 0;
-    async function loadMemory() {
-      var gen = ++memGen;
+    var remGen = 0;
+    async function loadRemembered() {
+      var gen = ++remGen;
+      var box = document.getElementById("remembered");
+      if (!box) return;
+      var data;
       try {
-      const res = await fetch("/api/buzzy/memory", { credentials: "same-origin" });
-      const root = document.getElementById("content");
-      if (gen !== memGen) return;
-      if (res.status === 401) {
-        root.innerHTML =
-          '<div class="signout"><p class="muted">Memory is tied to your account.</p><a href="/buzzy/landing">Sign in</a></div>';
+        var res = await fetch("/api/buzzy/memory", { credentials: "same-origin" });
+        if (gen !== remGen) return;
+        if (!res.ok) { box.hidden = true; return; } // signed out (the gate handles it) or a failed read
+        data = await res.json();
+      } catch (_) {
+        if (gen === remGen) box.hidden = true;
         return;
       }
-      if (!res.ok) {
-        root.innerHTML = '<p class="empty">Couldn\u2019t load memory right now. Try refreshing.</p>';
-        return;
-      }
-      const data = await res.json();
-      var facts = data.facts || [];
-      var messages = data.messages || [];
-      var company = window.BZCompanies && BZCompanies.ready && BZCompanies.ready() ? BZCompanies.active() : null;
-      if (company) {
-        var jr = await fetch("/api/buzzy/jobs?companyId=" + encodeURIComponent(company.id), { credentials: "same-origin" });
-        if (gen !== memGen) return;
-        if (!jr.ok) {
-          root.innerHTML = '<p class="empty">Couldn\u2019t open memory for this company. Try refreshing.</p>';
-          return;
-        }
-        var jd = await jr.json();
-        var allowed = {};
-        (jd.jobs || []).forEach(function (j) { if (j && j.id) allowed[j.id] = true; });
-        facts = facts.filter(function (f) { return f.jobId && allowed[f.jobId]; });
-        messages = messages.filter(function (m) { return m.jobId && allowed[m.jobId]; });
-      }
-      const honcho = data.honchoAvailable;
-      const jobLabel = (id) => (id ? id.slice(0, 8) : "General");
-
-      // ── Memory redesign: summary first, drill-down on demand ──────────
-      // Group facts by job, show a plain-language summary line per job plus
-      // a one-line "what we know" digest; details hidden behind toggles.
-      const jobsMap = {};
-      facts.forEach((f) => {
-        const k = f.jobId || "general";
-        (jobsMap[k] = jobsMap[k] || []).push(f);
+      if (gen !== remGen) return;
+      var rememberedRows = (data.facts || []).filter(function (f) {
+        return f && !f.jobId && String(f.key || "").indexOf("remembered:") === 0;
       });
-
-      const digest = facts.length
-        ? facts.slice(0, 5).map((f) => esc(f.value)).join(" · ")
-        : "Nothing yet — chat with BeeZilla and what it learns will appear here.";
-
-      const stats = `
-        <div class="mem-status">
-          <div class="stat"><b>${facts.length}</b><span>things known</span></div>
-          <div class="stat"><b>${Object.keys(jobsMap).length}</b><span>jobs touched</span></div>
-          <div class="stat"><b>${honcho ? "on" : "off"}</b><span>long-term memory</span></div>
-        </div>`;
-
-      const summaryCard = `
-        <div class="mem-digest">
-          <h2>At a glance</h2>
-          <p>${digest}</p>
-        </div>`;
-
-      const jobsHtml = Object.keys(jobsMap).length
-        ? Object.entries(jobsMap).map(([jobId, fs]) => {
-            const label = jobLabel(jobId);
-            const digestLine = fs.map((f) => esc(f.value)).join(" · ");
-            const detailRows = fs
-              .map((f) => `<div class="fact"><span class="k">${esc(f.key)}</span><span class="v">${esc(f.value)}</span></div>`)
-              .join("");
-            return `<div class="mem-job">
-              <button type="button" class="mem-job-head" data-job="${esc(jobId)}">
-                <span class="mj-title">${esc(label)}</span>
-                <span class="mj-digest">${digestLine}</span>
-                <span class="mj-count">${fs.length}</span>
-              </button>
-              <div class="mem-job-detail" style="display:none">${detailRows}</div>
-            </div>`;
-          }).join("")
-        : '<p class="empty">No decisions captured yet. Talk to BeeZilla and locked-in decisions will appear here.</p>';
-
-      const msgsHtml = messages.length
-        ? messages.slice(0, 20)
-            .map(
-              (m) =>
-                `<div class="msg ${esc(m.role)}"><div class="who">${m.role === "assistant" ? "BeeZilla" : "You"} · ${jobLabel(m.jobId)}</div>${esc(m.content)}</div>`,
-            )
-            .join("")
-        : '<p class="empty">No conversations yet.</p>';
-
-      var coTitle = company
-        ? '<h1 style="font-size:1.45rem;margin:0 0 0.8rem">Memory for ' + esc(company.name) + '</h1>'
-        : '';
-      root.innerHTML =
-        coTitle +
-        stats +
-        summaryCard +
-        '<section><h2>By job</h2>' + jobsHtml + '</section>' +
-        '<details class="mem-conv"><summary>Recent conversations</summary>' + msgsHtml + '</details>';
-
-      // Wire drill-down toggles
-      root.querySelectorAll(".mem-job-head").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const d = btn.parentElement.querySelector(".mem-job-detail");
-          const open = d.style.display !== "none";
-          d.style.display = open ? "none" : "block";
-          btn.classList.toggle("open", !open);
+      box.innerHTML = '<h2>Remembered</h2>' +
+        (rememberedRows.length
+          ? rememberedRows.map(function (f) {
+              return '<div class="fact rf-row" data-key="' + esc(f.key) + '">' +
+                '<div class="rf-body">' +
+                  '<div class="rf-value v">' + esc(f.value) + '</div>' +
+                  '<div class="rf-key k">' + esc(String(f.key).slice("remembered:".length)) + '</div>' +
+                  '<div class="rf-note" aria-live="polite"></div>' +
+                '</div>' +
+                '<div class="rf-actions">' +
+                  '<button type="button" class="rf-btn" data-act="edit">Edit</button>' +
+                  '<button type="button" class="rf-btn rf-del" data-act="delete">Delete</button>' +
+                '</div>' +
+              '</div>';
+            }).join("")
+          : '<p class="empty">Nothing yet — say "remember that…" in Talk and it lands here.</p>');
+      box.setAttribute("data-count", String(rememberedRows.length));
+      box.hidden = box.dataset.active !== "true";
+      window.dispatchEvent(new CustomEvent("bz:remembered-count"));
+      // Edit and Delete are offered here and nowhere else for these facts. The server admits only
+      // `remembered:` keys, so the page can never rewrite a profile default or an ask-preference row.
+      box.querySelectorAll(".rf-row").forEach(function (row) {
+        var key = row.getAttribute("data-key");
+        row.querySelector('[data-act="delete"]').addEventListener("click", async function () {
+          if (!window.confirm("Delete this remembered fact?")) return;
+          try {
+            var r = await fetch("/api/buzzy/memory", {
+              method: "DELETE",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ jobId: null, key: key }),
+            });
+            if (r.ok) { loadRemembered(); return; }
+            var d = await r.json().catch(function () { return {}; });
+            var n = row.querySelector(".rf-note");
+            if (n) n.textContent = d.error || "Couldn't delete that fact.";
+          } catch (_) {
+            var n2 = row.querySelector(".rf-note");
+            if (n2) n2.textContent = "Couldn't reach the server.";
+          }
+        });
+        row.querySelector('[data-act="edit"]').addEventListener("click", function () {
+          var body = row.querySelector(".rf-body");
+          var original = row.querySelector(".rf-value").textContent;
+          body.innerHTML =
+            '<input class="rf-input" maxlength="500" aria-label="Remembered fact" />' +
+            '<div class="rf-note" aria-live="polite"></div>' +
+            '<div class="rf-edit-actions">' +
+            '<button type="button" class="rf-btn" data-act="save">Save</button>' +
+            '<button type="button" class="rf-btn" data-act="cancel">Cancel</button>' +
+            '</div>';
+          var input = body.querySelector(".rf-input");
+          var out = body.querySelector(".rf-note");
+          input.value = original;
+          input.focus();
+          body.querySelector('[data-act="cancel"]').addEventListener("click", function () { loadRemembered(); });
+          body.querySelector('[data-act="save"]').addEventListener("click", async function () {
+            try {
+              var r = await fetch("/api/buzzy/memory", {
+                method: "PUT",
+                credentials: "same-origin",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ jobId: null, key: key, value: input.value }),
+              });
+              var d = await r.json().catch(function () { return {}; });
+              if (r.ok) { loadRemembered(); return; }
+              out.textContent = d.error || "Couldn't save that edit.";
+            } catch (_) {
+              out.textContent = "Couldn't reach the server.";
+            }
+          });
         });
       });
-      } catch (err) {
-        if (gen !== memGen) return;
-        const root = document.getElementById("content");
-        if (root) root.innerHTML = '<p class="empty">Couldn\u2019t load memory right now. Try refreshing.</p>';
-      }
     }
-    if (window.BZCompanies) BZCompanies.onChange(function () { loadMemory(); });
-    else loadMemory();
+    loadRemembered();
+    // ── The brain, full page ───────────────────────────────────────────────
+    // brain.js is loaded for the whole document by agents.js (and by the tag below when this
+    // page is opened on its own); it says "bz:brain-ready" when it is in.
+    (function brainPage() {
+      var host = document.getElementById("content");
+      var handle = null;
+      function fromHash() {
+        var h = "";
+        try { h = decodeURIComponent(location.hash.replace(/^#/, "")); } catch (e) { h = ""; }
+        return h.replace(/^\/?brain\/?/, "");
+      }
+      function keep(p) {
+        try { history.replaceState(history.state, "", location.pathname + location.search + "#brain" + (p ? "/" + p : "")); } catch (e) { /* best effort */ }
+      }
+      function mountIt() {
+        if (handle || !window.BeeZillaBrain || !host || !host.isConnected) return;
+        var wanted = window.BeeZillaBrain.wanted && window.BeeZillaBrain.wanted();
+        handle = window.BeeZillaBrain.mount(host, { path: wanted || fromHash(), onPath: keep, fullPage: true, remembered: document.getElementById("remembered") });
+      }
+      window.addEventListener("bz:remembered-count", function () { if (handle) handle.updateRemembered(); });
+      // Measure the actual shared chrome, which can grow after navigation or resize.
+      var pageMain = host.parentElement;
+      function fitMemory() {
+        if (!pageMain || !pageMain.isConnected) return;
+        var top = Math.max(0, pageMain.getBoundingClientRect().top);
+        pageMain.style.setProperty("--memory-height", Math.max(260, window.innerHeight - top) + "px");
+      }
+      window.addEventListener("resize", fitMemory);
+      if (window.ResizeObserver) {
+        var observer = new ResizeObserver(fitMemory);
+        var header = document.querySelector("header");
+        if (header) observer.observe(header);
+        requestAnimationFrame(function () {
+          var talkHeader = document.getElementById("bzHead");
+          if (talkHeader) observer.observe(talkHeader);
+          fitMemory();
+        });
+      }
+      requestAnimationFrame(fitMemory);
+      if (window.BeeZillaBrain) mountIt();
+      else window.addEventListener("bz:brain-ready", mountIt);
+      window.addEventListener("hashchange", function () { if (handle && host.isConnected) handle.open(fromHash()); });
+    })();
   </script>
+  <script src="/buzzy/brain.js"></script>
   <!-- BZ-15 residual: common.js was the SECOND gate on this page (the accountGate IIFE
        above is the first, and it refuses only on a 200 with no user). common.js's
        __bzHeader() ran gateSignedOut(), whose resolveSession() answers a non-2xx with

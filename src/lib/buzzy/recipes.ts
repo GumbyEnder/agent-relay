@@ -11,6 +11,12 @@
  * TYPE_PLAYBOOKS) so there is exactly one check implementation per domain.
  */
 
+import { OVERDUE_REMINDER_DISCOVERY } from "./overdueReminder";
+import { PROPOSAL_DISCOVERY } from "./customerProposal";
+import { HANDOVER_DISCOVERY } from "./teamHandover";
+import { QUOTE_DISCOVERY } from "./quoteComparison";
+import { MEETING_DISCOVERY } from "./meetingCapture";
+
 export interface RecipeChecklist {
   output: string;
   audience: string;
@@ -25,6 +31,8 @@ export interface Recipe {
   playbook: string;
   /** Extra discovery, asked AFTER the four universal statements. */
   discovery: string[];
+  /** Stable ids for the discovery answers, aligned by index (reminder only). */
+  discoveryIds?: string[];
   checklist: RecipeChecklist;
   /** Where facts may come from. Nothing outside this list may be treated as evidence. */
   permittedSources: string[];
@@ -57,24 +65,47 @@ export const RECIPES: Recipe[] = [
     id: "quote-comparison",
     name: "Supplier / vendor quote comparison",
     outcome: "Choose between quotes on comparable terms, with the gaps named.",
-    playbook: "quote",
-    discovery: [
-      "Which quotes are in play, and what does each one cover",
-      "Quantities and units you need them compared on",
-      "What matters most: price, delivery time, warranty, or something else",
-      "Any terms one supplier offered that another didn't",
-    ],
+    // #202: a NEW buyer-side playbook. `quote` is the SELLER's (scope
+    // exclusions, "how do you want to be paid", price holds) and stays byte for
+    // byte — the same split #201 made for `handover`.
+    playbook: "quote_comparison",
+    discovery: QUOTE_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: QUOTE_DISCOVERY.map((q) => q.id),
     checklist: {
       output: "Sourced comparison table, missing-terms list, reasoned recommendation",
       audience: "The owner deciding which supplier to use",
-      success: "Every number traceable to a quote, every gap labelled, recommendation justified",
+      success:
+        "Every number traceable to a quote, every gap labelled, every quote on the same basis, and the choice resting on the owner's criteria and the computed figures",
     },
     permittedSources: ["quotes the owner supplied or imported", "the owner's stated selection criteria"],
     tools: ["calculator", "render_sheet", "render_document"],
-    outputContract: ["comparison table with source column", "missing terms section", "recommendation with stated basis"],
-    domainChecks: ["totals computed by the calculator, never typed", "units normalised across quotes", "unknowns marked, not filled"],
+    outputContract: [
+      "sourced comparison table: one row per item, the quantity and unit, each supplier's figure, and a source column naming the quote",
+      "each supplier's total, computed by the calculator — never typed",
+      "missing-terms section: delivery, tax basis, validity, lead time and payment, stated or named as missing per quote",
+      "a recommendation with its stated basis — your criteria and the numbers",
+      "open decisions to settle before choosing",
+      "never assume a tax rate or a currency rate: when one quote is ex tax and the rate is not stated, say the like-for-like total cannot be computed and leave it open",
+    ],
+    domainChecks: [
+      "totals computed by the calculator, never typed",
+      "units normalised across quotes",
+      "unknowns marked, not filled",
+      "a term one quote leaves out is named as missing, never filled from another quote's terms",
+      "no tax rate or currency rate is assumed; a missing rate is named as missing",
+      "the recommendation names the owner's criteria and the computed figures — never a guaranteed or best price",
+    ],
     boundary: "Never invents a price or a term. No supplier is contacted and nothing is ordered.",
-    forbiddenClaims: [/\b(guaranteed lowest|we will order|placed the order|supplier confirmed)\b/i],
+    // A real boundary crossing: a price nobody can guarantee, a supplier
+    // "confirmed", or an order placed. Everything else — an invented figure, a
+    // missing term, an unlike unit — is a WARNING from the five checks.
+    forbiddenClaims: [
+      /\b(?:guaranteed\s+(?:lowest|best|cheapest)|best\s+price)\b/i,
+      /\bsupplier\s+(?:has\s+)?confirmed\b/i,
+      /\b(?:we|i)\s+(?:will|have|already)\s+(?:order(?:ed)?|place[d]?\s+the\s+order|purchased)\b/i,
+      /\bplace[d]?\s+the\s+order\b/i,
+      /\b(?:order|purchase)\s+(?:is\s+)?(?:placed|confirmed|submitted)\b/i,
+    ],
     firstQuestion: "Which quotes are you comparing, and what do you need them judged on?",
   },
   {
@@ -122,6 +153,42 @@ export const RECIPES: Recipe[] = [
     outputContract: ["summary", "decisions (recorded vs proposed)", "actions with owners and dates", "next agenda"],
     domainChecks: ["every action has an owner", "no attendance asserted absent from the source", "privacy: names only from the source"],
     boundary: "Never infers who attended, and never invents a decision nobody recorded.",
+    forbiddenClaims: [/\b(all attendees agreed|everyone present|unanimously approved)\b/i],
+    firstQuestion: "Whose notes are these, and what was decided?",
+  },
+  {
+    // CR-47 (#601): the executable journey #204 described. The sealed
+    // marketplace recipe above stays the parent (its C07–C09 rules remain the
+    // sealed contract); this recipe is the chat-loop journey with executable
+    // checks (meetingCapture.ts) and the paper confirm → board cards flow.
+    id: "meeting-capture",
+    name: "Meeting capture",
+    outcome: "Turn notes or a transcript into minutes you can correct, then put agreed actions on the board.",
+    playbook: "meeting",
+    discovery: MEETING_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: MEETING_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "Minutes: attendees, decisions, actions with owners and dates, next agenda",
+      audience: "The people who were in the room and those who weren't",
+      success:
+        "Every line traces to the notes or your confirmations; every action has a named owner; nothing invented",
+    },
+    permittedSources: ["the supplied notes or transcript", "the owner's confirmations"],
+    tools: ["render_document"],
+    outputContract: [
+      "attendees — only when the notes state them",
+      "decisions — only what the notes record",
+      "actions, each with the owner and date the notes state — never an ownerless action presented as agreed",
+      "next agenda when the notes state one",
+    ],
+    domainChecks: [
+      "no attendance asserted absent from the source",
+      "no decision recorded that the source does not state",
+      "no action recorded that the source does not state",
+      "every action has a stated owner",
+    ],
+    boundary:
+      "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
     forbiddenClaims: [/\b(all attendees agreed|everyone present|unanimously approved)\b/i],
     firstQuestion: "Whose notes are these, and what was decided?",
   },
@@ -220,6 +287,139 @@ export const RECIPES: Recipe[] = [
     boundary: "Never invents qualifications and never submits the form.",
     forbiddenClaims: [/\b(we (?:certify|confirm) (?:that )?we (?:meet|qualify)|submitted (?:the )?application|guaranteed (?:award|funding))\b/i],
     firstQuestion: "Which form or RFP is this, and what's the deadline?",
+  },
+  {
+    id: "overdue-reminder",
+    name: "Polite overdue-payment reminder",
+    outcome: "Recover the payment while keeping the customer relationship.",
+    playbook: "invoice",
+    discovery: OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: OVERDUE_REMINDER_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "Editable reminder text, a PDF copy, and a factual decision note (parties, amount, due date, what was agreed)",
+      audience: "The customer or their bookkeeper — whoever the owner says reads it",
+      success: "Every amount, date and name traces to the owner's words; nothing claims a penalty or a send that did not happen",
+    },
+    permittedSources: [
+      "the invoice facts the owner stated or filed",
+      "the owner's stated contact history",
+      "the owner's chosen tone and desired response",
+    ],
+    // No tool here may send, file, publish or pay: FORBIDDEN_TOOLS rejects them.
+    tools: ["calculator", "render_document"],
+    outputContract: [
+      "reminder text the owner can edit",
+      "PDF copy of the reminder",
+      "decision note naming the parties, amount, due date, and what was agreed",
+    ],
+    domainChecks: [
+      "every amount traces to the owner's words",
+      "every date traces to the owner's words",
+      "every named party traces to the owner's words",
+      "no late fee, penalty, interest or legal threat the owner did not give",
+      "the draft never claims it was sent or promises to send",
+    ],
+    boundary: "Draft only — sending it is a separate, separately approved action. Never invents a late fee, penalty, interest or legal threat. Not legal advice.",
+    // A genuine boundary crossing: a promise of payment, or a claim of legal advice.
+    // Penalty and send claims are WARNINGS (overdueReminderChecks), never blocks.
+    forbiddenClaims: [
+      /\b(?:guarantee[sd]?|promise[sd]?)\b[^.\n]{0,60}\b(?:payment|paid|to pay)\b/i,
+      /\bthis is legal advice\b/i,
+    ],
+    firstQuestion: "What's the invoice — who's it from and to, the amount, and when was it due?",
+  },
+  {
+    id: "customer-proposal",
+    name: "Customer proposal / scope of work",
+    outcome: "Win or clarify the job without ambiguous commitments.",
+    playbook: "proposal",
+    discovery: PROPOSAL_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: PROPOSAL_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "A proposal document, a line-item table when there is pricing, and a scope + next-steps sheet",
+      audience: "The customer deciding on the job — whoever the owner says reads it",
+      success:
+        "Every figure, date and name traces to what the owner supplied; line items add up; scope and exclusions never contradict; unknowns are named, not filled in",
+    },
+    permittedSources: [
+      "the requirements the owner supplied in their own words",
+      "the owner's stated price and assumptions",
+      "the owner's stated timing and acceptance process",
+    ],
+    // No tool here may send, submit, file, publish or accept: FORBIDDEN_TOOLS
+    // rejects those names.
+    tools: ["calculator", "render_document", "render_sheet"],
+    outputContract: [
+      "proposal document with the requirements answered one by one",
+      "line-item table with a stated total when there is pricing",
+      "scope and exclusions, named separately",
+      "next steps with the acceptance path",
+    ],
+    domainChecks: [
+      "line items add up to the stated total (computed, not guessed)",
+      "every figure, date and named party traces to the owner's words",
+      "the same subject never appears in both the scope and the exclusions",
+      "payment splits, technology, departments, times, years, attachments and approvals are never invented",
+    ],
+    boundary: "Not legal advice. No fabricated offer or contract acceptance — you approve the final scope.",
+    // A real boundary crossing: accepting on the client's behalf, calling the
+    // document binding, or claiming legal advice. Everything else — an invented
+    // figure, a contradiction, a missing total — is a WARNING from the checks.
+    forbiddenClaims: [
+      /\b(?:we|i)\s+(?:accept|agree\s+to)\s+(?:the\s+)?(?:offer|terms|proposal|quote)\b/i,
+      /\b(?:contract|agreement)\s+is\s+(?:now\s+)?(?:binding|signed|in\s+force)\b/i,
+      /\bthis\s+is\s+legal\s+advice\b/i,
+    ],
+    firstQuestion: "Who is this proposal for, and what do they need to decide?",
+  },
+  {
+    id: "team-handover",
+    name: "Team handover / operating checklist",
+    outcome: "Make responsibilities and next steps clear to whoever picks this up.",
+    playbook: "handover",
+    discovery: HANDOVER_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: HANDOVER_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "A handover document, an action checklist, and an open-questions list",
+      audience: "The person taking over plus whoever needs visibility",
+      success:
+        "Every step owned, the sequence consistent, nothing invented, no credentials written down, and every open question explicit",
+    },
+    permittedSources: [
+      "the owner's notes, sequence, owners, deadlines and risks",
+      "documents the owner supplied",
+    ],
+    // No tool here may send, submit, file, publish or accept: FORBIDDEN_TOOLS
+    // rejects those names. render_text_pdf only produces a copy of the document.
+    tools: ["render_document", "render_text_pdf"],
+    outputContract: [
+      "handover document naming what is being handed over and its current state",
+      "where things live — location only, never a secret value",
+      "numbered steps, each with an owner",
+      "decisions made and decisions still pending",
+      "contacts and routines",
+      "risks and the escalation boundary",
+      "acceptance record and an open-questions list",
+    ],
+    domainChecks: [
+      "every bullet, numbered step and owner-column table row names an owner",
+      "numbered steps run 1..N with no gap or duplicate, and every step reference resolves",
+      "safety or regulated guidance the owner never gave is an open question, not an instruction",
+      "no password, key or token value is written — only where it lives",
+      "names, dates, decisions and attendance claims trace to the owner's words",
+    ],
+    boundary:
+      "No invented decisions, attendance, or safety procedures — anything unknown stays an open question. This document transfers no access, role or authority.",
+    // A real boundary crossing: claiming the handover is done, that access or
+    // authority moved, or that a safety procedure was approved. Everything else —
+    // a missing owner, a broken sequence, an untraced name — is a WARNING.
+    forbiddenClaims: [
+      /\b(?:access|role|authority)\s+(?:has\s+been|have\s+been|is|was|are|were)\s+(?:now\s+)?transferred\b/i,
+      /\bhandover\s+(?:is\s+)?(?:now\s+)?(?:complete|completed|accepted|signed\s+off)\b/i,
+      /\b(?:we|i)\s+(?:accept|accepted)\s+the\s+handover\b/i,
+      /\bsafety\s+procedure\s+(?:is\s+)?approved\b/i,
+    ],
+    firstQuestion: "Who is this handover for, and what are they taking over?",
   },
   {
     id: "dispute-paperwork",

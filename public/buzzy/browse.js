@@ -36,6 +36,51 @@
     return null;
   }
 
+  // Which ready-made recipes get a Start control in the ready-made pane. The
+  // rest keep a link to the marketplace page. One list, so the pane and the
+  // routes cannot drift. (#202 adds the quote comparison through this same list,
+  // not a second code path.)
+  var STARTABLE = ["quote-comparison", "overdue-reminder", "customer-proposal", "team-handover", "meeting-capture"];
+
+  // #199 / #200 / #201: start a ready-made journey. ONE control, one POST to the
+  // recipe start route; the job opens in Talk with its first question. This never
+  // touches the Drops marketplace and never spends Honey.
+  //
+  // The startable list is data: every configured journey goes through the same
+  // route, so adding the handover did not add a second code path (or a second
+  // place for the starts to drift apart).
+  function startRecipe(btn, recipe) {
+    var was = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    fetch("/api/buzzy/recipes/" + encodeURIComponent(recipe.id) + "/start", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: "{}",
+    })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || "Could not start that journey."); return j; }); })
+      .then(function (j) {
+        var id = j && j.job && j.job.id;
+        if (!id) throw new Error("The server did not return a work item.");
+        if (window.bzStartJob) {
+          window.bzStartJob(id, j.firstQuestion || "");
+          return;
+        }
+        // No Talk hook on this page: open the job itself, same tab.
+        window.location.href = "/buzzy/talk?job=" + encodeURIComponent(id);
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = was;
+        var p = document.createElement("p");
+        p.className = "ob-empty";
+        p.setAttribute("role", "alert");
+        p.textContent = String((e && e.message) || e);
+        if (btn.parentNode) btn.parentNode.appendChild(p);
+      });
+  }
+
   var input = $("bzSearch");
   // ── The placeholder has to FIT ──────────────────────────────────────────
   // The markup carries a SHORT wording and the full sentence in
@@ -517,6 +562,8 @@
   // ── Tabs: Inspiration · Library · Memory · Experts ─────────────────────
   var current = null;
   var mounted = null;
+  // History shows everything again once, after "Show everything" (the next look filters again).
+  var historyAll = false;
 
   function parkRecent() {
     // Recent work belongs to Library; elsewhere it waits, hidden, in Talk's own page
@@ -531,24 +578,73 @@
     return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
   }
 
+  // ── The Scheduled tab's words: the Planner's own (planner.html), so both say the same ──
+  var schedBot = null;      // the bot whose scheduled tasks are shown (null: the one picked on the left)
+  var SCHED_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  function schedClock(minute) {
+    var h = Math.floor(minute / 60), m = minute % 60;
+    return (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + " " + (h < 12 ? "am" : "pm");
+  }
+  function schedCadence(j) {
+    var base = j.cadence === "daily" ? "Every day" : j.cadence === "monthly" ? "Every month" : "Every week";
+    var day = "";
+    if (j.cadence === "weekly" && j.day_of_week != null && j.day_of_week >= 0 && j.day_of_week <= 6) day = " on " + SCHED_DAYS[j.day_of_week];
+    if (j.cadence === "monthly" && j.day_of_month != null) day = " on day " + j.day_of_month;
+    var time = j.at_minute != null && j.at_minute >= 0 && j.at_minute < 1440 ? " at " + schedClock(j.at_minute) : "";
+    return base + day + time;
+  }
+  // The next run in the job's own zone, named (a job with no zone was anchored in UTC).
+  function schedWhen(value, zone) {
+    var t = Date.parse(String(value || ""));
+    if (isNaN(t)) return "";
+    try {
+      return new Date(t).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: zone || "UTC", timeZoneName: "short" });
+    } catch (_) {
+      try { return new Date(t).toLocaleString(); } catch (_2) { return ""; }
+    }
+  }
+  function schedLast(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "Hasn’t run yet";
+    if (/^draft created/i.test(s)) return "Last run made a draft for you";
+    if (/^(run failed|run threw)/i.test(s)) return "Last run didn’t finish";
+    return "Last run finished";
+  }
+  // The bot picked on the left changed: an open Scheduled tab follows it (agents.js "bz:agent").
+  window.addEventListener("bz:agent", function (e) {
+    var id = e && e.detail && e.detail.id ? String(e.detail.id) : "bzilla";
+    schedBot = id;
+    if (current === "scheduled" && onTalk()) select("scheduled");
+  });
+
+  var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
-        pane.innerHTML = '<p class="bz-pane-text">Inspiration is off while privacy is set to Lockdown. ' +
-          "Your own work is still under Library.</p>";
+        pane.innerHTML = '<p class="bz-pane-text">Inspiration is off in Lockdown. Your work is in Library.</p>' +
+          '<div class="bz-open-boards"></div>';
+        // Changes already sent to you can still be answered in Lockdown.
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         return;
       }
       if (window.BeeZillaInspiration && window.BeeZillaInspiration.mount) {
         // Tailored by an explicit choice (roadmap phase 5): which kinds of finished
         // work the owner wants to see. Remembered in this browser; never inferred.
-        var KINDS = [["all", "All"], ["photo", "Pictures"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
+        var KINDS = [["all", "All"], ["photo", "Pictures"], ["video", "Videos"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
         var want = store("bz.insp.kind") || "all";
         if (!KINDS.some(function (k) { return k[0] === want; })) want = "all";
-        pane.innerHTML = '<div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
+        // Open boards first (changes sent to you, opportunities, shared boards), then the
+        // wall's own kind buttons right above the wall they filter.
+        pane.innerHTML = '<div class="bz-open-boards"></div><div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
           KINDS.map(function (k) {
             return '<button type="button" role="radio" data-kind="' + k[0] + '" aria-checked="' + (k[0] === want) + '">' + k[1] + "</button>";
           }).join("") + '</div><div class="bz-insp-wall"></div>';
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
+        }
         mounted = window.BeeZillaInspiration.mount(pane.querySelector(".bz-insp-wall"), {
           onPrompt: function (t) { if (window.bzPrompt) window.bzPrompt(t); },
         });
@@ -583,22 +679,50 @@
       });
       getJSON("/api/buzzy/sessions").then(function (j) {
         var sessions = (j && Array.isArray(j.sessions)) ? j.sessions : [];
+        // Talking to one of your agents: its conversations first, the rest one press away (owner,
+        // 2026-11-23: "If you click a bot, it'll give you a list of recent sessions related to
+        // that bot under history").
+        var focus = window.BeeZillaAgents && window.BeeZillaAgents.focus ? window.BeeZillaAgents.focus() : null;
+        var who = focus && focus.agent;
+        if (who && !historyAll) {
+          // Its own conversations, and the ones it spoke in when another bot asked it or it asked
+          // another (agentTalk.ts: `faces` names everyone who spoke).
+          var theirs = sessions.filter(function (c) {
+            return c.agentId === who.id || (Array.isArray(c.faces) && c.faces.some(function (f) { return f && f.id === who.id; }));
+          });
+          var chip = document.createElement("div");
+          chip.className = "ob-filter";
+          chip.innerHTML = '<span>Conversations with <b></b></span><button type="button" data-all="1">Show everything</button>';
+          chip.querySelector("b").textContent = who.name;
+          listEl.parentNode.insertBefore(chip, listEl);
+          chip.querySelector("[data-all]").addEventListener("click", function () { historyAll = true; select("history"); });
+          sessions = theirs;
+          if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty"></p>'; listEl.querySelector(".ob-empty").textContent = "No conversations with " + who.name + " yet. Press Talk to " + who.name + " at the top to start one."; return; }
+        }
+        historyAll = false;
         if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty">Nothing yet. Talk to BeeZilla and your conversations collect here.</p>'; return; }
         listEl.innerHTML = sessions.slice(0, 60).map(function (c, i) {
           var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
           // Drag a conversation onto the Idea Board: it lands as a note with its gist.
           var card = { kind: "note", title: String(c.title || "Conversation").slice(0, 120), body: String(c.summary || n || "").slice(0, 600) };
-          return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + esc(c.title || "Untitled conversation") + "</p>" +
+          // A conversation where bots talked to each other shows their faces (agents.js draws them).
+          var faces = Array.isArray(c.faces) && c.faces.length > 1
+            ? '<span class="ob-faces" data-bz-px="22" data-bz-faces="' + esc(JSON.stringify(c.faces)) + '"></span>'
+            : "";
+          return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
             '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
             '<div class="ob-item-tools"><button type="button" class="ob-go" data-open="' + i + '">Open</button></div></div>';
         }).join("");
+        if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
         listEl.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("[data-open]") : null;
           if (!b) return;
           var c = sessions[Number(b.getAttribute("data-open"))];
           if (c && window.bzOpenSession) {
+            // Talk moves the board along once the conversation has loaded (openSession):
+            // switching it here first drew a reply still on its way in the one being left
+            // onto the board of the one being opened.
             window.bzOpenSession(c);
-            try { localStorage.setItem("bz_session_id", c.id); } catch (_) { /* best effort */ }
             try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
           }
         });
@@ -640,10 +764,35 @@
         });
       });
       recipes().then(function (list) {
-        ready.innerHTML = list.slice(0, 12).map(function (rc) {
+        // #199 / #200 / #201: the configured journeys are startable, not Drops
+        // purchases. Each gets ONE Start control here (never a link to the
+        // marketplace at /buzzy/recipes), and starting it opens Talk on the job.
+        // Every other recipe keeps the ready-made link.
+        var byId = {};
+        var startable = [];
+        var others = [];
+        list.forEach(function (rc) {
+          if (!rc || !rc.id) return;
+          byId[rc.id] = rc;
+          if (STARTABLE.indexOf(rc.id) >= 0) startable.push(rc);
+          else others.push(rc);
+        });
+        var startCards = startable.map(function (rc) {
+          return '<div class="ob-item ob-start" data-journey="' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
+            '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span>" +
+            '<span class="ob-item-tools"><button type="button" class="ob-go" data-start-recipe="' + esc(rc.id) + '">Start</button></span></div>';
+        }).join("");
+        var links = others.slice(0, 12).map(function (rc) {
           return '<a class="ob-item" href="/buzzy/recipes#' + esc(rc.id) + '"><span class="ob-item-main"><span class="ob-item-title">' + esc(rc.name || rc.id) + "</span>" +
             '<span class="ob-item-sub" style="display:block">' + esc(rc.outcome || "") + "</span></span></a>";
-        }).join("") || '<p class="ob-empty">No ready-made recipes on this server.</p>';
+        }).join("");
+        ready.innerHTML = (startCards + links) || '<p class="ob-empty">No ready-made recipes on this server.</p>';
+        ready.addEventListener("click", function (e) {
+          var b = e.target.closest ? e.target.closest("[data-start-recipe]") : null;
+          if (!b) return;
+          var rc = byId[b.getAttribute("data-start-recipe")];
+          if (rc) startRecipe(b, rc);
+        });
       });
     },
     library: function () {
@@ -651,8 +800,18 @@
       if (recent) { recent.classList.remove("bz-parked"); pane.appendChild(recent); }
     },
     memory: function () {
-      pane.innerHTML = '<div class="bz-pane-head"><h2>Memory</h2>' + link("/buzzy/memory", "Open Memory") + "</div>" +
-        '<p class="bz-pane-text">What BeeZilla has learned about you and your work — facts you confirmed, decisions per job — and what you asked it to remember. You can correct or delete any of it there.</p>';
+      // The brain (brain.js): the whole tree, from brain at the core down, A to Z (owner,
+      // 2026-11-23). A folder chosen in an agent's panel opens here, at that folder.
+      pane.innerHTML = '<div class="bz-pane-head"><h2>Memory</h2>' + link("/buzzy/memory", "Open as a full page") + "</div>" +
+        '<div class="bz-brain-mount"><p class="bz-pane-text">Loading your brain…</p></div>';
+      var host = pane.querySelector(".bz-brain-mount");
+      var mountBrain = function () {
+        if (!host.isConnected || current !== "memory") return;
+        var B = window.BeeZillaBrain;
+        mounted = B.mount(host, { path: B.wanted ? B.wanted() : null });
+      };
+      if (window.BeeZillaBrain && window.BeeZillaBrain.mount) mountBrain();
+      else window.addEventListener("bz:brain-ready", function once() { window.removeEventListener("bz:brain-ready", once); mountBrain(); });
     },
     experts: function () {
       var ex = window.BZ_EXPERTS || [];
@@ -664,6 +823,129 @@
             '<span class="bz-expert-name">' + esc(e.name) + "</span>" +
             '<span class="bz-expert-blurb">' + esc(e.blurb || "") + "</span></a>";
         }).join("") + "</div>";
+    },
+    // ── Scheduled: what repeats, for the bot you have selected ──────────────────
+    // Owner, 2026-12-08: "scheduled tasks. Should be one of the things in the Bizilla menu list next
+    // to history and inspiration … you should be able to see all of the things that are recurring
+    // that happen for the current bot that you have selected. It should allow you, the same way you
+    // can switch through your history, to switch bots right then and there … from Code Monkey, it's
+    // recurring instead of from Bizilla." The jobs are the Planner's (scheduled.ts); each knows its
+    // bot (migration 0091; none = BeeZilla). The bots row switches whose jobs show, right here; the
+    // bot picked on the left is the one it starts on. Pause and Turn back on work here; deleting
+    // stays in the Planner, which asks first.
+    scheduled: function () {
+      pane.innerHTML = '<div class="bz-pane-head"><h2>Scheduled</h2>' + link("/buzzy/planner", "Open the Planner") + "</div>" +
+        '<div class="bz-sched-bots" role="radiogroup" aria-label="Whose scheduled tasks"></div>' +
+        '<div class="ob-list bz-sched-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
+      var botsEl = pane.querySelector(".bz-sched-bots"), listEl = pane.querySelector(".bz-sched-list");
+      var A = window.BeeZillaAgents;
+      var ready = A && A.ready ? Promise.resolve(A.ready).catch(function () { return null; }) : Promise.resolve(null);
+      Promise.all([ready, getJSON("/api/buzzy/scheduled")]).then(function (got) {
+        if (current !== "scheduled" || !listEl.isConnected) return;
+        var j = got[1];
+        if (!j || !Array.isArray(j.scheduled)) { listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn’t be loaded. Try again in a moment.</p>'; return; }
+        var jobs = j.scheduled;
+        var bots = [{ id: "bzilla", name: "BeeZilla" }].concat((A && A.list ? A.list() : []).map(function (a) { return { id: a.id, name: a.name }; }));
+        // A job whose bot was removed (it still runs) shows under BeeZilla, never under no one.
+        var whose = function (job) {
+          return job.agent_id && bots.some(function (b) { return b.id === job.agent_id; }) ? job.agent_id : "bzilla";
+        };
+        var focus = A && A.focus ? A.focus() : null;
+        var start = schedBot || (focus && focus.agent ? focus.agent.id : "bzilla");
+        if (start !== "all" && !bots.some(function (b) { return b.id === start; })) start = "bzilla";
+        function paintBots(pick) {
+          botsEl.innerHTML = "";
+          bots.concat([{ id: "all", name: "All bots" }]).forEach(function (b) {
+            var n = b.id === "all" ? jobs.length : jobs.filter(function (x) { return whose(x) === b.id; }).length;
+            var chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "bz-sched-bot" + (b.id === pick ? " on" : "");
+            chip.setAttribute("role", "radio");
+            chip.setAttribute("aria-checked", b.id === pick ? "true" : "false");
+            chip.setAttribute("data-bot", b.id);
+            chip.setAttribute("aria-label", b.name + ": " + n + (n === 1 ? " scheduled task" : " scheduled tasks"));
+            if (b.id !== "all" && A && A.faces) {
+              var face = A.faces([{ id: b.id, name: b.name }], 22);
+              if (face) chip.appendChild(face);
+            }
+            var label = document.createElement("span");
+            label.textContent = b.name;
+            chip.appendChild(label);
+            var count = document.createElement("span");
+            count.className = "bz-sched-count";
+            count.textContent = String(n);
+            chip.appendChild(count);
+            botsEl.appendChild(chip);
+          });
+          if (A && A.fillFaces) A.fillFaces(botsEl);
+        }
+        function paintList(pick) {
+          var mine = pick === "all" ? jobs : jobs.filter(function (x) { return whose(x) === pick; });
+          var who = pick === "all" ? null : bots.filter(function (b) { return b.id === pick; })[0];
+          if (!mine.length) {
+            listEl.innerHTML = '<p class="ob-empty"></p>';
+            listEl.querySelector(".ob-empty").textContent = who
+              ? "Nothing repeats for " + who.name + " yet. Ask " + who.name + " something like “every Monday at 9, sum up my week”."
+              : "Nothing repeats yet. Ask a bot something like “every Monday at 9, sum up my week”.";
+            return;
+          }
+          listEl.innerHTML = mine.map(function (x, i) {
+            var when = schedCadence(x);
+            var next = x.enabled ? schedWhen(x.next_run_at, x.time_zone) : "";
+            var bot = bots.filter(function (b) { return b.id === whose(x); })[0];
+            var card = { kind: "note", title: String(x.name || "Scheduled task").slice(0, 120), body: (when + " — " + String(x.prompt || "")).slice(0, 600) };
+            return '<div class="ob-item ob-drag bz-sched-item' + (x.enabled ? "" : " bz-sched-off") + '" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '">' +
+              '<div class="ob-item-main"><p class="ob-item-title">' + esc(x.name || "Scheduled task") + "</p>" +
+              '<p class="ob-item-sub">' + esc(when) + (x.enabled ? (next ? " · next " + esc(next) : "") : " · Paused") + "</p>" +
+              '<p class="ob-item-sub bz-sched-what">' + esc(String(x.prompt || "").slice(0, 220)) + "</p>" +
+              '<p class="ob-item-sub">' + esc(schedLast(x.last_result)) + (pick === "all" && bot ? " · " + esc(bot.name) : "") + "</p></div>" +
+              '<div class="ob-item-tools"><button type="button" class="ob-go" data-toggle="' + i + '">' + (x.enabled ? "Pause" : "Turn back on") + "</button></div></div>";
+          }).join("");
+          listEl.querySelectorAll("[data-toggle]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var x = mine[Number(btn.getAttribute("data-toggle"))];
+              if (!x || btn.disabled) return;
+              btn.disabled = true;
+              fetch("/api/buzzy/scheduled/" + encodeURIComponent(x.id), {
+                method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: !x.enabled }),
+              }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok && b && b.ok !== false, b: b }; }); })
+                .then(function (res) {
+                  btn.disabled = false;
+                  if (!res.ok) { btn.title = (res.b && res.b.error) || "That didn’t change. Try again."; return; }
+                  x.enabled = !x.enabled;
+                  if (res.b && res.b.job && res.b.job.nextRunAt !== undefined) x.next_run_at = res.b.job.nextRunAt;
+                  paintBots(schedBot || pick);
+                  paintList(schedBot || pick);
+                }, function () { btn.disabled = false; });
+            });
+          });
+        }
+        function show(pick) {
+          schedBot = pick;
+          paintBots(pick);
+          paintList(pick);
+        }
+        botsEl.addEventListener("click", function (e) {
+          var b = e.target.closest ? e.target.closest("[data-bot]") : null;
+          if (b) show(b.getAttribute("data-bot"));
+        });
+        // Arrow keys move between the bots, like the tabs above.
+        botsEl.addEventListener("keydown", function (e) {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          var all = Array.prototype.slice.call(botsEl.querySelectorAll("[data-bot]"));
+          var at = all.findIndex(function (b) { return b === document.activeElement; });
+          var next = all[(Math.max(0, at) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+          if (!next) return;
+          e.preventDefault();
+          show(next.getAttribute("data-bot"));
+          var again = botsEl.querySelector('[data-bot="' + next.getAttribute("data-bot") + '"]');
+          if (again) again.focus();
+        });
+        show(start);
+      }).catch(function () {
+        if (current === "scheduled" && listEl.isConnected) listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn\u2019t be loaded. Try again in a moment.</p>';
+      });
     },
   };
 
@@ -681,6 +963,8 @@
     sketch: "sketch", studio: "studio", capabilities: "capabilities", wallet: "wallet", upload: "publish",
     // Orchestrate joined the row with CR-3 but not this map, so the row went dark on it.
     orchestrate: "orchestrate",
+    // CR-48: the Planner is a full page in the row too.
+    planner: "planner",
   };
   var places = document.querySelector("#bzPlaces .bz-places");
   function paintPlaces() {
@@ -716,6 +1000,8 @@
     if (!TABS[name]) name = "inspiration";
     if (mounted && mounted.destroy) { try { mounted.destroy(); } catch (_) { /* nothing to do */ } }
     mounted = null;
+    if (mountedBoards && mountedBoards.destroy) { try { mountedBoards.destroy(); } catch (_) { /* nothing to do */ } }
+    mountedBoards = null;
     parkRecent();
     pane.innerHTML = "";
     current = name;

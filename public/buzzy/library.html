@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -211,7 +211,7 @@
     }
     button.secondary:hover {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     button:disabled {
       opacity: 0.35;
@@ -231,7 +231,7 @@
     textarea:focus, input:focus {
       outline: none;
       border-color: var(--bz-yellow);
-      box-shadow: 0 0 0 2px rgba(255,193,7,0.15);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 15%, transparent);
     }
     textarea::placeholder, input::placeholder {
       color: #555;
@@ -246,7 +246,7 @@
       border-radius: 4px;
       transition: background 0.15s;
     }
-    .jobrow:hover { background: rgba(255,193,7,0.06); }
+    .jobrow:hover { background: color-mix(in srgb, var(--bz-accent) 6%, transparent); }
     /* Card format for the jobs list (desktop-friendly, self-contained) */
     .job-cards {
       display: grid;
@@ -266,7 +266,7 @@
     }
     .jobcard:hover {
       border-color: var(--bz-yellow-dim, #6a5a10);
-      background: rgba(255,193,7,0.04);
+      background: color-mix(in srgb, var(--bz-accent) 4%, transparent);
     }
     .jobcard-top {
       display: flex;
@@ -311,17 +311,17 @@
       display: flex; flex-direction: column; gap: 0.35rem; min-width: 0;
       background: var(--bz-panel); border: 1px solid #2A2A2A; border-radius: 10px; padding: 0.7rem;
     }
-    .fw-card.fw-focus { border-color: var(--bz-yellow, #ffd40d); box-shadow: inset 0 0 0 1px var(--bz-yellow, #ffd40d); }
+    .fw-card.fw-focus { border-color: var(--bz-yellow, var(--bz-accent)); box-shadow: inset 0 0 0 1px var(--bz-yellow, var(--bz-accent)); }
     .fw-preview img, .fw-preview video {
       width: 100%; height: 150px; object-fit: cover; border-radius: 8px; display: block; background: #0c0c0c;
     }
     .fw-preview audio { width: 100%; display: block; margin-top: 0.4rem; }
     .fw-tile {
       height: 150px; border-radius: 8px; background: #101010; border: 1px solid #222;
-      display: flex; align-items: center; justify-content: center; font-size: 2.2rem; color: var(--bz-yellow, #FFC107);
+      display: flex; align-items: center; justify-content: center; font-size: 2.2rem; color: var(--bz-yellow, var(--bz-accent));
     }
     .bz-line-ico { display: inline-block; flex: none; vertical-align: -0.18em; }
-    .df-name .bz-line-ico { color: var(--bz-yellow, #FFC107); margin-right: 0.25rem; }
+    .df-name .bz-line-ico { color: var(--bz-yellow, var(--bz-accent)); margin-right: 0.25rem; }
     .kind-audio .fw-tile { height: 104px; }
     .fw-tile.fw-doc {
       display: block; overflow: hidden; text-align: left; padding: 0.7rem 0.8rem;
@@ -335,7 +335,7 @@
     .fw-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .fw-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: auto; padding-top: 0.3rem; }
     .fw-actions button { font-size: 0.8rem; padding: 0.4rem 0.75rem; }
-    .fw-dl, .fw-doc-actions a { font-size: 0.82rem; color: var(--bz-yellow, #ffd40d); text-decoration: none; padding: 0.4rem 0.3rem; }
+    .fw-dl, .fw-doc-actions a { font-size: 0.82rem; color: var(--bz-yellow, var(--bz-accent)); text-decoration: none; padding: 0.4rem 0.3rem; }
     .fw-dl:hover, .fw-doc-actions a:hover { text-decoration: underline; }
     .fw-doc-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
     .fw-more { margin-top: 0.9rem; }
@@ -349,7 +349,7 @@
       cursor: pointer;
       transition: border-color 0.15s, background 0.15s;
     }
-    .docfolder:hover { border-color: var(--bz-yellow-dim, #6a5a10); background: rgba(255,193,7,0.04); }
+    .docfolder:hover { border-color: var(--bz-yellow-dim, #6a5a10); background: color-mix(in srgb, var(--bz-accent) 4%, transparent); }
     .docfolder .df-name { font-weight: 600; color: #fff; font-size: 0.92rem; }
     .docfolder .df-meta { font-size: 0.72rem; color: #777; margin-top: 0.3rem; }
     .doclist { margin-top: 1rem; }
@@ -400,7 +400,7 @@
       text-transform: uppercase;
       letter-spacing: .06em;
       color: var(--bz-yellow);
-      background: rgba(255,193,7,0.1);
+      background: color-mix(in srgb, var(--bz-accent) 10%, transparent);
       padding: 0.2rem 0.5rem;
       border-radius: 3px;
       font-weight: 600;
@@ -426,11 +426,11 @@
     }
     .templates button:hover {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.06);
+      background: color-mix(in srgb, var(--bz-accent) 6%, transparent);
     }
     .templates button.sel {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.12);
+      background: color-mix(in srgb, var(--bz-accent) 12%, transparent);
       color: var(--bz-yellow);
     }
     .templates button .muted { color: #777; font-size: 0.78rem; }
@@ -698,9 +698,40 @@
         version: 0,
         approved: false,
         pause: null,
-        board: { Waiting: [], Working: [], "Needs you": [], Done: [] },
+        // The interview's four-column progress. It has its OWN key: `data.board`
+        // on a job row is the Sketch canvas (w/h/strokes/images/raster), written
+        // by /api/buzzy/art. Two surfaces sharing one key meant a Library save
+        // posted this shape over someone's drawing (CR-20).
+        flow: { Waiting: [], Working: [], "Needs you": [], Done: [] },
         events: [],
       };
+    }
+
+    var FLOW_COLUMNS = ["Waiting", "Working", "Needs you", "Done"];
+
+    // Library's four columns, and only those. A value that looks like a canvas is
+    // refused outright, so a job whose data.board is a drawing can never be read
+    // as an empty flow board (and never rendered as one).
+    function flowBoard(raw) {
+      var src = raw && typeof raw === "object" && !Array.isArray(raw) &&
+        !raw.strokes && !raw.images && !raw.raster ? raw : null;
+      var out = {};
+      FLOW_COLUMNS.forEach(function (name) {
+        var chips = src && Array.isArray(src[name]) ? src[name] : [];
+        out[name] = chips.filter(function (c) { return c && c.title; })
+          .map(function (c) { return { title: String(c.title) }; });
+      });
+      return out;
+    }
+
+    // Older catalogs (and rows written before `flow` existed) kept the same
+    // four columns under `board`. Adopt that shape once, on load, and leave the
+    // sketch canvas where it is.
+    function ensureFlowBoard(j) {
+      if (!j || typeof j !== "object") return j;
+      if (!j.flow || typeof j.flow !== "object") j.flow = flowBoard(j.board);
+      else j.flow = flowBoard(j.flow);
+      return j;
     }
 
     function jobComplete(j) {
@@ -712,7 +743,7 @@
       if (!j) return false;
       if (j.status === "Done") return true;
       if (j.screen === "result") return true;
-      if (j.board && Array.isArray(j.board.Done) && j.board.Done.length >= 4) return true;
+      if (j.flow && Array.isArray(j.flow.Done) && j.flow.Done.length >= 4) return true;
       return false;
     }
 
@@ -734,7 +765,7 @@
       if (j.approved || j.screen === "board") return "Approved";
       if (j.screen === "draft") return "Draft ready";
       if (j.draft || j.draftText) return "Draft ready";
-      return "Discovering";
+      return "Not started";
     }
 
     const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };
@@ -773,6 +804,39 @@
       }, 400);
     }
 
+    // ── What Library may write ────────────────────────────────────────────
+    // One job row is shared by four surfaces, and `data` is the whole row. A
+    // Library save used to POST the local snapshot as `data`, so every key only
+    // another surface had written — the Sketch canvas and its sources, the
+    // Studio plan, the filed document, the approval — was deleted whenever the
+    // local copy was thinner than the row (a failed list read, or an honest
+    // empty one, plus one click; CR-20). This list is the interview flow and
+    // nothing else: the server merges it into the row it already has.
+    var LIBRARY_FIELDS = ["problem", "messages", "screen", "q", "answers", "skipped",
+      "version", "pause", "events", "draftText", "template", "flow",
+      "createdAt", "updatedAt"];
+
+    function libraryPayload(j) {
+      var data = {};
+      LIBRARY_FIELDS.forEach(function (k) {
+        // null/undefined means "this page has nothing to say about it", never
+        // "blank it" — a stale copy must not erase a value it never saw.
+        if (j[k] !== undefined && j[k] !== null) data[k] = j[k];
+      });
+      var body = {
+        id: j.id,
+        template: j.template || null,
+        title: jobTitle(j),
+        status: jobStatus(j),
+        data: data
+      };
+      // Only a real company id is sent. An absent one means this device has not
+      // filed the job yet, and the server keeps the column it already has —
+      // sending null unfiled rows another surface had filed.
+      if (typeof j.companyId === "string" && j.companyId) body.companyId = j.companyId;
+      return body;
+    }
+
     // Persist one job, including which company it belongs to. Null companyId
     // means the owner has not filed it yet.
     function pushJob(j) {
@@ -781,14 +845,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({
-          id: j.id,
-          template: j.template || null,
-          title: jobTitle(j),
-          status: jobStatus(j),
-          companyId: j.companyId || null,
-          data: j
-        })
+        body: JSON.stringify(libraryPayload(j))
       }).catch(function () { /* offline or signed out */ });
     }
 
@@ -873,6 +930,10 @@
         var c = Date.parse(s.createdAt);
         if (!isNaN(c)) job.createdAt = c;
       }
+      // Library's flow board is `flow`. Rows written before that key existed
+      // kept the same four columns in `board`, and a Sketch row keeps its canvas
+      // there — flowBoard() adopts the first shape and refuses the second.
+      job.flow = flowBoard(data.flow || data.board);
       return job;
     }
 
@@ -884,10 +945,16 @@
       var prevScreen = state.screen;
       var prevId = state.id;
       fetch("/api/buzzy/jobs", { headers: { Accept: "application/json" }, credentials: "same-origin" })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) {
+          // A failed read is not an empty account. Only an ok answer that
+          // carries a jobs array may open the write gate; a 401, a 500 or a
+          // dropped request leaves this page read-only until a later load
+          // succeeds (CR-20).
+          return r.ok ? r.json() : null;
+        })
         .then(function (d) {
+          if (!d || !Array.isArray(d.jobs)) return; // nothing was read — gate stays shut
           serverMerged = true;
-          if (!d || !Array.isArray(d.jobs)) return;
           var serverJobs = [];
           d.jobs.forEach(function (s) {
             var job = normalizeServerJob(s);
@@ -902,6 +969,7 @@
               (j.problem || (j.messages && j.messages.length));
           });
           catalog.jobs = serverJobs.concat(pending);
+          catalog.jobs.forEach(ensureFlowBoard);
           catalog.jobs.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
           var cur = catalog.jobs.find(function (j) { return j.id === prevId; });
           if (cur) state = cur;
@@ -913,7 +981,7 @@
           if (state.screen === "docs") goDocs();
           else if (state.screen === "jobs") goJobs();
         })
-        .catch(function () { serverMerged = true; });
+        .catch(function () { /* read failed — the gate stays shut (CR-20) */ });
     }
 
     function loadState() {
@@ -923,6 +991,7 @@
           const saved = JSON.parse(raw);
           if (saved && Array.isArray(saved.jobs)) {
             catalog.jobs = saved.jobs;
+            catalog.jobs.forEach(ensureFlowBoard);
             catalog.hideCompleted = saved.hideCompleted !== false;
             catalog.userId = saved.userId || catalog.userId;
             catalog.currentId = saved.currentId || (saved.jobs[0] && saved.jobs[0].id) || null;
@@ -942,6 +1011,7 @@
           if (old && typeof old === "object") {
             state = Object.assign(emptyJob("job_legacy"), old);
             state.id = "job_legacy";
+            ensureFlowBoard(state);
             catalog.jobs = [state];
             catalog.currentId = state.id;
             state.screen = "jobs";
@@ -1053,7 +1123,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const hasChat = !!(j.problem || (j.messages && j.messages.length) || j.template);
       const esc = (s) => String(s).replace(/</g, "&lt;");
       const fmt = (ts) => new Date(ts || Date.now()).toLocaleDateString();
-      return "<div class='jobcard' data-id='" + j.id + "'>" +
+      return "<div class='jobcard' role='button' tabindex='0' data-id='" + j.id + "'>" +
         "<div class='jobcard-top'>" +
           "<div class='jobcard-title'>" + jobTitle(j).replace(/</g, "&lt;") + "</div>" +
           "<span class='tag" + statusClass + "'>" + status + "</span>" +
@@ -1117,6 +1187,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         el.onclick = () => {
           openJobChat(el.getAttribute("data-id"));
         };
+        el.onkeydown = (e) => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } };
       });
       document.querySelectorAll(".movebtn").forEach((el) => {
         el.onclick = (e) => {
@@ -1324,7 +1395,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // ── Viewer for a saved document (made in a conversation) ──
         const d = fwItems.find((x) => x.docId === docsOpenServerDoc);
         if (!d) { docsOpenServerDoc = null; return goDocs(); }
-        const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?format=";
+        const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
         const fname = slugify(d.title);
         app.innerHTML =
           "<div class=\"docs-back\"><button type=\"button\" id=\"docsBackFinished\" class=\"secondary\">← Library</button></div>" +
@@ -1444,7 +1515,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? "<details class='local-folders'><summary>Saved in this browser · " + folders.length + " folder" + (folders.length === 1 ? "" : "s") + "</summary>" +
               "<div class='docs-folders'>" +
               folders.map((f) =>
-                "<div class=\"docfolder\" data-folder=\"" + escAttr(f.id) + "\">" +
+                "<div class=\"docfolder\" role=\"button\" tabindex=\"0\" data-folder=\"" + escAttr(f.id) + "\">" +
                   "<div class='df-name'>" + bzIco("kind-folder", 16) + escHtml(f.job ? jobTitle(f.job) : f.id) + "</div>" +
                   "<div class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
                     (f.job && jobComplete(f.job) ? " · approved draft" : "") +
@@ -1454,6 +1525,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : "");
       app.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
         el.onclick = () => { docsOpenFolder = el.getAttribute("data-folder"); goDocs(); };
+        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
       });
       const bj = document.getElementById("docsBackJobs");
       if (bj) bj.onclick = () => { docsOpenFolder = null; docsOpenDoc = null; state.screen = "jobs"; render(); };
@@ -1529,6 +1601,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           status: String(d.status || ""),
           when: fwWhen(d.updated_at || d.created_at),
           content: String(d.content || ""),
+          version: d.current_version,
         });
       });
       ((assetsBody && assetsBody.items) || []).forEach((a) => {
@@ -1549,7 +1622,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
       });
       const kept = companyJobs
-        ? items.filter((i) => (i.jobId && companyJobs.has(i.jobId)) || fwFocused(i))
+        ? items.filter((i) => !i.jobId || (i.jobId && companyJobs.has(i.jobId)) || fwFocused(i))
         : items;
       // The linked conversation first, then finished before drafts, newest first.
       kept.sort((x, y) =>
@@ -1563,7 +1636,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const src = escAttr(i.url || "");
       const preview =
         i.kind === "image" ? "<img loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
-        i.kind === "video" ? "<video controls preload=\"none\" src=\"" + src + "\"></video>" :
+        // The first frame shows before it plays (preload="none" left a black box).
+        i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
         i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(fwSnippet(i.content) || "Empty document") + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
@@ -1615,6 +1689,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (focus && !fwScrolled && focus.scrollIntoView) { fwScrolled = true; focus.scrollIntoView({ block: "nearest" }); }
     }
 
+    async function fwFetchAll(get, url, key, pageSize) {
+      const items = [];
+      let offset = 0;
+      for (;;) {
+        const page = await get(url + (url.includes("?") ? "&" : "?") + "offset=" + offset);
+        const batch = page && page[key];
+        if (!Array.isArray(batch)) throw new Error("Invalid Library response");
+        items.push(...batch);
+        if (batch.length < pageSize) return { [key]: items };
+        offset += batch.length;
+      }
+    }
+
     function loadFinishedWork(co) {
       if (!document.getElementById("finishedWork")) return;
       const get = (url) => fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
@@ -1626,8 +1713,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             .catch(() => null)
         : Promise.resolve(null);
       Promise.all([
-        settle(get("/api/buzzy/assets?limit=300&order=newest")),
-        settle(get("/api/buzzy/documents")),
+        settle(fwFetchAll(get, "/api/buzzy/assets?limit=300&order=newest", "items", 300)),
+        settle(fwFetchAll(get, "/api/buzzy/documents", "documents", 200)),
         companyJobs,
       ]).then((r) => {
         const host = document.getElementById("finishedWork");
@@ -1866,7 +1953,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function approve() {
       state.events.push({ type: "approval", gate: "first_ticket_cut", version: "v" + state.version, at: Date.now(), missions: [] });
       state.approved = true;
-      state.board = {
+      state.flow = {
         Waiting: [{ title: STEPS[1].title }, { title: STEPS[2].title }, { title: STEPS[3].title }],
         Working: [{ title: STEPS[0].title }],
         "Needs you": [],
@@ -1904,14 +1991,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function move(from, to, title) {
-      state.board[from] = state.board[from].filter((c) => c.title !== title);
-      state.board[to].push({ title: title });
+      state.flow = flowBoard(state.flow);
+      state.flow[from] = state.flow[from].filter((c) => c.title !== title);
+      state.flow[to].push({ title: title });
     }
 
     function goBoard() {
       setPhase("Watch the work move");
       const cols = ["Waiting", "Working", "Needs you", "Done"].map((name) => {
-        const chips = (state.board[name] || []).map((c) => "<div class='chip" + (name === "Working" ? " working" : "") + "'>" + c.title + "</div>").join("") || "<p class='muted'>None</p>";
+        const chips = (state.flow[name] || []).map((c) => "<div class='chip" + (name === "Working" ? " working" : "") + "'>" + c.title + "</div>").join("") || "<p class='muted'>None</p>";
         return "<div class='col'><h3>" + name + "</h3>" + chips + "</div>";
       }).join("");
       document.getElementById("app").innerHTML =
@@ -1942,7 +2030,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         render();
       };
       document.getElementById("back").onclick = () => {
-        state.screen = state.approved ? (state.board.Done.length >= 4 ? "result" : "board") : (state.q > 0 && state.q < 8 ? "ask" : "intro");
+        state.screen = state.approved ? ((state.flow && state.flow.Done.length >= 4) ? "result" : "board") : (state.q > 0 && state.q < 8 ? "ask" : "intro");
         if (state.version && !state.approved) state.screen = "draft";
         render();
       };

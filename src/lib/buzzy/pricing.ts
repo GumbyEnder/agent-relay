@@ -64,12 +64,28 @@ async function load(force = false): Promise<Map<string, ModelPrice>> {
   return map;
 }
 
-/** Cost of one call in USD, or null when the gateway did not publish a price. */
-export async function costOf(model: string, promptTokens: number, completionTokens: number): Promise<number | null> {
+/**
+ * Cost of one call in USD, or null when it cannot be known.
+ *
+ * Null for: no published price, and NO USAGE AT ALL (`null` counts). A usage
+ * object that says zero tokens is a real zero and costs 0 — but a missing usage
+ * is "unknown", and writing 0 for it is the same false claim as writing £0.00
+ * for an unpriced model.
+ */
+export async function costOf(
+  model: string,
+  promptTokens: number | null | undefined,
+  completionTokens: number | null | undefined,
+): Promise<number | null> {
   const prices = await load();
   const p = prices.get(model);
   if (!p || (!p.prompt && !p.completion)) return null;
-  return promptTokens * p.prompt + completionTokens * p.completion;
+  if (promptTokens === null || promptTokens === undefined) return null;
+  if (completionTokens === null || completionTokens === undefined) return null;
+  const input = Number(promptTokens);
+  const output = Number(completionTokens);
+  if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return null;
+  return input * p.prompt + output * p.completion;
 }
 
 /** Models the operator marks as sitting on the frontier — real data, not a guess. */

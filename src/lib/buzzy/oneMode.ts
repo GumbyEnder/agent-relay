@@ -129,7 +129,8 @@ export interface ChoiceOption {
   label: string;
   /** The words sent as their message when the button is pressed. */
   send: string;
-  value: "ask" | "go" | "accept" | "amount";
+  /** Also the Yes / Not now under "Push this to the cloud?" (cloudSync.ts) on the BeeZilla app. */
+  value: "ask" | "go" | "accept" | "amount" | `cloud-push:${string}` | "cloud-push-no";
   /** BeeZilla's suggestion among several answers (drawn as the main button). */
   suggested?: boolean;
 }
@@ -167,7 +168,7 @@ export interface StepInput {
   fresh: AskOrGo;
   /** This message's assessment (its stakes tier, a one-way door; size and hurry for
    *  the budget's numbers). */
-  assessment?: Pick<Assessment, "stakes" | "irreversible"> & Partial<Pick<Assessment, "size" | "hurried">>;
+  assessment?: Pick<Assessment, "stakes" | "irreversible" | "performsDoor"> & Partial<Pick<Assessment, "size" | "hurried">>;
   /** This message hands work to agents (askOrGo.handsToAgents; never a maker lane). */
   agentWork?: boolean;
   /** An amount they set earlier in this conversation, in dollars. */
@@ -181,6 +182,11 @@ export interface StepInput {
    *  taken back with ⌘Z, and the reply is one sentence ("don't ask me anything first").
    *  Nothing is asked, no budget, and a question still waiting stays as it was. */
   buildsOnBoard?: boolean;
+  /** A job for BeeZilla's own browser this turn (server.ts: browserCommand or a step's
+   *  globe). It is a build of a kind — nothing is asked — except that the browser really
+   *  presses buttons, so a door (post, send, publish, submit; or critical and can't-undo)
+   *  is asked about first: laying a flow out runs nothing, pressing Post does. */
+  browserGo?: boolean;
   /** The conversation has an id, so the next turn can find this one's state. */
   canFollowUp: boolean;
 }
@@ -268,7 +274,8 @@ export function interviewOf(state: OneModeState): Interview {
 }
 
 /** Their words as typed, kept whole (only the ends trimmed) up to a generous cap. */
-const REQUEST_MAX = 4000;
+/** How much of a request the saved state keeps (codeMonkey.ts savedForRequest reads it too). */
+export const REQUEST_MAX = 4000;
 
 /** What the budget rule needs from the turn. */
 export interface BudgetContext {
@@ -328,7 +335,13 @@ export function goOnRequest(s: OneModeState, how: GoHow, ctx: BudgetContext, rem
 export function nextStep(state: OneModeState | null, input: StepInput): StepResult {
   // Built on the board this turn: the reply carries the page's actions, and a quick
   // choice would come back without them, so the board would never build.
-  if (input.buildsOnBoard) return { step: { kind: "go", how: "fresh" }, state };
+  // A browser job is a build of a kind, but it presses real buttons: when the words are a
+  // door (post, send, publish, submit) or critical and can't-undo, it must not pre-empt the
+  // question the ladder would have asked. Laying a flow out runs nothing; pressing Post does.
+  const doorInWords = input.assessment?.performsDoor === true ||
+    (input.assessment?.stakes === "critical" && input.assessment?.irreversible === true);
+  if (input.buildsOnBoard && !(input.browserGo === true && doorInWords))
+    return { step: { kind: "go", how: "fresh" }, state };
   // Their own explicit "go": the button, Do it, or the words. "You decide" also means
   // go this time, but it hands the choice over, so it is never remembered.
   const goExplicit = input.execute === true || input.choice === "go" || isGoReply(input.message);
@@ -693,9 +706,23 @@ export function budgetNote(o: { agentWork?: boolean; budget?: number | null } = 
  */
 export function turnNote(
   how: GoHow,
-  opts: { spoken?: boolean; interview?: Interview; budget?: number | null; agentWork?: boolean } = {},
+  opts: {
+    spoken?: boolean;
+    interview?: Interview;
+    budget?: number | null;
+    agentWork?: boolean;
+    /**
+     * Does this turn actually make or change something for them? A plain answer
+     * (a fact, a definition, a question about the product) has nothing to assume,
+     * and asking for the list anyway made the model invent one: signed-in QA of
+     * 8074514 asked "What is Colony?" and the reply ended with
+     * "What I assumed for you:" and two bullets. `false` leaves the rule out.
+     */
+    assumptions?: boolean;
+  } = {},
 ): string {
-  const assume = opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
+  const assume =
+    opts.assumptions === false ? "" : opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
   const money = budgetNote(opts);
   const qa = opts.interview
     ? "\n\nTHE REQUEST, in their words as typed" +
@@ -739,6 +766,11 @@ export function turnNote(
 
 // ── 3. Reading the reply: assumptions and the ticket ───────────────────
 
+/** Where the assumptions heading starts in a reply, if it has one. A heading is a
+ *  line of its own ending in a colon — "I assumed the plan was fine" is prose. */
+const ASSUMPTIONS_HEAD =
+  /(?:^|\n)[ \t]*(?:\*\*)?(?:what i assumed(?: for you)?|assumptions(?: i made)?)[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*(?:\n|$)/i;
+
 /** The assumptions listed under the heading (or "Assumptions:"), in order. */
 export function parseAssumptions(reply: string): string[] {
   const text = String(reply || "");
@@ -757,6 +789,19 @@ export function parseAssumptions(reply: string): string[] {
     if (out.length >= 8) break;
   }
   return out;
+}
+
+/**
+ * Drop a trailing "What I assumed for you:" list. A turn that only answered a
+ * question decided nothing for them, so the list is invented; the prompt no
+ * longer asks for one on those turns (#452 QA), and this removes one the model
+ * wrote anyway. The heading is the last thing in a reply by design.
+ */
+export function stripAssumptions(reply: string): string {
+  const text = String(reply || "");
+  const head = ASSUMPTIONS_HEAD.exec(text);
+  if (!head) return text;
+  return text.slice(0, head.index).trimEnd();
 }
 
 /** A ticket's lines: who it is for, the why, their idea (kept apart from the why: a

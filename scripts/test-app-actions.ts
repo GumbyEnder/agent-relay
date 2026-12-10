@@ -125,7 +125,12 @@ check(/const partial = queryValue\(fullPath, "partial"\) === "1";[\s\S]{0,600}if
 // Talk → Pause → Continue (owner, 2026-11-19: "You can click on that pause anytime, think
 // as much as you want, and then continue clicking on it and dictate it"). What is said
 // collects in the box; only the person's own send reaches BeeZilla.
-check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to BeeZilla";'), "the button reads Talk to BeeZilla, then Pause, then Continue");
+// "Talk to <who>": BeeZilla unless the person is talking to one of their Zilla agents (talkWho()).
+// Since the one-colour pass (owner, 2026-11-30) the header on every page names the agent the
+// strip has selected too, before this Talk instance restores its own conversation.
+check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();') &&
+  talk.includes('var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());') &&
+  talk.includes('return current && current.name ? current.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
 check((talk.match(/(?<!function )sendChatMessage\(\)/g) || []).length === 1 && talk.includes("Promise.resolve(sendChatMessage()).then(after, after);"), "only the person's own send reaches BeeZilla (no voice path sends by itself)");
 check(talk.includes('document.getElementById("chatSend").onclick = sendFromBox;'), "the Send arrow finishes the words still coming, then sends");
 check(talk.includes("function pauseVoice()") && /function pauseVoice\(\) \{\s*dictFinishWindow\(\);/.test(talk), "Pause keeps the words already said");
@@ -133,7 +138,7 @@ check(voiceStage.includes("!!state().paused"), "a paused session keeps its Idea 
 // History is a place in the row under the search bar now (owner, 2026-11-18), not a
 // button up top: "show my history" presses that tab.
 check(pilot.includes(`'[data-tab="history"]'`), "pilot.js presses the History place");
-for (const tab of ["inspiration", "history", "library", "memory", "experts", "recipes"]) check(talk.includes(`data-tab="${tab}"`), `talk.html has the ${tab} tab`);
+for (const tab of ["inspiration", "history", "scheduled", "library", "memory", "experts", "recipes"]) check(talk.includes(`data-tab="${tab}"`), `talk.html has the ${tab} tab`);
 for (const mode of ["advocate", "lockdown", "open"]) check(talk.includes(`data-mode="${mode}"`), `talk.html has the ${mode} privacy choice`);
 for (const kind of ["all", "photo", "audio", "3d", "document"]) check(browse.includes(`"${kind}"`), `browse.js offers the ${kind} kind`);
 check(browse.includes("bz-insp-kinds"), "browse.js draws the kind choices pilot.js presses");

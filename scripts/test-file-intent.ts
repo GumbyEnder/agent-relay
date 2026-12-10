@@ -47,7 +47,21 @@ console.log("draft request (file request OR the owner says enough):");
 expect("write it up", isDraftRequest("ok, write it up"), true);
 expect("that's enough", isDraftRequest("that's enough — go ahead"), true);
 expect("plain question", isDraftRequest("what is a lien waiver?"), false);
+expect("writing request produces the work", isDraftRequest("Write me a poem about bees"), true);
+expect("question about writing stays a question", isDraftRequest("How do I write a poem?"), false);
+expect("refusal is not an order", isDraftRequest("Do not write a poem"), false);
 expect("file phrasing", isDraftRequest("save it in the file"), true);
+for (const m of [
+  "Can you explain how to write a cover letter?", "Is it better to write an email or call them?",
+  "Hi! How do I write a poem?", "Quick question: what's the best way to write a proposal?",
+  "Which app should I use to create a checklist?", "Tell me how to write a good summary",
+  "My boss asked me to write a summary yesterday", "I don't want you to write the letter yet…",
+  "Let's not make a plan yet",
+]) expect("not an instruction: " + m, isDraftRequest(m), false);
+for (const m of [
+  "Write me a cover letter for a barista job", "Draft an email to my landlord about the leak",
+  "Can you write a poem about my dog?", "Please make a checklist for moving house",
+]) expect("make the requested work: " + m, isDraftRequest(m), true);
 
 console.log("explicit document request (forces render_document):");
 for (const m of [
@@ -135,6 +149,10 @@ for (const m of [
   "What do you think? Make a 3D cupcake.",
   "make a 3D model of a 3D printer",
   "make a 3D model of a race track",
+  "Make a 3D model from my photo, not the first photo",
+  "I don't want a picture, I want a 3D model",
+  "No picture — make a 3D model of a chair instead",
+  "Don't forget to make the 3D model of the car",
 ]) expect(JSON.stringify(m), is3dRequest(m), true);
 for (const m of [
   "how do I make a 3D model in Blender?",
@@ -145,6 +163,25 @@ for (const m of [
   "make the button look 3D",
   "make a document with a 3D pie chart",
   "make me a song about ducks",
+]) expect(JSON.stringify(m), is3dRequest(m), false);
+
+// A refusal must never start a paid Meshy job. These all matched before the
+// negation guard (35816fb): "want … 3D" / "make … 3D" in one sentence.
+console.log("says NO to a 3D model (a refusal is not an order):");
+for (const m of [
+  "I don't want a 3D model",
+  "I don't want a 3D model of my dog",
+  "I don’t need a 3D model",
+  "I do not want a 3D model",
+  "No, I don't want a 3D model",
+  "don't make a 3D model of me",
+  "Don't make me a 3D model",
+  "never make a 3D model of my face",
+  "I don't want you to make a 3D model",
+  "no 3D please, just a picture",
+  "make a picture instead of a 3D model",
+  "I don't want a 3D model, just a flat picture",
+  "skip the 3D model, write a document instead",
 ]) expect(JSON.stringify(m), is3dRequest(m), false);
 
 console.log("");

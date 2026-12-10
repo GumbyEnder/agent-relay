@@ -35,6 +35,7 @@ import { MissionPanel } from "@/components/mission-panel";
 import { NewMissionDialog } from "@/components/new-mission-dialog";
 import { ProtocolPanel } from "@/components/protocol-panel";
 import { HelpPanel } from "@/components/help-panel";
+import { FirstAgentWizard } from "@/components/first-agent-wizard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { filteredMissions, useBoard } from "@/lib/store";
@@ -46,6 +47,7 @@ import {
   type ThemeId,
 } from "@/lib/theme";
 import { COLUMNS, type MissionColumn } from "@/lib/types";
+import { laneHint } from "@/lib/board-lane";
 import { cn } from "@/lib/utils";
 import {
   adjacentColumn,
@@ -55,6 +57,7 @@ import { agentApi } from "@/lib/api-client";
 import { UserButton } from "@/lib/auth/gates";
 import { useOperatorMe } from "@/components/operator-gate";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
+import { countLiveAgentsOnBoards, scopeBoardIds } from "@/lib/live-counts";
 import { adminPublicUrl } from "@/lib/surface";
 import { listStaleMissions, DEFAULT_STALE_HEARTBEAT_MS } from "@/lib/stale-heartbeat";
 
@@ -137,7 +140,7 @@ export function AppShell({
   const [newBoardName, setNewBoardName] = useState("");
   const [newBoardBusy, setNewBoardBusy] = useState(false);
   const [newMissionColumn, setNewMissionColumn] = useState<MissionColumn>("inbox");
-  const { role, can } = useOperatorMe();
+  const { me, role, can } = useOperatorMe();
   // The triage tab exists only for an admin; the API refuses everyone else.
   const viewTabs = VIEWS.filter((v) => v.id !== "feedback" || role === "admin");
 
@@ -171,8 +174,6 @@ export function AppShell({
     [state.missions, state.search, state.filterAgentId, state.filterPriority, state.filterTag],
   );
   const openCalls = calls.filter((c) => !c.resolvedAt).length;
-  const running = state.missions.filter((m) => m.column === "running").length;
-  const ready = state.missions.filter((m) => m.column === "ready").length;
 
   const sideOpen =
     panel === "mission" ||
@@ -310,6 +311,19 @@ export function AppShell({
           ...missions.filter((m) => m.column === "inbox"),
         ]
       : byColumn(id);
+  // Same numbers the column headers show, for the board that is selected now.
+  const running = laneMissions("running").length;
+  const ready = missions.filter((m) => m.column === "ready").length;
+  const inboxLane = laneMissions("inbox").length;
+  const scopeIds = scopeBoardIds(
+    projects,
+    isAllBoardsScope(selectedProjectId) ? null : selectedProjectId,
+  );
+  const liveAgents = countLiveAgentsOnBoards(
+    agents,
+    scopeIds,
+    new Set(missions.map((m) => m.id)),
+  );
 
   // KANBAN-A2: empty lanes collapse to a rail. State persists per board.
   const collapseKey = `ar.collapse.${selectedProjectId ?? "all"}`;
@@ -378,6 +392,22 @@ export function AppShell({
   }, []);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
+  // #225: the one place a brand-new board owner can create their first agent
+  // and receive its key without an operator. Board owner or admin only — the
+  // server's `requireManageKeysOnBoard` refuses everyone else, so the card is
+  // hidden rather than shown-then-403'd.
+  const firstAgentBoard =
+    selectedProject &&
+    !isAllBoardsScope(selectedProjectId) &&
+    can("write_board") &&
+    (role === "admin" || selectedProject.ownerUserId === me?.user?.id)
+      ? selectedProject
+      : null;
+  const agentsOnFirstAgentBoard = firstAgentBoard
+    ? agents.filter(
+        (a) => !a.isDemo && (a.boardIds ?? []).includes(firstAgentBoard.id),
+      ).length
+    : 0;
   const staleRunning = useMemo(
     () => listStaleMissions(missions, Date.now()),
     // recompute when missions or tick changes via refresh
@@ -671,11 +701,17 @@ export function AppShell({
             );
           })}
           <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-fg-subtle">
+            <span className="tabular" title="Inbox column, including ready cards">
+              <span className="text-fg">{inboxLane}</span> inbox
+            </span>
             <span className="tabular">
               <span className="text-status-running">{running}</span> running
             </span>
             <span className="tabular">
               <span className="text-status-ready">{ready}</span> ready
+            </span>
+            <span className="tabular" title="Live agents on the selected board">
+              <span className="text-fg">{liveAgents}</span> agents
             </span>
             <span className="tabular">
               <span className="text-status-human">{openCalls}</span> calls
@@ -753,6 +789,7 @@ export function AppShell({
           onFilter={setFilterAgent}
           onOpenRoster={() => selectView("agents")}
           selectedProjectId={selectedProjectId}
+          boardMissionIds={missions.map((m) => m.id)}
           boardName={
             isAllBoardsScope(selectedProjectId)
               ? null
@@ -884,6 +921,14 @@ export function AppShell({
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {mainView === "board" && firstAgentBoard ? (
+            <FirstAgentWizard
+              key={firstAgentBoard.id}
+              projectId={firstAgentBoard.id}
+              boardName={firstAgentBoard.name}
+              connectedAgents={agentsOnFirstAgentBoard}
+            />
+          ) : null}
           {mainView === "board" && (
             <div className="flex min-h-0 flex-1">
               <main className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden scrollbar-thin">
@@ -893,6 +938,7 @@ export function AppShell({
                       key={col.id}
                       columnId={col.id}
                       missions={laneMissions(col.id)}
+                      hint={laneHint(col.id, laneMissions(col.id))}
                       collapsed={isCollapsed(col.id)}
                       onToggleCollapse={() => toggleCollapse(col.id)}
                       agents={agents}

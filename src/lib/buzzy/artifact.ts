@@ -15,7 +15,10 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  type IStylesOptions,
 } from "docx";
+import { withoutPlaceholderExamples } from "./placeholderText";
+import { MONO_FONT, inlineRuns, stripInlineMarkup } from "./inlineMarkup";
 
 /** A section of the document: heading + paragraph list. */
 export interface DocSection {
@@ -39,8 +42,23 @@ export interface RenderResult {
   contentType?: string;
 }
 
+/**
+ * The person's saved brand (CR-45), already validated by `saveBrandKit`.
+ *
+ * This is the one place a document learns what the business looks like. The
+ * renderer applies colours and font names only — a logo in the file is a later
+ * consumer — and it applies NOTHING when this is absent, so an un-branded
+ * document stays byte-identical to the pre-CR-45 output.
+ */
+export interface DocumentBrand {
+  /** 1–4 `#rrggbb`; the first is the title colour, the second headings. */
+  colors: string[];
+  headingFont: string | null;
+  bodyFont: string | null;
+}
+
 /** Deterministic validation — not an LLM judgment call. */
-function validateDocumentContent(raw: unknown): { ok: true; content: DocumentContent } | { ok: false; error: string } {
+function validateDocumentContent(raw: unknown, whole = false): { ok: true; content: DocumentContent } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "content is not an object" };
   }
@@ -51,24 +69,72 @@ function validateDocumentContent(raw: unknown): { ok: true; content: DocumentCon
   if (!Array.isArray(obj.sections) || obj.sections.length === 0) {
     return { ok: false, error: "sections must be a non-empty array" };
   }
+  if (!whole && obj.sections.length > 25) return { ok: false, error: "sections must contain at most 25 entries" };
   const sections: DocSection[] = [];
-  for (const s of obj.sections.slice(0, 25)) {
+  for (const s of obj.sections) {
     if (!s || typeof s !== "object") return { ok: false, error: "section is not an object" };
     const so = s as Record<string, unknown>;
-    if (typeof so.heading !== "string" || !so.heading.trim()) {
-      return { ok: false, error: "section.heading must be a non-empty string" };
+    // An empty heading is the untitled intro: renderVersionDocx puts text that
+    // sits above the first real heading (and after the title H1, which is
+    // dropped) into such a section. The renderer prints no heading for it —
+    // the TITLE paragraph already carries the words (room 13815). Rejecting ""
+    // here turned every plain-text Word export into a 422.
+    if (typeof so.heading !== "string") {
+      return { ok: false, error: "section.heading must be a string" };
     }
     const paras = so.paragraphs;
-    if (!Array.isArray(paras) || paras.length === 0 ||
+    if (!Array.isArray(paras) ||
         !paras.every((p) => typeof p === "string" && p.trim())) {
       return { ok: false, error: "section.paragraphs must be a non-empty array of strings" };
     }
+    // A heading with nothing directly under it is a real shape in minutes:
+    // "## Action items" followed straight by "### Priya"/"### Tomas", or a
+    // trailing heading. The export (whole) renders the heading on its own — no
+    // [heading] filler paragraph. The typed tool path still demands body text,
+    // so a malformed render_document call stays a useful error.
+    if (paras.length === 0 && (!whole || !so.heading.trim())) {
+      return { ok: false, error: "section.paragraphs must be a non-empty array of strings" };
+    }
     sections.push({
-      heading: so.heading.trim().slice(0, 200),
-      paragraphs: (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)),
+      heading: whole ? so.heading.trim() : so.heading.trim().slice(0, 200),
+      // A placeholder names the missing fact; an example inside the brackets
+      // reads as a term (#199 QA of #566: the payment schedule came back as a
+      // bracket plus an "e.g." percentage split). Both the .docx and its text
+      // form pass through here, so the strip lands in one deterministic place.
+      paragraphs: (whole ? (paras as string[]).map((p) => p.trim()) : (paras as string[]).slice(0, 40).map((p) => p.trim().slice(0, 4000)))
+        .map((p) => withoutPlaceholderExamples(p)),
     });
   }
   return { ok: true, content: { title: obj.title.trim().slice(0, 200), sections } };
+}
+
+/**
+ * The docx style block a saved kit turns into.
+ *
+ * docx wants hex without the `#`, so `#1F6FEB` becomes `1F6FEB` here and only
+ * here. The first colour is the title, the second the section headings; a kit
+ * with one colour uses it for both. A font name with no colour still styles
+ * the headings, so a font-only kit is not thrown away.
+ */
+function documentBrandStyles(brand: DocumentBrand): NonNullable<IStylesOptions["default"]> {
+  const hex = (c: string | undefined) => (c ? c.replace(/^#/, "") : undefined);
+  const primary = hex(brand.colors[0]);
+  const accent = hex(brand.colors[1]) ?? primary;
+  const headingFont = brand.headingFont ?? undefined;
+  const bodyFont = brand.bodyFont ?? undefined;
+  const styles: {
+    document?: { run: { font: string } };
+    title?: { run: { font?: string; color?: string } };
+    heading1?: { run: { font?: string; color?: string } };
+  } = {};
+  if (bodyFont) styles.document = { run: { font: bodyFont } };
+  if (primary || headingFont) {
+    styles.title = { run: { ...(headingFont ? { font: headingFont } : {}), ...(primary ? { color: primary } : {}) } };
+  }
+  if (accent || headingFont) {
+    styles.heading1 = { run: { ...(headingFont ? { font: headingFont } : {}), ...(accent ? { color: accent } : {}) } };
+  }
+  return styles;
 }
 
 /** Sanitize a title into a safe download filename. */
@@ -107,14 +173,67 @@ export function documentToMarkdown(
   const { title, sections } = v.content;
   const parts: string[] = [`# ${title}`];
   for (const s of sections) {
-    parts.push("", `## ${s.heading}`, "");
+    // The untitled intro has no heading to print; emitting "## " would put an
+    // empty markdown heading in the persisted text.
+    if (s.heading.trim()) parts.push("", `## ${s.heading}`, "");
+    else parts.push("");
     for (const p of s.paragraphs) parts.push(p, "");
   }
   return { ok: true, title, markdown: parts.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
 }
 
-export async function renderDocument(raw: unknown): Promise<RenderResult> {
-  const v = validateDocumentContent(raw);
+/**
+ * A separator is not a difference. Live QA (room 13859 B1b) downloaded minutes
+ * whose TITLE read "Meeting Minutes - QA ops sync" and whose own first heading
+ * read "Meeting Minutes: QA ops sync" — the same title, and the file printed it
+ * twice. Comparing with separators and punctuation dropped catches it.
+ */
+function comparableTitle(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[-–—:|·]/g, " ")
+    .replace(/[^\p{L}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * True when a line is the document's own title: the same words, or (for a
+ * heading, which is a label) the title shortened — "Meeting Minutes" under
+ * "Meeting Minutes - QA ops sync". A short label is never a title, and a plain
+ * first line must match exactly: "Invoice INV-1042 for £940" opens a letter
+ * whose title is "Invoice INV-1042", and that line is the letter's own words.
+ */
+export function isDocumentTitleLine(line: string, title: string, exactOnly = false): boolean {
+  const n = comparableTitle(line);
+  const t = comparableTitle(title);
+  if (!n || !t) return false;
+  if (n === t) return true;
+  if (exactOnly) return false;
+  const [short, long] = n.length <= t.length ? [n, t] : [t, n];
+  return short.length >= 12 && long.startsWith(`${short} `);
+}
+
+/**
+ * A printed line as Word runs (#658).
+ *
+ * The PDF has one face and keeps the backticks as the only signal that a span is
+ * code. Word has a second face, so it gets the real signal: the span is its own
+ * `Consolas` run and no marker prints. Before this, the same minutes line read
+ * "`npm run build`" in the PDF and "npm run build" in the Word file.
+ */
+function printedRuns(line: string): TextRun[] {
+  return inlineRuns(line).map((run) =>
+    new TextRun(run.code ? { text: run.text, font: MONO_FONT } : { text: run.text }),
+  );
+}
+
+export async function renderDocument(
+  raw: unknown,
+  options?: { whole?: boolean; brand?: DocumentBrand },
+): Promise<RenderResult> {
+  const v = validateDocumentContent(raw, options?.whole === true);
   if (!v.ok) return { ok: false, error: v.error };
 
   const { title, sections } = v.content;
@@ -122,15 +241,31 @@ export async function renderDocument(raw: unknown): Promise<RenderResult> {
     new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
   ];
   for (const s of sections) {
-    children.push(new Paragraph({ text: s.heading, heading: HeadingLevel.HEADING_1 }));
+    // An untitled intro section (the export's title block) prints no heading:
+    // the TITLE paragraph above already says it. Printing it again is how the
+    // minutes opened with their own title three times (room 13815). A heading
+    // that is the title with a different separator is the same mistake (room
+    // 13859 B1b).
+    if (s.heading.trim() && !isDocumentTitleLine(s.heading, title)) {
+      children.push(new Paragraph({ children: printedRuns(s.heading), heading: HeadingLevel.HEADING_1 }));
+    }
     for (const p of s.paragraphs) {
-      children.push(new Paragraph({ children: [new TextRun(p)] }));
+      // Inline markdown is not Word: `**x**` printed its asterisks into the
+      // exported minutes (room 13888 b).
+      children.push(new Paragraph({ children: printedRuns(p) }));
     }
   }
+
+  const brand = options?.brand;
+  const hasBrand = !!brand && (brand.colors.length > 0 || !!brand.headingFont || !!brand.bodyFont);
+  const brandStyles = hasBrand ? documentBrandStyles(brand!) : undefined;
 
   const doc = new Document({
     creator: "BeeZilla",
     title,
+    // A style block exists ONLY when there is a kit: adding an empty one would
+    // change styles.xml and break the byte-for-byte fallback.
+    ...(brandStyles ? { styles: { default: brandStyles } } : {}),
     sections: [{ children }],
   });
 
@@ -149,6 +284,80 @@ export async function renderDocument(raw: unknown): Promise<RenderResult> {
       error: `renderer failed: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+/**
+ * A stored version's text as a Word file — the `/api/buzzy/documents/:id?format=docx`
+ * export the person downloads from Talk (BZ-F020).
+ *
+ * This lives beside `renderDocument` rather than inline in the route so the exact
+ * shape the export produces is the shape a test can call: `#`/`##`/`###` lines
+ * become section headings, every other non-empty line is a paragraph.
+ *
+ * The saved brand kit is applied here too (CR-45). The job artifact was the only
+ * branded file, and it is approval-gated; the export is the file people actually
+ * download, so a kit that stopped at the artifact is a kit they never see.
+ */
+export async function renderVersionDocx(
+  title: string,
+  text: string,
+  brand?: DocumentBrand,
+): Promise<RenderResult> {
+  // Map canonical text to the typed renderer: markdown-ish headings are
+  // sections, everything else is paragraphs. Unsupported shapes are a useful
+  // error, never a silent empty file (QA-11).
+  //
+  // The document's own H1 IS the title: the renderer prints the title once, as
+  // the TITLE paragraph. A "# Meeting Minutes" line is therefore dropped, and
+  // text before the first real heading becomes an untitled intro section (which
+  // renders no heading). Live QA (room 13815) read the minutes as the title
+  // three times: once as TITLE, once as the first section heading, once as that
+  // section's only paragraph.
+  //
+  // Room 13859 B1b: the model's title line said "Meeting Minutes: QA ops sync"
+  // while the title said "Meeting Minutes - QA ops sync". A separator is not a
+  // difference — isDocumentTitleLine ignores ":" "-" "–" "—" "|" "·" and
+  // spacing, so the minutes do not print their own title twice.
+  const titleLine = (line: string) => isDocumentTitleLine(line, title);
+  const sections: Array<{ heading: string; paragraphs: string[] }> = [];
+  let current: { heading: string; paragraphs: string[] } = { heading: "", paragraphs: [] };
+  let introduced = false;
+  for (const raw of text.split("\n")) {
+    const h = raw.match(/^#{1,3}\s+(.*)$/);
+    if (h && h[1].trim()) {
+      // `code: "keep"` here is deliberate: the backticks must survive shaping so
+      // the Word renderer can turn the span into a mono run (#658). Stripping them
+      // at this step is what made the export print plain text for a command.
+      const heading = stripInlineMarkup(h[1], { code: "keep" }).trim();
+      if (!heading) continue;
+      if (titleLine(heading)) {
+        // The title line: keep any words written above it, then start afresh.
+        if (current.paragraphs.length) sections.push(current);
+        current = { heading: "", paragraphs: [] };
+        continue;
+      }
+      if (current.paragraphs.length || current.heading) sections.push(current);
+      current = { heading, paragraphs: [] };
+    } else if (raw.trim()) {
+      // Inline markdown is not Word: a paragraph that is only markers is not a
+      // paragraph, and `**x**` must not print its asterisks (room 13888 b).
+      const paragraph = stripInlineMarkup(raw, { code: "keep" }).trim();
+      if (!paragraph) continue;
+      // A plain first line that is exactly the title is the title printed as
+      // text — one title, not two (room 13859 B1b). Exact only: a letter's
+      // opening line often begins with its title's words.
+      if (!introduced && !current.heading && !current.paragraphs.length && isDocumentTitleLine(paragraph, title, true)) {
+        introduced = true;
+        continue;
+      }
+      introduced = true;
+      current.paragraphs.push(paragraph);
+    }
+  }
+  if (current.paragraphs.length || current.heading) sections.push(current);
+  const shaped = sections.filter((s) => s.heading || s.paragraphs.length);
+  if (!shaped.length) return { ok: false, error: "empty_document" };
+  return renderDocument({ title, sections: shaped }, { whole: true, brand });
 }
 
 /** JSON schema for the render_document tool (passed to chatCompletionFull). */
@@ -475,5 +684,11 @@ export function reviewDraft(draftText: string, ownerText: string): ReviewCheck[]
 }
 
 function normMoney(s: string): string {
-  return s.replace(/[$,\s]/g, "").toLowerCase();
+  // Compare amounts as NUMBERS, not as strings: the owner writes "$400" and a
+  // document writes "$400.00" for the same quote, and string equality flagged
+  // the owner's own figure back at them ("These amounts did not come from you:
+  // $400.00" on the #202 comparison walk). A non-numeric token keeps the old
+  // shape so nothing silently matches on an empty string.
+  const n = Number(s.replace(/[,\s]/g, "").replace(/^[^0-9.-]+/, ""));
+  return Number.isFinite(n) ? String(n) : s.replace(/[$,\s]/g, "").toLowerCase();
 }

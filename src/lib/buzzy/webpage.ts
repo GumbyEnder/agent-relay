@@ -12,7 +12,7 @@
  *      that page" and telemetry can prove the spend was necessary.
  */
 
-import { hostBlocked } from "./website";
+import { guardedPublicFetch } from "./website";
 import { browserAvailable, renderPage } from "./browser";
 
 /** Below this many visible characters, a page reads as a shell, not content. */
@@ -27,6 +27,11 @@ export interface PageText {
   title?: string;
   /** Up to 80 http(s) links on the page, absolute, for a reader view. */
   links?: Array<{ href: string; text: string }>;
+  /**
+   * The page's own HTML, for a reader that needs the structure and not the prose
+   * (CR-41 part 2: tables). Absent for a `text/plain` body.
+   */
+  html?: string;
   error?: string;
   code?: "blocked" | "unread" | "not_html" | "too_big" | "bad_url";
 }
@@ -93,12 +98,30 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
+export async function readLimitedBody(res: Response, cap: number): Promise<string | null> {
+  const length = Number(res.headers.get("content-length"));
+  if (length > cap) { await res.body?.cancel(); return null; }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) { await reader.cancel(); return null; }
+    chunks.push(value);
+  }
+  const decoder = new TextDecoder();
+  return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("") + decoder.decode();
+}
+
 /**
  * Guarded GET that returns visible text. Follows up to 3 redirects by hand so
  * every hop is re-checked against the private-address guard — a public URL that
  * redirects to 169.254.169.254 must not be fetched.
  */
-export async function fetchPageText(rawUrl: string, timeoutMs = 8000): Promise<PageText> {
+export async function fetchPageText(rawUrl: string, timeoutMs = 8000, fetcher = guardedPublicFetch): Promise<PageText> {
   let current: string;
   try {
     current = new URL(String(rawUrl)).toString();
@@ -116,17 +139,9 @@ export async function fetchPageText(rawUrl: string, timeoutMs = 8000): Promise<P
   }
 
   for (let hop = 0; hop < 4; hop += 1) {
-    const host = new URL(current).hostname;
-    const gate = await hostBlocked(host);
-    if (gate === "blocked") {
-      return { ok: false, error: "BeeZilla only reads public pages, not private addresses.", code: "blocked" };
-    }
-    if (gate === "missing") {
-      return { ok: false, error: "That address did not resolve — check the link.", code: "unread" };
-    }
     let res: Response;
     try {
-      res = await fetch(current, {
+      res = await fetcher(current, {
         method: "GET",
         redirect: "manual",
         headers: {
@@ -135,7 +150,8 @@ export async function fetchPageText(rawUrl: string, timeoutMs = 8000): Promise<P
         },
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === "blocked address") return { ok: false, error: "BeeZilla only reads public pages, not private addresses.", code: "blocked" };
       return { ok: false, error: "That page did not load in time.", code: "unread" };
     }
     if (res.status >= 300 && res.status < 400) {
@@ -150,31 +166,31 @@ export async function fetchPageText(rawUrl: string, timeoutMs = 8000): Promise<P
     if (ctype && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(ctype)) {
       return { ok: false, error: "That address isn't a readable web page.", code: "not_html" };
     }
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_TEXT) {
+    const raw = await readLimitedBody(res, MAX_TEXT);
+    if (raw === null) {
       return { ok: false, error: "That page is too large to read in one go.", code: "too_big" };
     }
-    const raw = new TextDecoder("utf-8", { fatal: false }).decode(buf);
     const isPlain = /text\/plain/i.test(ctype);
     const text = isPlain ? raw.trim() : htmlToText(raw);
     if (!text) return { ok: false, error: "That page had no readable text.", code: "not_html" };
     return isPlain
       ? { ok: true, text, finalUrl: current }
-      : { ok: true, text, finalUrl: current, title: pageTitle(raw), links: pageLinks(raw, current) };
+      : { ok: true, text, finalUrl: current, title: pageTitle(raw), links: pageLinks(raw, current), html: raw };
   }
   return { ok: false, error: "That link redirects in a loop.", code: "unread" };
 }
 
 /** Best-effort robots.txt answer. Reported, never used to silently stop. */
-async function robotsVerdict(pageUrl: string): Promise<"allow" | "disallow" | "unknown"> {
+export async function robotsVerdict(pageUrl: string, fetcher = guardedPublicFetch): Promise<"allow" | "disallow" | "unknown"> {
   try {
     const origin = new URL(pageUrl).origin;
-    const res = await fetch(origin + "/robots.txt", {
+    const res = await fetcher(origin + "/robots.txt", {
       headers: { "User-Agent": "BeeZilla reader (public page)" },
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return "unknown";
-    const body = await res.text();
+    const body = await readLimitedBody(res, MAX_TEXT);
+    if (body === null) return "unknown";
     const blocks = body.split(/\n\s*\n/);
     for (const block of blocks) {
       const ua = /user-agent:\s*(.+)/i.exec(block)?.[1]?.trim().toLowerCase() ?? "";
@@ -208,10 +224,10 @@ export interface WebPageResult {
  */
 export async function readWebPage(
   rawUrl: string,
-  opts?: { timeoutMs?: number; forceBrowser?: boolean },
+  opts?: { timeoutMs?: number; forceBrowser?: boolean; fetcher?: typeof guardedPublicFetch },
 ): Promise<WebPageResult> {
   const started = Date.now();
-  const http = await fetchPageText(rawUrl);
+  const http = await fetchPageText(rawUrl, 8000, opts?.fetcher);
 
   if (http.ok && !opts?.forceBrowser && (http.text?.length ?? 0) >= MIN_USABLE_TEXT) {
     return {
@@ -223,6 +239,8 @@ export async function readWebPage(
       ms: Date.now() - started,
     };
   }
+
+  if (http.code === "blocked" || http.code === "bad_url") return { ok: false, path: "http", text: "", finalUrl: rawUrl, chars: 0, ms: Date.now() - started, error: http.error };
 
   if (!browserAvailable()) {
     // No browser configured: return what HTTP gave us, and say it is thin.
@@ -250,7 +268,7 @@ export async function readWebPage(
 
   const rendered = await renderPage(rawUrl, { timeoutMs: opts?.timeoutMs ?? 30000 });
   if (rendered.ok && rendered.markdown && rendered.markdown.trim().length > 0) {
-    const robots = await robotsVerdict(rendered.finalUrl ?? rawUrl);
+    const robots = await robotsVerdict(rendered.finalUrl ?? rawUrl, opts?.fetcher);
     return {
       ok: true,
       path: "browser",

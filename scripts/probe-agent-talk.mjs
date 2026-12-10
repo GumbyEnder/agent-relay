@@ -1,0 +1,295 @@
+// Bots talking to each other, kept in sessions with both faces — in a real browser, signed in,
+// against a production build and a stand-in model.
+//
+// Owner, 2026-11-30: "We are going to destroy the future where the agents can see the chats they
+// have with one another in something called hive above the bots -- instead we will keep these in
+// sessions -- Make it so that bots can speak with one another, and that when they do, they see each
+// other's face. Like not the bots, but you will see in the session. The two faces of a box that
+// spoke to each other in session onboard."
+//
+//   - there is no Hive: no row above BeeZilla, no "Hive" label, no window, no /api/buzzy/hive
+//   - an agent asks BeeZilla (the stand-in model calls ask_bzilla when told "ask BeeZilla …"): while
+//     it runs, the conversation shows the two faces and the question; then the exchange sits just
+//     before the reply, the asker's face beside the question and BeeZilla's beside her answer; it
+//     drags onto the Idea Board, and the board has a card that says who asked whom
+//   - the session lists show that conversation with both faces: the agent's panel, BeeZilla's panel
+//     (she spoke in it), and the History tab; reopened, the conversation shows the exchange again
+//   - BeeZilla asks an agent by name (ask_agent), and one agent asks another directly
+//   - on a phone the exchange fits the screen
+//
+// usage: BZ_FAKE_LLM=<stand-in model's address> node scripts/probe-agent-talk.mjs [origin]
+//   (the server must have been started with BZ_CHAT_BASE_URL pointing at scripts/stand-in-model.mjs
+//   and BZ_STARTER_AGENTS=bunny; BZ_PROBE_CDP, BZ_MAIL_LOG, BZ_PROBE_SHOTS as probe-agents.mjs).
+//   CI runs it as `npm run test:agent-hive` (the step's old name; `test:agent-talk` is the same).
+import { createRequire } from "node:module";
+import { existsSync, readFileSync, mkdirSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
+const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
+const SHOTS = process.env.BZ_PROBE_SHOTS || "";
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+async function devSignIn() {
+  const email = `probe-talk-${Date.now().toString(36)}@test.local`;
+  const res = await fetch(`${ORIGIN}/api/auth/sign-in/magic-link`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify({ email, callbackURL: "/" }),
+  });
+  if (!res.ok) throw new Error(`magic-link request failed ${res.status}`);
+  for (let i = 0; i < 30; i++) {
+    if (existsSync(MAIL_LOG)) {
+      for (const line of readFileSync(MAIL_LOG, "utf8").trim().split("\n").reverse()) {
+        let mail;
+        try { mail = JSON.parse(line); } catch { continue; }
+        if (mail.to !== email) continue;
+        const link = mail.actionUrl || (mail.text || "").match(/https?:\/\/\S*magic-link\/verify\S*/)?.[0];
+        if (!link) continue;
+        const v = await fetch(link.replace(/&amp;/g, "&").replace(/^https?:\/\/[^/]+/, ORIGIN), { redirect: "manual" });
+        const cookie = (v.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).find((c) => c.includes("session_token"));
+        if (cookie) return cookie;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`no magic-link mail for ${email} in ${MAIL_LOG}`);
+}
+
+const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn());
+const eq = cookie.indexOf("=");
+const browser = process.env.BZ_PROBE_CDP
+  ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP)
+  : await chromium.launch({ args: ["--no-sandbox"] });
+const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+await context.addCookies([{
+  name: cookie.slice(0, eq), value: cookie.slice(eq + 1),
+  domain: new URL(ORIGIN).hostname, path: "/", httpOnly: true, secure: ORIGIN.startsWith("https:"), sameSite: "Lax",
+}]);
+const page = await context.newPage();
+await page.route(/openpanel\.dev/, (r) => r.abort()); // a probe is not a visit
+const problems = [];
+page.on("pageerror", (e) => problems.push("pageerror: " + String(e).slice(0, 200)));
+page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push("console: " + m.text().slice(0, 200)); });
+
+let fails = 0;
+const check = (name, cond, detail) => {
+  if (!cond) fails++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail === undefined ? "" : "  " + JSON.stringify(detail).slice(0, 300)}`);
+};
+const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+const api = (method, path, body) => page.evaluate(async ([m, p, b]) => {
+  const r = await fetch(p, { method: m, credentials: "same-origin", headers: { "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b) });
+  let json = null;
+  try { json = await r.json(); } catch { json = null; }
+  return { status: r.status, json };
+}, [method, path, body]);
+const send = async (text) => {
+  await page.fill("#chatInput", text);
+  await page.click("#chatSend");
+};
+// Replies only: the answer inside a bots' exchange says "Fake model reply" too, and comes first.
+const replies = () => [...document.querySelectorAll("#chatMessages .bubble:not(.me):not(.streaming)")].filter((b) => /Fake model reply/.test(b.innerText)).length;
+const replyCount = () => page.evaluate(replies);
+const waitForReply = async (before) => {
+  await page.waitForFunction(`(${replies.toString()})() > ${before}`, null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+};
+const talkAs = async (id) => {
+  await page.click(`#bzAgents .bzag-item[data-agent="${id}"]`);
+  if (id === "bzilla") await page.waitForFunction(() => !document.documentElement.getAttribute("data-bz-agent"), null, { timeout: 8000 });
+  else await page.waitForFunction((x) => document.documentElement.getAttribute("data-bz-agent") === x, id, { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(700);
+};
+// The newest exchange in the conversation: who is in each row (face pictures), and what it says.
+const newestTalk = () => page.evaluate(() => {
+  const c = document.getElementById("chatMessages");
+  const card = c && c.querySelector(".bz-talk:not(.is-asking)");
+  if (!card) return null;
+  const rows = [...card.querySelectorAll(".bz-talk-row")].map((r) => ({
+    faces: r.querySelectorAll(".bz-faces .bzag-av").length,
+    // BeeZilla's face is the top-left one standing still (agents.js beeStill, PR #569), a drawn
+    // frame with no file name of its own: it is known by its mark.
+    pics: [...r.querySelectorAll(".bz-faces img")].map((i) => (i.hasAttribute("data-bz-bee-still") || i.hasAttribute("data-bz-bee-face") ? "bzilla" : (i.getAttribute("src") || "").replace(/^.*\/zillas\//, ""))),
+    ring: !!r.querySelector(".bz-faces .bzag-ring"),
+    text: r.innerText.replace(/\s+/g, " ").trim(),
+  }));
+  // Document order of the conversation's pieces (newest turn first): the person's message, then
+  // the exchange, then the reply.
+  const kids = [...c.querySelectorAll(".bubble, .bz-talk")];
+  const at = (n) => (n ? kids.indexOf(n) : -1);
+  const reply = kids.find((n) => n.classList.contains("bubble") && !n.classList.contains("me") && /Fake model reply/.test(n.innerText));
+  const mine = kids.find((n) => n.classList.contains("bubble") && n.classList.contains("me"));
+  let dragCard = null;
+  try { dragCard = JSON.parse(card.getAttribute("data-bz-card") || "null"); } catch { dragCard = null; }
+  return { rows, order: [at(mine), at(card), at(reply)], live: !!c.querySelector(".bz-talk-live"), draggable: card.getAttribute("draggable") === "true", dragCard };
+});
+
+await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
+await page.evaluate(() => { localStorage.removeItem("bz.agents.open"); });
+await page.reload({ waitUntil: "load" });
+await page.waitForSelector("#bzAgents .bzag-item");
+await page.waitForTimeout(600);
+
+// ── There is no Hive ──────────────────────────────────────────────────────────
+const strip = await page.evaluate(() => ({
+  hiveRow: document.querySelectorAll(".bzag-hive, .bzag-peek, #bzHive").length,
+  hiveWord: /\bHive\b/.test(document.getElementById("bzAgents")?.innerText || ""),
+  first: document.querySelector("#bzAgents .bzag-item")?.getAttribute("data-agent"),
+  api: typeof (window.BeeZillaAgents || {}).hive,
+  faces: typeof (window.BeeZillaAgents || {}).fillFaces,
+}));
+check("there is no Hive in the strip: no row, no label, no window; BeeZilla is the first face", strip.hiveRow === 0 && !strip.hiveWord && strip.first === "bzilla" && strip.api === "undefined", strip);
+check("the strip lends Talk its faces (BeeZillaAgents.fillFaces)", strip.faces === "function", strip);
+const hiveRoute = await api("GET", "/api/buzzy/hive");
+check("GET /api/buzzy/hive no longer lists anything", !(hiveRoute.status === 200 && hiveRoute.json && Array.isArray(hiveRoute.json.messages)), { status: hiveRoute.status });
+
+// ── Two agents with a job ─────────────────────────────────────────────────────
+const bunny = (await api("GET", "/api/buzzy/agents")).json.agents[0];
+await api("POST", `/api/buzzy/agents/${bunny.id}/identity`, { text: "You're in charge of my calendars" });
+const made = await api("POST", "/api/buzzy/agents", {});
+const other = made.json && made.json.agent;
+check("a second agent can be added", !!(other && other.id), made);
+await api("POST", `/api/buzzy/agents/${other.id}/identity`, { text: "You're in charge of my receipts" });
+await page.evaluate(() => window.BeeZillaAgents.refresh());
+await page.waitForTimeout(600);
+const bunnyName = (await api("GET", "/api/buzzy/agents")).json.agents.find((a) => a.id === bunny.id).name;
+const otherName = (await api("GET", "/api/buzzy/agents")).json.agents.find((a) => a.id === other.id).name;
+
+// Watch for the live card: the two faces show while the other bot is still thinking.
+await page.evaluate(() => {
+  window.__talkSeen = { asking: false, faces: 0 };
+  new MutationObserver(() => {
+    const live = document.querySelector("#chatMessages .bz-talk-live .bz-talk.is-asking");
+    if (live) {
+      window.__talkSeen.asking = true;
+      window.__talkSeen.faces = Math.max(window.__talkSeen.faces, live.querySelectorAll(".bz-faces .bzag-av").length);
+    }
+  }).observe(document.body, { subtree: true, childList: true });
+});
+
+// ── An agent asks BeeZilla ────────────────────────────────────────────────────
+await talkAs(bunny.id);
+let n = await replyCount();
+await send("Please ask BeeZilla which day this week is free");
+await waitForReply(n);
+const live = await page.evaluate(() => window.__talkSeen);
+check("while BeeZilla thinks, the conversation already shows both faces and the question", live.asking && live.faces === 2, live);
+let t = await newestTalk();
+check("the exchange is in the conversation: the agent's face with its question, BeeZilla's face with her answer",
+  !!t && t.rows.length === 2 && t.rows[0].faces === 1 && t.rows[1].faces === 1 &&
+  t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].pics.some((p) => p === "bzilla") &&
+  new RegExp(`${bunnyName} asked BeeZilla`).test(t.rows[0].text) && /which day this week is free/i.test(t.rows[0].text) &&
+  /BeeZilla answered/.test(t.rows[1].text) && /Fake model reply/.test(t.rows[1].text), t);
+check("it sits between the person's message and the reply it was asked for (and the live card is gone)", !!t && t.order[0] >= 0 && t.order[0] < t.order[1] && t.order[1] < t.order[2] && !t.live, t && { order: t.order, live: t.live });
+check("it drags onto the Idea Board as a note that says who asked whom", !!t && t.draggable && t.dragCard && t.dragCard.kind === "note" && t.dragCard.title === `${bunnyName} asked BeeZilla`, t && t.dragCard);
+const board = await page.evaluate(() => [...document.querySelectorAll(".wb-card")].map((x) => ({ name: x.querySelector(".wb-name")?.textContent || "", body: x.querySelector(".wb-body-text")?.textContent || "" })));
+const boardCard = board.find((x) => new RegExp(`${bunnyName} asked 🐝 BeeZilla`).test(x.name));
+check("the conversation's Idea Board has a card that says who asked whom, with their faces, the question and the answer",
+  !!boardCard && /which day this week is free/.test(boardCard.body) && /BeeZilla: Fake model reply/.test(boardCard.body) && !board.some((x) => /^Ask (BeeZilla|an agent)$/.test(x.name)), board);
+await shot("talk-1-agent-asked-beezilla");
+const sessionId = await page.evaluate(() => localStorage.getItem("bz_session_id"));
+
+// ── The session lists show both faces ─────────────────────────────────────────
+// The agent's panel was open during the turn: it lists the conversation now, without reopening.
+await page.waitForFunction((sid) => document.querySelector(`#bzAgentPanel .bzap-chat.bzap-talked[data-session="${sid}"]`), sessionId, { timeout: 10000 }).catch(() => {});
+check("the open panel lists the conversation as soon as the bots have talked", await page.evaluate((sid) => !!document.querySelector(`#bzAgentPanel .bzap-chat.bzap-talked[data-session="${sid}"]`), sessionId));
+const panelRow = async (agentId) => {
+  await page.evaluate((id) => window.BeeZillaAgents.panel(id), agentId);
+  await page.waitForFunction((sid) => document.querySelector(`#bzAgentPanel .bzap-chat[data-session="${sid}"]`), sessionId, { timeout: 10000 }).catch(() => {});
+  return page.evaluate((sid) => {
+    const row = document.querySelector(`#bzAgentPanel .bzap-chat[data-session="${sid}"]`);
+    if (!row) return null;
+    return {
+      talked: row.classList.contains("bzap-talked"),
+      faces: row.querySelectorAll(".bz-faces .bzag-av").length,
+      pics: [...row.querySelectorAll(".bz-faces img")].map((i) => (i.hasAttribute("data-bz-bee-still") || i.hasAttribute("data-bz-bee-face") ? "bzilla" : (i.getAttribute("src") || "").replace(/^.*\/zillas\//, ""))),
+      label: row.querySelector(".bz-faces")?.getAttribute("aria-label") || "",
+    };
+  }, sessionId);
+};
+let row = await panelRow(bunny.id);
+check("the agent's panel lists the session with both faces, its own first", !!row && row.talked && row.faces === 2 && /^bunny/.test(row.pics[0] || "") && row.pics.some((p) => p === "bzilla"), row);
+await shot("talk-2-agent-panel");
+row = await panelRow("bzilla");
+check("BeeZilla's panel lists it too, because she spoke in it", !!row && row.talked && row.faces === 2 && new RegExp(`${bunnyName} and BeeZilla`).test(row.label), row);
+await shot("talk-3-beezilla-panel");
+await page.evaluate(() => window.BeeZillaAgents.closePanel());
+
+const listed = await api("GET", "/api/buzzy/sessions");
+const mineListed = listed.json.sessions.find((s) => s.id === sessionId);
+check("the sessions list names who spoke in it, the conversation's own bot first", !!mineListed && JSON.stringify((mineListed.faces || []).map((f) => f.id)) === JSON.stringify([bunny.id, "bzilla"]), mineListed && mineListed.faces);
+
+// History (the Talk page's History tab): the same faces.
+await page.evaluate(() => window.bzBrowseSelect && window.bzBrowseSelect("history"));
+await page.waitForFunction(() => document.querySelector(".ob-item-title .bz-faces"), null, { timeout: 10000 }).catch(() => {});
+const hist = await page.evaluate(() => [...document.querySelectorAll(".ob-item-title")].filter((x) => x.querySelector(".bz-faces")).map((x) => x.querySelectorAll(".bz-faces .bzag-av").length));
+check("the History tab shows the two faces on that conversation", hist.length >= 1 && hist[0] === 2, hist);
+
+// Talk's sessions drawer: the same faces on that conversation's card.
+await page.evaluate(() => document.getElementById("sessionsToggle")?.click());
+await page.waitForFunction(() => document.querySelector("#sessionsList .session-card .bz-faces"), null, { timeout: 10000 }).catch(() => {});
+const drawer = await page.evaluate(() => [...document.querySelectorAll("#sessionsList .session-card")].filter((c) => c.querySelector(".bz-faces")).map((c) => c.querySelectorAll(".bz-faces .bzag-av").length));
+check("Talk's sessions drawer shows the two faces on that conversation", drawer.length >= 1 && drawer[0] === 2, drawer);
+await shot("talk-3b-sessions-drawer");
+await page.keyboard.press("Escape");
+await page.evaluate(() => document.getElementById("sessionsClose")?.click());
+
+// Reopened, the conversation shows the exchange again.
+await page.reload({ waitUntil: "load" });
+await page.waitForSelector("#bzAgents .bzag-item");
+await page.waitForFunction(() => typeof window.bzOpenSession === "function", null, { timeout: 10000 });
+await page.evaluate((sid) => window.bzOpenSession({ id: sid }), sessionId);
+await page.waitForFunction(() => document.querySelector("#chatMessages .bz-talk .bz-faces"), null, { timeout: 10000 }).catch(() => {});
+t = await newestTalk();
+check("reopened from History, the conversation shows the exchange again with both faces", !!t && t.rows.length === 2 && t.rows[0].faces === 1 && t.rows[1].faces === 1 && t.order[1] < t.order[2], t);
+
+// ── BeeZilla asks an agent ────────────────────────────────────────────────────
+await talkAs("bzilla");
+n = await replyCount();
+await send(`Please ask ${bunnyName} what is on its list today`);
+await waitForReply(n);
+t = await newestTalk();
+check("BeeZilla asking an agent by name shows her face with the question and the agent's with its answer",
+  !!t && t.rows[0].pics.some((p) => p === "bzilla") && t.rows[1].pics.some((p) => /^bunny/.test(p)) &&
+  new RegExp(`BeeZilla asked ${bunnyName}`).test(t.rows[0].text) && new RegExp(`${bunnyName} answered`).test(t.rows[1].text), t);
+await shot("talk-4-beezilla-asked-agent");
+
+// ── One agent asks another ────────────────────────────────────────────────────
+await talkAs(bunny.id);
+n = await replyCount();
+await send(`Please ask ${otherName} what receipts are missing`);
+await waitForReply(n);
+t = await newestTalk();
+check("one agent asks another directly: both agents' faces, no BeeZilla in between",
+  !!t && t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].ring && !t.rows[1].pics.some((p) => p === "bzilla") &&
+  new RegExp(`${bunnyName} asked ${otherName}`).test(t.rows[0].text) && new RegExp(`${otherName} answered`).test(t.rows[1].text), t);
+await shot("talk-5-agent-asked-agent");
+
+// ── On a phone ────────────────────────────────────────────────────────────────
+// Loaded at phone size, the conversation open and the panel closed: the exchange fits inside the
+// conversation (the conversation itself is a card on the Idea Board, which pans).
+const lastSession = await page.evaluate(() => localStorage.getItem("bz_session_id"));
+await page.setViewportSize({ width: 390, height: 844 });
+await page.reload({ waitUntil: "load" });
+await page.waitForFunction(() => typeof window.bzOpenSession === "function", null, { timeout: 10000 });
+await page.evaluate((sid) => { window.BeeZillaAgents.closePanel(); window.bzOpenSession({ id: sid }); }, lastSession);
+await page.waitForFunction(() => document.querySelector("#chatMessages .bz-talk .bz-faces"), null, { timeout: 10000 }).catch(() => {});
+await page.waitForTimeout(500);
+const fit = await page.evaluate(() => {
+  const c = document.getElementById("chatMessages");
+  const card = c && c.querySelector(".bz-talk");
+  if (!card) return null;
+  const r = card.getBoundingClientRect(), box = c.getBoundingClientRect();
+  return { card: [Math.round(r.left), Math.round(r.right)], box: [Math.round(box.left), Math.round(box.right)], inner: c.scrollWidth <= c.clientWidth + 1, pageScroll: document.documentElement.scrollWidth <= innerWidth, faces: card.querySelectorAll(".bz-faces .bzag-av").length };
+});
+check("on a phone the exchange fits its conversation, faces and all, and the page does not scroll sideways",
+  !!fit && fit.card[0] >= fit.box[0] - 1 && fit.card[1] <= fit.box[1] + 1 && fit.inner && fit.pageScroll && fit.faces === 2, fit);
+await page.evaluate(() => document.querySelector("#chatMessages .bz-talk")?.scrollIntoView({ block: "center" }));
+await shot("talk-6-phone");
+
+check("no page errors", problems.length === 0, problems.slice(0, 3));
+console.log(fails ? `${fails} FAILED` : "ALL PASSED");
+await context.close();
+process.exit(fails ? 1 : 0);

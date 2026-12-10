@@ -1,0 +1,2 @@
+.imageSection{background:#000;width:100%;position:relative;overflow:hidden}.imageSection>button{display:block;width:100%;padding:0;border:0;background:#000;cursor:zoom-in}.imageSection>button>img{display:block;width:100%;height:auto}.imageSection>button:focus-visible{outline:3px solid #ffc400;outline-offset:-3px}
+.honeyArtwork{position:relative;width:100%;flex-shrink:0}.honeyArtwork>img{display:block;width:100%;height:auto}.honeyArtwork[data-detail]{width:max(1672px,150%)}

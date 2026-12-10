@@ -54,10 +54,13 @@ const opSnippet = (host: string | undefined) =>
 // Every name here must have a file in public/buzzy — "form" was listed with no
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
-const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate"]);
+const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate", "options", "planner"]);
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
+
+// This computer and the cloud (cloudSync.ts), reached from the settings gear.
+PAGES.add("cloud");
 
 const html = (body: string, status = 200) =>
   new Response(body, {
@@ -149,7 +152,24 @@ async function signedIn(event: H3Event): Promise<boolean> {
   }
 }
 
+/**
+ * The BeeZilla app on a computer (BZ_RUNTIME=local) brings the person's cloud account down by
+ * itself (cloudSync.ts). The app opens a page first, so the first page it is served starts it,
+ * once per process; the website never does.
+ */
+let cloudPullerAsked = false;
+function startCloudPuller(): void {
+  if (cloudPullerAsked) return;
+  cloudPullerAsked = true;
+  if ((process.env.BZ_RUNTIME ?? "").trim().toLowerCase() !== "local") return;
+  void import("./cloudSyncLocal").then((m) => m.ensureCloudPuller()).catch((e) => {
+    cloudPullerAsked = false;
+    console.warn("[cloud-sync] could not start:", e instanceof Error ? e.message : e);
+  });
+}
+
 export default defineEventHandler(async (event) => {
+  startCloudPuller();
   const method = getMethod(event);
   // HEAD must answer exactly like GET with the body removed. It used to 405,
   // which breaks every uptime monitor, CDN reachability check and link
@@ -314,6 +334,10 @@ export default defineEventHandler(async (event) => {
     '<a href="/buzzy/memory" data-nav="memory">Memory</a>',
     '<a href="/buzzy/experts" data-nav="experts">Experts</a>',
     '<a href="/buzzy/recipes" data-nav="recipes">Recipes</a>',
+    // CR-48: the Planner is where scheduled jobs are seen and controlled. It is
+    // an extra place (the owner's five main places are unchanged), reached from
+    // the row and from a Talk reply that lists reminders.
+    '<a href="/buzzy/planner" data-nav="planner">Planner</a>',
     // The extra places, same words as #bzPlaces on Talk: Sketch, Music studio,
     // What BeeZilla can do, Download, Honey, Publish.
     '<a href="/buzzy/sketch" data-nav="sketch">Sketch</a>',

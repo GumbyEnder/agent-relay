@@ -84,7 +84,7 @@
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
-            : "Listening. Just talk.";
+            : "Listening — speak, then tap Send.";
     if (input.getAttribute("placeholder") !== words) input.setAttribute("placeholder", words);
   }
 
@@ -160,12 +160,15 @@
     raf = requestAnimationFrame(draw);
   }
 
-  // ── The face, top left: the real brand art, by what BeeZilla is doing ──────
+  // ── The face, top left: BeeZilla's own animated icon, by what it is doing ──────
+  // Owner, 2026-12-01: "we need to have it so that we can build the Zilla icon with all of its
+  // animation in Zilla itself." BeeZilla made these seven itself, from the owner's faces and
+  // blank head on its Idea Board (brand/zilla-icon/README.md). Happy is the happy eyes.
   var FACES = {
-    idle: "12-content", listening: "16-smiling", thinking: "08-thinking", working: "11-loading",
-    talking: "02-joy", done: "13-idea", trouble: "10-nervous", happy: "02-joy",
+    idle: "idle", listening: "listening", thinking: "thinking", working: "working",
+    talking: "talking", done: "done", trouble: "trouble", happy: "listening",
   };
-  function faceUrl(name) { return "/buzzy/brand/revision6_expressions_" + name + ".png"; }
+  function faceUrl(name) { return "/buzzy/brand/zilla-icon/" + name + ".gif"; }
   Object.keys(FACES).forEach(function (k) { var i = new Image(); i.src = faceUrl(FACES[k]); });
   var faceNow = "";
   var faceHold = null;
@@ -187,10 +190,13 @@
     if (name === faceNow) return;
     faceNow = name;
     img.classList.add("bz-face-swap");
-    img.src = faceUrl(name);
+    // nav.js: the animation, or its first frame for someone who asks for less motion.
+    if (window.BeeZillaFace) window.BeeZillaFace.set(img, faceUrl(name)); else img.src = faceUrl(name);
     img.alt = "";
     img.setAttribute("data-mood", mood);
     setTimeout(function () { img.classList.remove("bz-face-swap"); }, 260);
+    // BeeZilla in the agents strip is the same face (agents.js) and wears the same mood.
+    if (window.BeeZillaAgents && window.BeeZillaAgents.syncBeeFaces) window.BeeZillaAgents.syncBeeFaces();
   }
   function holdFace(mood, ms) {
     faceHold = { mood: mood, until: Date.now() + (ms || 2600) };
@@ -210,11 +216,18 @@
   var board = null, boardKey = null;
   var folded = false;   // folded away with the board's own button
   var wanted = false;   // opened by a send, a step, or something put on the board
+  // The page asked for a conversation to be on the board before anyone typed (#568):
+  // a started journey. Cleared when that conversation is replaced.
+  var wantThread = false;
   // Voice can come back "armed" from an earlier visit (talk.html): that alone never
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
   micBtn.addEventListener("click", function () { asked = true; }, true);
+  // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
+  // tab, so another tab opening Talk or History used to swap this tab's board under a
+  // reply still on its way. The shared id stays for pages without Talk's own.
   function boardId() {
+    if (typeof window.bzTabSession === "function") return window.bzTabSession() || "talk";
     try { return localStorage.getItem("bz_session_id") || "talk"; } catch (_) { return "talk"; }
   }
   function hasConversation() { return !!(thread && thread.querySelector(".bubble.me")); }
@@ -276,8 +289,11 @@
     document.documentElement.classList.toggle("ob-open", open);
     boardHost.classList.toggle("hidden", !open);
     // The conversation sits on the board as a card once there is one to show (placed
-    // after the board is on screen, so it lands where you can see it).
-    if (board && board.conversation && hasConversation()) board.conversation();
+    // after the board is on screen, so it lands where you can see it). `wantThread` is
+    // the page's ask (#568): a started journey is a conversation before the person has
+    // typed anything, so .bubble.me alone is too late a signal for it. It is cleared
+    // when the conversation is replaced (New conversation), so a new board stays blank.
+    if (board && board.conversation && (hasConversation() || wantThread)) board.conversation();
     if (toggle) toggle.setAttribute("aria-pressed", open ? "true" : "false");
     wasOpen = open;
     paintSeeBoard();
@@ -295,6 +311,18 @@
   // running cannot throw the board straight back open; pressing Talk to BeeZilla again
   // (or sending a message) does that, as on a fresh visit.
   window.bzFoldBoard = function () { folded = true; wanted = false; asked = false; sync(); };
+  // The other direction, for the page (talk.html): a job that opens with its first
+  // question is a conversation and has to be on screen, but while the board is
+  // folded the thread waits in display:none #obParking (#568). This is the same
+  // open the Idea Board button performs; `withThread` also puts the conversation
+  // card up, because nobody has typed in it yet (hasConversation() is false).
+  window.bzOpenBoard = function (withThread) {
+    if (withThread) wantThread = true;
+    openBoard();
+  };
+  // The conversation is being replaced (New conversation): its board starts blank
+  // again, with no conversation card on it.
+  window.bzThreadParked = function () { wantThread = false; };
   if (toggle) {
     toggle.addEventListener("click", function () {
       if (board) { folded = true; wanted = false; }
@@ -363,9 +391,22 @@
     if (d) return "out:doc:" + decodeURIComponent(d[1]);
     return "out:url:" + url;
   }
+  // New conversation while a turn was answering: its steps are no longer on this board,
+  // so the face stops showing them as work in progress.
+  window.__bzClearRunning = function () { running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
     running = {};
     if (!data) { paintFace(); return; }
+    // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
+    // again, so this conversation shows there at once with both faces.
+    if (Array.isArray(data.talks) && data.talks.length) {
+      try { window.dispatchEvent(new CustomEvent("bz:talked")); } catch (_) { /* old browsers */ }
+    }
+    // BeeZilla made a new agent (make_agent, orchestrate.ts): the strip reads the list again so it
+    // shows up at once.
+    if ((data.tools || []).some(function (t) { return t && t.name === "make_agent"; })) {
+      try { window.dispatchEvent(new CustomEvent("bz:agents")); } catch (_) { /* old browsers */ }
+    }
     var outs = [];
     (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });
     [data.audio, data.image].forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.type }); });
@@ -388,6 +429,17 @@
     if (once) { window.__bzNextBoardInstructions = null; return once; }
     if (board) return board.instructions();
     return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.instructionsFor ? window.BeeZillaWhiteboard.instructionsFor(boardId()) : "";
+  };
+  // The board's browser nodes (globes), with their details: BeeZilla runs one when the work
+  // reaches the step it is joined to (talk.html sends them with the message).
+  window.bzBoardNodes = function () {
+    if (board && board.browserNodes) return board.browserNodes();
+    return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.nodesFor ? window.BeeZillaWhiteboard.nodesFor(boardId()) : [];
+  };
+  // Every picture on the board, sent with a message (talk.html): what "each of these" means.
+  window.bzBoardPictures = function () {
+    if (board && board.pictures) return board.pictures();
+    return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.picturesFor ? window.BeeZillaWhiteboard.picturesFor(boardId()) : [];
   };
   // Run a saved recipe: its steps ride the next message as board instructions.
   window.bzRunRecipe = function (recipe) {
@@ -422,20 +474,26 @@
   // clicking the strip then puts it there without dragging at all.
   var ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>';
   var strip = document.createElement("div");
-  strip.className = "bz-dropstrip";
+  // `bz-talk-own`: on <body>, not inside #bzHead. #bzHead is `isolation: isolate` and
+  // is painted under the page (#bzPage follows it), so a strip mounted in it vanished
+  // under the options list and a drop aimed at the strip landed on the page instead.
+  // At root level its z-index is its own; the class is what carries Talk's styles
+  // onto every page (nav.js scopes them to #bzHead and .bz-talk-own) and what keeps
+  // the shell from adopting it into #bzPage.
+  strip.className = "bz-dropstrip bz-talk-own";
   strip.hidden = true;
   strip.setAttribute("role", "status");
   strip.setAttribute("aria-live", "polite");
   strip.innerHTML = '<span class="bz-ds-ico">' + ARROW_UP + '</span><span class="bz-ds-text"></span>' +
     '<button type="button" class="bz-ds-go" hidden>Show it</button>';
-  ($("bzHead") || document.body).appendChild(strip);
+  document.body.appendChild(strip);
   var stripText = strip.querySelector(".bz-ds-text");
   var stripGo = strip.querySelector(".bz-ds-go");
   var pendingCard = null, stripTimer = 0, dragOn = false;
   function showStrip(mode, text) {
     clearTimeout(stripTimer);
     strip.hidden = false;
-    strip.className = "bz-dropstrip bz-ds-" + mode;
+    strip.className = "bz-dropstrip bz-talk-own bz-ds-" + mode;
     stripText.textContent = text;
     stripGo.hidden = true;
   }
@@ -693,8 +751,8 @@
     });
     forget.addEventListener("click", function () {
       fetch("/api/buzzy/ai-key", { method: "DELETE", credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function () { paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
         .catch(function () { msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     sel.focus();

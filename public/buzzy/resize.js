@@ -241,7 +241,7 @@
       if (getComputedStyle(el).position === "static") el.style.position = "relative";
       if (cfg.off) {
         // Folded up (Feedback's .min) it is a different box: no strips, no size.
-        try { new MutationObserver(function () { sync(el); }).observe(el, { attributes: true, attributeFilter: ["class"] }); } catch (_) { /* no observer */ }
+        try { new MutationObserver(function () { sync(el); fitOne(el); }).observe(el, { attributes: true, attributeFilter: ["class"] }); } catch (_) { /* no observer */ }
       }
       if (cfg.key && cfg.save !== "none") { var saved = load(cfg.key); if (saved) st.size = saved; }
     }
@@ -251,6 +251,7 @@
       el.appendChild(handle(el, edge, edge === main));
     });
     sync(el);
+    if (first) fitOne(el);      // a size remembered from a bigger window opens inside this one
   }
   function handle(el, edge, isMain) {
     var h = document.createElement("span");
@@ -428,21 +429,25 @@
     var found = node.querySelectorAll(sels);
     for (var i = 0; i < found.length; i++) consider(found[i]);
   }
+  // The window got smaller (or a box opened with a size remembered from a bigger window): a box that was made big
+  // enough to leave it comes back in. The remembered size itself is kept.
+  function fitOne(el) {
+    var st = el._bzrs;
+    if (!st || st.off || st.drag || !st.size || st.cfg.bound === "none") return;
+    var rect = el.getBoundingClientRect();
+    if (!rect.width) return;
+    var dir = dirsOf(st.cfg);
+    var o = limitsFor(el, st.cfg, dir.x, dir.y, rect, scaleOf(el, rect));
+    var put = {};
+    if (el.offsetWidth > o.maxW + 0.5) put.w = o.maxW;
+    if (el.offsetHeight > o.maxH + 0.5) put.h = o.maxH;
+    if (put.w != null || put.h != null) setBox(el, put);
+  }
   function refit() {
     tracked = tracked.filter(function (el) { return el.isConnected; });
     tracked.forEach(function (el) {
-      var st = el._bzrs;
       sync(el);
-      if (st.off || st.drag || !st.size || st.cfg.bound === "none") return;
-      // The window got smaller: a box that was made big enough to leave it comes back in.
-      var rect = el.getBoundingClientRect();
-      if (!rect.width) return;
-      var dir = dirsOf(st.cfg);
-      var o = limitsFor(el, st.cfg, dir.x, dir.y, rect, scaleOf(el, rect));
-      var put = {};
-      if (el.offsetWidth > o.maxW + 0.5) put.w = o.maxW;
-      if (el.offsetHeight > o.maxH + 0.5) put.h = o.maxH;
-      if (put.w != null || put.h != null) setBox(el, put);
+      fitOne(el);
     });
   }
 
@@ -458,7 +463,7 @@
     ".bz-rs-ne{top:0;right:0;cursor:nesw-resize}.bz-rs-sw{bottom:0;left:0;cursor:nesw-resize}",
     ".bz-rs-nw{top:0;left:0;cursor:nwse-resize}.bz-rs-se{bottom:0;right:0;cursor:nwse-resize}",
     // A line lights along the edge you are about to grab.
-    ".bz-rs-n:hover::after,.bz-rs-s:hover::after,.bz-rs-e:hover::after,.bz-rs-w:hover::after{content:'';position:absolute;background:#ffc107;opacity:.85;border-radius:2px}",
+    ".bz-rs-n:hover::after,.bz-rs-s:hover::after,.bz-rs-e:hover::after,.bz-rs-w:hover::after{content:'';position:absolute;background:var(--bz-accent);opacity:.85;border-radius:2px}",
     ".bz-rs-n:hover::after,.bz-rs-s:hover::after{left:0;right:0;height:2px}",
     ".bz-rs-n:hover::after{top:0}.bz-rs-s:hover::after{bottom:0}",
     ".bz-rs-e:hover::after,.bz-rs-w:hover::after{top:0;bottom:0;width:2px}",
@@ -471,8 +476,8 @@
     ".bz-rs-main.bz-rs-sw::before{left:3px;bottom:3px;transform:scaleX(-1)}",
     ".bz-rs-main.bz-rs-nw::before{left:3px;top:3px;transform:scale(-1,-1)}",
     ".bz-rs-main.bz-rs-ne::before{right:3px;top:3px;transform:scaleY(-1)}",
-    ".bz-rs-main:hover::before,.bz-rs-main:focus-visible::before{opacity:1;color:#ffc107}",
-    ".bz-rs-main:focus-visible{outline:2px solid #ffc107;outline-offset:-2px;border-radius:4px}",
+    ".bz-rs-main:hover::before,.bz-rs-main:focus-visible::before{opacity:1;color:var(--bzag-text, var(--bz-accent))}",
+    ".bz-rs-main:focus-visible{outline:2px solid var(--bz-accent);outline-offset:-2px;border-radius:4px}",
     // Dragging: the pointer keeps the resize shape wherever it goes, and nothing is selected.
     "html[data-bz-rs],html[data-bz-rs] *{-webkit-user-select:none!important;user-select:none!important}",
     "html[data-bz-rs=ns],html[data-bz-rs=ns] *{cursor:ns-resize!important}",
@@ -523,6 +528,14 @@
     sizeBy: sizeBy,
     /** Make one box resizable now (the same attributes, as an object: edges, ax, ay, min, max, bound, key, name). */
     attach: function (el, cfg) { if (el && cfg) ensure(el, cfg); },
+    /** Bring a box back inside the window now (its limits may have changed: a window that got smaller, a new minimum). */
+    fit: function (el) { if (el) fitOne(el); },
+    /** Forget a box that is going away (a dialog that closed): it is no longer tracked, so nothing here keeps it alive. */
+    detach: function (el) {
+      if (!el) return;
+      tracked = tracked.filter(function (x) { return x !== el; });
+      try { delete el._bzrs; } catch (_) { el._bzrs = null; }
+    },
     /** Put a box back at the size it opens at. */
     reset: reset,
     boxes: BOXES,

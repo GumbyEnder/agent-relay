@@ -36,7 +36,7 @@ const markup = `
         <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
         <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
       </div>
-      <p class="pp-desc" id="privacyDesc">Your finished work can be shared with everyone.</p>
+      <p class="pp-desc" id="privacyDesc">Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.</p>
     </div>
   </div>
 </div>`;
@@ -223,7 +223,11 @@ if (ORIGIN) {
         // choose the mode the way a person does: open the picker, press the mode
         await lp.mouse.move(5, 5);
         if (await lp.locator("#privacyPop.hidden").count()) await lp.locator("#privacyBtn").click();
-        await lp.locator(`#privacyPop [data-mode="${mode}"]`).click();
+        // the button, not the slider (it carries the chosen mode too, so Advocate, everyone's
+        // starting mode, would match both)
+        await lp.locator(`#privacyPop button[data-mode="${mode}"]`).click();
+        // Open asks first: answer the confirm panel the way a person does.
+        if (mode === "open") await lp.locator("#privacyYes").click();
         await lp.waitForTimeout(250);
         const want = WANT[mode];
         let c = await live(theme, where);
@@ -254,8 +258,8 @@ if (ORIGIN) {
       await lp.evaluate(() => document.documentElement.removeAttribute("data-theme"));
     }
   }
-  // leave the account the way a fresh one is: Open, the website's default
-  await lp.evaluate(() => fetch("/api/buzzy/privacy", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "open" }) }));
+  // leave the account the way a fresh one is: Advocate, everyone's default
+  await lp.evaluate(() => fetch("/api/buzzy/privacy", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "advocate" }) }));
   note("real page", "all", "no page errors", lerrors.length === 0 ? "none" : lerrors.join(" | "), "none");
   await lctx.close();
 }

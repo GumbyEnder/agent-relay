@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Build a workflow</title>
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; --bz-yellow-dim:#B8860B; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-yellow-dim:#B8860B; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     body { font-family: var(--bz-font); color:#E8E8E8; background: var(--bz-black); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }
     main { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
@@ -14,7 +14,7 @@
     .bar { display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem; }
     button { font:inherit; font-size:0.82rem; padding:0.42rem 0.8rem; border-radius:5px; border:1px solid #333; background:#1B1B1B; color:#E8E8E8; cursor:pointer; }
     button:hover { border-color: var(--bz-yellow-dim); }
-    button.primary { background: var(--bz-yellow); color:#111; border-color: var(--bz-yellow); font-weight:600; }
+    button.primary { background: var(--bz-yellow); color:var(--bz-accent-ink); border-color: var(--bz-yellow); font-weight:600; }
     button.on { border-color: var(--bz-yellow); color: var(--bz-yellow); }
     input[type=text], input[type=number], select, textarea { font:inherit; font-size:0.82rem; background:#0E0E0E; color:#E8E8E8; border:1px solid #2A2A2A; border-radius:4px; padding:0.35rem 0.5rem; width:100%; }
     label { display:block; font-size:0.7rem; letter-spacing:.08em; text-transform:uppercase; color:#8A8A8A; margin:0.6rem 0 0.2rem; }
@@ -32,9 +32,9 @@
     .node .m { font-size:0.68rem; color:#7FD1A8; margin-top:0.25rem; word-break:break-all; }
     .node .s { font-size:0.64rem; margin-top:0.2rem; color:#8A8A8A; }
     .node .s.done { color:#67D99B; } .node .s.failed { color:#FF8A80; }
-    .node .s.awaiting_approval { color:#FFC107; } .node .s.running { color:#6BA8FF; }
+    .node .s.awaiting_approval { color:var(--bzag-text, var(--bz-accent)); } .node .s.running { color:#6BA8FF; }
     .node.agent { border-left:3px solid #6BA8FF; }
-    .node.skill { border-left:3px solid #FFC107; }
+    .node.skill { border-left:3px solid var(--bz-accent); }
     .node.model { border-left:3px solid #A98BFF; }
     .node.review { border-left:3px solid #FF8A80; }
     .node.gate { border-left:3px solid #67D99B; }
@@ -136,7 +136,7 @@
     var statusEl = document.getElementById("status");
 
     function say(msg, cls) { statusEl.textContent = msg; statusEl.className = "hint " + (cls || ""); }
-    function rid() { return "n" + (++state.seq); }
+    function rid() { var key; do { key = "n" + (++state.seq); } while (state.nodes.some(function (node) { return node.key === key; })); return key; }
     function byId(id) { for (var i = 0; i < state.nodes.length; i++) if (state.nodes[i].key === id) return state.nodes[i]; return null; }
 
     // ── config that differs per kind ─────────────────────────────────────

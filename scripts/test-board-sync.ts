@@ -16,6 +16,10 @@
  *     mixes two people's boards, a late upload lands on its own card, going back keeps
  *     what was drawn meanwhile, and failing saves wait longer each time.
  *   - History covers the settings gear's corner, never the reverse.
+ *   - A visit's blank is written only after the account has been read: a failed read
+ *     writes nothing, and the blank goes up at the revision it read. A blank save from an
+ *     old revision is refused and the account keeps its board. Only "talk" is emptied.
+ *   - The paper is written by three acts only: one line, a drop or paste, and the X.
  *
  * Hermetic: every migration on an in-memory PGlite and a local HTTP stand-in.
  *   npx tsx scripts/test-board-sync.ts
@@ -42,7 +46,7 @@ const eq = (a: unknown, b: unknown, msg = "") => {
 };
 
 type Card = Record<string, unknown> & { id: string };
-type Board = { v?: number; cards: Card[]; links: Array<Record<string, unknown>>; view?: unknown; sync?: { rev: number | null; dirty: boolean; base: unknown; off?: boolean } };
+type Board = { v?: number; cards: Card[]; links: Array<Record<string, unknown>>; view?: unknown; sync?: { rev: number | null; dirty: boolean; base: unknown; off?: boolean; fresh?: boolean } };
 const card = (id: string, extra: Record<string, unknown> = {}): Card =>
   ({ id, kind: "note", title: id, body: "", url: "", contentType: "", x: 0, y: 0, ...extra });
 const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ v: 2, cards, links, view: { x: 0, y: 0, z: 1 } });
@@ -257,7 +261,9 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
   // ── Two computers, running the real browser code ───────────────────────
   console.log("\nTwo computers — public/buzzy/whiteboard.js against the route\n");
 
-  const trouble = { failSaves: false };
+  // failReads: the account can be written but not read (a 500 on GET). failSaves: the
+  // other way round. Neither is a dropped connection: the request goes out and is answered.
+  const trouble = { failSaves: false, failReads: false };
   const server = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -265,6 +271,7 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     if (!user) return send(401, { ok: false, code: "signed_out" });
     if (trouble.failSaves && req.method === "PUT") return send(500, { ok: false, error: "boom" });
+    if (trouble.failReads && req.method === "GET") return send(500, { ok: false, error: "boom" });
     const path = new URL(req.url || "/", "http://x").pathname;
     const prefix = "/api/buzzy/whiteboards/";
     if (!path.startsWith(prefix)) return send(404, { ok: false });
@@ -297,7 +304,7 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
   };
   function computer(user: string | null, shared?: Map<string, string>) {
     const store = shared ?? new Map<string, string>();
-    const net = { online: true, calls: [] as string[], during: null as null | ((call: string) => void) };
+    const net = { online: true, calls: [] as string[], during: null as null | ((call: string) => void | Promise<void>), user };
     const sandbox: Record<string, unknown> = {
       console,
       localStorage: {
@@ -313,10 +320,12 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
       fetch: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
         net.calls.push(`${init.method || "GET"} ${url}`);
         if (!net.online) return Promise.reject(new TypeError("Failed to fetch"));
-        if (net.during) net.during(`${init.method || "GET"} ${url}`);
-        const headers: Record<string, string> = { ...(init.headers || {}) };
-        if (user) headers["x-test-user"] = user;
-        return fetch(base + url, { method: init.method, headers, body: init.body });
+        const waited = net.during ? net.during(`${init.method || "GET"} ${url}`) : undefined;
+        return Promise.resolve(waited).then(() => {
+          const headers: Record<string, string> = { ...(init.headers || {}) };
+          if (net.user) headers["x-test-user"] = net.user;
+          return fetch(base + url, { method: init.method, headers, body: init.body });
+        });
       },
     };
     sandbox.window = sandbox;
@@ -422,7 +431,11 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
       card("link", { kind: "link", title: "Recipe ideas", url: "https://example.com/ideas", user: true, x: 60 }),
       card("plan", { kind: "note", title: "Plan", body: "Two steps", x: 70 }),
     ]), sync: { rev: null, dirty: false, base: null } });
-    const text = C.api.instructionsFor("ctx");
+    const raw = C.api.instructionsFor("ctx");
+    // Every picture is named first on a line the server takes off before the model reads
+    // the board (takeBoardSeen), so BeeZilla can look at it: made ones by kind, never by name.
+    truthy(raw.startsWith("[[board-seen: 5:made here; 6:beach.jpg]]\n"), "the pictures line: " + raw);
+    const text = raw.replace(/^\[\[board-seen: [^\]\n]*\]\]\n/, "");
     truthy(/^Core identity \(how BeeZilla works here\): Keep it friendly\n/.test(text), "their words first: " + text);
     truthy(/Also on the board:\n- Picture made here\n- Picture they added — beach\.jpg\n- Music made here\n- Link they added — Recipe ideas \(https:\/\/example\.com\/ideas\)\n- Note — Plan: Two steps$/.test(text), "then the rest: " + text);
     truthy(!/art-2026|music-2026|\/api\/buzzy\/assets|BeeZilla's own words|Picture maker/.test(text), "no made file names, inside links or untouched process cards: " + text);
@@ -586,6 +599,96 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     const r = await route("u6", "POST", `talk/versions/${drawn!.id}/restore`);
     eq(ids(r.body.board as wb.StoredWhiteboard), ["two-1", "two-2"], "and going back to it brings them back");
   });
+  // New conversation empties the board in front of a new conversation at once, and loses
+  // nothing (testers, 2026-11-24; reviews of the New conversation fix): a copy the account
+  // hadn't got is kept here and sent first, each emptied drawing gets an entry of its own.
+  await ok("a save can name its account: another account's copy is refused, nothing saved", async () => {
+    const mine = await route("u7", "GET", "talk");
+    const other = await route("u7", "PUT", "talk", { state: board([card("not-yours")]), baseRev: null, owner: String((await route("u8", "GET", "talk")).body.who) });
+    eq([other.status, other.body.code], [403, "other_account"]);
+    eq(ids(await account("u7", "talk")), [], "nothing was saved");
+    const big = board(Array.from({ length: 300 }, (_, i) => card("c" + i, { body: "x".repeat(4000) })));
+    const bigOther = await route("u7", "PUT", "talk", { state: big, baseRev: null, owner: String((await route("u8", "GET", "talk")).body.who) });
+    eq([bigOther.status, bigOther.body.code], [403, "other_account"], "the account is checked first: no other answer is taken as being about that copy");
+    const own = await route("u7", "PUT", "talk", { state: board([]), baseRev: null, owner: String(mine.body.who) });
+    eq(own.status, 200, "its own account's copy is saved");
+  });
+  await ok("New conversation offline: each emptied drawing keeps its own History entry once back online", async () => {
+    const disk = new Map<string, string>();
+    const c = computer("u13", disk);
+    await c.api.sync("talk");
+    c.edit("talk", (b) => { b.cards.push(card("saved-1")); });
+    await c.api.sync("talk");
+    eq(ids(await account("u13", "talk")), ["saved-1"]);
+    c.net.online = false;
+    await c.api.reset("talk");                  // saved already: nothing to keep aside
+    eq(ids(c.read("talk")), [], "blank at once");
+    c.edit("talk", (b) => { b.cards.push(card("offline-1")); });
+    await c.api.reset("talk");
+    c.edit("talk", (b) => { b.cards.push(card("offline-2")); });
+    await c.api.reset("talk");
+    eq(ids(c.read("talk")), [], "blank each time, offline too");
+    eq((JSON.parse(disk.get("bz.board.talk~left") || "[]") as Board[]).map((d) => ids(d)), [["offline-1"], ["offline-2"]], "kept on this computer meanwhile");
+    c.net.online = true;
+    await c.api.sync("talk");
+    eq(ids(await account("u13", "talk")), [], "the board itself stays blank");
+    const hist = await versions("u13", "talk");
+    const alone = (t: string) => hist.some((v) => v.cards === 1 && (v.titles || []).includes(t));
+    truthy(alone("saved-1") && alone("offline-1") && alone("offline-2"), `each has its own entry: ${JSON.stringify(hist.map((v) => v.titles))}`);
+    eq(disk.has("bz.board.talk~left"), false, "nothing is left only on this computer");
+  });
+  await ok("another computer's save while a kept copy goes up keeps its own History entry", async () => {
+    const disk = new Map<string, string>();
+    const c = computer("u14", disk);
+    await c.api.sync("talk");
+    c.net.online = false;
+    c.edit("talk", (b) => { b.cards.push(card("waiting-1")); });
+    await c.api.reset("talk");
+    c.net.online = true;
+    let once = false;
+    c.net.during = async (call: string) => {
+      if (once || !call.startsWith("PUT ")) return;
+      once = true;
+      const now = await account("u14", "talk");
+      eq((await route("u14", "PUT", "talk", { state: board([card("other-device")]), baseRev: now ? now.rev : null })).status, 200);
+    };
+    await c.api.sync("talk");
+    c.net.during = null;
+    const hist = await versions("u14", "talk");
+    const alone = (t: string) => hist.some((v) => v.cards === 1 && (v.titles || []).includes(t));
+    truthy(alone("other-device") && alone("waiting-1"), `both keep their own entry: ${JSON.stringify(hist.map((v) => v.titles))}`);
+    eq(ids(await account("u14", "talk")), [], "and the board is blank");
+  });
+  await ok("a kept copy never goes into an account that signed in meanwhile", async () => {
+    const disk = new Map<string, string>();
+    const c = computer("u15", disk);
+    await c.api.sync("talk");
+    c.edit("talk", (b) => { b.cards.push(card("u15-draft")); });
+    await c.api.sync("talk");                   // saved once: the copy knows its account
+    c.net.online = false;
+    c.edit("talk", (b) => { b.cards.push(card("u15-more")); });
+    await c.api.reset("talk");
+    c.net.online = true;
+    c.net.during = (call: string) => { if (call.startsWith("PUT ")) c.net.user = "u16"; };   // someone else signs in, mid-way
+    await c.api.sync("talk");
+    c.net.during = null;
+    const theirs = ids(await account("u16", "talk"));
+    truthy(!theirs.includes("u15-draft") && !theirs.includes("u15-more"), `nothing of u15's in u16's account: ${JSON.stringify(theirs)}`);
+    truthy((JSON.parse(disk.get("bz.board.talk~left") || "[]") as Board[]).some((d) => ids(d).includes("u15-more")), "still kept here for u15");
+  });
+  await ok("a kept copy the account won't keep (too big) goes back on the board, never lost", async () => {
+    const disk = new Map<string, string>();
+    const c = computer("u17", disk);
+    await c.api.sync("talk");
+    c.net.online = false;
+    c.edit("talk", (b) => { for (let i = 0; i < 300; i++) b.cards.push(card("big" + i, { body: "x".repeat(4000) })); });
+    await c.api.reset("talk");
+    eq(ids(c.read("talk")), [], "blank at once");
+    c.net.online = true;
+    await c.api.sync("talk");
+    eq(ids(c.read("talk")).length, 300, "all 300 cards are back on the board");
+    eq(ids(await account("u17", "talk")), []);
+  });
   await ok("the board inside a conversation survives a reload", async () => {
     // "talk" is emptied on a visit; a conversation's board is only read back.
     const disk = new Map<string, string>();
@@ -614,7 +717,7 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
   // board stayed on the blank new-conversation board while its cards sat in the account.
   await ok("opening a conversation from the list moves the board to that conversation", () => {
     const page = readFileSync(join(process.cwd(), "public/buzzy/talk.html"), "utf8");
-    const body = page.slice(page.indexOf("async function openSession(s)"), page.indexOf("function renameSession(s, card)"));
+    const body = page.slice(page.indexOf("async function openSession("), page.indexOf("function renameSession(s, card)"));
     truthy(/localStorage\.setItem\("bz_session_id", s\.id\)/.test(body), "openSession names the conversation to the board");
   });
   await ok("History covers the settings gear, and the page's menus still cover History", () => {
@@ -632,6 +735,124 @@ const board = (cards: Card[], links: Array<Record<string, unknown>> = []) => ({ 
     truthy(hist > gear, `History (${hist}) over the gear (${gear})`);
     truthy(hist < selbar && selbar < editor && editor < toast, `the board's order is kept: History ${hist} < selection bar ${selbar} < editor ${editor} < message ${toast}`);
     truthy(toast < menu, `all under the account menu (${menu})`);
+  });
+
+  // ── What the visit's blank costs ──────────────────────────────────────────
+  // A visit empties "talk" at once ("It should open to a blank page each time", owner
+  // 2026-11-20), and what was drawn stays in History. The blank reaches the account only
+  // through startFresh: the account is read first, and the blank save names the revision
+  // it read. So a read that fails costs nothing — no save is invented on a guessed
+  // revision — and the drawing is still there to go back to once the read works.
+  await ok("a visit whose read fails writes nothing, and the blank goes up when the read comes back", async () => {
+    const disk = new Map<string, string>();
+    const drew = computer("u18", disk);
+    await drew.api.sync("talk");
+    drew.edit("talk", (b) => { b.cards.push(card("kept-1"), card("kept-2")); });
+    await drew.api.sync("talk");
+    const before = (await account("u18", "talk"))!;
+    eq(ids(before), ["kept-1", "kept-2"]);
+    const visit = computer("u18", disk);          // the same browser, opened again
+    trouble.failReads = true;
+    await visit.api.reset("talk");
+    eq(visit.net.calls.filter((c) => c.startsWith("PUT")).length, 0, "no save was tried");
+    const during = (await account("u18", "talk"))!;
+    eq([ids(during), during.rev], [["kept-1", "kept-2"], before.rev], "the account is untouched");
+    eq(ids(visit.read("talk")), [], "the board in front of the person is blank at once");
+    eq([visit.read("talk")!.sync!.fresh, visit.read("talk")!.sync!.dirty], [true, true], "and is still to be written");
+    eq(visit.inner.engine("talk").status, "offline", "and says so, rather than guessing");
+    trouble.failReads = false;
+    await visit.api.sync("talk");                 // the read comes back
+    const after = (await account("u18", "talk"))!;
+    eq(ids(after), [], "the blank lands now");
+    eq(after.rev, before.rev + 1, "at the revision it read, not one it guessed");
+    eq(visit.net.calls.filter((c) => c.startsWith("PUT")).length, 1, "exactly one save");
+    eq(visit.read("talk")!.sync!.dirty, false, "and this computer is settled");
+    const hist = await versions("u18", "talk");
+    const drawing = hist.find((v) => v.cards === 2);
+    truthy(drawing && (drawing.titles || []).includes("kept-1"), `the drawing is in History: ${JSON.stringify(hist.map((v) => [v.cards, v.titles]))}`);
+  });
+  // A blank save is what empties a board, so it is the one save that must never land on a
+  // revision it did not read. Both of the account's answers here are refusals (409 with
+  // its own copy), and the account keeps its board either way.
+  await ok("a blank save from an old revision is refused, and the account keeps its board", async () => {
+    const first = await route("u19", "PUT", "talk", { state: board([card("one"), card("two")]), baseRev: null });
+    eq(first.status, 200);
+    const moved = await route("u19", "PUT", "talk", { state: board([card("one"), card("two"), card("three")]), baseRev: Number(first.body.rev) });
+    eq(moved.status, 200);
+    const now = (await account("u19", "talk"))!;
+    const stale = await route("u19", "PUT", "talk", { state: board([]), baseRev: Number(first.body.rev) });
+    eq([stale.status, stale.body.code], [409, "conflict"]);
+    eq((stale.body.board as wb.StoredWhiteboard).rev, now.rev, "the account's copy comes back with the refusal");
+    const unknown = await route("u19", "PUT", "talk", { state: board([]), baseRev: null });
+    eq(unknown.status, 409, "a blank that says it was never in the account is refused onto one that is");
+    const after = (await account("u19", "talk"))!;
+    eq([ids(after), after.rev], [["one", "two", "three"], now.rev], "nothing was emptied");
+  });
+  // The paper (CR-14) is written by three acts and nothing else: one line confirmed or
+  // corrected, a letter dropped or pasted, and the X. Read from the page's own source,
+  // because a fourth write — a paper made on a page load, or a rewrite of one — is the
+  // shape of the bug that put a six-week-old letter on a fresh Talk page.
+  await ok("the paper is written by three acts only: a line, a drop or paste, and the X", () => {
+    const page = readFileSync(join(process.cwd(), "public/buzzy/talk.html"), "utf8");
+    const sites = [...page.matchAll(/["'](\/api\/buzzy\/papers[^"']*)["']/g)]
+      .map((m) => ({ at: m.index!, url: m[1]!, tail: page.slice(m.index!, m.index! + 400) }));
+    const method = (s: { tail: string }) => (s.tail.match(/method:\s*"(\w+)"/) || [undefined, "GET"])[1]!;
+    const enclosing = (at: number) => {
+      const m = [...page.slice(0, at).matchAll(/\n\s*function\s+([A-Za-z0-9_$]+)\s*\(/g)].pop();
+      return m ? m[1]! : "";
+    };
+    const where = sites.map((s) => `${method(s)} ${enclosing(s.at)}`).sort();
+    eq(where, ["DELETE dismissPaper", "GET loadCompanyPaper", "POST postPaperLine", "POST submitPaper"],
+      `four places name a paper and three of them write: ${JSON.stringify(where)}`);
+    const make = sites.find((s) => enclosing(s.at) === "submitPaper")!;
+    eq([method(make), make.url], ["POST", "/api/buzzy/papers"], "the one that makes a paper posts the collection");
+    truthy(sites.some((s) => enclosing(s.at) === "postPaperLine" && s.tail.includes('+ "/lines"')), "a line is its own POST");
+    truthy(sites.some((s) => enclosing(s.at) === "dismissPaper" && method(s) === "DELETE"), "the X deletes the paper");
+    // The drop/paste path needs a company before it writes anything.
+    const from = page.indexOf("function submitPaper(");
+    const guard = page.indexOf("if (!co) {", from);
+    truthy(from > 0 && guard > from && guard < make.at, "with no company chosen, it stops before the request");
+    // Neither reading a paper nor painting one ever writes one.
+    for (const name of ["loadCompanyPaper", "renderPaper"]) {
+      const at = page.indexOf("function " + name + "(");
+      truthy(at > 0, `found ${name}`);
+      const end = page.indexOf("\n    function ", at + 10);
+      const body = page.slice(at, end > at ? end : undefined);
+      truthy(!/submitPaper\(|fetch\(\s*["']\/api\/buzzy\/papers/.test(body), `${name} writes nothing`);
+    }
+    truthy(!/method:\s*"(PUT|PATCH)"/.test(sites.map((s) => s.tail).join("")), "no paper is ever rewritten");
+  });
+  // A visit empties the scratch board only: a conversation's board is read back as it is
+  // (the production call sites of reset: voice-stage.js, New conversation, and a first talk
+  // with one of the person's agents, which is a new conversation too).
+  await ok("a visit empties only the scratch board", () => {
+    const vs = readFileSync(join(process.cwd(), "public/buzzy/voice-stage.js"), "utf8");
+    const calls = vs.split("\n").filter((l) => l.includes("BeeZillaWhiteboard.reset("));
+    eq(calls.length, 1, "the board driver empties one board, in one place");
+    truthy(/boardId\(\) === "talk"\s*&&/.test(calls[0]!), `and only when the scratch board is in front: ${calls[0]!.trim()}`);
+    const talk = readFileSync(join(process.cwd(), "public/buzzy/talk.html"), "utf8");
+    eq((talk.match(/BeeZillaWhiteboard\.reset\(/g) || []).length, 2, "the page has two others: New conversation, and a first talk with an agent");
+    eq((talk.match(/BeeZillaWhiteboard\.reset\("talk"\)/g) || []).length, 2, "both empty the scratch board, nothing else");
+    const at = talk.indexOf("function newChatNow(");
+    truthy(at > 0, "found newChatNow");
+    const end = talk.indexOf("\n    function ", at + 10);
+    truthy(talk.slice(at, end > at ? end : undefined).includes('BeeZillaWhiteboard.reset("talk")'), "New conversation is where it is");
+    // The agents strip (agents.js → BeeZillaTalk.talkAs): an agent with no conversation to pick
+    // back up starts a new one, on a blank board; one that has a conversation opens it as it is.
+    const ta = talk.indexOf("talkAs: function (agent) {");
+    truthy(ta > 0, "found talkAs");
+    const taEnd = talk.indexOf("\n        },", ta);
+    const taBody = talk.slice(ta, taEnd > ta ? taEnd : undefined);
+    // Inside the else block itself: a reset after the if/else would also run on a resume.
+    const ifAt = taBody.search(/if \(resume\) \{\s*openSession\(\{ id: bzAgent\.lastSessionId \}\);\s*\} else \{/);
+    const elseOpen = ifAt >= 0 ? taBody.indexOf("} else {", ifAt) : -1;
+    // The else block ends at the first line after it that starts with its own indent and "}".
+    const closeRel = elseOpen >= 0 ? taBody.slice(elseOpen).search(/\n {10}\}/) : -1;
+    const elseClose = closeRel >= 0 ? elseOpen + closeRel : -1;
+    const resetAt = taBody.indexOf("BeeZillaWhiteboard.reset(");
+    truthy(elseOpen > 0 && resetAt > elseOpen && elseClose > resetAt && taBody.startsWith('BeeZillaWhiteboard.reset("talk")', resetAt) &&
+      taBody.indexOf("BeeZillaWhiteboard.reset(", resetAt + 1) < 0,
+      "a first talk with an agent is the other, and only when there is no conversation to resume");
   });
 
   server.close();

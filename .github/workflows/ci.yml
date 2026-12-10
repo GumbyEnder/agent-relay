@@ -19,7 +19,13 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Measured on main, not guessed: 29m41s on 1e798e87 (#637, run 47530843160) and
+    # 25m13s on f7882b52 (#638, run 47539377524 attempt 2). At 30 the job is a coin
+    # flip — 47539377524 attempt 1 died at exactly 30m00s and read as CANCELLED, which
+    # looks like a cancelled run rather than a timeout, and the only fix was a re-run.
+    # Every probe added to this job costs another ~30-60s, so 60 leaves room for the
+    # suite to grow instead of re-cutting the limit with each landing.
+    timeout-minutes: 60
     env:
       # Never "production": npm skips devDependencies, which the test scripts need.
       NODE_ENV: development
@@ -64,6 +70,614 @@ jobs:
 
       - name: Tests (hermetic subset)
         run: npm run test:ci
+
+      # #199's HTTP suite boots the built server itself against an in-process
+      # stand-in model (no key, no network, no spend), so it cannot live in
+      # test:ci above — that step runs before `npm run build` and must stay
+      # hermetic. Without this step the file is a script wired to nothing, which
+      # is how a journey can look finished while its approval, versioning and
+      # ownership legs never ran.
+      - name: Probe — overdue reminder journey end to end (#199)
+        env:
+          NODE_ENV: production
+        run: npm run test:overdue-http
+
+      # #200's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → approval →
+      # export → versioning → ownership. It is wired here for the same reason the
+      # #199 step exists: a probe that is a file and nothing else never fails CI.
+      - name: Probe — customer proposal journey end to end (#200)
+        env:
+          NODE_ENV: production
+        run: npm run test:proposal-http
+
+      # #201's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → repair →
+      # approval → export → versioning → ownership. Wired here for the same
+      # reason: a probe that is a file and nothing else never fails CI.
+      - name: Probe — team handover journey end to end (#201)
+        env:
+          NODE_ENV: production
+        run: npm run test:team-handover-http
+
+      # #202's suite is the same shape: it boots the built server on its own port
+      # against a stand-in model and walks start → checks → draft turn → repair
+      # (invented quote and figure removed, unit conversion shown, contradiction
+      # kept as a decision) → approval → export → versioning → ownership.
+      - name: Probe — quote comparison journey end to end (#202)
+        env:
+          NODE_ENV: production
+        run: npm run test:quote-comparison-http
+
+      # The ticket: "Schedule a weekly job every Friday at 9am" created a weekly job
+      # seven days after the ask (Saturday 19:11 HKT) and the reply never mentioned
+      # losing Friday 9am. The stand-in model calls `schedule_job` with a cadence and
+      # nothing else — exactly what the live model did — so the only way this passes
+      # is the server reading the day and clock from the person's sentence and the
+      # reply stating the next run. Wired here for the same reason as the others: a
+      # probe that is a file and nothing else never fails CI.
+      - name: Probe — a named day and time are the day and time it runs (#636 follow-up)
+        env:
+          NODE_ENV: production
+        run: npm run test:schedule-anchor-http
+
+      # CR-56 follow-up. The sweep test proves `asksForArithmetic()` classifies a sentence
+      # correctly; it cannot prove the decision reaches the model, because `chatLoop` builds
+      # the tool list again per turn. That gap shipped: the unit test was green while
+      # "what is 15/3" was handed no calculator. This probe boots the built server on its own
+      # port against a recording stand-in, signs in, and reads the tool names the server
+      # actually offered for ten sentences — six sums, and four shapes that are not sums
+      # (a habit "24/7", a date, a phone number, a 3-5 day booking on the schedule gate).
+      # Wired here for the same reason as the probes above: a file wired to nothing never fails.
+      - name: Probe — the arithmetic surface through the real /api/buzzy/chat (CR-56)
+        env:
+          NODE_ENV: production
+        run: node scripts/probe-calc-lane.mjs
+
+      # The probes that boot the built server are NOT in test:ci: they need Chromium
+      # and a listening port, and test:ci must stay hermetic and fast. They run here,
+      # after Build, on the same .output — a probe that is a file in scripts/ and
+      # wired to nothing never fails anything, which is how the ?job= regression
+      # (#416, CR-14b residual) reached live QA twice.
+      - name: Install Chromium for the built-server probes
+        run: npx playwright install --with-deps chromium
+
+      # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
+      # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
+      # failed only when a person ran it, so a Sketch regression could reach live QA
+      # exactly like the ?job= one did. It serves the built page itself on an
+      # ephemeral port and needs no account, so it runs here on the same .output.
+      - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
+        run: node scripts/probe-sketch-tools.mjs
+
+      # #684: Sketch's footer was clipped on a phone, Create cut and the status hint
+      # entirely off screen, and no source-level test can see a layout. Same rule as
+      # #410 above, a probe wired to nothing passes only when a person runs it. This
+      # one serves public/ itself on an ephemeral port and needs no account.
+      - name: Probe — Sketch's footer fits a phone, Create and the hint on screen (#684)
+        run: node scripts/probe-cr684-footer.mjs
+
+      # CR-48 QA (room 14074, P1/P3). The Planner shipped with its only link under
+      # "More", and "More" lives in a row that is hidden on every page with the
+      # website's header — so at 1280 and 390 it had no visible door at all. The
+      # page also read its next run in the DEVICE's zone. Neither could fail a test:
+      # test-planner.ts only checked source text. This one drives Talk and the
+      # Planner in Chromium at three widths, with the browser forced to New York and
+      # a job anchored to Hong Kong, and needs no server and no account.
+      - name: Probe — the Planner has a visible door, and its clock is the job's own (CR-48 QA)
+        run: node scripts/probe-planner-entry.mjs
+
+      - name: Probe — the address names the job it is in (CR-14c)
+        env:
+          # The server leg must be production: dev mode turns off Better Auth rate
+          # limiting and emits the dev JSX runtime (see the Build note above).
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          # PGLite ships its engine beside the bundle, and `npm run build` recreates
+          # .output/. Without these the server boots, serves HTML, then 500s on the
+          # first DB touch (ENOENT ... _libs/pglite.data) — which reads like a broken
+          # sign-in, not a missing file.
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8244 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8244 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8244 \
+            BETTER_AUTH_SECRET=ci-job-url-probe-secret \
+            node .output/server/index.mjs > /tmp/job-url-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8244/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          npm run test:job-url -- http://127.0.0.1:8244
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/job-url-server.log; fi
+          exit "$probe_rc"
+
+      # Same shape as the job-url probe above, and for the same reason: this probe
+      # lived only in scripts/ and a signed-in reviewer ran it by hand, which is how
+      # "New conversation gives me nothing new" reached live QA at all (#408). It
+      # drives real chat turns, so it needs a model — scripts/stand-in-model.mjs is
+      # one: local, keyless, and it echoes the ask back, which the probe asserts on.
+      - name: Probe — New conversation gives a new conversation (#408)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          node scripts/stand-in-model.mjs --port 8246 --delay 3500 > /tmp/stand-in-model.log 2>&1 &
+          stand_in_pid=$!
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8245 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8245 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8245 \
+            BETTER_AUTH_SECRET=ci-new-conversation-secret \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8246/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/new-conversation-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid $stand_in_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8245/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          npm run test:new-conversation -- http://127.0.0.1:8245
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then
+            tail -40 /tmp/new-conversation-server.log
+            tail -20 /tmp/stand-in-model.log
+          fi
+          exit "$probe_rc"
+
+      # Same shape, and the same reason: "the reply carried CITE: and an invented
+      # assumptions list" is a visible-reply bug that unit tests of the prompt cannot
+      # catch (#452 QA of 8074514). The probe answers like the live model did and
+      # asserts on the reply the page renders.
+      - name: Probe — the reply carries no internal marker (#452)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8247 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8247 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8247 \
+            BETTER_AUTH_SECRET=ci-cite-guard-secret \
+            BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8250/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/cite-guard-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8247/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" npm run test:cite-guard -- http://127.0.0.1:8247
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/cite-guard-server.log; fi
+          exit "$probe_rc"
+
+      # CR-45 (room 13696): a .docx downloaded from Talk did not carry the brand kit
+      # saved on Profile — the route re-rendered the stored version with no brand,
+      # while the branded bytes existed only behind the approval-gated job artifact.
+      # Unit tests of the renderer cannot catch a route that forgets to pass the kit,
+      # so this drives the real one: sign in, save a kit, make a document, download
+      # its own downloadUrl, unzip word/styles.xml. It FAILED on 337de917 and passes
+      # after the fix; a probe wired to nothing never fails anything, hence here.
+      - name: Probe — a downloaded .docx carries the saved brand kit (CR-45)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8260 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8260 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8260 \
+            BETTER_AUTH_SECRET=ci-brand-export-secret \
+            BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8261/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/brand-export-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8260/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" STAND_IN_PORT=8261 \
+            npm run test:brand-export -- http://127.0.0.1:8260
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -40 /tmp/brand-export-server.log; fi
+          exit "$probe_rc"
+
+      # The phone drawer handle. Its lane is `padding-left` on <html>, so it moves the page
+      # and nothing that is position:fixed — the minimised feedback pill and the Hive window
+      # both still started inside the rail, and feedback is CLOSED on a fresh sign-in, which
+      # is why the text sweep alone never saw it. This one opens the pill and the Hive and
+      # measures them, and it failed on the previous head (pill 16, Hive 8, rail right 34).
+      - name: Probe — the drawer handle covers nothing, and nothing fixed starts under it (#464)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8254 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8254 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8254 \
+            BETTER_AUTH_SECRET=ci-drawer-tab-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/drawer-tab-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8254/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-drawer-tab.mjs http://127.0.0.1:8254
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/drawer-tab-server.log; fi
+          exit "$probe_rc"
+
+      # Pressing Code Monkey is the workshop's door as well as the panel's: the press calls
+      # BeeZillaCodeMonkey.open() and still selects it in Talk with its panel. Both are
+      # click behaviour in a real browser over the built bytes, so Chromium against the
+      # built server is the only honest check — and a probe wired to nothing never fails
+      # anything, which is why this runs here and not only by hand. No model is needed:
+      # the workshop's list is a GET, and the checks read the button, the panel and the page.
+      - name: Probe — pressing Code Monkey opens the workshop (and still selects it)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8255 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8255 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8255 \
+            BETTER_AUTH_SECRET=ci-code-monkey-strip-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/code-monkey-strip-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8255/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node scripts/probe-code-monkey-strip.mjs http://127.0.0.1:8255
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/code-monkey-strip-server.log; fi
+          exit "$probe_rc"
+
+      # The drop strip is Talk's own and rides on <body> above every page; the page wrapper
+      # (nav.js ensurePageWrapper) must leave it there on a full Talk load, not pull it into
+      # #bzPage, where a soft navigation stashes it with the page. The old bug was a strip
+      # inside #bzPage at chrome-h + 14, and it came back once because nothing ran this probe.
+      - name: Probe — the drop strip stays on <body> on a full Talk load, and Talk's shell survives
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8256 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8256 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8256 \
+            BETTER_AUTH_SECRET=ci-soft-nav-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/soft-nav-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8256/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-soft-nav.mjs http://127.0.0.1:8256
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/soft-nav-server.log; fi
+          exit "$probe_rc"
+
+      # The settings gear must never land on a Places label (owner QA, 24 Nov 2026).
+      # The report came back as a "standing bug" twice after the fix, so the answer is
+      # a command: two rules hold the line — the <=760px `.bz-tabrow{padding-right:50px}`
+      # reserve, and the <=640px head cap of `100svh - chrome - 84px`. Remove either and
+      # this probe fails (verified: dropping the reserve gives a rect overlap at 360 and
+      # a -24.9px right-edge gap on six pages).
+      - name: Probe — the settings gear never lands on a Places label (#491 follow-up)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8257 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8257 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8257 \
+            BETTER_AUTH_SECRET=ci-gear-places-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/gear-places-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8257/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-gear-places.mjs http://127.0.0.1:8257
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/gear-places-server.log; fi
+          exit "$probe_rc"
+
+      # Fourth of the same shape: the Hive is where one of the person's agents asks BeeZilla,
+      # and where BeeZilla asks one of them by name. The probe was already in scripts/ and
+      # wired to nothing — the trap the three probes above exist to close. stand-in-model.mjs
+      # answers ask_bzilla/ask_agent with a real tool call, then "Fake model reply" once the
+      # delegation's result is in the conversation, which is what the probe waits for.
+      - name: Probe — the Hive (#365)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          node scripts/stand-in-model.mjs --port 8250 --delay 800 > /tmp/stand-in-hive.log 2>&1 &
+          stand_in_pid=$!
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          # Bunny-only: Code Monkey is a starter on every account now (#369), and this probe
+          # follows agents[0] from a one-agent account (agents.ts says the same with the same
+          # variable). The default pair is checked by scripts/test-brain.ts and the #369 probe
+          # below, which run on the real starter set.
+          PORT=8249 BZ_STARTER_AGENTS=bunny AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8249 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8249 \
+            BETTER_AUTH_SECRET=ci-agent-hive-secret \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8250/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/agent-hive-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid $stand_in_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8249/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_FAKE_LLM=http://127.0.0.1:8250 \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            npm run test:agent-hive -- http://127.0.0.1:8249
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then
+            tail -60 /tmp/agent-hive-server.log
+            tail -20 /tmp/stand-in-hive.log
+          fi
+          exit "$probe_rc"
+
+      # Fifth of the same shape: Code Monkey, its colour, its panel and the brain tree are
+      # drag-and-drop and computed colour in a real browser, so the honest check is Chromium
+      # against the built server. probe-brain.mjs was already in scripts/ and wired to nothing —
+      # the trap the four probes above exist to close. stand-in-model.mjs answers with the
+      # greeting an agent's own turn gets (probe-brain.mjs waits for it) and calls make_agent
+      # when BeeZilla is asked for an agent, which is the probe's last check.
+      - name: Probe — Code Monkey, the panel and the brain (#369)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          node scripts/stand-in-model.mjs --port 8252 --delay 400 > /tmp/stand-in-brain.log 2>&1 &
+          stand_in_pid=$!
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8251 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8251 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8251 \
+            BETTER_AUTH_SECRET=ci-agent-brain-secret \
+            BZ_CHAT_BASE_URL=http://127.0.0.1:8252/v1 \
+            BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/agent-brain-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid $stand_in_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8251/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_FAKE_LLM=http://127.0.0.1:8252 \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node scripts/probe-brain.mjs http://127.0.0.1:8251
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then
+            tail -60 /tmp/agent-brain-server.log
+            tail -20 /tmp/stand-in-brain.log
+          fi
+          exit "$probe_rc"
+
+      # #225 — self-serve first agent. The unit suite pins the server rule and the
+      # wiring; this drives the page a board owner actually sees, signed in, on
+      # the built server. Same shape as the probes above: the server only this
+      # step can talk to, a magic link the server itself issued, real Chromium.
+      - name: Probe — a board owner adds the first agent and gets its key (#225)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8258 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8258 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8258 \
+            BETTER_AUTH_SECRET=ci-first-agent-secret \
+            node .output/server/index.mjs > /tmp/first-agent-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8258/api/agent/me; then break; fi
+            sleep 2
+          done
+          set +e
+          node scripts/probe-first-agent.mjs http://127.0.0.1:8258 .data/outbound-mail.jsonl
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/first-agent-server.log; fi
+          exit "$probe_rc"
+
+      # #508 — the operator digest opt-out switch. The unit suite pins the server
+      # rule; this drives the account panel a person actually opens, signed in, on
+      # the built server: ON by default, the API agrees, off survives a reload
+      # (read back from the store, not React state), and a dry run reports this
+      # owner as "owner opted out" and mails nothing. Same shape as #225 above.
+      # The dry-run leg is the reason for the keys: the server gets BZ_OPS_KEY
+      # (the run door is 404 without it) and the probe gets BZ_PROBE_OPS_KEY.
+      # Wired here on purpose — the probe already lived in scripts/ unwired once,
+      # which is the trap this whole block exists to close.
+      - name: Probe — the digest switch persists and a dry run honours it (#508)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8259 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8259 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8259 \
+            BETTER_AUTH_SECRET=ci-digest-switch-secret \
+            BZ_OPS_KEY=ci-digest-switch-ops-key \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/digest-switch-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8259/api/agent/me; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_PROBE_OPS_KEY=ci-digest-switch-ops-key \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node scripts/probe-digest-switch.mjs http://127.0.0.1:8259
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/digest-switch-server.log; fi
+          exit "$probe_rc"
+
+      # The Idea Board's tools come in groups (select, hand, text, agent, draw, video, upload):
+      # a press on a rail button opens that group's list, every list fits on a laptop screen,
+      # the area tools mark a rectangle, ellipse or lasso and act on what is inside it, and
+      # four pictures pushed together become one 3840-wide picture, from the area bar or from
+      # the spoken board step. All of it is pointer, focus and layout behaviour over the built
+      # bytes, so Chromium against the built server is the only honest check. The art service
+      # is stubbed inside the probe, so no model is needed.
+      - name: Probe — the board tools come in groups, area tools act inside, four pictures merge into one
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8260 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8260 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8260 \
+            BETTER_AUTH_SECRET=ci-board-tool-groups-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/board-tool-groups-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8260/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-board-tool-groups.mjs http://127.0.0.1:8260
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-tool-groups-server.log; fi
+          exit "$probe_rc"
+
+      # The board on a phone (#656, from the live QA of #650): the selection bar was pinned
+      # at the board's right edge and off-screen at every phone width, the Browser skill
+      # window's X sat under the page header with no Esc on a phone, and at 360 the Draw
+      # list clipped "Rectangle" and put the gear over the last option. All three are
+      # measured geometry over the built bytes, so Chromium against the built server is the
+      # only honest check — and a probe wired to nothing never fails anything, which is why
+      # this runs here and not only by hand. The probe checks 1280 as well, so a desktop
+      # board that moved fails it too.
+      - name: "Probe — the board on a phone: selection bar on screen, X below the header, Draw fits 360 (#656)"
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8262 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8262 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8262 \
+            BETTER_AUTH_SECRET=ci-board-phone-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/board-phone-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8262/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-board-phone.mjs http://127.0.0.1:8262
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-phone-server.log; fi
+          exit "$probe_rc"
 
       - name: Upload build output on failure
         if: failure()

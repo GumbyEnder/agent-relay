@@ -7,6 +7,8 @@
  * This is a readable business PDF, not a layout engine — no fidelity claims.
  */
 
+import { stripInlineMarkup } from "./inlineMarkup";
+
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
 const MARGIN = 56;
@@ -15,16 +17,17 @@ const LEADING = 14.4;
 const LINES_PER_PAGE = Math.floor((PAGE_H - 2 * MARGIN) / LEADING);
 const MAX_CHARS = 88; // rough Helvetica 12pt line width on A4 with margins
 
+const WIN_ANSI: Record<string, number> = Object.fromEntries(
+  Object.entries({ "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "…": 0x85, "†": 0x86, "‡": 0x87, "ˆ": 0x88, "‰": 0x89, "Š": 0x8a, "‹": 0x8b, "Œ": 0x8c, "Ž": 0x8e, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "˜": 0x98, "™": 0x99, "š": 0x9a, "›": 0x9b, "œ": 0x9c, "ž": 0x9e, "Ÿ": 0x9f })
+);
+
 function escapePdfText(s: string): string {
-  // Latin-1 safe: replace characters outside WinAnsi with their closest mark.
-  return s
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/[^\x20-\x7E\xA0-\xFF]/g, "?")
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+  return Array.from(s, (ch) => {
+    const code = ch.codePointAt(0)!;
+    const byte = WIN_ANSI[ch] ?? ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff) ? code : 0x3f);
+    const value = String.fromCharCode(byte);
+    return value === "\\" || value === "(" || value === ")" ? "\\" + value : value;
+  }).join("");
 }
 
 function wrapLine(line: string): string[] {
@@ -50,10 +53,14 @@ export function renderTextPdf(title: string, body: string): Uint8Array {
   for (const raw of body.split("\n")) {
     const heading = raw.match(/^#{1,3}\s+(.*)$/);
     if (heading) {
-      logicalLines.push({ text: heading[1], size: 14 });
+      logicalLines.push({ text: stripInlineMarkup(heading[1], { code: "keep" }), size: 14 });
       continue;
     }
-    for (const wrapped of wrapLine(raw)) {
+    // Same rule as the Word export: inline markdown is not a PDF paragraph
+    // (room 13888 b printed the `**` open-questions header into the file). The
+    // backticks stay on this leg: one built-in face means no mono run, and a
+    // bare word is a worse signal than a visible pair (room 13909).
+    for (const wrapped of wrapLine(stripInlineMarkup(raw, { code: "keep" }))) {
       logicalLines.push({ text: wrapped, size: FONT_SIZE });
     }
   }

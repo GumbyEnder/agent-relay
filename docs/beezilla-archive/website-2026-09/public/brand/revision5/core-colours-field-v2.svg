@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" role="img" aria-labelledby="title description">
+  <title id="title">BeeZilla core color system</title>
+  <desc id="description">Golden yellow, black, white, and cool silver move through a field of upward-pointing hexagons and diagonal stripes.</desc>
+  <defs>
+    <path id="hex" d="M0-100 86.603-50v100L0 100l-86.603-50V-50Z"/>
+  </defs>
+
+  <path fill="#000000" d="M0 0h1200v1200H0z"/>
+
+  <!-- Oversized palette fields make the system feel larger than the frame. -->
+  <use href="#hex" fill="#ffc400" transform="translate(15 140) scale(3.15)"/>
+  <use href="#hex" fill="#ffffff" transform="translate(1130 205) scale(2.65)"/>
+  <use href="#hex" fill="#c7ccd2" transform="translate(1155 1015) scale(3.05)"/>
+  <use href="#hex" fill="#ffffff" transform="translate(80 1110) scale(2.45)"/>
+
+  <!-- Sixty-degree signal stripes connect the large fields to the hive. -->
+  <path fill="#000000" d="m172 0 46 0 235 407-46 0zM246 0h22l235 407h-22z"/>
+  <path fill="#ffffff" d="m286 0 24 0 235 407-24 0z"/>
+  <path fill="#ffc400" d="m888 793 42 0 235 407-42 0zM952 793h20l235 407h-20z"/>
+  <path fill="#ffffff" d="m1004 793 22 0 174 301v82z"/>
+
+  <!-- A controlled scale change turns four colors into a repeatable identity language. -->
+  <g>
+    <use href="#hex" fill="#c7ccd2" transform="translate(397 236) scale(1.34)"/>
+    <use href="#hex" fill="#000000" transform="translate(397 236) scale(.96)"/>
+
+    <use href="#hex" fill="#ffc400" transform="translate(604 320) scale(.72)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(738 280) scale(.48)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(846 342) scale(.66)"/>
+
+    <use href="#hex" fill="#ffffff" transform="translate(472 445) scale(.48)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(588 452) scale(.62)"/>
+    <use href="#hex" fill="#ffc400" transform="translate(716 466) scale(.83)"/>
+    <use href="#hex" fill="#000000" transform="translate(716 466) scale(.48)"/>
+
+    <use href="#hex" fill="#ffc400" transform="translate(365 572) scale(.72)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(504 588) scale(.88)"/>
+    <use href="#hex" fill="#000000" transform="translate(504 588) scale(.52)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(672 614) scale(.7)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(810 592) scale(.46)"/>
+    <use href="#hex" fill="#ffc400" transform="translate(912 650) scale(.58)"/>
+
+    <use href="#hex" fill="#c7ccd2" transform="translate(285 742) scale(.52)"/>
+    <use href="#hex" fill="#ffc400" transform="translate(414 754) scale(.82)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(578 770) scale(.6)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(704 796) scale(.46)"/>
+    <use href="#hex" fill="#ffc400" transform="translate(808 812) scale(.34)"/>
+
+    <use href="#hex" fill="#ffffff" transform="translate(348 902) scale(.42)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(456 922) scale(.56)"/>
+    <use href="#hex" fill="#ffc400" transform="translate(578 934) scale(.36)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(672 958) scale(.28)"/>
+  </g>
+
+  <!-- Four final chips clarify the complete palette without reverting to swatch cards. -->
+  <g transform="translate(886 102)">
+    <use href="#hex" fill="#ffc400" transform="translate(0 0) scale(.38)"/>
+    <use href="#hex" fill="#ffffff" transform="translate(70 40) scale(.38)"/>
+    <use href="#hex" fill="#c7ccd2" transform="translate(0 80) scale(.38)"/>
+    <use href="#hex" fill="#000000" transform="translate(70 120) scale(.38)"/>
+  </g>
+</svg>

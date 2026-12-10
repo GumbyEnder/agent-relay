@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <style>
   :root {
-    --bz-bg: #0d0d0d; --bz-card: #151515; --bz-line: #242424; --bz-yellow: #ffd40d;
+    --bz-bg: #0d0d0d; --bz-card: #151515; --bz-line: #242424; --bz-yellow: var(--bz-accent);
     --bz-text: #f2f2f2; --bz-muted: #8d8d8d; --bz-bad: #ff6b6b; --bz-good: #6ee7a8;
   }
   * { box-sizing: border-box; }
@@ -131,10 +131,10 @@
         srcBox.innerHTML = sources.length
           ? sources.map(function (s) {
               var label = String(s.label || s.kind || "input");
-              var where = s.url ? '<a href="' + s.url + '">open</a>' : "";
+              var where = typeof s.url === "string" && /^(?:https?:\/\/|\/(?!\/))/i.test(s.url) ? '<a href="' + esc(s.url) + '">open</a>' : "";
               var size = s.bytes ? " · " + Math.max(1, Math.round(s.bytes / 1024)) + " KB" : "";
               return '<div class="dl"><span class="dl-kind">' + (s.kind === "board" ? "board" : s.kind === "reference" ? "reference" : s.kind === "brief" ? "brief" : "input") +
-                '</span><span class="dl-name">' + label + '</span><span class="dl-sub">' + size + " " + where + "</span></div>";
+                '</span><span class="dl-name">' + esc(label) + '</span><span class="dl-sub">' + size + " " + where + "</span></div>";
             }).join("")
           : '<p class="empty-note">No inputs recorded yet — draw on the sketch board or fill in the brief and they appear here.</p>';
 

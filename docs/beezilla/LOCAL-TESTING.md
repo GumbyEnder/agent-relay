@@ -19,10 +19,17 @@ cd <folder>
 npm ci                                                 # ~5-10 s; main's lockfile moves ahead of shared node_modules
 node scripts/sync-private.mjs                          # stubs are fine
 NODE_ENV=production npm run build                      # ~1-3 min
-cp node_modules/@electric-sql/pglite/dist/{pglite.data,pglite.wasm,initdb.wasm} .output/server/_libs/
 ```
 
-Without the three PGlite files, PGlite fails and sign-in breaks. PGlite is in memory: a
+The build copies `pglite.data`, `pglite.wasm` and `initdb.wasm` into
+`.output/server/_libs/` (postbuild → `scripts/copy-pglite-assets.mjs`), so there is nothing
+to copy by hand any more. Nitro externalises `@electric-sql/pglite` and emits only its JS;
+before that postbuild step existed, a build with the files missing still booted and answered
+200, then died with `ENOENT: .../_libs/pglite.data` on every DB call — which reads as
+"sign-in is broken", not "the build is incomplete". The runner image installs without dev
+dependencies (`npm ci --omit=dev`), so the copy has to happen at build time.
+
+PGlite is in memory: a
 rebuild or restart starts empty, so sign in again (an old cookie lands on the sign-in page and
 `#chatInput` never appears).
 
@@ -51,7 +58,10 @@ node .output/server/index.mjs
 ## 4. Sign in
 
 Fastest: `POST /api/auth/sign-in/magic-link` with an `origin` header; the dev mailer writes the
-link to `.data/outbound-mail.jsonl` in the server's folder. Open it with the host swapped for
+link to `.data/outbound-mail.jsonl` in the server's folder. **That file is written only while the
+dev inbox is on** — with SMTP configured it is skipped entirely, so a production sign-in link never
+lands on disk. Boot locally with `AGENT_RELAY_DEV_MAIL=1` (and no `SMTP_*`) to get it. Open it with
+the host swapped for
 yours and keep the `session_token` cookie. (Email sign-up also works: the verification link is
 printed in the server log as `[mail:dev] … Link: …`.) `scripts/probe-*.mjs` do this already
 (`BZ_MAIL_LOG=<server folder>/.data/outbound-mail.jsonl`).
@@ -62,7 +72,9 @@ printed in the server log as `[mail:dev] … Link: …`.) `scripts/probe-*.mjs` 
   answers `/v1/chat/completions` — stream and non-stream — and returns the tool call your test
   needs. Start BeeZilla with `BZ_CHAT_BASE_URL=http://127.0.0.1:<port>/v1 BZ_CHAT_KEY=local-test
   BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in`. Pointing the base URL at localhost makes
-  the model catalog local.
+  the model catalog local. `scripts/stand-in-model.mjs` is that server for the built-server
+  probes (`--port`, `--delay`; default 8246 and 3500 ms); it echoes the ask back, which
+  `probe-new-conversation.mjs` asserts on.
 - **A real local model**: this Mac runs Ollama at 127.0.0.1:11434 with
   `browser-use:qwen3.8-27b-q8-64k`. It is a thinking model: through the OpenAI-style API it
   returns only `reasoning` unless the request has `"reasoning_effort": "none"`, so put a small

@@ -26,7 +26,7 @@
     header .brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; }
     header .brand img { width: 28px; height: 28px; border-radius: 4px; }
     header .brand strong {
-      letter-spacing: 0.06em; font-size: 1.15rem; color: #ffc107;
+      letter-spacing: 0.06em; font-size: 1.15rem; color: var(--bzag-text, var(--bz-accent));
       text-transform: uppercase; font-weight: 800;
     }
     main { flex: 1; display: grid; place-items: center; padding: 2rem 1.5rem; }
@@ -41,7 +41,7 @@
       width: 100%; padding: 0.75rem 0.85rem; border-radius: 8px; margin-bottom: 0.9rem;
       background: #141414; border: 1px solid #2a2a2a; color: #fff; font-size: 1rem;
     }
-    input:focus { outline: none; border-color: #ffc107; }
+    input:focus { outline: none; border-color: var(--bz-accent); }
     input[aria-invalid="true"] { border-color: #b3424c; }
     .field-error { color: #ffb4b4; font-size: 0.85rem; margin: -0.5rem 0 0.9rem; min-height: 0; }
     .field-error:empty { display: none; }
@@ -49,21 +49,21 @@
       width: 100%; padding: 0.8rem 1rem; border-radius: 8px; font-size: 1rem;
       font-weight: 700; cursor: pointer; margin-bottom: 0.7rem;
     }
-    button.primary { background: #ffc107; color: #0A0A0A; border: 1px solid #ffc107; }
+    button.primary { background: var(--bz-accent); color: var(--bz-accent-ink); border: 1px solid var(--bz-accent); }
     button.primary:disabled, button.secondary:disabled { opacity: 0.6; cursor: default; }
     button.secondary { background: transparent; color: #fff; border: 1px solid #3a3a3a; }
-    button.secondary:hover { border-color: #ffc107; color: #ffc107; }
+    button.secondary:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
     button.link {
       display: block; margin: 0.2rem auto 0; padding: 0.4rem; border: 0; background: none;
       color: #9a9a9a; font-size: 0.88rem; cursor: pointer; text-decoration: underline;
       text-underline-offset: 3px;
     }
-    button.link:hover { color: #ffc107; }
+    button.link:hover { color: var(--bzag-text, var(--bz-accent)); }
     button.toggle {
       border: 0; background: none; color: #9a9a9a; font-size: 0.8rem; font-weight: 600;
       cursor: pointer; padding: 0 0 0.35rem;
     }
-    button.toggle:hover { color: #ffc107; }
+    button.toggle:hover { color: var(--bzag-text, var(--bz-accent)); }
     .msg { display: none; padding: 0.75rem 0.85rem; border-radius: 8px; font-size: 0.88rem; margin-bottom: 1rem; line-height: 1.45; }
     .msg.show { display: block; }
     .msg.error { background: #2a1214; border: 1px solid #5b1f24; color: #ffb4b4; }
@@ -223,17 +223,20 @@
       }
       function currentEmail() { return (email.value || "").trim().toLowerCase(); }
       function validEmail(addr) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr); }
+      function safeNext(next) {
+        if (!next || next.charAt(0) !== "/" || next.charAt(1) === "/" || next.charAt(1) === "\\") return false;
+        try { return new URL(next, window.location.origin).origin === window.location.origin; }
+        catch (e) { return false; }
+      }
       function destination() {
         var next = params.get("next");
-        // Only same-origin paths; a login page must never be an open redirect.
-        if (next && next.charAt(0) === "/" && next.charAt(1) !== "/") return next;
-        return "/buzzy/talk";
+        return safeNext(next) ? next : "/buzzy/talk";
       }
       function enter() { window.location.replace(destination()); }
       function afterLinkURL() {
         var next = params.get("next");
         var url = "/buzzy/login?step=password";
-        if (next && next.charAt(0) === "/" && next.charAt(1) !== "/") url += "&next=" + encodeURIComponent(next);
+        if (safeNext(next)) url += "&next=" + encodeURIComponent(next);
         return url;
       }
 

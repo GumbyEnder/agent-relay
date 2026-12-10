@@ -19,6 +19,11 @@ export default tseslint.config(
       // Lint them at the source, not here: fixes made in this tree are overwritten.
       "src/lib/private/**",
       "scripts/private/**",
+      // three.js, copied as published (MIT, see its LICENSE): linted upstream, not here.
+      "public/buzzy/vendor/**",
+      // An archive of old BeeZilla material (docs/beezilla-archive/README.md), kept as it
+      // was found; its website export is not app code.
+      "docs/beezilla-archive/**",
     ],
   },
   js.configs.recommended,
@@ -45,6 +50,13 @@ export default tseslint.config(
       ],
       "@typescript-eslint/no-explicit-any": "off",
     },
+  },
+  {
+    // Electron's preload runs in the sandboxed renderer ahead of any module loader
+    // that could do ESM: `require` is the only import form it can use. Everything else
+    // under desktop/ is linted as normal.
+    files: ["desktop/**/*.cjs"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   // Disable rules that conflict with Prettier formatting.
   prettier,

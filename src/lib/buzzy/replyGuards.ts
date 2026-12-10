@@ -1,0 +1,1081 @@
+/**
+ * The last checks between the model's words and the bubble.
+ *
+ * Both exist because a signed-in QA run of 8074514 (2026-11-30) found the model
+ * copying its own instructions into the answer: the web pre-pass named the page to
+ * cite under a "CITE:" marker, and the reply read "CITE: https://…" — or cited a
+ * blog from the leads instead of the page it had read.
+ *
+ * The prompt no longer carries a copyable marker (voiceTools), and these guards
+ * make the outcome true even when a model ignores that:
+ *   - stripCitationMarkers: the internal word never reaches the person;
+ *   - nameTheSource: the page this turn actually read is named, because a figure may
+ *     only be cited from a page someone read;
+ *   - stripUnreadCitations: a trailing citation LINE naming a page the turn never
+ *     had is removed — the same rule's second half.
+ */
+
+/**
+ * Remove an internal "CITE:" marker the model copied out of its instructions. The
+ * URL that follows is kept — it is the citation, and the person needs it.
+ */
+export function stripCitationMarkers(text: string): string {
+  return String(text || "")
+    .replace(/\bCITE:[ \t]*/gi, "")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * CR-56 follow-up (room 14983) — a count of discrete things is a whole number.
+ *
+ * A "how many …" turn goes through the calculator, which returns the exact
+ * quotient: 400 / (7 - 1.45) = 72.0720720720721, and the answer a person needs is
+ * 73 loaves. The model was repeating the quotient ("You need to sell
+ * 72.0720720720721 loaves"), so the ceiling is written here, after the tool has
+ * already decided the number.
+ *
+ * Room 14989 — the first version replaced every bare copy of the floor integer,
+ * so "About 72.07 loaves, call it 72." became "…, call it 73." and a reply that
+ * mentions the same figure for another reason was rewritten too. It is narrowed
+ * to two shapes:
+ *   1. the quotient itself, however many of its decimals the model wrote —
+ *      72.0720720720721, 72.07, 72.0. Only a prefix of THIS quotient's decimals
+ *      counts: "72.5 kg" is a different number and is left alone;
+ *   2. a bare floor integer, only when the reply carries no decimal form of the
+ *      quotient at all (the model rounded down by itself and wrote just "72") and
+ *      the integer is not hedged ("about 72", "call it 72", "~72"). Those are the
+ *      model's own rounding words, and rewriting half of them makes a reply argue
+ *      with itself.
+ */
+export function wholeCountAnswer(text: string, value: number): string {
+  const body = String(text || "");
+  if (!Number.isFinite(value) || Number.isInteger(value) || value <= 0) return body;
+  const whole = String(Math.ceil(value));
+  const floorInt = Math.floor(value);
+  const fraction = String(value).includes(".") ? String(value).split(".")[1] : "";
+  // (?<![\d.,]) keeps "172" and "1,072" from being read as "72"; (?![\d]) the same
+  // on the right. The tail eats "72.0720720720721" and "72.07" whole.
+  const quotient = new RegExp(`(?<![\\d.,])${floorInt}\\.(\\d+)(?![\\d])`, "g");
+  const out = body.replace(quotient, (hit: string, decimals: string) =>
+    fraction.startsWith(decimals) ? whole : hit,
+  );
+  if (out !== body) return out; // the quotient was named: leave the prose's own rounding alone
+  const hedged = /(?:about|around|roughly|approximately|approx\.?|call it|say|nearly|almost|just under|give or take|~)\s*$/i;
+  const bare = new RegExp(`(?<![\\d.,])${floorInt}(?![\\d.,])`, "g");
+  return body.replace(bare, (hit: string, offset: number) =>
+    hedged.test(body.slice(Math.max(0, offset - 16), offset)) ? hit : whole,
+  );
+}
+
+/**
+ * Name the page this turn actually read when the reply does not. One line, the exact
+ * URL. Callers skip this on spoken turns: the text is read aloud, and a URL is not
+ * speech. A reply that already names the host is left alone.
+ */
+export function nameTheSource(text: string, url: string | null | undefined): string {
+  if (!url) return String(text || "");
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return String(text || "");
+  }
+  const body = String(text || "").trimEnd();
+  if (!host || body.toLowerCase().includes(host)) return body;
+  return body ? `${body}\n\nSource: ${url}` : `Source: ${url}`;
+}
+
+/**
+ * Every http(s) URL in a piece of text, as written (no normalisation beyond
+ * trailing punctuation that prose puts after a link).
+ *
+ * Used to build the allow-list for `stripUnreadCitations`: the pages this turn was
+ * given, the owner's own words, and what a tool returned.
+ */
+export function urlsIn(text: string | null | undefined): string[] {
+  const found = String(text || "").match(/https?:\/\/[^\s<>"')\]]+/gi) ?? [];
+  return found.map((u) => u.replace(/[.,;:!?]+$/, ""));
+}
+
+/** A line that offers a citation: "Source: …", "**Sources:** …", "- Source: …". */
+const SOURCE_LINE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?sources?(?:\*\*|__)?\s*:\s*(.*)$/i;
+/** A line that is only a link, e.g. a bullet under a bare "Sources:". */
+const URL_LINE = /^\s*(?:[-*]\s+)?<?(https?:\/\/[^\s<>"']+)>?\s*$/i;
+/** Punctuation and glue that carry no meaning of their own between links. */
+const LIST_GLUE = /[\s,;]|\band\b|\bor\b/gi;
+const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
+
+/**
+ * Drop a citation LINE that names a page this turn never had (CR-41, room 13696: a
+ * read_table answer ended `Source: https://docs.python.org/3/library/csv.html` — a
+ * page nobody opened, on a turn whose only tool was the person's own CSV).
+ *
+ * The rule the product already states is "a figure may only be cited from a page
+ * someone read"; `nameTheSource` enforces the other half of it (the page that WAS
+ * read gets named). This is the half that removes an invented one.
+ *
+ * Narrow on purpose, after a review of the first version (room 13709):
+ *   - only the last paragraph is looked at, and only a citation LINE goes: a
+ *     `Source:` line holding nothing but links, or a bare-link bullet under one;
+ *   - a line that starts `Source:` but carries prose ("Sources: I compared your
+ *     sheet with … and the totals match") is answer text — left exactly as written;
+ *   - lines after a citation line (a closing question, a bullet list) are kept, so a
+ *     reply is never truncated;
+ *   - a reply that would become empty is returned unchanged — the turn's own echo
+ *     guard asks the model for prose, and fabricating an answer here would be worse;
+ *   - a link is earned when the turn was given it: this turn's pre-pass block (the
+ *     search results the prompt tells the model to cite), the owner's own words, or
+ *     this turn's tool output. An earlier turn's link is NOT earned: the model may
+ *     have invented it then, and repeating it is the same claim made twice.
+ */
+export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
+  const body = String(text || "");
+  if (!body.trim()) return body;
+  // One normaliser for every path that compares links (devboardsgrok, room 14368 §1).
+  const allow = new Set<string>();
+  for (const a of allowed) for (const u of urlsIn(a)) allow.add(pageKey(u));
+  const earned = (u: string) => allow.has(pageKey(u));
+  /** The line's own words, once its links and the glue between them are removed. */
+  const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+
+  // Work on the last paragraph only: a Source line is an ending, never a middle.
+  const split = body.lastIndexOf("\n\n");
+  const head = split === -1 ? "" : body.slice(0, split);
+  const tail = (split === -1 ? body : body.slice(split + 2)).trim();
+  const lines = tail.split("\n");
+
+  let firstCited = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i]!.match(SOURCE_LINE);
+    if (m && (urlsIn(m[1]!).length > 0 || m[1]!.trim() === "")) { firstCited = i; break; }
+    if (URL_LINE.test(lines[i]!) && i > 0 && SOURCE_LINE.test(lines[i - 1]!)) { firstCited = i - 1; break; }
+  }
+  if (firstCited === -1) return body;
+
+  const block = lines.slice(firstCited);
+  if (!block.some((l) => urlsIn(l).length)) return body; // "Source: qa-table.csv" — no link to judge
+
+  const kept: string[] = [];
+  for (const line of block) {
+    const m = line.match(SOURCE_LINE);
+    if (m) {
+      const rest = m[1]!;
+      if (!urlsIn(rest).length) { kept.push(line); continue; } // bare "Sources:" — its children decide
+      if (proseOf(rest) !== "") { kept.push(line); continue; } // prose with a link in it is answer text
+      if (urlsIn(rest).some(earned)) kept.push(line); // the turn had this page: leave it as written
+      continue;
+    }
+    const um = line.match(URL_LINE);
+    if (um) {
+      if (earned(um[1]!)) kept.push(line);
+      continue;
+    }
+    kept.push(line); // answer text after the citation (a closing question, a bullet list)
+  }
+
+  // A "Sources:" header left holding no link at all is not a citation: drop it.
+  const dropEmptyHeaders = (ls: string[]) =>
+    ls.filter((l, i) => {
+      if (!SOURCE_LINE.test(l) || urlsIn(l).length > 0) return true;
+      return ls.slice(i + 1).some((n) => URL_LINE.test(n));
+    });
+  const keptBlock = dropEmptyHeaders(kept);
+  if (keptBlock.length === block.length && keptBlock.every((l, i) => l === block[i])) return body;
+
+  // Rebuild in place: the lines before the citation keep their own line breaks, and
+  // so do the ones after it — only the citation line itself is gone.
+  const newTail = [...lines.slice(0, firstCited), ...keptBlock].join("\n").trimEnd();
+  const out = !newTail ? head.trimEnd() : head ? `${head.trimEnd()}\n\n${newTail}` : newTail;
+  // Never hand back an empty reply: a citation-only answer is left for the turn's
+  // own echo guard, which asks the model for prose.
+  return out.trim() === "" ? body : out;
+}
+
+/**
+ * A live number the turn never checked (CR-41 fifth pass, room 14060).
+ *
+ * Signed-in QA of the #661 landing, case G — "Read my quote.csv and compare it against
+ * BTC now." — replied:
+ *
+ *   "The current price of Bitcoin (BTC) is $95,000.00, as of December 6, 2026"
+ *
+ * with no URL and no search. The routing fix above is what makes that turn search in
+ * the first place; this is the backstop for every route nobody has thought of yet:
+ * whatever the model does, a reply may not state a live market/world figure "as of
+ * today/now" when the turn read no page and ran no search. It becomes one honest
+ * sentence instead, and the rest of the reply is left exactly as written.
+ */
+export interface ReadPage {
+  /** The page's final URL, as `read_web_page` reported it. */
+  url: string;
+  /** The body that was read. Absent or empty means "read, but nothing to check against". */
+  text?: string | null;
+}
+
+export interface LiveFigureOptions {
+  /**
+   * The pages this turn actually READ, with the text that was read. The only source a
+   * live figure may come from (CR-41 pass 9, room 14310): a search lead, a URL named in
+   * the reply, or an "as reported by X" for a page nobody opened is not a source.
+   */
+  readPages?: ReadPage[];
+  /**
+   * URLs the turn had from the person themselves — a link they pasted, not the model's
+   * own. These may stand as a citation LINE (they are the owner's material, the same
+   * way `stripUnreadCitations` treats their message) but never as the source of a live
+   * figure: a page the owner linked still has to be opened to have a number in it.
+   */
+  ownerUrls?: string[];
+  /**
+   * A web search ran this turn. It only picks the refusal sentence; `readPages` decides
+   * whether a figure survives. Having something to cite is not citing it.
+   */
+  searchedThisTurn?: boolean;
+}
+
+/**
+ * A world noun followed by one of these is not the world: it is a column, a card, a
+ * section or a board the person already has. Sixth pass (room 14141 §a): the board
+ * sentence "Today I moved 3.5 points of effort into the index card column." was
+ * rewritten because "index" read as a market index and "3.5 points" as a reading, and
+ * "Your markets section has 1,200 entries today." the same way through "markets".
+ * A market index is "the S&P 500", "the index is up"; an index CARD is a place to hang
+ * work. The structural word is the tell and it is the same list the pre-pass uses.
+ */
+const STRUCTURAL_AFTER =
+  "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders|ticket|tickets|plan|plans|tier|tiers|budget|budgets))";
+/** Something whose value changes between turns. Column headings do not appear in replies. */
+const LIVE_SUBJECT = new RegExp(
+  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature|spot\\s+(?:price|rate))\\b${STRUCTURAL_AFTER}`,
+  "i",
+);
+/**
+ * The words that turn a noun into a quoted value: "<noun> is/at/trading/costs <figure>".
+ * Sixth pass (room 14141 §a): a live figure has to sit in the same CLAUSE as its
+ * subject, close enough that the sentence is quoting it. "Your quoted price is
+ * $91,080 lower than the current Bitcoin price" names Bitcoin and a figure, but the
+ * figure is arithmetic on the file's row, not a reading of the market.
+ */
+const VALUE_LINK =
+  /\b(?:is|are|was|were|be|been|being|at|around|near|of|for|trading|trades|traded|selling|sells|sold|costs?|costing|priced|price|prices|going|goes|quoted|hits?|hit|opened|closed|opens?|stands?|standing|sits?|sitting|up|down|rose|rise|risen|fell|fall|fallen|gained|gains?|lost|loses?|declined?|decreased?|dropped|jumped|climbed|slipped|surged|now|today|tonight)\b|:/i;
+/** How many words may sit between a live subject and its own figure. */
+const MAX_GAP_WORDS = 5;
+/**
+ * A month name, whole. Spelled out because a prefix followed by `[a-z]*` is not a
+ * month: "dec" + "lined" matched "declined", "dec" + "reased" matched "decreased"
+ * and "mar" + "kets" matched "markets", so "Bitcoin declined 4,000 today." lost its
+ * "4" to the date stripper and was left with ",000 today" — no figure, no guard
+ * (re-stamp review, room 14107 §2a). Anchored names only; "sept" is still a month.
+ */
+const MONTH =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+/** "as of today", "as of December 6, 2026", "right now", "currently". */
+const LIVE_RECENCY = new RegExp(
+  `\\b(?:as\\s+of\\s+(?:today|now|tonight|this\\s+(?:morning|afternoon|evening|week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:${MONTH})\\.?\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+\\w+\\s+\\d{4})|right\\s+now|currently|today|tonight)\\b`,
+  "i",
+);
+/** A number stated as fact: a currency amount, a thousands group, a decimal, or a
+ * count with a unit ("points", "%", "degrees", "per ounce").
+ *
+ * NOT a bare integer. QA of 61ff0e30 (room 14074) ran twelve ordinary sentences
+ * through this backstop and all twelve were rewritten, because `\b\d{2,}\b` counts
+ * a date, a year, a row number, an index name and a room number as a market figure.
+ * A market figure is written the way a market writes it — "$3,795.54", "48.20",
+ * "1.2%", "210 points", "per ounce" — and "12" is never one.
+ *
+ * "degrees" is in the unit list because "The weather today is 72 degrees." is a
+ * reading and was the one world sentence that got through (room 14141 §d).
+ */
+const LIVE_FIGURE =
+  /[$€£¥]\s?\d|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/i;
+/**
+ * A year (1900–2099), a calendar date, or an index whose number is part of its
+ * NAME — removed before the figure test, so "as of December 6, 2026",
+ * "as it was in 2022" and "the S&P 500 is closed" are not readings.
+ */
+const YEAR_OR_INDEX = new RegExp(
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?\\b(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(?:s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000|100)?\\b`,
+  "gi",
+);
+/** The sentence with years, dates and index names taken out — what is left to judge. */
+function withoutNamesAndDates(sentence: string): string {
+  return sentence.replace(YEAR_OR_INDEX, " ");
+}
+/**
+ * The sentence with calendar dates and years taken out, but index NAMES kept — the
+ * subject test has to see "the S&P 500", whose number is part of its name and must not
+ * read as its own figure. (`withoutNamesAndDates` blanks the name entirely: right for
+ * "is there a figure at all?", wrong for "which world thing is this sentence about?".)
+ */
+const DATES_AND_INDEX_NUMBER = new RegExp(
+  `\\b(?:19|20)\\d{2}\\b|\\b(?:${MONTH})\\.?\\b\\s+\\d{1,2}(?:,?\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\s+(?:${MONTH})\\.?\\b(?:\\s+(?:19|20)\\d{2})?|\\b\\d{1,2}\\/\\d{1,2}\\/(?:\\d{2}|(?:19|20)\\d{2})\\b|\\b(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}\\b|\\b(s\\s*&\\s*p|ftse|nikkei|russell|nasdaq|dow(?:\\s+jones)?)\\s*(?:500|100|225|2000)\\b`,
+  "gi",
+);
+function withoutDates(sentence: string): string {
+  return sentence.replace(DATES_AND_INDEX_NUMBER, "$1").replace(/\s+/g, " ").trim();
+}
+/**
+ * The reply already says it could not check: never rewrite honesty into a different
+ * honesty. "I don't have live data, but gold was around $2,000 today" is the honest
+ * half of that question and was being replaced by the guard's own sentence (room
+ * 14107 §2b), so the hedge — don't/do not have live|current|real-time — counts here.
+ */
+const ALREADY_HONEST =
+  /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able|not able to|didn'?t check|did not check|no source|without a source|from memory)\b|\b(?:don'?t|do not|doesn'?t|does not)\s+have\s+(?:live|current|real[\s-]?time)\b/i;
+/**
+ * The number came out of the owner's own file — the only other real source. A file
+ * name anywhere in the paragraph counts (see rewriteUnverifiedLiveFigures), and so
+ * does a row of it: "Row 3 shows gold at 3,795.54" is the file talking.
+ *
+ * "the table" alone is NOT a file (room 14107 §2c): "Per the table, gold is currently
+ * $3,795." names no file the turn read, and a bare definite article is how a made-up
+ * price gets dressed up. A named file, or their/your own table, is what counts.
+ */
+const ATTRIBUTED_TO_THEIR_FILE =
+  /\b(?:your|their|my)\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export)\b|\brows?\s+(?:\d+|shows?|says?|reads?|lists?|has|had)\b|\b[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\b/i;
+/** What the person reads instead of an unverified number. */
+export const UNVERIFIED_LIVE_FIGURE =
+  "I couldn't check that live figure — nothing came back with a source this turn, so I won't quote a number from memory.";
+/**
+ * What the person reads when the turn DID look (a search ran, or a page was read) and
+ * the reply still named no source. The sentence above would be a lie on that turn —
+ * leads did come back — so the refusal says what is actually true: the figure has no
+ * source the reply can name (room 14249, case G).
+ */
+export const UNVERIFIED_LIVE_FIGURE_NO_SOURCE =
+  "I couldn't confirm that live figure from a source I can name this turn, so I won't quote a number from memory.";
+
+/** The host of a URL, lower-cased and without a leading www. — what a reply names. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A figure as a comparable key: commas and currency symbols out, decimals normalised
+ * (CR-41 pass 9, room 14310). "$48,544.53", "48544.53" and "48544.530" are one
+ * number; "$95,000.00" and "95000" are one number. Nothing here rounds to a whole
+ * unit — a body that says 3,788.90 does not vouch for 3,789.
+ */
+function figureKey(figure: string): string | null {
+  // Commas are thousands separators only when they sit inside a 3-digit group. A token
+  // that still holds a comma after that is a LIST ("1,2,3"), not a number — and it gets
+  // no key at all, because a key taken from its first element would let a body's
+  // "1,2,3" vouch for a reply's "$1.00" (devboardsgrok, room 14335 §3).
+  const joined = String(figure)
+    .replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+    // A comma that ENDS the token is punctuation, not part of the number (devboardsgrok,
+    // room 14380). A body writes "Spot gold: $4,200, up 1% today" and a reply writes
+    // "Gold is trading at $4,200 right now"; both number regexes end on `[\d,]*`, so the
+    // body handed back "4,200," — a comma still inside it, so this function returned
+    // null and the figure had no key at all. The page that stated the price then could
+    // not vouch for it, and a correct, sourced $4,200 was refused. Only a TRAILING
+    // comma goes: an inner one still means a list, and keeps getting no key below.
+    .replace(/,+$/, "")
+    .replace(/[\s_]/g, "");
+  if (joined.includes(",")) return null;
+  const digits = joined.match(/\d+(?:\.\d+)?/)?.[0];
+  if (!digits) return null;
+  // No rounding, ever (devboardsgrok, room 14335). `toFixed(2)` contradicted this
+  // guard's own "nothing rounded" promise: EUR/USD 1.0842 and 1.0811 both keyed to
+  // "1.08", $3,788.9049 and 3,788.8951 both to "3788.9", and "$0.004" keyed to "0" —
+  // which matched almost any page. A key is the figure as written with only the
+  // presentation removed: separators, whitespace, and trailing zeros after the point.
+  const [whole, frac = ""] = digits.split(".");
+  const trimmed = frac.replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : whole;
+}
+
+/** Every number a body states, as figure keys. */
+function figuresInBodies(pages: ReadPage[]): Set<string> {
+  const out = new Set<string>();
+  for (const page of pages) {
+    const text = String(page?.text ?? "");
+    if (!text) continue;
+    for (const m of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+      const key = figureKey(m[0]);
+      if (key) out.add(key);
+    }
+  }
+  return out;
+}
+
+/**
+ * A figure, matched WHOLE. `LIVE_FIGURE` only has to answer "is there a figure here",
+ * so its first alternative stops at the currency sign plus one digit — "$3" out of
+ * "$3,788.90". Anything that wants the number itself (pass 9 compares it with a body)
+ * needs the full token, or it would look for the number 3.
+ */
+const FIGURE_TOKEN =
+  /[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/gi;
+
+/** Every live figure a sentence states, as written — whole numbers, not prefixes. */
+function figuresInSentence(sentence: string): string[] {
+  const judged = withoutNamesAndDates(sentence);
+  // A fresh regex per call: `matchAll` inherits `lastIndex`, and the caller has just
+  // run the shared global inside the sentence to find the subject's own figure.
+  const token = new RegExp(FIGURE_TOKEN.source, "gi");
+  return [...judged.matchAll(token)].map((m) => m[0]);
+}
+
+/**
+ * Query parameters that name the campaign, never the page (devboardsgrok, room 14368).
+ * They are the only part of a query a citation may drop: `?id=1` and `?id=2` are two
+ * different pages, and treating them as one would let a link to the wrong row stand.
+ */
+const TRACKING_PARAM =
+  /^(?:utm_[a-z_]+|gclid|fbclid|msclkid|yclid|dclid|mc_cid|mc_eid|igshid|_hsenc|_hsmi|spm|scid|ref_src|ref_url)$/i;
+
+/** Hosts that are our own surface: a link there is navigation, never a citation. */
+function isOwnSurface(url: string): boolean {
+  const host = hostOf(url);
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || /(^|\.)(beezilla\.net|devboards\.ai)$/.test(host);
+}
+
+/**
+ * The URL of a page, normalised for comparison — ONE normaliser for every path that
+ * compares links (devboardsgrok, room 14368 §1).
+ *
+ * Scheme, `www.`, a trailing slash and a fragment are presentation: a redirect or a
+ * store link that differs only in those is the page that was read. A query is NOT
+ * presentation (room 14368 §2): `?id=1` and `?id=2` are different pages, so the query
+ * is kept as written — minus tracking parameters, which name a campaign, not a page.
+ * The host is lower-cased because hosts are case-insensitive; the path and the query
+ * values are left as written because they are not.
+ */
+function pageKey(url: string): string {
+  const raw = String(url || "").trim();
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+    const port = u.port && u.port !== "80" && u.port !== "443" ? `:${u.port}` : "";
+    const path = u.pathname.replace(/\/+$/, "");
+    const params = [...u.searchParams.entries()]
+      .filter(([k]) => !TRACKING_PARAM.test(k))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const query = params.length ? `?${params.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return `${host}${port}${path}${query}`;
+  } catch {
+    return raw.replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+/**
+ * Split a reply into lines and keep only the citation lines `backed` accepts.
+ *
+ * One walk, two policies: `dropAllCitationLines` backs nothing (no page was read),
+ * `dropUnbackedCitationLines` backs a page by the reply's remaining numbers. Only a
+ * line that is nothing but citation goes — same narrowing as `stripUnreadCitations`:
+ * prose that happens to carry a link is answer text.
+ */
+function trimCitationLines(text: string, backed: (url: string) => boolean): string {
+  const proseOnly = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const m = line.match(SOURCE_LINE);
+      if (m) {
+        const rest = m[1]!;
+        const urls = urlsIn(rest);
+        if (!urls.length || proseOnly(rest) !== "") return line;
+        const kept = urls.filter(backed);
+        if (kept.length === urls.length) return line;
+        if (!kept.length) return "";
+        return `${line.slice(0, line.length - rest.length)}${kept.join(", ")}`;
+      }
+      const um = line.match(URL_LINE);
+      if (um && urlsIn(line).length) return backed(urlsIn(line)[0]!) ? line : "";
+      return line;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Drop a citation line naming a page this turn never opened (CR-41 pass 9 follow-up).
+ *
+ * The number can be honest and the citation still decoration: a figure that IS in a
+ * read body, sitting under `Source: <a lead the turn never opened>`, is the same
+ * unearned credit one line lower. Pass 9 only settled lines after a claim was
+ * rewritten, so a reply that needed no rewrite kept them. The rule is the same one
+ * the sentence guard already uses — a URL is a citation only when the turn had it.
+ *
+ * A redirect or a store link that differs only in scheme/www/trailing slash/query is
+ * still the page that was read, so the comparison normalises those away.
+ */
+function dropUnreadCitationLines(text: string, readPages: ReadPage[], ownerUrls: string[] = []): string {
+  // pageKey keeps an identifying query and drops tracking parameters, so a link to
+  // `?id=2` does not stand on a page that was read at `?id=1` (room 14368 §2), and a
+  // store link that differs only in `?utm_source=` still does.
+  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u));
+  if (!had.length) return dropAllCitationLines(text);
+  const allowed = new Set(had);
+  return trimCitationLines(text, (url) => allowed.has(pageKey(url)));
+}
+
+/**
+ * Drop citation lines that no page this turn read actually backs (CR-41 pass 9).
+ *
+ * The visible half of "only a read page counts as a source": once the live claim is
+ * replaced, a `Source:` line naming a page whose body never stated the figure is the
+ * same decorative citation the guard just removed, one line lower — G's 07:57 reply
+ * ended with coindesk (a lead) and coinmarketcap (read, but $95,000 is not in it).
+ */
+function dropUnbackedCitationLines(
+  text: string,
+  readPages: ReadPage[],
+  numbers: Set<string>,
+  prose: string,
+  ownerUrls: string[] = [],
+): string {
+  if (!readPages.length) return dropAllCitationLines(text);
+  const owner = new Set(ownerUrls.map((u) => pageKey(u)));
+  const byUrl = new Map(readPages.map((p) => [pageKey(p.url), p]));
+  const backed = (url: string): boolean => {
+    // A link the person pasted is their own material: the line may stand even though
+    // the turn did not open it. It is still not a source for a live figure.
+    if (owner.has(pageKey(url))) return true;
+    const page = byUrl.get(pageKey(url));
+    if (!page) return false;
+    // With no figure left to source, the line stands only if the reply's own words
+    // still point at that page: otherwise it is a citation under a refusal.
+    if (numbers.size === 0) {
+      return urlsIn(prose).some((u) => pageKey(u) === pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    }
+    return [...figuresInBodies([page])].some((k) => numbers.has(k));
+  };
+  return trimCitationLines(text, backed);
+}
+
+/** No read page at all: every pure-link citation line goes. */
+function dropAllCitationLines(text: string): string {
+  return trimCitationLines(text, () => false);
+}
+
+/**
+ * Remove one unearned link from a sentence, with the glue that introduced it.
+ *
+ * A link in prose arrives in one of two shapes, and both read as "this is where the
+ * number came from": a parenthetical — `(https://www.kitco.com/charts/gold)` or
+ * `(kitco: https://…)` — or a bare URL after a comma or a dash. The parenthetical goes
+ * whole (a bare "(kitco)" left behind still credits a page nobody opened); a bare link
+ * takes the separator that glued it in, so the sentence survives without a hole.
+ */
+function removeInlineLink(piece: string, url: string): string {
+  const esc = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // `(URL)`, `(kitco: URL)`, `[URL]` — a group that is the link and at most a short label.
+  const group = new RegExp(`\\s*[([{]\\s*(?:[A-Za-z][\\w.'’-]*(?:\\s+[A-Za-z][\\w.'’-]*){0,3}\\s*[:,-]?\\s*)?<?${esc}>?\\s*[)\\]}]`, "i");
+  const withGroup = piece.replace(group, "");
+  if (withGroup !== piece) return withGroup;
+  const bare = new RegExp(`(?:\\s*[,;:]\\s*|\\s+[-–—]\\s+|\\s+)?<?${esc}>?[.,;:]?`, "i");
+  return piece.replace(bare, "");
+}
+
+/** Tidying left by a removed link: doubled spaces, " ,", "()" and the like. */
+function tidyAfterLinkRemoval(s: string): string {
+  return s
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/([([])\s+/g, "$1")
+    .replace(/\s+(\)|\])/g, "$1")
+    .replace(/\s+,/g, ",");
+}
+
+/**
+ * Drop a link in PROSE that names a page this turn never opened (CR-41 follow-up, room
+ * 14364/14365: D and F each wrote `5:24 a.m. ET (https://www.kitco.com/charts/gold)`
+ * about a page none of the three turns read — the same decorative citation as a
+ * `Source:` line, one line up).
+ *
+ * Narrow on purpose, because prose links are also navigation:
+ *   - only a turn that READ something has a standard to judge by; with no read page and
+ *     no owner link, this does nothing (the figure guard has already spoken);
+ *   - a link is earned when this turn read that page, when the person gave it, or when it
+ *     points at our own surface — `/buzzy/library` and a document link are the product
+ *     handing work back, not a claim about the world;
+ *   - a link is judged only in a sentence that also states a figure. "Full report:
+ *     https://…" carries no number, so it vouches for nothing and is left alone;
+ *   - the page's identity is the pageKey, so `?id=2` does not stand on a read `?id=1`.
+ */
+function stripUnreadInlineLinks(text: string, opts: LiveFigureOptions): string {
+  const read = new Set((opts.readPages ?? []).filter((p) => p && p.url).map((p) => pageKey(p.url)));
+  const owner = new Set((opts.ownerUrls ?? []).map((u) => pageKey(u)));
+  if (!read.size && !owner.size) return text; // nothing was opened this turn: no read set to judge
+  const earned = (u: string) => read.has(pageKey(u)) || owner.has(pageKey(u)) || isOwnSurface(u);
+  let changed = false;
+  const out = String(text || "")
+    .split(/(\n+)/)
+    .map((line, k) => {
+      if (k % 2 === 1) return line;
+      const pieces = splitSentences(line);
+      for (let j = 0; j < pieces.length; j += 2) {
+        const piece = pieces[j] ?? "";
+        if (!piece.trim()) continue;
+        // A figure is what a link vouches for. No figure, no claim to police.
+        if (!new RegExp(FIGURE_TOKEN.source, "i").test(piece)) continue;
+        const unearned = urlsIn(piece).filter((u) => !earned(u));
+        if (!unearned.length) continue;
+        let next = piece;
+        for (const url of unearned) next = removeInlineLink(next, url);
+        if (next !== piece) {
+          pieces[j] = tidyAfterLinkRemoval(next);
+          changed = true;
+        }
+      }
+      return pieces.join("");
+    })
+    .join("");
+  return changed ? out : text;
+}
+
+/** A file reference — the same shapes ATTRIBUTED_TO_THEIR_FILE accepts, without the
+ * sentence-wide test: "<filename>", "your quote.csv", "your sheet", "the row", "row 3".
+ *
+ * The possessive form comes FIRST because `^` anchoring is what decides an attribution:
+ * `according to your quote.csv` puts the possessive in front of the filename, and an
+ * alternative that only matches a filename at the start of the object read that as
+ * "somebody other than the file said it" (CR-41 pass 11 review, room 14883 §1). */
+const FILE_REFERENCE =
+  "(?:(?:the|your|their|my|our)\\s+[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b|(?:the|your|their|my|our)\\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?|list)\\b|rows?\\s+\\d+\\b|[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b)";
+
+/**
+ * Phrases that hand the number to somebody else: "according to Kitco", "as reported by
+ * gold.org", "data from the LBMA". CR-41 live on 2dca1219 (cases D/F): the market
+ * sentence said "according to Kitco", the paragraph's first sentence named quote.csv,
+ * and the file's credit covered it — "according to" was even listed as a reporting verb,
+ * so the sentence read as the file talking and two replies shipped a price no page had
+ * read. The same hole sits under "as reported by": any phrase that names a source is the
+ * opposite of a file report, so the sentence loses the paragraph's credit and falls
+ * through to "is this number in a body this turn read?".
+ *
+ * `FILE_REFERENCE` is the exception, and it is the object that matters, not the phrase:
+ * "according to quote.csv" and "according to your sheet" say the FILE stated it.
+ */
+const ATTRIBUTION_PHRASE =
+  /\b(?:according\s+to|as\s+reported\s+by|reported\s+by|quoted\s+by|published\s+by|sourced\s+from|data\s+from|figures?\s+from)\s+/gi;
+/** …unless what follows it is the file itself. */
+const ATTRIBUTION_TO_FILE = new RegExp(`^${FILE_REFERENCE}`, "i");
+
+/**
+ * "according to the file/sheet/spreadsheet" — the file the paragraph already named.
+ *
+ * CR-41 pass 11 review (room 14905 §3): FILE_REFERENCE accepts a definite article, so
+ * `ATTRIBUTION_TO_FILE` read this as the file talking and did not veto it — but the
+ * credit test that follows asks ATTRIBUTED_TO_THEIR_FILE (possessives only) and
+ * REPORTS_THE_FILE (a verb), and this sentence has neither, so the paragraph's own row
+ * was rewritten. The article is safe HERE because the credit is already gated on the
+ * paragraph naming a file, and the nouns are the container words a named file wears.
+ * "the table" stays out (room 14107): a table is not a file the turn read, and the
+ * article on it is how a made-up price gets dressed up.
+ */
+const ATTRIBUTION_TO_THE_FILE =
+  /\baccording\s+to\s+(?:the|this|that|our)\s+(?:file|sheet|spreadsheet|csv|document|pdf|export)\b/i;
+
+/**
+ * A speaker that is not the file, mid-sentence or at its start: "Kitco says", "Goldhub
+ * reports", "the market gives". A sentence that reports ON the file has the file as its
+ * subject ("quote.csv lists…", "the sheet shows…"), which is why a filename is excluded
+ * first — the shapes this must catch are the ones a market sentence wears.
+ */
+const OUTWARD_SPEAKER =
+  /\b(?!(?:[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?))\b)(?:[A-Z][A-Za-z0-9&.'-]{1,}|(?:the\s+)?market|dealers?|analysts?|brokers?)\s+(?:says?|said|reports?|reported|states?|stated|lists?|listed|shows?|showed|gives?|gave)\b/;
+
+/**
+ * A pronoun standing for the file the paragraph already named: "It lists the gold price
+ * at $3,920.00", "They show …", and (room 14905 §3) "This/That lists …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
+ * reads ANY capitalised word before a reporting verb as a name, and "It" is one, so a
+ * sentence continuing the file's own row was refused as if a website had said it.
+ *
+ * Removed for the speaker test only, never for the attribution test: "It says the market
+ * price is …, according to Kitco" still names Kitco and still loses the credit. A pronoun
+ * only ever earns anything inside a paragraph that named the file (`paragraphNamesFile`),
+ * which is the same gate every other file-credit path goes through.
+ */
+const PRONOUN_FILE_SUBJECT =
+  /(?<![\w.'-])(?:it|they|this|that|these|those)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
+
+/** Does this sentence attribute its number to somebody the turn did not read? */
+function attributesOutward(sentence: string): boolean {
+  // A pronoun that continues the file is the file talking, not a name: "It lists the
+  // gold price at $3,920.00" (CR-41 pass 11 review, room 14883 §2). Dropped before the
+  // speaker test only — the attribution phrases below still see the whole sentence.
+  PRONOUN_FILE_SUBJECT.lastIndex = 0;
+  if (OUTWARD_SPEAKER.test(sentence.replace(PRONOUN_FILE_SUBJECT, ""))) return true;
+  ATTRIBUTION_PHRASE.lastIndex = 0;
+  for (let m = ATTRIBUTION_PHRASE.exec(sentence); m; m = ATTRIBUTION_PHRASE.exec(sentence)) {
+    const object = sentence.slice(m.index + m[0].length);
+    // A sentence that names the file anywhere and attributes to the file keeps its
+    // credit; one that attributes to anything else does not get it from a verb.
+    if (!ATTRIBUTION_TO_FILE.test(object)) return true;
+  }
+  return false;
+}
+
+/**
+ * Verbs that report the file rather than the world: "<file> lists/shows/says 3,795".
+ *
+ * "according to" is deliberately absent — it is an attribution, and its object decides
+ * who is talking (see ATTRIBUTION_PHRASE. CR-41 live, 2dca1219, cases D/F). The verbs
+ * left here are only credit when the sentence is not handing the number to a website:
+ * attributesOutward() vetoes that, because "Kitco says $3,797" says "says" too.
+ */
+const REPORTS_THE_FILE =
+  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|row|rows)\b/i;
+
+/** A global copy of the subject test, for walking every subject in a sentence. */
+const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
+
+/**
+ * Is there a live subject and its OWN figure in this sentence — close enough, with the
+ * linking word between them, to be a quote? (Sixth pass, room 14141 §a.)
+ *
+ * The old test asked the two questions of the whole sentence, so a subject anywhere and
+ * a figure anywhere was a claim. That is how "Your markets section has 1,200 entries
+ * today" and "3.5 points of effort into the index card column" were rewritten while real
+ * replies were being returned to the person.
+ *
+ * The gap is measured in words, not clauses: "Gold is up, at $3,795.54 today" is one
+ * claim with a comma in it, and cutting at the comma lost the figure. A figure in a
+ * later statement ("… your quote.csv lists 3,920.00") sits further than MAX_GAP_WORDS
+ * away and stays out.
+ */
+function figureBesideSubject(sentence: string): string | null {
+  const judged = withoutDates(sentence);
+  LIVE_SUBJECTS.lastIndex = 0;
+  let subject: RegExpExecArray | null;
+  while ((subject = LIVE_SUBJECTS.exec(judged))) {
+    const rest = judged.slice(subject.index + subject[0].length);
+    FIGURE_TOKEN.lastIndex = 0;
+    const figure = FIGURE_TOKEN.exec(rest);
+    if (!figure) continue;
+    const between = rest.slice(0, figure.index).trim();
+    if (between && between.split(/\s+/).length > MAX_GAP_WORDS) continue;
+    if (!VALUE_LINK.test(between)) continue;
+    return figure[0];
+  }
+  return null;
+}
+
+/** What a sentence claims about the world, if anything. */
+interface LiveClaim {
+  /** The figure the sentence states beside the live subject — the number it is quoting. */
+  subjectFigure: string | null;
+  /** Every live figure the sentence states. */
+  figures: string[];
+  /** The sentence measures a figure against the live subject (a delta). */
+  delta: boolean;
+}
+
+/**
+ * Is this sentence a live figure with nothing behind it, and which number is the claim?
+ *
+ * Shape 2 first: a delta measured FROM the world's own value quotes that value, so the
+ * file it happens to name cannot buy it credit (devboardsgrok, room 14295). "Your
+ * quote.csv BTC row is $91,080.00 lower than the current Bitcoin price" is arithmetic on
+ * the market's number, not a row the file reports.
+ */
+function liveClaimIn(sentence: string): LiveClaim | null {
+  if (!sentence.trim()) return null;
+  const delta = comparesFigureWithLiveSubject(sentence);
+  const subjectFigure = figureBesideSubject(sentence);
+  const figures = figuresInSentence(sentence);
+  const quotes = !!subjectFigure && figures.length > 0 && LIVE_SUBJECT.test(sentence) && LIVE_RECENCY.test(sentence);
+  if (!delta && !quotes) return null;
+  return { subjectFigure, figures, delta };
+}
+
+/**
+ * A comparison against a live price is itself a live claim (CR-41 pass 6, room 14272).
+ *
+ * Live QA of c9fbea45, case G, after the invented figure was replaced, left this:
+ *
+ *   "Your quoted price is $91,080.00 lower than the current Bitcoin price."
+ *
+ * That subtraction only works with the $95,000.00 the guard had just removed, so the
+ * sentence still quoted the deleted number — by implication — and passed every test
+ * above: "current" is not in LIVE_RECENCY, and the figure is not beside "Bitcoin", it
+ * is a delta measured FROM it. A delta whose distance from the world's number is the
+ * whole claim has the same defect as the number itself, so it goes the same way.
+ *
+ * The comparison and the figure must sit in the subject's OWN clause, so board talk
+ * ("Gold rose today and, compared with February, the project is 12% over budget") is
+ * not caught by two unrelated halves of one sentence. The words are the ones a price
+ * delta uses — "over", "less", "greater", "bigger", "behind" are left out on purpose:
+ * "crypto holdings grew 12% over last week" is the owner's own wallet, not the market.
+ */
+const COMPARISON_LINK =
+  /\b(?:lower|higher|below|above|under|cheaper|pricier|dearer|short\s+of|ahead\s+of|compared?\s+(?:to|with)|versus|vs\.?|difference\s+(?:of|between))\b/i;
+
+/**
+ * Where a clause ends. A comma BETWEEN DIGITS is a thousands separator, not a break
+ * (devboardsgrok, room 14295): cutting "Your quoted price is $91,080 lower than the
+ * current Bitcoin price" at the comma left "$91" on the subject's side and threw the
+ * comparison away, so the delta survived with no cents to give it away.
+ */
+const CLAUSE_BREAKS: RegExp[] = [/,(?!\d{3}\b)/g, /;/g, /:/g, /\s—\s/g];
+
+/** The clause a position sits in — cut at the nearest comma, semicolon, colon or dash. */
+function clauseAround(text: string, at: number): string {
+  let start = 0;
+  let end = text.length;
+  for (const mark of CLAUSE_BREAKS) {
+    mark.lastIndex = 0;
+    for (let m = mark.exec(text); m; m = mark.exec(text)) {
+      const afterMark = m.index + m[0].length;
+      if (afterMark <= at) start = Math.max(start, afterMark);
+      else if (m.index >= at) {
+        end = Math.min(end, m.index);
+        break;
+      }
+    }
+  }
+  return text.slice(start, end);
+}
+
+/**
+ * A ticket/plan/tier/budget noun anywhere in the subject's clause means the
+ * sentence is board talk, not a reading of the market (devboardsgrok, room 14295):
+ * "Bitcoin's $3.2M bounty budget is 10% lower than last sprint" compares two projects.
+ * The noun can sit several words away from the subject ("Bitcoin's … budget"), which is
+ * why this tests the clause; file nouns are left out on purpose, because a row of the
+ * owner's own sheet compared with the live price is still the market's number.
+ */
+const BOARD_NOUN_IN_CLAUSE =
+  /\b(?:tickets?|plans?|tiers?|budgets?|sprints?|bount(?:y|ies)|cards?|columns?|sections?|panels?|boards?|decks?|entries)\b/i;
+
+function comparesFigureWithLiveSubject(sentence: string): boolean {
+  const judged = withoutDates(sentence);
+  LIVE_SUBJECTS.lastIndex = 0;
+  let subject: RegExpExecArray | null;
+  while ((subject = LIVE_SUBJECTS.exec(judged))) {
+    const clause = clauseAround(judged, subject.index);
+    if (BOARD_NOUN_IN_CLAUSE.test(clause)) continue;
+    if (COMPARISON_LINK.test(clause) && LIVE_FIGURE.test(clause)) return true;
+  }
+  return false;
+}
+
+/**
+ * A period that does not end a sentence (CR-41 pass 10, room 14337).
+ *
+ * E's 10:25Z reply was cut at "5:24 a.m.", so the refusal replaced the sentence up to
+ * the clock and left " ET (https://www.kitco.com/charts/gold), so your quote sits
+ * about $139.00 above spot." — half a claim, still carrying the delta and the link,
+ * reading as broken text. A boundary is a period after a real word — not after an
+ * abbreviation, an initial, or a month, and not before a lower-case word.
+ */
+const ABBREVIATION = new Set([
+  "a.m", "p.m", "e.g", "i.e", "etc", "vs", "cf", "al", "approx", "no", "nos", "fig", "figs",
+  "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "inc", "ltd", "co", "corp", "dept",
+  "est", "vol", "pp", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept",
+  "oct", "nov", "dec", "u.s", "u.k", "u.n",
+]);
+
+/**
+ * The line split into [sentence, separator, sentence, …] — the same alternating shape
+ * `String.split` gave, so the caller's loop is unchanged, but a period inside an
+ * abbreviation is not a boundary. A period followed by a lower-case word is not one
+ * either: "…etc. and then" is one sentence, and merging is the safe direction — the
+ * worst case is a claim judged with its own tail, never a tail judged alone.
+ */
+function splitSentences(line: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  const marks = /([.!?]+)([ \t]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = marks.exec(line))) {
+    const at = m.index;
+    const mark = m[1]!;
+    const word = (line.slice(0, at).match(/[A-Za-z.]+$/)?.[0] ?? "").toLowerCase();
+    const abbreviation = mark === "." && (ABBREVIATION.has(word) || /^[a-z]$/.test(word));
+    const after = line.slice(at + m[0].length).charAt(0);
+    const continues = mark === "." && !!after && /[a-z]/.test(after);
+    if (abbreviation || continues) continue;
+    out.push(line.slice(start, at + mark.length), m[2]!);
+    start = at + m[0].length;
+  }
+  out.push(line.slice(start));
+  return out;
+}
+
+/** A refusal this guard itself writes, so a re-run can recognise its own sentence. */
+const REFUSAL_SENTENCE = /I couldn'?t (?:check|confirm) that live figure/;
+
+/**
+ * Is this piece the syntax tail of the sentence before it, rather than a sentence?
+ *
+ * A refusal replaces the claim it refused; anything that only made sense as that
+ * claim's continuation has to go with it (room 14337). The shape is the tell — it
+ * starts mid-thought: a lower-case word, punctuation, or a clock-zone remnant left by
+ * the abbreviation split ("ET (…), so your quote sits about $139.00 above spot"), and
+ * it carries a figure or a link, which is what a broken tail carries.
+ */
+const DANGLING_START =
+  /^\s*(?:[a-z]|[,;:)\]]|[ap]\.m\.?\b|(?:ET|PT|CT|MT|UTC|GMT|EST|PST|CST|MST|CET|CEST|BST|IST|AEST|AEDT)\b)/;
+
+function isDanglingContinuation(piece: string): boolean {
+  const body = String(piece ?? "");
+  if (!body.trim()) return false;
+  if (!DANGLING_START.test(body)) return false;
+  const token = new RegExp(FIGURE_TOKEN.source, "i");
+  return token.test(body) || urlsIn(body).length > 0;
+}
+
+/**
+ * Rewrite the live figures a turn could not have checked. Sentence-level, in place: a
+ * reply that also answers the file keeps that part; only the unevidenced claim goes, and
+ * only once does the honest sentence replace it.
+ *
+ * CR-41 pass 9 (room 14310): a figure survives only if it appears in a body this turn
+ * actually READ. Naming a source is not enough — G's 07:57 reply named coindesk and
+ * coinmarketcap while quoting $95,000, a number neither body contained; a search lead in
+ * the prompt satisfied the old guard, and "as reported by Kitco" was accepted for a page
+ * nobody opened (case J). Figures are compared with commas and decimals normalised. A
+ * delta is kept only when the number it was measured from was itself read: it is
+ * arithmetic on the market's value, so it dies with that value.
+ */
+export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptions = {}): string {
+  const body = String(text || "");
+  if (!body.trim()) return body;
+  const readPages = (opts.readPages ?? []).filter((p) => p && String(p.url ?? "").trim());
+  const bodies = figuresInBodies(readPages);
+  const verified = (figure: string | null): boolean => {
+    if (!figure) return false;
+    const key = figureKey(figure);
+    return !!key && bodies.has(key);
+  };
+  // Which refusal is true depends on whether the turn looked at all. After a search or a
+  // read page the honest sentence is "no source I can name", not "nothing came back".
+  const refusal = opts.searchedThisTurn || readPages.length ? UNVERIFIED_LIVE_FIGURE_NO_SOURCE : UNVERIFIED_LIVE_FIGURE;
+
+  let used = false;
+  /** Something was removed even though this pass wrote no refusal (a re-run's tail). */
+  let edited = false;
+  // The market figure the previous sentence established: a delta with no number of its
+  // own is measured from it (pass 9). Cleared when its sentence is removed, because a
+  // delta computed from a deleted number still quotes that number.
+  let carried: string | null = null;
+  const out = body
+    .split(/(\n{2,})/)
+    .map((para, i) => {
+      if (i % 2 === 1) return para; // the blank line between paragraphs
+      // A file named anywhere in the paragraph is a source for the sentences that
+      // REPORT it (QA of 61ff0e30, room 14074): "I read quote.csv. BTC is listed at
+      // $95,000.00 as of today." quoted a real row, and rewriting sentence 2 threw
+      // the answer away.
+      //
+      // It is not a source for a sentence that states a world subject the file does
+      // not (sixth pass, room 14141 §c). Live case G was kept for a whole paragraph
+      // because `quote.csv` was named in it: "Your quote.csv lists a price of $3,920
+      // … The current price of Bitcoin (BTC) is $95,000.00, as of December 5, 2026."
+      // The first sentence reports the file; the second is a market claim dressed in
+      // the paragraph's credit. Per-sentence credit fixes it without losing the row.
+      const paragraphNamesFile = ATTRIBUTED_TO_THEIR_FILE.test(para);
+      // Lines are sentence boundaries too. Splitting only on .!? made a list of
+      // rows one giant "sentence", so the whole list was replaced by one line.
+      return para
+        .split(/(\n+)/)
+        .map((line, k) => {
+          if (k % 2 === 1) return line; // the newline itself
+          const pieces = splitSentences(line);
+          /** A refused claim takes its dangling tail with it (pass 10). */
+          const dropTail = (from: number) => {
+            for (let k = from + 2; k < pieces.length; k += 2) {
+              if (!isDanglingContinuation(pieces[k] ?? "")) return;
+              pieces[k] = "";
+              edited = true;
+            }
+          };
+          for (let j = 0; j < pieces.length; j += 2) {
+            const piece = pieces[j] ?? "";
+            // A reply that already carries this guard's refusal (a re-run, or a model
+            // quoting one) still owns its broken tail: drop it the same way.
+            if (REFUSAL_SENTENCE.test(piece)) {
+              dropTail(j);
+              continue;
+            }
+            const claim = liveClaimIn(piece);
+            if (!claim) continue;
+            if (ALREADY_HONEST.test(piece)) continue;
+            // The paragraph's file covers a sentence that reports it — never a bare
+            // market claim that happens to sit beside it, and never a subtraction from
+            // the live value: "Your quote.csv BTC row is $91,080.00 lower than the
+            // current Bitcoin price" reports the file but quotes the market, so the row
+            // word does not earn it credit (devboardsgrok, room 14295).
+            //
+            // Pass 9 (room 14318): the credit also has to be earned by the SENTENCE. The
+            // gold legs' "The current live spot price for gold is $3,794.10 per troy
+            // ounce" sat in a paragraph that named quote.csv for its first sentence and
+            // the bare word "per" (in "per troy ounce") was enough to read the market
+            // quote as a file row — the one row that survived a 17,427-byte page with no
+            // price in it. "per" is a unit as often as it is an attribution, so it is no
+            // longer a reporting verb; a sentence keeps the paragraph's credit by naming
+            // the file itself, or by reporting it (lists/says/shows…).
+            const reportsTheFile =
+              !attributesOutward(piece) &&
+              (ATTRIBUTED_TO_THEIR_FILE.test(piece) ||
+                REPORTS_THE_FILE.test(piece) ||
+                ATTRIBUTION_TO_THE_FILE.test(piece));
+            if (paragraphNamesFile && reportsTheFile && !claim.delta) continue;
+            const base = claim.subjectFigure ?? carried;
+            const provesBase = verified(base);
+            // A quote has to be IN the body it cites. A delta is arithmetic on that
+            // body's number, so its own figure never appears there — what must appear is
+            // the number it was computed from.
+            const ok = claim.delta ? provesBase : provesBase && claim.figures.every((f) => verified(f));
+            if (ok) {
+              carried = claim.subjectFigure ?? carried;
+              continue;
+            }
+            pieces[j] = used ? "" : refusal;
+            used = true;
+            carried = null;
+            // …and the rest of that sentence goes with it: the clock-zone remnant and
+            // the delta it introduced are not a sentence of their own (pass 10).
+            dropTail(j);
+          }
+          return pieces.join("");
+        })
+        .join("");
+    })
+    .join("");
+  // Nothing changed at all: pass 9 returned the body untouched, but any citation line
+  // survived with it, and it still has to name a page this turn opened (room 14327, the
+  // approved follow-up): a figure that IS in a read body, sitting under `Source:` for a
+  // lead the turn never opened, is decoration one line lower.
+  // Only a turn that READ something has a read set to judge a line against. With no read
+  // at all there is nothing to compare, and `stripUnreadCitations` has already dropped
+  // every URL the turn never had (the #452 probe's cited page is one of these: a turn
+  // whose model named a page must still show it).
+  // A tail-only edit (pass 10: `edited` with no refusal written) falls through to the
+  // cleaned/settled path below instead — the half-claim it removed still has a citation
+  // line under it, and that line is judged against the reply's remaining numbers.
+  if (!used && !edited) {
+    if (!readPages.length) return body;
+    const settledOnly = dropUnreadCitationLines(body, readPages, opts.ownerUrls);
+    if (settledOnly.trim() === "") return body;
+    // …and a link in the prose is a citation too (room 14364: D/F's kitco link inside
+    // the sentence), judged by the same read set and the same pageKey.
+    return stripUnreadInlineLinks(settledOnly, opts);
+  }
+  const cleaned = out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  // The claim is gone; a citation line naming a page whose body never stated the reply's
+  // remaining numbers is the same decorative citation, one line down (pass 9).
+  const prose = cleaned.replace(URL_IN_LINE, " ");
+  const numbers = new Set(
+    [...prose.matchAll(FIGURE_TOKEN)].map((m) => figureKey(m[0])).filter((k): k is string => !!k),
+  );
+  const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose, opts.ownerUrls);
+  // Never hand back an empty reply: the turn's own echo guard asks for prose.
+  if (settled.trim() === "") return refusal;
+  // D/F's shape end to end: the claim was rewritten, and the prose link that vouched
+  // for it names a page this turn never opened. Same read set, same pageKey.
+  return stripUnreadInlineLinks(settled, opts);
+}

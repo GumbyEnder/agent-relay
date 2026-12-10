@@ -34,6 +34,17 @@ export const TOOL_REGISTRY: ToolDeclaration[] = [
     failureBehavior: "render error is surfaced in the reply; nothing is staged or charged beyond the model call",
   },
   {
+    name: "draw_board",
+    inputs: "{ title?, nodes: [{ id?, label, after? }], edges: [{ from, to, label? }] } — at most 40 boxes",
+    output: "boxes, labelled connectors and text drawn on this project's Sketch board (data.board) — editable, nothing published",
+    sensitivity: "account-documents",
+    costClass: "free",
+    sideEffects: "render-to-memory",
+    permission: "session_user",
+    verification: "typed box/connector validation before a mark is written; the saved board is the sketch page's own document (version 3, strokes + order)",
+    failureBehavior: "no project, no diagram request, a box over the 40 limit or an unknown connector end returns a named refusal; the owner's existing board is appended to, never replaced",
+  },
+  {
     name: "render_presentation",
     inputs: "{ title, slides[] }",
     output: "a .pptx file staged on the job, approval-gated",
@@ -120,6 +131,19 @@ export const TOOL_REGISTRY: ToolDeclaration[] = [
     permission: "session_user",
     verification: "deterministic parser — the model never computes; errors (bad token, division by zero) are explicit",
     failureBehavior: "invalid input returns a named error, never a guessed number (QA-11); missing inputs stay missing",
+  },
+  {
+    name: "plan_dates",
+    inputs: "{ start?, steps: [{ id, title, days, dependsOn?, fixed?, kind? }] } — order, working-day durations and dependencies; a date ONLY if the owner gave one",
+    output: "calendar dates computed by the deterministic shaper (weekdays, weekends skipped), plus 'needs your date' for anything that moves money or is a health appointment",
+    sensitivity: "account",
+    costClass: "free",
+    sideEffects: "read-only",
+    permission: "session_user",
+    verification:
+      "pure function (planDates.ts): input validated (1-20 steps, whole working days, known dependencies, no loops); a date the owner typed is echoed verbatim; every date in the result is one the shaper computed",
+    failureBehavior:
+      "a loop, an unknown dependency, a zero duration or a loose date returns a named refusal and NO dates — the model may not fall back to computing dates itself",
   },
 ];
 

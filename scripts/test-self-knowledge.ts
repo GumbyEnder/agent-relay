@@ -22,7 +22,11 @@ function check(ok: unknown, label: string): void {
 // ── The answer base ──────────────────────────────────────────────────
 // 50 until 2026-11-20; the owner: "Beezilla has got to know about itself. That is a core
 // principle" (what it can do, what makes it different, working and reading the board).
-check(SELF_ANSWERS.length === 55, `exactly 55 answers (got ${SELF_ANSWERS.length})`);
+// 57 since main's "What is a colony?" (sk-056) and this branch's "Can BeeZilla see and
+// understand my pictures?" (sk-057) met in one merge, 2026-11-29.
+// 61 since the cloud and the BeeZilla app on a computer (sk-058…061, owner 2026-11-30: "the
+// agents should know that and make that clear to the user").
+check(SELF_ANSWERS.length === 61, `exactly 61 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
@@ -63,6 +67,9 @@ const about = [
   "Can BeeZilla send emails for me?",
   "can you look things up on the web?",
   "What is the Inspiration wall?",
+  "What is Colony?",
+  "What is a colony?",
+  "what is the hive?",
   "Is there a desktop app?",
   "what does the do it button do?",
   "can you remember things about my business?",
@@ -73,6 +80,11 @@ const about = [
   "How do I zoom out?",
   "what are the controls on the idea board?",
   "I'm lost on the board, what do I do?",
+  "Does what I make in the BeeZilla app go to the cloud?",
+  "Will what I make on the website show up in the app?",
+  "how do I link my computer to my account?",
+  "how do I push this to the cloud?",
+  "Is this conversation in the cloud version?",
 ];
 const notAbout = [
   "Write a menu for my cafe.",
@@ -97,6 +109,9 @@ const notAbout = [
   "Who won the World Cup in 2022?",
   "How do I connect my printer to wifi?",
   "What makes a logo memorable?",
+  "What is cloud computing?",
+  "Should my business have an app or a website?",
+  "How do I back up my photos to the cloud?",
   "",
 ];
 for (const m of about) check(isAboutBeeZilla(m), `about BeeZilla: ${JSON.stringify(m)}`);
@@ -112,6 +127,8 @@ const expected: [string, string][] = [
   ["What does Lockdown do?", "What exactly does Lockdown turn off?"],
   ["How do I share a document?", "How do I share a document?"],
   ["What are Honey Drops?", "What are Honey Drops?"],
+  ["What is Colony?", "What is a colony?"],
+  ["what is a colony?", "What is a colony?"],
   ["Can I make music on the free plan?", "Can I make music on the free plan?"],
   ["how do I invite a teammate?", "How do I invite a teammate?"],
   ["How long does a public link last?", "How long does a public link last, and can I turn it off?"],
@@ -125,6 +142,10 @@ const expected: [string, string][] = [
   ["can you work the idea board for me?", "Can BeeZilla work the Idea Board for me?"],
   ["what are the controls on the idea board?", "How do I use the Idea Board's controls?"],
   ["I'm lost on the board, how do I see everything?", "I'm lost on the Idea Board. How do I see everything again?"],
+  ["Does what I make in the app go to the cloud?", "Does what I make in the BeeZilla app on my computer go to the cloud?"],
+  ["Will what I make on the website show up in the app?", "Will what I make on the website show up in the BeeZilla app on my computer?"],
+  ["how do I link my computer to my account?", "How do I link my computer to my BeeZilla account?"],
+  ["what if I change something on my computer and on the website?", "What happens if I change the same thing on my computer and on the website?"],
 ];
 for (const [message, question] of expected) {
   const top = relevantAnswers(message, 3).map((e) => e.id);
@@ -138,6 +159,18 @@ const note = selfKnowledgeNote("What does Lockdown do?");
 check(typeof note === "string" && note.startsWith("VERIFIED FACTS ABOUT BEEZILLA"), "note for a question about BeeZilla");
 check(typeof note === "string" && note.length <= 2600, `note stays short (${note?.length})`);
 check(typeof note === "string" && note.includes("not sure rather than guessing"), "note forbids guessing");
+
+// #450 QA: "What is Colony?" was answered as the Colony DAO (smart contracts,
+// reputation voting) with a "What I assumed for you" card on the board. The word
+// is BeeZilla's own, and the note must carry our meaning, not the world's.
+const colony = selfKnowledgeNote("What is Colony?");
+check(typeof colony === "string", "a note for \"What is Colony?\"");
+check(typeof colony === "string" && /Zillas/.test(colony), "the Colony note is about Zillas");
+check(typeof colony === "string" && /named/.test(colony), "the Colony note says the group is named");
+check(
+  typeof colony === "string" && !/\b(dao|smart contracts?|blockchain|reputation voting)\b/i.test(colony),
+  "the Colony note does not carry the blockchain Colony",
+);
 
 if (failures) {
   console.error(`self-knowledge: ${failures} check(s) failed`);

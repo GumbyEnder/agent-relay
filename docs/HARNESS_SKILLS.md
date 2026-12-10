@@ -26,9 +26,9 @@ Without `project`, the agent is created but no key is issued. To mint a key late
 
 **Auth modes**
 - **Server gate.** `AGENT_RELAY_API_KEY` is a server setting. If it is unset, the API is open and agent calls need no key, but an `ark_` key you send is still checked. If it is set, every call except the public docs needs a valid key in `Authorization: Bearer <key>` or `X-Agent-Key: <key>`, either the global key or one of your `ark_` keys. Verb calls made with the global key must name the agent in the body.
-- **Sign-in.** It is on when `AGENT_RELAY_HUMAN_AUTH=1`, or when `BETTER_AUTH_URL` is set and sign-in is configured. It gates only key issuance: `POST /api/agent/keys`, and the key that `POST /api/agent/agents` issues when given a `project`. The agent is still created without that key. When sign-in is on, do key work from the Agents tab. Agent calls with an `ark_` key never need a session.
+- **Sign-in.** It is on when `AGENT_RELAY_HUMAN_AUTH=1`, or when `BETTER_AUTH_URL` is set and sign-in is configured. It gates only key issuance: `POST /api/agent/keys`, and the key that `POST /api/agent/agents` issues when given a `project`. The agent is still created without that key. When sign-in is on, the board owner mints from the board's **Add agent** card (or the Agents tab); a non-owner is refused. Agent calls with an `ark_` key never need a session.
 
-**Note:** the served client guide says "You do not self-register" (`src/lib/agent-client-guide.ts`). The code lets any valid caller add a new agent name. Only key issuance needs an operator.
+**Note:** the served client guide says "You do not self-register" (`src/lib/agent-client-guide.ts`). The code lets any valid caller add a new agent name. Key issuance is not operator-only: when sign-in is on, the board's owner (or an admin) mints from the board's **Add agent** card in one step — `POST /api/agent/agents` with `issueKey: true` — or from Agents → Issue key. A signed-in caller who does not own the board is refused (403).
 
 The recipe marketplace (`docs/RECIPE-MARKETPLACE-PROTOCOL.md`) uses its own `rcp_` tokens. They are not agent keys.
 

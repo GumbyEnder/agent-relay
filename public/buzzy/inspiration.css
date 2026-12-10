@@ -12,7 +12,7 @@
   --insp-border: #242424;
   --insp-text: #F2F2F2;
   --insp-muted: #8D8D8D;
-  --insp-accent: #FFC107;
+  --insp-accent: var(--bz-accent);
   --insp-btn-bg: rgba(11, 11, 11, 0.55);
   --insp-btn-bg-hover: rgba(11, 11, 11, 0.85);
   --insp-btn-text: #F2F2F2;
@@ -290,6 +290,105 @@
   text-align: center;
 }
 
+/* videos: the first frame (or the picture made with it) as the cover, a play button in the
+   middle, the length in the corner. Play plays it in the card; a double-click opens it big. */
+
+.insp-card--video {
+  min-height: 120px;
+  background: #000;
+}
+
+.insp-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 120px;
+  max-height: 520px;
+  object-fit: cover;
+  background: #000;
+}
+
+/* Until it plays, a press on the cover is a press on the card (it goes to the board, or drags). */
+.insp-card--video:not(.insp-playing) .insp-video {
+  pointer-events: none;
+}
+
+.insp-card--video.insp-playing .insp-video {
+  object-fit: contain;
+}
+
+.insp-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  padding: 0 0 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(11, 11, 11, 0.62);
+  color: #fff;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.insp-play svg {
+  width: 26px;
+  height: 26px;
+}
+
+.insp-play:hover {
+  background: rgba(11, 11, 11, 0.85);
+  transform: scale(1.06);
+}
+
+.insp-play:focus-visible {
+  outline: 2px solid var(--insp-accent);
+  outline-offset: 2px;
+}
+
+.insp-playing .insp-play,
+.insp-playing .insp-dur,
+.insp-card--broken .insp-play {
+  display: none;
+}
+
+.insp-dur {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 1;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(11, 11, 11, 0.72);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.insp-card--video.insp-card--broken .insp-video {
+  display: none;
+}
+
+.insp-viewer-video {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 170px);
+  max-height: calc(100dvh - 170px);
+  border-radius: 8px;
+  background: #000;
+}
+
 /* typographic cards: finished documents and the empty-state ideas */
 
 .insp-type {
@@ -316,7 +415,7 @@
 
 .insp-type--ink {
   background: #0B0B0B;
-  color: #FFC107;
+  color: var(--bzag-text, var(--bz-accent));
   border-color: #242424;
 }
 
@@ -328,7 +427,7 @@
 }
 
 .insp-type--sun {
-  background: #FFC107;
+  background: var(--bz-accent);
   color: #0B0B0B;
   border-color: transparent;
 }
@@ -373,7 +472,7 @@
   width: 44px;
   height: 4px;
   border-radius: 2px;
-  background: #FFC107;
+  background: var(--bz-accent);
 }
 
 .insp-sub {
@@ -401,10 +500,10 @@
 .insp-tag {
   align-self: flex-start;
   padding: 4px 9px;
-  border: 1px solid rgba(255, 193, 7, 0.55);
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 55%, transparent);
   border-radius: 999px;
   background: #0B0B0B;
-  color: #FFC107;
+  color: var(--bzag-text, var(--bz-accent));
   font-size: 10.5px;
   font-weight: 800;
   line-height: 1.2;
