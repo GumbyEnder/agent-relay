@@ -87,6 +87,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn } from "./replyGuards";
+import { markJobStarted } from "./jobLifecycle";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
@@ -717,6 +718,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   const sql = await getSql();
+  // A started job is 'Not started' until the person actually speaks; the first
+  // turn that carries its id is when discovery begins. Without this, `status`
+  // was written once at creation and never moved, so an abandoned start was
+  // indistinguishable from a stalled interview (195 of 216 jobs, 30 days to
+  // 2026-12-09). One indexed UPDATE, scoped to the owner, and only from the
+  // unstarted statuses — a finished job is never demoted by a later turn.
+  if (jobId) await markJobStarted(sql, jobId, userId).catch(() => false);
   // A Talk with no job still needs its own brief. Key memory by the session
   // so another chat's decisions are not already "known".
   // What ran this turn, in order. The "what happened" strip is built from this,

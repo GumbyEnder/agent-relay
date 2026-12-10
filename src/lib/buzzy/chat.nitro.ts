@@ -5120,7 +5120,7 @@ export default defineEventHandler(async (event) => {
     const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Discovering', ${companyId},
+      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Not started', ${companyId},
               ${JSON.stringify({
                 starter: starter.id,
                 outcome: starter.outcome,
@@ -5135,7 +5135,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: starter.name, status: "Discovering", starter: starter.id },
+      job: { id: jobId, title: starter.name, status: "Not started", starter: starter.id },
       firstQuestion: starter.firstQuestion,
       boundary: starter.boundary,
       ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
@@ -5145,7 +5145,7 @@ export default defineEventHandler(async (event) => {
   // ── POST /api/buzzy/jobs/:id/repeat — clone structure, ask fresh inputs ──
   // BZ-F029: repeating a job copies the playbook/template and permitted
   // reusable structure — NEVER the old approval, draft or document. The new
-  // job starts in Discovering and explicitly asks for a fresh time period,
+  // job starts 'Not started' and explicitly asks for a fresh time period,
   // party details and changed goals.
   const jobRepeat = path.match(/^\/api\/buzzy\/jobs\/([A-Za-z0-9_-]{3,120})\/repeat$/);
   if (method === "POST" && jobRepeat) {
@@ -5172,7 +5172,7 @@ export default defineEventHandler(async (event) => {
     const title = `${(src.title ?? "Job").slice(0, 60)} (repeat)`;
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Discovering', ${src.company_id},
+      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Not started', ${src.company_id},
               ${JSON.stringify({
                 repeatedFrom: src.id,
                 starter: starterId,
@@ -5188,7 +5188,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: newId, title, status: "Discovering", repeatedFrom: src.id },
+      job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
       firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
@@ -5601,7 +5601,7 @@ export default defineEventHandler(async (event) => {
     const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Discovering', ${companyId},
+      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Not started', ${companyId},
               ${JSON.stringify({
                 recipe: recipe.id,
                 ...(starterId ? { starter: starterId } : {}),
@@ -5617,7 +5617,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: recipe.name, status: "Discovering", recipe: recipe.id, template: recipe.playbook },
+      job: { id: jobId, title: recipe.name, status: "Not started", recipe: recipe.id, template: recipe.playbook },
       firstQuestion: recipe.firstQuestion,
       checklist: recipe.checklist,
       outputContract: recipe.outputContract,
