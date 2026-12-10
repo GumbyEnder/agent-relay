@@ -40,6 +40,11 @@ const notAsks: string[] = [
   "Write a launch tweet for our new app.",
   "Remind me every Monday at 9 about the 2 invoices.",
   "What is BeeZilla?",
+  // Review, CR-56: a trailing "?" plus two numbers is not an ask. These three are the
+  // browser's and the schedule's work, and a payment reminder is a drafting request.
+  "Can you draft a polite payment reminder to a customer 30 days late on invoice 1042 for 380 dollars?",
+  "Use your browser to compare 2 sites and 3 prices?",
+  "Schedule a reminder every Monday at 9 about the 2 invoices?",
 ];
 for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 46))}`, !asksForArithmetic(m));
 
@@ -61,9 +66,10 @@ for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 4
 {
   const server = readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "src/lib/buzzy/server.ts"), "utf8");
   check("server.ts asks the detector", /const arithmeticAsk = asksForArithmetic\(message\);/.test(server));
-  check("an arithmetic ask opens the tool surface", /readTableAsk \|\| arithmeticAsk \|\|/.test(server));
+  check("an arithmetic ask stands down for the browser and the schedule", /const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;/.test(server));
+  check("the arithmetic tool opens the surface", /readTableAsk \|\| arithmeticTool \|\|/.test(server));
   check("an arithmetic ask is forced onto the tool lane", /const toolTurnNeeded = [^;]*\|\| arithmeticAsk;/.test(server));
-  check("the calculate tool is forced", /: arithmeticAsk\s*\n\s*\? \{ type: "function", function: \{ name: "calculate" \} \}/.test(server));
+  check("the calculate tool is forced", /: arithmeticTool\s*\n\s*\? \{ type: "function", function: \{ name: "calculate" \} \}/.test(server));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

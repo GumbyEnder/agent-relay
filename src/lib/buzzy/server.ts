@@ -2715,13 +2715,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // sum reached the model as prose. Such a turn takes the text lane and is read
   // back through the audio model, so the voice never changes.
   const arithmeticAsk = asksForArithmetic(message);
+  // CR-56 review: naming numbers is not the same as asking for a sum. "Use your browser
+  // to compare 2 sites and 3 prices?" is the browser's turn and "schedule a reminder every
+  // Monday at 9 about the 2 invoices?" is the schedule's. Those tools win; arithmetic never
+  // takes the turn from them.
+  const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;
   // CR-24: a message that asks BeeZilla to WORK OUT WHEN opens the surface too, for the
   // same reason and with the same cost as the paper-cards ask above — one buffered turn
   // (a "how long will this take?" answered from real arithmetic beats a fast invented
   // date). Nothing else changes: every other chat turn still offers no tool list.
   // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
   // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticAsk || scheduleAsk || scheduleJobAsk || runFlowAsk;
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2767,7 +2772,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // reason an optional tool is optional: the owner asked for the right number,
     // not prose about it. The model supplies the expression; calc.ts does the
     // arithmetic; the answer's number comes from there and nowhere else.
-    : arithmeticAsk
+    : arithmeticTool
       ? { type: "function", function: { name: "calculate" } }
     // Asked for a sketch: force it, for the same reason (an optional tool is optional,
     // and the owner asked for a changeable diagram, not prose about one).

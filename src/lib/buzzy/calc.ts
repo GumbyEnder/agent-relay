@@ -107,16 +107,19 @@ export function calculate(expression: string): CalcResult {
 export function asksForArithmetic(message: string): boolean {
   const m = String(message || "").trim();
   if (!m) return false;
+  // It has to ASK for a number in words: "how many", "what's the total", "calculate".
+  // A bare trailing "?" is NOT enough — "draft a reminder … invoice 1042 for 380
+  // dollars, 30 days late?" and "compare 2 sites and 3 prices?" both end in a question
+  // mark and carry two numbers, and neither is a sum (review, CR-56).
   const asks =
-    /\?\s*$/.test(m) ||
-    /\b(?:how many|how much|how often|what(?:'s| is) the (?:total|cost|profit|margin|difference|balance|change|average)|calculate|work it out|work out|figure out|add (?:it |them )?up|divide|multiply|subtract)\b/i.test(m);
-  if (!asks) return false;
+    /\b(?:how many|how much|how often|what(?:'s| is) the (?:total|cost|profit|margin|difference|balance|change|average)|calculate|compute|work (?:it|that) out|work out|figure out|add (?:it |them )?up|divide|divided by|multiply|subtract|sum)\b/i.test(m);
   // Two numbers anywhere in the words (a reference like "1042" counts here; the
   // ASK test above is what keeps a document request out).
   const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
-  if (numbers.length >= 2) return true;
-  // Or one explicit arithmetic line: "12*7", "$400 - $90", "240/6".
-  return /\d\s*(?:\+|-|\*|x|×|\/|÷|%)\s*\d/i.test(m);
+  // Or one explicit arithmetic line: "12*7", "$400 - $90", "240/6" — an operator
+  // BETWEEN numbers is unambiguous, whether or not the words ask.
+  if (/\d\s*(?:\+|-|\*|x|×|\/|÷|%)\s*\d/i.test(m)) return true;
+  return asks && numbers.length >= 2;
 }
 
 /** JSON schema for the calculate tool. */
