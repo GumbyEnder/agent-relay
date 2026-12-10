@@ -52,6 +52,7 @@
  *   PUT  /api/buzzy/brain/place     — move a memory, conversation, file or recipe ({ item, path })
  */
 
+import { createLinuxReleaseReader } from "./linux-release";
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { normalizeTimeZone } from "./scheduleJob";
@@ -541,6 +542,8 @@ async function readDesktopRelease(): Promise<DesktopRelease> {
   return body;
 }
 
+const readLinuxRelease = createLinuxReleaseReader();
+
 // ── Finished 3D models (GET /api/buzzy/model3d/:id) ──────────────────
 // A finished model, per person and job, for half an hour: a poll after the first (another
 // tab, or the page coming back for the FBX copy) gets the same answer without fetching the
@@ -899,6 +902,14 @@ export default defineEventHandler(async (event) => {
         feedUrl: `${DESKTOP_FEED_URL}/latest.yml`,
       };
     }
+  }
+
+  if (method === "GET" && path === "/api/buzzy/linux-release") {
+    const result = await readLinuxRelease();
+    setResponseStatus(event, result.status);
+    setResponseHeader(event, "cache-control",
+      result.status === 503 || "stale" in result.body ? "no-store" : "public, max-age=300");
+    return result.body;
   }
 
   // ── GET /api/buzzy/models — open catalog (labels only; raw ids stay server-side) ──

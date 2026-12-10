@@ -52,6 +52,7 @@ export const CONSUMER_PREFIXES = [
   // POST /api/inference-token, and without this the consumer host answered it
   // with the catch-all 302 to /buzzy/talk ("the window returned something unreadable").
   "/api/inference-token",
+  "/api/device",
   "/api/music-token",
   "/api/search-token",
   "/api/search",

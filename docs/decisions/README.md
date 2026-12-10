@@ -10,6 +10,7 @@ mark the old one "Superseded by …" — never edit the old reasoning away.
 
 | Decision | Date |
 |---|---|
+| [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |
 | [The cloud comes down; this computer stays here](the-cloud-comes-down-this-computer-stays.md) | 2026-11-30 |
 | [A video you ask for is a video of the thing](a-video-is-a-video.md) | 2026-12-08 |

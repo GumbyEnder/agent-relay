@@ -84,6 +84,7 @@
     "test:model-policy": "npx tsx scripts/test-model-policy.ts",
     "test:model-prefs": "npx tsx scripts/test-model-prefs-http.ts",
     "test:quota": "npx tsx scripts/test-ingest-quota.ts",
+    "posttest:quota": "npx tsx scripts/test-device-grants.ts && npx tsx scripts/test-linux-release.ts",
     "test:lane-hint": "npx tsx scripts/test-lane-hint.ts",
     "test:welcome": "npx tsx scripts/test-welcome-board.ts",
     "test:first-agent": "npx tsx scripts/test-first-agent.ts",

@@ -54,7 +54,7 @@ const opSnippet = (host: string | undefined) =>
 // Every name here must have a file in public/buzzy — "form" was listed with no
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
-const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "testers", "orchestrate", "options", "planner", "infographic"]);
+const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "device", "testers", "orchestrate", "options", "planner", "infographic"]);
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
@@ -275,11 +275,11 @@ export default defineEventHandler(async (event) => {
   // this address. nav.js no longer soft-navigates to these pages; this covers a
   // copy of the old nav.js still in someone's cache.
   const signInPage = SIGN_IN_PAGES.has(name);
+  // A device approval code can travel in the login return URL as well as on the approval page.
+  const query = new URL(event.req.url).searchParams;
+  const containsDeviceCode = name === "device" || (name === "login" &&
+    signedInDestination(name, query).split(/[?#]/, 1)[0] === "/buzzy/device");
   if (signInPage && !getHeader(event, "x-bz-shell")) {
-    // Everything after the FIRST "?": a `next` written without encoding carries a
-    // "?" of its own, and split("?")[1] would cut its query off.
-    const raw = event.path ?? "";
-    const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
     const step = [...query.keys()].some((k) => PAGE_STEPS.has(k));
     if (!step && (await signedIn(event))) {
       return new Response(null, {
@@ -384,7 +384,7 @@ export default defineEventHandler(async (event) => {
   }
   // Analytics rides the same serve-time seam as nav.js, and is skipped when the
   // page already carries the snippet so a double-include cannot double-count.
-  if (!page.includes("openpanel.dev/op1.js")) {
+  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js")) {
     const at = page.lastIndexOf("</body>");
     // Host, not the build: this one process answers beezilla.net and
     // app.devboards.ai, and only the request knows which project it is.
@@ -393,6 +393,7 @@ export default defineEventHandler(async (event) => {
   const res = out(page);
   // A sign-in page differs by visitor now (see the redirect above), so no copy of
   // it may be kept and shown again without asking.
-  if (signInPage) res.headers.set("cache-control", "no-store");
+  if (containsDeviceCode) res.headers.set("referrer-policy", "no-referrer");
+  if (signInPage || name === "device") res.headers.set("cache-control", "no-store");
   return res;
 });
