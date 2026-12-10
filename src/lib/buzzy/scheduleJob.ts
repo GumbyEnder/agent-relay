@@ -1041,6 +1041,8 @@ export interface ManageScheduleOptions {
   timeZone?: string | null;
   /** The day and time read from the person's own sentence — authoritative. */
   anchor?: ScheduleAnchorAsk | null;
+  /** The Zilla agent the turn is with: a job it sets up is that agent's (null = BeeZilla). */
+  agentId?: string | null;
 }
 
 export interface ScheduledJobView {
@@ -1237,6 +1239,7 @@ export async function manageSchedule(
           prompt: input.prompt,
           cadence: effectiveCadence ?? input.cadence,
           anchor: { dayOfWeek: plan.dayOfWeek, ...anchorTime },
+          agentId: opts.agentId ?? null,
         });
         if (!created.ok) {
           // Part of a multi-day ask may already exist. Report the rows that do,

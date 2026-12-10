@@ -1188,6 +1188,7 @@
       markCurrent();
       syncBeeFaces();
       followInPanel();
+      tellCurrent();
       return;
     }
     var c = safeColor(agent.color);
@@ -1236,6 +1237,11 @@
     markCurrent();
     syncBeeFaces();
     followInPanel();
+    tellCurrent();
+  }
+  // Pages that show things per bot (the Scheduled tab) follow the bot picked here.
+  function tellCurrent() {
+    try { window.dispatchEvent(new CustomEvent("bz:agent", { detail: { id: S.current || "bzilla" } })); } catch (_) { /* old browsers */ }
   }
   // A conversation opened from History belongs to someone: an open panel that shows an agent
   // shows that one now. A panel on a folder stays on its folder.
