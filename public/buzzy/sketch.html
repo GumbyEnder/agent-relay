@@ -86,6 +86,10 @@
   /* The right padding keeps the bar's last words clear of the settings gear, which
      nav.js pins to the bottom-right corner of every page (44px, 22px in). */
   footer { border-top:1px solid var(--bz-line); padding:0.5rem 80px 0.5rem 1rem; display:flex; gap:0.6rem; align-items:center; }
+  /* flex lives here, not inline on the input: an inline `style="flex:1"` (which is
+     1 1 0%) silently beat the phone rule below. No min-width:0 here — the input's own
+     197px min-content is what keeps it usable on a tablet, where the row still fits. */
+  #prompt { flex: 1 1 0; }
   #status { color:var(--bz-muted); font-size:0.8rem; }
   #result { position:absolute; right:12px; top:12px; width:210px; background:var(--bz-card); border:1px solid var(--bz-line);
             border-radius:12px; padding:0.6rem; display:none; z-index:5; }
@@ -153,6 +157,22 @@
        tools wrap instead of hiding under it. */
     #toolbar { padding: 0.4rem 4.6rem 0.5rem 0.85rem; gap: 0.3rem; }
     #toolbar .sep { display:none; }
+    /* #684: the footer was one non-wrapping row, so on a phone it was clipped. Its
+       min-content width is ~426px against a 264px content box at 360, and the last
+       item — the status hint — paid for it: measured at 360 the hint sat at 361..409
+       (entirely off a 360px screen), squeezed into a 48px column 153px tall, while the
+       page clipped the row's overflow. Full screen on or off (CR-51) changed nothing.
+       Measured 2026-12-09, the row cannot hold all four controls at a usable size at
+       any width up to 640, so the phone layout takes over there and gives each thing
+       people came for its own line: what to create (full width), the Iterate label
+       with Create pushed right, then the hint across the bottom. Nothing above 640
+       moves; footer-wrap stays a phone-only rule. */
+    footer { flex-wrap: wrap; gap: 0.35rem 0.6rem; }
+    #prompt { flex: 1 1 100%; }
+    #create { flex: none; margin-left: auto; }
+    /* min-width:0 lets the hint be the row's width instead of its 48px min-content
+       column, and normal wrapping keeps the whole sentence readable there. */
+    #status { flex: 1 1 100%; min-width: 0; white-space: normal; }
   }
   #selbar .lbl { color:var(--bz-muted); font-size:0.76rem; }
   #orderbar { display:flex; visibility:hidden; align-items:center; gap:0.35rem; flex-wrap:wrap;
@@ -395,7 +415,7 @@
 </div>
 
 <footer>
-  <input id="prompt" type="text" style="flex:1" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
+  <input id="prompt" type="text" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
   <label class="hint" style="display:flex;align-items:center;gap:0.35rem" title="Send the last rendered picture as the reference instead of the board">
     <input type="checkbox" id="iterate" /> Iterate from last render
   </label>
