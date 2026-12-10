@@ -16,7 +16,9 @@
  *      keeps the reader's own refusal, and the tool never calls the fetcher for
  *      an owner's own file;
  *   9. `readTable()` routes a URL to the page path and a filename to the asset
- *      path — one tool, two places a table lives.
+ *      path — one tool, two places a table lives;
+ *  10. privacy Lockdown refuses a URL ref BEFORE the fetch (counted, not just
+ *      asserted by code) and still reads the person's own file (room 15036).
  *
  *   run: npx tsx scripts/test-html-table.ts
  */
@@ -215,6 +217,50 @@ async function main() {
     "readTable routes a filename to the asset path (no fetch)",
     fileRouted.ok === false && fileRouted.code === "not_found" && fetched === 0,
     JSON.stringify({ code: fileRouted.ok === false ? fileRouted.code : "ok", fetched }),
+  );
+
+  // ── 10. Lockdown: a link is egress, the person's own file is not ───────
+  // The fetch is the only thing this tool does that leaves BeeZilla, so Lockdown
+  // refuses a URL ref before it happens and leaves the file path open. A check
+  // that only asserted the refusal code could pass while the page was still
+  // fetched, so the fetch counter is the assertion that matters here.
+  let lockdownFetches = 0;
+  const pageStub: Fetcher = async () => {
+    lockdownFetches += 1;
+    return new Response("<table><tr><th>a</th></tr><tr><td>1</td></tr></table>", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    });
+  };
+  const lockedLink = await readTable(emptySql, "", "https://example.com/pricing", {
+    fetcher: pageStub as unknown as typeof fetch,
+    lockdown: true,
+  });
+  check(
+    "Lockdown refuses a URL ref",
+    lockedLink.ok === false && lockedLink.code === "lockdown",
+    lockedLink.ok === false ? lockedLink.code : "ok",
+  );
+  check("and never fetches the page", lockdownFetches === 0, String(lockdownFetches));
+
+  const lockedFile = await readTable(emptySql, "", "prices.csv", {
+    fetcher: pageStub as unknown as typeof fetch,
+    lockdown: true,
+  });
+  check(
+    "Lockdown still reads the person's own file (file path, not a lockdown refusal)",
+    lockedFile.ok === false && lockedFile.code === "not_found",
+    lockedFile.ok === false ? lockedFile.code : "ok",
+  );
+
+  const openLink = await readTable(emptySql, "", "https://example.com/pricing", {
+    fetcher: pageStub as unknown as typeof fetch,
+    lockdown: false,
+  });
+  check(
+    "with Lockdown off the same URL is read",
+    openLink.ok === true && openLink.kind === "page" && lockdownFetches === 1,
+    JSON.stringify({ ok: openLink.ok, fetched: lockdownFetches }),
   );
 
   console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);

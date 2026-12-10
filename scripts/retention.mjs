@@ -80,6 +80,13 @@ export async function sweepFeedback(sql) {
  * statement instead of a copy. `updated_at` is deliberately untouched: the rows
  * are old, and a fresh timestamp would sort them to the top of the Library and
  * hide the only fact they carry.
+ *
+ * The paper arm is a negative check, not a second table to reap: paper.ts
+ * savePaper() makes its own 'Not started' job for a document dropped with no
+ * job and no session and writes no chat message for it, so a filed document
+ * looked like an abandoned start. Jobs with a buzzy_papers row are filed
+ * documents and are never reaped. Keep in step with reapAbandonedJobs() in
+ * src/lib/buzzy/jobLifecycle.ts.
  */
 export async function sweepAbandonedJobs(sql, days = RETENTION.abandonedJobDays) {
   const age = Math.max(1, Math.trunc(Number(days) || RETENTION.abandonedJobDays));
@@ -90,6 +97,7 @@ export async function sweepAbandonedJobs(sql, days = RETENTION.abandonedJobDays)
         AND j.created_at < now() - ($1 || ' days')::interval
         AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id)
         AND NOT EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)
+        AND NOT EXISTS (SELECT 1 FROM buzzy_papers p WHERE p.job_id = j.id)
       RETURNING j.id`,
     [String(age)],
   );

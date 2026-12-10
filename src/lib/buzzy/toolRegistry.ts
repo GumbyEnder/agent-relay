@@ -205,8 +205,14 @@ export const TOOL_POLICIES: ToolPolicy[] = [
   {
     // CR-41 — "what's in this spreadsheet": the person's own CSV/XLSX in
     // buzzy_assets, parsed into headers + rows by tableRead.ts. Read-only and
-    // free, no egress, no writes; `always` means registrable, while the SURFACE
-    // rule offers it only on a turn whose words ask for a table.
+    // free, no writes; `always` means registrable, while the SURFACE rule offers
+    // it only on a turn whose words ask for a table.
+    //
+    // The ref can also be a URL, and THAT is egress. Deliberately not marked
+    // `egress: true` here: the flag refuses the whole tool in Lockdown, which
+    // would take the person's own files with it. The split is made in the
+    // executor instead — tableRead refuses a URL ref under Lockdown before it
+    // fetches, and reads a filename exactly as before (room 15036).
     name: "read_table",
     schema: READ_TABLE_TOOL,
     gate: "always",

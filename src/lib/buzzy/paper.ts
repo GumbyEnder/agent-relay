@@ -511,6 +511,12 @@ export const JOB_DONE_STATUSES = [
   "canceled",
   "archived",
   "closed",
+  // A start that never got a turn is not a live interview. It stays 'open' no
+  // other way: the reap writes 'Abandoned' and nothing ever reads it as finished,
+  // so an abandoned job would still answer the paper landing as the newest open
+  // conversation. Rows reaped before the paper exclusion (retention.mjs) can
+  // carry a filed document, so this matters for real library rows, not theory.
+  "abandoned",
 ];
 
 /**
