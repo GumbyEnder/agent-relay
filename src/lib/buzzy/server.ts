@@ -3455,7 +3455,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 },
                 // The person's words win over the model's arguments; the browser's
                 // zone is what makes 09:00 mean 09:00 where they are.
-                { timeZone: normalizeTimeZone(req.timeZone), anchor: scheduleAnchorAsk },
+                // The agent this turn is with: what it sets up shows under it in the Scheduled tab.
+                { timeZone: normalizeTimeZone(req.timeZone), anchor: scheduleAnchorAsk, agentId: req.agent?.id ?? null },
               );
               if (!done.ok) {
                 // Same shape as run_orchestration: a duplicated job name is refused WITH
