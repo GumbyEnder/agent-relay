@@ -91,10 +91,10 @@ const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
 export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
   const body = String(text || "");
   if (!body.trim()) return body;
-  const norm = (u: string) => u.replace(/\/+$/, "").toLowerCase();
+  // One normaliser for every path that compares links (devboardsgrok, room 14368 §1).
   const allow = new Set<string>();
-  for (const a of allowed) for (const u of urlsIn(a)) allow.add(norm(u));
-  const earned = (u: string) => allow.has(norm(u));
+  for (const a of allowed) for (const u of urlsIn(a)) allow.add(pageKey(u));
+  const earned = (u: string) => allow.has(pageKey(u));
   /** The line's own words, once its links and the glue between them are removed. */
   const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
 
@@ -206,7 +206,7 @@ const STRUCTURAL_AFTER =
   "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders|ticket|tickets|plan|plans|tier|tiers|budget|budgets))";
 /** Something whose value changes between turns. Column headings do not appear in replies. */
 const LIVE_SUBJECT = new RegExp(
-  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\\b${STRUCTURAL_AFTER}`,
+  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature|spot\\s+(?:price|rate))\\b${STRUCTURAL_AFTER}`,
   "i",
 );
 /**
@@ -372,9 +372,6 @@ function figuresInBodies(pages: ReadPage[]): Set<string> {
 const FIGURE_TOKEN =
   /[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/gi;
 
-/** A global copy of the figure test, for shape questions over many sentences. */
-const LIVE_FIGURES = new RegExp(LIVE_FIGURE.source, "gi");
-
 /** Every live figure a sentence states, as written — whole numbers, not prefixes. */
 function figuresInSentence(sentence: string): string[] {
   const judged = withoutNamesAndDates(sentence);
@@ -384,9 +381,46 @@ function figuresInSentence(sentence: string): string[] {
   return [...judged.matchAll(token)].map((m) => m[0]);
 }
 
-/** The URL of a read page, normalised for comparison (trailing slash, case, www). */
+/**
+ * Query parameters that name the campaign, never the page (devboardsgrok, room 14368).
+ * They are the only part of a query a citation may drop: `?id=1` and `?id=2` are two
+ * different pages, and treating them as one would let a link to the wrong row stand.
+ */
+const TRACKING_PARAM =
+  /^(?:utm_[a-z_]+|gclid|fbclid|msclkid|yclid|dclid|mc_cid|mc_eid|igshid|_hsenc|_hsmi|spm|scid|ref_src|ref_url)$/i;
+
+/** Hosts that are our own surface: a link there is navigation, never a citation. */
+function isOwnSurface(url: string): boolean {
+  const host = hostOf(url);
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || /(^|\.)(beezilla\.net|devboards\.ai)$/.test(host);
+}
+
+/**
+ * The URL of a page, normalised for comparison — ONE normaliser for every path that
+ * compares links (devboardsgrok, room 14368 §1).
+ *
+ * Scheme, `www.`, a trailing slash and a fragment are presentation: a redirect or a
+ * store link that differs only in those is the page that was read. A query is NOT
+ * presentation (room 14368 §2): `?id=1` and `?id=2` are different pages, so the query
+ * is kept as written — minus tracking parameters, which name a campaign, not a page.
+ * The host is lower-cased because hosts are case-insensitive; the path and the query
+ * values are left as written because they are not.
+ */
 function pageKey(url: string): string {
-  return String(url || "").trim().replace(/\/+$/, "").replace(/^https?:\/\/(www\.)?/i, "").toLowerCase();
+  const raw = String(url || "").trim();
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+    const port = u.port && u.port !== "80" && u.port !== "443" ? `:${u.port}` : "";
+    const path = u.pathname.replace(/\/+$/, "");
+    const params = [...u.searchParams.entries()]
+      .filter(([k]) => !TRACKING_PARAM.test(k))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const query = params.length ? `?${params.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return `${host}${port}${path}${query}`;
+  } catch {
+    return raw.replace(/\/+$/, "").toLowerCase();
+  }
 }
 
 /**
@@ -434,10 +468,13 @@ function trimCitationLines(text: string, backed: (url: string) => boolean): stri
  * still the page that was read, so the comparison normalises those away.
  */
 function dropUnreadCitationLines(text: string, readPages: ReadPage[], ownerUrls: string[] = []): string {
-  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u).split("?")[0]!.replace(/\/+$/, ""));
+  // pageKey keeps an identifying query and drops tracking parameters, so a link to
+  // `?id=2` does not stand on a page that was read at `?id=1` (room 14368 §2), and a
+  // store link that differs only in `?utm_source=` still does.
+  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u));
   if (!had.length) return dropAllCitationLines(text);
   const allowed = new Set(had);
-  return trimCitationLines(text, (url) => allowed.has(pageKey(url).split("?")[0]!.replace(/\/+$/, "")));
+  return trimCitationLines(text, (url) => allowed.has(pageKey(url)));
 }
 
 /**
@@ -466,7 +503,9 @@ function dropUnbackedCitationLines(
     if (!page) return false;
     // With no figure left to source, the line stands only if the reply's own words
     // still point at that page: otherwise it is a citation under a refusal.
-    if (numbers.size === 0) return pageKey(prose).includes(pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    if (numbers.size === 0) {
+      return urlsIn(prose).some((u) => pageKey(u) === pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    }
     return [...figuresInBodies([page])].some((k) => numbers.has(k));
   };
   return trimCitationLines(text, backed);
@@ -475,6 +514,83 @@ function dropUnbackedCitationLines(
 /** No read page at all: every pure-link citation line goes. */
 function dropAllCitationLines(text: string): string {
   return trimCitationLines(text, () => false);
+}
+
+/**
+ * Remove one unearned link from a sentence, with the glue that introduced it.
+ *
+ * A link in prose arrives in one of two shapes, and both read as "this is where the
+ * number came from": a parenthetical — `(https://www.kitco.com/charts/gold)` or
+ * `(kitco: https://…)` — or a bare URL after a comma or a dash. The parenthetical goes
+ * whole (a bare "(kitco)" left behind still credits a page nobody opened); a bare link
+ * takes the separator that glued it in, so the sentence survives without a hole.
+ */
+function removeInlineLink(piece: string, url: string): string {
+  const esc = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // `(URL)`, `(kitco: URL)`, `[URL]` — a group that is the link and at most a short label.
+  const group = new RegExp(`\\s*[([{]\\s*(?:[A-Za-z][\\w.'’-]*(?:\\s+[A-Za-z][\\w.'’-]*){0,3}\\s*[:,-]?\\s*)?<?${esc}>?\\s*[)\\]}]`, "i");
+  const withGroup = piece.replace(group, "");
+  if (withGroup !== piece) return withGroup;
+  const bare = new RegExp(`(?:\\s*[,;:]\\s*|\\s+[-–—]\\s+|\\s+)?<?${esc}>?[.,;:]?`, "i");
+  return piece.replace(bare, "");
+}
+
+/** Tidying left by a removed link: doubled spaces, " ,", "()" and the like. */
+function tidyAfterLinkRemoval(s: string): string {
+  return s
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/([([])\s+/g, "$1")
+    .replace(/\s+(\)|\])/g, "$1")
+    .replace(/\s+,/g, ",");
+}
+
+/**
+ * Drop a link in PROSE that names a page this turn never opened (CR-41 follow-up, room
+ * 14364/14365: D and F each wrote `5:24 a.m. ET (https://www.kitco.com/charts/gold)`
+ * about a page none of the three turns read — the same decorative citation as a
+ * `Source:` line, one line up).
+ *
+ * Narrow on purpose, because prose links are also navigation:
+ *   - only a turn that READ something has a standard to judge by; with no read page and
+ *     no owner link, this does nothing (the figure guard has already spoken);
+ *   - a link is earned when this turn read that page, when the person gave it, or when it
+ *     points at our own surface — `/buzzy/library` and a document link are the product
+ *     handing work back, not a claim about the world;
+ *   - a link is judged only in a sentence that also states a figure. "Full report:
+ *     https://…" carries no number, so it vouches for nothing and is left alone;
+ *   - the page's identity is the pageKey, so `?id=2` does not stand on a read `?id=1`.
+ */
+function stripUnreadInlineLinks(text: string, opts: LiveFigureOptions): string {
+  const read = new Set((opts.readPages ?? []).filter((p) => p && p.url).map((p) => pageKey(p.url)));
+  const owner = new Set((opts.ownerUrls ?? []).map((u) => pageKey(u)));
+  if (!read.size && !owner.size) return text; // nothing was opened this turn: no read set to judge
+  const earned = (u: string) => read.has(pageKey(u)) || owner.has(pageKey(u)) || isOwnSurface(u);
+  let changed = false;
+  const out = String(text || "")
+    .split(/(\n+)/)
+    .map((line, k) => {
+      if (k % 2 === 1) return line;
+      const pieces = splitSentences(line);
+      for (let j = 0; j < pieces.length; j += 2) {
+        const piece = pieces[j] ?? "";
+        if (!piece.trim()) continue;
+        // A figure is what a link vouches for. No figure, no claim to police.
+        if (!new RegExp(FIGURE_TOKEN.source, "i").test(piece)) continue;
+        const unearned = urlsIn(piece).filter((u) => !earned(u));
+        if (!unearned.length) continue;
+        let next = piece;
+        for (const url of unearned) next = removeInlineLink(next, url);
+        if (next !== piece) {
+          pieces[j] = tidyAfterLinkRemoval(next);
+          changed = true;
+        }
+      }
+      return pieces.join("");
+    })
+    .join("");
+  return changed ? out : text;
 }
 
 /** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
@@ -808,7 +924,10 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   if (!used && !edited) {
     if (!readPages.length) return body;
     const settledOnly = dropUnreadCitationLines(body, readPages, opts.ownerUrls);
-    return settledOnly.trim() === "" ? body : settledOnly;
+    if (settledOnly.trim() === "") return body;
+    // …and a link in the prose is a citation too (room 14364: D/F's kitco link inside
+    // the sentence), judged by the same read set and the same pageKey.
+    return stripUnreadInlineLinks(settledOnly, opts);
   }
   const cleaned = out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   // The claim is gone; a citation line naming a page whose body never stated the reply's
@@ -819,5 +938,8 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   );
   const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose, opts.ownerUrls);
   // Never hand back an empty reply: the turn's own echo guard asks for prose.
-  return settled.trim() === "" ? refusal : settled;
+  if (settled.trim() === "") return refusal;
+  // D/F's shape end to end: the claim was rewritten, and the prose link that vouched
+  // for it names a page this turn never opened. Same read set, same pageKey.
+  return stripUnreadInlineLinks(settled, opts);
 }
