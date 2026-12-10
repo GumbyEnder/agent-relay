@@ -156,7 +156,8 @@ ok("two fingers are caught before the board's own pointer handling, and take bac
   // Every drag goes through follow(), so it can be taken back; no drag listens on its own.
   const raw = source.match(/\.addEventListener\("pointermove", (?!function \(e\) \{\s*if \(!fingers)[a-z]+\)/g) || [];
   eq(raw, ['.addEventListener("pointermove", mv)'], "only follow() itself adds a drag's pointermove:");
-  eq((source.match(/follow\((n|canvas|cv), e\.pointerId,/g) || []).length, 8, "eight drags (line, move, connect, resize, pan, box, area, stroke):");
+  // The right button's drag (2026-12-07: it moves the board, Miro's way) is the ninth.
+  eq((source.match(/follow\((n|canvas|cv), e\.pointerId,/g) || []).length, 9, "nine drags (line, move, connect, resize, pan, right-button pan, box, area, stroke):");
 });
 
 ok("BeeZilla's own new steps don't pull the view away while the person zooms", () => {

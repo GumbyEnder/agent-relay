@@ -123,7 +123,7 @@ const cardBox = (sel) => page.locator(sel).first().boundingBox();
 
 // ── A. add a node and connect nodes ───────────────────────────────────────
 console.log("\nA. Adding and connecting nodes");
-await page.locator('.wb-tool[data-tool="note"]').click();             // takes up Note and opens the Text panel
+await page.locator('.wb-tool[data-group="chat"]').click();            // opens the Chat and writing panel
 await page.locator('.wb-fly-item[data-tool="note"]').click();         // choosing closes the panel so the board click lands clear of it
 await page.mouse.click(canvasBox.x + 220, canvasBox.y + 140);
 await page.waitForSelector(".wb-editor");
