@@ -412,6 +412,26 @@ const DETAIL_PATTERNS: RegExp[] = [
 
 const BASE_P: Record<Size, number> = { small: 0.1, medium: 0.25, large: 0.45 };
 
+// ── "Did they already say the things we would ask?" (CR-55) ───────────
+/** Money, however it is written: $380, 380 dollars, 380.00 EUR, 45 cents. */
+const MONEY_NAMED = /(?:[$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|pounds?|euros?|cents?)\b)/i;
+/** A time the work is about: "30 days late", "by Friday", "last month", "12/01". */
+const WHEN_NAMED =
+  /\b(?:\d+\s*(?:days?|weeks?|months?|years?|hours?|business days?)|today|tomorrow|yesterday|tonight|this (?:week|month|quarter|year)|last (?:week|month|quarter|year)|next (?:week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b/i;
+/** The thing it is about, by its own reference: "invoice 1042", "order #88", "policy P-7". */
+const REFERENCE_NAMED =
+  /\b(?:invoice|order|account|case|ticket|quote|reference|ref|po|purchase order|policy|matter|job|file|contract|subscription|booking|shipment)\s*(?:#|no\.?|number|num\.?)?\s*[a-z-]*\d[\w-]*/i;
+
+/**
+ * The three facts an interview asks for on a piece of customer-facing work: who
+ * or what it is about (a reference), how much, and when. A request that names all
+ * three has nothing left to clarify — the questions would be theatre.
+ */
+export function namesTheFactsAnInterviewAsks(message: string): boolean {
+  const m = String(message || "");
+  return MONEY_NAMED.test(m) && WHEN_NAMED.test(m) && REFERENCE_NAMED.test(m);
+}
+
 /** Capitalised words that are not the first of a sentence: names of places, brands, people. */
 function properNouns(message: string): number {
   let n = 0;
@@ -541,6 +561,17 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   if (details) {
     p *= Math.pow(0.8, details);
     why.push(`${details} concrete detail${details === 1 ? "" : "s"}`);
+  }
+  // CR-55: a request that already names the facts an interview would dig out is
+  // not worth stopping for. "Draft a polite payment reminder to a customer 30
+  // days late on invoice 1042 for 380 dollars" names the reference, the amount
+  // and the lateness — and still offered "a few questions before I start, or
+  // just go for it?", because the money made it critical
+  // (0.128 × 4 min × 10 = 5.12 > 3). Those three facts are exactly what the
+  // questions would ask, so they halve P(misread).
+  if (namesTheFactsAnInterviewAsks(m)) {
+    p *= 0.5;
+    why.push("names the facts the questions would ask");
   }
   const words = m.split(/\s+/).filter(Boolean).length;
   if (words > 40) p *= 0.8;
