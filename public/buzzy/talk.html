@@ -3288,13 +3288,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var dl = doc.downloadUrl.indexOf("/api/") === 0 ? doc.downloadUrl : esc(doc.downloadUrl);
       var lib = doc.libraryUrl && doc.libraryUrl.indexOf("/buzzy/") === 0 ? doc.libraryUrl : null;
+      // CR-52: an infographic's downloadUrl is its artifact PAGE (that is where the
+      // picture is editable and where SVG/PDF/PNG live), so the link OPENS rather
+      // than downloads. A `download` attribute on an HTML page does nothing but
+      // promise a file that the click does not deliver.
+      var opens = String(doc.contentType || "") === "image/svg+xml";
       return '<div class="file-card">' +
         '<span class="file-icon">' + icon + "</span>" +
         '<span class="file-meta">' +
           '<span class="file-name">' + esc(name) + "</span>" +
           '<span class="file-sub">Saved to your Library' + size + "</span>" +
         "</span>" +
-        '<a href="' + esc(dl) + '" download>Download</a>' +
+        '<a href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
     // BZ-14 does not stop at the nav: this card link used to carry a blank
     // target, so "Open in Library" on a file made its own tab and left the
     // conversation (and the mic) behind in the old one. nav.js soft-navigates any

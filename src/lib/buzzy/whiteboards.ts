@@ -347,6 +347,57 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
   return { ok: true, state, bytes, cards: cards.length, titles: titlesOf(cards) };
 }
 
+/**
+ * Put one card on a board without disturbing the owner's layout.
+ *
+ * Written for "Put on the board" on an artifact page (CR-52), where pressing the
+ * button twice must refresh one card, not stack copies. Two traps live here:
+ *
+ *  - A card whose id is already on the board keeps its x and y. The first version
+ *    removed the old card and re-placed the new one at the bottom, so a second press
+ *    dragged a card the owner had positioned back down the board.
+ *  - The stored view/viewSet is carried through. cleanWhiteboard() drops viewSet
+ *    unless it is handed back, and whiteboard.js re-fits the board whenever the
+ *    saved copy has cards but no viewSet — which would throw away the owner's pan
+ *    and zoom the next time the board loads.
+ *
+ * `at` is the caller's explicit position; it still wins over the card's own x/y so a
+ * caller that knows where the card belongs can say so.
+ */
+export function placeCard(raw: unknown, card: WhiteboardCard, at?: { x?: unknown; y?: unknown }): CleanBoard | Refusal {
+  const state = (raw && typeof raw === "object" && !Array.isArray(raw)
+    ? raw
+    : { v: 2, cards: [], links: [], view: { x: 0, y: 0, z: 1 } }) as Record<string, unknown>;
+  const existing = Array.isArray(state.cards) ? (state.cards as unknown[]) : [];
+  const idOf = (c: unknown) => (c && typeof c === "object" && !Array.isArray(c) ? String((c as Record<string, unknown>).id ?? "") : "");
+  const keep = existing.find((c) => idOf(c) === String(card.id)) as Record<string, unknown> | undefined;
+  const cards = existing.filter((c) => idOf(c) !== String(card.id)) as Record<string, unknown>[];
+  let bottom = 80;
+  for (const c of cards) {
+    const y = Number(c.y ?? 0);
+    const ch = Number(c.h ?? 0);
+    bottom = Math.max(bottom, y + ch + 60);
+  }
+  const givenX = Number(at?.x);
+  const givenY = Number(at?.y);
+  const keptX = Number(keep?.x);
+  const keptY = Number(keep?.y);
+  cards.push({
+    ...card,
+    x: Number.isFinite(givenX) ? givenX : Number.isFinite(keptX) ? keptX : 80,
+    y: Number.isFinite(givenY) ? givenY : Number.isFinite(keptY) ? keptY : bottom,
+  });
+  return cleanWhiteboard({
+    v: 2,
+    cards,
+    links: state.links ?? [],
+    view: state.view ?? { x: 0, y: 0, z: 1 },
+    // Carried, not invented: a board that never set its view must not claim one now,
+    // because that is what tells whiteboard.js not to re-fit.
+    viewSet: state.viewSet === true,
+  });
+}
+
 function iso(v: unknown): string {
   return v ? new Date(String(v)).toISOString() : "";
 }

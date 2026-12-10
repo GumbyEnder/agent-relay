@@ -107,6 +107,8 @@
     "test:schedule-anchor-http": "node scripts/test-schedule-anchor-http.mjs",
     "test:tools": "npx tsx scripts/test-tool-registry.ts && npx tsx scripts/test-webpage-routing.ts && npx tsx scripts/test-voice-tools.ts && npx tsx scripts/test-reply-guards.ts && npx tsx scripts/test-file-intent.ts",
     "test:video": "npx tsx scripts/test-video-intent.ts && npx tsx scripts/test-video-client.ts",
+    "test:infographic": "npx tsx scripts/test-infographic.ts",
+    "probe:infographic": "node scripts/probe-infographic.mjs",
     "test:mode-colors": "node scripts/test-mode-colors.mjs",
     "pretest:mode-colors": "node scripts/test-one-style.mjs && node scripts/test-memory-recents.mjs",
     "test:one-mode": "npx tsx scripts/test-one-mode.ts",
