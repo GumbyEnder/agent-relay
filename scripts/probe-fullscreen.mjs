@@ -19,7 +19,12 @@
  *   - the choice is in localStorage as bz_fullscreen_<page>,
  *   - a reload restores it as CSS mode (no gesture, so no native request),
  *   - Esc leaves, and the chrome comes back,
- *   - a soft hop to another page drops full screen, and the stored choice survives.
+ *   - a soft hop to another page drops full screen, and the stored choice survives,
+ *   - on phone widths the page keeps its own tools above the canvas and never locks or
+ *     pans sideways (the PR #683 hold), and
+ *   - entering FROM A SCROLLED POSITION starts the reader at the top of the page — the
+ *     signed-in QA of 10 Dec 2026 entered from the editor on a phone and was left under
+ *     the sticky toolbar with the palette off screen and the canvas gone.
  *
  * A second context runs with requestFullscreen removed, so the CSS-only path (the
  * one iOS Safari takes) gets Esc exercised for real.
@@ -389,6 +394,83 @@ for (const name of ["orchestrate", "sketch"]) {
     const back = await reveal(page, "[data-bz-fullscreen-toggle]");
     check(tag + ": the way out is still on screen", back && back.onScreen && back.h > 0, JSON.stringify(back));
     await page.screenshot({ path: join(SHOTS, "phone-" + name + "-" + width + ".png") });
+    check(tag + ": no page errors", errors.length === 0, errors.join(" | "));
+    await ctx.close();
+  }
+}
+
+/* ── 5. entering from a scrolled position — the phone QA of 10 Dec 2026 ─────── */
+/**
+ * Signed-in QA (buzzygrok, 10 Dec 2026) entered full screen FROM THE EDITOR on a phone:
+ * scroll down to the editor, tap Full screen. The page kept its scroll — Orchestrate's
+ * sticky toolbar (296px tall at 360 wide) pinned over the node palette, the palette top
+ * sat at y -38 above the viewport, and at 360 the canvas was gone with only the Mermaid
+ * output on screen. Desktop passed because there the body is locked to the window; a
+ * phone stacks the page taller than the screen and the document scrolls, so the position
+ * carried over. Every section above enters from scrollY 0 — which is how this reached
+ * live QA. These are the QA's steps: load at the phone width (360x780 as reported),
+ * scroll to the editor, press the toggle, measure. Full screen must start the reader at
+ * the top of the page, where the page's own tools and canvas are.
+ */
+const ENTRY_READ = () => {
+  const vp = (el) => {
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height) };
+  };
+  const disp = (el) => (el ? getComputedStyle(el).display : "absent");
+  return {
+    cls: document.documentElement.className,
+    header: disp(document.querySelector("header.bz-chrome-head")),
+    head: disp(document.getElementById("bzHead")),
+    scrollY: Math.round(window.scrollY),
+    innerH: window.innerHeight,
+    bar: vp(document.querySelector(".orch-bar")),
+    palette: vp(document.getElementById("palette")),
+    canvasWrap: vp(document.getElementById("canvasWrap")),
+    board: vp(document.getElementById("board")),
+    outputPane: vp(document.getElementById("outputPane")),
+  };
+};
+
+for (const name of ["orchestrate", "sketch"]) {
+  for (const width of [360, 390, 430]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const tag = name + "@" + width + " enter-from-editor";
+    console.log("\n" + name + " " + width + "x780 — full screen entered from the editor (phone QA)");
+
+    await page.goto(BASE + "/buzzy/" + name, { waitUntil: "networkidle" });
+    await page.waitForSelector("[data-bz-fullscreen-toggle]", { timeout: 10000 });
+    // Orchestrate's own landing loop re-pins the page to the toolbar for 2.5s after
+    // load and fights a programmatic scroll; a person's thumb ends it on the first
+    // touch, so end it here the same way before moving the page.
+    await page.evaluate(() => window.dispatchEvent(new Event("touchstart", { bubbles: true })));
+    await settle(page, 200);
+    // The QA's scroll: down to the editor, away from the top. Orchestrate's editor is
+    // the output pane under the canvas; Sketch's lower half is the Create bar's row.
+    const landed = await reveal(page, name === "orchestrate" ? "#outputPane" : "#create");
+    await settle(page, 300);
+    const pre = await page.evaluate(ENTRY_READ);
+    check(tag + ": the page really is scrolled when full screen is pressed", pre.scrollY > 0 && !!landed && landed.onScreen, "scrollY=" + pre.scrollY + " landed=" + JSON.stringify(landed));
+
+    await page.click("[data-bz-fullscreen-toggle]");
+    await settle(page, 600);
+    const s = await page.evaluate(ENTRY_READ);
+    await page.screenshot({ path: join(SHOTS, "enter-from-editor-" + name + "-" + width + ".png") });
+
+    check(tag + ": ENTER class is on and the site chrome is hidden", s.cls.indexOf("bz-focus") >= 0 && s.header === "none" && s.head === "none", "class=" + s.cls + " header=" + s.header + " head=" + s.head);
+    check(tag + ": ENTER the page starts at its top, not where the reader was", s.scrollY === 0, "scrollY=" + s.scrollY + " (was " + pre.scrollY + ")");
+    if (name === "orchestrate") {
+      check(tag + ": ENTER the node palette is on screen, not above it", s.palette && s.palette.top >= -1 && s.palette.bottom > 0, JSON.stringify(s.palette));
+      check(tag + ": ENTER the sticky toolbar does not cover the palette", s.bar && s.palette && s.bar.bottom <= s.palette.top + 2, "bar=" + JSON.stringify(s.bar) + " palette=" + JSON.stringify(s.palette));
+      check(tag + ": ENTER the canvas is on screen, not gone", s.canvasWrap && s.canvasWrap.top < s.innerH && s.canvasWrap.bottom > 0, JSON.stringify(s.canvasWrap) + " innerH=" + s.innerH);
+      check(tag + ": ENTER the output pane stays below, reachable by scrolling", s.outputPane && s.outputPane.top >= 0, JSON.stringify(s.outputPane));
+    } else {
+      check(tag + ": ENTER the drawing canvas is on screen", s.board && s.board.top < s.innerH && s.board.bottom > 0 && s.board.h >= 200, JSON.stringify(s.board) + " innerH=" + s.innerH);
+    }
     check(tag + ": no page errors", errors.length === 0, errors.join(" | "));
     await ctx.close();
   }

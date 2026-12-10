@@ -10,11 +10,13 @@
  *     requestFullscreen that can accept or refuse like a real browser. So the module's
  *     own code is what proves toggle, exit and persistence — not a copy of it.
  *
- *     Covered: enter/exit by button, Esc leaving CSS-only full screen, the browser's own
- *     exit (Esc in native full screen) taking the class with it, the choice remembered
- *     and restored before the first paint, a soft hop to a page without the toggle
- *     dropping the class while keeping the stored choice, and a resize being dispatched
- *     so the canvases re-measure (a class change fires no window resize by itself).
+ *     Covered: enter/exit by button, entering bringing the page to its top (a phone
+ *     that enters from mid-page used to stay there under the sticky bar), Esc leaving
+ *     CSS-only full screen, the browser's own exit (Esc in native full screen) taking
+ *     the class with it, the choice remembered and restored before the first paint, a
+ *     soft hop to a page without the toggle dropping the class while keeping the stored
+ *     choice, and a resize being dispatched so the canvases re-measure (a class change
+ *     fires no window resize by itself).
  *
  *  2. WIRING (deliberately brittle source witness, like test-sketch-load-gate). The
  *     pages must carry the marker, the head script and the button, and the marker must
@@ -104,6 +106,7 @@ function env(opts = {}) {
     return Promise.resolve();
   };
 
+  const scrolls = [];
   const win = {
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -114,6 +117,7 @@ function env(opts = {}) {
     fire(type, ev) { (winListeners[type] || []).forEach((fn) => fn(ev || {})); },
     dispatchEvent(ev) { dispatched.push(ev && ev.type); return true; },
     requestAnimationFrame() { return 0; },
+    scrollTo(x, y) { scrolls.push([x, y]); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
   };
   const sandbox = {
@@ -127,7 +131,7 @@ function env(opts = {}) {
   sandbox.window.location = sandbox.location;
   vm.createContext(sandbox);
   vm.runInContext(MODULE, sandbox);
-  return { sandbox, win, doc, root, button, classes, store, dispatched, calls, api: win.BeeZillaFullscreen };
+  return { sandbox, win, doc, root, button, classes, store, dispatched, calls, scrolls, api: win.BeeZillaFullscreen };
 }
 
 const ESPref = (name) => "bz_fullscreen_" + name;
@@ -149,6 +153,12 @@ console.log("full screen logic — public/buzzy/fullscreen.js");
   check("ENTER: aria-pressed is true", e.button.getAttribute("aria-pressed") === "true");
   check("ENTER: <html> says which mode is carrying it", e.root.getAttribute("data-bz-fs") === "api", e.root.getAttribute("data-bz-fs"));
   check("ENTER: a resize is dispatched so the canvas re-measures", e.dispatched.filter((t) => t === "resize").length >= 1, String(e.dispatched));
+  // A phone stacks the page's tools above the canvas and the document is the only
+  // scroller, so entering from mid-page used to leave the reader under the sticky bar
+  // with the palette off screen (signed-in QA, 10 Dec 2026). Full screen starts at the
+  // page's top; on desktop the body is locked and the document does not scroll, so the
+  // same call is a no-op there.
+  check("ENTER: the page is brought to its top (a phone starts on the workspace)", e.scrolls.some((s) => s[0] === 0 && s[1] === 0), JSON.stringify(e.scrolls));
   check("ENTER: bz:fullscreen is announced", e.dispatched.includes("bz:fullscreen"));
 
   e.doc.fire("click", { target: e.button, preventDefault() {} });

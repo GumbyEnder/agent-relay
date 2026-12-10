@@ -142,6 +142,25 @@
     } catch (e) { /* old browsers */ }
   }
 
+  /** Bring the workspace to the top of the screen as full screen engages.
+   *
+   *  A phone STACKS the page's own tools above the canvas (Orchestrate's toolbar and
+   *  palette strip, Sketch's tool rows), so the page is taller than the screen by design
+   *  and the document is the only scroller — full screen hides the SITE chrome but does
+   *  not lock the page (nav.js keeps it that way). Entering from mid-page left the reader
+   *  there: Orchestrate's sticky toolbar pinned to the top of the window and covered the
+   *  node palette, and at 360 the canvas scrolled out of sight entirely with only the
+   *  Mermaid output on screen (signed-in QA, 10 Dec 2026, 360/390/430 — palette top at
+   *  y -38, the 296px bar over the canvas). Full screen means the page IS the screen, so
+   *  it starts at the page's top, where the person's own tools and canvas are.
+   *
+   *  On desktop focus mode locks the body to the window and the document does not scroll,
+   *  so this is a no-op there; the pages' own landing loops (orchestrate's openOnEditor)
+   *  abort on the pointerdown of the very tap that enters, so nothing fights this. */
+  function bringWorkspaceToTop() {
+    try { window.scrollTo(0, 0); } catch (e) { /* old browsers */ }
+  }
+
   function enter() {
     var name = pageName();
     if (!name) return;
@@ -150,6 +169,7 @@
     paintButton();
     requestNative();
     relayout();
+    bringWorkspaceToTop();
     notify();
   }
 
