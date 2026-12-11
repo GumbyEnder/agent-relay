@@ -395,5 +395,9 @@ export default defineEventHandler(async (event) => {
   // it may be kept and shown again without asking.
   if (containsDeviceCode) res.headers.set("referrer-policy", "no-referrer");
   if (signInPage || name === "device") res.headers.set("cache-control", "no-store");
+  if (name === "device") {
+    res.headers.set("x-frame-options", "DENY");
+    res.headers.set("content-security-policy", "frame-ancestors 'none'");
+  }
   return res;
 });

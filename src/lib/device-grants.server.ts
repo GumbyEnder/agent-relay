@@ -126,10 +126,11 @@ export async function pollDeviceCode(deviceCode: unknown): Promise<
 export async function listDeviceGrants(userId: string) {
   const sql = await getSql();
   return sql<Pick<DeviceDetails, "client_name" | "client_host" | "created_at"> & {
-    id: string; credential_last_used_at: Date | null;
+    id: string; status: "approved" | "redeemed"; credential_last_used_at: Date | null;
   }>`
-    SELECT id, client_name, client_host, created_at, credential_last_used_at
-    FROM device_grants WHERE user_id = ${userId} AND status = 'redeemed'
+    SELECT id, status, client_name, client_host, created_at, credential_last_used_at
+    FROM device_grants WHERE user_id = ${userId}
+      AND (status = 'redeemed' OR (status = 'approved' AND expires_at > now()))
     ORDER BY created_at DESC, id
   `;
 }
@@ -138,7 +139,7 @@ export async function revokeDeviceGrant(id: string, userId: string): Promise<boo
   const sql = await getSql();
   const rows = await sql`
     UPDATE device_grants SET status = 'revoked', revoked_at = now(), credential_hash = NULL
-    WHERE id = ${id} AND user_id = ${userId} AND status = 'redeemed'
+    WHERE id = ${id} AND user_id = ${userId} AND status IN ('approved', 'redeemed')
     RETURNING id
   `;
   return rows.length > 0;

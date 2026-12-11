@@ -12,7 +12,9 @@ import { getSessionUserFromHeaders } from "./auth/verify.server";
 import { getEntitlement, inferenceEndpoint, mintInferenceToken, type TokenScope } from "./buzzy/public";
 
 const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    status, headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
 
 export interface CapabilityResponse {
   ok: boolean;

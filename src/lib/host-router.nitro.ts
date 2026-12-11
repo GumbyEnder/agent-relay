@@ -16,7 +16,7 @@
  * exists because a routing bug lands on a page a customer is looking at, and the
  * old version could only be tested by deploying it.
  */
-import { defineEventHandler, getRequestURL, sendRedirect, setResponseStatus } from "h3";
+import { defineEventHandler, getRequestURL, sendRedirect, setResponseHeader, setResponseStatus } from "h3";
 import type { H3Event } from "h3";
 import { CONSUMER_ORIGIN, isConsumerHost } from "./product-hosts";
 import { decideSurface, moveEnabled, surfaceFromEnv } from "./product-surface";
@@ -32,6 +32,15 @@ function requestHost(event: H3Event): string {
 export default defineEventHandler((event) => {
   const url = getRequestURL(event);
   const host = requestHost(event);
+
+  // Nitro decodes public asset paths before lookup. Protect the raw HTML too,
+  // including escaped spellings that bypass the extensionless page handler.
+  let assetPath = url.pathname.replace(/\/+$/, "");
+  try { assetPath = decodeURI(assetPath); } catch { /* Leave malformed paths to the router. */ }
+  if (assetPath === "/buzzy/device.html") {
+    setResponseHeader(event, "x-frame-options", "DENY");
+    setResponseHeader(event, "content-security-policy", "frame-ancestors 'none'");
+  }
 
   const decision = decideSurface({
     surface: surfaceFromEnv(),

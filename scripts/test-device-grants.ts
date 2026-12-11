@@ -25,6 +25,8 @@ const { handleAuthRequest } = await import("../src/lib/auth/server");
 const { latestDevMailFor } = await import("../src/lib/mailer");
 const { getPglite, getSql } = await import("../src/lib/db");
 const { verifyInferenceToken } = await import("../src/lib/buzzy/public");
+const { default: pages } = await import("../src/lib/buzzy/pages.nitro");
+const { default: hostRouter } = await import("../src/lib/host-router.nitro");
 const { decideSurface, isConsumerPath } = await import("../src/lib/product-surface");
 const { default: device } = await import("../src/lib/device-grants.nitro");
 const { default: inference } = await import("../src/lib/inference-token.nitro");
@@ -33,10 +35,12 @@ const { default: search } = await import("../src/lib/search-token.nitro");
 
 const origin = process.env.BETTER_AUTH_URL;
 const app = new H3();
+app.use(hostRouter);
 app.all("/api/device/**", device);
 app.post("/api/inference-token", inference);
 app.post("/api/search-token", search);
 app.post("/api/music-token", music);
+app.all("/buzzy/**", pages);
 const sql = await getSql();
 
 async function signIn(email: string) {
@@ -60,7 +64,7 @@ async function ask(path: string, body?: object, headers: Record<string, string> 
     headers: { "content-type": "application/json", ...headers },
     body: body && JSON.stringify(body),
   }));
-  assert.equal(res.headers.get("cache-control"), path.startsWith("/api/device/") ? "no-store" : null);
+  assert.equal(res.headers.get("cache-control"), "no-store");
   return { status: res.status, data: await res.json() };
 }
 const call = (path: string, body?: object, headers?: Record<string, string>) =>
@@ -92,6 +96,28 @@ assert.equal(code.data.verification_uri, origin + "/buzzy/device");
 assert.equal(code.data.verification_uri_complete, origin + "/buzzy/device?code=" + user_code);
 assert.equal(code.data.expires_in, 600);
 assert.equal(code.data.interval, 5);
+const approvalPage = await app.fetch(new Request(code.data.verification_uri_complete, { headers: owner }));
+assert.equal(approvalPage.status, 200);
+assert.equal(approvalPage.headers.get("x-frame-options"), "DENY");
+assert.equal(approvalPage.headers.get("content-security-policy"), "frame-ancestors 'none'");
+assert.match(await approvalPage.text(), /<input id="device-confirm" type="checkbox"/);
+const head = await app.fetch(new Request(code.data.verification_uri, { method: "HEAD" }));
+assert.equal(head.status, 200);
+assert.equal(head.headers.get("x-frame-options"), "DENY");
+assert.equal(head.headers.get("content-security-policy"), "frame-ancestors 'none'");
+const download = await app.fetch(new Request(origin + "/buzzy/download", { method: "HEAD" }));
+assert.equal(download.status, 200);
+assert.equal(download.headers.get("x-frame-options"), null);
+assert.equal(download.headers.get("content-security-policy"), null);
+// Stand in for Nitro's static asset handler after the real host middleware.
+const assets = new H3().use(hostRouter).get("/**", () => "static asset");
+for (const path of ["/buzzy/device.html", "/buzzy/%64evice.html"]) {
+  const alias = await assets.fetch(new Request(origin + path));
+  assert.equal(alias.status, 200);
+  assert.equal(alias.headers.get("x-frame-options"), "DENY");
+  assert.equal(alias.headers.get("content-security-policy"), "frame-ancestors 'none'");
+}
+console.log("  ok   approval page denies framing on GET, HEAD, and static aliases, with Download headers unchanged");
 assert.equal((await issue("198.51.100.7", {
   "x-forwarded-proto": "https", "x-forwarded-host": "beezilla.net",
 })).data.verification_uri, "https://beezilla.net/buzzy/device");
@@ -142,8 +168,9 @@ assert.ok(!JSON.stringify(stored).includes(credential));
 assert.deepEqual((await call("grants", undefined, other)).data, { grants: [] });
 const listed = (await call("grants", undefined, owner)).data.grants;
 assert.equal(listed.length, 1);
-assert.deepEqual(Object.keys(listed[0]).sort(), ["client_host", "client_name", "created_at", "credential_last_used_at", "id"]);
+assert.deepEqual(Object.keys(listed[0]).sort(), ["client_host", "client_name", "created_at", "credential_last_used_at", "id", "status"]);
 assert.equal(listed[0].id, grant_id);
+assert.equal(listed[0].status, "redeemed");
 assert.equal(listed[0].credential_last_used_at, null);
 console.log("  ok   pending, backoff, same-origin approval, ownership, and concurrent one-time redemption with hashed storage");
 
@@ -152,6 +179,7 @@ const mint = () => call("mint", { scopes: requested }, { authorization: "Bearer 
 const minted = await mint();
 assert.equal(minted.status, 200);
 assert.deepEqual(minted.data.account, redeemed.data.account);
+assert.equal((await ask("/api/inference-token", {})).status, 401);
 for (const scope of requested) {
   const legacy = await ask("/api/" + scope + "-token", {}, owner);
   assert.equal(legacy.status, 200);
@@ -191,7 +219,7 @@ assert.deepEqual(await mint(), { status: 401, data: { ok: false, code: "device_r
 assert.deepEqual(await call("mint", { scopes: requested }, { authorization: "Bearer bzd_" + "A".repeat(43) }),
   { status: 401, data: { ok: false, code: "device_revoked" } });
 assert.deepEqual((await call("grants", undefined, owner)).data, { grants: [] });
-console.log("  ok   existing token contracts and gateway verification, per-scope failures, last-used throttle, owner-only revocation");
+console.log("  ok   no-store token responses, gateway verification, per-scope failures, last-used throttle, owner-only revocation");
 
 const disconnectCode = await issue("198.51.100.9");
 assert.equal(disconnectCode.status, 200);
@@ -213,6 +241,20 @@ assert.equal(disconnected.status, "revoked");
 assert.ok(disconnected.revoked_at);
 assert.equal(disconnected.credential_hash, null);
 console.log("  ok   bearer-only disconnect clears the credential, rejects repeat disconnects, and prevents minting");
+
+const withdrawal = await issue("198.51.100.10");
+assert.equal(withdrawal.status, 200);
+assert.equal((await approving(withdrawal.data.user_code, owner)).status, 200);
+const waiting = (await call("grants", undefined, owner)).data.grants;
+assert.equal(waiting.length, 1);
+assert.equal(waiting[0].status, "approved");
+assert.equal(waiting[0].credential_last_used_at, null);
+assert.deepEqual((await call("grants", undefined, other)).data, { grants: [] });
+assert.equal((await call("revoke", { id: waiting[0].id }, other)).status, 404);
+assert.equal((await call("revoke", { id: waiting[0].id }, owner)).status, 200);
+assert.deepEqual(await poll(withdrawal.data.device_code), { status: 400, data: { error: "expired_token" } });
+assert.deepEqual((await call("grants", undefined, owner)).data, { grants: [] });
+console.log("  ok   the owner can list and withdraw an approved grant before the server redeems it");
 
 const expired = (await issue()).data;
 await sql`UPDATE device_grants SET expires_at = now() - interval '1 second' WHERE user_code = ${expired.user_code}`;
@@ -250,7 +292,9 @@ assert.equal(decideSurface({
   surface: "buzzy", host: "beezilla.net", pathname: "/api/device/mint", method: "POST", search: "",
   moveEnabled: true, consumerOrigin: "https://beezilla.net", isConsumerHost: true,
 }).kind, "allow");
-await (await getPglite()).exec(readFileSync(new URL("../migrations/rollback/0092_device_grants.down.sql", import.meta.url), "utf8"));
+const pg = await getPglite();
+await pg.exec(readFileSync(new URL("../migrations/rollback/0092_device_grants.down.sql", import.meta.url), "utf8"));
 assert.equal((await sql`SELECT to_regclass('device_grants')::text AS table_name`)[0].table_name, null);
+await pg.close();
 console.log("  ok   consumer routing and migration rollback");
 console.log("device grants: ok");

@@ -21,6 +21,8 @@
     button { cursor:pointer; background:#242424; color:#fff; border:1px solid #666; }
     button:disabled { opacity:.6; cursor:default; }
     .primary { color:var(--bz-accent-ink, #111); border-color:var(--bz-accent, #FFC107); background:var(--bz-accent, #FFC107); font-weight:700; }
+    .confirm { display:flex; align-items:center; gap:.5rem; min-height:44px; margin:.5rem 0; cursor:pointer; }
+    .confirm input { width:1rem; height:1rem; min-height:0; }
     a, .warning { color:var(--bz-accent, #FFC107); }
     dt { color:#BABABA; font-size:.875rem; }
     dd { margin:0 0 .4rem; overflow-wrap:anywhere; unicode-bidi:plaintext; }
@@ -69,6 +71,10 @@
         <dl id="device-details"></dl>
         <p class="warning">Approve only a code you started yourself on your own server. Check that the code shown here matches the code on your server.</p>
         <p>This server will be able to use BeeZilla on your account until you revoke access.</p>
+        <label class="confirm" id="device-confirm-label" hidden>
+          <input id="device-confirm" type="checkbox" />
+          I checked the server details and the code.
+        </label>
         <div class="row">
           <button type="button" class="primary" id="device-approve">Approve</button>
           <button type="button" id="device-deny">Don't approve</button>
@@ -92,11 +98,13 @@
       const status = document.getElementById("device-status");
       const approve = document.getElementById("device-approve");
       const deny = document.getElementById("device-deny");
+      const confirmation = document.getElementById("device-confirm");
       const serverStatus = document.getElementById("device-server-status");
       const grantsList = document.getElementById("device-grants");
       const startCode = new URLSearchParams(location.search).get("code") || "";
       let reviewedCode = "";
       input.value = startCode.slice(0, 9);
+      document.getElementById("device-confirm-label").hidden = !startCode;
 
       function message(el, text, error = false) {
         el.textContent = text;
@@ -141,6 +149,8 @@
         message(status, "Checking code…");
         reviewedCode = "";
         review.hidden = true;
+        confirmation.checked = false;
+        approve.hidden = Boolean(startCode);
         const code = input.value.trim();
         input.disabled = form.querySelector("button").disabled = true;
         try {
@@ -169,8 +179,8 @@
       }
 
       async function decide(allowed) {
-        if (!reviewedCode) return;
-        input.disabled = form.querySelector("button").disabled = approve.disabled = deny.disabled = true;
+        if (!reviewedCode || (allowed && approve.hidden)) return;
+        input.disabled = form.querySelector("button").disabled = approve.disabled = deny.disabled = confirmation.disabled = true;
         try {
           const result = await api("approve", { user_code: reviewedCode, approve: allowed });
           if (result.status === 401) return showSignIn();
@@ -184,10 +194,13 @@
           message(status, allowed
             ? "Done — you can close this tab; your server is connecting."
             : "Request declined.");
+          if (allowed) {
+            void loadGrants().catch(() => message(serverStatus, "Could not refresh your servers. Reload to see the latest list.", true));
+          }
         } catch {
           message(status, "Could not save your answer. Try again.", true);
         } finally {
-          input.disabled = form.querySelector("button").disabled = approve.disabled = deny.disabled = false;
+          input.disabled = form.querySelector("button").disabled = approve.disabled = deny.disabled = confirmation.disabled = false;
         }
       }
 
@@ -232,11 +245,26 @@
           row.append(heading, revoke);
           const info = document.createElement("dl");
           detail(info, "Host", grant.client_host);
-          detail(info, "Last used", grant.credential_last_used_at ? date(grant.credential_last_used_at) : "Never");
+          if (grant.status === "approved") {
+            detail(info, "Status", "Waiting for the server");
+          } else {
+            detail(info, "Last used", grant.credential_last_used_at ? date(grant.credential_last_used_at) : "Never");
+          }
           detail(info, "Created", date(grant.created_at));
           server.append(row, info);
           grantsList.append(server);
         }
+      }
+
+      async function loadGrants() {
+        const result = await api("grants");
+        if (result.status === 401) {
+          showSignIn();
+          return false;
+        }
+        if (!result.ok) throw new Error("Could not load servers");
+        displayGrants(result.data.grants);
+        return true;
       }
 
       form.addEventListener("submit", (event) => {
@@ -248,15 +276,14 @@
         review.hidden = true;
         message(status, "");
       });
+      confirmation.addEventListener("change", () => { approve.hidden = !confirmation.checked; });
       approve.addEventListener("click", () => void decide(true));
       deny.addEventListener("click", () => void decide(false));
 
-      api("grants").then((result) => {
-        if (result.status === 401) return showSignIn();
-        if (!result.ok) throw new Error("Could not load servers");
+      loadGrants().then((signedIn) => {
+        if (!signedIn) return;
         form.hidden = false;
         document.getElementById("device-servers").hidden = false;
-        displayGrants(result.data.grants);
         message(status, "");
         if (input.value) void lookup();
       }).catch(() => message(status, "Could not load this page. Reload to try again.", true));
