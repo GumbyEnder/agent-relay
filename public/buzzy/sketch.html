@@ -204,15 +204,36 @@
      else, so its controls lay out as the direct children of the toolbar they
      always were; #toolSheetBtn is display:none until this mode. */
   #toolSheet { display: contents; }
+  /* #705 follow-up (room 15244): the tool strip wraps the tool BUTTONS only, so
+     the More toggle can sit beside the scroller instead of inside it. Like
+     #toolSheet, it is display:contents everywhere except phone full screen, so
+     outside that mode the tools lay out as direct children of the toolbar,
+     exactly as they always did. */
+  #toolStrip { display: contents; }
   #toolSheetBtn { display: none; }
   @media (max-width: 640px) {
-    html.bz-focus #toolbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
-                             scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-    html.bz-focus #toolbar::-webkit-scrollbar { display: none; }
+    /* #705 follow-up (room 15244): the STRIP is the scroller and the More toggle
+       sits beside it, outside the scrolling content — never inside it. The first
+       cut pinned the toggle with position:sticky inside the toolbar, but
+       shapes.js stamps every clipped control with an inline
+       `position: relative !important` (it needs a positioned ancestor for its
+       outline overlay), and an inline !important beats any stylesheet rule: the
+       sticky never applied, and More sat at x≈942 of the 1040px scroll content —
+       off screen at every phone width on entry, with no hint that size, colour
+       and zoom were behind it (buzzygrok's signed-in QA, more-button-check.json).
+       A sibling of the scroller cannot be scrolled away, whatever inline styles
+       say, so no positioning fight is needed. The gear (#bzDock) is display:none
+       in focus mode (nav.js), so the CR-13 right padding that reserves its
+       column is reclaimed here for the row. */
+    html.bz-focus #toolbar { flex-wrap: nowrap; padding-right: 0.85rem; }
+    html.bz-focus #toolStrip { display: flex; align-items: center; gap: 0.3rem;
+                               flex: 1 1 auto; min-width: 0;
+                               flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+                               scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    html.bz-focus #toolStrip::-webkit-scrollbar { display: none; }
     html.bz-focus #toolbar .tool { flex: none; }
-    /* The toggle rides the end of the row: tools swipe under it, it never swipes away. */
     html.bz-focus #toolSheetBtn { display: inline-flex; align-items: center; justify-content: center;
-                                   position: sticky; right: 0; z-index: 2; flex: none;
+                                   flex: none;
                                    background: #111; border-left: 1px solid var(--bz-line); }
     html.bz-focus #toolSheet { display: none; }
     /* Open: a bottom sheet over the board, capped at half the screen, scrolling inside. */
@@ -314,6 +335,11 @@
 </header>
 
 <div id="toolbar">
+  <!-- #705 follow-up (room 15244): the tool buttons live in their own swipable
+       strip so the More toggle can sit OUTSIDE it, at the end of the row.
+       Outside phone full screen the strip is display:contents and the tools lay
+       out exactly as direct children of the toolbar, as they always did. -->
+  <div id="toolStrip">
   <button class="tool on" data-tool="select" title="Select / move a mark (S)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-select"/></svg></span></button>
   <button class="tool" data-tool="selrect" title="Rectangle select (M)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-selrect"/></svg></span></button>
   <button class="tool" data-tool="selfree" title="Free-form select (N)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-selfree"/></svg></span></button>
@@ -337,6 +363,7 @@
   <button class="tool" data-tool="text" title="Text — click to place a text box (T)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-text"/></svg></span></button>
   <button class="tool" data-tool="zoom" title="Zoom (Z) — click to zoom in, Alt-click out"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-zoom"/></svg></span></button>
   <button class="tool" data-tool="pan" title="Pan (H) — drag the board"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-pan"/></svg></span></button>
+  </div><!-- /#toolStrip -->
   <!-- #705: on a phone in full screen everything below this button folds behind the
        toggle into a bottom sheet over the board, and the tool buttons above become one
        swipeable row. Everywhere else the wrapper is display:contents and the button is
