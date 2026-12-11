@@ -5176,12 +5176,29 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (suggestion) response.expertSuggestion = suggestion;
   }
 
+  // A calendar turn derives a file FROM the approved job — it is not a new
+  // draft of it (room 15403): the .ics lives on its own …_calendar row and the
+  // job's draft, artifact and approval survive the turn untouched, so the
+  // review panel must stay shut over it too. Computed HERE, above the gate, so
+  // the panel rule and the job-save rule below read the SAME predicate and
+  // cannot drift apart. A compound turn that ALSO rendered a real document is
+  // a draft turn after all and keeps the panel.
+  const calTurnNoDraft =
+    calendarDatesAsk &&
+    (calStaged ||
+      (renderedDocText === null && renderedDocument === null && !renderedInfographic && !renderedAudio && !renderedImage));
   // Draft only on a turn that actually delivers: see deliversThisTurn above
   // (a confirming turn on a full brief, an explicit ask, a render, a revision).
   // An audio-only turn delivers media, so it skips the draft/approval path
   // entirely — the player in the reply IS the deliverable.
   if (deliversThisTurn && !audioOnly) {
-    response.draft = true;
+    // A calendar turn delivers its .ics card, not a draft: no panel. (room
+    // 15403: talk.html opens the review on data.draft alone.)
+    if (!calTurnNoDraft) response.draft = true;
+    // response.done is left alone: no client reads it for the panel — the
+    // browser's only other `done` reads are the 3D/video pollers (talk.html
+    // followQuietly) and the stream reader itself — so it stays true on every
+    // delivering turn, calendar turns included.
     response.done = true;
     // Multi-step review (component #8): deterministic approval-time checks,
     // rendered by the client as the "I checked" lines.
@@ -5274,21 +5291,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             : slotValues.challenge && slotValues.challenge !== "skipped"
               ? slotValues.challenge
               : message;
-    // Review (room 15364): a calendar turn derives a file FROM the approved job —
-    // it is not a new draft of it. The .ics lives on its own …_calendar row
-    // (materialized below); the job's draft, artifact and approval must survive
-    // the turn untouched — whether the tool staged the calendar or refused
-    // because the work states no dates (a file-shaped ask like "export the due
-    // dates as a calendar file" still opens the draft gate, and the old patch
-    // would have rewritten approved:false over an approved job). So such a turn
+    // Review (room 15364), now room 15403: the SAME hoisted calTurnNoDraft that
+    // kept the panel shut above drives the job-save rule here — a calendar turn
     // merges an empty patch (the || below changes nothing) and rides the
     // 'In progress' status case, which keeps whatever status the job already had
-    // instead of demoting it to "Draft ready". A compound turn that ALSO rendered
-    // a real document is a draft turn after all and takes the normal path.
-    const calTurnNoDraft =
-      calendarDatesAsk &&
-      (calStaged ||
-        (renderedDocText === null && renderedDocument === null && !renderedInfographic && !renderedAudio && !renderedImage));
+    // instead of demoting it to "Draft ready". The .ics lives on its own
+    // …_calendar row (materialized below); the job's draft, artifact and approval
+    // survive the turn untouched — whether the tool staged the calendar or
+    // refused because the work states no dates (a file-shaped ask like "export
+    // the due dates as a calendar file" is the same shape: the old patch would
+    // have rewritten approved:false over an approved job). A compound turn that
+    // ALSO rendered a real document is a draft turn after all and takes the
+    // normal path.
     const jobStatus = calTurnNoDraft
       ? "In progress"
       : renderedDocument || renderedInfographic
