@@ -169,6 +169,14 @@ await page.evaluate(async () => {
   const scene = (...objs) => { const s = new THREE.Scene(); objs.forEach((o) => s.add(o)); return s; };
 
   await keep("panel", scene(mesh(plane(2, 2, 32, 32), std({ map: tex("#c00000", "#00a000"), roughness: 0.8 }), "panel")));
+  // BZ052: independent base and finish pictures on four parts (eight edit groups).
+  {
+    const panels = [-1.8, -0.6, 0.6, 1.8].map((x, i) => {
+      const finish = tex("rgb(0,200,50)", "rgb(0,200,100)");
+      return mesh(plane(1, 2, 8, 16), std({ map: tex("#c00000", "#00a000"), roughnessMap: finish, metalnessMap: finish, roughness: 1, metalness: 1 }), `memory${i}`, x);
+    });
+    await keep("manyTextures", scene(...panels));
+  }
   // Two panels, one behind the other, nothing in common but where they stand.
   await keep("twoPanels", scene(mesh(plane(2, 2, 8, 8), std({ color: 0x8899aa }), "front"), mesh(plane(2, 2, 8, 8), std({ color: 0xaa9988 }), "back", 0, 0, -0.05)));
   // A panel whose picture is solid black (it used to stay black whatever colour it was asked for).
@@ -449,6 +457,8 @@ await page.evaluate(async () => {
       },
       repaint: async ({ crop, instruction }) => {
         window.__repaints.push(instruction);
+        if (o.failRepaint) throw new Error("BZ052 repaint failure");
+        if (o.cancelRepaint) window.__h.close(true);
         const i = new Image(); i.src = crop; await i.decode();
         const c = document.createElement("canvas"); c.width = i.width; c.height = i.height;
         const k = c.getContext("2d"); k.fillStyle = o.repaintColour || "#ff00ff"; k.fillRect(0, 0, c.width, c.height);
@@ -1289,6 +1299,69 @@ await section("BZ051.", async () => {
         (await page.evaluate(() => window.__repaints.length)) === 1 && !!(await page.evaluate(() => window.__placed)), J(result));
     } finally {
       await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+      await close();
+    }
+  }
+});
+// BZ052. Decoded edit buffers must belong to only one texture group at a time.
+await section("BZ052.", async () => {
+  for (const mode of ["local", "mixed", "quota", "prepare", "encode", "repaint", "retry", "cancel"]) {
+    await open("manyTextures", { allowanceLeft: mode === "quota" ? 0 : 10, failSave: mode === "retry" ? 1 : 0, failRepaint: mode === "repaint", cancelRepaint: mode === "cancel" });
+    await page.evaluate((mode) => {
+      for (const x of [-1.8, -0.6, 0.6, 1.8]) {
+        window.__h.paintWorld(x, 0.5, 0, "red", 0.4);
+        window.__h.paintWorld(x, -0.5, 0, "blue", 0.4);
+      }
+      window.__h.ask("red", mode === "local" || mode === "encode" ? "make it black" : "add rust stains");
+      window.__h.ask("blue", "make it matte");
+      const copies = [];
+      let peak = 0;
+      const nativeDraw = CanvasRenderingContext2D.prototype.drawImage;
+      const nativeBlob = HTMLCanvasElement.prototype.toBlob;
+      const live = () => copies.filter((c) => c.width && c.height).length;
+      CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+        const result = nativeDraw.call(this, image, ...args);
+        // GLTFLoader decodes the source textures as ImageBitmaps. Observe the actual
+        // working canvases, keeping references so this check never relies on GC timing.
+        if (image instanceof ImageBitmap && !copies.includes(this.canvas)) {
+          copies.push(this.canvas); peak = Math.max(peak, live());
+          if (mode === "prepare") throw new Error("BZ052 preparation failure");
+        }
+        return result;
+      };
+      if (mode === "encode") HTMLCanvasElement.prototype.toBlob = function () { throw new Error("BZ052 encoder failure"); };
+      window.__memoryStats = () => ({ copies: copies.length, peak, live: live() });
+      window.__stopMemoryWatch = () => {
+        CanvasRenderingContext2D.prototype.drawImage = nativeDraw;
+        HTMLCanvasElement.prototype.toBlob = nativeBlob;
+        // Also free the old implementation's retained canvases after a failing check.
+        copies.forEach((c) => { c.width = c.height = 0; });
+      };
+    }, mode);
+    try {
+      await apply();
+      const stats = await page.evaluate(() => window.__memoryStats());
+      console.log(`BZ052 ${mode} buffers: ${J(stats)}`);
+      check(`BZ052. ${mode}: at most one decoded texture copy is live, with none retained after Apply`,
+        stats.copies > 0 && stats.peak <= 1 && stats.live === 0, J(stats));
+      if (mode === "local" || mode === "mixed") {
+        const d = await desc();
+        check(`BZ052. ${mode}: all eight texture edits are saved and original pictures are unchanged`, d.images === 16 &&
+          await page.evaluate(() => Array.from({ length: 8 }, (_, i) => JSON.stringify(window.__imageBytes(window.__bytes.manyTextures, i)) === JSON.stringify(window.__imageBytes(window.__model(), i))).every(Boolean)), J(d));
+        if (SHOTS && mode === "mixed") await page.screenshot({ path: path.join(SHOTS, "bz052-many-textures-saved.png") });
+      } else if (mode === "quota") {
+        check("BZ052. quota refusal makes no repaint or save and keeps the paint", (await page.evaluate(() => window.__repaints.length)) === 0 && (await page.evaluate(() => window.__saveCalls)) === 0 && (await state()).dirty);
+      } else if (mode === "prepare" || mode === "encode" || mode === "repaint") {
+        check(`BZ052. ${mode} failure keeps the paint and reports the error`, (await state()).dirty && /BZ052 .* failure/.test(await statusText()));
+      } else if (mode === "cancel") {
+        check("BZ052. closing during repaint cancels without saving", (await state()).closed && (await page.evaluate(() => window.__saveCalls)) === 0);
+      } else if (mode === "retry") {
+        await apply();
+        const retried = await page.evaluate(() => ({ ...window.__memoryStats(), repaints: window.__repaints.length, placed: !!window.__placed }));
+        check("BZ052. a retry releases its buffers and reuses all four paid repaints", retried.peak === 1 && retried.live === 0 && retried.repaints === 4 && retried.placed, J(retried));
+      }
+    } finally {
+      await page.evaluate(() => { window.__stopMemoryWatch(); delete window.__memoryStats; delete window.__stopMemoryWatch; });
       await close();
     }
   }

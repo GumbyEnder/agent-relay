@@ -1191,14 +1191,13 @@ export async function open(opts) {
       const regionsDone = painted.map((r) => ({ region: r, words: String(asks[r.id]).trim(), kind: readInstruction(asks[r.id]).kind }));
       if (opts.canPlace) { const why = opts.canPlace(1 + regionsDone.length * 2); if (why) throw new Refusal(why); }
       const views = snapshots(regionsDone.map((d) => d.region));      // the painted areas as they are now
-      // Everything that needs no picture maker first (the copies of the textures and their masks), so that what
-      // the Library can keep and what the allowance covers are known BEFORE the first paid call.
+      // Check every texture before the first paid call, processing one group's decoded
+      // pixels at a time. Keep only encoded local edits and repaint keys for the preflight.
       say("Getting the changes ready…");
-      for (const g of planned.groups) { guard(); prepareGroup(g); }
       if (repaintGroups.length) {
         const estimate = await build(planned, true);
         if (estimate > SAVE_LIMIT) throw new Refusal(`The changed model could need up to ${(Math.ceil(estimate / 1048576 * 100) / 100).toFixed(2)} MB, and the Library keeps files up to ${mb(SAVE_LIMIT)} MB, so this repaint could not be saved safely. Nothing has been asked of the picture maker. Change fewer areas, or use a smaller texture or model.`);
-        const uncached = repaintGroups.filter((g) => !repaintCache.has(g.work.piece.key)).length;
+        const uncached = repaintGroups.filter((g) => !repaintCache.has(g.pieceKey)).length;
         if (uncached) await allowanceFor(uncached);
       }
       guard();
@@ -1363,8 +1362,9 @@ export async function open(opts) {
         }
       }
     }
-    if (!any) return null;
+    if (!any) { c.width = c.height = 0; return null; }
     const d = k.getImageData(0, 0, w, hgt).data;
+    c.width = c.height = 0;
     const m = new Uint8ClampedArray(w * hgt);
     for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] ? 255 : 0;
     return m;
@@ -1387,15 +1387,28 @@ export async function open(opts) {
     const img = g.map.image;
     const { w, h: hgt } = sizeOf(img);
     const c = document.createElement("canvas");
-    c.width = w; c.height = hgt;
-    c.getContext("2d").drawImage(img, 0, 0);
-    const mask = new Uint8ClampedArray(w * hgt);
-    for (const e of g.edits) {
-      const m = textureMask(e.part, e.faces, g.role === "mr" ? e.mr.map : e.base.map, w, hgt);
-      if (m) for (let i = 0; i < m.length; i++) if (m[i] > mask[i]) mask[i] = m[i];
+    g.work = { c, mask: null, w, hgt, piece: null };
+    try {
+      c.width = w; c.height = hgt;
+      c.getContext("2d").drawImage(img, 0, 0);
+      const mask = new Uint8ClampedArray(w * hgt);
+      g.work.mask = mask;
+      for (const e of g.edits) {
+        const m = textureMask(e.part, e.faces, g.role === "mr" ? e.mr.map : e.base.map, w, hgt);
+        if (m) for (let i = 0; i < m.length; i++) if (m[i] > mask[i]) mask[i] = m[i];
+      }
+      if (!mask.some((v) => v)) throw new Error("the painted faces do not cover any of the texture");
+      if (g.op === "repaint") g.work.piece = repaintPiece(g, c, mask);
+    } catch (e) {
+      releaseGroup(g);
+      throw e;
     }
-    if (!mask.some((v) => v)) throw new Error("the painted faces do not cover any of the texture");
-    g.work = { c, mask, w, hgt, piece: g.op === "repaint" ? repaintPiece(g, c, mask) : null };
+  }
+  /** Release the canvas backing store now, and drop the mask and crop pictures. */
+  function releaseGroup(g) {
+    if (!g.work) return;
+    g.work.c.width = g.work.c.height = 0;
+    g.work = null;
   }
   /** The piece of the texture around the paint, with its mask, as pictures to send; and the name that identifies it. */
   function repaintPiece(g, c, mask) {
@@ -1416,21 +1429,26 @@ export async function open(opts) {
       mimg.data[o] = mimg.data[o + 1] = mimg.data[o + 2] = v; mimg.data[o + 3] = 255;
     }
     mctx.putImageData(mimg, 0, 0);
-    const cropUrl = crop.toDataURL("image/png"), maskUrl = mk.toDataURL("image/png");
-    const key = [g.words, g.image, x0, y0, cw, ch, cropUrl.length, maskUrl.length, cropUrl.slice(-64), maskUrl.slice(-64)].join("|");
-    return { x0, y0, cw, ch, cropUrl, maskUrl, key };
+    try {
+      const cropUrl = crop.toDataURL("image/png"), maskUrl = mk.toDataURL("image/png");
+      const key = [g.words, g.image, x0, y0, cw, ch, cropUrl.length, maskUrl.length, cropUrl.slice(-64), maskUrl.slice(-64)].join("|");
+      return { x0, y0, cw, ch, cropUrl, maskUrl, key };
+    } finally { crop.width = crop.height = mk.width = mk.height = 0; }
   }
-  /** One group's copy of its texture with the change made in the painted pixels only, as encoded bytes (prepareGroup first). */
+  /** Prepare and encode one texture at a time, releasing decoded pixels even on failure or cancellation. */
   async function finishGroup(g) {
     if (g.encoded) return g.encoded;
-    const { c, mask, w, hgt } = g.work;
-    const k = c.getContext("2d");
-    if (g.op === "recolour" || g.op === "rough" || g.op === "metal") {
-      const px = k.getImageData(0, 0, w, hgt);
-      if (g.op === "recolour") recolourPixels(px.data, mask, g.hex); else fillChannel(px.data, mask, g.channel, 255);
-      k.putImageData(px, 0, 0);
-    } else await repaintInto(g);
-    return g.encoded = await encodeCanvas(c, mimeOf(g), g.op === "repaint" ? textureByteLimit(w, hgt) : Infinity);
+    try {
+      prepareGroup(g);
+      const { c, mask, w, hgt } = g.work;
+      const k = c.getContext("2d");
+      if (g.op === "recolour" || g.op === "rough" || g.op === "metal") {
+        const px = k.getImageData(0, 0, w, hgt);
+        if (g.op === "recolour") recolourPixels(px.data, mask, g.hex); else fillChannel(px.data, mask, g.channel, 255);
+        k.putImageData(px, 0, 0);
+      } else await repaintInto(g);
+      return g.encoded = await encodeCanvas(c, mimeOf(g), g.op === "repaint" ? textureByteLimit(w, hgt) : Infinity);
+    } finally { releaseGroup(g); }
   }
   /** Only the painted pixels of the picture maker's repaint go back into the texture. */
   async function repaintInto(g) {
@@ -1448,8 +1466,11 @@ export async function open(opts) {
     guard();
     const back = await loadImage(url);
     const tmp = document.createElement("canvas"); tmp.width = cw; tmp.height = ch;
-    tmp.getContext("2d").drawImage(back, 0, 0, cw, ch);
-    const fresh = tmp.getContext("2d").getImageData(0, 0, cw, ch).data;
+    let fresh;
+    try {
+      tmp.getContext("2d").drawImage(back, 0, 0, cw, ch);
+      fresh = tmp.getContext("2d").getImageData(0, 0, cw, ch).data;
+    } finally { tmp.width = tmp.height = 0; }
     const k = c.getContext("2d");
     const img = k.getImageData(x0, y0, cw, ch);
     for (let yy = 0; yy < ch; yy++) for (let xx = 0; xx < cw; xx++) {
@@ -1472,10 +1493,17 @@ export async function open(opts) {
       // Local maps have their final bytes now. A repaint reserves a content-independent
       // ceiling: finishGroup's encoder falls back to a stored PNG if native encoding exceeds it.
       const reserve = preflight && g.op === "repaint";
+      if (reserve) {
+        try {
+          prepareGroup(g);
+          g.pieceKey = g.work.piece.key;
+        } finally { releaseGroup(g); }
+      }
       const made = reserve ? { mime: mimeOf(g) } : await finishGroup(g);
       guard();
       const name = `${g.role === "mr" ? "finish" : "texture"} (${g.region.key} area)`;
-      g.imageIndex = reserve ? patch.reserveImage(textureByteLimit(g.work.w, g.work.hgt), made.mime, name) : patch.addImage(made.bytes, made.mime, name);
+      const { w, h } = sizeOf(g.map.image);
+      g.imageIndex = reserve ? patch.reserveImage(textureByteLimit(w, h), made.mime, name) : patch.addImage(made.bytes, made.mime, name);
       g.textures = new Map();
     }
     const retex = (g, info) => {
