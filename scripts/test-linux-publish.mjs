@@ -185,7 +185,9 @@ async function fixture(t) {
     const url = new URL(req.url, "http://localhost");
     requests.push({ method: req.method, path: url.pathname, noCache: url.searchParams.get("noCache") });
     const [status, headers, body] = serveFeed(req.method, url, controls, (name) => readFileSync(join(dist, name)));
-    res.writeHead(status, headers).end(body);
+    // Node 26's fetch takes about 0.9 s to reuse an idle keep-alive socket, which
+    // these short verify budgets would read as a slow feed. Close each connection.
+    res.writeHead(status, { ...headers, connection: "close" }).end(body);
   });
   let preload = [];
   let feed;
@@ -363,7 +365,7 @@ test("uploads manifest last, retains identical installer, and prunes one stale f
   f.state.omitViewDigests = true;
   f.setStale(2);
   const result = await f.publish();
-  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.code, 0, result.stderr + result.stdout);
   assert.deepEqual(uploaded(result, tag), [[...f.files.map((file) => file.name), "install.sh", "SHA256SUMS"], ["linux.json"]]);
   assert.deepEqual(uploaded(result, channel), [[...f.files.map((file) => file.name), "SHA256SUMS"], ["linux.json"]]);
   const deletes = result.writes.filter(({ args }) => args[1] === "delete-asset");

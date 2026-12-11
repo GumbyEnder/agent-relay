@@ -364,7 +364,7 @@ Systemd runs BeeZilla as the unprivileged `beezilla` user. The unit permits writ
 
 The planned registry image is `ghcr.io/gumbyender/beezilla`. It will be available once a release workflow publishes it. Until then, build the image with Docker or Podman. The [Containerfile](container/Containerfile) uses an AlmaLinux 9 minimal base and supports amd64 and arm64. It verifies the release tarball using `SHA256SUMS`. The image runs as UID and GID 10001.
 
-From the repository checkout, first place the release tarball and its `SHA256SUMS` in `dist-linux/`. This command asks which version you downloaded and builds the matching local image. Change `engine=docker` to `engine=podman` for Podman.
+From the repository checkout, first place the release tarball and its `SHA256SUMS` in `dist-linux/`. This command asks which version you downloaded and builds the matching local image. Change `engine=docker` to `engine=podman` for Podman. With Podman the command builds in Docker image format, because Podman's default format drops the image's health check.
 
 ```sh
 (
@@ -381,7 +381,9 @@ From the repository checkout, first place the release tarball and its `SHA256SUM
   context=$(mktemp -d)
   trap 'rm -r "$context"' EXIT
   cp linux/container/Containerfile "dist-linux/$archive" dist-linux/SHA256SUMS "$context/"
-  "$engine" build --file "$context/Containerfile" \
+  format=
+  [ "$engine" = podman ] && format=--format=docker
+  "$engine" build ${format:+"$format"} --file "$context/Containerfile" \
     --build-arg "BEEZILLA_VERSION=$version" \
     --build-arg "BEEZILLA_TARBALL=$archive" \
     -t localhost/beezilla:local "$context"

@@ -7,8 +7,9 @@ import {
   readSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createGunzip } from "node:zlib";
 import { prepareLinuxApp } from "../linux/dist.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -114,6 +115,140 @@ function archiveReader(path, format, temp) {
   return reader;
 }
 
+// Reads tar headers (ustar, pax and GNU long names) straight from the gzip stream, so
+// every entry and every extended-header keyword is seen without unpacking the payload.
+async function tarSummary(path) {
+  const entries = [];
+  const keywords = new Set();
+  let carry = Buffer.alloc(0);
+  let skip = 0;
+  let meta = null;
+  let overrides = {};
+  let ended = false;
+  const text = (block, start, length) => block.toString("utf8", start, start + length).replace(/\0[\s\S]*$/, "");
+  const number = (block, start, length) => {
+    if (block[start] & 0x80) {
+      let value = 0;
+      for (let i = start + 1; i < start + length; i++) value = value * 256 + block[i];
+      return value;
+    }
+    return parseInt(text(block, start, length).trim() || "0", 8);
+  };
+  const applyMeta = ({ type, data }) => {
+    if (type === "L" || type === "K") {
+      overrides[type === "L" ? "path" : "linkpath"] = data.toString("utf8").replace(/\0[\s\S]*$/, "");
+      return;
+    }
+    for (let offset = 0; offset < data.length;) {
+      const space = data.indexOf(0x20, offset);
+      const length = space < 0 ? 0 : Number(data.toString("latin1", offset, space));
+      if (!length) break;
+      const record = data.toString("utf8", space + 1, offset + length - 1);
+      const key = record.slice(0, record.indexOf("="));
+      const value = record.slice(key.length + 1);
+      keywords.add(key);
+      // A pax size replaces the header's size field for the next entry.
+      if (type === "x" && (key === "path" || key === "linkpath")) overrides[key] = value;
+      if (type === "x" && key === "size") overrides.size = Number(value);
+      offset += length;
+    }
+  };
+  for await (const chunk of createReadStream(path).pipe(createGunzip())) {
+    const data = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+    let at = 0;
+    while (!ended) {
+      if (skip) {
+        const step = Math.min(skip, data.length - at);
+        at += step;
+        skip -= step;
+        if (skip) break;
+      } else if (meta) {
+        const step = Math.min(meta.data.length - meta.read, data.length - at);
+        data.copy(meta.data, meta.read, at, at + step);
+        meta.read += step;
+        at += step;
+        if (meta.read < meta.data.length) break;
+        applyMeta(meta);
+        skip = (512 - (meta.data.length % 512)) % 512;
+        meta = null;
+      } else {
+        if (data.length - at < 512) break;
+        const block = data.subarray(at, at + 512);
+        at += 512;
+        if (block.every((byte) => byte === 0)) {
+          ended = true;
+          break;
+        }
+        const type = String.fromCharCode(block[156] || 0x30);
+        const size = type === "x" || type === "g" || type === "L" || type === "K"
+          ? number(block, 124, 12) : overrides.size ?? number(block, 124, 12);
+        assert.ok(Number.isSafeInteger(size) && size >= 0, `${path} has an unreadable tar size field.`);
+        if ("xgLK".includes(type)) {
+          meta = { type, read: 0, data: Buffer.alloc(size) };
+          continue;
+        }
+        const prefix = block.toString("latin1", 257, 263) === "ustar\0" ? text(block, 345, 155) : "";
+        const name = (overrides.path ?? (prefix ? prefix + "/" : "") + text(block, 0, 100)).replace(/^(\.\/)+/, "");
+        entries.push({ name, type, target: type === "2" ? overrides.linkpath ?? text(block, 157, 100) : undefined });
+        overrides = {};
+        // Only regular files carry data; links and directories may not.
+        skip = type === "0" || type === "7" ? Math.ceil(size / 512) * 512 : 0;
+      }
+    }
+    carry = data.subarray(at);
+    if (ended) break;
+  }
+  assert.ok(ended, `${path} ended before its end-of-archive marker.`);
+  return { entries, keywords };
+}
+
+// The same rules as install.sh's validate_tarball: relative targets whose ".." steps
+// all come first and never climb to the archive's top directory.
+function installerAcceptsLink(name, target) {
+  // GNU tar's escaped C-locale listing turns anything but printable ASCII into a
+  // backslash sequence, and the installer splits each link record on " -> ".
+  if (target.startsWith("/") || /[^\x20-\x7e]|\\/.test(target) || !name.includes("/")) return false;
+  if (name.includes(" -> ") || target.includes(" -> ")) return false;
+  let depth = name.split("/").length - 1;
+  let seenChild = false;
+  for (const part of target.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") seenChild = true;
+    else if (seenChild || --depth < 1) return false;
+  }
+  return true;
+}
+
+// Follows links at every step like realpath(3), as validate_tree_links does after
+// unpacking; null for a missing component, a loop, or a climb above the archive.
+function resolveInArchive(start, byName, directories) {
+  const out = [];
+  let pending = start.split("/");
+  let hops = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (!out.length) return null;
+      out.pop();
+      continue;
+    }
+    out.push(part);
+    const here = out.join("/");
+    const entry = byName.get(here);
+    if (!entry && !directories.has(here)) return null;
+    if (entry?.type === "2") {
+      if (++hops > 40) return null;
+      out.pop();
+      pending = [...entry.target.split("/"), ...pending];
+    } else if (pending.length && entry && entry.type !== "5") {
+      // More path after it, even a bare trailing "/", needs a directory.
+      return null;
+    }
+  }
+  return out.join("/");
+}
+
 async function sha256(path) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -156,6 +291,30 @@ async function checkArchive(temp, path, arch, format) {
   if (format === "tar") {
     for (const name of ["install.sh", "README.md"]) assert.ok(members.has(root + name), `${path} is missing ${name}.`);
     assert.equal(await extractText("install.sh"), readFileSync(join(ROOT, "linux/install.sh"), "utf8"), `${path} has a stale installer.`);
+    // install.sh refuses unsafe names, entry types other than files, directories and
+    // links, and links that leave the archive, loop, or point at nothing.
+    const { entries, keywords } = await tarSummary(path);
+    const clean = (name) => name.split("/").filter((part) => part && part !== ".").join("/");
+    const byName = new Map(entries.map((entry) => [clean(entry.name), entry]));
+    const directories = new Set();
+    for (const { name } of entries) {
+      const parts = clean(name).split("/");
+      for (let i = 1; i < parts.length; i++) directories.add(parts.slice(0, i).join("/"));
+    }
+    for (const { name, type, target } of entries) {
+      assert.ok(name && !name.startsWith("/") && !/[^\x20-\x7e]|\\/.test(name) && !/(^|\/)\.\.(\/|$)/.test(name),
+        `${path} has an unsafe entry name ${JSON.stringify(name)}.`);
+      assert.ok(["0", "5", "2"].includes(type), `${path} has ${name} of tar type ${JSON.stringify(type)}; install.sh accepts only files, directories and links.`);
+      if (type !== "2") continue;
+      assert.ok(installerAcceptsLink(name, target), `${path} links ${name} to ${target}; install.sh would refuse it.`);
+      const resolved = resolveInArchive(name, byName, directories);
+      assert.ok(resolved?.startsWith(root) && byName.get(resolved)?.type !== "2",
+        `${path} links ${name} to ${target}, which does not resolve to a file inside the archive.`);
+    }
+    assert.ok(byName.get(root + "usr/bin/beezilla")?.type === "2", `${path} has no usr/bin/beezilla link.`);
+    // GNU tar warns once per file about keywords it does not know, such as macOS xattrs.
+    const foreign = [...keywords].filter((key) => /^(?:LIBARCHIVE\.|SCHILY\.(?:xattr|acl)\.)/.test(key));
+    assert.deepEqual(foreign, [], `${path} carries file metadata GNU tar warns about on every file.`);
   }
 }
 

@@ -231,7 +231,9 @@ function stageSystemFiles(root, opt) {
   installFile(join(ROOT, "LICENSE"), join(root, "usr/share/doc/beezilla/LICENSE"), 0o644);
   installFile(join(opt, "node/LICENSE"), join(root, "usr/share/licenses/beezilla/NODE-LICENSE"), 0o644);
   mkdirSync(join(root, "usr/bin"), { recursive: true });
-  symlinkSync("/opt/beezilla/bin/beezilla", join(root, "usr/bin/beezilla"));
+  // Relative, so the tarball stays self-contained: install.sh refuses any link that
+  // leaves its input, and a tree unpacked at / still reaches the launcher.
+  symlinkSync("../../opt/beezilla/bin/beezilla", join(root, "usr/bin/beezilla"));
 }
 
 async function stage(arches, reuseStage) {
@@ -328,7 +330,9 @@ function tarball(root, output, top, temp) {
   const owner = versionInfo.includes("GNU tar")
     ? ["--owner=0", "--group=0"]
     : ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root"];
-  run("tar", [...owner, "-czf", output, "-C", temp, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  // macOS tags staged files with com.apple.provenance. Without --no-xattrs, GNU tar
+  // prints "Ignoring unknown extended header keyword" for every file it unpacks.
+  run("tar", [...owner, "--no-xattrs", "-czf", output, "-C", temp, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
   remove(dir);
 }
 
