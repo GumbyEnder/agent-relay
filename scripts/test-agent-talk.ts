@@ -1012,11 +1012,11 @@ const model = http.createServer((req, res) => {
 
   await ok("the export quotes conversation lines and is absent for an empty account", async () => {
     await hv.keepExchange(sql,"hexp",{from:A,to:hv.BEEZILLA,question:"Which day, exactly?",answer:'Friday.\n\nAnd "maybe" Monday.',sessionId:"sess_export"});
-    const zip = await JSZip.loadAsync((await buildExportBundle(sql,"hexp")).bytes);
+    const zip = await JSZip.loadAsync(await new Response((await buildExportBundle(sql,"hexp")).stream).arrayBuffer());
     const csv = await zip.file("zilla_talk.csv")!.async("string");
     eq(csv.split("\n")[0], "time,conversation,from,to,kind,text");
     truthy(csv.includes('"Which day, exactly?"') && csv.includes('And ""maybe"" Monday."'), csv);
-    eq((await JSZip.loadAsync((await buildExportBundle(sql,"nobody-at-all")).bytes)).file("zilla_talk.csv"), null);
+    eq((await JSZip.loadAsync(await new Response((await buildExportBundle(sql,"nobody-at-all")).stream).arrayBuffer())).file("zilla_talk.csv"), null);
   });
   await ok("account deletion removes only that person's exchange rows", async () => {
     truthy(/WHERE user_id = \$1/.test(DELETION_STATEMENTS.buzzy_hive_messages!));

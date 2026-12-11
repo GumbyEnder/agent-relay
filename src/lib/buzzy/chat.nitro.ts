@@ -3100,11 +3100,12 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const bundle = await buildExportBundle(sql, user.id);
-    return new Response(bundle.bytes as unknown as BodyInit, {
+    return new Response(bundle.stream, {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="${bundle.filename}"`,
+        "Cache-Control": "private, no-store",
       },
     });
   }
