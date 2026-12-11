@@ -241,6 +241,58 @@ console.log("\nA .gltf with its data inside");
   ok("text that is not a model says so too", (() => { try { readModel(new TextEncoder().encode("hello")); return false; } catch (e) { return e instanceof GlbError && /not a \.glb or \.gltf/.test(e.message); } })());
 }
 
+console.log("\nMeshopt references survive packing and painting (BZ054)");
+{
+  // A real quad compressed with meshoptimizer 1.3 (MIT, https://github.com/zeux/meshoptimizer).
+  // The fallback and compressed views intentionally live in different buffers. A five-byte
+  // first buffer also makes packing add padding before either referenced buffer.
+  const positions = new Float32Array([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0]);
+  const indices = new Uint16Array([0, 2, 1, 2, 3, 1]);
+  const vertexBytes = new Uint8Array(Buffer.from("oAAAAAE/AAAA////AAAAAQwAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgD8AAAAA", "base64"));
+  const indexBytes = new Uint8Array(Buffer.from("4f4e8AQAdodWZ3iphmWJaJgBaQAA", "base64"));
+  const fallback = new Uint8Array(60);
+  fallback.set(new Uint8Array(positions.buffer)); fallback.set(new Uint8Array(indices.buffer), 48);
+  const compressed = new Uint8Array(60 + indexBytes.length);
+  compressed.set(vertexBytes); compressed.set(indexBytes, 60);
+  const dataUri = (b) => "data:application/octet-stream;base64," + Buffer.from(b).toString("base64");
+  const definition = {
+    asset: { version: "2.0" }, extensionsUsed: ["EXT_meshopt_compression"],
+    buffers: [new Uint8Array([9, 8, 7, 6, 5]), fallback, compressed].map((b) => ({ uri: dataUri(b), byteLength: b.length })),
+    bufferViews: [
+      { buffer: 1, byteLength: 48, extensions: { EXT_meshopt_compression: { buffer: 2, byteLength: vertexBytes.length, byteStride: 12, count: 4, mode: "ATTRIBUTES" } } },
+      { buffer: 1, byteOffset: 48, byteLength: 12, extensions: { EXT_meshopt_compression: { buffer: 2, byteOffset: 60, byteLength: indexBytes.length, byteStride: 2, count: 6, mode: "TRIANGLES", filter: "NONE" } } },
+    ],
+  };
+  for (const kind of ["gltf", "glb"]) {
+    const j = copyOf(definition);
+    if (kind === "glb") delete j.buffers[0].uri;
+    const input = kind === "glb" ? writeGlb(j, new Uint8Array([9, 8, 7, 6, 5])) : new TextEncoder().encode(JSON.stringify(j));
+    const packed = readModel(input);
+    const refs = packed.json.bufferViews.map((v) => v.extensions.EXT_meshopt_compression);
+    ok(`${kind}: compressed references use their own buffer's aligned base, including an omitted offset`,
+      refs[0].buffer === 0 && refs[0].byteOffset === 68 && refs[1].buffer === 0 && refs[1].byteOffset === 128);
+    ok(`${kind}: fallback references are rebased independently`, packed.json.bufferViews[0].buffer === 0 && packed.json.bufferViews[0].byteOffset === 8 && packed.json.bufferViews[1].byteOffset === 56);
+    const patch = new GlbPatch(packed);
+    patch.addIndices([0, 2, 1]); patch.addMaterial({ pbrMetallicRoughness: { roughnessFactor: 0.95 } });
+    const saved = readGlb(patch.bytes());
+    ok(`${kind}: a paint patch preserves both compressed streams byte for byte`, [vertexBytes, indexBytes].every((b, i) => {
+      const ref = saved.json.bufferViews[i].extensions.EXT_meshopt_compression;
+      return ref.buffer === 0 && Buffer.from(saved.bin.subarray(ref.byteOffset, ref.byteOffset + ref.byteLength)).equals(Buffer.from(b));
+    }));
+    ok(`${kind}: codec parameters stay unchanged`, refs.every((ref, i) => same(ref, { ...definition.bufferViews[i].extensions.EXT_meshopt_compression, buffer: 0, byteOffset: i ? 128 : 68 })));
+    ok(`${kind}: reopening the saved model does not rebase a second time`, same(readModel(patch.bytes()).json.bufferViews, saved.json.bufferViews));
+  }
+  // Repacking for an embedded image must also leave already-internal compressed references alone.
+  const internal = copyOf(definition);
+  internal.buffers = [{ byteLength: 0 }];
+  internal.bufferViews.forEach((v, i) => { v.buffer = 0; v.byteOffset = i ? 48 : 0; v.extensions.EXT_meshopt_compression.buffer = 0; v.extensions.EXT_meshopt_compression.byteOffset = i ? 120 : 60; });
+  const bin = new Uint8Array(60 + compressed.length); bin.set(fallback); bin.set(compressed, 60);
+  internal.buffers[0].byteLength = bin.length;
+  internal.images = [{ uri: "data:image/png;base64,AQIDBA==" }];
+  const repacked = readModel(writeGlb(internal, bin));
+  ok("an internal Meshopt buffer keeps its offsets when an embedded image forces repacking", same(repacked.json.bufferViews.slice(0, 2), internal.bufferViews));
+}
+
 console.log("\nNothing is fetched from outside, and nothing in the file is dropped");
 {
   // A GLB whose first buffer is its own binary part can still point a picture, or another buffer, at an address.

@@ -169,6 +169,32 @@ await page.evaluate(async () => {
   const scene = (...objs) => { const s = new THREE.Scene(); objs.forEach((o) => s.add(o)); return s; };
 
   await keep("panel", scene(mesh(plane(2, 2, 32, 32), std({ map: tex("#c00000", "#00a000"), roughness: 0.8 }), "panel")));
+  // BZ054: optional Meshopt with a real fallback, as opened by the painter. These quad
+  // streams were generated with meshoptimizer 1.3 (MIT, https://github.com/zeux/meshoptimizer).
+  // Separate fallback/compressed buffers and a five-byte prefix expose missed rebasing.
+  {
+    await keep("meshoptBase", scene(mesh(plane(2, 2, 1, 1), std({ color: 0x8899aa }), "meshopt")));
+    const g = readGlb(window.__bytes.meshoptBase);
+    const compressed = new Uint8Array(81);
+    compressed.set(Uint8Array.from(atob("oAAAAAE/AAAA////AAAAAQwAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgD8AAAAA"), (c) => c.charCodeAt(0)));
+    compressed.set(Uint8Array.from(atob("4f4e8AQAdodWZ3iphmWJaJgBaQAA"), (c) => c.charCodeAt(0)), 60);
+    const j = JSON.parse(JSON.stringify(g.json));
+    j.extensionsUsed = [...(j.extensionsUsed || []), "EXT_meshopt_compression"];
+    j.bufferViews.forEach((v) => { v.buffer = 1; });
+    const prim = j.meshes[0].primitives[0];
+    j.bufferViews[j.accessors[prim.attributes.POSITION].bufferView].extensions = {
+      EXT_meshopt_compression: { buffer: 2, byteLength: 57, byteStride: 12, count: 4, mode: "ATTRIBUTES" },
+    };
+    j.bufferViews[j.accessors[prim.indices].bufferView].extensions = {
+      EXT_meshopt_compression: { buffer: 2, byteOffset: 60, byteLength: 21, byteStride: 2, count: 6, mode: "TRIANGLES" },
+    };
+    j.buffers = [new Uint8Array([9, 8, 7, 6, 5]), g.bin, compressed].map((b) => ({ byteLength: b.length, uri: "data:application/octet-stream;base64," + b64(b) }));
+    window.__bytes.meshoptGltf = new TextEncoder().encode(JSON.stringify(j));
+    delete j.buffers[0].uri;
+    window.__bytes.meshoptGlb = writeGlb(j, new Uint8Array([9, 8, 7, 6, 5]));
+    for (const key of ["meshoptGltf", "meshoptGlb"]) window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    window.__meshoptStreams = [Array.from(compressed.slice(0, 57)), Array.from(compressed.slice(60))];
+  }
   // BZ052: independent base and finish pictures on four parts (eight edit groups).
   {
     const panels = [-1.8, -0.6, 0.6, 1.8].map((x, i) => {
@@ -1447,6 +1473,40 @@ await section("BZ053.", async () => {
       check(`BZ053. ${key}: Apply ${i + 1} keeps the original image unchanged`, got.originalImage, J(got));
     }
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz053-${key}-after-two-applies.png`) });
+    await close();
+  }
+});
+
+// BZ054. Repacking must preserve compressed references through a real Apply and
+// through painting the saved file again. The painter uses the optional fallback;
+// inspect both compressed streams so fallback rendering cannot hide a corrupt file.
+await section("BZ054.", async () => {
+  for (const key of ["meshoptGltf", "meshoptGlb"]) {
+    const opened = await open(key);
+    check(`BZ054. ${key}: a multi-buffer Meshopt model opens using its fallback`, opened.loaded && opened.faces === 2 && !opened.failed, J(opened));
+    for (const i of [0, 1]) {
+      const changed = await page.evaluate(async (i) => {
+        const s = i ? 1 : -1;
+        const painted = window.__h.paintWorld(s / 3, -s / 3, 0, "red", 0.2);
+        window.__h.ask("red", i ? "make it shiny" : "make it matte");
+        const applied = !!(await window.__h.apply());
+        const { readGlb } = await import("/buzzy/glb-patch.js");
+        const saved = window.__saved.filter((f) => /\.glb$/.test(f.name))[i];
+        if (!saved) return { painted, applied };
+        const { json, bin } = readGlb(saved.bytes);
+        const refs = json.bufferViews.map((v) => v.extensions?.EXT_meshopt_compression).filter(Boolean);
+        return {
+          painted, applied, faces: window.__h.state().faces,
+          streams: refs.length === 2 && refs.every((r, k) => r.buffer === 0 && JSON.stringify(Array.from(bin.slice(r.byteOffset, r.byteOffset + r.byteLength))) === JSON.stringify(window.__meshoptStreams[k])),
+          loads: (await window.__loads(saved.bytes)).meshes.length > 0,
+          bytes: Array.from(saved.bytes),
+        };
+      }, i);
+      check(`BZ054. ${key}: Apply ${i + 1} saves and reloads the painted model`, changed.painted === 1 && changed.applied && changed.faces === 2 && changed.loads, J({ ...changed, bytes: undefined }));
+      check(`BZ054. ${key}: Apply ${i + 1} preserves both Meshopt streams at their rebased references`, changed.streams, J({ ...changed, bytes: undefined }));
+      if (SHOTS && changed.bytes) fs.writeFileSync(path.join(SHOTS, `bz054-${key}-apply-${i + 1}.glb`), Buffer.from(changed.bytes));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz054-${key}-after-two-applies.png`) });
     await close();
   }
 });

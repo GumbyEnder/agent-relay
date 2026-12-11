@@ -126,7 +126,12 @@ function pack(json, bin0) {
   (json.buffers || []).forEach((b, i) => { if (b.uri === undefined ? !(i === 0 && bin0) : !/^data:/i.test(String(b.uri))) throw new GlbError(OUTSIDE); });
   (json.images || []).forEach((im) => { if (im.uri !== undefined && !/^data:/i.test(String(im.uri))) throw new GlbError(OUTSIDE); });
   const base = (json.buffers || []).map((b) => (b.uri === undefined ? add(bin0) : add(embedded(b.uri).bytes)));
-  (json.bufferViews || []).forEach((v) => { v.byteOffset = (v.byteOffset || 0) + base[v.buffer]; v.buffer = 0; });
+  (json.bufferViews || []).forEach((v) => {
+    v.byteOffset = (v.byteOffset || 0) + base[v.buffer]; v.buffer = 0;
+    // Meshopt's compressed bytes can live in a different buffer from the fallback view.
+    const compressed = v.extensions && v.extensions.EXT_meshopt_compression;
+    if (compressed) { compressed.byteOffset = (compressed.byteOffset || 0) + base[compressed.buffer]; compressed.buffer = 0; }
+  });
   (json.images || []).forEach((im) => {
     if (im.uri === undefined) return;
     const { bytes, type } = embedded(im.uri);
