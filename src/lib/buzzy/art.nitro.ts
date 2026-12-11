@@ -224,7 +224,10 @@ export default defineEventHandler(async (event) => {
     if (repaint3dCheck) {
       // Before the painter's FIRST paid call: if the allowance cannot cover them all, the first would spend it and the
       // second would be refused, and no changed model would come of it. Asking spends nothing.
-      const units = Math.max(1, Math.min(20, Math.round(Number(body.units)) || 1));
+      const units = body.units;
+      if (typeof units !== "number" || !Number.isSafeInteger(units) || units < 1) {
+        return json(400, { error: "Send a positive whole number of repaints to check.", code: "bad_request" });
+      }
       if (!artConfigured()) return json(503, { error: "Art is not configured on this deployment.", code: "not_configured" });
       const verdict = await checkQuota({ userId: user.id, scope: "image", units });
       if (!verdict.ok) {
