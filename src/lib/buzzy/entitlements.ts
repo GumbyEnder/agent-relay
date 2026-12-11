@@ -17,6 +17,7 @@
  * index cannot.
  */
 import { getSql } from "@/lib/db";
+import type { CompletionUsage } from "./llm";
 
 export type PlanName = "free" | "starter" | "pro";
 
@@ -333,11 +334,15 @@ export async function recordUsage(opts: {
   code?: string | null;
   model?: string | null;
   jti?: string | null;
+  /** Provider-reported tokens and price for a separately metered completion. */
+  usage?: CompletionUsage | null;
+  costUsd?: number | null;
 }): Promise<void> {
   try {
     const sql = await getSql();
     await sql`
-      INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti)
+      INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti,
+                            prompt_tokens, completion_tokens, total_tokens, cost_usd)
       VALUES (
         ${opts.userId},
         ${opts.scope},
@@ -346,7 +351,11 @@ export async function recordUsage(opts: {
         ${opts.status},
         ${opts.code ?? null},
         ${opts.model ?? null},
-        ${opts.jti ?? null}
+        ${opts.jti ?? null},
+        ${opts.usage?.promptTokens ?? null},
+        ${opts.usage?.completionTokens ?? null},
+        ${opts.usage?.totalTokens ?? null},
+        ${opts.costUsd ?? null}
       )
     `;
   } catch (err) {
