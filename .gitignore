@@ -26,3 +26,5 @@ fixtures/results/
 /linux/stage/
 /dist-linux/
 /linux/.cache/
+# fail2ban jail example shipped in the Linux packages (named .local by fail2ban convention)
+!linux/packaging/fail2ban/beezilla.local
