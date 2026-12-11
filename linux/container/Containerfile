@@ -1,0 +1,48 @@
+# Build from a context containing only the release tarball and SHA256SUMS,
+# or from an empty context to fetch both from the pinned release.
+FROM docker.io/almalinux/9-minimal AS release
+ARG BEEZILLA_VERSION
+ARG TARGETARCH
+ARG BEEZILLA_TARBALL
+ARG BEEZILLA_FEED=https://github.com/GumbyEnder/agent-relay/releases/download
+RUN microdnf install -y tar gzip && (command -v curl >/dev/null || microdnf install -y curl) && microdnf clean all
+COPY . /context/
+RUN set -eu; \
+    case "${TARGETARCH:-$(uname -m)}" in \
+      amd64|x86_64) arch=x86_64 ;; \
+      arm64|aarch64) arch=aarch64 ;; \
+      *) echo 'Use an amd64 or arm64 target.' >&2; exit 1 ;; \
+    esac; \
+    printf '%s\n' "${BEEZILLA_VERSION:-}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    release="beezilla-${BEEZILLA_VERSION}-linux-${arch}"; \
+    package="$release.tar.gz"; \
+    mkdir -p /work /payload; cd /work; \
+    if [ -n "${BEEZILLA_TARBALL:-}" ]; then \
+      case "$BEEZILLA_TARBALL" in /*|../*|*/../*|*/..) echo 'Use a tarball path inside the build context.' >&2; exit 1 ;; esac; \
+      local_file="/context/$BEEZILLA_TARBALL"; \
+      cp "$local_file" "$package"; \
+      cp "$(dirname "$local_file")/SHA256SUMS" SHA256SUMS; \
+    else \
+      feed="${BEEZILLA_FEED%/}/linux-v${BEEZILLA_VERSION}"; \
+      curl -fsSL --retry 3 "$feed/$package" -o "$package"; \
+      curl -fsSL --retry 3 "$feed/SHA256SUMS" -o SHA256SUMS; \
+    fi; \
+    awk -v asset="$package" '$2 == asset || $2 == "*" asset { print; count++ } END { if (count != 1) exit 1 }' SHA256SUMS > package.sha256; \
+    sha256sum --check --strict package.sha256; \
+    tar --extract --gzip --file "$package" --directory /payload --strip-components=1 --no-same-owner "$release/opt/beezilla"; \
+    test -x /payload/opt/beezilla/bin/beezilla-gateway; \
+    test "$(cat /payload/opt/beezilla/VERSION)" = "$BEEZILLA_VERSION"
+
+FROM docker.io/almalinux/9-minimal
+RUN microdnf install -y shadow-utils && microdnf clean all && \
+    groupadd --gid 10001 beezilla && \
+    useradd --uid 10001 --gid 10001 --home-dir /var/lib/beezilla --no-create-home --shell /sbin/nologin beezilla && \
+    install -d -o 10001 -g 10001 -m 0700 /var/lib/beezilla
+COPY --from=release /payload/opt/beezilla /opt/beezilla
+ENV BZ_STATE_DIR=/var/lib/beezilla BZ_LISTEN=:7331 BZ_TLS=self-signed BZ_CONTAINER=1 NODE_ENV=production
+VOLUME ["/var/lib/beezilla"]
+EXPOSE 7331
+USER beezilla
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 CMD ["/opt/beezilla/node/bin/node", "-e", "const mode=process.env.BZ_TLS||'self-signed';const plain=mode==='off'||mode==='proxy';const address=process.env.BZ_LISTEN||':7331';const port=mode==='letsencrypt'?443:Number(address.slice(address.lastIndexOf(':')+1));const bind=address.slice(0,address.lastIndexOf(':')).replaceAll('[','').replaceAll(']','');const host=bind==='::'?'::1':!bind||bind==='0.0.0.0'||bind==='localhost'?'127.0.0.1':bind;require(plain?'node:http':'node:https').get({host,port,path:'/_bz/health',rejectUnauthorized:false,signal:AbortSignal.timeout(3000)},async res=>{try{let body='';for await(const chunk of res)body+=chunk;if(res.statusCode!==200||JSON.parse(body).ok!==true)process.exitCode=1}catch{process.exitCode=1}}).on('error',()=>{process.exitCode=1})"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/opt/beezilla/bin/beezilla-gateway"]

@@ -1,0 +1,138 @@
+name: BeeZilla Linux server
+
+on:
+  pull_request:
+    paths:
+      - 'linux/**'
+      - 'desktop/**'
+      - 'scripts/beezilla-local.mjs'
+      - 'scripts/test-linux-*.mjs'
+      - '.github/workflows/linux-server.yml'
+  push:
+    tags:
+      - 'linux-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Build both Linux architectures
+        run: node linux/dist.mjs all
+      - name: Run Linux suites
+        run: |
+          for test in scripts/test-linux-*.mjs; do
+            echo "::group::$test"
+            if [[ "$test" == scripts/test-linux-dist.mjs ]]; then
+              node "$test" --no-build
+            else
+              node "$test"
+            fi
+            echo '::endgroup::'
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-server-amd64
+          path: |
+            dist-linux/*.x86_64.rpm
+            dist-linux/*_amd64.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-server-arm64
+          path: |
+            dist-linux/*.aarch64.rpm
+            dist-linux/*_arm64.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  acceptance:
+    needs: build
+    name: ${{ matrix.distro.image }} on ${{ matrix.host.arch }}
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+        distro:
+          - { image: 'docker.io/almalinux/8-init', format: rpm }
+          - { image: 'docker.io/almalinux/9-init', format: rpm }
+          - { image: 'docker.io/almalinux/10-init', format: rpm }
+          - { image: 'docker.io/rockylinux/rockylinux:9', format: rpm }
+          - { image: 'docker.io/library/debian:12', format: deb }
+          - { image: 'docker.io/library/debian:13', format: deb }
+          - { image: 'docker.io/library/ubuntu:22.04', format: deb }
+          - { image: 'docker.io/library/ubuntu:24.04', format: deb }
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-server-${{ matrix.host.arch }}
+          path: linux-ci-packages
+      - name: Build test host and run package acceptance
+        env:
+          IMAGE: ${{ matrix.distro.image }}
+          FORMAT: ${{ matrix.distro.format }}
+        run: |
+          shopt -s nullglob
+          packages=( "$PWD"/linux-ci-packages/*."$FORMAT" )
+          [[ "${#packages[@]}" = 1 && -s "${packages[0]}" ]]
+          context=$(mktemp -d)
+          name=beezilla-acceptance
+          cleanup() {
+            status=$?
+            if (( status != 0 )); then
+              docker exec "$name" journalctl -u beezilla --no-pager -n 120 || true
+              docker exec "$name" sh -c 'test ! -f /tmp/bz-install.log || cat /tmp/bz-install.log' || true
+              docker logs --tail 80 "$name" || true
+            fi
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            rmdir "$context"
+          }
+          trap cleanup EXIT
+          docker build --build-arg "BASE=$IMAGE" -t beezilla-ci-systemd -f - "$context" <<'CONTAINERFILE'
+          ARG BASE
+          FROM ${BASE}
+          ENV container=docker
+          RUN if command -v apt-get >/dev/null; then \
+                apt-get update && \
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                  systemd systemd-sysv dbus bash curl ca-certificates util-linux && \
+                apt-get clean; \
+              else \
+                dnf install -y systemd bash ca-certificates util-linux && \
+                { command -v curl >/dev/null || dnf install -y curl; } && dnf clean all; \
+              fi
+          ENTRYPOINT ["/sbin/init"]
+          CONTAINERFILE
+          docker run -d --name "$name" --privileged --cgroupns=host \
+            --tmpfs /run --tmpfs /run/lock \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v "${packages[0]}:/acceptance/beezilla.$FORMAT:ro" \
+            -v "$PWD/linux/tests/vm-acceptance.sh:/acceptance/vm-acceptance.sh:ro" \
+            beezilla-ci-systemd
+          for attempt in {1..60}; do
+            if docker exec "$name" systemctl list-units --no-pager >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$name" systemctl list-units --no-pager >/dev/null
+          docker exec "$name" bash /acceptance/vm-acceptance.sh "/acceptance/beezilla.$FORMAT"

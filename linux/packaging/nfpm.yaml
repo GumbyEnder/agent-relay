@@ -1,0 +1,66 @@
+name: beezilla
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+maintainer: BeeZilla (https://github.com/GumbyEnder/agent-relay)
+vendor: BeeZilla
+homepage: https://github.com/GumbyEnder/agent-relay
+license: MIT
+section: web
+priority: optional
+description: |
+  BeeZilla is a self-hosted assistant with a browser interface, a local database, and a bundled Node.js runtime.
+umask: 0022
+contents:
+  - src: root/opt/beezilla
+    dst: /opt/beezilla
+    type: tree
+  - src: /opt/beezilla/bin/beezilla
+    dst: /usr/bin/beezilla
+    type: symlink
+  - src: root/usr/lib/systemd/system/beezilla.service
+    dst: /usr/lib/systemd/system/beezilla.service
+  - dst: /etc/beezilla
+    type: dir
+    file_info:
+      owner: root
+      group: beezilla
+      mode: 0750
+  - src: root/etc/beezilla/beezilla.conf
+    dst: /etc/beezilla/beezilla.conf
+    type: config|noreplace
+    file_info:
+      owner: root
+      group: beezilla
+      mode: 0640
+  - src: root/usr/lib/firewalld/services/beezilla.xml
+    dst: /usr/lib/firewalld/services/beezilla.xml
+  - src: root/usr/lib/sysusers.d/beezilla.conf
+    dst: /usr/lib/sysusers.d/beezilla.conf
+  - src: root/usr/share/doc/beezilla
+    dst: /usr/share/doc/beezilla
+    type: tree
+  # The build runs nFPM from linux/stage/<arch>. These examples stay inactive.
+  - src: ../../packaging/fail2ban/beezilla.conf
+    dst: /usr/share/doc/beezilla/fail2ban/beezilla.conf
+  - src: ../../packaging/fail2ban/beezilla.local
+    dst: /usr/share/doc/beezilla/fail2ban/beezilla.local
+  - src: root/usr/share/licenses/beezilla/NODE-LICENSE
+    dst: /usr/share/licenses/beezilla/NODE-LICENSE
+    type: license
+    packager: rpm
+  - src: root/usr/share/licenses/beezilla/NODE-LICENSE
+    dst: /usr/share/licenses/beezilla/NODE-LICENSE
+    packager: deb
+  - src: root/usr/share/beezilla/packaging
+    dst: /usr/share/beezilla/packaging
+    type: tree
+scripts:
+  preinstall: root/usr/share/beezilla/packaging/preinstall.sh
+  postinstall: root/usr/share/beezilla/packaging/postinstall.sh
+  preremove: root/usr/share/beezilla/packaging/preremove.sh
+  postremove: root/usr/share/beezilla/packaging/postremove.sh
+rpm:
+  group: Applications/Internet
+  summary: BeeZilla self-hosted assistant

@@ -1,0 +1,22 @@
+services:
+  beezilla:
+    image: ${BEEZILLA_IMAGE:-ghcr.io/gumbyender/beezilla:latest}
+    environment:
+      BZ_PUBLIC_URL: ${BEEZILLA_PUBLIC_URL:-https://localhost:7331}
+    volumes:
+      - beezilla-data:/var/lib/beezilla
+    ports:
+      # To expose this port, bind a public or LAN address and set BEEZILLA_PUBLIC_URL.
+      # Docker-published ports can bypass UFW. Restrict access at the cloud firewall or Docker layer.
+      - "127.0.0.1:7331:7331"
+    restart: unless-stopped
+    stop_grace_period: 45s
+    # The image supplies the Node healthcheck command.
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+
+volumes:
+  beezilla-data:
