@@ -173,6 +173,7 @@ import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration
 import { asksToOpenItem, openItem } from "./openItem";
 import { asksToSearchWork, searchMyWork } from "./searchWork";
 import { asksToReadTable, readTable } from "./tableRead";
+import { parsePastedTables, stripUnverifiedTableFigures, type TablePayload } from "./dataSheet";
 import {
   asksToManageSchedule,
   manageSchedule,
@@ -870,6 +871,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let handoverJob = false;
   let quoteJob = false;
   let meetingJob = false;
+  // CR-46 review 15463 (hold 3): the figure guard is scoped to THIS journey. A
+  // read_table payload only arms stripUnverifiedTableFigures when the turn is a
+  // data-sheet journey turn — an unrelated turn that happened to read a table
+  // must not have its figures rewritten.
+  let dataSheetJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -898,6 +904,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     handoverJob = journey === "team-handover";
     quoteJob = journey === "quote-comparison";
     meetingJob = journey === "meeting-capture";
+    dataSheetJob = journey === "data-sheet";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -2591,6 +2598,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Separate from `webEvidenceText` on purpose — that list also carries the search
   // leads, and a lead is not a source for a live figure. Only these may back one.
   const readPages: Array<{ url: string; text?: string | null }> = [];
+  // CR-46 (#600): the tables this turn actually READ, as parsed rows, and the
+  // calculate results of this turn. Together they are the ONLY evidence the
+  // data-sheet figure guard accepts: a figure in the answer that is in neither
+  // is stripped before the bubble. Collected from the tool results as they land,
+  // same as readPages — the prompt's copy of them is gone by settle time.
+  const tablePayloads: TablePayload[] = [];
+  const calcResultTexts: string[] = [];
   // Whether a search came back with sources this turn. The reply guard uses it: a
   // live figure is only rewritten when the turn had nothing to read it from.
   let searchedWithSources = false;
@@ -3207,6 +3221,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             errorCode?: string;
             /** A page this tool read, with its words (CR-41 pass 9). */
             readPage?: { url: string; text: string };
+            /** CR-46 (#600): a successful read_table's parsed rows — evidence
+             *  for the turn's data-sheet figure guard. */
+            tableData?: TablePayload;
+            /** CR-46 (#600): a successful calculate's working + value — the same
+             *  guard's other half. */
+            calcText?: string;
           }> => {
             if (tc.name === "web_search") {
               const found = await webSearch(String(content.query ?? ""), {
@@ -3321,6 +3341,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                     " Use this exact value."
                   : `calculate failed: ${calc.error}. Do not invent the number — state what is missing instead.`,
                 errorCode: calc.ok ? undefined : "calc_failed",
+                // CR-46 (#600): the working and the value are evidence for the
+                // turn's figure guard — the reply may quote either, and only
+                // these figures the calculator produced ride with it.
+                ...(calc.ok
+                  ? { calcText: `${calc.steps}. ${calc.value}${!Number.isInteger(calc.value) ? `. ${Math.ceil(calc.value)}` : ""}` }
+                  : {}),
               };
             }
             if (tc.name === "plan_dates") {
@@ -3443,6 +3469,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                     : "Answer from these cells only, naming the file. ") +
                   "If truncatedRows or truncatedCols is true, say the table was cut at the row or column limit rather than guessing the rest.",
                 bytes: payload.length,
+                // CR-46 (#600): the parsed rows themselves, for the turn's figure
+                // guard — the model sees the clamped payload above; the guard
+                // judges against what the parse actually returned.
+                tableData: { headers: table.headers, rows: table.rows, rowCount: table.rowCount },
                 // A page the turn actually opened: a figure quoted from this table
                 // is a live figure with a source, not a guess (CR-41 pass 9).
                 ...(fromPage ? { readPage: { url: table.source.filename, text: payload }, livePage: true } : {}),
@@ -4157,9 +4187,20 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
            *  links must still not back a live figure (room 14269), which is why
            *  this is a flag per result and not a name in the set. */
           livePage?: boolean;
+          /** CR-46 (#600): a successful read_table's parsed rows — the figure
+           *  guard's evidence for this turn. */
+          tableData?: TablePayload;
+          /** CR-46 (#600): a successful calculate's working + value — the same
+           *  guard's other half. */
+          calcText?: string;
         };
         // A page read inside the reply is a page this turn read (pass 9).
         if (out.readPage?.url) readPages.push(out.readPage);
+        // CR-46 (#600): tables read and calculations run inside the reply are
+        // evidence for the data-sheet figure guard, collected here exactly like
+        // readPages — by settle time the tool messages are gone from the prompt.
+        if (out.tableData) tablePayloads.push(out.tableData);
+        if (out.calcText) calcResultTexts.push(out.calcText);
         // Replace the coarse entry with the real outcome: "ok" with a code is a
         // tool that ran and reported its own failure (a 402 is not a success).
         const last = toolLog[toolLog.length - 1];
@@ -4684,6 +4725,41 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // person pasted themselves, which is their material.
       ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
     });
+  }
+  // ── CR-46 (#600): a data-sheet answer quotes the table or the calculator ──
+  // Arming, revised by review 15463:
+  //   - a table PARSED from the owner's message THIS turn arms the guard on its
+  //     own (hold 1): pasting is the journey's other intake door and never
+  //     calls read_table, so without this an invented total walked through;
+  //   - a read_table payload arms it ONLY on a data-sheet journey turn
+  //     (hold 3): an unrelated turn that read a table for some other reason
+  //     leaves its reply untouched;
+  // Every figure in the reply must then be in a parsed cell (read OR pasted,
+  // this turn OR earlier in the conversation — the person's earlier words and
+  // tables are evidence too), a calculate result, or their own mouth. An
+  // unevidenced figure is stripped at sentence level; the rest stands. Runs on
+  // BOTH surfaces on purpose: the live-figure guards above are text-only because
+  // naming a citation aloud is meaningless, but a wrong number spoken is still a
+  // wrong number, and the voice lane reads this settled text anyway.
+  const pastedTables = parsePastedTables(message);
+  if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
+    // Earlier owner messages are evidence, neverarming: a figure they stated
+    // before (in words or in a pasted table) is theirs to quote, and a table
+    // they pasted earlier vouches for its cells on later turns of the journey.
+    const historyUserMessages = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
+    const guarded = stripUnverifiedTableFigures(cleanReply, {
+      tables: tablePayloads,
+      pastedTables,
+      historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
+      calcTexts: calcResultTexts,
+      ownerText: message,
+      historyOwnerText: historyUserMessages.join("\n"),
+      inJourney: dataSheetJob,
+    });
+    if (guarded.text !== cleanReply) {
+      console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
+      cleanReply = guarded.text;
+    }
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this

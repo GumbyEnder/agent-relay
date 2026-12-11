@@ -40,7 +40,7 @@
   // rest keep a link to the marketplace page. One list, so the pane and the
   // routes cannot drift. (#202 adds the quote comparison through this same list,
   // not a second code path.)
-  var STARTABLE = ["quote-comparison", "overdue-reminder", "customer-proposal", "team-handover", "meeting-capture", "research-brief"];
+  var STARTABLE = ["quote-comparison", "overdue-reminder", "customer-proposal", "team-handover", "meeting-capture", "research-brief", "data-sheet"];
 
   // #199 / #200 / #201: start a ready-made journey. ONE control, one POST to the
   // recipe start route; the job opens in Talk with its first question. This never
