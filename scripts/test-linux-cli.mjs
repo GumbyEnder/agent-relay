@@ -78,7 +78,11 @@ writeFileSync(shim, [
   '    node) echo v24.24.0 ;;',
   '    rpm) [ "$FIXTURE_FORMAT" = rpm ] || exit 1 ;;',
   '    dpkg-query) [ "$FIXTURE_FORMAT" = deb ] || exit 1; echo installed ;;',
-  '    dnf|apt-get) echo 0.4.0 > "$BZ_OPT_DIR/VERSION" ;;',
+  '    apt-get)',
+  '      [ "$DEBIAN_FRONTEND:$NEEDRESTART_MODE:$NEEDRESTART_SUSPEND" = noninteractive:a:1 ] || exit 4',
+  '      if IFS= read -r unexpected; then exit 5; fi',
+  '      echo 0.4.0 > "$BZ_OPT_DIR/VERSION" ;;',
+  '    dnf) echo 0.4.0 > "$BZ_OPT_DIR/VERSION" ;;',
   'esac',
   "",
 ].join("\n"), { mode: 0o755 });
@@ -89,13 +93,36 @@ symlinkSync(shim, join(opt, "node/bin/node"));
 let manifest;
 let packageBytes = fixture;
 const requests = [];
-const http = createServer((req, res) => {
+const deviceCredential = "bzd_cli_device_fixture";
+const cloudAccount = { name: "Fixture Account", email: "fixture@example.test" };
+let disconnectCalls = 0;
+const http = createServer(async (req, res) => {
   requests.push({ url: req.url, cache: req.headers["cache-control"], method: req.method });
   if (req.url.startsWith("/linux.json")) {
     res.setHeader("content-type", "application/json");
     return res.end(JSON.stringify(manifest));
   }
   if (req.url === "/_bz/health" || req.url === "/cloud") return res.end('{"ok":true}');
+  if (req.url.startsWith("/api/device/")) {
+    for await (const _ of req) { /* The fake cloud consumes the request before replying. */ }
+    const token = req.headers.authorization === "Bearer " + deviceCredential;
+    let answer;
+    if (req.url === "/api/device/code") answer = {
+      device_code: "cli_fixture_code", user_code: "BEEZ-1234", verification_uri: feed + "/device",
+      verification_uri_complete: feed + "/device?code=BEEZ-1234", expires_in: 600, interval: 1,
+    };
+    else if (req.url === "/api/device/token") answer = { credential: deviceCredential, account: cloudAccount, grant_id: "cli-fixture-grant" };
+    else if (req.url === "/api/device/mint" && token) answer = {
+      ok: true, account: cloudAccount, inference: { ok: true, token: "bz1.cli.fixture", expiresInSeconds: 3600, baseUrl: feed + "/inference" },
+      search: { ok: false, notDeployed: true }, music: { ok: false, notDeployed: true },
+    };
+    else if (req.url === "/api/device/disconnect" && token) {
+      disconnectCalls++;
+      answer = { ok: true };
+    }
+    res.writeHead(answer ? 200 : 401, { "content-type": "application/json" });
+    return res.end(JSON.stringify(answer ?? { ok: false, code: "device_revoked" }));
+  }
   if (/\.(?:rpm|deb|tar\.gz)$/.test(req.url)) return res.end(packageBytes);
   res.writeHead(404).end();
 });
@@ -347,6 +374,33 @@ try {
     assert.ok(checked.length >= 3 && checked.every(({ cache }) => cache === "no-cache"));
   });
 
+  await check("CLI connects as the service user, reports the account, and revokes it on disconnect", async () => {
+    const offset = log().length;
+    const env = { BZ_CLOUD_URL: feed };
+    const connected = await run(["connect"], { env });
+    assert.match(connected.stdout, /Enter BEEZ-1234 at http:\/\/127\.0\.0\.1:\d+\/device/);
+    assert.match(connected.stdout, /Connected to BeeZilla as Fixture Account <fixture@example.test>/);
+    assert.doesNotMatch(connected.stdout + connected.stderr, /bzd_|bz1\./);
+    const raw = readFileSync(join(gateway, "device.json"), "utf8");
+    assert.doesNotMatch(raw, /bzd_/);
+    assert.equal(loadCipher({ keyFile }).decrypt(JSON.parse(raw).credential), deviceCredential);
+    assert.deepEqual((await run(["status", "--json"])).json().connection.account, cloudAccount);
+    const disconnected = await run(["disconnect"], { env });
+    assert.match(disconnected.stdout, /BeeZilla account disconnected\./);
+    assert.equal(disconnectCalls, 1);
+    assert.equal(existsSync(join(gateway, "device.json")), false);
+    assert.equal(existsSync(join(data, "identity.json")), false);
+    assert.deepEqual(log().slice(offset).filter(([name, action]) => name === "systemctl" && ["stop", "restart"].includes(action)),
+      [["systemctl", "stop", "beezilla"], ["systemctl", "restart", "beezilla"],
+        ["systemctl", "stop", "beezilla"], ["systemctl", "restart", "beezilla"]]);
+  });
+
+  await check("installer keeps edited DEB configuration and disables apt and needrestart prompts", () => {
+    const shell = readFileSync(join(root, "linux/install.sh"), "utf8");
+    assert.match(shell, /DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1/);
+    assert.match(shell, /apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "\.\/\$name" <\/dev\/null/);
+  });
+
   await check("update module rejects unsafe assets and preserves its last validated cache through a feed error", async () => {
     const client = createUpdates({ feedUrl: feed, installedVersion: "0.9.0", cacheFile: join(gateway, "direct.json"), now: () => 1_000 });
     manifest = { version: "0.10.0", files: files("0.10.0") };
@@ -375,12 +429,17 @@ try {
       writeFileSync(join(opt, "VERSION"), "0.3.7\n");
       manifest = { version: "0.4.0", files: files("0.4.0", format) };
       offset = log().length;
-      const applied = (await run(["update", "--apply", "--json"], { env: { FIXTURE_FORMAT: format } })).json();
+      const applied = (await run(["update", "--apply", "--json"], { input: "must not reach apt\n", env: { FIXTURE_FORMAT: format } })).json();
       assert.equal(applied.applied, true);
       assert.equal(applied.installed, "0.4.0");
       if (format === "tar") assert.match(readFileSync(join(opt, "installer-args"), "utf8"), /--version\n0\.4\.0\n--yes\n--format\ntar\n--from-dir/);
       else assert.ok(log().slice(offset).some(([name, ...args]) => name === (format === "rpm" ? "dnf" : "apt-get") &&
         args.at(-1).endsWith(manifest.files[0].name)));
+      if (format === "deb") {
+        const apt = log().slice(offset).find(([name]) => name === "apt-get");
+        assert.deepEqual(apt.slice(1, -1), ["-y", "-o", "Dpkg::Options::=--force-confdef",
+          "-o", "Dpkg::Options::=--force-confold", "install"]);
+      }
     }
   });
 

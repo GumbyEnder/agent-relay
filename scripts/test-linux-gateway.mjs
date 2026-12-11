@@ -621,11 +621,17 @@ async function scriptLayer() {
     const requests = [];
     const opened = [];
     const navigations = [];
+    const tabNavigations = [];
     const location = { pathname: "/buzzy/talk", search: "?x=1", assign: (path) => navigations.push(path) };
     let mode = 200;
     let listener;
+    let navigated;
+    const tabReady = new Promise((resolve) => { navigated = resolve; });
     const window = {
-      location, open: (...args) => opened.push(args),
+      location, open: (...args) => {
+        opened.push(args);
+        return { close() {}, location: { replace: (path) => { tabNavigations.push(path); navigated(); } } };
+      },
       fetch: async (path, options) => {
         requests.push({ path, options });
         if (mode === 0) throw new Error("offline");
@@ -647,15 +653,31 @@ async function scriptLayer() {
     await window.beezilla.app.openLogs();
     assert.equal(opened[0][0], "/_bz/logs");
     const connect = window.beezilla.account.signin();
-    assert.equal(opened[1][0], "/_bz/connect");
-    runInNewContext(script("connect.js"), { window: {
-      BroadcastChannel: class {
-        constructor(name) { assert.equal(name, "beezilla-connect"); }
-        postMessage(answer) { listener.onmessage({ data: answer }); }
-        close() {}
+    assert.equal(opened[1][0], "about:blank");
+    await tabReady;
+    assert.equal(tabNavigations[0], "/_bz/connect");
+    const account = { name: "Fixture Owner" };
+    let broadcast;
+    const announced = new Promise((resolve) => { broadcast = resolve; });
+    runInNewContext(script("connect.js"), {
+      document: { getElementById: () => ({ addEventListener() {}, removeAttribute() {} }) },
+      window: {
+        fetch: async (path) => {
+          assert.equal(path, "/_bz/connect/status");
+          return { ok: true, status: 200, json: async () => ({ state: "connected", account }) };
+        },
+        setTimeout: () => 1,
+        BroadcastChannel: class {
+          constructor(name) { assert.equal(name, "beezilla-connect"); }
+          postMessage(answer) { listener.onmessage({ data: answer }); broadcast(); }
+          close() {}
+        },
       },
-    } });
-    assert.match((await connect).error, /My own key/);
+    });
+    await announced;
+    const answer = await connect;
+    assert.equal(answer.data.ok, true);
+    assert.equal(answer.data.account.name, account.name);
     mode = 401;
     assert.equal((await window.beezilla.settings.get()).ok, false);
     assert.equal(navigations[0], "/_bz/login?next=%2Fbuzzy%2Ftalk%3Fx%3D1");
@@ -703,6 +725,28 @@ async function realLayer() {
   const state = mkdtempSync(join(scratch, "real-"));
   const keyFile = join(state, "secret.key");
   createKeyFile(keyFile);
+  let cloudUrl;
+  const cloudKey = "bzd_fixture_device_for_gateway_process";
+  const cloudToken = "bz1.fixture_gateway_inference.signature";
+  const identity = { name: "Linux Fixture Owner", email: "owner@example.test" };
+  const cloud = createServer(async (req, res) => {
+    for await (const _ of req) { /* Drain the device request body before answering. */ }
+    let answer;
+    if (req.url === "/api/device/code") answer = {
+      device_code: "fixture_gateway_device_code", user_code: "BEEZ-1234", verification_uri: cloudUrl + "/device",
+      verification_uri_complete: cloudUrl + "/device?code=BEEZ-1234", expires_in: 600, interval: 1,
+    };
+    else if (req.url === "/api/device/token") answer = { credential: cloudKey, account: identity, grant_id: "fixture-grant" };
+    else if (req.url === "/api/device/mint" && req.headers.authorization === "Bearer " + cloudKey) answer = {
+      ok: true, account: identity,
+      inference: { ok: true, token: cloudToken, expiresInSeconds: 3600, baseUrl: cloudUrl + "/inference", model: "fixture/cloud-model" },
+      search: { ok: false, notDeployed: true }, music: { ok: false, notDeployed: true },
+    };
+    else if (req.url === "/inference/models" && req.headers.authorization === "Bearer " + cloudToken) answer = { data: ["fixture/cloud-model"] };
+    res.writeHead(answer ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer ?? {}));
+  });
+  cloudUrl = "http://127.0.0.1:" + await listen(cloud);
   const origin = "https://127.0.0.1:" + port;
   // Use a dedicated keep-alive pool for the service. Its test-only certificate
   // is verified separately by the TLS suite, never through the public trust store.
@@ -714,6 +758,7 @@ async function realLayer() {
       // PORT also forces the collision on gateways that predate BZ_RUNTIME_PORT.
       BZ_RUNTIME_PORT: String(port), PORT: String(port),
       BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "loopback", BZ_PROXY_SECRET: "", BZ_CONTAINER: "0",
+      BZ_CLOUD_URL: cloudUrl,
     },
   });
   let output = "";
@@ -737,6 +782,7 @@ async function realLayer() {
     }, 95_000, "The real gateway did not become ready.");
     const setupCode = readFileSync(join(state, "gateway/setup-code.txt"), "utf8").trim();
     const { pid, port: runtimePort } = JSON.parse(readFileSync(runtimeFile, "utf8"));
+    let runningPid = pid;
     let cookie;
 
     await check("the service journal points to setup while keeping the code private", () => {
@@ -797,6 +843,31 @@ async function realLayer() {
       assert.equal(JSON.parse(response.text).code, "cross_site");
     });
 
+    await check("real gateway connects through the device flow and hands Nitro the relay and adopted identity", async () => {
+      const start = await go("/_bz/bridge/account/signin", json(origin, null, cookie));
+      assert.equal(JSON.parse(start.text).data.userCode, "BEEZ-1234");
+      await until(async () => {
+        const status = await go("/_bz/connect/status", { headers: { cookie } });
+        return JSON.parse(status.text).state === "connected";
+      }, 35_000, "The gateway did not complete account connect.");
+      runningPid = JSON.parse(readFileSync(runtimeFile, "utf8")).pid;
+      assert.notEqual(runningPid, pid);
+      assert.equal(alive(pid), false);
+      const session = await go("/api/auth/get-session", { headers: { cookie } });
+      assert.equal(JSON.parse(session.text).user.name, identity.name);
+      const settings = JSON.parse((await go("/_bz/bridge/settings/get", json(origin, null, cookie))).text).data;
+      assert.equal(settings.inference.provider, "beezilla");
+      assert.match(settings.inference.baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/inference$/);
+      const cipher = loadCipher({ keyFile });
+      const saved = JSON.parse(readFileSync(join(state, "data/inference.json"), "utf8"));
+      const relayKey = cipher.decrypt(saved.keyCipher);
+      const relay = await fetch(settings.inference.baseUrl + "/models", {
+        headers: { authorization: "Bearer " + relayKey }, signal: AbortSignal.timeout(4000),
+      });
+      assert.deepEqual(await relay.json(), { data: ["fixture/cloud-model"] });
+      assert.ok(!output.includes(cloudKey) && !output.includes(cloudToken) && !output.includes(relayKey));
+    });
+
     await check("five real wrong passwords back off and produce audit lines", async () => {
       const waits = [];
       const login = form(origin, { password: "this is a wrong password" });
@@ -826,7 +897,7 @@ async function realLayer() {
       child.kill("SIGTERM");
       await until(() => child.exitCode !== null || child.signalCode, 39_500, "Gateway did not exit within 40 seconds.");
       assert.deepEqual(await exited, [0, null]);
-      assert.equal(alive(pid), false);
+      assert.equal(alive(runningPid), false);
       assert.equal(existsSync(runtimeFile), false);
     });
   } finally {
@@ -838,6 +909,8 @@ async function realLayer() {
         await exited.catch(() => {});
       }
     }
+    cloud.closeAllConnections();
+    await new Promise((resolve) => cloud.close(resolve));
     rmSync(state, { recursive: true, force: true });
   }
 }

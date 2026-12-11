@@ -5,7 +5,6 @@ import { createServer as createHttpsServer } from "node:https";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { clientIpGroup } from "./client-ip.mjs";
-import { CONNECT_UNAVAILABLE } from "./bridge-routes.mjs";
 import { connectPage, loginPage, logsPage, messagePage, safeNext, setupPage } from "./pages.mjs";
 import { acceptsHtml, responseHeaders, SESSION_COOKIES, DEVICE_COOKIES, upgradeReply } from "./proxy.mjs";
 import { CHECK_FINGERPRINT, loopbackHost } from "./tls.mjs";
@@ -209,7 +208,8 @@ function socketLimits(server, secure) {
 }
 
 export function createGatewayServer({
-  root, owner, bridge, proxy, log = () => {}, logTail = () => "", isReady = () => true,
+  root, owner, bridge, connect, proxy, log = () => {}, logTail = () => "", isReady = () => true,
+  managedExpired = () => false,
   publicOrigin, publicHosts = [], trustProxy = false, proxySecret, tls,
 }) {
   const publicFiles = new Map([
@@ -348,7 +348,7 @@ export function createGatewayServer({
     }
 
     const bridgeRoute = /^\/_bz\/bridge\/([a-z]+)\/([a-zA-Z]+)$/.exec(path);
-    const ownerPage = path === "/_bz/connect" || path === "/_bz/logs";
+    const ownerPage = path === "/_bz/connect" || path === "/_bz/connect/status" || path === "/_bz/logs";
     if (owned && !bridgeRoute && !ownerPage) {
       return notFound(req, res);
     }
@@ -375,7 +375,17 @@ export function createGatewayServer({
     }
     if (ownerPage) {
       if (!isGet) return notFound(req, res);
-      return html(req, res, 200, path === "/_bz/logs" ? logsPage(logTail()) : connectPage(CONNECT_UNAVAILABLE));
+      if (path === "/_bz/connect/status") return json(req, res, 200, connect?.status() ?? { state: "none" });
+      return html(req, res, 200, path === "/_bz/logs" ? logsPage(logTail()) : connectPage(connect?.status()));
+    }
+    if (path === "/api/buzzy/chat" && req.method === "POST" && isReady() && managedExpired()) {
+      // Nitro reports a downstream 401 as llm_error. Give Talk its existing
+      // recovery signal before Nitro can save anything or call a provider.
+      const result = { ok: false, code: "managed_expired", reply: "Reconnect your BeeZilla account to continue." };
+      if (!req.complete) res.setHeader("connection", "close");
+      req.resume();
+      if (req.headers.accept?.includes("application/json")) return json(req, res, 200, result);
+      return send(req, res, 200, "text/event-stream; charset=utf-8", "event: done\ndata: " + JSON.stringify(result) + "\n\n");
     }
 
     return proxy.handle(req, res, ctx);

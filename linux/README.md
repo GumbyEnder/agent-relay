@@ -12,11 +12,15 @@ The installer selects RPM on AlmaLinux and related distributions, DEB on Debian 
 
 Use `--version X` to select a published version, `--format rpm|deb|tar` to choose a package type, `--listen ADDR` to write the bind address, `--open-firewall` to allow the configured TCP port (80 and 443 in Let's Encrypt mode), and `--no-start` to leave service activation to the administrator. Installation is noninteractive and accepts `--yes`. Rerun the installer with the same package format to upgrade in place.
 
+Use `sudo beezilla update --apply` to download and install an update. Upgrades keep your edited configuration. Debian may save new defaults in `beezilla.conf.dpkg-dist`, and RPM may save them in `beezilla.conf.rpmnew`. Run `sudo beezilla doctor` to find pending configuration files.
+
 ## Setup and service
 
 Use `sudo beezilla setup` to find the one-time code and setup link. The setup address and certificate fingerprint are available in `sudo journalctl -u beezilla` on first start. For a loopback-only install using the default TLS mode, run `ssh -L 7331:127.0.0.1:7331 user@server` and open `https://localhost:7331`.
 
 The service reads `/etc/beezilla/beezilla.conf`. Apply changes with `sudo systemctl restart beezilla`. Check the service with `systemctl status beezilla` and its logs with `sudo journalctl -u beezilla`.
+
+Use **Connect BeeZilla account** in Settings or run `sudo beezilla connect` to get a device approval code. Approve only codes you requested on your server. The CLI pauses the service during approval and starts it again afterward. Run `sudo beezilla status` to see the connected account or `sudo beezilla disconnect` to remove it.
 
 ## TLS modes
 

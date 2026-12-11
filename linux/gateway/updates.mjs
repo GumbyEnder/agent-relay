@@ -121,3 +121,18 @@ export function createUpdates({ feedUrl = DEFAULT_FEED, installedVersion, cacheF
     },
   };
 }
+
+export function watchUpdates(updates, { log = () => {}, random = Math.random, timer = setTimeout } = {}) {
+  let stopped = false;
+  let scheduled;
+  function queue(ms) {
+    scheduled = timer(async () => {
+      if (stopped) return;
+      try { await updates.check(); } catch { log("BeeZilla could not check the Linux update feed. It will try again tomorrow."); }
+      if (!stopped) queue((23 + random() * 2) * 3_600_000);
+    }, ms);
+    scheduled.unref();
+  }
+  queue(300_000);
+  return () => { stopped = true; clearTimeout(scheduled); };
+}

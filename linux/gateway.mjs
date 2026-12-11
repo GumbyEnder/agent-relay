@@ -9,14 +9,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { RuntimeSupervisor } from "../desktop/supervisor.mjs";
 import { createBridge } from "./gateway/bridge-routes.mjs";
 import { loadGatewayCipher } from "./gateway/cipher.mjs";
+import { createConnect } from "./gateway/connect.mjs";
 import { createOwnerStore } from "./gateway/owner.mjs";
 import { createProxy, responseHeaders } from "./gateway/proxy.mjs";
-import { createRuntimeEnv } from "./gateway/runtime-env.mjs";
+import { createRelay } from "./gateway/relay.mjs";
+import { clearManagedAccount, createRuntimeEnv, storeManagedAccount } from "./gateway/runtime-env.mjs";
 import { journalRuntime, redactRuntimeLine, waitForRuntimeExit } from "./gateway/runtime-process.mjs";
 import { authority, createGatewayServer } from "./gateway/server.mjs";
 import { STAGING_DIRECTORY } from "./gateway/acme.mjs";
 import { ipBytes } from "./gateway/der.mjs";
 import { CHECK_FINGERPRINT, createTls, interfaceIPs, loopbackHost } from "./gateway/tls.mjs";
+import { createUpdates, watchUpdates } from "./gateway/updates.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const LOG_LIMIT = 5 * 1024 * 1024;
@@ -238,23 +241,58 @@ async function main() {
   if ((options.trustProxy || tls.trustProxy) && !options.proxySecret) {
     log("Trusted proxy mode has no BZ_PROXY_SECRET. Local users can spoof client addresses.", true);
   }
-  const applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, log });
   const supervisor = new RuntimeSupervisor({ root: ROOT, dataDir });
-
+  const version = appVersion();
   let upstream = null;
   let launcherExit = null;
   let runtimePid;
   let stopping = false;
   let restarting = false;
   let restart;
+  let initialRuntime;
+  let stopUpdateChecks;
   const sockets = new Set();
   const proxy = createProxy({ getUpstream: () => upstream, log });
+  const connect = createConnect({
+    stateDir: gatewayDir, dataDir, cipher, version, log, audit: owner.audit,
+    publicHost: options.publicOrigin ? new URL(options.publicOrigin).host : undefined,
+    onChange: (change) => bridge.serialize(async () => {
+      if (stopping) throw new Error("BeeZilla is stopping.");
+      const cleared = change === "disconnected" ? clearManagedAccount(dataDir) : undefined;
+      let restarted = false;
+      if (initialRuntime) {
+        await initialRuntime;
+        applyRuntimeEnv();
+        await restartRuntime();
+        restarted = true;
+      }
+      return { cleared, restarted };
+    }),
+  });
+  const relay = await createRelay({
+    getToken: connect.getToken, reservedPorts: [options.listen.port, ...(options.mode === "letsencrypt" ? [80] : [])],
+  });
+  const runtimeEnv = createRuntimeEnv({ dataDir, cipher, connect, relay, log });
+  function applyRuntimeEnv() {
+    if (cipher.encrypted || options.allowPlaintextKeys) {
+      storeManagedAccount({ dataDir, cipher, connect, relay });
+    }
+    runtimeEnv();
+  }
+  let updates;
+  try {
+    updates = createUpdates({ feedUrl: process.env.BZ_LINUX_FEED_URL || undefined, installedVersion: version,
+      cacheFile: join(gatewayDir, "updates.json") });
+  } catch {
+    log("BeeZilla could not configure Linux update checks. Check BZ_LINUX_FEED_URL.", true);
+  }
   const bridge = createBridge({
-    dataDir, supervisor, cipher, restartRuntime, version: appVersion(),
+    dataDir, supervisor, cipher, restartRuntime, version, connect, relay, updates,
     logPaths: paths, log, audit: owner.audit, applyRuntimeEnv, allowPlaintextKeys: options.allowPlaintextKeys,
   });
   const server = createGatewayServer({
-    ...options, root: ROOT, owner, bridge, proxy, log, logTail: tail, isReady: () => Boolean(upstream), tls,
+    ...options, root: ROOT, owner, bridge, connect, proxy, log, logTail: tail, isReady: () => Boolean(upstream), tls,
+    managedExpired: () => process.env.BZ_CHAT_KEY === relay.key && !connect.getToken("inference"),
     trustProxy: options.trustProxy || tls.trustProxy,
   });
   const challengeServer = options.mode === "letsencrypt" ? createAcmeListener({ ...options, tls }) : null;
@@ -355,6 +393,8 @@ async function main() {
     if (stopping) return;
     stopping = true;
     upstream = null;
+    connect.close();
+    stopUpdateChecks?.();
     tls.close();
     server.close();
     server.closeIdleConnections();
@@ -369,6 +409,7 @@ async function main() {
       exitCode = 1;
     } finally {
       for (const socket of sockets) socket.destroy();
+      await relay.close();
       process.exit(exitCode);
     }
   }
@@ -379,8 +420,11 @@ async function main() {
   try {
     // Fail closed on a corrupt owner record before opening the public listener.
     const setup = owner.hasOwner() ? null : owner.ensureSetupCode();
+    if (connect.hasCredential()) await connect.mint();
+    if (stopping) return;
     applyRuntimeEnv();
-    await startRuntime();
+    initialRuntime = startRuntime();
+    await initialRuntime;
     server.listen(options.listen);
     await once(server, "listening");
     if (challengeServer) {
@@ -399,6 +443,7 @@ async function main() {
     });
     log("BeeZilla gateway is listening on port " + server.address().port + ".");
     if (setup) showSetup(options, server.address().port, tls, setup);
+    if (updates) stopUpdateChecks = watchUpdates(updates, { log });
   } catch (err) {
     if (!stopping) {
       log(startupError(err, listeningPort), true);

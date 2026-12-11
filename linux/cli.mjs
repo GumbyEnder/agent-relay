@@ -16,11 +16,14 @@ import { isIP } from "node:net";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setupLinks } from "./gateway.mjs";
-import { loadCipher } from "./gateway/cipher.mjs";
+import { loadCipher, loadGatewayCipher } from "./gateway/cipher.mjs";
+import { createConnect } from "./gateway/connect.mjs";
 import { createOwnerStore } from "./gateway/owner.mjs";
+import { clearManagedAccount, isRelayUrl } from "./gateway/runtime-env.mjs";
 import { CHECK_FINGERPRINT, createTls, loopbackHost } from "./gateway/tls.mjs";
 import { createUpdates, DEFAULT_FEED } from "./gateway/updates.mjs";
 import { isExpired, loadInference, redactKey } from "../scripts/lib/inference.mjs";
@@ -51,6 +54,8 @@ const HELP = {
   setup: "Print the first-use links and code [--new-code].",
   password: "Reset the owner password and sign out every browser [--stdin].",
   status: "Show service, configuration, owner, and update status.",
+  connect: "Connect this server to your BeeZilla account.",
+  disconnect: "Remove this server's BeeZilla account connection.",
   logs: "Read the service journal or gateway log [-f] [-n N].",
   listen: "Set <address> and restart [--open-firewall].",
   tls: "Set <self-signed|letsencrypt|proxy|files|off> [--domain D] [--email E] [--staging] [--cert F --key F] [--open-firewall].",
@@ -169,18 +174,90 @@ function bytesOnDisk(path) {
 async function ownerState() {
   const ownerPath = join(GATEWAY, "owner.json");
   const config = settings();
-  const cipher = loadCipher({ keyFile: keyPath(config) });
+  let cipher = loadCipher({ keyFile: keyPath(config) });
+  if (cipher.missing && (process.env.BZ_CONTAINER ?? config.BZ_CONTAINER) === "1") {
+    cipher = loadCipher({ keyFile: join(GATEWAY, "secret.key") });
+  }
   const stored = loadInference(DATA, cipher);
+  const connect = serviceConnect(config, cipher);
+  const connection = connect.status();
+  connect.close();
+  let account = { state: "none" };
+  if (stored?.provider === "beezilla" && isRelayUrl(stored.baseUrl)) {
+    account = { state: connection.state === "connected" ? "connected" : "needs sign-in", provider: "beezilla", key: null };
+  } else if (stored && !isExpired(stored)) {
+    account = { state: stored.provider === "beezilla" ? "connected" : "own key", provider: stored.provider, key: redactKey(stored.key) };
+  }
   return {
     owner: existsSync(ownerPath) && createOwnerStore({ stateDir: GATEWAY }).hasOwner(),
-    account: stored && !isExpired(stored) ? {
-      state: stored.provider === "beezilla" ? "connected" : "own key", provider: stored.provider, key: redactKey(stored.key),
-    } : { state: "none" },
+    connection,
+    account,
     encrypted: cipher.encrypted,
     dataBytes: bytesOnDisk(DATA),
     updates: updates().status(),
     certificate: storedCertificate(config, endpoint(config)),
   };
+}
+
+function serviceConnect(config, cipher) {
+  return createConnect({
+    stateDir: GATEWAY, dataDir: DATA, cipher, version: version(), hostname: hostname(),
+    cloudUrl: process.env.BZ_CLOUD_URL || config.BZ_CLOUD_URL,
+    publicHost: URL.parse(config.BZ_PUBLIC_URL ?? "")?.host,
+    audit: createOwnerStore({ stateDir: GATEWAY }).audit,
+    onChange: (event) => event === "disconnected" ? { cleared: clearManagedAccount(DATA) } : {},
+  });
+}
+
+async function accountWorker(action) {
+  const config = settings();
+  const cipher = loadGatewayCipher({
+    keyFile: keyPath(config), gatewayDir: GATEWAY, container: (process.env.BZ_CONTAINER ?? config.BZ_CONTAINER) === "1",
+  });
+  if (action === "connect" && !cipher.encrypted && (process.env.BZ_ALLOW_PLAINTEXT_KEYS ?? config.BZ_ALLOW_PLAINTEXT_KEYS) !== "1") {
+    throw new Error("BeeZilla cannot encrypt keys right now: " + cipher.reason + ". Fix the key file or run sudo beezilla doctor.");
+  }
+  const connect = serviceConnect(config, cipher);
+  try {
+    if (action === "disconnect") {
+      const result = await connect.disconnect();
+      console.log(result.cloudDisconnected ? "BeeZilla account disconnected."
+        : "BeeZilla account disconnected locally. Revoke the grant from Your servers on the BeeZilla website.");
+      return;
+    }
+    const { userCode, verificationUri, verificationUriComplete } = await connect.start();
+    console.log("Enter " + userCode + " at " + verificationUri + ".");
+    console.log("Approval link: " + verificationUriComplete);
+    console.log("Approve only if you started this on your own server.");
+    let state = connect.status();
+    while (state.state === "pending") {
+      await delay(500);
+      state = connect.status();
+    }
+    if (state.state !== "connected" || state.lastError) throw new Error(state.lastError || "BeeZilla account sign-in did not complete.");
+    console.log("Connected to BeeZilla as " + (state.account.name || state.account.email || "your account")
+      + (state.account.name && state.account.email ? " <" + state.account.email + ">" : "") + ".");
+  } finally {
+    connect.close();
+  }
+}
+
+async function manageAccount(verb) {
+  if (!rootOnly(verb)) return 1;
+  const active = ["active", "activating"].includes(await serviceState());
+  let result;
+  // Socket sessions are private to the gateway process. Stop its token manager
+  // while the service-user worker takes ownership of the same credential files.
+  const onInterrupt = () => {};
+  process.on("SIGINT", onInterrupt);
+  try {
+    if (active) await control("stop");
+    result = await asService(process.execPath, [CLI, "--internal", "account-" + verb], { stdio: "inherit" });
+  } finally {
+    process.off("SIGINT", onInterrupt);
+    if (active || (verb === "connect" && result?.code === 0)) await control("restart");
+  }
+  return result.code ?? 1;
 }
 
 function certificateDetails(cert) {
@@ -701,7 +778,11 @@ async function installUpdate() {
       const args = manager === "zypper" ? ["--non-interactive", "install", path] : ["-y", "install", path];
       await requireSuccess(manager, args, { stdio: ["inherit", 2, 2] });
     } else if (format === "deb") {
-      await requireSuccess("apt-get", ["-y", "install", path], { stdio: ["inherit", 2, 2] });
+      await requireSuccess("apt-get", ["-y", "-o", "Dpkg::Options::=--force-confdef",
+        "-o", "Dpkg::Options::=--force-confold", "install", path], {
+        stdio: ["ignore", 2, 2],
+        env: { ...process.env, DEBIAN_FRONTEND: "noninteractive", NEEDRESTART_MODE: "a", NEEDRESTART_SUSPEND: "1" },
+      });
     } else {
       let installer = join(OPT, "app/linux/install.sh");
       if (!existsSync(installer)) {
@@ -808,6 +889,8 @@ async function runInternal([action, ...args]) {
     case "setup": console.log(JSON.stringify(await setup(args[0] === "rotate"))); break;
     case "password": await resetPassword(args[0] === "stdin"); break;
     case "status": console.log(JSON.stringify(await ownerState())); break;
+    case "account-connect": await accountWorker("connect"); break;
+    case "account-disconnect": await accountWorker("disconnect"); break;
     case "key-state": console.log(JSON.stringify(loadCipher({ keyFile: keyPath() }).encrypted)); break;
     case "archive": await writeBackup({ stateDir: STATE, keyFile: args[0] === "secrets" ? keyPath() : null, output: process.stdout }); break;
     case "extract": {
@@ -902,12 +985,24 @@ async function main([verb = "help", ...args]) {
         "BeeZilla " + current + " is configured for " + target.address + " with TLS mode " + target.mode + ".",
         ...urls, target.secure && (certificate ? "Certificate expires " + certificate.expiresAt + "." : "The certificate is unavailable."),
         data.owner ? "Owner setup is complete." : "Owner setup is pending.",
-        data.account.state === "none" ? "No inference account or key is configured." : "Inference uses " + data.account.state + " (" + data.account.provider + ", " + data.account.key + ").",
+        data.connection.state === "connected" ? "Connected to BeeZilla as " +
+          (data.connection.account.name || data.connection.account.email || "your account") + "."
+          : data.connection.lastError || "No BeeZilla account is connected.",
+        data.account.state === "needs sign-in" ? "BeeZilla inference needs a fresh account connection."
+          : data.account.state === "none" ? "No inference key is configured."
+            : data.account.key ? "Inference uses " + data.account.state + " (" + data.account.provider + ", " + data.account.key + ")."
+              : "Inference uses the BeeZilla account.",
         data.updates.available ? "BeeZilla " + data.updates.available + " is available."
           : data.updates.checkedAt ? "No newer BeeZilla release was available at the last check." : "Updates have not been checked. Run beezilla update.",
         "Local data uses " + data.dataBytes.toLocaleString("en-US") + " bytes.",
       ]);
       return 0;
+    }
+    case "connect":
+    case "disconnect": {
+      options(args);
+      if (args.includes("--json")) usage("Use beezilla " + verb + " without --json for account operations.");
+      return manageAccount(verb);
     }
     case "logs": {
       const { values } = options(args, { follow: { type: "boolean", short: "f" }, lines: { type: "string", short: "n" } });

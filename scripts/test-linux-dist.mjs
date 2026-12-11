@@ -27,6 +27,10 @@ const required = [
   "etc/beezilla/beezilla.conf",
   "usr/lib/firewalld/services/beezilla.xml",
   "usr/bin/beezilla",
+  "opt/beezilla/app/desktop/connect.mjs",
+  "opt/beezilla/app/linux/gateway/connect.mjs",
+  "opt/beezilla/app/linux/gateway/connect.js",
+  "opt/beezilla/app/linux/gateway/relay.mjs",
 ];
 const unit = required[3];
 

@@ -263,7 +263,7 @@ async function stage(arches, reuseStage) {
       cpSync(DESKTOP_APP, app, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
       prepareLinuxApp(app);
       relocateDesktopLinks(app);
-      for (const file of ["supervisor.mjs", "settings.mjs", "paths.mjs"]) {
+      for (const file of ["supervisor.mjs", "settings.mjs", "paths.mjs", "connect.mjs"]) {
         installFile(join(DESKTOP, file), join(app, "desktop", file), 0o644);
       }
 

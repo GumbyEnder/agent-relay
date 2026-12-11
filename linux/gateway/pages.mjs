@@ -17,9 +17,12 @@ h1{margin:.75rem 0 .5rem;font-size:1.65rem;line-height:1.2}
 p{margin:.75rem 0;color:#d0d0d0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 label{display:block;margin:.85rem 0 .25rem;font-weight:600}
-input:not([type=hidden]),button{width:100%;min-height:2.75rem;border-radius:.5rem;padding:.55rem .7rem;font:inherit}
+input:not([type=hidden]),button,.approve{width:100%;min-height:2.75rem;border-radius:.5rem;padding:.55rem .7rem;font:inherit}
 input:not([type=hidden]){background:#0A0A0A;color:inherit;border:1px solid #737373}
-button{margin-top:1rem;border:0;background:#FFC107;color:#0A0A0A;font-weight:700;cursor:pointer}
+button,.approve{margin-top:1rem;border:0;background:#FFC107;color:#0A0A0A;font-weight:700;cursor:pointer;text-align:center}
+.approve:not([hidden]){display:block;text-decoration:none}
+.user-code{font:700 2rem ui-monospace,monospace;letter-spacing:.12em}
+main a:not(.approve){color:#FFC107}
 :focus-visible{outline:2px solid #FFC107;outline-offset:3px}
 .error{color:#ffb1b1}`;
 
@@ -88,8 +91,19 @@ export function messagePage({ title, body, status, refreshSeconds } = {}) {
   return page(heading, `<p>${html(body)}</p>`, refreshSeconds);
 }
 
-export function connectPage(body) {
-  return page("Connect BeeZilla", `<p>${html(body)}</p><script src="/_bz/static/connect.js" defer></script>`);
+export function connectPage({ state, userCode, verificationUriComplete, lastError } = {}) {
+  const pending = state === "pending";
+  const connected = state === "connected" && !lastError;
+  return page("Connect BeeZilla", `
+    <p id="connect-code" class="user-code"${pending ? "" : " hidden"}>${html(userCode)}</p>
+    <a id="connect-approve" class="approve" target="_blank" rel="noopener noreferrer"${pending
+      ? ' href="' + html(verificationUriComplete) + '"' : " hidden"}>Open beezilla.net to approve</a>
+    <p>Approve only if you started this on your own server.</p>
+    <p id="connect-status" role="status" aria-live="polite">${html(lastError || (pending ? "Waiting for approval…"
+      : connected ? "Connected — you can close this tab." : "Start to get a device sign-in code."))}</p>
+    <button id="connect-start" type="button"${pending || connected ? " hidden" : ""}>${lastError ? "Start again" : "Start sign-in"}</button>
+    <p><a href="/buzzy/talk">Back to Talk</a></p>
+    <script src="/_bz/static/connect.js" defer></script>`);
 }
 
 export function logsPage(lines) {

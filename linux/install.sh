@@ -475,8 +475,8 @@ case "$format" in
     deb)
         (
             cd "$temp"
-            BEEZILLA_NO_START=1 DEBIAN_FRONTEND=noninteractive apt-get install -y \
-                -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "./$name"
+            BEEZILLA_NO_START=1 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 \
+                apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "./$name" </dev/null
         ) || fail 'APT could not install the BeeZilla DEB.'
         ;;
     tar) install_tar "$unpacked" ;;

@@ -2,8 +2,6 @@
   "use strict";
 
   var connectPending;
-  var connectUnavailable = "BeeZilla account connection arrives with device sign-in. My own key works today.";
-
   function fail(error) {
     return { ok: false, error: error };
   }
@@ -55,17 +53,29 @@
       };
       listener.onmessage = function (message) {
         var answer = message.data;
-        if (answer && typeof answer.ok === "boolean") {
-          finish(answer.ok || answer.error ? answer : fail(connectUnavailable));
+        if (answer && answer.ok === true) {
+          finish({ ok: true, data: { ok: true, account: answer.account } });
         }
       };
     });
-    // Open while the click still grants popup access. The API request can check
-    // whether the owner session is still valid while the tab loads.
+    // Open during the click, and navigate only after obtaining a code so a
+    // tab cannot report the previous connection while the new one starts.
     var result = connectPending;
-    window.open("/_bz/connect", "_blank", "noopener,noreferrer");
+    var tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
     call(area, action, null, function (failure) {
-      if (connectPending === result) finish(failure);
+      if (connectPending === result) {
+        if (tab) tab.close();
+        finish(failure);
+      }
+    }).then(function (answer) {
+      if (connectPending !== result) return;
+      if (!answer.ok) {
+        if (tab) tab.close();
+        return finish(answer);
+      }
+      if (tab && !tab.closed) tab.location.replace("/_bz/connect");
+      else window.location.assign("/_bz/connect");
     });
     return result;
   }
@@ -81,14 +91,34 @@
       connect: function () { return connect("settings", "connect"); }
     },
     account: {
-      refresh: method("account", "refresh"),
+      refresh: function () {
+        // Talk reads operation-level success inside the desktop IPC envelope.
+        return call("account", "refresh").then(function (answer) {
+          if (answer.ok) return { ok: true, data: { ok: true, expiresAt: answer.data.expiresAt } };
+          return typeof answer.needsSignIn === "boolean" ? { ok: true, data: answer } : answer;
+        });
+      },
       signin: function () { return connect("account", "signin"); },
       signout: method("account", "signout")
     },
     updates: {
       status: method("updates", "status"),
       check: method("updates", "check"),
-      download: method("updates", "download"),
+      download: function () {
+        return call("updates", "download").then(function (answer) {
+          if (!answer.ok && answer.command) {
+            // The existing Settings panel consumes errors inside update state.
+            return call("updates", "status").then(function (status) {
+              if (status.ok) {
+                status.data.error = answer.error;
+                answer.data = status.data;
+              }
+              return answer;
+            });
+          }
+          return answer;
+        });
+      },
       install: method("updates", "install")
     },
     app: {

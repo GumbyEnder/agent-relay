@@ -1,8 +1,42 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isExpired, loadInference } from "../../scripts/lib/inference.mjs";
+import { clearInference, isExpired, loadInference, saveInference } from "../../scripts/lib/inference.mjs";
 import { loadMusicKey } from "../../scripts/lib/music-keys.mjs";
-import { loadSearchKey, loadManagedSearch } from "../../scripts/lib/search-keys.mjs";
+import { clearSearchKey, loadSearchKey, loadManagedSearch, saveManagedSearch } from "../../scripts/lib/search-keys.mjs";
+
+export function storeManagedAccount({ dataDir, cipher, connect, relay }) {
+  const inference = connect.getToken("inference");
+  const search = connect.getToken("search");
+  const stored = loadInference(dataDir, cipher);
+  const inferenceUrl = relay.origin + "/inference";
+  const searchUrl = relay.origin + "/search";
+  const model = inference?.model || stored?.model || "";
+  if ((inference || isRelayUrl(stored?.baseUrl)) && stored?.provider !== "byok" &&
+    (stored?.key !== relay.key || stored?.model !== model || stored?.baseUrl !== inferenceUrl)) {
+    saveInference(dataDir, {
+      provider: "beezilla", key: relay.key, baseUrl: inferenceUrl, model, expiresAt: null,
+    }, cipher);
+  }
+  const managed = loadManagedSearch(dataDir, cipher);
+  if (search || isRelayUrl(managed?.gateway, "/search")) {
+    if (managed?.token !== relay.key || managed?.gateway !== searchUrl) {
+      saveManagedSearch(dataDir, { token: relay.key, gateway: searchUrl, expiresAt: null }, cipher);
+    }
+  }
+}
+
+export function clearManagedAccount(dataDir) {
+  // Match the desktop sign-out, including the search file's managed and
+  // BYOK entries. ElevenLabs settings have their own store.
+  clearInference(dataDir);
+  clearSearchKey(dataDir);
+  return ["inference", "search"];
+}
+
+export function isRelayUrl(value, path = "/inference") {
+  const url = URL.parse(value ?? "");
+  return url?.protocol === "http:" && url.hostname === "127.0.0.1" && url.pathname === path;
+}
 
 export function applyIdentityToEnv(dataDir, log = () => {}) {
   try {
@@ -41,7 +75,7 @@ export function applyStoredInferenceToEnv(dataDir, cipher, log = () => {}) {
   if (inference?.provider === "beezilla" && isExpired(inference)) {
     process.env.BZ_MANAGED_EXPIRED = "1";
     log("The BeeZilla inference session expired. Connect the account again in Settings.");
-    return;
+    return inference;
   }
   if (!inference?.key) return;
   process.env.BZ_CHAT_KEY = inference.key;
@@ -50,6 +84,7 @@ export function applyStoredInferenceToEnv(dataDir, cipher, log = () => {}) {
   if (inference.provider === "beezilla" && inference.baseUrl) {
     process.env.BZ_MUSIC_VIA_GATEWAY = inference.baseUrl;
   }
+  return inference;
 }
 
 export function applyStoredMusicToEnv(dataDir, cipher, configuredKey, log = () => {}) {
@@ -60,13 +95,30 @@ export function applyStoredMusicToEnv(dataDir, cipher, configuredKey, log = () =
   else delete process.env.BZ_ELEVEN_KEY;
 }
 
-export function createRuntimeEnv({ dataDir, cipher, log = () => {} }) {
+export function createRuntimeEnv({ dataDir, cipher, connect, relay, log = () => {} }) {
   const configuredMusic = process.env.BZ_ELEVEN_KEY?.trim();
   const configuredSearch = process.env.BZ_BRAVE_KEY?.trim();
+  const identityEnv = ["BZ_LOCAL_OWNER_NAME", "BZ_LOCAL_OWNER_EMAIL"]
+    .map((name) => [name, process.env[name]]);
 
   return function applyRuntimeEnv() {
+    for (const [name, value] of identityEnv) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     applyIdentityToEnv(dataDir, log);
-    applyStoredInferenceToEnv(dataDir, cipher, log);
+    const inference = applyStoredInferenceToEnv(dataDir, cipher, log);
+    // Rebind the relay even after an offline boot or revocation. A saved
+    // local relay address belongs to a previous gateway process.
+    if (relay && inference?.provider !== "byok" &&
+      (connect.hasCredential() || isRelayUrl(inference?.baseUrl))) {
+      process.env.BZ_CHAT_KEY = relay.key;
+      process.env.BZ_CHAT_BASE_URL = relay.origin + "/inference";
+      process.env.BZ_MUSIC_VIA_GATEWAY = process.env.BZ_CHAT_BASE_URL;
+      const model = connect.getToken("inference")?.model || inference?.model;
+      if (model) process.env.BZ_CHAT_MODEL = model;
+      delete process.env.BZ_MANAGED_EXPIRED;
+    }
     applyStoredMusicToEnv(dataDir, cipher, configuredMusic, log);
 
     // The launcher can read a plaintext search store but has no decryption
@@ -80,7 +132,10 @@ export function createRuntimeEnv({ dataDir, cipher, log = () => {} }) {
       return;
     }
     const managed = loadProvider("managed search", (checked) => loadManagedSearch(dataDir, checked), cipher, log);
-    if (managed?.expired) process.env.BZ_SEARCH_EXPIRED = "1";
+    if (relay && (connect.getToken("search") || isRelayUrl(managed?.gateway, "/search"))) {
+      process.env.BZ_SEARCH_TOKEN = relay.key;
+      process.env.BZ_SEARCH_GATEWAY_URL = relay.origin + "/search";
+    } else if (managed?.expired) process.env.BZ_SEARCH_EXPIRED = "1";
     else if (managed) {
       process.env.BZ_SEARCH_TOKEN = managed.token;
       process.env.BZ_SEARCH_GATEWAY_URL = managed.gateway;
