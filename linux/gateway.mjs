@@ -50,8 +50,23 @@ function config(env) {
   if (publicHosts.includes(null)) {
     throw new Error("Set BZ_PUBLIC_HOSTS to a comma-separated list of host names or addresses.");
   }
+  const listener = mode === "letsencrypt" ? { port: 443 } : { host, port: Number(address[3]) };
+  const requestedRuntimePort = env.BZ_RUNTIME_PORT?.trim() || "17331";
+  let runtimePort = Number(requestedRuntimePort);
+  if (!/^\d{1,5}$/.test(requestedRuntimePort) || runtimePort < 1 || runtimePort > 65511) {
+    throw new Error("Set BZ_RUNTIME_PORT to an integer from 1 through 65511 so the launcher can scan 25 TCP ports.");
+  }
+  // The runtime starts first. Reserve the entire public listener set so even
+  // when the base is busy, the launcher cannot take a port we still need.
+  const publicPorts = mode === "letsencrypt" ? [80, listener.port] : [listener.port];
+  for (const port of publicPorts) {
+    if (port >= runtimePort && port < runtimePort + 25) runtimePort = port + 1;
+  }
+  if (runtimePort > 65511) {
+    throw new Error("Choose a lower BZ_RUNTIME_PORT so the launcher can scan 25 TCP ports without using the gateway listener.");
+  }
   return {
-    listen: mode === "letsencrypt" ? { port: 443 } : { host, port: Number(address[3]) }, publicOrigin, publicHosts, mode,
+    listen: listener, runtimePort, publicOrigin, publicHosts, mode,
     trustProxy: env.BZ_TRUST_PROXY === "loopback",
     stateDir: env.BZ_STATE_DIR?.trim() || "/var/lib/beezilla",
     keyFile: env.BZ_SECRET_KEY_FILE?.trim() || "/etc/beezilla/secret.key",
@@ -241,6 +256,7 @@ async function main() {
 
   async function startRuntime() {
     if (!existsSync(RUNTIME_ENTRY)) throw Object.assign(new Error("The built local runtime is missing."), { code: "BUILD_MISSING" });
+    process.env.PORT = String(options.runtimePort);
     supervisor.stopping = false;
     const ready = supervisor.start();
     const child = supervisor.child;

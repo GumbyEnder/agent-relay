@@ -543,9 +543,13 @@ async function until(test, timeout, message) {
 }
 
 async function realLayer() {
-  const reserved = createServer();
-  const port = await listen(reserved);
-  await new Promise((resolve) => reserved.close(resolve));
+  let port;
+  // Leave enough room at the end of the TCP range for the shifted scan.
+  do {
+    const reserved = createServer();
+    port = await listen(reserved);
+    await new Promise((resolve) => reserved.close(resolve));
+  } while (port >= 65511);
   const state = mkdtempSync(join(scratch, "real-"));
   const keyFile = join(state, "secret.key");
   createKeyFile(keyFile);
@@ -557,6 +561,8 @@ async function realLayer() {
     cwd: root, stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env, BZ_STATE_DIR: state, BZ_LISTEN: "127.0.0.1:" + port, BZ_TLS: "self-signed",
+      // PORT also forces the collision on gateways that predate BZ_RUNTIME_PORT.
+      BZ_RUNTIME_PORT: String(port), PORT: String(port),
       BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "",
     },
   });
@@ -580,8 +586,15 @@ async function realLayer() {
       try { return JSON.parse((await go("/_bz/health")).text).ok === true; } catch { return false; }
     }, 95_000, "The real gateway did not become ready.");
     const setupCode = readFileSync(join(state, "gateway/setup-code.txt"), "utf8").trim();
-    const { pid } = JSON.parse(readFileSync(runtimeFile, "utf8"));
+    const { pid, port: runtimePort } = JSON.parse(readFileSync(runtimeFile, "utf8"));
     let cookie;
+
+    await check("real gateway stays healthy when the requested runtime port equals the listener", async () => {
+      const health = await go("/_bz/health");
+      assert.equal(health.status, 200);
+      assert.deepEqual(JSON.parse(health.text), { ok: true });
+      assert.ok(Number.isInteger(runtimePort) && runtimePort > port && runtimePort <= port + 25);
+    });
 
     await check("real gateway redirects unsigned HTML and returns 401 for unsigned APIs", async () => {
       const page = await go("/buzzy/talk", { headers: { accept: "text/html" } });
