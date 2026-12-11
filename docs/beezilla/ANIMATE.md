@@ -94,10 +94,12 @@ spins, anything else breathes), so asking for a GIF always gives a GIF.
   an edit of the last plan.
 - A GIF's see-through is one bit (on or off per pixel), so a see-through GIF suits the dark
   background it was made for.
-- See-through leaves out the plain background that reaches the picture's edge: a drawing's own
-  part of that colour that also touches the edge (a white shirt reaching the bottom of a white
-  picture) goes with it, and a photo with a plain border loses the border. A detail of the
-  background's colour inside the drawing (white eyes) stays, but stays still if the part around
+- See-through removes a plain background only for a bounded, low-texture drawing. If the drawing
+  reaches an edge (such as a white shirt outlined down to the bottom), or a plain border surrounds
+  textured content, BeeZilla keeps the background and says it couldn't safely make it see-through
+  (BZ071). This is a conservative colour check, not semantic segmentation: an unmarked foreground
+  that merges seamlessly into the backdrop cannot be identified from colour alone. A detail of
+  the background's colour inside the drawing (white eyes) stays, but stays still if the part around
   it moves.
 - Two GIFs made from the same still in two different heads, remade together, come back as one
   (in the first one's head).
