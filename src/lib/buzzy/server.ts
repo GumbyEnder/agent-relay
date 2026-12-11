@@ -110,7 +110,14 @@ import {
   rememberedPromptSection,
   REMEMBERED_PROMPT_ROWS,
 } from "./remember";
-import { materializeDraft, documentIdForJob } from "./documents";
+import { materializeDraft, documentIdForJob, acceptedDocumentForExecution } from "./documents";
+import {
+  asksForCalendarDates,
+  buildCalendarIcs,
+  extractStatedDates,
+  type StatedEvent,
+  type NeedsDateLine,
+} from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -531,6 +538,7 @@ const TOOL_SKILL_NAMES: Record<string, string> = {
   open_item: "Open what they named",
   search_my_work: "Search their own work",
   schedule_job: "Set up a recurring job",
+  calendar_dates: "Keep these dates",
   run_orchestration: "Run a saved flow",
   check_paper: "Check the paper",
   check_paper_dates: "What runs out",
@@ -2802,6 +2810,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // quote spreadsheet", "read the csv")? Same cost as the recall ask: one buffered
   // turn, answered from the file's real cells instead of a guess.
   const readTableAsk = asksToReadTable(message);
+  // calendar-dates (stamped, room 15326): did the owner ask, in words, to KEEP
+  // the dates as calendar files ("put these dates in my calendar", "give me an
+  // .ics")? The gate is the ask, never the surface — same rule as the schedule
+  // ask above — and the tool itself reads only the APPROVED version of this
+  // job, so no turn can stage dates nobody approved.
+  const calendarDatesAsk = asksForCalendarDates(message);
   // CR-56: did the owner ask for arithmetic? "Loaves at $7, cost $1.45 each,
   // cover $400 rent" was answered 57 and then 58 on a voice turn — the margin
   // never entered the sum (400 / 5.55 = 72.07 → 73 loaves). The calculator is
@@ -2822,7 +2836,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // date). Nothing else changes: every other chat turn still offers no tool list.
   // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
   // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk;
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk || calendarDatesAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2839,6 +2853,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // tool list is open for another reason (a completed brief, a browser node) must
     // not be able to create a job out of a narrated routine.
     schedule: scheduleJobAsk,
+    // calendar-dates rides the ASK too (stamped, room 15326): only a turn whose
+    // words ask to keep the dates is offered the staging tool.
+    calendar: calendarDatesAsk,
     hive,
   };
   // Only a turn that can actually produce something gets a tool surface. An
@@ -2920,6 +2937,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ? { type: "function", function: { name: "run_orchestration" } }
     : scheduleJobAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
       ? { type: "function", function: { name: "schedule_job" } }
+    // calendar-dates (stamped, room 15326): asked to KEEP the approved work's
+    // dates as calendar files. Forced for the same reason every ask is forced —
+    // an optional tool is optional, and the owner asked for the .ics, not prose
+    // about one. Free and deterministic, so forcing it spends nothing; the tool
+    // reads the approved version itself and takes no dates from the model.
+    : calendarDatesAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk && !runFlowAsk && !scheduleJobAsk
+      ? { type: "function", function: { name: "calendar_dates" } }
     : openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
       ? { type: "function", function: { name: "open_item" } }
     // CR-37: asked to search or recall their own past work. Force the read for the
@@ -2940,6 +2964,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const toolMax = browserTurn ? 6 : 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
+  // calendar-dates (stamped, room 15326): what the calendar turn staged — the
+  // events and the undated lines — so the post-loop block can hand over the
+  // single-event links alongside the file. TS narrows outer variables assigned
+  // inside the tool loop's closure, so reads go through typed locals below.
+  let renderedCalendar: { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null = null;
   // CR-52: the grounded spec and its SVG. Stored as the document version's spec
   // after the job row exists (the document id is derived from the job id), so the
   // artifact page and every export read the same grounded picture.
@@ -3343,6 +3372,87 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 };
               }
               return { message: plan.text, bytes: plan.text.length, path: "plan" };
+            }
+            if (tc.name === "calendar_dates") {
+              // calendar-dates (stamped, room 15326): the dates the APPROVED
+              // work states become one downloadable .ics plus a same-origin
+              // single-event .ics per event. Bounds, verbatim from the stamp:
+              // only dates the approved job STATES (extractStatedDates reads
+              // literals — nothing is counted from a clock), no invented time
+              // (date-only in = all-day out), money and health stay "needs
+              // your date", no Google/Outlook compose link and no calendar
+              // connect exist anywhere in this path. Staged exactly like
+              // render_document: the job artifact rides data.artifact (the
+              // approval-gated /api/buzzy/jobs/:id/document route serves it
+              // once approved) and the version content IS the .ics text, on
+              // its own Library row (…_calendar), exportable via
+              // /api/buzzy/documents/<id>?format=ics[&event=N].
+              if (!jobId) {
+                return {
+                  message: "calendar_dates refused: this conversation has no work item yet, so there is nothing approved to take dates from. Finish and approve the work first.",
+                  errorCode: "no_job",
+                };
+              }
+              const accepted = await acceptedDocumentForExecution(sql, userId, jobId);
+              if (!accepted) {
+                return {
+                  message: "calendar_dates refused: nothing on this job is approved yet. Only dates the APPROVED version states may go on a calendar — get the work approved first, then ask again. Do not state or compute dates yourself.",
+                  errorCode: "not_approved",
+                };
+              }
+              const picked = extractStatedDates(accepted.content);
+              if (!picked.ok) {
+                return {
+                  message: `calendar_dates refused: ${picked.error}. Do not compute dates yourself — tell the person what is missing.`,
+                  errorCode: "too_many_dates",
+                };
+              }
+              const calEvents = picked.events;
+              const calNeeds = picked.needsDate;
+              if (!calEvents.length && !calNeeds.length) {
+                return {
+                  message: "calendar_dates found no stated dates in the approved work. Tell the person which dates the work names outright — never count one from today and never invent a deadline.",
+                  errorCode: "no_stated_dates",
+                };
+              }
+              const rawTz = (content as { timezone?: unknown }).timezone;
+              const ics = buildCalendarIcs({
+                title: "BeeZilla dates",
+                events: calEvents,
+                uidSeed: jobId,
+                generatedAt: new Date(),
+                ...(typeof rawTz === "string" && rawTz.trim() ? { timezone: rawTz.trim() } : {}),
+              });
+              const calDocId = `${documentIdForJob(jobId)}_calendar`;
+              const baseUrl = `/api/buzzy/documents/${encodeURIComponent(calDocId)}?format=ics`;
+              renderedDocument = {
+                filename: "calendar-dates.ics",
+                bytesB64: Buffer.from(ics, "utf-8").toString("base64"),
+                contentType: "text/calendar",
+              };
+              // The stored version IS the file: the export route serves this
+              // text verbatim for format=ics and rebuilds single events from it.
+              renderedDocText = ics;
+              renderedCalendar = { events: calEvents, needsDate: calNeeds, filename: "calendar-dates.ics" };
+              const shown = calEvents.slice(0, 20);
+              const lines = [
+                `calendar_dates succeeded: ${calEvents.length} stated date${calEvents.length === 1 ? "" : "s"} staged as a calendar file (${ics.length} bytes).`,
+                `Downloadable .ics: ${baseUrl}`,
+              ];
+              if (shown.length) {
+                lines.push("Single-event .ics links (same-origin), print each verbatim:");
+                shown.forEach((ev, i) => lines.push(`${i + 1}. ${ev.date} — ${ev.title} — ${baseUrl}&event=${i + 1}`));
+                if (calEvents.length > shown.length) lines.push(`…and ${calEvents.length - shown.length} more in the file.`);
+              }
+              if (calNeeds.length) {
+                lines.push("Needs your date (never computed — say so plainly):");
+                for (const n of calNeeds.slice(0, 10)) {
+                  lines.push(`- ${n.line.slice(0, 160)} (${n.why === "money-or-health" ? "money or health" : n.why === "no-year-stated" ? "no year stated" : "a relative time"})`);
+                }
+              }
+              lines.push("Reply to the owner now with this dated list — what, when, and why it is on there — and every link VERBATIM. Never add, move or infer a date, never build a Google/Outlook compose link, never offer to connect a calendar. Do not call a tool again.");
+              const msg = lines.join("\n");
+              return { message: msg, bytes: ics.length, path: "calendar" };
             }
             if (tc.name === "open_item") {
               // CR-36: the item's own text, by id. Read-only — openItem writes nothing,
@@ -4199,7 +4309,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
@@ -5169,12 +5279,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // TS cannot see the assignment inside the tool loop's closure and narrows the
     // outer variable to null (the same trap the rendered document hits below).
     const renderedInfo = renderedInfographic as { spec: InfographicSpec; svg: string } | null;
+    // Same narrowing trap as renderedDocument: assigned inside the tool loop.
+    const renderedCal = renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null;
     let materializedId: string | null = null;
     try {
       // The rendered document when there is one; the reply only when the turn
       // produced no artifact at all. An infographic stores its SPEC as the
       // version's content: the export route renders SVG/PDF from that spec, so a
       // stored version is the picture, not a description of it (CR-52).
+      // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
+      // version content: the export route serves it verbatim for format=ics and
+      // rebuilds single events from it — the stored version IS the file.
       const mat = await materializeDraft(
         sql,
         userId,
@@ -5193,7 +5308,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 // that document's text exactly as it was.
                 docId: `${documentIdForJob(recordId)}_infographic`,
               }
-            : {}),
+            : renderedCal
+              ? {
+                  type: "calendar",
+                  expert: "calendar",
+                  // Its own row, for the same reason: the job's canonical document
+                  // stays whatever the conversation actually delivered.
+                  docId: `${documentIdForJob(recordId)}_calendar`,
+                }
+              : {}),
         },
       );
       materializedId = mat && mat.id ? String(mat.id) : null;
@@ -5225,13 +5348,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         //     version on demand and is NOT approval-gated (the owner's own file,
         //     made in this conversation).
         //   libraryUrl  — the Library row for the work item this chat produced.
-        const fmt = /pdf/i.test(renderedDoc?.contentType ?? "")
-          ? "pdf"
-          : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-            ? "docx"
-            : "md";
+        // calendar-dates: a text/calendar artifact exports as format=ics — the
+        // same version-exact route, and &event=N on it is the same-origin
+        // single-event .ics (never a Google/Outlook compose link).
+        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
+        const fmt = isCal
+          ? "ics"
+          : /pdf/i.test(renderedDoc?.contentType ?? "")
+            ? "pdf"
+            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
+              ? "docx"
+              : "md";
         response.document = {
-          filename: renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
+          filename: isCal
+            ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`
+            : renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
           contentType: renderedDoc?.contentType ?? "text/markdown",
           bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
           documentId: docId,
@@ -5241,7 +5372,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
       req.onFlow?.({
         kind: "output", id: "out:doc:" + docId, title: response.document.filename,
-        parent: renderedInfo ? "tool:render_infographic" : renderedDoc ? "tool:render_document" : "agent",
+        parent: renderedInfo ? "tool:render_infographic" : renderedCal ? "tool:calendar_dates" : renderedDoc ? "tool:render_document" : "agent",
         state: "done",
         url: renderedInfo ? response.document.downloadUrl : response.document.libraryUrl,
         contentType: response.document.contentType,
@@ -5283,6 +5414,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       contentType: response.document.contentType,
       ...(response.document.libraryUrl ? { libraryUrl: response.document.libraryUrl } : {}),
     });
+  }
+  // calendar-dates (stamped, room 15326): the chat delivers what it makes —
+  // every single-event .ics gets its own card with a working same-origin link,
+  // so delivery never depends on the model quoting a URL correctly. Each card
+  // IS a one-tap entry: tap, the device's calendar app owns it from there.
+  const calArt = renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null;
+  if (calArt && response.document) {
+    for (let i = 0; i < calArt.events.length; i++) {
+      const ev = calArt.events[i]!;
+      artifacts.push({
+        kind: "document",
+        name: `${ev.date} — ${ev.title.slice(0, 48)}.ics`,
+        url: `${response.document.downloadUrl}&event=${i + 1}`,
+        bytes: null,
+        contentType: "text/calendar",
+      });
+    }
   }
   if (animationRun?.made.length) {
     for (const m of animationRun.made) {

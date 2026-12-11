@@ -174,6 +174,7 @@ import {
   type InfographicSpec,
 } from "./infographic";
 import { renderVersionDocx } from "./artifact";
+import { singleEventIcs, looksLikeCalendarIcs } from "./calendarDates";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
@@ -4765,6 +4766,51 @@ export default defineEventHandler(async (event) => {
           headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${base}${versionTag}.csv"` },
         });
       }
+      if (format === "ics") {
+        // calendar-dates (stamped, room 15326): a type "calendar" version stores
+        // the .ics text itself, so format=ics serves THIS version verbatim —
+        // version-exact like every other export — and &event=N rebuilds that
+        // one event as its own same-origin single-event .ics. No Google or
+        // Outlook compose link is ever built here: a compose URL sends the
+        // event out on tap, which this surface must not do.
+        if (String(docs[0].type ?? "") !== "calendar") {
+          setResponseStatus(event, 422);
+          return { error: "Only a calendar document exports as .ics — this one is not a calendar.", code: "not_a_calendar" };
+        }
+        const stored = String(vrows[0].content ?? "");
+        if (!looksLikeCalendarIcs(stored)) {
+          setResponseStatus(event, 422);
+          return { error: "This calendar's stored version is unreadable, so it cannot be exported. The stored version is untouched.", code: "bad_spec" };
+        }
+        const eventRaw = queryValue(fullPath, "event");
+        if (eventRaw != null && eventRaw !== "") {
+          const n = Number(eventRaw);
+          if (!Number.isInteger(n) || n < 1) {
+            setResponseStatus(event, 400);
+            return { error: "The event number must be a whole number starting at 1.", code: "bad_event" };
+          }
+          const single = singleEventIcs(stored, n);
+          if (!single) {
+            setResponseStatus(event, 404);
+            const held = (stored.match(/BEGIN:VEVENT/g) ?? []).length;
+            return { error: `This calendar holds ${held} event${held === 1 ? "" : "s"}; there is no event ${n}.`, code: "event_not_found" };
+          }
+          return new Response(single, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/calendar; charset=utf-8",
+              "Content-Disposition": `attachment; filename="${base}${versionTag}-event-${n}.ics"`,
+            },
+          });
+        }
+        return new Response(stored, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${base}${versionTag}.ics"`,
+          },
+        });
+      }
       // PNG is deliberately not a server route: the production image has no
       // rasteriser, and adding one is its own ticket. The artifact page draws its
       // own SVG into a canvas at 2x and downloads that.
@@ -4778,10 +4824,11 @@ export default defineEventHandler(async (event) => {
         };
       }
       setResponseStatus(event, 400);
+      const isCalendarDoc = String(docs[0].type ?? "") === "calendar";
       return {
-        error: `Unknown format "${format.slice(0, 16)}". Try ${infoSpec ? "svg, pdf, docx, md, or csv" : "pdf, docx, md, or csv"}.`,
+        error: `Unknown format "${format.slice(0, 16)}". Try ${infoSpec ? "svg, pdf, docx, md, or csv" : isCalendarDoc ? "ics" : "pdf, docx, md, or csv"}.`,
         code: "bad_format",
-        supported: infoSpec ? ["svg", "pdf", "docx", "md", "csv"] : ["pdf", "docx", "md", "csv"],
+        supported: infoSpec ? ["svg", "pdf", "docx", "md", "csv"] : isCalendarDoc ? ["ics"] : ["pdf", "docx", "md", "csv"],
       };
     }
 

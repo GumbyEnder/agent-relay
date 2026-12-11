@@ -237,6 +237,16 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     runnable: false,
     withheldReason: "it sets up a repeating job from a conversation, and a run has no one to confirm the cadence with.",
   },
+  {
+    // calendar-dates (stamped, room 15326): it stages .ics files out of an APPROVED
+    // job's own text. A flow run has no approved version to read and no conversation
+    // for the files to land in — listed so a flow naming it is refused in words,
+    // never run. Nothing outbound lives here: no compose link, no calendar connect.
+    name: "calendar_dates",
+    scope: "internal-write",
+    runnable: false,
+    withheldReason: "it takes dates from an approved job in a conversation, and a run has no approved version and no chat to hand files to.",
+  },
 
   // ── outbound — declared now, executable never in Phase 1 ─────────────
   // None of these four has a backend anywhere in the repo: the outbound approval
