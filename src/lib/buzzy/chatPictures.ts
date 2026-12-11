@@ -6,6 +6,11 @@
  */
 import type { Sql } from "@/lib/db";
 
+/** Added pictures, oldest first, counting a repeated file from its last addition. */
+export function lastAddedPictures(ids: number[]): number[] {
+  return ids.filter((id, i) => ids.lastIndexOf(id) === i);
+}
+
 /**
  * Keep a turn's pictures with its conversation, in the order the page knows them:
  *  - `added`: the ones this message carries, in the order they were added — a picture
@@ -23,7 +28,7 @@ export async function keepConversationPictures(
   added: number[],
   earlier: number[],
 ): Promise<void> {
-  const fresh = added.filter((id, i) => added.lastIndexOf(id) === i);
+  const fresh = lastAddedPictures(added);
   // Oldest first.
   const before = [...new Set(earlier.filter((id) => !fresh.includes(id)))].reverse();
   const kept = new Map<number, number>();

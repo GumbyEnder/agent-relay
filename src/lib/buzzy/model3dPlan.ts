@@ -25,6 +25,7 @@ import { modelPurpose, type ModelPlan } from "./models3d";
 import { is3dRequest } from "./intent";
 import type { BoardView } from "./boardView";
 import type { PictureLook } from "./vision";
+import { lastAddedPictures } from "./chatPictures";
 
 /**
  * The board's picture header covers ALL steps. Only pictures upstream of a 3D step
@@ -257,8 +258,8 @@ export function choosePictures(input: {
   const { message } = input;
   const uniq = (ids: Array<number | null | undefined>) =>
     [...new Set(ids.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0))];
-  // The same file added twice is one picture (a Library file has one id).
-  const attached = uniq(input.attached);
+  // Match History: a repeated Library file counts from its last addition.
+  const attached = uniq(lastAddedPictures(input.attached));
   const connected = uniq(input.connected);
   const inChat = uniq(input.inChat ?? []);
   const conversation = uniq([...inChat, input.newestMade]);

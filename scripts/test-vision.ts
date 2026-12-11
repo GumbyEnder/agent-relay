@@ -223,6 +223,14 @@ ok("a conversation's pictures come back newest first, a recovered one older than
   await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES (5, 'u1', 'sha5', 'p.png', 'p.png', 'image/png', 1, $1), (6, 'u1', 'sha6', 'p.png', 'p.png', 'image/png', 1, $1)", [new Uint8Array([1])]);
   await C.keepConversationPictures(sql, "u1", "s2", [5, 6, 5], []);
   eq(await C.conversationPictures(sql, "u1", "s2"), [5, 6], "A again is the newest:");
+  const P = await import("../src/lib/buzzy/model3dPlan");
+  for (const [ordinal, id] of [["first", 6], ["last", 5]] as const) {
+    const base = { message: `make a 3D model from the ${ordinal} photo I uploaded`, pointed: null, connected: [], seen: [], onBoard: [], newestMade: null };
+    const fresh = P.choosePictures({ ...base, attached: [5, 6, 5] });
+    const reopened = P.choosePictures({ ...base, attached: [], inChat: await C.conversationPictures(sql, "u1", "s2") });
+    eq(fresh?.ids, [id], `BZ039 ${ordinal} upload before reopening:`);
+    eq(fresh?.ids, reopened?.ids, `BZ039 ${ordinal} upload after reopening from stored History:`);
+  }
   // A kept a moment ago; a retry then brings back B, newer than A on the page ([B, A], newest
   // first): B goes after A, however close in time.
   await C.keepConversationPictures(sql, "u1", "s3", [1], []);
@@ -630,6 +638,7 @@ ok("the turn looks at the pictures early, and writes what they show before the b
   truthy(/picturesSeenBlock\(seenPictures, \{ failed: looked\?\.failed, late: looked\?\.late, blocked: lookBlock \}\)/.test(server), "the real reason is said");
   truthy(/estimateTokens\(messages\.map/.test(server), "the context meter counts what is sent, pictures included");
   truthy(/keepConversationPictures\(sql, userId, sessionId, attachedPictureIds, chatPictureIds\)/.test(server), "an added picture stays with its conversation");
+  truthy(/const attachedPictureIds = lastAddedPictures\(ids\(req.pictureIds, 4\)\)/.test(server), "BZ039: the current turn and History share last-addition deduplication");
   truthy(/content: \(focusNote \? `\$\{message\}\\n\\n\$\{focusNote\}` : message\) \+ \(picturesText \? `\\n\\n\$\{picturesText\}` : ""\)/.test(server), "what the pictures show goes with the message, not the instructions");
   truthy(/budgetMs: lookBudgetMs\(\{ voice: surface === "voice" \}\),\s*waitFor: \(p\) => waitsForLook\(userId, p, \{ aboutAPicture: picturesMatter \}\)/.test(server), "the turn waits for what waitsForLook names: a picture it is about, or one on the board");
   truthy(/title: stillLooking \? "Still looking at your pictures" : "Looked at your pictures"/.test(server), "a slow look is shown as still looking on the board, not as broken");

@@ -143,6 +143,25 @@ ok("the picture they point at, add or join wins — in that order", () => {
   eq(P.choosePictures({ ...base, pointed: null, attached: [], connected: [9] })?.why, "connected", "joined:");
 });
 
+ok("BZ039: repeated uploads count from their last addition, as they do in History", () => {
+  const base = { pointed: null, connected: [], seen: [], onBoard: [], newestMade: null };
+  const cases: Array<[number[], number[]]> = [
+    [[7, 8, 7], [8, 7]],
+    [[7, 8, 7, 8], [7, 8]],
+    [[7, 7, 7], [7]],
+    [[7, 8], [7, 8]],
+  ];
+  for (const [attached, ordered] of cases) {
+    for (const [ordinal, id] of [["first", ordered[0]], ["last", ordered.at(-1)]] as const) {
+      const message = `make a 3D model from the ${ordinal} photo I uploaded`;
+      const added = P.choosePictures({ ...base, message, attached });
+      const history = P.choosePictures({ ...base, message, attached: [], inChat: [...ordered].reverse() });
+      eq(added?.ids, [id], `${attached}, ${ordinal} before reopening:`);
+      eq(added?.ids, history?.ids, `${attached}, ${ordinal} after reopening:`);
+    }
+  }
+});
+
 ok("\"take a look at the helicopter … make it a 3D model\" finds the picture of a helicopter by what is in it", () => {
   const seen = [look(1, "IMG_2041.png", "A city street at night."), look(2, "IMG_2042.png", "A green military helicopter, side view, two rotors.")];
   const c = P.choosePictures({ message: "Take a look at the helicopter in front of you and make it a three D model", pointed: null, attached: [], connected: [], seen, onBoard: [1, 2], newestMade: null });

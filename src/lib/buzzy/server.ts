@@ -163,7 +163,7 @@ import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteComm
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
-import { keepConversationPictures } from "./chatPictures";
+import { keepConversationPictures, lastAddedPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
   wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
@@ -1252,7 +1252,7 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
   const ids = (v: unknown, max: number) => (Array.isArray(v) ? v : [])
     .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
     .slice(0, max);
-  const attachedPictureIds = ids(req.pictureIds, 4);
+  const attachedPictureIds = lastAddedPictures(ids(req.pictureIds, 4));
   const chatPictureIds = ids(req.chatPictureIds, 6).filter((id) => !attachedPictureIds.includes(id));
   // A picture added to this conversation stays with it (0073): reopened from History,
   // "make this photo 3D" still means that photo. The ones just added, and the ones the page
