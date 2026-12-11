@@ -35,7 +35,7 @@ export function createBridge({
 
   function describe(state = settings.status()) {
     if (!relay) return state;
-    if (process.env.BZ_CHAT_KEY === relay.key) {
+    if (process.env.BZ_CHAT_KEY === relay.key || (process.env.BZ_MANAGED_EXPIRED === "1" && !state.inference)) {
       state.inference = { ...state.inference, provider: "beezilla", source: "store", key: null,
         encrypted: Boolean(cipher?.encrypted), expiresAt: null, expired: !connect.getToken("inference") };
     }
@@ -43,6 +43,7 @@ export function createBridge({
       state.search = connect.getToken("search") ? { provider: "beezilla", source: "managed", key: null, expiresAt: null } : null;
       state.searchNeedsReconnect = !state.search;
     }
+    if (!state.search && process.env.BZ_SEARCH_EXPIRED === "1") state.searchNeedsReconnect = true;
     return state;
   }
 
@@ -52,7 +53,6 @@ export function createBridge({
 
   async function startConnect() {
     if (!connect) return fail("Device sign-in is unavailable on this server.");
-    if (!cipher?.encrypted && !allowPlaintextKeys) return fail(encryptionError());
     try { return success({ pending: true, ...await connect.start() }); }
     catch (err) { return fail(err.message); }
   }

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBridge } from "../linux/gateway/bridge-routes.mjs";
 import { createKeyFile, loadCipher } from "../linux/gateway/cipher.mjs";
-import { createConnect } from "../linux/gateway/connect.mjs";
+import { accountCredentialDiagnostic, createConnect } from "../linux/gateway/connect.mjs";
 import { createRelay } from "../linux/gateway/relay.mjs";
 import { clearManagedAccount, createRuntimeEnv, storeManagedAccount } from "../linux/gateway/runtime-env.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
@@ -82,6 +82,9 @@ const json = (res, status, value) => {
 const cloudCalls = (path) => requests.filter((request) => request.path === "/api/device/" + path);
 let tokenPoll = "authorization_pending";
 let deniedMints = false;
+let mintLifetime;
+let heldToken;
+let issuedAccount = account;
 let mintNumber = 0;
 let streamEnd;
 let cloudUrl;
@@ -107,19 +110,24 @@ try {
         verification_uri_complete: cloudUrl + "/device?code=" + userCode, expires_in: 600, interval: 5,
       });
       case "/api/device/token": {
+        if (heldToken) await heldToken();
         if (tokenPoll !== "approved") return json(res, 400, { error: tokenPoll });
         tokenPoll = "expired_token";
-        return json(res, 200, { credential: device, account, grant_id: "grant-1" });
+        return json(res, 200, { credential: device, account: issuedAccount, grant_id: "grant-1" });
       }
       case "/api/device/mint": {
         if (req.headers.authorization !== "Bearer " + device || deniedMints === "revoked") {
           return json(res, 401, { ok: false, code: "device_revoked" });
         }
+        if (deniedMints === "invalid_token") return json(res, 401, { ok: false, code: "invalid_token" });
+        if (deniedMints === "forbidden") return json(res, 403, { error: "not allowed" });
+        if (deniedMints === "plain") return res.writeHead(401, { "content-type": "text/plain" }).end("unauthorized");
+        if (deniedMints === "bad_request") return json(res, 400, { error: "bad request" });
         if (deniedMints) return json(res, 503, { ok: false });
         mintNumber++;
         const capability = (scope, duration, urls) => ({
           ok: true, token: token(scope, mintNumber), expiresAt: new Date(now + duration * 1000).toISOString(),
-          expiresInSeconds: duration, model: "fixture/managed", ...urls,
+          expiresInSeconds: mintLifetime ?? duration, model: "fixture/managed", ...urls,
         });
         return json(res, 200, {
           ok: true, account,
@@ -138,19 +146,22 @@ try {
   createKeyFile(keyPath);
   const cipher = loadCipher({ keyFile: keyPath });
   let restarts = 0;
+  const changes = [];
   const supervisor = { isHealthy: () => true, stop: async () => {}, start: async () => { restarts++; } };
   const options = { dataDir, cipher, stateDir, cloudUrl, version: "0.3.7", hostname: "fixture-machine✿", publicHost: "buzzy.example.test",
     now: () => now, schedule, audit, log };
   let applyRuntimeEnv;
   minter = createConnect({ ...options, onChange: async (change) => {
-    const cleared = change === "ready" ? (storeManagedAccount({ dataDir, cipher, connect: minter, relay }), undefined)
-      : clearManagedAccount(dataDir);
+    changes.push(change);
+    const cleared = change === "disconnected" ? clearManagedAccount(dataDir) : undefined;
+    if (!cleared) storeManagedAccount({ dataDir, cipher, connect: minter, relay });
     applyRuntimeEnv();
     await supervisor.start();
     return { cleared, restarted: true };
   } });
-  relay = await createRelay({ getToken: minter.getToken });
-  for (const name of ["BZ_BRAVE_KEY", "BZ_LOCAL_OWNER_NAME", "BZ_LOCAL_OWNER_EMAIL"]) delete process.env[name];
+  relay = await createRelay({ getToken: minter.getToken, allowHttp: minter.allowHttp });
+  for (const name of ["BZ_BRAVE_KEY", "BZ_LOCAL_OWNER_NAME", "BZ_LOCAL_OWNER_EMAIL", "BZ_CHAT_KEY",
+    "BZ_CHAT_BASE_URL", "BZ_CHAT_MODEL"]) delete process.env[name];
   applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, connect: minter, relay, log });
   const updateState = { installed: "0.3.7", available: "0.4.0", checkedAt: "fixture" };
   let updateChecks = 0;
@@ -159,7 +170,7 @@ try {
   const gateway = createGatewayServer({
     root, bridge, connect: minter, owner: { verifySession: async (id) => id === "owner-fixture" ? {} : null },
     proxy: { handle: (req, res) => json(res, 200, { reachedRuntime: true }) },
-    managedExpired: () => process.env.BZ_CHAT_KEY === relay.key && !minter.getToken("inference"),
+    managedExpired: () => process.env.BZ_MANAGED_EXPIRED === "1",
   });
   servers.push(gateway);
   gateway.listen(0, "127.0.0.1");
@@ -175,6 +186,28 @@ try {
   const local = (path, options) => fetch(relay.origin + path, {
     ...options, headers: { ...options?.headers, authorization: "Bearer " + relay.key }, signal: AbortSignal.timeout(4000),
   });
+  function rawRelay(path, method = "GET", target = relay) {
+    return new Promise((resolve, reject) => {
+      const req = request(target.origin, { path, method, headers: { authorization: "Bearer " + target.key } }, (res) => {
+        res.resume();
+        res.once("end", () => resolve(res.statusCode));
+        res.once("error", reject);
+      });
+      req.setTimeout(4000, () => req.destroy(new Error("Relay did not answer.")));
+      req.once("error", reject);
+      req.end();
+    });
+  }
+
+  function accountCase(name, overrides = {}, saved) {
+    const dir = join(scratch, name);
+    mkdirSync(dir);
+    const file = join(dir, "device.json");
+    if (saved) writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+    const config = { ...options, stateDir: dir, dataDir: join(dir, "data"), ...overrides };
+    return { file, config, manager: createConnect(config) };
+  }
+  const encryptedCredential = { encrypted: true, credential: cipher.encrypt(device).toString("base64"), account };
   async function stream(expectedToken) {
     const res = await local("/inference/chat/completions?stream=1", { method: "POST", body: "fixture input" });
     assert.equal(res.status, 200);
@@ -277,6 +310,23 @@ try {
     assert.equal(cloudCalls("mint").length, 2);
   });
 
+  await check("relay confines methods and raw encoded paths to a non-root minted endpoint", async () => {
+    const before = upstreamCalls.length;
+    assert.equal(await rawRelay("/search", "PUT"), 405);
+    assert.equal(await rawRelay("/search", "DELETE"), 405);
+    for (const segment of [".", "..", "%2e.", "%252e%252e", "%25%32%65", "..;", "..%3b", "chat%3B",
+      "chat%253b", "%2fsecret", "%5csecret", "part\\secret"]) {
+      assert.equal(await rawRelay("/inference/" + segment + "/escape"), 404, segment);
+    }
+    for (const url of [upstream, upstream + "/", upstream + "/%2e%2e/x", upstream + "/api;%3b"]) {
+      const confined = await createRelay({ allowHttp: true, getToken: () => ({ url, token: token("inference", 1) }) });
+      try { assert.equal(await rawRelay("/inference/chat/completions", "POST", confined), 401); }
+      finally { await confined.close(); }
+    }
+    assert.equal(upstreamCalls.length, before);
+    assert.equal(await rawRelay("/search?q=query%3Bvalue", "HEAD"), 200);
+  });
+
   await check("network failure backs off and retains an unexpired token, then a revocation fails closed", async () => {
     deniedMints = true;
     await advance(240_000);
@@ -287,7 +337,17 @@ try {
     deniedMints = "revoked";
     await advance(1);
     assert.equal(cloudCalls("mint").length, 4);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
+    assert.deepEqual(changes, ["ready", "revoked"]);
+    assert.equal(process.env.BZ_CHAT_KEY, undefined);
+    assert.equal(process.env.BZ_CHAT_BASE_URL, undefined);
+    assert.equal(process.env.BZ_SEARCH_TOKEN, undefined);
+    assert.equal(process.env.BZ_MANAGED_EXPIRED, "1");
+    assert.equal(existsSync(join(dataDir, "inference.json")), false);
+    assert.equal(existsSync(join(dataDir, "search.json")), false);
+    const settings = (await bridgeRequest("settings/get")).data;
+    assert.equal(settings.inference.expired, true);
+    assert.equal(settings.searchNeedsReconnect, true);
     assert.equal(minter.status().state, "revoked");
     assert.equal(existsSync(deviceFile), false);
     const refused = await local("/inference/chat/completions");
@@ -333,7 +393,7 @@ try {
     tokenPoll = "approved";
     await advance(5000);
     assert.equal(minter.status().state, "connected");
-    assert.equal(restarts, 2);
+    assert.equal(restarts, 3);
     assert.equal(loadInference(dataDir, cipher).provider, "byok");
     assert.equal(process.env.BZ_CHAT_KEY, "fixture-own-key");
     assert.equal(process.env.BZ_BRAVE_KEY, "fixture-own-search");
@@ -355,7 +415,7 @@ try {
     assert.deepEqual(answer.data.cleared, ["inference", "search"]);
     assert.equal(cloudCalls("disconnect")[0].authorization, "Bearer " + device);
     assert.equal(minter.status().state, "none");
-    assert.equal(restarts, 3);
+    assert.equal(restarts, 4);
     for (const file of [deviceFile, identityFile, join(dataDir, "inference.json"), join(dataDir, "search.json")]) {
       assert.equal(existsSync(file), false);
     }
@@ -365,6 +425,157 @@ try {
       assert.ok(!messages.join("\n").includes(secret), "A credential reached the logs.");
     }
     assert.ok(messages.includes("account-connected") && messages.includes("account-revoked") && messages.includes("account-disconnected"));
+  });
+
+  await check("invalid_token, forbidden, and non-JSON mint refusals revoke the credential and stop retrying", async () => {
+    for (const refusal of ["invalid_token", "forbidden", "plain"]) {
+      const changes = [];
+      const { manager, file } = accountCase(refusal, { onChange: (change) => changes.push(change) }, encryptedCredential);
+      try {
+        deniedMints = refusal;
+        assert.equal((await manager.mint()).needsSignIn, true);
+        assert.equal(manager.status().state, "revoked");
+        assert.equal(existsSync(file), false);
+        assert.deepEqual(changes, ["revoked"]);
+        const count = cloudCalls("mint").length;
+        await advance(21 * 60_000);
+        assert.equal(cloudCalls("mint").length, count);
+      } finally { await manager.close(); }
+    }
+    const { manager, file } = accountCase("bad-request", {}, encryptedCredential);
+    try {
+      deniedMints = "bad_request";
+      assert.equal((await manager.mint()).ok, false);
+      assert.equal(existsSync(file), true);
+      const count = cloudCalls("mint").length;
+      await advance(31_000);
+      assert.equal(cloudCalls("mint").length, count);
+    } finally {
+      deniedMints = false;
+      await manager.close();
+    }
+  });
+
+  await check("short tokens refresh before expiry and unavailable access notifies Nitro again on recovery", async () => {
+    const changes = [];
+    const { manager } = accountCase("short-tokens", { onChange: (change) => changes.push(change) }, encryptedCredential);
+    try {
+      mintLifetime = 10;
+      assert.equal((await manager.mint()).ok, true);
+      const before = cloudCalls("mint").length;
+      await advance(7999);
+      assert.equal(cloudCalls("mint").length, before);
+      deniedMints = true;
+      await advance(1);
+      assert.equal(cloudCalls("mint").length, before + 1);
+      assert.equal(manager.getToken("inference")?.token, token("inference", mintNumber));
+      await advance(2000);
+      assert.deepEqual(changes, ["ready", "sign-in-needed"]);
+      assert.equal(manager.status().state, "error");
+      assert.equal(manager.needsSignIn(), true);
+      deniedMints = false;
+      await advance(28_000);
+      assert.deepEqual(changes, ["ready", "sign-in-needed", "ready"]);
+      assert.equal(manager.status().state, "connected");
+      assert.equal(manager.needsSignIn(), false);
+    } finally {
+      mintLifetime = undefined;
+      deniedMints = false;
+      await manager.close();
+    }
+  });
+
+  await check("HTTPS cloud configuration refuses HTTP endpoints and unsafe cloud URLs", async () => {
+    const transport = (url, init) => {
+      assert.equal(new URL(url).protocol, "https:");
+      return fetch(cloudUrl + new URL(url).pathname, init);
+    };
+    const wired = accountCase("https", { cloudUrl: "https://beezilla.example.test", fetch: transport }, encryptedCredential);
+    try {
+      await assert.rejects(wired.manager.start(), /Use an HTTPS URL/);
+      const result = await wired.manager.mint();
+      assert.equal(result.ok, false);
+      assert.match(result.error, /usable inference endpoint.*HTTPS/);
+      assert.equal(wired.manager.getToken("inference"), null);
+    } finally { await wired.manager.close(); }
+    const invalid = accountCase("invalid-cloud", { cloudUrl: "https://user@beezilla.example.test" });
+    try { await assert.rejects(invalid.manager.start(), /Use an HTTPS URL/); }
+    finally { await invalid.manager.close(); }
+  });
+
+  await check("account encryption fails closed and doctor can report ignored plaintext stores", async () => {
+    const plaintext = { encrypted: false, credential: device, account };
+    const { manager, config } = accountCase("plaintext", { allowPlaintextKeys: false }, plaintext);
+    try {
+      assert.equal(manager.hasCredential(), false);
+      assert.equal(manager.status().state, "error");
+      assert.match(manager.status().lastError, /ignored an unencrypted account credential/);
+      assert.deepEqual(accountCredentialDiagnostic(config), { ok: false, detail: manager.status().lastError });
+      const allowed = createConnect({ ...config, allowPlaintextKeys: true });
+      assert.equal(allowed.hasCredential(), true);
+      assert.equal(accountCredentialDiagnostic({ ...config, allowPlaintextKeys: true }).ok, true);
+      await allowed.close();
+    } finally { await manager.close(); }
+    const missing = accountCase("unusable", { cipher: {}, allowPlaintextKeys: false });
+    try { await assert.rejects(missing.manager.start(), /BeeZilla cannot encrypt the account credential/); }
+    finally { await missing.manager.close(); }
+    const broken = accountCase("cannot-encrypt", {
+      cipher: { ...cipher, encrypt() { throw new Error("fixture encryption error"); } }, allowPlaintextKeys: false,
+    });
+    try {
+      const before = cloudCalls("disconnect").length;
+      tokenPoll = "approved";
+      await broken.manager.start();
+      await advance(5000);
+      assert.match(broken.manager.status().lastError, /BeeZilla cannot encrypt the account credential/);
+      assert.equal(existsSync(broken.file), false);
+      assert.equal(cloudCalls("disconnect").length, before + 1);
+    } finally { await broken.manager.close(); }
+  });
+
+  await check("an approval received after disconnect or close revokes the late credential", async () => {
+    for (const action of ["disconnect", "close"]) {
+      const { manager, file } = accountCase("late-" + action);
+      let arrived;
+      let release;
+      const received = new Promise((resolve) => { arrived = resolve; });
+      const held = new Promise((resolve) => { release = resolve; });
+      heldToken = () => { arrived(); return held; };
+      try {
+        tokenPoll = "approved";
+        const before = cloudCalls("disconnect").length;
+        await manager.start();
+        const poll = advance(5000);
+        await received;
+        const stopped = manager[action]();
+        release();
+        await Promise.all([poll, stopped]);
+        assert.equal(existsSync(file), false);
+        assert.equal(cloudCalls("disconnect").length, before + 1);
+        assert.equal(cloudCalls("disconnect").at(-1).authorization, "Bearer " + device);
+      } finally {
+        release();
+        heldToken = undefined;
+        await manager.close();
+      }
+    }
+  });
+
+  await check("the adopted identity neutralises markup and attribute metacharacters", async () => {
+    const { manager, config } = accountCase("identity");
+    try {
+      issuedAccount = { name: "A <B> \"C\" & 'D'", email: "a&b@example.test" };
+      tokenPoll = "approved";
+      await manager.start();
+      await advance(5000);
+      const saved = JSON.parse(readFileSync(join(config.dataDir, "identity.json"), "utf8"));
+      assert.doesNotMatch(saved.name + saved.email, /[<>"'&]/);
+      assert.equal(saved.name, "A ‹B› ″C″ ＆ ’D’");
+      assert.equal(saved.email, "a＆b@example.test");
+    } finally {
+      issuedAccount = account;
+      await manager.close();
+    }
   });
 
   await check("updates bridge reports the available version and directs installation to the CLI", async () => {

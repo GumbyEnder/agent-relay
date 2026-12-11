@@ -253,8 +253,12 @@ async function main() {
   let stopUpdateChecks;
   const sockets = new Set();
   const proxy = createProxy({ getUpstream: () => upstream, log });
+  const runtimeAccountEnv = () => [
+    "BZ_CHAT_KEY", "BZ_CHAT_BASE_URL", "BZ_CHAT_MODEL", "BZ_MUSIC_VIA_GATEWAY", "BZ_MANAGED_EXPIRED",
+    "BZ_LOCAL_OWNER_NAME", "BZ_LOCAL_OWNER_EMAIL", "BZ_SEARCH_TOKEN", "BZ_SEARCH_GATEWAY_URL", "BZ_SEARCH_EXPIRED",
+  ].map((name) => process.env[name]);
   const connect = createConnect({
-    stateDir: gatewayDir, dataDir, cipher, version, log, audit: owner.audit,
+    stateDir: gatewayDir, dataDir, cipher, version, log, audit: owner.audit, allowPlaintextKeys: options.allowPlaintextKeys,
     publicHost: options.publicOrigin ? new URL(options.publicOrigin).host : undefined,
     onChange: (change) => bridge.serialize(async () => {
       if (stopping) throw new Error("BeeZilla is stopping.");
@@ -262,21 +266,23 @@ async function main() {
       let restarted = false;
       if (initialRuntime) {
         await initialRuntime;
+        const before = runtimeAccountEnv();
         applyRuntimeEnv();
-        await restartRuntime();
-        restarted = true;
+        if (runtimeAccountEnv().some((value, index) => value !== before[index])) {
+          await restartRuntime();
+          restarted = true;
+        }
       }
       return { cleared, restarted };
     }),
   });
   const relay = await createRelay({
-    getToken: connect.getToken, reservedPorts: [options.listen.port, ...(options.mode === "letsencrypt" ? [80] : [])],
+    getToken: connect.getToken, allowHttp: connect.allowHttp,
+    reservedPorts: [options.listen.port, ...(options.mode === "letsencrypt" ? [80] : [])],
   });
   const runtimeEnv = createRuntimeEnv({ dataDir, cipher, connect, relay, log });
   function applyRuntimeEnv() {
-    if (cipher.encrypted || options.allowPlaintextKeys) {
-      storeManagedAccount({ dataDir, cipher, connect, relay });
-    }
+    storeManagedAccount({ dataDir, cipher, connect, relay, writeKeys: cipher.encrypted || options.allowPlaintextKeys });
     runtimeEnv();
   }
   let updates;
@@ -292,7 +298,8 @@ async function main() {
   });
   const server = createGatewayServer({
     ...options, root: ROOT, owner, bridge, connect, proxy, log, logTail: tail, isReady: () => Boolean(upstream), tls,
-    managedExpired: () => process.env.BZ_CHAT_KEY === relay.key && !connect.getToken("inference"),
+    managedExpired: () => process.env.BZ_MANAGED_EXPIRED === "1" ||
+      (process.env.BZ_CHAT_KEY === relay.key && !connect.getToken("inference")),
     trustProxy: options.trustProxy || tls.trustProxy,
   });
   const challengeServer = options.mode === "letsencrypt" ? createAcmeListener({ ...options, tls }) : null;
@@ -393,7 +400,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     upstream = null;
-    connect.close();
+    const closingAccount = connect.close();
     stopUpdateChecks?.();
     tls.close();
     server.close();
@@ -409,7 +416,7 @@ async function main() {
       exitCode = 1;
     } finally {
       for (const socket of sockets) socket.destroy();
-      await relay.close();
+      await Promise.all([relay.close(), closingAccount]);
       process.exit(exitCode);
     }
   }

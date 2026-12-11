@@ -594,6 +594,36 @@ async function fakeLayer() {
         else process.env.BZ_ELEVEN_KEY = previous;
       }
     });
+
+    await check("operator inference defaults survive until Settings saves a key and return when it is cleared", () => {
+      const settingsDir = join(scratch, "operator-inference");
+      mkdirSync(settingsDir);
+      const configured = {
+        BZ_CHAT_KEY: "fixture-operator-key", BZ_CHAT_BASE_URL: "https://inference.example.test/v1", BZ_CHAT_MODEL: "fixture/operator",
+      };
+      const saved = Object.fromEntries([...Object.keys(configured), "BZ_MUSIC_VIA_GATEWAY", "BZ_MANAGED_EXPIRED"]
+        .map((name) => [name, process.env[name]]));
+      const observed = () => Object.fromEntries(Object.keys(configured).map((name) => [name, process.env[name]]));
+      try {
+        Object.assign(process.env, configured);
+        const apply = createRuntimeEnv({ dataDir: settingsDir, cipher });
+        apply();
+        assert.deepEqual(observed(), configured);
+        saveInference(settingsDir, { provider: "byok", key: "fixture-saved-key", baseUrl: "https://saved.example.test/v1", model: "fixture/saved" }, cipher);
+        apply();
+        assert.deepEqual(observed(), {
+          BZ_CHAT_KEY: "fixture-saved-key", BZ_CHAT_BASE_URL: "https://saved.example.test/v1", BZ_CHAT_MODEL: "fixture/saved",
+        });
+        rmSync(join(settingsDir, "inference.json"));
+        apply();
+        assert.deepEqual(observed(), configured);
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+    });
   } finally {
     if (externalSearch === undefined) delete process.env.BZ_BRAVE_KEY;
     else process.env.BZ_BRAVE_KEY = externalSearch;
@@ -729,6 +759,7 @@ async function realLayer() {
   const cloudKey = "bzd_fixture_device_for_gateway_process";
   const cloudToken = "bz1.fixture_gateway_inference.signature";
   const identity = { name: "Linux Fixture Owner", email: "owner@example.test" };
+  let revokeCloud = false;
   const cloud = createServer(async (req, res) => {
     for await (const _ of req) { /* Drain the device request body before answering. */ }
     let answer;
@@ -737,11 +768,14 @@ async function realLayer() {
       verification_uri_complete: cloudUrl + "/device?code=BEEZ-1234", expires_in: 600, interval: 1,
     };
     else if (req.url === "/api/device/token") answer = { credential: cloudKey, account: identity, grant_id: "fixture-grant" };
-    else if (req.url === "/api/device/mint" && req.headers.authorization === "Bearer " + cloudKey) answer = {
-      ok: true, account: identity,
-      inference: { ok: true, token: cloudToken, expiresInSeconds: 3600, baseUrl: cloudUrl + "/inference", model: "fixture/cloud-model" },
-      search: { ok: false, notDeployed: true }, music: { ok: false, notDeployed: true },
-    };
+    else if (req.url === "/api/device/mint" && req.headers.authorization === "Bearer " + cloudKey) {
+      if (revokeCloud) return res.writeHead(403, { "content-type": "text/plain" }).end("forbidden");
+      answer = {
+        ok: true, account: identity,
+        inference: { ok: true, token: cloudToken, expiresInSeconds: 10, baseUrl: cloudUrl + "/inference", model: "fixture/cloud-model" },
+        search: { ok: false, notDeployed: true }, music: { ok: false, notDeployed: true },
+      };
+    }
     else if (req.url === "/inference/models" && req.headers.authorization === "Bearer " + cloudToken) answer = { data: ["fixture/cloud-model"] };
     res.writeHead(answer ? 200 : 404, { "content-type": "application/json" });
     res.end(JSON.stringify(answer ?? {}));
@@ -758,7 +792,7 @@ async function realLayer() {
       // PORT also forces the collision on gateways that predate BZ_RUNTIME_PORT.
       BZ_RUNTIME_PORT: String(port), PORT: String(port),
       BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "loopback", BZ_PROXY_SECRET: "", BZ_CONTAINER: "0",
-      BZ_CLOUD_URL: cloudUrl,
+      BZ_CLOUD_URL: cloudUrl, BZ_CHAT_KEY: "", BZ_CHAT_BASE_URL: "", BZ_CHAT_MODEL: "",
     },
   });
   let output = "";
@@ -866,6 +900,29 @@ async function realLayer() {
       });
       assert.deepEqual(await relay.json(), { data: ["fixture/cloud-model"] });
       assert.ok(!output.includes(cloudKey) && !output.includes(cloudToken) && !output.includes(relayKey));
+    });
+
+    await check("real gateway removes revoked account access, reloads Nitro, and signals Talk to reconnect", async () => {
+      revokeCloud = true;
+      const managedPid = runningPid;
+      await until(async () => {
+        const status = await go("/_bz/connect/status", { headers: { cookie } });
+        if (JSON.parse(status.text).state !== "revoked" || !existsSync(runtimeFile)) return false;
+        const runtime = JSON.parse(readFileSync(runtimeFile, "utf8"));
+        if (runtime.pid === managedPid || JSON.parse((await go("/_bz/health")).text).ok !== true) return false;
+        runningPid = runtime.pid;
+        return true;
+      }, 35_000, "The real gateway did not reload Nitro after revocation.");
+      assert.equal(alive(managedPid), false);
+      assert.equal(existsSync(join(state, "gateway/device.json")), false);
+      assert.equal(existsSync(join(state, "data/inference.json")), false);
+      const session = await go("/api/auth/get-session", { headers: { cookie } });
+      assert.notEqual(JSON.parse(session.text).user.name, identity.name);
+      const settings = JSON.parse((await go("/_bz/bridge/settings/get", json(origin, null, cookie))).text).data;
+      assert.equal(settings.inference.expired, true);
+      assert.equal(settings.inference.baseUrl, undefined);
+      const turn = await go("/api/buzzy/chat", json(origin, { message: "This should not reach a provider." }, cookie));
+      assert.match(turn.text, /^event: done\ndata: .*"code":"managed_expired"/);
     });
 
     await check("five real wrong passwords back off and produce audit lines", async () => {
