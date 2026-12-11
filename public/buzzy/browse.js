@@ -670,7 +670,8 @@
       // Past conversations, newest first (owner: "History can move down to where
       // library, memory, and experts is"). Open one to carry on where it stopped.
       pane.innerHTML = '<div class="bz-pane-head"><h2>History</h2>' +
-        '<button type="button" class="ob-new" data-new="1">New conversation</button></div><div class="ob-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
+        '<button type="button" class="ob-new" data-new="1">New conversation</button></div><div class="bz-chat-drafts"></div><div class="ob-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
+      if (window.bzAppendChatDrafts) window.bzAppendChatDrafts(pane.querySelector(".bz-chat-drafts"));
       var listEl = pane.querySelector(".ob-list");
       pane.querySelector("[data-new]").addEventListener("click", function () {
         var b = document.getElementById("newSessionBtn");
@@ -1037,6 +1038,10 @@
   });
 
   window.bzBrowseSelect = function (name) { choose(name); };
+  window.addEventListener("bz:chat-drafts", function () {
+    var drafts = current === "history" && pane.querySelector(".bz-chat-drafts");
+    if (drafts && window.bzAppendChatDrafts) window.bzAppendChatDrafts(drafts);
+  });
 
   // The bee in the corner (nav.js) brings you to the top page: a search or a web page
   // you were reading is put away, the QR code closes, and Inspiration is under the row
