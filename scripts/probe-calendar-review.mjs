@@ -4,7 +4,7 @@
  * (room 15364): the three problems buzzygrok reproduced on head f2dd1b52.
  *
  * Boots the BUILT server on an ephemeral port with a local stand-in provider
- * and the dev mail inbox, signs in with a magic link, and walks three journeys:
+ * and the dev mail inbox, signs in with a magic link, and walks four journeys:
  *
  *   A. an APPROVED team-handover job, then "put these dates in my calendar":
  *      the stored .ics must stay byte-identical to the packed file — no
@@ -18,6 +18,10 @@
  *      list instead. A file-shaped ask ("export the due dates as a calendar
  *      file") opens the draft gate even when the tool refuses — the job row
  *      and the canonical document must still survive that turn untouched.
+ *   C. an approved quote-comparison job, then "put these dates in my calendar":
+ *      the #202 quote repair strips inferred dates and appends open decisions —
+ *      on the packed .ics that means dates stripped out of SUMMARY/DESCRIPTION
+ *      and markdown after END:VCALENDAR. The stored file must stay byte-identical.
  *
  * Usage: node scripts/probe-calendar-review.mjs   (npm run build first)
  */
@@ -240,6 +244,34 @@ const UNDATED_DRAFT = [
   "Deliver by end of month.",
 ].join("\n");
 
+// The quote journey: discovery answers (the owner's own words) and the draft
+// built from them. The dates are stated in the DRAFT-TURN MESSAGE on purpose:
+// the #202 repair's owner text is the message plus history (the discovery
+// answers are not in it — flagged to the room as residual), so an ISO date the
+// owner never typed in chat is stripped from the draft as "inferred" before the
+// calendar turn ever sees it. Owner-stated in chat, all dates survive the draft
+// turn and land in the packed .ics — where the un-gated repair would append its
+// open-decisions markdown after END:VCALENDAR and strip the file's final CRLF.
+// That is what the calStaged gate prevents.
+const QUOTE_DISCOVERY_C = {
+  quotes_in_play: "Acme and Boreal, both quoting 3mm steel plate and freight",
+  comparison_basis: "40 kg of steel and one freight shipment",
+  selection_criteria: "price and delivery time",
+  terms_gaps: "Acme is ex VAT and valid from 2027-03-05; Boreal is inc VAT and valid until March 19, 2027",
+  decision_deadline: "the Friday after review",
+};
+const QUOTE_ASK_C =
+  "write up the comparison - Acme is valid from 2027-03-05, Boreal until March 19, 2027, decide by March 26, 2027";
+const QUOTE_DRAFT_C = [
+  "Quote comparison - 3mm steel plate",
+  "",
+  "Quotes in play: Acme and Boreal, both quoting 3mm steel plate and freight.",
+  "Acme: 4,120 ex VAT, quote valid from 2027-03-05.",
+  "Boreal: 3,980 inc VAT, quote valid until March 19, 2027.",
+  "",
+  "Decision on price and delivery time by March 26, 2027.",
+].join("\n");
+
 const calToolCall = () => ({
   tool_calls: [{
     id: "call_cal_1",
@@ -402,6 +434,62 @@ async function suite() {
   check("the job row survived the file-shaped refusal turn",
     r.json?.job?.data?.approved === true && (r.json?.job?.data?.draft ?? "") === draftB && r.json?.job?.status === statusBeforeB,
     `${r.json?.job?.status} ${JSON.stringify(r.json?.job?.data).slice(0, 250)}`);
+
+  // ── C. the approved quote job: the #202 repair strips inferred dates and
+  //         appends open decisions. On a calendar turn it must not touch the
+  //         packed .ics at all — the stated dates live in SUMMARY/DESCRIPTION.
+  r = await api(cookie, "POST", "/api/buzzy/recipes/quote-comparison/start", { discovery: QUOTE_DISCOVERY_C });
+  const jobIdC = r.json?.job?.id;
+  check("recipe start -> a quote work item", r.status === 201 && Boolean(jobIdC), r.text.slice(0, 200));
+
+  script = [{ content: QUOTE_DRAFT_C }];
+  r = await chat(cookie, { jobId: jobIdC, message: QUOTE_ASK_C, execute: true, sessionId: "s_calC_" + run });
+  check("the quote draft turn answers", r.status === 200 && typeof r.json?.reply === "string", r.raw.slice(0, 200));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + jobIdC);
+  const draftC = r.json?.job?.data?.draft ?? "";
+  check("the quote draft persisted with its dates", draftC.includes("2027-03-05") && draftC.includes("March 19, 2027"), draftC.slice(0, 200));
+
+  r = await api(cookie, "PATCH", "/api/buzzy/jobs/" + jobIdC, { status: "Approved", approved: true, draft: draftC });
+  check("the quote work item is approved", r.status === 200, r.text.slice(0, 200));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + jobIdC);
+  check("approval landed on the quote job row", r.json?.job?.data?.approved === true, r.text.slice(0, 200));
+  const statusBeforeC = r.json?.job?.status;
+
+  script = [calToolCall(), { content: "Here are the quote dates." }];
+  r = await chat(cookie, { jobId: jobIdC, message: "put these dates in my calendar", sessionId: "s_calC_" + run });
+  const turnC = r.json ?? {};
+  check("the quote calendar turn answers", r.status === 200 && typeof turnC.reply === "string", r.raw.slice(0, 200));
+  check("the calendar tool ran on the quote job", (turnC.tools ?? []).some((t) => t.name === "calendar_dates"), JSON.stringify(turnC.tools));
+
+  const docC = turnC.document;
+  check("the chat delivers the calendar file", Boolean(docC && /format=ics/.test(docC.downloadUrl || "")), JSON.stringify(docC));
+  if (docC) {
+    const dl = await getRaw(cookie, docC.downloadUrl);
+    check("the quote-job .ics exports as 200", dl.status === 200, `status ${dl.status}: ${dl.text.slice(0, 200)}`);
+    const body = dl.text;
+    check("the stored .ics ends at END:VCALENDAR (no appended prose)", body.trimEnd().endsWith("END:VCALENDAR"), JSON.stringify(body.slice(-120)));
+    check("no quote-repair sections leaked into the file", !/Open decisions|To confirm|\*\*/.test(body), body.slice(0, 300));
+    const unfoldedC = body.replace(/\r\n /g, "");
+    // escapeText escapes the comma in "March 19, 2027" (RFC 5545 TEXT), and the
+    // compact DTSTART forms carry the same dates without commas or escapes.
+    check("the quote's stated dates survived in SUMMARY/DESCRIPTION",
+      unfoldedC.includes("2027-03-05") && unfoldedC.includes("March 19\\, 2027") && unfoldedC.includes("20270305") && unfoldedC.includes("20270319"),
+      unfoldedC.slice(0, 500));
+    const bytesLineC = toolResultTexts().filter((t) => t.includes("succeeded")).pop() || "";
+    const reportedC = Number(bytesLineC.match(/\((\d+) bytes\)/)?.[1] ?? -1);
+    check("the stored version is byte-identical to the packed .ics",
+      reportedC > 0 && Buffer.byteLength(body, "utf8") === reportedC,
+      `reported ${reportedC} vs downloaded ${Buffer.byteLength(body, "utf8")}`);
+    check("CRLF line endings kept", body.includes("\r\n") && !/[^\r]\n/.test(body));
+  }
+
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + jobIdC);
+  const jobC = r.json?.job ?? {};
+  check("the quote job stays approved after the calendar turn", jobC.data?.approved === true, JSON.stringify(jobC.data).slice(0, 300));
+  check("the quote job's draft is untouched", (jobC.data?.draft ?? "") === draftC, String(jobC.data?.draft).slice(0, 200));
+  check("the quote job's status did not demote", jobC.status === statusBeforeC && jobC.status !== "Draft ready", `${jobC.status} (was ${statusBeforeC})`);
+  const canonC = await getRaw(cookie, `/api/buzzy/documents/${docIdOf(jobIdC)}?format=md`);
+  check("the quote job's canonical document is unchanged", canonC.status === 200 && canonC.text === draftC, `status ${canonC.status}`);
 }
 
 await new Promise((r) => standIn.listen(0, "127.0.0.1", r));

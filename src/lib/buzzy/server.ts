@@ -4738,8 +4738,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // removed, a unit conversion is shown in the row, and a contradictory pair
   // keeps both numbers as one named open decision. Same shape as #200/#201 and
   // on the rendered document first — checking only the chat note let an invented
-  // price live in the file the owner actually exports.
-  if (quoteJob) {
+  // price lives in the file the owner actually exports. (Not on a calendar turn —
+  // see calStaged above: stripInferredDates would strip the stated dates out of
+  // SUMMARY/DESCRIPTION, and ensureOpenDecisions appends markdown after
+  // END:VCALENDAR.)
+  if (quoteJob && !calStaged) {
     const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
     if (renderedDocText) {
       const settled = reconcileQuoteDraft(renderedDocText, quoteOwnerText);
@@ -4759,13 +4762,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // left in the minutes, and an action with no stated owner is marked as the
   // open question it is. Same shape as #200/#201/#202, on the rendered document
   // first — checking only the chat note let an invented line live in the file
-  // the owner actually exports. The source is the notes on the job plus the
-  // owner's confirmations, never the draft itself.
+  // the owner actually exports. (Not on a calendar turn — see calStaged above:
+  // the stored .ics must stay byte-identical to the packed file.)
+  // The source is the notes on the job plus the owner's confirmations, never
+  // the draft itself.
   //
   // B1 (room 13815): the evidence is the SAME `meetingPaper` the prompt was
   // built from, not a second read of the job. This turn already loaded it, and
   // the live failure was the prompt seeing the notes while the guard did not.
-  if (meetingJob) {
+  if (meetingJob && !calStaged) {
     const meetingOwnerText = meetingEvidenceText(meetingPaper, [
       message,
       ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
