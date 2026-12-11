@@ -111,6 +111,7 @@
     "test:tools": "npx tsx scripts/test-tool-registry.ts && npx tsx scripts/test-webpage-routing.ts && npx tsx scripts/test-voice-tools.ts && npx tsx scripts/test-reply-guards.ts && npx tsx scripts/test-file-intent.ts",
     "test:infographic": "npx tsx scripts/test-infographic.ts",
     "probe:infographic": "node scripts/probe-infographic.mjs",
+    "probe:calendar-review": "node scripts/probe-calendar-review.mjs",
     "test:video": "npx tsx scripts/test-video-intent.ts && npx tsx scripts/test-video-client.ts && npx tsx scripts/test-real-video.ts",
     "test:mode-colors": "node scripts/test-mode-colors.mjs",
     "pretest:mode-colors": "node scripts/test-one-style.mjs && node scripts/test-memory-recents.mjs",

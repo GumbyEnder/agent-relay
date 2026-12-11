@@ -115,6 +115,7 @@ import {
   asksForCalendarDates,
   buildCalendarIcs,
   extractStatedDates,
+  looksLikeCalendarIcs,
   type StatedEvent,
   type NeedsDateLine,
 } from "./calendarDates";
@@ -3409,9 +3410,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               }
               const calEvents = picked.events;
               const calNeeds = picked.needsDate;
-              if (!calEvents.length && !calNeeds.length) {
+              // Review (room 15364): no stated dates means NO file. An empty
+              // VCALENDAR would stage a download the export route refuses
+              // (looksLikeCalendarIcs requires a VEVENT → 422 bad_spec), and a
+              // file that cannot be opened is not a delivery. Undated lines —
+              // money, health, relative times — come back as the needs-your-date
+              // list instead, labelled and never dated.
+              if (!calEvents.length) {
+                const needLines = calNeeds.slice(0, 10).map(
+                  (n) => `- ${n.line.slice(0, 160)} (${n.why === "money-or-health" ? "money or health" : n.why === "no-year-stated" ? "no year stated" : "a relative time"})`,
+                );
                 return {
-                  message: "calendar_dates found no stated dates in the approved work. Tell the person which dates the work names outright — never count one from today and never invent a deadline.",
+                  message: [
+                    "calendar_dates staged no file: the approved work states no dates outright.",
+                    calNeeds.length
+                      ? "These lines need the owner's date — list them plainly and never count one from a clock:"
+                      : "Tell the person which dates the work names outright — never count one from today and never invent a deadline.",
+                    ...needLines,
+                    "Do not call a tool again.",
+                  ].join("\n"),
                   errorCode: "no_stated_dates",
                 };
               }
@@ -4658,13 +4675,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // calculator settled the value; this makes the bubble say it, whatever the model
   // wrote around it (QA heard "You need to sell 72.0720720720721 loaves").
   if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
+  // Review (room 15364): a calendar turn's rendered text IS the packed .ics —
+  // buildCalendarIcs output, stored verbatim and served verbatim by the export
+  // route. The prose repairs below append markdown sections and strip dates:
+  // fine for a document, corruption for a calendar file. When this turn staged
+  // a calendar AND the .ics is still the rendered text, skip them and keep the
+  // stored version byte-identical to the packed .ics. Both halves matter: the
+  // cast reads what the tool loop staged (TS narrows the outer variable), and
+  // the content check means a turn that staged a calendar and THEN rendered a
+  // document is still repaired on its document.
+  const calStaged =
+    (renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null) !== null &&
+    renderedDocText !== null &&
+    looksLikeCalendarIcs(renderedDocText);
   // #200: a brief that names one subject on both sides of the scope line, or
   // states a total its own line items contradict, has decided neither fact. The
   // deliverable must not print both sides as fact — drop the duplicate exclusion,
   // turn the contradicted total into the decision it is, and name the clash once
   // as an open question. The review still warns; this is what makes the document
-  // itself acceptable to sign.
-  if (proposalJob) {
+  // itself acceptable to sign. (Not on a calendar turn — see calStaged above.)
+  if (proposalJob && !calStaged) {
     // The owner's own total is what a client will hold the document to, so the
     // repair judges the total against their words as well as the line items.
     const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
@@ -4686,8 +4716,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // a written credential value is removed, and the open-questions list that
   // records both is part of the deliverable. Same shape as the #200 repair, and
   // on the rendered document rather than only the chat note — checking the note
-  // let an unsafe file review as clean.
-  if (handoverJob) {
+  // let an unsafe file review as clean. (Not on a calendar turn — see calStaged
+  // above: the stored .ics must stay byte-identical to the packed file.)
+  if (handoverJob && !calStaged) {
     const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
     if (renderedDocText) {
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
@@ -5160,7 +5191,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // checking that note let a contradictory proposal come back all "stated"
     // while the file itself held the contradiction. Universal/type checks keep
     // their existing subject — this ticket owns the journey checks only.
-    const journeyParts: Array<string | null> = [renderedDocText, renderedSheetText];
+    // Review (room 15364): the journey checks judge the deliverable's PROSE. On a
+    // calendar turn the rendered text is the packed .ics — running handover or
+    // quote checks over it is noise, not review. The chat note is the subject.
+    const journeyParts: Array<string | null> = [calStaged ? null : renderedDocText, renderedSheetText];
     const journeyReviewText = journeyParts.filter((x): x is string => Boolean(x && x.trim())).join("\n\n") || cleanReply;
     // BZ-J01 (#199): the reminder's own executable checks. Warnings only — the
     // owner still decides; the check never blocks approval.
@@ -5235,12 +5269,37 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             : slotValues.challenge && slotValues.challenge !== "skipped"
               ? slotValues.challenge
               : message;
+    // Review (room 15364): a calendar turn derives a file FROM the approved job —
+    // it is not a new draft of it. The .ics lives on its own …_calendar row
+    // (materialized below); the job's draft, artifact and approval must survive
+    // the turn untouched — whether the tool staged the calendar or refused
+    // because the work states no dates (a file-shaped ask like "export the due
+    // dates as a calendar file" still opens the draft gate, and the old patch
+    // would have rewritten approved:false over an approved job). So such a turn
+    // merges an empty patch (the || below changes nothing) and rides the
+    // 'In progress' status case, which keeps whatever status the job already had
+    // instead of demoting it to "Draft ready". A compound turn that ALSO rendered
+    // a real document is a draft turn after all and takes the normal path.
+    const calTurnNoDraft =
+      calendarDatesAsk &&
+      (calStaged ||
+        (renderedDocText === null && renderedDocument === null && !renderedInfographic && !renderedAudio && !renderedImage));
+    const jobStatus = calTurnNoDraft
+      ? "In progress"
+      : renderedDocument || renderedInfographic
+        ? "Draft ready"
+        : renderedAudio
+          ? "Audio ready"
+          : "In progress";
+    const jobData = calTurnNoDraft
+      ? {}
+      : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
     const savedJob = await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (
         ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
-        ${renderedDocument || renderedInfographic ? "Draft ready" : (renderedAudio ? "Audio ready" : "In progress")}, null,
-        ${JSON.stringify({ draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument })}::jsonb, now()
+        ${jobStatus}, null,
+        ${JSON.stringify(jobData)}::jsonb, now()
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -5281,47 +5340,55 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const renderedInfo = renderedInfographic as { spec: InfographicSpec; svg: string } | null;
     // Same narrowing trap as renderedDocument: assigned inside the tool loop.
     const renderedCal = renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null;
+    // Review (room 15364): a calendar turn that staged NOTHING must not stage the
+    // reply either. The needs-your-date note is a chat answer, not a deliverable —
+    // materializing it would append a version to the job's CANONICAL document and
+    // re-open its approval (materializeDraft re-opens review on any new version),
+    // silently revoking the approval the calendar turn was asked to build on.
+    const calRefusedTurn = calTurnNoDraft && !calStaged;
     let materializedId: string | null = null;
-    try {
-      // The rendered document when there is one; the reply only when the turn
-      // produced no artifact at all. An infographic stores its SPEC as the
-      // version's content: the export route renders SVG/PDF from that spec, so a
-      // stored version is the picture, not a description of it (CR-52).
-      // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
-      // version content: the export route serves it verbatim for format=ics and
-      // rebuilds single events from it — the stored version IS the file.
-      const mat = await materializeDraft(
-        sql,
-        userId,
-        recordId,
-        baseTitle,
-        renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
-        {
-          slots: slotValues,
-          review: response.review,
-          creator: userId,
-          ...(renderedInfo
-            ? {
-                type: "infographic",
-                expert: "infographic",
-                // Its own row: a conversation that also made a Word document keeps
-                // that document's text exactly as it was.
-                docId: `${documentIdForJob(recordId)}_infographic`,
-              }
-            : renderedCal
+    if (!calRefusedTurn) {
+      try {
+        // The rendered document when there is one; the reply only when the turn
+        // produced no artifact at all. An infographic stores its SPEC as the
+        // version's content: the export route renders SVG/PDF from that spec, so a
+        // stored version is the picture, not a description of it (CR-52).
+        // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
+        // version content: the export route serves it verbatim for format=ics and
+        // rebuilds single events from it — the stored version IS the file.
+        const mat = await materializeDraft(
+          sql,
+          userId,
+          recordId,
+          baseTitle,
+          renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
+          {
+            slots: slotValues,
+            review: response.review,
+            creator: userId,
+            ...(renderedInfo
               ? {
-                  type: "calendar",
-                  expert: "calendar",
-                  // Its own row, for the same reason: the job's canonical document
-                  // stays whatever the conversation actually delivered.
-                  docId: `${documentIdForJob(recordId)}_calendar`,
+                  type: "infographic",
+                  expert: "infographic",
+                  // Its own row: a conversation that also made a Word document keeps
+                  // that document's text exactly as it was.
+                  docId: `${documentIdForJob(recordId)}_infographic`,
                 }
-              : {}),
-        },
-      );
-      materializedId = mat && mat.id ? String(mat.id) : null;
-    } catch (derr) {
-      console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
+              : renderedCal
+                ? {
+                    type: "calendar",
+                    expert: "calendar",
+                    // Its own row, for the same reason: the job's canonical document
+                    // stays whatever the conversation actually delivered.
+                    docId: `${documentIdForJob(recordId)}_calendar`,
+                  }
+                : {}),
+          },
+        );
+        materializedId = mat && mat.id ? String(mat.id) : null;
+      } catch (derr) {
+        console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
+      }
     }
     // The chat must hand over the file it just made. A banner at the top of the
     // page is not "delivered": the link belongs in the reply that announced it.
