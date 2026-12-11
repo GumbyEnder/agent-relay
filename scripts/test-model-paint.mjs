@@ -7,11 +7,23 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { readInstruction, describeInstruction, recolourPixels, fillChannel, REGIONS, SAVE_LIMIT } from "../public/buzzy/model-paint.js";
 import { GlbError, GlbPatch, copyOf, isGlb, readGlb, readModel, writeGlb } from "../public/buzzy/glb-patch.js";
+import { textureByteLimit, storedRgbaPng } from "../public/buzzy/png-bound.js";
+import { PNG } from "pngjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log("  ok   " + name); } else { fail++; console.log("  FAIL " + name + (detail ? " — " + detail : "")); } };
 const kinds = (list) => list.map((t) => readInstruction(t).kind);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+console.log("Bounded repaint textures (BZ051)");
+for (const [w, h] of [[1, 1], [256, 256], [16384, 1], [1, 20000]]) {
+  const rgba = Uint8Array.from({ length: w * h * 4 }, (_, i) => (i * 131 + (i >>> 8)) & 255);
+  const bytes = storedRgbaPng(rgba, w, h);
+  // pngjs checks the independent PNG, CRCs and zlib/Adler checksum, including multiple stored blocks.
+  const decoded = PNG.sync.read(Buffer.from(bytes));
+  ok(`${w}×${h}: fallback fits the preflight reservation and preserves every RGBA byte`,
+    bytes.length <= textureByteLimit(w, h) && decoded.width === w && decoded.height === h && Buffer.from(rgba).equals(decoded.data));
+}
 
 console.log("What an instruction asks for");
 ok("red and blue brushes", REGIONS.map((r) => r.key).join() === "red,blue");
@@ -125,6 +137,29 @@ const bytes = writeGlb(base.json, base.bin);
 ok("a .glb is recognised, and read back as it was written", isGlb(bytes) && bytes.length % 4 === 0 && same(readGlb(bytes).json, base.json) && same(Array.from(readGlb(bytes).bin), Array.from(base.bin)));
 ok("bytes that are not a .glb say so in words", (() => { try { readGlb(new Uint8Array([123, 34, 97, 34, 58, 49, 125, 0, 0, 0, 0, 0, 0])); return false; } catch (e) { return e instanceof GlbError && /not a \.glb/.test(e.message); } })());
 ok("a .glb whose data lives outside the file is refused, not half-changed", (() => { try { new GlbPatch({ json: { buffers: [{ uri: "model.bin", byteLength: 4 }] }, bin: new Uint8Array(0) }); return false; } catch (e) { return e instanceof GlbError; } })());
+
+{
+  // The preflight uses the same layout as the real save, including packing, large copied
+  // material metadata, image maps, index/vertex accessors, shared meshes and custom chunks.
+  const input = readGlb(writeGlb(base.json, base.bin, [{ type: 0x31585859, bytes: new Uint8Array(8) }]));
+  const estimate = new GlbPatch(input), actual = new GlbPatch(input);
+  for (const p of [estimate, actual]) {
+    for (const n of [1, 2, 3, 65535, 100001]) {
+      const image = p === estimate ? p.reserveImage(n, "image/png", "new map") : p.addImage(new Uint8Array(n), "image/png", "new map");
+      p.addTexture(image, 0, "new map");
+    }
+    const indices = p.addIndices([0, 1, 70000]);
+    const colour = p.addVertexFloats([1, 1, 1, 0.5], 4);
+    const mat = p.addMaterial({ name: "copied", extras: { description: "large metadata".repeat(10000) } });
+    p.setNodePrimitives(0, [{ ...copyOf(base.json.meshes[0].primitives[0]), indices, material: mat, attributes: { POSITION: 0, COLOR_0: colour } }]);
+  }
+  ok("a complete packed preflight has exactly the actual saved length (no fixed metadata allowance)", estimate.byteLength() === actual.bytes().length);
+  ok("asking for the packed length is repeatable and does not change the saved bytes", actual.byteLength() === actual.bytes().length && estimate.byteLength() === actual.byteLength());
+  ok("an estimated image can never accidentally be written as real bytes", (() => { try { estimate.bytes(); return false; } catch (e) { return e instanceof GlbError; } })());
+  const large = new GlbPatch(input);
+  for (let i = 0; i < 9; i++) large.reserveImage(textureByteLimit(8192, 8192), "image/png", "large map");
+  ok("sizing many large repaint reservations cannot overflow a signed 32-bit offset", large.byteLength() > 2 ** 31 && large.json.bufferViews.at(-1).byteOffset > 2 ** 31);
+}
 
 {
   // The left wheel's second face is painted and made glass; the right wheel (the same mesh) is not.

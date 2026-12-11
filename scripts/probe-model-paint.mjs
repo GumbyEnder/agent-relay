@@ -83,12 +83,27 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
 });
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
+await new Promise((r) => server.listen(Number(process.env.PAINT_PORT || 0), "127.0.0.1", r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 
 const browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+// This is a silent 3D probe: disable playback in this isolated context, including
+// autoplay and Web Audio, without changing the owner's browser or system audio.
+await context.addInitScript(() => {
+  HTMLMediaElement.prototype.play = () => Promise.reject(new Error("Audio disabled in the 3D probe"));
+  window.AudioContext = window.webkitAudioContext = class { constructor() { throw new Error("Audio disabled in the 3D probe"); } };
+  new MutationObserver(() => document.querySelectorAll("audio,video").forEach((m) => { m.muted = true; m.autoplay = false; })).observe(document, { childList: true, subtree: true });
+});
 const page = await context.newPage();
+await page.goto("about:blank");
+const silent = await page.evaluate(async () => {
+  let blocked = false;
+  try { new AudioContext(); } catch { blocked = true; }
+  return blocked && await new Audio().play().then(() => false, () => true);
+});
+if (!silent) throw new Error("Silent test context could not be verified");
+console.log("Isolated context media and Web Audio blocking verified");
 let failures = 0;
 const errors = [];
 const dialogs = [];
@@ -311,6 +326,50 @@ await page.evaluate(async () => {
     window.__bytes.toobig = pad(limit + 4000);
     for (const k of ["bigbin", "toobig"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
   }
+  // BZ051: a paid repaint can share Apply with a much larger, locally edited finish map.
+  // Material metadata is also copied into the patch, and a detailed repaint compresses
+  // very differently from the original two-colour picture.
+  {
+    const limit = 25 * 1024 * 1024;
+    const padded = (key, g, room) => {
+      g.json.buffers[0].byteLength = limit - room;
+      // Reserve room relative to the entire file, including its description and alignment.
+      const overhead = writeGlb(g.json, new Uint8Array(0)).length + 8;
+      const bin = new Uint8Array(limit - room - overhead); bin.set(g.bin);
+      g.json.buffers[0].byteLength = bin.length;
+      window.__bytes[key] = writeGlb(g.json, bin);
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    };
+    const noise = (w, h) => {
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const k = c.getContext("2d"), px = k.createImageData(w, h);
+      let seed = 0x12345678;
+      for (let i = 0; i < px.data.length; i++) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; px.data[i] = i % 4 === 3 ? 255 : seed & 255; }
+      k.putImageData(px, 0, 0);
+      return c;
+    };
+    window.__noise = noise;
+    const png = new Uint8Array(await (await new Promise((r) => noise(512, 512).toBlob(r))).arrayBuffer());
+    // Make only the model currently under test, so several near-limit fixtures do
+    // not remain pinned in a shared browser's memory throughout the whole suite.
+    window.__makeSizeModel = (key) => {
+      const g = readGlb(window.__bytes[key === "mixedlimit" ? "mr" : "panel"]);
+      if (key === "mixedlimit") {
+        const at = g.bin.length, bin = new Uint8Array(at + png.length); bin.set(g.bin); bin.set(png, at); g.bin = bin;
+        const im = g.json.textures[g.json.materials[0].pbrMetallicRoughness.metallicRoughnessTexture.index].source;
+        g.json.images[im] = { bufferView: g.json.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: png.length }) - 1, mimeType: "image/png" };
+      }
+      if (key === "metadatalimit") g.json.materials[0].extras = { description: "x".repeat(500000) };
+      padded(key, g, { mixedlimit: 600000, metadatalimit: 400000, noiselimit: 100000, noisefits: 500000 }[key]);
+    };
+    const jpeg = readGlb(window.__bytes.panel);
+    const jpg = new Uint8Array(await (await new Promise((r) => noise(256, 256).toBlob(r, "image/jpeg", 0.92))).arrayBuffer());
+    const jpgBin = new Uint8Array(jpeg.bin.length + jpg.length); jpgBin.set(jpeg.bin); jpgBin.set(jpg, jpeg.bin.length);
+    jpeg.json.images[0] = { bufferView: jpeg.json.bufferViews.push({ buffer: 0, byteOffset: jpeg.bin.length, byteLength: jpg.length }) - 1, mimeType: "image/jpeg" };
+    jpeg.json.buffers[0].byteLength = jpgBin.length;
+    window.__bytes.jpegpanel = writeGlb(jpeg.json, jpgBin);
+    window.__glbs.jpegpanel = URL.createObjectURL(new Blob([window.__bytes.jpegpanel], { type: "model/gltf-binary" }));
+  }
   // A small panel that faces +z at x = 1, and a big cover at x = -4: seen from the side (the way the model is "seen from
   // outside" from its middle) the small one is edge-on and shows nothing; from the front, where it was painted, it shows.
   await keep("hidden", scene(mesh(plane(1, 1, 4, 4), std({ color: 0x8899aa }), "target", 1, 0, 0), mesh(plane(2, 2, 4, 4), std({ color: 0xaa9988 }), "cover", -4, 0, 0)));
@@ -393,6 +452,7 @@ await page.evaluate(async () => {
         const i = new Image(); i.src = crop; await i.decode();
         const c = document.createElement("canvas"); c.width = i.width; c.height = i.height;
         const k = c.getContext("2d"); k.fillStyle = o.repaintColour || "#ff00ff"; k.fillRect(0, 0, c.width, c.height);
+        if (o.repaintNoise) k.drawImage(window.__noise(c.width, c.height), 0, 0);
         return c.toDataURL("image/png");
       },
       onClose: () => { window.__closed++; },
@@ -1170,6 +1230,68 @@ await section("Q8.", async () => {
   await page.keyboard.press("Escape");
   await sleep(100);
   check("Q. …(Esc closes it)", (await gone()));
+});
+// BZ051. The preflight must cover the entire packed patch before allowance or paid calls.
+await section("BZ051.", async () => {
+  for (const key of ["mixedlimit", "metadatalimit", "noiselimit"]) {
+    await page.evaluate((key) => window.__makeSizeModel(key), key);
+    await open(key, { repaintNoise: true });
+    await page.evaluate((key) => {
+      window.__h.paintWorld(-0.5, 0, 0, "red", key === "noiselimit" ? 3 : 0.3);
+      window.__h.ask("red", "add rust stains");
+      if (key === "mixedlimit") { window.__h.paintWorld(0.5, 0, 0, "blue", 0.3); window.__h.ask("blue", "make it matte"); }
+    }, key);
+    const before = await state();
+    await apply();
+    const after = await state();
+    check(`BZ051. ${key}: oversized result is refused before allowance, repaint or save; paint stays`,
+      (await page.evaluate(() => window.__repaints.length)) === 0 && (await asked()).length === 0 &&
+      (await page.evaluate(() => window.__saveCalls)) === 0 && /could not be saved/.test(await statusText()) &&
+      after.counts[1] === before.counts[1] && after.counts[2] === before.counts[2] && !after.busy,
+      `${await statusText()} | repaints ${await page.evaluate(() => window.__repaints.length)}`);
+    if (SHOTS && key === "mixedlimit") await page.screenshot({ path: path.join(SHOTS, "bz051-refused-before-repaint.png") });
+    await close();
+    await page.evaluate((key) => { URL.revokeObjectURL(window.__glbs[key]); delete window.__glbs[key]; delete window.__bytes[key]; }, key);
+  }
+  await page.evaluate(() => window.__makeSizeModel("noisefits"));
+  await open("noisefits", { repaintNoise: true });
+  await page.evaluate(() => { window.__h.paintWorld(0, 0, 0, "red", 3); window.__h.ask("red", "add rust stains"); });
+  await apply();
+  check("BZ051. a detailed repaint within the bound is made once and saves below 25 MiB",
+    (await page.evaluate(() => window.__repaints.length)) === 1 && J(await asked()) === "[1]" &&
+    await page.evaluate(() => !!window.__placed && window.__model().length <= 25 * 1024 * 1024), await statusText());
+  await close();
+  await page.evaluate(() => { URL.revokeObjectURL(window.__glbs.noisefits); delete window.__glbs.noisefits; delete window.__bytes.noisefits; });
+  // Even an encoder with excessive overhead cannot exceed the reservation after payment.
+  // Force that rare branch for both source types; the fallback must be a real, readable PNG.
+  for (const key of ["panel", "jpegpanel"]) {
+    await open(key);
+    await page.evaluate(async () => {
+      const { textureByteLimit } = await import("/buzzy/png-bound.js");
+      window.__nativeToBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback, mime) {
+        callback(new Blob([new Uint8Array(textureByteLimit(this.width, this.height) + 1)], { type: mime }));
+      };
+      window.__h.paintWorld(0, 0, 0, "red", 3); window.__h.ask("red", "add rust stains");
+    });
+    try {
+      await apply();
+      const result = await page.evaluate(async () => {
+        const { readGlb } = await import("/buzzy/glb-patch.js");
+        const { textureByteLimit } = await import("/buzzy/png-bound.js");
+        const bytes = window.__model();
+        if (!bytes) return { error: document.querySelector(".mp-status").textContent };
+        const g = readGlb(bytes), image = g.json.images.length - 1, im = g.json.images[image];
+        return { mime: im.mimeType, size: g.json.bufferViews[im.bufferView].byteLength, limit: textureByteLimit(256, 256), pixel: (await window.__sample(bytes, image, [[0.5, 0.5]]))[0] };
+      });
+      check(`BZ051. ${key}: native encoder over the ceiling uses a bounded lossless PNG`,
+        result.mime === "image/png" && result.size <= result.limit && result.pixel[0] === 255 && result.pixel[1] === 0 && result.pixel[2] === 255 &&
+        (await page.evaluate(() => window.__repaints.length)) === 1 && !!(await page.evaluate(() => window.__placed)), J(result));
+    } finally {
+      await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+      await close();
+    }
+  }
 });
 // Q9. A size remembered from a taller window opens inside this one, and follows the window.
 await section("Q9.", async () => {

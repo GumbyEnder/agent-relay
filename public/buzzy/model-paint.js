@@ -43,6 +43,7 @@ import * as THREE from "./vendor/three/three.module.min.js";
 import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "./vendor/three/addons/controls/OrbitControls.js";
 import { GlbPatch, copyOf, readGlb, readModel as readModelFile, writeGlb } from "./glb-patch.js";
+import { textureByteLimit, storedRgbaPng } from "./png-bound.js";
 
 export const REGIONS = [
   { id: 1, key: "red", name: "Red", css: "#ff4d4d", rgb: [255, 60, 60] },
@@ -1195,11 +1196,8 @@ export async function open(opts) {
       say("Getting the changes ready…");
       for (const g of planned.groups) { guard(); prepareGroup(g); }
       if (repaintGroups.length) {
-        let estimate = source.bytes.length + 4096;
-        const editedParts = new Set(planned.edits.map((e) => e.part));
-        editedParts.forEach((q) => { estimate += q.triCount * 12; });
-        for (const g of repaintGroups) { guard(); estimate += (await encodeCanvas(g.work.c, mimeOf(g))).bytes.length; }
-        if (estimate > SAVE_LIMIT) throw new Refusal(`${tooBig(estimate, "The changed model")} Nothing has been asked of the picture maker. A colour, glass, a finish or “remove it” makes a smaller file.`);
+        const estimate = await build(planned, true);
+        if (estimate > SAVE_LIMIT) throw new Refusal(`The changed model could need up to ${(Math.ceil(estimate / 1048576 * 100) / 100).toFixed(2)} MB, and the Library keeps files up to ${mb(SAVE_LIMIT)} MB, so this repaint could not be saved safely. Nothing has been asked of the picture maker. Change fewer areas, or use a smaller texture or model.`);
         const uncached = repaintGroups.filter((g) => !repaintCache.has(g.work.piece.key)).length;
         if (uncached) await allowanceFor(uncached);
       }
@@ -1374,10 +1372,12 @@ export async function open(opts) {
   const repaintCache = new Map();
   /** The picture's type for an edited copy. A finish map is always PNG: lossy compression would move the channel nobody asked to change. */
   const mimeOf = (g) => (g.role !== "mr" && g.map.userData && g.map.userData.mimeType === "image/jpeg" ? "image/jpeg" : "image/png");
-  async function encodeCanvas(c, mime) {
+  async function encodeCanvas(c, mime, limit = Infinity) {
     const blob = await new Promise((resolve) => c.toBlob(resolve, mime, 0.92));
     if (!blob) throw new Error("the changed texture could not be saved");
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), mime };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.length > limit) return { bytes: storedRgbaPng(c.getContext("2d").getImageData(0, 0, c.width, c.height).data, c.width, c.height), mime: "image/png" };
+    return { bytes, mime: blob.type || mime };
   }
   /**
    * One group's copy of its texture, and where on it the painted faces are: everything that needs no picture maker.
@@ -1422,6 +1422,7 @@ export async function open(opts) {
   }
   /** One group's copy of its texture with the change made in the painted pixels only, as encoded bytes (prepareGroup first). */
   async function finishGroup(g) {
+    if (g.encoded) return g.encoded;
     const { c, mask, w, hgt } = g.work;
     const k = c.getContext("2d");
     if (g.op === "recolour" || g.op === "rough" || g.op === "metal") {
@@ -1429,7 +1430,7 @@ export async function open(opts) {
       if (g.op === "recolour") recolourPixels(px.data, mask, g.hex); else fillChannel(px.data, mask, g.channel, 255);
       k.putImageData(px, 0, 0);
     } else await repaintInto(g);
-    return encodeCanvas(c, mimeOf(g));
+    return g.encoded = await encodeCanvas(c, mimeOf(g), g.op === "repaint" ? textureByteLimit(w, hgt) : Infinity);
   }
   /** Only the painted pixels of the picture maker's repaint go back into the texture. */
   async function repaintInto(g) {
@@ -1460,7 +1461,7 @@ export async function open(opts) {
   }
 
   /** The patched file for the planned edits. Pure of the open model: nothing here changes what is on screen. */
-  async function build(planned) {
+  async function build(planned, preflight = false) {
     const patch = new GlbPatch(source);
     const json = patch.json;
     // The texture copies first (the only part that can take time): one image per group, with a
@@ -1468,9 +1469,13 @@ export async function open(opts) {
     for (const g of planned.groups) {
       guard();
       say(g.op === "repaint" ? `Repainting the ${g.region.name.toLowerCase()} area…` : `Changing the ${g.region.name.toLowerCase()} area's texture…`);
-      const made = await finishGroup(g);
+      // Local maps have their final bytes now. A repaint reserves a content-independent
+      // ceiling: finishGroup's encoder falls back to a stored PNG if native encoding exceeds it.
+      const reserve = preflight && g.op === "repaint";
+      const made = reserve ? { mime: mimeOf(g) } : await finishGroup(g);
       guard();
-      g.imageIndex = patch.addImage(made.bytes, made.mime, `${g.role === "mr" ? "finish" : "texture"} (${g.region.key} area)`);
+      const name = `${g.role === "mr" ? "finish" : "texture"} (${g.region.key} area)`;
+      g.imageIndex = reserve ? patch.reserveImage(textureByteLimit(g.work.w, g.work.hgt), made.mime, name) : patch.addImage(made.bytes, made.mime, name);
       g.textures = new Map();
     }
     const retex = (g, info) => {
@@ -1580,7 +1585,7 @@ export async function open(opts) {
       });
       patch.setNodePrimitives(node, out);
     }
-    return patch.bytes();
+    return preflight ? patch.byteLength() : patch.bytes();
   }
 
   async function defaultSave(bytes, name, type, o) {
