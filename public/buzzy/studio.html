@@ -462,25 +462,30 @@
       btn.disabled = true;
       var old = btn.textContent;
       btn.textContent = label;
-      return function () { btn.disabled = false; btn.textContent = old; };
+      return function () {
+        btn.disabled = !loaded || (btn.id === "editBtn" && !selection);
+        btn.textContent = old;
+      };
     }
 
     $("savePlan").addEventListener("click", function () {
       if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: planFromForm() }).then(function (r) {
-        done();
         setStatus(r.ok ? "Brief saved." : (r.body.error || "Could not save."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the brief was saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("saveLyrics").addEventListener("click", function () {
       if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: { lyrics: $("lyrics").value } }).then(function (r) {
-        done();
         setStatus(r.ok ? "Lyrics saved." : (r.body.error || "Could not save lyrics."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the lyrics were saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("renderBtn").addEventListener("click", function () {
@@ -489,12 +494,13 @@
       var done = busy(btn, "Composing…");
       setStatus("Composing the track — this takes as long as the track is long…");
       api("POST", { action: "render", jobId: jobId, plan: planFromForm(), actor: "user" }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not create the track.", "bad"); return; }
         state = r.body.state;
         renderRows();
         setStatus("Track created — " + Math.round((r.body.bytes || 0) / 1024) + " KB.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the track was created — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("editBtn").addEventListener("click", function () {
@@ -509,7 +515,6 @@
         action: "edit", jobId: jobId, plan: planFromForm(), actor: "user",
         instruction: instruction, fromMs: selection.fromMs, toMs: selection.toMs,
       }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not change that passage.", "bad"); return; }
         state = r.body.state;
         renderRows();
@@ -518,7 +523,9 @@
         $("playSel").disabled = true;
         $("selLabel").textContent = "Drag on the waveform to select a passage.";
         setStatus("Changed " + fmt(r.body.state && r.body.state.edits && r.body.state.edits[0] ? r.body.state.edits[0].fromMs : null) + " — new version created.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the passage was changed — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     var aiMounted = false;
