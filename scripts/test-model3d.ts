@@ -205,6 +205,58 @@ ok("never a photo the words didn't point at: the reviewer's cases (final review,
   eq(P.choosePictures({ message: "make a low poly version of this in gold", pointed: null, attached: [80], connected: [], seen: [look(80, "IMG_9.jpg", "A helicopter.")], onBoard: [], newestMade: null })?.ids, [80], "a look:");
 });
 
+ok("output colours never choose between source pictures (BZ037)", () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red wooden chair."), look(132, "IMG_0132.jpg", "A gold metal chair.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null };
+  for (const location of [{}, { attached: [131, 132] }, { connected: [131, 132] }, { inChat: [132, 131] }]) {
+    const names = "inChat" in location ? ["IMG_0132.jpg", "IMG_0131.jpg"] : ["IMG_0131.jpg", "IMG_0132.jpg"];
+    for (const change of ["but in gold", "but with gold", "but painted gold", "but made of gold", "but gold", "but make it gold", "paint it gold", "colour it gold", "color it gold"]) {
+      asks(P.choosePictures({ ...base, ...location, message: `make a 3D model from the chair photo, ${change}` }), names);
+    }
+    asks(P.choosePictures({ ...base, ...location, message: "the chair photo, but in gold" }), names);
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the red chair photo, but in gold" })?.ids, [131], "red names the source; gold changes the output:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model in gold from the red chair photo" })?.ids, [131], "output colour before the source:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the gold chair photo" })?.ids, [132], "a source colour still identifies a picture:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the gold chair photo, but in gold" })?.ids, [132], "the same colour can name the source and change the output:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from only red chair photos" })?.ids, [131], "a source limit is not an output change:");
+  }
+});
+
+ok("source colours after in, with, made of or painted still identify the picture (BZ037 review)", () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red chair made of wood, with red fabric."), look(132, "IMG_0132.jpg", "A gold chair made of metal.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null };
+  for (const location of [{}, { attached: [131, 132] }, { connected: [131, 132] }, { inChat: [132, 131] }]) {
+    for (const source of ["the chair in red", "the chair with red fabric", "the chair painted red", "the chair coloured red", "the chair colored red", "the chair made of wood"]) {
+      for (const output of ["", ", but in gold"]) {
+        eq(P.choosePictures({ ...base, ...location, message: `make a 3D model from ${source}${output}` })?.ids, [131], `source description survives: ${source}${output}`);
+      }
+    }
+    for (const source of ["the chair in gold", "the chair painted gold", "the chair made of metal", "the chair photo, in gold", "the chair photo, painted gold", "the chair photo, made of metal"]) {
+      eq(P.choosePictures({ ...base, ...location, message: `make a 3D model from ${source}` })?.ids, [132], `a bare description is not an output change: ${source}`);
+    }
+  }
+});
+
+ok("output colour stays on the 3D plan, and an ambiguous source is never loaded (BZ037)", async () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red wooden chair."), look(132, "IMG_0132.jpg", "A gold metal chair.")];
+  const loaded: number[] = [];
+  const base = {
+    pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null, boardText: "",
+    load: async (id: number) => { loaded.push(id); return PIC + id; },
+    write: async () => { throw new Error("a picture request must not fall back to words"); },
+  };
+  const ambiguous = await P.planModel3d({ ...base, message: "make a 3D model from the chair photo, but in gold" });
+  truthy("error" in ambiguous && ambiguous.code === "which_picture", JSON.stringify(ambiguous));
+  eq(loaded, [], "no source is loaded on a guess:");
+  for (const source of ["the red chair photo", "IMG_0131.jpg", "the chair in red", "the chair painted red"]) {
+    const result = await P.planModel3d({ ...base, message: `make a 3D model from ${source}, but in gold` });
+    if ("error" in result) throw new Error(result.error);
+    eq([result.from?.ids, result.plan.images, result.plan.texturePrompt], [[131], [PIC + 131], "in gold"], "the original picture and requested output colour:");
+    eq(M.meshyRequest(result.plan).body.texture_prompt, "in gold", "the output colour reaches the maker:");
+  }
+  eq(loaded, [131, 131, 131, 131], "only the named source was loaded:");
+});
+
 ok("the latest review's cases: the right picture, or a question — never another picture (review of 461c6ce)", () => {
   const A = look(91, "IMG_0091.jpg", "A wooden chair."), B = look(92, "IMG_0092.jpg", "A wooden chair from behind.");
   // "from the first photo, not both photos": the first, alone.

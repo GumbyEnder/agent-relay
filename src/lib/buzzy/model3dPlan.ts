@@ -92,6 +92,16 @@ const LOOK_WORDS = new Set(("red orange yellow green blue purple pink black whit
   "bright dark light pale desert arctic woodland small big large tiny huge giant mini little low poly lowpoly high detail " +
   "detailed realistic photorealistic stylised stylized cartoon cartoony toon anime pixel voxel printable print printing game " +
   "ready rigged rig textured texture clean quad mesh version style look looks like same exactly copy cute").split(" "));
+// A requested output look ("but in gold", "paint it red") does not describe the source.
+// Require an explicit change or a look attached to the output model. Bare descriptions
+// ("the chair in red", "painted red", "made of wood") still identify the source.
+// Stop at a later source phrase, as in "a 3D model in gold from the red chair photo".
+const OUTPUT_LOOK_WORDS = new RegExp(
+  String.raw`\b(?:but\s+(?:(?:in|with|made of|painted|coloured|colored)\s+)?|` +
+  String.raw`(?:make|paint|colour|color)\s+(?:it|this|that)\s+|` +
+  String.raw`3d\s+(?:model|version)\s+(?:in|with|made of|painted|coloured|colored)\s+)` +
+  String.raw`(?:(?:${[...LOOK_WORDS].join("|")})\b[\s-]*)+`, "gi",
+);
 // Words about how many pictures or which of them — never the thing.
 // Little words that join a sentence, never the thing ("but in gold", "with a hat too").
 const FILLER_WORDS = new Set("but with also too very really maybe some any more less way than then yet still even quite".split(" "));
@@ -235,7 +245,8 @@ export function choosePictures(input: {
     const words = (s?.note ?? "").replace(/\s+/g, " ").trim().split(" ").slice(0, 6).join(" ").replace(/[.,;:]+$/, "");
     return words || (inChat.includes(id) ? "the picture added earlier" : id === input.newestMade ? "the picture made here" : "a picture");
   };
-  const { thing, looks } = thingWords(message);
+  // "Painted/coloured" joins a source to its colour; it isn't another object to find.
+  const { thing, looks } = thingWords(message.replace(OUTPUT_LOOK_WORDS, " ").replace(/\b(?:painted|coloured|colored)\b/gi, " "));
   const says = (id: number, words: string[]) => {
     const text = textOf(id);
     return Boolean(text) && words.every((w) => new RegExp(`\\b${w.replace(/[^a-z0-9]/g, "")}(?:s|es)?\\b`, "i").test(text));
