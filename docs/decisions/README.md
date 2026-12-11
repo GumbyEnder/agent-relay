@@ -10,6 +10,7 @@ mark the old one "Superseded by …" — never edit the old reasoning away.
 
 | Decision | Date |
 |---|---|
+| [Revoked sessions stop on the next request](revoked-sessions-stop-on-the-next-request.md) (BZ027 implementation choice) | 2026-12-10 |
 | [Music reserves its allowance before generation](music-reserves-its-allowance-before-generation.md) (BZ021 implementation choice) | 2026-12-10 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |
 | [The cloud comes down; this computer stays here](the-cloud-comes-down-this-computer-stays.md) | 2026-11-30 |
