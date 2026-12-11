@@ -592,7 +592,7 @@
       // seen at all, only scrolled past 84px at a time (buzzygrok, signed-in QA of
       // 7121752: "Memory only shows the REMEMBERED heading in view"). Unpinned, the bar
       // scrolls away and the tree (now first on the page, see memory.html) starts at 527.
-      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head,html.bz-on-memory .bz-head{position:static}}",
+      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head,html.bz-on-memory .bz-head,html.bz-on-recipes .bz-head{position:static}}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at
@@ -1806,6 +1806,14 @@
     // at 360x800 with a real session: pinned, the list could never rise above y=654;
     // unpinned, a 600px scroll puts the head at y=-462 and hands the list 662px.
     document.documentElement.classList.toggle("bz-on-library", section() === "library");
+    // Recipes is a shelf of cards, not a workspace: on a phone the pinned bar above it
+    // is ~552px at 360x780 (composer + search + the places row), so at max scroll the
+    // last cards' titles sat under the head — the Start button stayed hittable with no
+    // readable label (buzzygrok, signed-in QA of e0b51544, room 15188; reproduced by
+    // scripts/probe-recipes-head-360.mjs on 1e67a244: last title centre hit #obStart).
+    // Same call as Library: unpin it and let the shelf scroll clear of it. Desktop keeps
+    // the pinned bar.
+    document.documentElement.classList.toggle("bz-on-recipes", section() === "recipes");
     // Sketch on a phone is a drawing surface, not a page with a canvas somewhere down
     // it: the bar above it scrolls away and #bzPage becomes exactly the screen under the
     // face row (see the bz-on-sketch rules in style() above). Desktop keeps the pinned
