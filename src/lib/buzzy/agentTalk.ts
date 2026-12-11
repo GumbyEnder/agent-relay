@@ -49,7 +49,6 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { chatCompletionFull } from "./llm";
-import { recordUsage, reserveInference } from "./entitlements";
 import { costOf } from "./pricing";
 import {
   AGENTS_MAX,
@@ -613,6 +612,9 @@ async function converse(
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // Reading agent/brain helpers must not bootstrap the database. Load the
+    // ledger only when a delegation actually runs, still before provider spend.
+    const { recordUsage, reserveInference } = await import("./entitlements");
     // Nested completions share the parent's daily ledger; reserve before spend.
     const reservation = await reserveInference({ userId });
     if (!reservation.ok) return null;

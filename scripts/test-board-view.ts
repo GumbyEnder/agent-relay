@@ -262,7 +262,33 @@ ok("the Talk page sends the view with each turn, frozen as speech starts", () =>
   truthy(/if \(rms > 0\.02\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
   truthy(/if \(rms > 0\.02\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
   truthy(/voice\.firstInterimAt = performance\.now\(\);\s*bzSpeechHeard\(\);/.test(talk), "and the recogniser's first words");
-  truthy(/if \(t\) bzFreezeView\(\);/.test(talk) && /if \(String\(text \|\| ""\)\.trim\(\)\) bzFreezeView\(\);/.test(talk), "kept once words reach the box");
+  // BZ024 keeps late words with their original draft. Exercise the actual
+  // handlers: only words owned by the current draft may freeze its board view.
+  const extract = (name: string) => {
+    const fn = talk.match(new RegExp(`    function ${name}\\([^]*?\\n    }`));
+    truthy(fn, `missing ${name}`);
+    return fn![0];
+  };
+  const current = {};
+  const previous = {};
+  let freezes = 0;
+  const handlers = vm.createContext({
+    dict: current,
+    dictOwner: (id: number) => id === 1 ? current : previous,
+    dictSeg: () => ({ done: false }),
+    dictRender() {}, dictSettle() {},
+    bzFreezeView: () => { freezes++; },
+  });
+  vm.runInContext(extract("dictLive") + "\n" + extract("dictFinal"), handlers);
+  for (const name of ["dictLive", "dictFinal"]) {
+    for (const words of ["", "   "]) handlers[name](1, words);
+    eq(freezes, 0, "empty dictation must not freeze the view:");
+    handlers[name](2, "late words for the previous draft");
+    eq(freezes, 0, "an old draft must not freeze the current board:");
+    handlers[name](1, "words for the current draft");
+    eq(freezes, 1, "current words keep the board snapshot:");
+    freezes = 0;
+  }
   truthy(/W\.dropView && !String\(e\.target\.value \|\| ""\)\.trim\(\)\) W\.dropView\(\);/.test(talk), "dropped when they empty the box");
 });
 

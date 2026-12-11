@@ -34,4 +34,5 @@ assert.ok(artifact.includes("export function isDocumentTitleLine"));
 assert.ok(artifact.includes(".filter((s) => s.heading || s.paragraphs.length)"));
 assert.ok(artifact.includes("return renderDocument({ title, sections: shaped }, { whole: true, brand })"));
 assert.ok(route.includes("renderVersionDocx(title, text, exportBrand)"));
-assert.ok(route.includes("brandForRender(await getBrandKit(sql, user.id))"));
+// BZ016: exports use the selected account, including its brand kit.
+assert.ok(route.includes("brandForRender(await getBrandKit(sql, acting.accountId))"));
