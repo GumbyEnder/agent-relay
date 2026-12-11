@@ -54,6 +54,7 @@
 
 import { defineEventHandler, getMethod, getHeader, getCookie, setCookie, setResponseHeader, setResponseStatus, type H3Event } from "h3";
 import { chatLoop, type FlowStep } from "./server";
+import { pictureLookStatus, pictureLookDetail } from "./vision";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
@@ -920,6 +921,28 @@ export default defineEventHandler(async (event) => {
   if (method === "GET" && path === "/api/buzzy/models") {
     const models = getModels().map((m) => ({ label: m.label, key: m.label }));
     return { models };
+  }
+
+  // Completion only: never repeats a picture analysis or sends anything outbound.
+  if (method === "GET" && path.startsWith("/api/buzzy/picture-looks/")) {
+    setResponseHeader(event, "Cache-Control", "no-store");
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required" };
+    }
+    const status = pictureLookStatus(user.id, path.slice("/api/buzzy/picture-looks/".length));
+    if (!status) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "The picture analysis status is no longer available. Ask again to check the pictures." };
+    }
+    return {
+      ok: true, pending: status.pending,
+      ...(status.result ? { step: {
+        kind: "skill", id: "skill:look", title: "Looked at your pictures",
+        state: status.result.looks.length ? "done" : "failed", detail: pictureLookDetail(status.result),
+      } } : {}),
+    };
   }
 
   // ── GET /api/buzzy/context — how full is the window right now ──────

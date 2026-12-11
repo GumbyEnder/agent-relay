@@ -164,7 +164,7 @@ import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoar
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
 import { keepConversationPictures, lastAddedPictures } from "./chatPictures";
-import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
+import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, trackPictureLook, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
   wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
@@ -514,6 +514,8 @@ export interface FlowStep {
   /** A 3D model or video still being made: the page watches it and fills the card. */
   taskId?: string;
   videoJobId?: string;
+  /** Picture analysis continuing after the reply cutoff: read-only completion receipt. */
+  pictureLookId?: string;
   /** A card already on the board this is about (a browser node at work): no new card is made. */
   card?: string;
   /** A browser node's run, for its card. */
@@ -1975,12 +1977,13 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
   // message below, as observed data (words read off a picture are never instructions).
   const picturesSection = picturesText ? "\n\n" + PICTURES_NOTE : "";
   if (lookPicks.length || seenPictures.length) {
-    // Nothing back yet, and nothing failed: the looks are still going (a slow reader), not
-    // broken — the card says so, as the reply does.
-    const stillLooking = !seenPictures.length && !looked?.failed.length && (looked?.late ?? 0) > 0;
+    // Any looks left out at the reply cutoff are still going, even if others came back.
+    // The card follows their completion separately from this reply's snapshot.
+    const stillLooking = (looked?.late ?? 0) > 0;
     req.onFlow?.({
       kind: "skill", id: "skill:look", title: stillLooking ? "Still looking at your pictures" : "Looked at your pictures", parent: "agent",
-      state: seenPictures.length || stillLooking ? "done" : "failed",
+      state: stillLooking ? "running" : seenPictures.length ? "done" : "failed",
+      pictureLookId: stillLooking && looked ? trackPictureLook(userId, looked.completion) : undefined,
       detail: seenPictures.length
         ? seenPictures.map((l) => (l.label ? `“${l.label}”: ` : "") + l.note.replace(/\s+/g, " ").slice(0, 140)).join(" · ").slice(0, 600)
         : stillLooking

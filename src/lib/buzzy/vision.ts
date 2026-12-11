@@ -21,6 +21,7 @@
  */
 import { getSql } from "@/lib/db";
 import { imageModel } from "./art";
+import { randomUUID } from "node:crypto";
 
 type Sql = Awaited<ReturnType<typeof getSql>>;
 
@@ -200,6 +201,33 @@ export function splitAnswer(text: string, asked = true): { note: string; answer?
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface PictureLooks { looks: PictureLook[]; failed: LookFailure[]; late: number }
+
+// A read-only completion receipt: polling never starts another model call. Bounded and
+// account-scoped; a restart/expired receipt is reported as unknown, never still running.
+const lookReceipts = new Map<string, { userId: string; expires: number; result: PictureLooks | null }>();
+export function trackPictureLook(userId: string, completion: Promise<PictureLooks>): string {
+  for (const [id, receipt] of lookReceipts) if (receipt.expires <= Date.now()) lookReceipts.delete(id);
+  while (lookReceipts.size >= 1000) lookReceipts.delete(lookReceipts.keys().next().value!);
+  const id = randomUUID();
+  const receipt = { userId, expires: Date.now() + 10 * 60_000, result: null as PictureLooks | null };
+  lookReceipts.set(id, receipt);
+  void completion.then((result) => { receipt.result = result; });
+  return id;
+}
+
+export function pictureLookStatus(userId: string, id: string): { pending: boolean; result: PictureLooks | null } | null {
+  const receipt = lookReceipts.get(id);
+  if (!receipt || receipt.userId !== userId || receipt.expires <= Date.now()) return null;
+  return { pending: receipt.result === null, result: receipt.result };
+}
+
+export function pictureLookDetail(result: PictureLooks): string {
+  return result.looks.length
+    ? result.looks.map((l) => (l.label ? `“${l.label}”: ` : "") + l.note.replace(/\s+/g, " ").slice(0, 140)).join(" · ").slice(0, 600)
+    : result.failed[0]?.error ?? "no picture could be looked at";
+}
 
 /** Ask one model that can see about one picture. */
 async function askModel(
@@ -419,7 +447,7 @@ export async function lookAtPictures(
     question?: string | null; questionFor?: number | null; cachedOnly?: boolean; blocked?: LookBlock; budgetMs?: number;
     waitFor?: (p: LookPick) => boolean; fetchImpl?: FetchLike;
   } = {},
-): Promise<{ looks: PictureLook[]; failed: LookFailure[]; late: number }> {
+): Promise<PictureLooks & { completion: Promise<PictureLooks> }> {
   // The budget counts from here, so nothing below (not even reading what is kept) can
   // make the turn wait longer than it.
   const started = Date.now();
@@ -497,15 +525,18 @@ export async function lookAtPictures(
   // the next turns about something else don't wait for it again (until it comes back or ten
   // minutes pass). One still queued behind slow ones was never tried, so it isn't noted.
   list.forEach((p, i) => { if (waited[i] && begun[i] && results[i] === undefined) noteLookFailed(userId, p.id, true); });
-  const looks: PictureLook[] = [];
-  const failed: LookFailure[] = [];
-  let late = 0;
-  for (const r of results) {
-    if (!r) late++;
-    else if ("note" in r && r.note) looks.push(r);
-    else if ("code" in r) failed.push(r);
-  }
-  return { looks, failed, late };
+  const snapshot = (): PictureLooks => {
+    const looks: PictureLook[] = [];
+    const failed: LookFailure[] = [];
+    let late = 0;
+    for (const r of results) {
+      if (!r) late++;
+      else if ("note" in r && r.note) looks.push(r);
+      else if ("code" in r) failed.push(r);
+    }
+    return { looks, failed, late };
+  };
+  return { ...snapshot(), completion: all.then(snapshot) };
 }
 
 const WHY_WORDS: Record<LookWhy, string> = {

@@ -3616,7 +3616,50 @@
       n.setAttribute("aria-label", "Conversation");
       sizeChat(c, n);
     }
+    var looking = {};
+    function watchPictureLook(c) {
+      var receipt = c.pictureLookId;
+      if (!receipt || c.state !== "running" || looking[receipt]) return;
+      looking[receipt] = true;
+      var started = Date.now();
+      function current() {
+        var card = cardById(c.id);
+        return root.isConnected && !gone && card && card.pictureLookId === receipt && card.state === "running" ? card : null;
+      }
+      function finish(step) {
+        var card = current();
+        delete looking[receipt];
+        if (!card) return;
+        var fields = endFields(card, step);
+        // Replace the cutoff snapshot with the actual result, keeping words the person edited.
+        if (!card.user) fields.body = String(step.detail || "").slice(0, 4000);
+        fields.pictureLookId = "";
+        fields.err = step.state === "failed" ? String(step.detail || "") : "";
+        settleCard(card.id, fields);
+      }
+      function poll() {
+        if (!current()) { delete looking[receipt]; return; }
+        if (Date.now() - started >= 10 * 60000) {
+          finish({ title: "Picture analysis status unavailable", state: "failed", detail: "Ask again to check the pictures." });
+          return;
+        }
+        fetch("/api/buzzy/picture-looks/" + encodeURIComponent(receipt), { credentials: "same-origin", signal: AbortSignal.timeout(10000) }).then(function (r) {
+          if (r.status === 404 || r.status === 401) {
+            finish({ title: "Picture analysis status unavailable", state: "failed", detail: "Ask again to check the pictures." });
+            return null;
+          }
+          if (!r.ok) throw new Error("status " + r.status);
+          return r.json();
+        }).then(function (j) {
+          if (j && j.ok && !j.pending && j.step) finish(j.step);
+          else if (current()) setTimeout(poll, 1000);
+          else delete looking[receipt];
+        }).catch(function () { if (current()) setTimeout(poll, 3000); else delete looking[receipt]; });
+      }
+      setTimeout(poll, 0);
+    }
     function fillCard(n, c) {
+      watchPictureLook(c);
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
@@ -3963,6 +4006,7 @@
       if (c.kind === "note" && (card.style === "text" || card.style === "heading")) c.style = card.style;   // words with no card around them
       if (c.style === "heading" && !card.title) c.title = "";   // a new heading is empty (its words are its title), never "Untitled"
       if (card.taskId) c.taskId = String(card.taskId);
+      if (card.pictureLookId) c.pictureLookId = String(card.pictureLookId);
       if (card.thumb) c.thumb = String(card.thumb);
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
       if (c.kind === "ask") c.chat = chatText(chatOf(card));          // a chat's exchanges (a new one: none)
@@ -7853,7 +7897,7 @@
         c = addCard({
           kind: kind, title: step.title || KIND_LABEL[kind], body: step.detail || "",
           url: step.url || "", contentType: step.contentType || "", flow: fid,
-          state: step.state === "done" ? "" : (step.state || ""), taskId: step.taskId,
+          state: step.state === "done" ? "" : (step.state || ""), taskId: step.taskId, pictureLookId: step.pictureLookId,
         }, at, true);
         if (!c) return null;
         if (step.state === "failed") c.err = step.detail || "";
@@ -7865,11 +7909,12 @@
         drawLinks();
         reveal(c, true);
       } else {
+        if (fid === "skill:look") c.pictureLookId = step.pictureLookId || "";
         if (step.title && !(c.user && step.kind === "agent")) c.title = String(step.title).slice(0, 140);
         if (step.url) c.url = String(step.url);
         if (step.contentType) c.contentType = String(step.contentType);
         if (step.thumb) c.thumb = String(step.thumb);
-        if (step.detail != null && !c.user && (step.state === "running" || step.kind === "agent" || !c.body)) c.body = String(step.detail).slice(0, 4000);
+        if (step.detail != null && !c.user && (step.state === "running" || step.kind === "agent" || !c.body || fid === "skill:look")) c.body = String(step.detail).slice(0, 4000);
         if (step.state) c.state = step.state === "done" ? "" : step.state;
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });

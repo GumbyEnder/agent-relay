@@ -773,6 +773,75 @@ ok("the block stays inside its budget", () => {
 
 console.log("\nWired into the turn");
 
+ok("BZ046: a late look has a separate completion result after the reply snapshot, without another model call", async () => {
+  const db = fakeSql([{ id: 301, user: "late-success", type: "image/png", body: PNG }]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const net = fakeFetch(() => says("A green helicopter."));
+  const result = await V.lookAtPictures(db.sql, "late-success", [{ id: 301, why: "on the board" }], {
+    budgetMs: 10, fetchImpl: async (url, init) => { await gate; return net.f(url, init); },
+  });
+  eq([result.looks.length, result.late], [0, 1], "reply cutoff:");
+  const receipt = V.trackPictureLook("late-success", result.completion);
+  eq(V.pictureLookStatus("late-success", receipt)?.pending, true);
+  eq(V.pictureLookStatus("another-person", receipt), null, "account isolation:");
+  release();
+  const completed = await result.completion;
+  eq([completed.looks[0]?.note, completed.late], ["A green helicopter.", 0]);
+  eq(V.pictureLookStatus("late-success", receipt), { pending: false, result: completed });
+  eq([result.looks.length, result.late], [0, 1], "reply snapshot stays unchanged:");
+  eq(net.calls.length, 1, "polls never repeat analysis:");
+  truthy(V.pictureLookDetail(completed).includes("green helicopter"));
+});
+
+ok("BZ046: late failures stop being pending and expired receipts report unknown", async () => {
+  const db = fakeSql([311, 312].map((id) => ({ id, user: "late-failure", type: "image/png", body: PNG })));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const result = await V.lookAtPictures(db.sql, "late-failure", [{ id: 311, why: "pointed" }, { id: 312, why: "on the board" }], {
+    budgetMs: 15, fetchImpl: async () => { await gate; throw new Error("reader offline"); },
+  });
+  eq(result.late, 2);
+  const receipt = V.trackPictureLook("late-failure", result.completion);
+  release();
+  const done = await result.completion;
+  eq([done.looks.length, done.failed.length, done.late], [0, 2, 0]);
+  eq(V.pictureLookStatus("late-failure", receipt)?.pending, false);
+  truthy(V.pictureLookDetail(done).includes("reader offline"));
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60_000;
+    eq(V.pictureLookStatus("late-failure", receipt), null, "expired status is unknown, not running:");
+  } finally { Date.now = realNow; }
+});
+
+ok("BZ046: a partial reply snapshot settles with both the early and late descriptions", async () => {
+  const db = fakeSql([321, 322].map((id) => ({ id, user: "partial", type: "image/png", body: PNG })),
+    new Map([["partial:321", { note: "A red house.", model: "m" }]]));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const result = await V.lookAtPictures(db.sql, "partial", [{ id: 321, why: "pointed" }, { id: 322, why: "on the board" }], {
+    budgetMs: 15, fetchImpl: async () => { await gate; return new Response(JSON.stringify(says("A blue cup.").json)); },
+  });
+  eq([result.looks.length, result.late], [1, 1]);
+  release();
+  const done = await result.completion;
+  eq([done.looks.length, done.late], [2, 0]);
+  truthy(V.pictureLookDetail(done).includes("red house") && V.pictureLookDetail(done).includes("blue cup"));
+});
+
+ok("BZ046: completion tracking survives a board save and is wired after the reply cutoff", async () => {
+  const { cleanWhiteboard } = await import("../src/lib/buzzy/whiteboards");
+  const checked = cleanWhiteboard({ v: 2, cards: [{ id: "look", kind: "skill", title: "Still looking at your pictures", x: 0, y: 0, state: "running", pictureLookId: "receipt" }], links: [] });
+  truthy(checked.ok);
+  if (checked.ok) eq(checked.state.cards[0]?.pictureLookId, "receipt");
+  const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  truthy(server.includes("trackPictureLook(userId, looked.completion)"));
+  truthy(server.includes('state: stillLooking ? "running"'));
+  const route = readFileSync("src/lib/buzzy/chat.nitro.ts", "utf8");
+  truthy(route.includes("pictureLookStatus(user.id,"), "route is account scoped");
+});
+
 ok("the turn looks at the pictures early, and writes what they show before the board view", () => {
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/const lookPromise = lookPicks\.length\s*\? lookAtPictures\(sql, userId, lookPicks/.test(server), "started early");
