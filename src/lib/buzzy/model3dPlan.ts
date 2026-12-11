@@ -22,7 +22,47 @@
  * 3D needs, with the board's notes in mind, never sent as the sentence they typed.
  */
 import { modelPurpose, type ModelPlan } from "./models3d";
+import { is3dRequest } from "./intent";
+import type { BoardView } from "./boardView";
 import type { PictureLook } from "./vision";
+
+/**
+ * The board's picture header covers ALL steps. Only pictures upstream of a 3D step
+ * are implicit 3D inputs. Follow directed chains (and an area's contents), never a
+ * neighbouring branch. An absent or incomplete snapshot is not evidence of a join;
+ * pointing, attaching and naming a picture still work independently of these inputs.
+ */
+export function picturesConnectedTo3d(ids: number[], view: BoardView | null | undefined): number[] {
+  if (!view) return [];
+  const items = [...view.items, ...view.offItems];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const into = new Map<string, Set<string>>();
+  const link = (from: string, to: string) => {
+    if (from === to || !byId.has(from) || !byId.has(to)) return;
+    if (!into.has(to)) into.set(to, new Set());
+    into.get(to)!.add(from);
+  };
+  for (const item of items) {
+    for (const from of item.from ?? []) link(from, item.id);
+    for (const to of item.to ?? []) link(item.id, to);
+  }
+  // File-backed cards are completed outputs, not steps asking for a model.
+  const stepKinds = new Set(["Skill", "Memory", "Core identity", "Conversation", "3D model", "Document", "Spreadsheet", "Slides", "PDF", "File"]);
+  const queue = items.filter((item) => !item.file && stepKinds.has(item.kind) &&
+    is3dRequest(`${item.title}. ${item.gist ?? ""}`)).map((item) => item.id);
+  const upstream = new Set<string>();
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (upstream.has(id)) continue;
+    upstream.add(id);
+    for (const from of into.get(id) ?? []) queue.push(from);
+    if (byId.get(id)?.kind === "Area") {
+      for (const item of items) if (item.area === id) queue.push(item.id);
+    }
+  }
+  const pictures = new Set(items.filter((item) => item.kind === "Picture" && upstream.has(item.id)).map((item) => item.file));
+  return [...new Set(ids)].filter((id) => pictures.has(id));
+}
 
 export interface PictureChoice {
   ids: number[];

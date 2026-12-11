@@ -189,7 +189,7 @@ import {
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
-import { planModel3d } from "./model3dPlan";
+import { planModel3d, picturesConnectedTo3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
@@ -2488,7 +2488,7 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
         message,
         pointed: pointedPictureId,
         attached: attachedPictureIds,
-        connected: boardPictureIds,
+        connected: picturesConnectedTo3d(boardPictureIds, req.boardView),
         seen: seenPictures,
         onBoard: earlySeen.map((p) => p.id),
         inChat: chatPictureIds,

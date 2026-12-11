@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { cleanBoardView, type BoardViewItem } from "../src/lib/buzzy/boardView";
 
 process.env.BZ_MESHY_KEY = "msy_test";
 
@@ -54,6 +55,86 @@ const asks = (c: unknown, names?: string[]) => {
 };
 
 console.log("What a model is made from");
+
+const boardView = (items: Array<Pick<BoardViewItem, "id" | "kind" | "title"> & Partial<BoardViewItem>>, offItems: typeof items = []) => cleanBoardView({
+  v: 1,
+  items: items.map((item) => ({ x: 0, y: 0, w: 200, h: 120, d: 0, ...item })),
+  offItems: offItems.map((item) => ({ x: 0, y: 0, w: 200, h: 120, d: 0, ...item })),
+})!;
+
+ok("BZ043: a generic 3D request never loads a picture joined only to an unrelated step", async () => {
+  const view = boardView([
+    { id: "photo", kind: "Picture", title: "Helicopter concept", file: 121, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem", from: ["photo"] },
+    { id: "model", kind: "Skill", title: "Make a 3D model" },
+  ]);
+  const loaded: number[] = [];
+  const connected = P.picturesConnectedTo3d([121], view);
+  eq(connected, [], "the poem's picture is not a 3D input:");
+  const result = await P.planModel3d({
+    message: "make a 3D model", pointed: null, attached: [], connected,
+    seen: [look(121, "Helicopter concept", "A green helicopter.")], onBoard: [121], newestMade: null,
+    boardText: "Into the step “Write a poem”:\n- Picture — Helicopter concept",
+    load: async (id) => { loaded.push(id); return PIC; }, write: async () => "An object described in words.",
+  });
+  if ("error" in result) throw new Error(result.error);
+  eq([result.plan.kind, result.plan.images, result.from, loaded], ["text", [], null, []], "no unrelated picture sent:");
+});
+
+ok("BZ043: only the 3D branch's pictures feed a model, including multiple views", () => {
+  const view = boardView([
+    { id: "unrelated", kind: "Picture", title: "Beach", file: 120, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+    { id: "front", kind: "Picture", title: "Robot front", file: 121, to: ["model"] },
+    { id: "side", kind: "Picture", title: "Robot side", file: 122 },
+    { id: "model", kind: "Skill", title: "Make a 3D model", from: ["side"] },
+  ]);
+  const connected = P.picturesConnectedTo3d([120, 121, 122, 121], view);
+  eq(connected, [121, 122], "only the model's inputs, once:");
+  const choice = P.choosePictures({
+    message: "make a 3D model from both views", pointed: null, attached: [], connected,
+    seen: [look(121, "Robot front", "A robot from the front."), look(122, "Robot side", "A robot from the side.")],
+    onBoard: [120, 121, 122], newestMade: null,
+  });
+  eq(choice && "ids" in choice ? choice.ids : choice, [121, 122], "the two robot views:");
+});
+
+ok("BZ043: directed chains, off-screen steps and areas retain their 3D inputs without sibling branches", () => {
+  const view = boardView([
+    { id: "photo", kind: "Picture", title: "Concept", file: 121, to: ["look"] },
+    { id: "look", kind: "Skill", title: "Look closely", to: ["model", "poem"], from: ["model"] },
+    { id: "other", kind: "Picture", title: "Unrelated", file: 122, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+    { id: "group", kind: "Area", title: "Views", to: ["model"] },
+    { id: "grouped", kind: "Picture", title: "Side", file: 123, area: "group" },
+  ], [
+    { id: "model", kind: "Skill", title: "Meshzilla", gist: "Make a 3D model", from: ["look"] },
+  ]);
+  eq(P.picturesConnectedTo3d([121, 122, 123], view), [121, 123], "upstream only, even with a cycle:");
+});
+
+ok("BZ043: missing graph evidence and completed outputs do not turn all connected pictures into 3D sources", () => {
+  eq(P.picturesConnectedTo3d([121], null), [], "no snapshot:");
+  const photo = { id: "photo", kind: "Picture", title: "Concept", file: 121, to: ["missing"] };
+  eq(P.picturesConnectedTo3d([121], boardView([photo])), [], "missing target:");
+  eq(P.picturesConnectedTo3d([121], boardView([
+    { ...photo, to: ["finished", "note"] },
+    { id: "finished", kind: "3D model", title: "3D model of a robot", file: 130 },
+    { id: "note", kind: "Note", title: "Make a 3D model" },
+  ])), [], "outputs and notes are not model-making steps:");
+});
+
+ok("BZ043: explicit picture choices still work when their board connection belongs to another step", () => {
+  const connected = P.picturesConnectedTo3d([121], boardView([
+    { id: "photo", kind: "Picture", title: "Helicopter concept", file: 121, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+  ]));
+  const base = { message: "make a 3D model", pointed: null, attached: [], connected, seen: [look(121, "Helicopter concept", "A green helicopter.")], onBoard: [121], newestMade: null };
+  for (const input of [{ ...base, pointed: 121 }, { ...base, attached: [121] }, { ...base, message: "make a 3D model from Helicopter concept" }]) {
+    const choice = P.choosePictures(input);
+    eq(choice && "ids" in choice ? choice.ids : choice, [121], "explicitly chosen picture:");
+  }
+});
 
 ok("the picture they point at, add or join wins — in that order", () => {
   const base = { message: "make it a 3D model", seen: [], onBoard: [], newestMade: null };
