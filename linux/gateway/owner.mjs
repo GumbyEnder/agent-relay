@@ -207,10 +207,10 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     rmSync(path(setupFile), { force: true });
   }
 
-  function ensureSetupCode() {
+  function ensureSetupCode({ rotate = false } = {}) {
     requireSetup();
     const current = readSetup();
-    if (current && current.expiresAt > now()) {
+    if (!rotate && current && current.expiresAt > now()) {
       // A crash between publishing the two files can leave them out of step.
       // Reissue the code if there is no readable copy that the verifier accepts.
       try {

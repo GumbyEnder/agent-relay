@@ -268,19 +268,16 @@ async function stage(arches, reuseStage) {
       }
 
       mkdirSync(join(app, "linux"));
-      const cli = existsSync(join(LINUX, "cli.mjs"));
-      for (const entry of ["gateway.mjs", "gateway", ...(cli ? ["cli.mjs"] : [])]) {
+      for (const entry of ["gateway.mjs", "gateway", "cli.mjs", "cli", "install.sh"]) {
         const source = join(LINUX, entry);
-        if (existsSync(source)) {
-          cpSync(source, join(app, "linux", entry), {
-            recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: serverFile,
-          });
-        }
+        cpSync(source, join(app, "linux", entry), {
+          recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: serverFile,
+        });
       }
       assertPortable(opt);
       mkdirSync(join(opt, "bin"));
       for (const [name, entry] of [
-        ["beezilla", cli ? "linux/cli.mjs" : "bin/beezilla.mjs"],
+        ["beezilla", "linux/cli.mjs"],
         ["beezilla-gateway", "linux/gateway.mjs"],
       ]) {
         writeFileSync(join(opt, "bin", name), `#!/bin/sh\nexec /opt/beezilla/node/bin/node /opt/beezilla/app/${entry} "$@"\n`, { mode: 0o755 });
