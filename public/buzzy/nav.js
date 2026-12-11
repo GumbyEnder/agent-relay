@@ -592,7 +592,19 @@
       // seen at all, only scrolled past 84px at a time (buzzygrok, signed-in QA of
       // 7121752: "Memory only shows the REMEMBERED heading in view"). Unpinned, the bar
       // scrolls away and the tree (now first on the page, see memory.html) starts at 527.
-      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head,html.bz-on-memory .bz-head,html.bz-on-recipes .bz-head{position:static}}",
+      "@media (max-width:640px){html.bz-on-orchestrate .bz-head,html.bz-on-library .bz-head,html.bz-on-sketch .bz-head,html.bz-on-memory .bz-head{position:static}}",
+      // Recipes leaves the 640px band: static at every width. The phone fix (#707, rooms
+      // 15188/15216) unpinned it there, but the same arithmetic bites on desktop: measured
+      // at 1280x800 on a local production build (scripts/probe-recipes-head-1280.mjs), the
+      // pinned stack is 406px (chrome head 67 + #bzHead 339) and at max scroll it covers
+      // the top band of the viewport, so whichever grid row lands in it loses its title —
+      // on buzzygrok's signed-in shelf (room 15239) the LAST card's title sat under it
+      // ("Chase A Late Invoice" showed description and footer only). scroll-padding-top
+      // cannot fix a manual scroll: it moves only programmatic and anchor scrolling, and
+      // the document is the scroller here (the probe lists zero inner scrollers). So the
+      // shelf gets the same call as the phone: the bar scrolls away and the shelf scrolls
+      // clear of it. The 67px chrome head (company, account, feedback) stays pinned.
+      "html.bz-on-recipes .bz-head{position:static}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at
