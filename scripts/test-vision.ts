@@ -202,7 +202,7 @@ ok("the picture a question is about is looked at even past the limit of six", as
 ok("a conversation's pictures come back newest first, a recovered one older than a fresh one (final review)", async () => {
   const C = await import("../src/lib/buzzy/chatPictures");
   const pg = new PGlite();
-  for (const f of ["0048_buzzy_assets.sql", "0073_buzzy_chat_pictures.sql"]) await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+  for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
   const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
     let text = "";
     strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
@@ -236,6 +236,56 @@ ok("a conversation's pictures come back newest first, a recovered one older than
   await C.keepConversationPictures(sql, "u1", "s3", [1], []);
   await C.keepConversationPictures(sql, "u1", "s3", [], [2, 1]);
   eq(await C.conversationPictures(sql, "u1", "s3"), [2, 1], "B after A:");
+});
+
+ok("BZ040: History restores generated pictures among uploads in creation/addition order", async () => {
+  const C = await import("../src/lib/buzzy/chatPictures");
+  const P = await import("../src/lib/buzzy/model3dPlan");
+  const pg = new PGlite();
+  try {
+    for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) {
+      await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+    }
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return pg.query(text, values).then((r) => r.rows);
+    }) as unknown as Parameters<typeof C.conversationPictures>[0];
+    // Upload A, generate B, then upload C. B has not been carried on a later send:
+    // History must find it from its session, without assigning it an invented time.
+    for (const [id, user, session, type, day] of [
+      [10, "u1", null, "image/png", 1],
+      [20, "u1", "s1", "image/png", 3],
+      [30, "u1", null, "image/png", 1],
+      [40, "u2", "s1", "image/png", 9],
+      [50, "u1", "other", "image/png", 9],
+      [60, "u1", "s1", "audio/mpeg", 9],
+    ] as const) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, session_id, sha256, filename, rel_path, content_type, bytes, body, created_at) VALUES ($1, $2, $3, $4, 'p', 'p', $5, 1, $6, $7)",
+        [id, user, session, "sha" + id, type, new Uint8Array([1]), `2026-12-0${day}T00:00:00Z`]);
+    }
+    await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 10, '2026-12-02'), ('u1', 's1', 30, '2026-12-04')");
+    eq(await C.conversationPictures(sql, "u1", "s1"), [30, 20, 10], "newest upload, generated, oldest upload:");
+    // Most recent generation, reopened immediately; older pictures stay behind it.
+    await pg.exec("UPDATE buzzy_assets SET created_at = '2026-12-05' WHERE id = 20");
+    const restored = await C.conversationPictures(sql, "u1", "s1");
+    eq(restored, [20, 30, 10], "generated is newest on immediate History reopen:");
+    for (const [word, id] of [["first", 10], ["last", 20]] as const) {
+      const choice = P.choosePictures({ message: `make a 3D model from the ${word} picture`, pointed: null, attached: [], connected: [], seen: [], onBoard: [], inChat: restored, newestMade: 20 });
+      eq(choice?.ids, [id], `${word} picture after History:`);
+    }
+    // Reattaching an older generated picture counts from that addition, once only.
+    await pg.exec("UPDATE buzzy_assets SET created_at = '2026-12-01' WHERE id = 20");
+    await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 20, '2026-12-06')");
+    eq(await C.conversationPictures(sql, "u1", "s1"), [20, 30, 10], "reattached generation occurs once:");
+    // More than six: merge, deduplicate and sort before applying the cap.
+    for (let id = 70; id <= 76; id++) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, session_id, sha256, filename, rel_path, content_type, bytes, body, created_at) VALUES ($1, 'u1', 's1', $2, 'p', 'p', 'image/png', 1, $3, '2026-12-07')", [id, "sha" + id, new Uint8Array([1])]);
+    }
+    eq(await C.conversationPictures(sql, "u1", "s1"), [76, 75, 74, 73, 72, 71], "six newest, tied times use asset id:");
+  } finally {
+    await pg.close();
+  }
 });
 
 ok("a missing vision model falls back to the picture maker's model", async () => {

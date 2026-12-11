@@ -1,8 +1,8 @@
 /**
- * The pictures added to a conversation (Talk's paperclip), kept with it (0073
- * buzzy_chat_pictures): reopened from History, "make this photo 3D" still means that photo
- * (independent review, 2026-11-25). Ids only — the picture stays in buzzy_assets and goes
- * with it — and only the person's own pictures.
+ * The pictures in a conversation: uploads kept with it (0073 buzzy_chat_pictures)
+ * and pictures generated in it (buzzy_assets.session_id). Reopened from History,
+ * "make this photo 3D" still means that photo (independent review, 2026-11-25).
+ * Ids only — the picture stays in buzzy_assets — and only the person's own pictures.
  */
 import type { Sql } from "@/lib/db";
 
@@ -72,11 +72,22 @@ export async function keepConversationPictures(
   for (let k = 0; k < fresh.length; k++) await put(fresh[k]!, now + 1 + k, "move");
 }
 
-/** The conversation's pictures, newest first (at most six). */
+/**
+ * The conversation's pictures, newest first (at most six). Generated pictures already
+ * belong to the session in buzzy_assets: include them at their creation time even if
+ * History is opened before another send has carried their ids. A later reattachment
+ * counts as a new addition, but the same file only occupies one place.
+ */
 export async function conversationPictures(sql: Sql, userId: string, sessionId: string): Promise<number[]> {
   const rows = await sql<{ asset_id: number | string }>`
-    SELECT asset_id FROM buzzy_chat_pictures
-    WHERE user_id = ${userId} AND session_id = ${sessionId}
-    ORDER BY added_at DESC, asset_id DESC LIMIT 6`;
+    SELECT asset_id FROM (
+      SELECT asset_id, added_at AS at FROM buzzy_chat_pictures
+      WHERE user_id = ${userId} AND session_id = ${sessionId}
+      UNION ALL
+      SELECT id AS asset_id, created_at AS at FROM buzzy_assets
+      WHERE user_id = ${userId} AND session_id = ${sessionId} AND content_type LIKE 'image/%'
+    ) pictures
+    GROUP BY asset_id
+    ORDER BY max(at) DESC, asset_id DESC LIMIT 6`;
   return rows.map((r) => Number(r.asset_id)).filter((n) => Number.isSafeInteger(n) && n > 0);
 }
