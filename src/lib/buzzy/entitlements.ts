@@ -8,7 +8,7 @@
  *   2. is this plan allowed to ask?      (plan → scope allowance, model allowlist)
  *   3. is there quota left in the window? (ledger sum over 24 h)
  *
- * Inference reserves a ledger row atomically before calling the provider; a
+ * Inference and music reserve a ledger row atomically before calling the provider; a
  * provider refusal releases that same row rather than writing a second charge.
  * Refusals are recorded too, with status='refused' and the code — because "why did
  * this user hit a wall" must be answerable from data, not from memory.
@@ -329,6 +329,8 @@ export type InferenceReservation =
   | (QuotaVerdict & { ok: true; reservationId: string })
   | (QuotaVerdict & { ok: false });
 
+export type MusicReservation = InferenceReservation;
+
 /**
  * Admit and charge one inference request. checkQuota alone is only a preview:
  * another process can spend the last slot between its SELECT and an audit write.
@@ -361,6 +363,37 @@ export async function reserveInference(opts: {
     return {
       ok: false, code: "usage_unknown", plan: quota.plan,
       error: "BeeZilla can't read how much chat is left today, so it won't start more until it can — try again in a moment",
+    };
+  }
+}
+
+/** Reserve music seconds using the same rolling ledger and settlement as chat. */
+export async function reserveMusic(opts: {
+  userId: string;
+  seconds: number;
+  model?: string;
+}): Promise<MusicReservation> {
+  const quota = await checkQuota({ userId: opts.userId, scope: "music", units: opts.seconds });
+  if (!quota.ok) return { ...quota, ok: false };
+  try {
+    const sql = await getSql();
+    const rows = await sql<{ reservation_id: string | null; used: string | number }>`
+      SELECT reservation_id::text, used
+      FROM bz_reserve_music(${opts.userId}, ${opts.seconds}, ${quota.limit}, ${opts.model ?? null})
+    `;
+    const used = Number(rows[0]?.used);
+    if (!rows.length || !Number.isFinite(used)) throw new UsageUnreadable("music");
+    if (rows[0].reservation_id != null) {
+      return { ...quota, ok: true, used, reservationId: String(rows[0].reservation_id) };
+    }
+    return {
+      ...quota, ok: false, used, code: "quota_exhausted",
+      error: `music quota for the ${quota.plan} plan is ${quota.limit}s per day — ${Math.max(0, Math.floor(quota.limit! - used))}s left`,
+    };
+  } catch {
+    return {
+      ok: false, code: "usage_unknown", plan: quota.plan,
+      error: "BeeZilla can't read how much music is left today, so it won't start more until it can — try again in a moment",
     };
   }
 }

@@ -188,8 +188,8 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
  */
 export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000): Promise<MusicResult> {
   const seconds = Math.max(3, Math.round(lengthMs / 1000));
-  const { checkQuota, recordUsage } = await import("./entitlements");
-  const verdict = await checkQuota({ userId, scope: "music", units: seconds });
+  const { reserveMusic, recordUsage } = await import("./entitlements");
+  const verdict = await reserveMusic({ userId, seconds, model: "music_v2_5" });
   if (!verdict.ok) {
     await recordUsage({
       userId,
@@ -207,6 +207,7 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
   await recordUsage({
     userId,
     scope: "music",
+    reservationId: verdict.reservationId,
     units: made.ok ? seconds : 0,
     ms: Date.now() - started,
     status: made.ok ? "ok" : "failed",
