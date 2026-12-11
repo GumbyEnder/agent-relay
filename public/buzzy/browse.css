@@ -441,6 +441,19 @@
 #bzPane .bz-hist-cat.on { background: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
 #bzPane .bz-hist-cat:focus-visible { outline: none; background: #fff; color: #111; }
 
+/* The settings gear (#bzDock, nav.js) floats 16px in from the bottom-right on a phone and
+   the gear itself is 44px across, so it owns the rightmost 60px of the screen. The History
+   pane is page flow BELOW the pinned, capped #bzHead — the Places head cap does not reach
+   it — so the Zillas row and the category row can come to rest in that corner and the gear
+   sits on a button (owner QA via buzzygrok, 11 Dec 2026: at 390 the gear covered the
+   "Pictures and design" hexagon, at 360 the Zillas row; 430 and 1280 were clear). The fix
+   is the same one the places row got (#428/#491): reserve the gear's column on the rows so
+   no button can reach it sideways, at any scroll position. 60px = the gear's 44px + its
+   16px inset, less the row's 0.6rem right margin, plus a ~10px gap (measured: the widest
+   button then ends >=9.6px left of the gear's column at 360/390/430). */
+@media (max-width: 640px) {
+  .bz-hist-bots, .bz-hist-cats { padding-right: 60px; }
+}
 .bz-hist-emoji { flex: 0 0 auto; align-self: center; width: 2rem; text-align: center; font-size: 1.6rem; line-height: 1; }
 .bz-hist-note { margin: 0 0 0.5rem; padding: 0.5rem 0.8rem; border-radius: 10px; background: #2a1c1c; color: #ffb4b4; font-size: 0.95rem; }
 /* A very long word (a file name, a link) wraps inside its row instead of running under the pin
