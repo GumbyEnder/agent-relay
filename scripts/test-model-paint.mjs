@@ -16,6 +16,34 @@ const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log("  ok 
 const kinds = (list) => list.map((t) => readInstruction(t).kind);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+console.log("Paint snapshot visibility (BZ062)");
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const code = painter.slice(painter.indexOf("  function snapshots("), painter.indexOf("  /** The pixels of the texture"));
+  const camera = new THREE.PerspectiveCamera();
+  const model = new THREE.Mesh(new THREE.BoxGeometry());
+  const part = { triCount: 1, region: [1], world: [-1, -1, 0, 1, -1, 0, 0, 1, 0] };
+  for (const savedView of [false, true]) for (const visible of [[], [0], [1]]) {
+    const rendered = [], checked = [];
+    let encoded = 0;
+    const scope = {
+      THREE, model, camera, parts: [part], scene: {}, pickFresh: true,
+      lastView: savedView ? { 1: { position: camera.position, quaternion: camera.quaternion } } : {},
+      showsPaint: (cam, regionId) => { checked.push({ cam, regionId }); return visible.includes(checked.length - 1); },
+      renderer: { render: (_, cam) => rendered.push(cam) }, canvas: { width: 100, height: 80 },
+      document: { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => { encoded++; return "data:image/png;base64,test"; } }) },
+    };
+    const snapshots = vm.runInNewContext(code + "\nsnapshots", scope);
+    const pictures = snapshots([REGIONS[0]]);
+    const expected = visible.some((i) => i < (savedView ? 2 : 1));
+    const label = `${savedView ? "saved and outside views" : "outside view only"}, visible candidates ${JSON.stringify(visible)}`;
+    ok(`${label}: only verified paint is captured`, pictures.length === Number(expected) && encoded === Number(expected));
+    ok(`${label}: all candidates are checked until paint is found`, checked.length === (expected ? visible[0] + 1 : savedView ? 2 : 1) && checked.every((q) => q.regionId === 1));
+    ok(`${label}: restores the current view and invalidates picking`, rendered.length === Number(expected) + 1 && rendered.at(-1) === camera && scope.pickFresh === false);
+    if (expected) ok(`${label}: captures the candidate that passed`, rendered[0] === checked.at(-1).cam && pictures[0].region === REGIONS[0]);
+  }
+}
+
 console.log("Clamped texture edge strips (BZ057)");
 {
   const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");

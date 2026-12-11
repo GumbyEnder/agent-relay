@@ -1300,7 +1300,8 @@ export async function open(opts) {
       const painted = camera.clone();
       if (lastView[r.id]) { painted.position.copy(lastView[r.id].position); painted.quaternion.copy(lastView[r.id].quaternion); painted.updateMatrixWorld(); }
       const candidates = lastView[r.id] ? [painted, fromOutside] : [fromOutside];
-      const cam = candidates.find((q) => showsPaint(q, r.id)) || candidates[0];
+      const cam = candidates.find((q) => showsPaint(q, r.id));
+      if (!cam) continue;      // An optional picture must actually show the area it describes.
       renderer.render(scene, cam);
       const small = document.createElement("canvas");
       const k = Math.min(1, 900 / canvas.width);

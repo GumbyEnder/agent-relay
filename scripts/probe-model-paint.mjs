@@ -559,6 +559,13 @@ const sum = (l) => l.reduce((a, b) => a + b, 0);
 const dark = (c) => c[0] < 60 && c[1] < 60 && c[2] < 60;
 const red = (c) => c[0] > 160 && c[1] < 40 && c[2] < 40;
 const green = (c) => c[1] > 130 && c[0] < 40 && c[2] < 40;
+// Snapshot checks need an actual screen stroke, including its recorded camera view.
+const paintPanel = (x, y, which) => page.evaluate(([x, y, which]) => {
+  window.__h.setView(0, 0, 4, 0, 0, 0);
+  document.querySelector(".mp-tools input[type=range]").value = "70";
+  const at = window.__h.screenOf(x, y, 0);
+  return window.__h.paintAt(at.x, at.y, which);
+}, [x, y, which]);
 
 // A. Opens, and takes the keyboard.
 const s0 = await open("panel");
@@ -576,7 +583,7 @@ check("A. closing gives the keyboard back to the button that opened it, and the 
 
 // B. A colour: only the painted faces, on a primitive and a texture copy of their own.
 await open("panel");
-const painted = await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "red", 0.3));
+const painted = await paintPanel(-0.5, 0, "red");
 check("B. the red brush paints the faces under it", painted > 20 && painted < 400, String(painted));
 await page.evaluate(() => window.__h.ask("red", "make it black"));
 check("B. the words are read back before anything is done", /Recolours it black/.test(await page.textContent(".mp-note")), await page.textContent(".mp-note"));
@@ -661,8 +668,8 @@ await close();
 
 // F. Two colours, two changes, one go. Every painted area needs its words first.
 await open("panel");
-const nr = await page.evaluate(() => window.__h.paintWorld(-0.5, 0.5, 0, "red", 0.25));
-const nb = await page.evaluate(() => window.__h.paintWorld(0.5, 0.5, 0, "blue", 0.25));
+const nr = await paintPanel(-0.5, 0.5, "red");
+const nb = await paintPanel(0.5, 0.5, "blue");
 await page.evaluate(() => window.__h.ask("red", "make it see-through glass"));
 check("F. Apply waits until every painted area has been told how to change", (await page.$eval(".mp-apply", (b) => b.disabled)) && /blue area/.test(await statusText()), await statusText());
 await page.evaluate(() => window.__h.ask("blue", "remove it"));
@@ -1661,6 +1668,35 @@ await section("Q10.", async () => {
     return { red, w: c.width, h: c.height };
   });
   check("Q. the picture saved for a painted area shows its paint, even where the view from outside the model would not (it is the view it was painted from)", n > 0 && pic.red > 40, J(pic));
+  await close();
+});
+
+// BZ062. Erasing the last visible stroke can leave that colour's earlier paint out of sight.
+await section("BZ062.", async () => {
+  await open("hidden");
+  const stroke = async (x, which) => page.evaluate(([x, which]) => {
+    window.__h.setView(x, 0, 5, x, 0, 0);
+    const at = window.__h.screenOf(x, 0, 0);
+    return window.__h.paintAt(at.x, at.y, which);
+  }, [x, which]);
+  const target = await stroke(1, "red");
+  const cover = await stroke(-4, "red");
+  const erased = await stroke(-4, "erase");
+  const remaining = await page.evaluate(() => window.__h.parts());
+  check("BZ062. erasing the last stroke leaves only the earlier target painted", target > 0 && cover > 0 && erased === cover && remaining.find((p) => p.name === "target").painted === target && remaining.find((p) => p.name === "cover").painted === 0, J(remaining));
+  await page.evaluate(() => window.__h.ask("red", "make it black"));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "bz062-stale-view.png") });
+  const result = await page.evaluate(async () => {
+    const result = await window.__h.apply();
+    return result && { pictures: result.pictures.length, pictureUrl: result.pictureUrl, done: result.done.map((d) => ({ pictureUrl: d.pictureUrl })), placed: window.__placeCalls };
+  });
+  const saved = await page.evaluate(() => window.__saved.map((f) => f.type));
+  check("BZ062. the changed model saves and is placed without an empty picture attachment", !!result && result.placed === 1 && saved.length === 1 && saved[0] === "model/gltf-binary" && result.pictures === 0 && result.pictureUrl === null && result.done.length === 1 && result.done[0].pictureUrl === null, J({ saved, result }));
+  check("BZ062. omitting a picture still applies the requested material change", (await desc()).meshes.some((m) => m.some((p) => /red area/.test(p.matName) && p.base && p.base.slice(0, 3).every((v) => v < 0.02))));
+  if (SHOTS) {
+    await page.evaluate(() => { window.__h.setView(1, 0, 5, 1, 0, 0); return new Promise(requestAnimationFrame); });
+    await page.screenshot({ path: path.join(SHOTS, "bz062-model-saved.png") });
+  }
   await close();
 });
 
