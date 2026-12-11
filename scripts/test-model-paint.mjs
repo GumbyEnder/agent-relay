@@ -474,6 +474,34 @@ console.log("\nOne description, one binary part");
   ok("the painter's save limit is the Library's limit (ASSET_MAX_BYTES in chat.nitro.ts)", !!m && Number(m[1]) * 1024 * 1024 === SAVE_LIMIT, m ? m[0] : "not found");
 }
 
+// BZ061: run the board's actual callbacks at both stages of Apply. Only place runs after save.
+console.log("\nPainter Library messages (BZ061)");
+{
+  const board = readFileSync(new URL("../public/buzzy/whiteboard.js", import.meta.url), "utf8");
+  const code = board.slice(board.indexOf("    var painterOpen = false;"), board.indexOf("    /** The changed model, its notes and pictures"));
+  let opts;
+  const sandbox = {
+    gone: false, root: { isConnected: true }, state: { cards: [] }, MAX_CARDS: 200,
+    document: { activeElement: null }, say() {},
+    loadPainter: () => Promise.resolve({ open: (o) => { opts = o; } }),
+    placePainted: () => ({ id: "changed" }),
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(code.replace('import("/buzzy/model-paint.js")', "loadPainter()") + '\nopenPainter({ id: "original", url: "/model.glb" });', sandbox);
+  await Promise.resolve();
+  ok("an open board with room permits Apply", opts.canPlace(3) === "");
+  for (const state of ["gone", "disconnected"]) {
+    sandbox.gone = state === "gone";
+    sandbox.root.isConnected = state !== "disconnected";
+    const beforeSave = opts.canPlace(3);
+    ok(`${state}: before save, a closed board explains recovery without claiming a Library file`,
+      /not open any more/.test(beforeSave) && /Open that conversation again/.test(beforeSave) && !/in your Library/.test(beforeSave), beforeSave);
+    const afterSave = opts.place({ saved: { url: "/api/buzzy/assets/123" }, done: [] });
+    ok(`${state}: after save, a closed board confirms the Library file and keeps the paint`,
+      /in your Library/.test(afterSave) && /your paint is still here/.test(afterSave), afterSave);
+  }
+}
+
 // ── Which model cards are offered Paint changes (whiteboard.js, in a sandbox) ──────────────────────────
 console.log("\nWhich model cards get Paint changes");
 {

@@ -3921,7 +3921,7 @@
     var painterOpen = false;
     // A board that was put away (the page switched to another conversation) takes no more cards: what the painter
     // makes then would land in a copy nobody sees and nothing would save it.
-    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). The changed model is in your Library. Open that conversation again and press Paint changes on the model; your paint is still here.";
+    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). Open that conversation again and press Paint changes on the model; your paint is still here.";
     function openPainter(c) {
       if (painterOpen) return;
       painterOpen = true;
@@ -3939,7 +3939,8 @@
             return room >= cards ? "" : "The board needs room for " + cards + " more cards to put the changes on it and has " + Math.max(0, room) + ". Remove a few cards, then press the button again.";
           },
           place: function (res) {
-            if (gone || !root.isConnected) return GONE_SAYS;      // said in words by the painter, which keeps the paint
+            // place runs only after the changed model has been saved; canPlace runs before it.
+            if (gone || !root.isConnected) return GONE_SAYS + " The changed model is in your Library.";
             var made = placePainted(current, res);
             if (made) current = made;
             return !!made;

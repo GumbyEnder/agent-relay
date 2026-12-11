@@ -382,6 +382,13 @@ const uploads = (list) => { const on = async (r) => { if (r.request().method() =
     const st = await page.textContent(".mp-status");
     const cards1 = await page.evaluate(() => window.__putAway.count());
     check("5. a board put away while the picture maker works takes nothing: the window says so in words (the model is in the Library), never says it is done, and keeps the paint", /Library/.test(st) && /Open that conversation again/.test(st) && !/Done —/.test(st) && cards1 === cards0 && (await page.$$(".mp-area")).length === 1 && up.some((u) => u.ok === true && u.duplicate === false), `${st} / ${cards0} → ${cards1} / uploads ${J(up)}`);
+    const model = up.find((u) => u.ok && /\.glb$/.test(u.path || ""));
+    const readable = model && await page.evaluate(async (id) => {
+      const r = await fetch("/api/buzzy/assets/" + id);
+      return r.ok && new TextDecoder().decode(new Uint8Array(await r.arrayBuffer()).subarray(0, 4)) === "glTF";
+    }, model.id);
+    check("BZ061. after a save, the Library claim names a model that can actually be read back", /in your Library/.test(st) && readable, st);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/bz061-board-closed-after-save.png` });
   }
   await page.keyboard.press("Escape");
   await page.waitForSelector(".mp-dialog", { state: "detached", timeout: 15000 });
@@ -521,7 +528,10 @@ const uploads = (list) => { const on = async (r) => { if (r.request().method() =
   await page.waitForTimeout(500);
   stop();
   const after = await page.evaluate(() => window.__putAway.count());
-  check("7. a board put away under the painter is said so BEFORE anything is made: nothing is saved to the Library, the board is not written to, and the paint is kept", sent.length === 0 && !/Done —/.test(await page.textContent(".mp-status")) && after === before && (await page.$$(".mp-area")).length === 1 && /Open that conversation again/.test(await page.textContent(".mp-status")), `${await page.textContent(".mp-status")} / ${before} → ${after} / uploads ${J(sent)}`);
+  const status = await page.textContent(".mp-status");
+  check("7. a board put away under the painter is said so BEFORE anything is made: nothing is saved to the Library, the board is not written to, and the paint is kept", sent.length === 0 && !/Done —/.test(status) && after === before && (await page.$$(".mp-area")).length === 1 && /Open that conversation again/.test(status), `${status} / ${before} → ${after} / uploads ${J(sent)}`);
+  check("BZ061. before a save, the closed-board message never claims the model is in your Library", !/in your Library/.test(status), status);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/bz061-board-closed-before-save.png` });
   await page.keyboard.press("Escape");
   await page.waitForSelector(".mp-dialog", { state: "detached", timeout: 15000 });
 }
