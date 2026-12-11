@@ -587,7 +587,7 @@ export async function open(opts) {
     clearModel();
     Object.keys(lastView).forEach((k) => delete lastView[k]);
     model = g.scene;
-    source = { json: glb.json, bin: glb.bin, bytes };
+    source = { json: glb.json, bin: glb.bin, extra: glb.extra, bytes };
     scene.add(model);
     model.updateMatrixWorld(true);
     const bad = unsupported(g);

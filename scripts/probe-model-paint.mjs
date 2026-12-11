@@ -252,6 +252,15 @@ await page.evaluate(async () => {
     const v = emb.bufferViews[emb.images[0].bufferView];
     emb.images[0] = { uri: "data:image/png;base64," + b64(g.bin.slice(v.byteOffset, v.byteOffset + v.byteLength)), mimeType: "image/png" };
     window.__bytes.datauri = writeGlb(emb, g.bin);
+    // Unknown application chunks must survive the painter's installed source, not just
+    // a direct GlbPatch round trip. Also exercise a GLB that readModel must repack.
+    const extra = [
+      { type: 0x31585859, bytes: new Uint8Array([0, 255, 1, 128, 4, 3, 2, 0]) },
+      { type: 0x32585859, bytes: new Uint8Array(0) },
+      { type: 0x31585859, bytes: new Uint8Array([9, 8, 7, 6]) },
+    ];
+    window.__bytes.chunkpanel = writeGlb(g.json, g.bin, extra);
+    window.__bytes.chunkdatauri = writeGlb(emb, g.bin, extra);
     // …a .glb with TWO descriptions: the first is clean, the second (the one a loader takes) points a picture at the spy address.
     const padTo4 = (u8, fill) => { const o = new Uint8Array(Math.ceil(u8.length / 4) * 4).fill(fill); o.set(u8); return o; };
     const chunk = (type, bytes) => ({ type, bytes });
@@ -267,7 +276,7 @@ await page.evaluate(async () => {
     // …and a .glb with bytes after its declared end (a loader ignores them; the painter's copy must not carry them).
     const tail = new Uint8Array(window.__bytes.panel.length + 64); tail.set(window.__bytes.panel); tail.fill(7, window.__bytes.panel.length);
     window.__bytes.trailing = tail;
-    for (const k of ["spyimage", "spybuffer", "datauri", "twodesc", "trailing"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
+    for (const k of ["spyimage", "spybuffer", "datauri", "chunkpanel", "chunkdatauri", "twodesc", "trailing"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
   }
   // A grille with holes (alphaMode MASK: left half solid red, right half cut away) in front of a wall.
   {
@@ -1402,6 +1411,44 @@ await section("Q10.", async () => {
   });
   check("Q. the picture saved for a painted area shows its paint, even where the view from outside the model would not (it is the view it was painted from)", n > 0 && pic.red > 40, J(pic));
   await close();
+});
+
+// BZ053. A real Apply must retain custom chunks on initial load AND when the
+// saved model becomes the next source. Use both local and picture-maker changes.
+await section("BZ053.", async () => {
+  for (const key of ["chunkpanel", "chunkdatauri"]) {
+    const opened = await open(key);
+    check(`BZ053. ${key}: a model with custom chunks opens`, opened.loaded && !opened.failed, J(opened));
+    for (const [i, words] of ["make it black", "add rust stains"].entries()) {
+      const painted = await page.evaluate(([i, words]) => {
+        const n = window.__h.paintWorld(i ? 0.5 : -0.5, 0, 0, "red", 0.3);
+        window.__h.ask("red", words);
+        return n;
+      }, [i, words]);
+      const applied = await page.evaluate(async () => !!(await window.__h.apply()));
+      const got = await page.evaluate(async ([key, i]) => {
+        const { readGlb, readModel, writeGlb } = await import("/buzzy/glb-patch.js");
+        const files = window.__saved.filter((s) => /\.glb$/.test(s.name));
+        const saved = files[i];
+        if (!saved) return { saves: files.length };
+        const before = readModel(window.__bytes[key]), after = readGlb(saved.bytes);
+        const chunks = (g) => g.extra.map((c) => ({ type: c.type, bytes: Array.from(c.bytes) }));
+        return {
+          saves: files.length, extra: chunks(after), expected: chunks(before),
+          originalImage: JSON.stringify(window.__imageBytes(saved.bytes, 0)) === JSON.stringify(window.__imageBytes(writeGlb(before.json, before.bin, before.extra), 0)),
+          loads: (await window.__loads(saved.bytes)).meshes.length > 0,
+          repaints: window.__repaints.length,
+        };
+      }, [key, i]);
+      check(`BZ053. ${key}: Apply ${i + 1} (${words}) saves a changed, readable model`,
+        painted > 0 && applied && got.saves === i + 1 && got.loads && got.repaints === i, J(got));
+      check(`BZ053. ${key}: Apply ${i + 1} preserves every custom chunk byte, type and order, including an empty chunk and repeated types`,
+        got.extra?.length === 3 && J(got.extra) === J(got.expected), J(got));
+      check(`BZ053. ${key}: Apply ${i + 1} keeps the original image unchanged`, got.originalImage, J(got));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz053-${key}-after-two-applies.png`) });
+    await close();
+  }
 });
 
 check("no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
