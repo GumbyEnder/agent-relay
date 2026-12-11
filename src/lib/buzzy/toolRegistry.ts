@@ -24,6 +24,7 @@
 
 import { CALCULATE_TOOL } from "./calc";
 import { PLAN_DATES_TOOL } from "./planDates";
+import { CALENDAR_DATES_TOOL } from "./calendarDates";
 import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { COMPARE_PAPER_VERSIONS_TOOL } from "./paperChanges";
 import { CHECK_PAPER_DATES_TOOL } from "./timeCheck";
@@ -71,7 +72,7 @@ import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
  * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
  * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
  */
-export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code" | "schedule";
+export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code" | "schedule" | "calendar";
 export type ToolCost = "free" | "metered";
 /**
  * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
@@ -243,6 +244,26 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 8_000,
     cost: "free",
     sideEffects: "writes-account",
+  },
+  {
+    // calendar-dates (stamped, room 15326) — "keep these dates": the dates the
+    // APPROVED work states become one downloadable .ics plus a same-origin
+    // single-event .ics per event. The gate is the ASK, never the surface (the
+    // schedule_job lesson): a turn whose tool list is open for another reason
+    // must not stage calendar files nobody asked for. Free and no egress — the
+    // packer is deterministic (calendarDates.ts), reads only this account's own
+    // approved document and writes the person's own Library row, so Lockdown
+    // keeps it. No Google/Outlook compose link and no calendar connect exist
+    // here or may be added: nothing goes out on tap, nothing syncs.
+    name: "calendar_dates",
+    schema: CALENDAR_DATES_TOOL,
+    gate: "calendar",
+    offered: true,
+    timeoutMs: 5000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "render-to-memory",
+    withheldReason: "nothing here asked to keep the dates as calendar files — ask for the .ics or \"put these dates in my calendar\".",
   },
   {
     // CR-39 — "run my weekly research flow": start ONE of the person's own saved
@@ -641,6 +662,13 @@ export interface ToolContext {
    * scheduled as a job from a draft-gated turn).
    */
   schedule?: boolean;
+  /**
+   * The turn's words ask to KEEP the approved work's dates as calendar files
+   * (calendarDates.asksForCalendarDates). Same rule as `schedule`: a staging
+   * tool rides the ask, never the surface — a turn whose tool list is open for
+   * another reason must not stage .ics files nobody asked for.
+   */
+  calendar?: boolean;
   /** The tools one bot asks another with (and make_agent) this turn is offered. Absent or false: none, which is every ordinary turn. */
   hive?: HiveFlags;
 }
@@ -652,6 +680,7 @@ function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
   if (p.gate === "diagram") return ctx.draftGateOpen && !!ctx.diagram;
   if (p.gate === "paper") return !!ctx.paper;
   if (p.gate === "schedule") return ctx.schedule === true;
+  if (p.gate === "calendar") return ctx.calendar === true;
   if (p.gate === "hive") return Boolean(p.hiveFlag && ctx.hive?.[p.hiveFlag]);
   return ctx.draftGateOpen;
 }
@@ -725,6 +754,12 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
     // QA failure: it is told there is nothing to schedule here, so it answers as
     // chat instead of inventing a job.
     return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked to schedule, list or cancel a job."}`;
+  }
+  if (policy.gate === "calendar" && !ctx.calendar) {
+    // Same rule as schedule_job: a staging tool rides the ask. A model that
+    // reaches for it on a turn whose words never asked is told why, so it
+    // answers as chat instead of staging files nobody asked for.
+    return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked to keep the dates as calendar files."}`;
   }
   if (ctx.documentsOnly && policy.gate === "draft" && policy.egress) {
     return `${name} runs when the owner asks for it — this turn only writes documents.`;
