@@ -54,6 +54,12 @@ console.log("the ask detector fires on keeping words, not on chat:");
     "write up the plan as a document",
     "the lease says march and that's about it",
     "work out when the steps land",
+    // Regression guard (verify run 48762983149): the test-agent-talk hive
+    // fixture shares a word with an agent's job and must NOT open the
+    // calendar surface — placing an item is not keeping stated dates.
+    "put the dentist on my calendar for Tuesday",
+    "add time to my calendar this week",
+    "ask Bunnyzilla about my calendar",
   ];
   for (const m of no) check(`silent: "${m.slice(0, 44)}"`, !asksForCalendarDates(m), String(asksForCalendarDates(m)));
 }

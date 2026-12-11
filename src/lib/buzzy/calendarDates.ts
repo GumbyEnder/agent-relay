@@ -97,15 +97,19 @@ export function asksForCalendarDates(message: string): boolean {
   const m = message.toLowerCase();
   // An .ics by name, whatever else the sentence does.
   if (/\.ics\b/.test(m) || /\bics file\b/.test(m) || /\bcalendar file\b/.test(m) || /\bi cal\b/.test(m) || /\bical\b/.test(m)) return true;
-  // A keeping verb aimed at a calendar: "put these dates in my calendar",
-  // "add the milestones to my calendar", "save the deadlines onto my calendar".
-  if (/\b(calendar|i-cal|ical)\b/.test(m) && /\b(keep|save|put|add|export|download|make|give|get|turn|carry)\b/.test(m)) return true;
-  // The skill's own catchphrase — "keep these dates" — with no calendar noun
-  // in sight. Excluded when the words are idiomatic ("keep these dates in
-  // mind"), which is advice, not a file request.
+  // The skill's own catchphrase — "keep these dates" — aimed at DATES, with
+  // no calendar noun required. Excluded when the words are idiomatic
+  // ("keep these dates in mind"), which is advice, not a file request.
   if (/\b(keep|save|carry)\b[^.!?\n]{0,25}\b(these|those|the)?\s*(dates|deadlines|milestones)\b/.test(m) && !/\bin mind\b|\bwhile\b/i.test(m)) return true;
-  // Dates/deadlines exported AS something calendar-shaped.
-  if (/\b(dates|deadlines|milestones|appointments|due dates)\b/.test(m) && /\b(as|into|to|onto)\b/.test(m) && /\b(calendar|\.ics)\b/.test(m)) return true;
+  // Dates moved INTO a calendar: "put these dates in my calendar",
+  // "export the due dates to my calendar". Deliberately requires a dates
+  // noun — "put the dentist on my calendar" is an item placement the tool
+  // cannot fulfil (it carries the approved job's stated dates and nothing
+  // else), and firing on it would open the surface on a turn the tool
+  // can only refuse (room 15356 test-agent-talk fixture, verify run
+  // 48762983149). A miss falls back to honest chat; a false positive
+  // buffers a streamed turn for a refusal.
+  if (/\b(dates|deadlines|milestones|appointments|due dates)\b/.test(m) && /\b(as|into|to|onto|in)\b/.test(m) && /\b(calendar|i-cal|ical|\.ics)\b/.test(m)) return true;
   return false;
 }
 
