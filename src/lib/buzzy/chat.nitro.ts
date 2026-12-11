@@ -132,6 +132,7 @@ import {
   setPlan,
   type PlanName,
 } from "./entitlements";
+import { deliveryEnabled, mailGate } from "./mailGate";
 import {
   conversationWindowFor,
   contextState,
@@ -6239,11 +6240,33 @@ export default defineEventHandler(async (event) => {
     }
     // Delivery: no outbound mail channel is configured for this deployment.
     // Say so explicitly — a receipt that claims sending would be a lie.
+    //
+    // CR-42 (#596): the decision now comes from mailGate.ts — plan ceiling
+    // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
+    // an allowlist of the person's own address plus CONFIRMED directory entries.
+    // A share link is not mail and does not go through that gate. Delivery itself
+    // is still off: `deliveryEnabled()` is false unless BZ_MAIL_DELIVERY=1, and
+    // this build has the gate without the sender, so the receipt says which one it
+    // hit rather than a blanket "no channel".
+    const mail = action.kind === "email"
+      ? await mailGate(sql as never, { userId: acting.accountId, to: action.recipient, selfAddress: user.email ?? null })
+      : null;
+    const gateCode: string = mail
+      ? (!mail.ok ? String(mail.code) : !deliveryEnabled() ? "delivery_off" : "sender_not_wired")
+      : "no_delivery_channel";
     const receipt = {
       result: "not_sent",
-      reason: "no delivery channel configured for this deployment",
+      code: gateCode,
+      reason: mail && !mail.ok
+        ? mail.error
+        : mail
+          ? !deliveryEnabled()
+            ? "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent"
+            : "this build has the allowlist and the cap but no sender — nothing was sent"
+          : "no delivery channel configured for this deployment",
       target: action.recipient,
       version: action.version,
+      ...(mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {}),
       at: new Date().toISOString(),
     };
     await sql`
@@ -6255,7 +6278,7 @@ export default defineEventHandler(async (event) => {
       ok: true,
       action: { ...action, status: "blocked" },
       receipt,
-      note: "Approved — but nothing was sent: this deployment has no mail delivery channel. Wire one before promising delivery.",
+      note: `Approved — but nothing was sent: ${receipt.reason}.`,
     };
   }
 
