@@ -273,7 +273,15 @@ export function choosePictures(input: {
   if (asksForViews(message) && !limited) {
     const saysAdded = /\b(?:attached|uploaded|added|sent|dropped|pasted)\b/i.test(message);
     const saysBoard = /\b(?:on (?:the|my) (?:idea )?board|joined|linked|wired|connected)\b/i.test(message);
-    const set = saysAdded ? attached : saysBoard ? connected : attached.length >= 2 ? attached : connected;
+    let set = saysAdded ? attached : saysBoard ? connected : attached.length >= 2 ? attached : connected;
+    const pointed = input.pointed;
+    if (!saysAdded && !saysBoard && pointed !== null && pointsAtAPicture(message)) {
+      // "Both views of this" means the set containing THIS picture, never an unrelated
+      // pair added to the message. Missing or different overlapping sets aren't plain.
+      const sets = [attached, connected].filter((ids) => ids.includes(pointed));
+      set = sets[0] ?? [];
+      if (sets.some((ids) => ids.length !== set.length || ids.some((id) => !set.includes(id)))) set = [];
+    }
     const count = /\b(?:these|those|the|all|both)\s+(two|three|four|2|3|4)\b/i.exec(message)?.[1]?.toLowerCase();
     const wanted = /\bboth\b/i.test(message) ? 2 : count ? ({ two: 2, three: 3, four: 4, "2": 2, "3": 3, "4": 4 } as Record<string, number>)[count] ?? 0 : 0;
     if (set.length < 2 || set.length > 4 || (wanted && wanted !== set.length) || !set.every(fits)) {
@@ -282,7 +290,7 @@ export function choosePictures(input: {
     }
     const front = set.find((id) => /\bfront\b/.test(textOf(id)));
     const ordered = front === undefined ? set : [front, ...set.filter((id) => id !== front)];
-    return { ids: ordered, why: saysAdded || (!saysBoard && attached.length >= 2) ? "attached" : "connected", label: labelOf(ordered[0]!) };
+    return { ids: ordered, why: set === attached ? "attached" : "connected", label: labelOf(ordered[0]!) };
   }
   // 3. What they point at or hold.
   if (input.pointed !== null) {

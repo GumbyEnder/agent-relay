@@ -235,6 +235,47 @@ ok("views go together, the front one first", () => {
   eq(P.choosePictures({ message: "make a 3D model from these views", pointed: 1, attached: [], connected: [1, 2, 3], seen, onBoard: [], newestMade: null })?.ids, [2, 1, 3], "the set, front first, even with one pointed at:");
 });
 
+ok("both views of this uses the set containing the pointed picture (BZ035)", async () => {
+  const seen = [
+    look(121, "Robot side", "A robot seen from the side."), look(122, "Robot front", "A robot seen from the front."),
+    look(123, "Chair side", "A chair seen from the side."), look(124, "Chair front", "A chair seen from the front."),
+  ];
+  const base = { message: "make a 3D model from both views of this", seen, onBoard: [121, 122], newestMade: null, boardText: "" };
+  const loaded: number[] = [];
+  const plan = await P.planModel3d({
+    ...base, pointed: 121, attached: [123, 124], connected: [121, 122],
+    load: async (id) => { loaded.push(id); return `${PIC}${id}`; },
+  });
+  if ("error" in plan) throw new Error(plan.error);
+  eq([plan.from?.ids, plan.from?.why, plan.plan.kind], [[122, 121], "connected", "multi"], "the pointed set, front first:");
+  eq(loaded, [122, 121], "only the pointed picture's set is loaded:");
+  eq(plan.plan.images, [`${PIC}122`, `${PIC}121`], "only those pictures go to the maker:");
+  eq(P.choosePictures({ ...base, message: "both views of this", pointed: 121, attached: [123, 124], connected: [121, 122] })?.ids, [122, 121], "the reported wording:");
+  // The pointed set may instead be the uploads, even when another set is connected.
+  eq(P.choosePictures({ ...base, pointed: 123, attached: [123, 124], connected: [121, 122] })?.ids, [124, 123], "the pointed uploads:");
+  // A shared set supplied through both sources is still one unambiguous set.
+  eq(P.choosePictures({ ...base, pointed: 121, attached: [121, 122], connected: [122, 121] })?.ids, [122, 121], "the same set twice:");
+  eq(P.choosePictures({ ...base, pointed: null, attached: [123, 124], connected: [121, 122] })?.ids, [124, 123], "without a pointer, the uploads still win:");
+});
+
+ok("both views of this never substitutes a set missing the pointed picture (BZ035)", async () => {
+  const base = { message: "make a 3D model from both views of this", pointed: 125, seen: [], onBoard: [125], newestMade: null, boardText: "" };
+  const loaded: number[] = [];
+  const plan = await P.planModel3d({
+    ...base, attached: [123, 124], connected: [121, 122],
+    load: async (id) => { loaded.push(id); return PIC; },
+  });
+  truthy("error" in plan && plan.code === "which_picture", JSON.stringify(plan));
+  eq(loaded, [], "no unrelated picture is loaded:");
+  // The only set containing the pointer has one picture: don't use a different pair.
+  asks(P.choosePictures({ ...base, attached: [125], connected: [121, 122] }));
+  // Different sets containing the same picture still need a choice; don't guess a set.
+  asks(P.choosePictures({ ...base, attached: [125, 123], connected: [125, 121] }));
+  // Explicitly named sources keep working, independent of a pointer elsewhere.
+  eq(P.choosePictures({ ...base, message: "make a 3D model from both uploaded views", attached: [123, 124], connected: [121, 122] })?.ids, [123, 124], "explicit uploads:");
+  eq(P.choosePictures({ ...base, message: "make a 3D model from both views on my board", attached: [123, 124], connected: [121, 122] })?.ids, [121, 122], "explicit board:");
+});
+
 ok("a picture that can't be sent is said plainly — never swapped for words", async () => {
   const r = await P.planModel3d({ message: "make this a 3D model", pointed: 9, attached: [], connected: [], seen: [look(9, "huge.tif", "")], onBoard: [9], newestMade: null, boardText: "", load: async () => null });
   truthy("error" in r && /can't be sent to the 3D maker/.test(r.error) && /huge\.tif/.test(r.error), JSON.stringify(r));
