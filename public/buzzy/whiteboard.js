@@ -790,7 +790,7 @@
   // changed on the other is kept rather than lost. A step BeeZilla drew on both
   // computers (the same step id) stays one card. With nothing in common to start
   // from, this computer's new cards go below the account's, not on top of them.
-  function merge3(base, mine, theirs) {
+  function merge3(base, mine, theirs, keepPositions) {
     function byId(list) { var m = {}; (list || []).forEach(function (x) { if (x && x.id != null) m[x.id] = x; }); return m; }
     function same(a, b) { return canon(a) === canon(b); }
     function both(b, m, t) {
@@ -849,7 +849,7 @@
 
     // Nothing in common to start from (two copies that never met): this computer's
     // own cards go below the account's rather than on top of them.
-    if (!(base.cards || []).length && !(mine.cards || []).some(function (c) { return c && T[c.id]; })) {
+    if (!keepPositions && !(base.cards || []).length && !(mine.cards || []).some(function (c) { return c && T[c.id]; })) {
       var mineOnly = cards.filter(function (c) { return M[c.id] && !T[c.id]; });
       var theirsHere = cards.filter(function (c) { return T[c.id]; });
       if (mineOnly.length && theirsHere.length) {
@@ -1450,7 +1450,7 @@
         if (refused.length) {
           var back = { cards: doc.cards, links: doc.links };
           refused.forEach(function (d) { back = graft(back, contentOf(d)); });
-          if (e.live && e.live.state === doc) e.live.apply(back);
+          if (e.live && e.live.state === doc) e.live.apply(back, true);
           else { doc.cards = back.cards; doc.links = back.links; }
           e.stuck = null;                 // its save is tried again, and says why it can't be kept
         }
@@ -9402,8 +9402,20 @@
     // ── The account's copy, put on the board in place ────────────────────
     // Cards keep their objects where they still exist, so an upload or an edit in
     // flight lands on the card it started on. Never called mid-drag or mid-edit.
-    function applyRemote(content) {
+    function applyRemote(content, preserveHistory) {
       var wasEmpty = !state.cards.length;
+      if (preserveHistory) {
+        // An archive the account refused is being returned beside the person's edits.
+        // Keep that recovery in every history state, with the IDs/positions graft chose
+        // once, so Undo/Redo still changes their edits without losing the drawing again.
+        var before = contentOf(state);
+        function rebase(json) { return JSON.stringify(merge3(before, content, JSON.parse(json), true)); }
+        undo = undo.map(rebase);
+        redo = redo.map(rebase);
+      } else {
+        undo = [];
+        redo = [];
+      }
       var byId = {};
       state.cards.forEach(function (c) { byId[c.id] = c; });
       state.cards = copy(content.cards || []).map(function (nc) {
@@ -9415,9 +9427,8 @@
       });
       state.links = copy(content.links || []);
       var was = selected;
-      undo = [];
-      redo = [];
       rebuild();
+      paintUndo();
       Object.keys(was).forEach(function (id) { if (nodes[id]) selected[id] = true; });
       paintSelection();
       eng.lastSig = sigOf(state);
