@@ -9173,10 +9173,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     let openSeq = 0;
+    let transcriptSeq = 0, appliedTranscriptSeq = 0;
     async function openSession(s, stillWanted) {
       // An open from History is a new request; a quiet refresh (stillWanted) never cancels
       // one: it gives way to any open started after it.
       const mine = stillWanted ? openSeq : ++openSeq, ep = chatEpoch;
+      const transcript = ++transcriptSeq;
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
@@ -9191,6 +9193,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Moved on while it was loading (another conversation opened, New conversation, a
         // new message): what was asked for is no longer wanted.
         if (mine !== openSeq || chatEpoch !== ep || (stillWanted && !stillWanted())) return;
+        // A newer refresh of this same conversation may already have shown its reply.
+        // Keep it; refreshing the current one must still let a pending different one open.
+        if (s.id === chatState.sessionId && transcript < appliedTranscriptSeq) return;
+        appliedTranscriptSeq = transcript;
         if (s.id !== chatState.sessionId) advanceChatEpoch({ sessionId: s.id });
         chatState.sessionId = s.id;
         syncAgentFor(typeof data.agentId === "string" ? data.agentId : null);

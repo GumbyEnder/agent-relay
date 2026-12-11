@@ -23,7 +23,7 @@ function sandbox(sessionId = "old") {
     chatEpoch: 0, chatState: { sessionId, jobId: null, messages: [], boundCompanyId: "co" },
     pendingExecute: false, pendingChoice: null,
     voice: { mic: false, sending: false, uttId: 1 }, recState: null, capState: null,
-    bzAgent: null, paperLoad: 0, openSeq: 0,
+    bzAgent: null, paperLoad: 0,
     document: { getElementById: (id) => nodes[id] || empty, querySelector() { return null; } },
     window: {}, localStorage: { removeItem() {}, setItem() {} },
     setTimeout: (f) => { timers.push(f); }, clearInterval() {},
@@ -38,7 +38,8 @@ function sandbox(sessionId = "old") {
     fetch: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
   });
   vm.runInContext(section("    var dict =", "    function toggleMic()"), c);
-  for (const name of ["advanceChatEpoch", "newChatNow", "openSession", "sendForTranscription", "applyChatCompany"]) vm.runInContext(fn(name), c);
+  vm.runInContext(section("    let openSeq = 0;", "    function renameSession("), c);
+  for (const name of ["advanceChatEpoch", "newChatNow", "sendForTranscription", "applyChatCompany"]) vm.runInContext(fn(name), c);
   const finish = async (text) => {
     requests.shift().resolve({ ok: true, json: async () => ({ ok: true, text }) });
     await new Promise((resolve) => setImmediate(resolve));
