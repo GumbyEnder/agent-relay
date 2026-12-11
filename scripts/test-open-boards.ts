@@ -149,6 +149,67 @@ await ok("a second press keeps the card where it was left, through the store", a
   assert.equal(read!.state.viewSet, undefined, "a board with no view gained one");
 });
 
+// BZ002: a shared board may name only what is on it, never its private conversation.
+const privateTitle = "Confidential orchid diagnosis";
+await person("title-owner", "Title Owner");
+await person("title-viewer", "Title Viewer");
+await session("s_title_owner", "title-owner", privateTitle);
+await session("s_title_viewer", "title-viewer", "Bakery logo confidential orchid diagnosis");
+await saveBoard("title-owner", "s_title_owner", [
+  card("blank-title", { title: "   " }),
+  card("public-title", { title: "  Bakery logo  ", body: "Warm yellow, a wheat sheaf" }),
+]);
+await goOpen("title-owner");
+const titleHandle = await handleOf("title-owner");
+
+await ok("BZ002: catalog and detail titles use shared card words, never the private conversation", async () => {
+  const catalog = await route("title-viewer", "GET", "");
+  const summary = (catalog.body.boards as Array<{ board: string; title: string }>).find((b) => b.board === "s_title_owner")!;
+  assert.equal(summary.title, "Bakery logo");
+  assert.ok(!JSON.stringify(catalog.body).includes(privateTitle));
+  const detail = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.equal((detail.body.board as { title: string }).title, "Bakery logo");
+  assert.ok(!JSON.stringify(detail.body).includes(privateTitle));
+  const original = await db.query("SELECT title FROM buzzy_sessions WHERE id = 's_title_owner'");
+  assert.equal((original.rows[0] as { title: string }).title, privateTitle, "the owner's private title stays intact");
+});
+
+await ok("BZ002: opportunities expose and match only the other person's shared words", async () => {
+  const matching = await route("title-viewer", "GET", "opportunities");
+  const item = (matching.body.opportunities as Array<{ title: string; words: string[] }>)[0]!;
+  assert.equal(item.title, "Bakery logo");
+  assert.deepEqual(new Set(item.words), new Set(["bakery", "logo"]));
+  assert.ok(!JSON.stringify(matching.body).includes(privateTitle));
+  await db.query("UPDATE buzzy_sessions SET title = $1 WHERE id = 's_title_viewer'", [privateTitle]);
+  const privateOnly = await route("title-viewer", "GET", "opportunities");
+  assert.deepEqual(privateOnly.body.opportunities, [], "private conversation words cannot make another person's board match");
+});
+
+await ok("BZ002: a new copy, its stored source title and repeated builds use only shared words", async () => {
+  const made = await route("title-viewer", "POST", `${titleHandle}/s_title_owner/build`);
+  assert.equal(made.status, 201);
+  const build = made.body.build as { id: string; board: string; title: string; sourceTitle: string };
+  assert.equal(build.title, "Built on: Bakery logo");
+  assert.equal(build.sourceTitle, "Bakery logo");
+  const stored = await db.query("SELECT source_title FROM buzzy_board_builds WHERE id = $1", [build.id]);
+  assert.equal((stored.rows[0] as { source_title: string }).source_title, "Bakery logo");
+  const copy = await db.query("SELECT title FROM buzzy_sessions WHERE id = $1", [build.board]);
+  assert.equal((copy.rows[0] as { title: string }).title, "Built on: Bakery logo");
+  const again = await route("title-viewer", "POST", `${titleHandle}/s_title_owner/build`);
+  assert.equal((again.body.build as { sourceTitle: string }).sourceTitle, "Bakery logo");
+  assert.ok(!JSON.stringify((await route("title-viewer", "GET", "builds")).body).includes(privateTitle));
+});
+
+await ok("BZ002: untitled cards use Idea Board; a shared title keeps its existing 80-character limit", async () => {
+  await saveBoard("title-owner", "s_title_owner", [card("untitled", { title: "   ", body: "A public note" })]);
+  const untitled = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.equal((untitled.body.board as { title: string }).title, "Idea Board");
+  await saveBoard("title-owner", "s_title_owner", [card("long-title", { title: "x".repeat(100) })]);
+  const long = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.equal((long.body.board as { title: string }).title, "x".repeat(80));
+});
+await setMode(sql, "title-owner", { mode: "advocate" });
+
 console.log("\nThe privacy modes do what they say\n");
 
 await person("ann", "Ann Baker");
@@ -223,7 +284,7 @@ await ok("Open: only boards of people in Open who said yes are listed", async ()
   assert.equal(r.status, 200);
   const boards = r.body.boards as Array<Record<string, unknown>>;
   assert.deepEqual(boards.map((b) => b.board), ["s_ann"]);
-  assert.equal(boards[0]!.title, "Bakery launch plan");
+  assert.equal(boards[0]!.title, "Bakery logo");
   assert.equal(boards[0]!.owner, "Ann", "first name only");
   assert.equal(boards[0]!.mine, false);
   assert.equal(r.body.sharing, false);
@@ -271,7 +332,7 @@ await ok("build on it: a copy in the builder's own account, as a new conversatio
   buildId = b.id!;
   built = b.board!;
   assert.match(buildId, /^bb_[a-f0-9]{16}$/);
-  assert.equal(b.title, "Built on: Bakery launch plan");
+  assert.equal(b.title, "Built on: Bakery logo");
   const s = await db.query("SELECT user_id, title FROM buzzy_sessions WHERE id = $1", [built]);
   assert.equal((s.rows[0] as { user_id: string }).user_id, "cat");
   const copy = await wb.getWhiteboard(sql, "cat", built);

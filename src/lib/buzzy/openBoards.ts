@@ -269,9 +269,8 @@ export function shownName(name: unknown): string {
   return s.split(/\s+/)[0]!.slice(0, 24);
 }
 
-function titleFor(sessionTitle: unknown, cards: OpenCard[]): string {
-  const t = clip(sessionTitle, 120).trim();
-  if (t && !/^new session$/i.test(t)) return t;
+/** A shared name comes only from shared cards: conversation titles stay private. */
+function titleFor(cards: OpenCard[]): string {
   return cards.find((c) => c.title.trim())?.title.trim().slice(0, 80) || "Idea Board";
 }
 
@@ -362,17 +361,15 @@ interface SharedRow {
   updated_at: unknown;
   open_handle: string;
   name: string | null;
-  title: string | null;
 }
 const stateOf = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as WhiteboardState;
 
 /** Boards shared right now, newest first. Only people in Open who said yes. */
 async function sharedRows(sql: Sql, limit: number, exceptUser = ""): Promise<SharedRow[]> {
   return sql<SharedRow>`
-    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name, s.title
+    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name
     FROM buzzy_whiteboards w
     JOIN buzzy_privacy_mode p ON p.user_id = w.user_id AND p.mode = 'open' AND p.open_since IS NOT NULL AND p.open_handle IS NOT NULL
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
     LEFT JOIN "user" u ON u.id = w.user_id
     WHERE w.card_count > 0 AND w.user_id <> ${exceptUser}
     ORDER BY w.updated_at DESC
@@ -382,10 +379,9 @@ async function sharedRows(sql: Sql, limit: number, exceptUser = ""): Promise<Sha
 async function sharedOne(sql: Sql, handle: string, boardId: string): Promise<SharedRow | null> {
   if (!HANDLE_RE.test(handle) || !BOARD_ID.test(boardId)) return null;
   const rows = await sql<SharedRow>`
-    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name, s.title
+    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name
     FROM buzzy_privacy_mode p
     JOIN buzzy_whiteboards w ON w.user_id = p.user_id AND w.session_id = ${boardId}
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
     LEFT JOIN "user" u ON u.id = w.user_id
     WHERE p.open_handle = ${handle} AND p.mode = 'open' AND p.open_since IS NOT NULL AND w.card_count > 0
     LIMIT 1`;
@@ -397,7 +393,7 @@ function summaryOf(r: SharedRow, viewerId: string) {
   return {
     handle: r.open_handle,
     board: r.session_id,
-    title: titleFor(r.title, open.cards),
+    title: titleFor(open.cards),
     owner: shownName(r.name),
     cards: open.cards.length,
     files: open.cards.filter((c) => c.file !== undefined).length,
@@ -445,7 +441,7 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     return reply(429, { ok: false, error: `You have built on ${MAX_BUILDS} boards already.`, code: "too_many_builds" });
   }
   const open = openStateOf(stateOf(src.state));
-  const sourceTitle = titleFor(src.title, open.cards);
+  const sourceTitle = titleFor(open.cards);
   const id = "bb_" + hex(8);
   const sessionId = `sess_${hex(10)}`;
   // The one copy is claimed first: a second press at the same moment finds it and opens it.
@@ -936,7 +932,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
   const pool = (await sharedRows(sql, OPPORTUNITY_POOL, userId)).filter((r) => !built.has(r.user_id + "\u0000" + r.session_id));
   const docs = pool.map((r) => {
     const open = openStateOf(stateOf(r.state));
-    const title = titleFor(r.title, open.cards);
+    const title = titleFor(open.cards);
     return { r, open, title, words: new Set(wordsOf(boardText(open, title))) };
   });
   const df = new Map<string, number>();
