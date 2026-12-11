@@ -1090,8 +1090,11 @@ export async function open(opts) {
   function planEdits(strict) {
     const edits = [], errors = [], groups = [];
     if (!source) return { edits, errors, groups };
+    const painted = counts();
     const groupFor = (key, make) => { let g = groups.find((q) => q.key === key); if (!g) { g = make(); g.key = key; g.edits = []; groups.push(g); } return g; };
     for (const r of REGIONS) {
+      // Erasing an area keeps its words for repainting, but they no longer plan a change.
+      if (!painted[r.id]) continue;
       const words = String(asks[r.id] || "").trim();
       if (!words) continue;
       const want = readInstruction(words);

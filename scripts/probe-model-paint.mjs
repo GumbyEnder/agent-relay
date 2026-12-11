@@ -1241,6 +1241,50 @@ await section("Q7.", async () => {
   check("Q. …it keeps the part's own look (the same picture) at half opacity, and the picture maker is never asked", !!made && made.image === 0 && made.base && made.base[3] === 0.5 && d.images === 1 && (await page.evaluate(() => window.__repaints.length)) === 0 && (await asked()).length === 0, J(d.meshes));
   await close();
 });
+// BZ050. An erased area's remembered instruction must not veto another painted area.
+await section("BZ050.", async () => {
+  for (const stale of ["red", "blue"]) {
+    const active = stale === "red" ? "blue" : "red";
+    await open("panel");
+    await page.evaluate(([stale, active]) => {
+      window.__h.paintWorld(-0.5, 0, 0, stale, 0.3);
+      window.__h.ask(stale, "make it less shiny");
+      window.__h.paintWorld(0.5, 0, 0, active, 0.3);
+      window.__h.ask(active, "make it black");
+      window.__h.paintWorld(-0.5, 0, 0, "erase", 0.15);
+    }, [stale, active]);
+    const id = stale === "red" ? 1 : 2;
+    check(`BZ050. ${stale}: partially erased paint still needs a target`,
+      (await state()).counts[id] > 0 && await page.$eval(".mp-apply", (b) => b.disabled));
+    await apply();
+    check(`BZ050. ${stale}: an unclear instruction on remaining paint refuses Apply without saving`,
+      /less shiny/.test(await statusText()) && (await page.evaluate(() => window.__saveCalls)) === 0);
+    await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "erase", 0.3));
+    check(`BZ050. ${stale}: fully erased paint has no instruction box and Apply is enabled`,
+      (await state()).counts[id] === 0 && await page.locator(`textarea[data-region="${stale}"]`).count() === 0 &&
+      !await page.$eval(".mp-apply", (b) => b.disabled));
+    // Repainting restores the remembered words and their validation, rather than losing them.
+    await page.evaluate((stale) => window.__h.paintWorld(-0.5, 0, 0, stale, 0.3), stale);
+    check(`BZ050. ${stale}: painting the colour again restores its words and target requirement`,
+      await page.locator(`textarea[data-region="${stale}"]`).inputValue() === "make it less shiny" &&
+      await page.$eval(".mp-apply", (b) => b.disabled));
+    await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "erase", 0.3));
+    // Use the real button: it used to look enabled but still refuse this change.
+    await page.click(".mp-apply");
+    await page.waitForFunction(() => !window.__h.state().busy);
+    const result = await page.evaluate(() => ({ placed: window.__placed, repaints: window.__repaints.length }));
+    check(`BZ050. ${stale}: the other colour saves through the enabled Apply button without repainting`,
+      result.placed?.done.length === 1 && result.placed.done[0].region === active &&
+      result.repaints === 0 && (await asked()).length === 0, `${J(result)} | ${await statusText()}`);
+    if (result.placed) {
+      const d = await desc();
+      check(`BZ050. ${stale}: only the remaining painted colour gets a changed primitive`,
+        d.meshes[0].length === 2 && d.images === 2, J(d));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz050-erased-${stale}-apply.png`) });
+    await close();
+  }
+});
 // Q8. The picture maker's allowance is checked for ALL its calls before the first is paid for; and the Library's limit too.
 await section("Q8.", async () => {
   await open("panel", { allowanceLeft: 1 });
