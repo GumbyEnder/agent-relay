@@ -344,6 +344,17 @@ await page.evaluate(async () => {
     for (let i = 0; i < n; i++) { rgba[i * 4] = 0; rgba[i * 4 + 1] = 1; rgba[i * 4 + 2] = 0; rgba[i * 4 + 3] = i % 4 === 0 ? 0.25 : 0.75; }
     g.setAttribute("color", new THREE.Float32BufferAttribute(rgba, 4));
     await keep("valpha", scene(mesh(g, std({ vertexColors: true, transparent: true }), "valpha")));
+    // BZ055: identical vertex data, including alpha ignored by OPAQUE materials.
+    for (const mode of ["default", "OPAQUE", "MASK"]) {
+      const original = readGlb(window.__bytes.valpha);
+      const material = original.json.materials[0];
+      if (mode === "default") delete material.alphaMode;
+      else material.alphaMode = mode;
+      if (mode === "MASK") material.alphaCutoff = 0.1;
+      const key = `valpha-${mode}`;
+      window.__bytes[key] = writeGlb(original.json, original.bin);
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    }
   }
   // A picture drawn clamped, and the face lies wholly past its right edge (u 1.2 … 1.4).
   {
@@ -1200,6 +1211,35 @@ await section("Q5.", async () => {
   check("Q. a colour on faces whose vertices carry opacity: the colour is what was asked (vertex RGB neutral) and each vertex keeps its opacity", cols.length === 2 && !!cols[1] && cols[1].type === "VEC4" && cols[1].rgbMin === 1 && cols[1].rgbMax === 1 && J(cols[1].alpha) === J(before.alpha), J(cols[1] && { t: cols[1].type, min: cols[1].rgbMin, max: cols[1].rgbMax }));
   check("Q. …and the faces that were not painted keep their vertex colours as they were", !!cols[0] && cols[0].rgb0[1] === 1 && cols[0].rgb0[0] === 0 && J(cols[0].alpha) === J(before.alpha));
   await close();
+});
+// BZ055. Whether vertex alpha mattered comes from the SOURCE material, before changing see-through.
+await section("BZ055.", async () => {
+  for (const [key, words, expectedMode, keepAlpha] of [
+    ["valpha-default", "make it half transparent red", "BLEND", false],
+    ["valpha-OPAQUE", "make it half transparent red", "BLEND", false],
+    ["valpha", "make it solid red", "OPAQUE", true],
+    ["valpha-MASK", "make it solid red", "OPAQUE", true],
+    ["valpha", "make it half transparent red", "BLEND", true],
+    ["valpha-MASK", "make it half transparent red", "BLEND", true],
+    ["valpha-OPAQUE", "make it red", "OPAQUE", false],
+  ]) {
+    await open(key);
+    const before = await page.evaluate((key) => window.__colours(window.__bytes[key], "valpha")[0], key);
+    await page.evaluate((words) => {
+      window.__h.paintWorld(-0.5, 0, 0, "red", 0.4);
+      window.__h.ask("red", words);
+    }, words);
+    await apply();
+    const cols = await page.evaluate(() => window.__colours(window.__model(), "valpha"));
+    const d = await desc();
+    const edited = d.meshes[d.nodes.find((n) => n.name === "valpha").mesh][1];
+    check(`BZ055. ${key}, ${words}: recolour keeps only alpha used by the source material`,
+      cols.length === 2 && (keepAlpha ? cols[1]?.rgbMin === 1 && cols[1]?.rgbMax === 1 && J(cols[1]?.alpha) === J(before.alpha) : cols[1] === null), J(cols[1]));
+    check(`BZ055. ${key}, ${words}: unpainted vertex colours and requested opacity survive`,
+      J(cols[0]) === J(before) && edited.alpha === expectedMode && edited.base[3] === (expectedMode === "BLEND" ? 0.5 : 1), J(edited));
+    if (SHOTS && key === "valpha-OPAQUE" && expectedMode === "BLEND") await page.screenshot({ path: path.join(SHOTS, "bz055-opaque-to-half-transparent-red.png") });
+    await close();
+  }
 });
 // Q6. Clamped pictures, and a finish map that is a JPEG.
 await section("Q6.", async () => {

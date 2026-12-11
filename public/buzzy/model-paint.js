@@ -1603,9 +1603,10 @@ export async function open(opts) {
           q.indices = patch.addIndices(per[i]);
           q.material = materialFor(e);
           // A colour that is asked for is the colour, not the colour times what the vertices carried. Their RGB goes; their
-          // OPACITY stays where the material uses it (a cut-out or blended surface may take its holes from it), except in glass,
-          // which is exactly as see-through as asked.
-          const used = json.materials[q.material];
+          // OPACITY stays where the original material used it (a cut-out or blended surface may take its holes from it), except
+          // in glass, which is exactly as see-through as asked. The new alphaMode must not activate previously ignored alpha
+          // or discard alpha just because this edit makes the part solid.
+          const used = e.matDef || {};
           Object.keys(q.attributes).forEach((a) => {
             if (!/^COLOR_\d+$/.test(a)) return;
             if (e.want.kind === "look" && e.want.colour && a === "COLOR_0" && used.alphaMode && used.alphaMode !== "OPAQUE" && alphaOnly(p, q)) { q.attributes[a] = alphaOnly(p, q); return; }
