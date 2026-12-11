@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BeeZilla — Download for Windows</title>
+  <title>BeeZilla — Download</title>
   <style>
     :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-yellow-dim:#B8860B; --bz-silver:#C9CDD2; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
@@ -28,6 +28,19 @@
     .hash { display:block; margin-top:0.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.7rem; color:#7A7A7A; word-break:break-all; }
     .status { font-size:0.8rem; color:#7A7A7A; }
     .status.bad { color:#FF8A80; }
+    .linux-card h2 { margin:0 0 .35rem; border:0; padding:0; text-transform:none; letter-spacing:normal; font-size:1.15rem; color:#fff; }
+    .linux-card button { font:inherit; cursor:pointer; }
+    .linux-card .command { display:flex; align-items:start; gap:.75rem; flex-wrap:wrap; }
+    .command code { display:block; flex:1 1 20rem; min-width:0; border:1px solid #444; background:#0A0A0A; border-radius:6px; padding:.6rem .75rem; overflow-wrap:anywhere; }
+    .linux-card .packages { display:flex; gap:.65rem; flex-wrap:wrap; margin:.55rem 0 1rem; }
+    .linux-card .package { flex:1 1 11rem; min-width:0; max-width:15rem; }
+    .linux-card .package a { display:block; text-align:center; color:var(--bz-accent-ink); }
+    .linux-card summary { cursor:pointer; color:#DDD; }
+    .linux-card .package summary { margin-top:.3rem; font-size:.8rem; }
+    .linux-card .other { margin:.6rem 0; }
+    .linux-card .compatibility { font-size:.85rem; color:#C9CDD2; }
+    .linux-card .hash { color:#B8B8B8; }
+    .linux-card [hidden] { display:none !important; }
   </style>
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -53,7 +66,7 @@
   </header>
 
   <main>
-    <h1>Install BeeZilla on Windows</h1>
+    <h1>Install BeeZilla</h1>
     <p class="lede">
       The desktop app is the same conversation as this site, running on your own machine. It keeps
       your work in a local database, talks to BeeZilla when it needs an account or a recipe, and
@@ -72,6 +85,31 @@
       <div class="status" id="status" style="margin-top:0.75rem;">The link is read from the release feed, so it always names the build the app itself would update to.</div>
       <code class="hash" id="hash" hidden></code>
     </div>
+
+    <section class="dl-card linux-card" aria-labelledby="linux-title">
+      <h2 id="linux-title">Linux servers</h2>
+      <div class="ver" id="linux-version" role="status">Checking the Linux release feed…</div>
+      <div class="meta" id="linux-meta" hidden></div>
+      <div id="linux-downloads" hidden>
+        <div class="command">
+          <code id="linux-install"></code>
+          <button class="btn" type="button" id="linux-copy">Copy</button>
+        </div>
+        <p class="status" id="linux-copy-status" role="status"></p>
+        <h3 id="linux-primary-label">Packages</h3>
+        <div class="packages" id="linux-primary"></div>
+        <details class="other">
+          <summary id="linux-other-label">Other architecture</summary>
+          <div class="packages" id="linux-other"></div>
+        </details>
+      </div>
+      <p class="compatibility">Works on AlmaLinux, Rocky, RHEL and Oracle Linux 8–10, Ubuntu 22.04+, Debian 12+ and any 64-bit Linux with systemd and glibc 2.28 or newer.</p>
+      <div class="links">
+        <a href="https://github.com/GumbyEnder/agent-relay/blob/feat/local-runtime/linux/README.md">Setup guide</a>
+        <a id="linux-releases" href="https://github.com/GumbyEnder/agent-relay/releases">Releases</a>
+        <a href="/buzzy/device">Manage your servers</a>
+      </div>
+    </section>
 
     <h2>What you get</h2>
     <ul>
@@ -152,6 +190,90 @@
           statusEl.textContent = "Could not reach the release feed just now.";
         });
 
+    })();
+  </script>
+  <script>
+    (() => {
+      const version = document.getElementById("linux-version");
+      const meta = document.getElementById("linux-meta");
+      const install = document.getElementById("linux-install");
+      const copyStatus = document.getElementById("linux-copy-status");
+      const ua = navigator.userAgent;
+      const arch = /\b(?:aarch64|arm(?:64|v[0-9]\w*)?)\b/i.test(ua) ? "aarch64" : "x86_64";
+      const otherArch = arch === "aarch64" ? "x86_64" : "aarch64";
+      const preferred = /AlmaLinux|Rocky|RHEL|Red Hat|Fedora/i.test(ua) ? "rpm"
+        : /Ubuntu|Debian/i.test(ua) ? "deb" : "tar";
+      const extensions = { rpm: ".rpm", deb: ".deb", tar: ".tar.gz" };
+
+      function showPackages(container, files, architecture) {
+        const available = files.filter((file) => file.arch === architecture);
+        available.sort((a, b) => Number(b.format === preferred) - Number(a.format === preferred));
+        if (!available.length) {
+          container.textContent = "No packages for " + architecture + " in this build.";
+          return;
+        }
+        for (const file of available) {
+          const item = document.createElement("div");
+          item.className = "package";
+          const link = document.createElement("a");
+          link.className = "btn";
+          link.href = file.url;
+          link.textContent = extensions[file.format] + " (" + (file.size / 1048576).toFixed(1) + " MB)";
+          link.setAttribute("aria-label", "Download " + file.name + " (" + (file.size / 1048576).toFixed(1) + " MB)");
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "SHA-256";
+          summary.setAttribute("aria-label", "SHA-256 for " + file.name);
+          const hash = document.createElement("code");
+          hash.className = "hash";
+          hash.textContent = file.sha256;
+          details.append(summary, hash);
+          item.append(link, details);
+          container.append(item);
+        }
+      }
+
+      document.getElementById("linux-copy").addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(install.textContent);
+          copyStatus.textContent = "Copied.";
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(install);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          copyStatus.textContent = "Command selected. Copy it with your keyboard.";
+        }
+      });
+
+      async function loadLinux() {
+        const response = await fetch("/api/buzzy/linux-release", { credentials: "same-origin" });
+        const data = await response.json();
+        if (response.status === 404 && data.comingSoon) {
+          version.textContent = "Linux build coming soon";
+          return;
+        }
+        if (!response.ok) throw new Error("Release feed unavailable");
+        version.textContent = "BeeZilla " + data.version;
+        meta.textContent = data.stale
+          ? "Showing the last build we could read; the feed is briefly unreachable."
+          : "Released " + new Date(data.releasedAt).toLocaleDateString(undefined, { timeZone: "UTC" });
+        meta.hidden = false;
+        install.textContent = data.install;
+        document.getElementById("linux-primary-label").textContent = "Packages for " + arch;
+        document.getElementById("linux-other-label").textContent = "Other architecture (" + otherArch + ")";
+        document.getElementById("linux-releases").href = data.releaseUrl;
+        showPackages(document.getElementById("linux-primary"), data.files, arch);
+        showPackages(document.getElementById("linux-other"), data.files, otherArch);
+        document.getElementById("linux-downloads").hidden = false;
+      }
+
+      loadLinux().catch(() => {
+        version.textContent = "Linux release feed unavailable";
+        meta.textContent = "Could not read the release feed just now.";
+        meta.hidden = false;
+      });
     })();
   </script>
 </body>

@@ -458,6 +458,10 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/inference-token.nitro.ts",
               },
               {
+                route: "/api/device/**",
+                handler: "./src/lib/device-grants.nitro.ts",
+              },
+              {
                 route: "/api/music-token",
                 handler: "./src/lib/music-token.nitro.ts",
               },
