@@ -438,6 +438,48 @@ ok("both views of this never substitutes a set missing the pointed picture (BZ03
   eq(P.choosePictures({ ...base, message: "make a 3D model from both views on my board", attached: [123, 124], connected: [121, 122] })?.ids, [121, 122], "explicit board:");
 });
 
+ok("BZ036: subject counts and output exclusions do not limit the source views", async () => {
+  const base = { pointed: null, attached: [141, 142, 143], connected: [], seen: [], onBoard: [], newestMade: null, boardText: "" };
+  for (const message of [
+    "make a 3D model of a four-legged robot from these views",
+    "make a 3D model of the four-legged robot from these views",
+    "make a 3D model of the 4-legged robot from these views",
+    "make a 3D model of a robot with both arms from these views",
+    "make a 3D model from these views without the antenna",
+    "make a 3D model from these views, except in gold",
+    "make a 3D model from these views, not both arms",
+    "make a 3D model from these views, only the first prototype",
+  ]) {
+    const loaded: number[] = [];
+    const result = await P.planModel3d({ ...base, message, load: async (id) => { loaded.push(id); return PIC; } });
+    if ("error" in result) throw new Error(`${message}: ${result.error}`);
+    eq([result.plan.kind, result.from?.ids, loaded], ["multi", base.attached, base.attached], message);
+  }
+  const seen = [look(141, "Robot side", "A four-legged robot from the side."), look(142, "Robot front", "A four-legged robot from the front."), look(143, "Robot rear", "A four-legged robot from behind.")];
+  const result = await P.planModel3d({ ...base, attached: [], connected: base.attached, seen, message: "make a 3D model of the four-legged robot from these views", load: async () => PIC });
+  if ("error" in result) throw new Error(result.error);
+  eq([result.plan.kind, result.from?.ids], ["multi", [142, 141, 143]], "described board pictures, front first:");
+});
+
+ok("BZ036: explicit picture counts and exclusions still constrain view selection", () => {
+  const base = { pointed: null, attached: [141, 142, 143], connected: [], seen: [], onBoard: [], newestMade: null };
+  for (const phrase of ["both views", "two views", "these two views", "all four of these photos", "these 4 views", "both uploaded views", "both front and side views", "five views", "six views"]) {
+    asks(P.choosePictures({ ...base, message: `make a 3D model from ${phrase}` }));
+  }
+  for (const phrase of ["these three views", "these 3 views", "all three of these photos"]) {
+    eq(P.choosePictures({ ...base, message: `make a 3D model from ${phrase}` })?.ids, base.attached, phrase);
+  }
+  for (const phrase of ["not both photos", "not both", "not both sides", "not all of these views", "except the side view", "except the back", "without the blurry photo", "only the first one"]) {
+    truthy(P.limitsPictures(phrase), phrase);
+  }
+  truthy(P.limitsPictures("except the beach", ["beach.jpg"]), "a named picture without repeating photo");
+  for (const phrase of ["without the antenna", "except in gold", "not both arms", "only the first prototype"]) {
+    truthy(!P.limitsPictures(phrase), phrase);
+  }
+  const result = P.choosePictures({ ...base, message: "make a 3D model from these views, except the first photo" });
+  asks(result);
+});
+
 ok("a picture that can't be sent is said plainly — never swapped for words", async () => {
   const r = await P.planModel3d({ message: "make this a 3D model", pointed: 9, attached: [], connected: [], seen: [look(9, "huge.tif", "")], onBoard: [9], newestMade: null, boardText: "", load: async () => null });
   truthy("error" in r && /can't be sent to the 3D maker/.test(r.error) && /huge\.tif/.test(r.error), JSON.stringify(r));

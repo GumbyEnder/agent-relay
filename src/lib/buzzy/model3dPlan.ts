@@ -167,9 +167,35 @@ export function wantsViews(message: string, labels: string[]): boolean {
   return asksForViews(message) || labelsSayViews(labels);
 }
 
-/** "not both", "only the first", "except the beach": a limit, which always wins over views. */
-export function limitsPictures(message: string): boolean {
-  return /\bnot\s+(?:both|all|these|those|the\s+(?:other|others|rest|second|first|last|two|three|four))\b|\b(?:only|just)\s+(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th|one)\b|\b(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+(?:one|photo|picture|image|pic)\s+only\b|\bexcept\b|\bwithout\s+the\b|\bsingle\s+(?:photo|picture|image)\b|\bjust\s+(?:this|that)\s+(?:one|photo|picture|image)\b/i.test(String(message || ""));
+// A limit must refer to pictures, not output parts ("without the antenna", "not both
+// arms"). Allow short descriptions ("the blurry photo"), without crossing a new phrase.
+const PICTURE_REFERENCE = String.raw`(?:(?!(?:from|with|without|except|but|and|in|of|into|for|to|only|just)\b)[a-z0-9'-]+\s+){0,3}(?:photos?|pictures?|images?|pics?|uploads?|attachments?|views?|angles?|sides?|shots?|ones?)\b`;
+const PICTURE_LIMIT = new RegExp(
+  String.raw`\bnot\s+(?:both|all|these|those|the\s+(?:other|others|rest|second|first|last|two|three|four))\b(?=\s+(?:of\s+)?${PICTURE_REFERENCE}|\s*(?:[,.;!?]|$))|` +
+  String.raw`\b(?:only|just)\s+(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th|one)\b(?=\s+${PICTURE_REFERENCE}|\s*(?:[,.;!?]|$))|` +
+  String.raw`\b(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+${PICTURE_REFERENCE}\s+only\b|` +
+  String.raw`\b(?:except(?:\s+for)?|without)\s+${PICTURE_REFERENCE}|` +
+  String.raw`\b(?:except|without)\s+(?:the\s+)?(?:front|back|rear|top|left|right)\s*(?=[,.;!?]|$)|` +
+  String.raw`\bsingle\s+(?:photo|picture|image)\b|\bjust\s+(?:this|that)\s+(?:one|photo|picture|image)\b`, "i",
+);
+
+/** "not both", "only the first", "except the beach": a picture limit always wins over views. */
+export function limitsPictures(message: string, labels: string[] = []): boolean {
+  const text = String(message || "");
+  if (PICTURE_LIMIT.test(text)) return true;
+  // A named picture can be excluded without repeating "photo": "except the beach".
+  return labels.some((label) => {
+    const name = label.trim().replace(/\.(?:png|jpe?g|webp|gif)$/i, "");
+    if (!name) return false;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(String.raw`\b(?:except(?:\s+for)?|without)\s+(?:(?:the|my)\s+)?${escaped}(?=$|[^a-z0-9])`, "i").test(text);
+  });
+}
+
+/** Count only pictures/views: "the four-legged robot" and "both arms" aren't counts. */
+function requestedViewCount(message: string): number {
+  const count = /\b(both|two|three|four|five|six|[2-6])(?:\s+of)?(?:\s+(?:the|these|those|my|our|attached|uploaded|added|sent|joined|linked|wired|connected|front|side|back|rear|top|left|right|and))*\s+(?:views|angles|sides|pictures|photos|images|shots)\b/i.exec(message)?.[1]?.toLowerCase();
+  return count ? ({ both: 2, two: 2, three: 3, four: 4, five: 5, six: 6 } as Record<string, number>)[count] ?? Number(count) : 0;
 }
 
 /**
@@ -280,7 +306,7 @@ export function choosePictures(input: {
   };
   const thingName = thing.join(" ");
   const ref = pointsAtAPicture(message) || refersToTheirPicture(message);
-  const limited = limitsPictures(message);
+  const limited = limitsPictures(message, input.seen.map((s) => s.label));
 
   // 0. Words only, when they say so ("make the 3D model from my words", "no photo").
   if (wantsWordsOnly(message)) return null;
@@ -333,8 +359,7 @@ export function choosePictures(input: {
       set = sets[0] ?? [];
       if (sets.some((ids) => ids.length !== set.length || ids.some((id) => !set.includes(id)))) set = [];
     }
-    const count = /\b(?:these|those|the|all|both)\s+(two|three|four|2|3|4)\b/i.exec(message)?.[1]?.toLowerCase();
-    const wanted = /\bboth\b/i.test(message) ? 2 : count ? ({ two: 2, three: 3, four: 4, "2": 2, "3": 3, "4": 4 } as Record<string, number>)[count] ?? 0 : 0;
+    const wanted = requestedViewCount(message);
     if (set.length < 2 || set.length > 4 || (wanted && wanted !== set.length) || !set.every(fits)) {
       return askWhich(uniq([...attached, ...connected, ...conversation]),
         "To make one model from several views, the pictures have to be plain: add them to one message together, or join them into the 3D step on your board.");
