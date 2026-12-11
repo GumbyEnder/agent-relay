@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setupLinks } from "./gateway.mjs";
 import { loadCipher, loadGatewayCipher } from "./gateway/cipher.mjs";
-import { createConnect } from "./gateway/connect.mjs";
+import { accountCredentialDiagnostic, createConnect } from "./gateway/connect.mjs";
 import { createOwnerStore } from "./gateway/owner.mjs";
 import { clearManagedAccount, isRelayUrl } from "./gateway/runtime-env.mjs";
 import { CHECK_FINGERPRINT, createTls, loopbackHost } from "./gateway/tls.mjs";
@@ -171,13 +171,18 @@ function bytesOnDisk(path) {
   return stat.isFile() ? stat.size : 0;
 }
 
+function storedCipher(config) {
+  const cipher = loadCipher({ keyFile: keyPath(config) });
+  if (cipher.missing && (process.env.BZ_CONTAINER ?? config.BZ_CONTAINER) === "1") {
+    return loadCipher({ keyFile: join(GATEWAY, "secret.key") });
+  }
+  return cipher;
+}
+
 async function ownerState() {
   const ownerPath = join(GATEWAY, "owner.json");
   const config = settings();
-  let cipher = loadCipher({ keyFile: keyPath(config) });
-  if (cipher.missing && (process.env.BZ_CONTAINER ?? config.BZ_CONTAINER) === "1") {
-    cipher = loadCipher({ keyFile: join(GATEWAY, "secret.key") });
-  }
+  const cipher = storedCipher(config);
   const stored = loadInference(DATA, cipher);
   const connect = serviceConnect(config, cipher);
   const connection = connect.status();
@@ -203,6 +208,7 @@ function serviceConnect(config, cipher) {
   return createConnect({
     stateDir: GATEWAY, dataDir: DATA, cipher, version: version(), hostname: hostname(),
     cloudUrl: process.env.BZ_CLOUD_URL || config.BZ_CLOUD_URL,
+    allowPlaintextKeys: (process.env.BZ_ALLOW_PLAINTEXT_KEYS ?? config.BZ_ALLOW_PLAINTEXT_KEYS) === "1",
     publicHost: URL.parse(config.BZ_PUBLIC_URL ?? "")?.host,
     audit: createOwnerStore({ stateDir: GATEWAY }).audit,
     onChange: (event) => event === "disconnected" ? { cleared: clearManagedAccount(DATA) } : {},
@@ -725,6 +731,8 @@ async function doctor(config, json) {
       const encrypted = JSON.parse(await worker("key-state"));
       return { ok: encrypted, detail: encrypted ? "The service can read the key for encrypting saved credentials." : "The service cannot read a valid secret key." };
     }),
+    check("Account credential", "Fix the secret key and run sudo beezilla connect to save a fresh encrypted credential.",
+      async () => JSON.parse(await worker("account-credential"))),
     check("TLS certificate", "Check sudo beezilla logs and renew or correct the configured TLS certificate.", async () => {
       if (!target.secure) return { ok: true, detail: target.mode === "proxy" ? "TLS terminates at the configured reverse proxy." : "TLS is off by configuration." };
       const peer = (await health).certificate;
@@ -910,7 +918,15 @@ async function runInternal([action, ...args]) {
     case "status": console.log(JSON.stringify(await ownerState())); break;
     case "account-connect": await accountWorker("connect"); break;
     case "account-disconnect": await accountWorker("disconnect"); break;
-    case "key-state": console.log(JSON.stringify(loadCipher({ keyFile: keyPath() }).encrypted)); break;
+    case "account-credential": {
+      const config = settings();
+      console.log(JSON.stringify(accountCredentialDiagnostic({
+        stateDir: GATEWAY, cipher: storedCipher(config),
+        allowPlaintextKeys: (process.env.BZ_ALLOW_PLAINTEXT_KEYS ?? config.BZ_ALLOW_PLAINTEXT_KEYS) === "1",
+      })));
+      break;
+    }
+    case "key-state": console.log(JSON.stringify(storedCipher(settings()).encrypted)); break;
     case "archive": await writeBackup({ stateDir: STATE, keyFile: args[0] === "secrets" ? keyPath() : null, output: process.stdout }); break;
     case "extract": {
       const fd = args[2] ? openBackupFile(args[2]) : undefined;

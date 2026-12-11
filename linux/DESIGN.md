@@ -55,11 +55,13 @@ a shell around the **same local runtime**, not a second product.
 systemd ─ beezilla.service (User=beezilla)
    └─ node linux/gateway.mjs            public listener, owner sign-in, proxy, bridge, TLS
         └─ node scripts/beezilla-local.mjs   (RuntimeSupervisor from desktop/supervisor.mjs)
-             └─ node .output/server/index.mjs   127.0.0.1:<free port>, BZ_RUNTIME=local
+             └─ node .output/server/index.mjs   127.0.0.1:<runtime port>, BZ_RUNTIME=local
 ```
 
 - The gateway reuses `desktop/supervisor.mjs` (Electron-free by design) to start, probe and
   stop the runtime, and `desktop/settings.mjs` (Electron-free, cipher injected) for keys.
+- The runtime scans 25 loopback ports starting at `BZ_RUNTIME_PORT` (default 17331).
+  Its search range avoids the gateway's public `BZ_LISTEN` port and the ACME port.
 - If the runtime dies unexpectedly the gateway exits non-zero and systemd restarts the
   service (`Restart=on-failure`). A planned restart (after saving a key) is done in-process,
   as on Windows.
@@ -74,8 +76,9 @@ Request handling, in order:
 1. **Health** `GET /_bz/health` → `{ ok }` only (no versions, no paths). Public.
 2. **ACME** `GET /.well-known/acme-challenge/*` when built-in certificates are on. Public.
 3. **Setup** `/_bz/setup` while no owner exists: requires the one-time setup code. Public
-   until the owner exists, then 404.
+   until the owner exists. After setup, visits redirect to sign-in or to Talk for a valid session.
 4. **Sign-in** `/_bz/login`, `/_bz/logout`, `/_bz/static/*`. Public (login is rate-limited).
+   A signed-in visitor to the sign-in page is redirected to their safe destination, with Talk as the default.
 5. Everything else needs the owner's session. Without one: HTML → 302 to `/_bz/login`,
    anything else → `401 {"ok":false,"code":"signin_required"}`.
 6. **Bridge** `POST /_bz/bridge/<area>/<action>` — the `window.beezilla` API of
@@ -103,9 +106,9 @@ serving a real (non-self-signed) certificate.
   use. Kept in `/var/lib/beezilla/gateway/` (0700), with the code file at 0600;
   `sudo beezilla setup` prints the link and code (and makes a new code if expired).
   The CLI can put the code in the link's URL fragment (`/_bz/setup#code=…`). The fragment
-  fills in the code without reaching a request line, proxy log or Referer. Service journals
-  show setup links without the code. Containers (`BZ_CONTAINER=1`) display the complete
-  link on their admin console.
+  fills in the code without reaching a request line, proxy log or Referer. The systemd
+  journal contains setup links without the code. Containers (`BZ_CONTAINER=1`) display
+  the complete link and code on their admin console.
   This closes the "first visitor takes over the server" hole — Portainer shipped exactly
   that fix (a setup token) in its 2026-07-02 advisory after unclaimed instances were taken
   over through their first-run page.
@@ -139,9 +142,10 @@ token (≤ 1 h, no revocation list) with the site's cookie; it re-mints at launc
 has no window and must keep working unattended for months, so it uses the **OAuth 2.0
 device authorization grant (RFC 8628)**:
 
-1. Server asks the cloud for a code; the browser (or `beezilla connect` in a shell) shows
-   "go to beezilla.net/device and enter WXYZ-1234".
-2. The owner, signed in on beezilla.net, sees the server's name and IP and approves.
+1. The server requests a code from the cloud account service. The Linux default is
+   `https://beezilla.net`, configurable with `BZ_CLOUD_URL`. Settings and `beezilla connect`
+   both show the verification URL returned by the service and the code.
+2. The owner signs in at that verification URL, checks the server's name and IP, and approves.
 3. The server receives a long-lived, **revocable** device credential and exchanges it for
    the same short-lived inference/search tokens Windows uses, before they expire.
 4. The runtime never restarts for a token refresh: it is pointed at a loopback endpoint
@@ -153,9 +157,8 @@ act as the person on beezilla.net. Our device credential can do exactly one thin
 the short-lived inference/search/music tokens — and is revocable on its own. Least
 privilege for a machine that sits on the internet.
 
-The cloud half (endpoints, approval page, "your servers" list with Revoke) lives on `main`
-(the hosted site). Until it is deployed, a server works with the owner's own provider key
-(Settings → "my own key"), exactly like a Windows install that never connects an account.
+The hosted site serves the device endpoints, approval page and "your servers" list with
+Revoke. Servers can also use the owner's provider key (Settings → "my own key").
 Device-code phishing (seen at scale in 2025) is countered by: the approval page names the
 requesting server and IP, codes expire in 10 minutes, are single use and rate-limited, and
 the page says plainly to approve only a code you started yourself.
@@ -182,24 +185,26 @@ HTTPS name inside a tailnet, and `ssh -L 7331:127.0.0.1:7331 server` works anywh
 |---|---|---|
 | `/opt/beezilla/node/` | bundled Node.js 24 LTS (same major as Electron 42 on Windows) | root 0755 |
 | `/opt/beezilla/app/` | staged runtime tree (`.output`, `scripts`, `bin`, `migrations`, `public`, prod `node_modules`) | root 0755 |
-| `/opt/beezilla/linux/` | gateway, bridge, CLI glue | root 0755 |
+| `/opt/beezilla/app/linux/` | gateway, bridge, CLI and bundled tarball installer | root 0755 for directories |
 | `/usr/bin/beezilla` | CLI (symlink) | root |
 | `/etc/beezilla/beezilla.conf` | settings (listen address, TLS mode, public URL) — kept on upgrade | root:beezilla 0640 |
 | `/etc/beezilla/secret.key` | key for keys at rest | root:beezilla 0640 |
 | `/var/lib/beezilla/data/` | runtime data (PGlite, stores) — `BZ_DATA_DIR` | beezilla 0700 |
-| `/var/lib/beezilla/gateway/` | owner, sessions, audit log, certificates | beezilla 0700 |
+| `/var/lib/beezilla/gateway/` | owner, sessions, logs, device grant and update cache | beezilla 0700 |
+| `/var/lib/beezilla/tls/` | generated certificates, private keys and ACME state | beezilla 0700 |
 | `/usr/lib/systemd/system/beezilla.service` | the service | root |
 | `/usr/lib/firewalld/services/beezilla.xml` | firewalld service definition (not enabled by default) | root |
 
 ## Packaging
 
 - One staged tree (reusing `desktop/dist.mjs`'s production-closure staging) + the official
-  Node.js 24 binary for `linux-x64` / `linux-arm64`, verified against nodejs.org's signed
-  `SHASUMS256.txt`.
+  Node.js 24 binary for `linux-x64` / `linux-arm64`. The build verifies downloaded Node.js
+  and nFPM archives against the SHA-256 values pinned in `linux/runtime-pins.json`.
 - Formats, per architecture (x86_64 and aarch64): `.rpm`, `.deb`, `.tar.gz`; plus
   `install.sh`, `SHA256SUMS` and a `linux.json` manifest (version, files, sizes, sha256).
-- The runtime's production closure has no native addons (PGlite is WebAssembly), so one
-  build machine can produce every architecture; only the Node binary differs.
+- Staging removes the build-only Lightning CSS and Tailwind Oxide platform packages and
+  checks that no native addons remain. PGlite uses WebAssembly. One build machine can
+  produce every architecture by bundling the corresponding Node binary.
 - Packages are built with nfpm (pinned release, checksum-verified download).
 - Users and groups are created in package scripts (RPM ≥ 4.19 sysusers integration is not
   available on EL8/EL9). Upgrades keep `/etc/beezilla/*` (`config|noreplace`), removal
@@ -208,6 +213,9 @@ HTTPS name inside a tailnet, and `ssh -L 7331:127.0.0.1:7331 server` works anywh
   done in the release step with a key that is never in the repository.
 
 ## Releases and the Download page
+
+- Run `sudo beezilla update --apply` to verify and install the newest stable release
+  with the appropriate package manager or the tarball installer.
 
 - Linux releases do not touch the Windows feed (`desktop-channel` must keep exactly the exe,
   blockmap and `latest.yml`). Linux uses tags `linux-v<version>` and a fixed feed release
@@ -244,8 +252,8 @@ HTTPS name inside a tailnet, and `ssh -L 7331:127.0.0.1:7331 server` works anywh
 
 ## Out of scope for v1 (next)
 
-dnf/apt repositories with signed metadata and unattended upgrades · a root-side one-click
-updater · published container image (the Containerfile/compose/Quadlet are included) ·
+dnf/apt repositories with signed metadata and unattended upgrades · published container
+image (the Containerfile/compose/Quadlet are included) ·
 passkeys and TOTP · one-click account linking in the browser (authorization code + PKCE,
 redirecting back to the server) next to the device code · a sandbox boundary (Landlock /
 bubblewrap) for coding and browser jobs, which Windows does not have either ·

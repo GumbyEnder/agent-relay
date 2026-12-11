@@ -326,7 +326,11 @@ export function createGatewayServer({
 
     if (path === "/_bz/setup" || path === "/_bz/login") {
       const setup = path === "/_bz/setup";
-      if (setup && owner.hasOwner()) return notFound(req, res);
+      if (setup && owner.hasOwner()) {
+        if (isGet) return redirect(res, 303, ctx.session ? "/buzzy/talk" : "/_bz/login");
+        return notFound(req, res);
+      }
+      if (!setup && isGet && ctx.session) return redirect(res, 303, safeNext(url.searchParams.get("next")));
       if (isGet) return html(req, res, 200, setup ? setupDocument() : loginDocument({ next: url.searchParams.get("next") }));
       if (req.method !== "POST") return notFound(req, res);
       if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {

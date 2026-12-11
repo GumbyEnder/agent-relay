@@ -111,6 +111,14 @@ if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
     . /etc/os-release
 fi
+case "$ID:$VERSION_ID" in
+    ubuntu:20.04|ubuntu:20.04.*)
+        printf '%s\n' 'Ubuntu 20.04 no longer receives regular security updates outside ESM, so upgrade to Ubuntu 22.04 or later.' >&2
+        ;;
+    debian:11|debian:11.*)
+        printf '%s\n' 'Debian 11 no longer receives regular security updates, so upgrade to Debian 12 or later.' >&2
+        ;;
+esac
 os_family=$(family "$ID")
 if [ -z "$os_family" ]; then
     # ID_LIKE is an ordered, space-separated list of distribution IDs.

@@ -20,7 +20,7 @@ Use an x86_64 or aarch64 server with at least 1 vCPU, 1 GB of RAM, and 2 GB of f
 | Debian 12 or 13 | DEB |
 | Other Linux with glibc 2.28 or newer and systemd as PID 1 | Tarball |
 
-CentOS 7 and Amazon Linux 2 have older glibc versions. Move to AlmaLinux 9 or Amazon Linux 2023. Upgrade Ubuntu 20.04 without ESM to 22.04 or later and Debian 11 to Debian 12 or later for a maintained system. The installer checks glibc and systemd. Ubuntu 20.04 and Debian 11 can pass those checks.
+CentOS 7 and Amazon Linux 2 have older glibc versions. Move to AlmaLinux 9 or Amazon Linux 2023. Upgrade Ubuntu 20.04 without ESM to 22.04 or later and Debian 11 to Debian 12 or later for a maintained system. Ubuntu 20.04 and Debian 11 can pass the installer’s glibc and systemd checks. The installer prints an upgrade warning and continues.
 
 Use GNU tar if the installer needs to download and validate a tarball on your system.
 
@@ -216,6 +216,8 @@ Start the device-code connection from Settings or use the terminal.
 ```sh
 sudo beezilla connect
 ```
+
+The Linux server uses `https://beezilla.net` for account access by default. To use another account service, set `BZ_CLOUD_URL` in `/etc/beezilla/beezilla.conf` and run `sudo systemctl restart beezilla`.
 
 Open the printed approval link. Sign in on the BeeZilla website, compare the displayed device details and code, and approve only the request you started. The terminal command pauses an active service while you approve and restarts it afterward. Check the result with `sudo beezilla status`. Use `sudo beezilla disconnect` or **Your servers** on the website to remove the connection.
 

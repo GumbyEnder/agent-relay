@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -359,12 +359,35 @@ try {
   await check("doctor runs gateway and runtime checks, prints a fix for failure, and exits nonzero", async () => {
     const result = await run(["doctor"], { code: 1, env: { FIXTURE_SERVICE: "inactive", FIXTURE_FIREWALL: "firewalld" } });
     for (const label of ["Service active", "Listen address", "Gateway health", "Firewall", "SELinux", "State disk", "Install disk",
-      "Memory", "glibc", "Bundled Node", "Secret key", "TLS certificate", "Package config", "BeeZilla cloud", "Runtime doctor"]) {
+      "Memory", "glibc", "Bundled Node", "Secret key", "Account credential", "TLS certificate", "Package config", "BeeZilla cloud", "Runtime doctor"]) {
       assert.match(result.stdout, new RegExp("^[✓✗] " + label, "m"));
     }
     assert.match(result.stdout, /✗ Service active.*sudo systemctl start/);
     assert.ok(requests.some((entry) => entry.url === "/cloud" && entry.method === "HEAD"));
     assert.ok(log().some((args) => args[0] === "runuser" && args.at(-1) === "doctor" && args.includes(join(root, "bin/beezilla.mjs"))));
+  });
+
+  await check("doctor reports missing, encrypted, and ignored plaintext account credentials", async () => {
+    const devicePath = join(gateway, "device.json");
+    const env = { BZ_ALLOW_PLAINTEXT_KEYS: "0" };
+    const diagnostic = (result) => result.json().checks.find(({ name }) => name === "Account credential");
+    const none = diagnostic(await run(["doctor", "--json"], { env }));
+    assert.equal(none.ok, true);
+    assert.match(none.detail, /No BeeZilla account is connected/);
+    try {
+      const cipher = loadCipher({ keyFile });
+      writeFileSync(devicePath, JSON.stringify({
+        encrypted: true, credential: cipher.encrypt(deviceCredential).toString("base64"), account: cloudAccount,
+      }), { mode: 0o600 });
+      const result = await run(["doctor", "--json"], { env });
+      assert.equal(diagnostic(result).ok, true);
+      assert.match(diagnostic(result).detail, /connected.*encrypted/);
+      assert.ok(!result.stdout.includes(deviceCredential));
+      writeFileSync(devicePath, JSON.stringify({ encrypted: false, credential: deviceCredential, account: cloudAccount }));
+      const invalid = await run(["doctor"], { code: 1, env });
+      assert.match(invalid.stdout, /✗ Account credential.*ignored an unencrypted.*sudo beezilla connect/);
+      assert.ok(!invalid.stdout.includes(deviceCredential));
+    } finally { rmSync(devicePath, { force: true }); }
   });
 
   await check("doctor distinguishes open, allowed, and blocking host firewall configurations", async () => {
@@ -457,6 +480,41 @@ try {
     const shell = readFileSync(join(root, "linux/install.sh"), "utf8");
     assert.match(shell, /DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1/);
     assert.match(shell, /apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "\.\/\$name" <\/dev\/null/);
+  });
+
+  await check("installer warns on Ubuntu 20.04 and Debian 11 and continues to package selection", () => {
+    const hostTools = join(scratch, "installer-host-tools");
+    const offline = join(scratch, "unpopulated-offline-feed");
+    const osRelease = join(scratch, "os-release");
+    const init = join(scratch, "pid1");
+    const installer = join(scratch, "install.sh");
+    mkdirSync(hostTools);
+    mkdirSync(offline);
+    writeFileSync(init, "systemd\n");
+    for (const [name, response] of Object.entries({
+      id: "0", getconf: "glibc 2.31", uname: "x86_64",
+      df: "Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 10000000 1000 9999000 1% /",
+    })) writeFileSync(join(hostTools, name), "#!/bin/sh\nprintf '%s\\n' '" + response + "'\n", { mode: 0o755 });
+    writeFileSync(installer, readFileSync(join(root, "linux/install.sh"), "utf8")
+      .replaceAll("/etc/os-release", '"$FIXTURE_OS_RELEASE"')
+      .replaceAll("/proc/1/comm", '"$FIXTURE_INIT"')
+      .replaceAll("/tmp/beezilla-install.XXXXXX", '"$TMPDIR/beezilla-install.XXXXXX"'));
+    for (const [id, release, replacement] of [
+      ["ubuntu", "20.04", "Ubuntu 22.04"], ["debian", "11", "Debian 12"],
+      ["ubuntu", "22.04", ""], ["debian", "12", ""],
+    ]) {
+      writeFileSync(osRelease, "ID=" + id + "\nVERSION_ID=" + release + "\n");
+      const result = spawnSync("sh", [installer, "--from-dir", offline], {
+        env: { ...defaults, PATH: hostTools + ":" + defaults.PATH, FIXTURE_OS_RELEASE: osRelease, FIXTURE_INIT: init },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(result.stdout.includes("Selected the deb package for " + id + " " + release));
+      assert.match(result.stderr, /could not read .*linux\.json/);
+      const warnings = result.stderr.split("\n").filter((line) => line.includes("no longer receives regular security updates"));
+      assert.equal(warnings.length, replacement ? 1 : 0);
+      if (replacement) assert.ok(warnings[0].includes("upgrade to " + replacement + " or later"));
+    }
   });
 
   await check("update module rejects unsafe assets and preserves its last validated cache through a feed error", async () => {

@@ -12,6 +12,7 @@ import { createRelay } from "../linux/gateway/relay.mjs";
 import { clearManagedAccount, createRuntimeEnv, storeManagedAccount } from "../linux/gateway/runtime-env.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
 import { watchUpdates } from "../linux/gateway/updates.mjs";
+import { cloudBaseUrl as desktopCloudBaseUrl } from "../desktop/connect.mjs";
 import { loadInference, saveInference } from "./lib/inference.mjs";
 import { loadManagedSearch, saveSearchKey } from "./lib/search-keys.mjs";
 
@@ -482,6 +483,34 @@ try {
       mintLifetime = undefined;
       deniedMints = false;
       await manager.close();
+    }
+  });
+
+  await check("Linux device requests default to beezilla.net and preserve explicit cloud overrides", async () => {
+    const saved = process.env.BZ_CLOUD_URL;
+    delete process.env.BZ_CLOUD_URL;
+    try {
+      assert.equal(desktopCloudBaseUrl(), "https://app.devboards.ai");
+      for (const cloud of [undefined, "https://account.example.test/"]) {
+        const base = cloud?.replace(/\/$/, "") ?? "https://beezilla.net";
+        const requests = [];
+        const { manager } = accountCase("cloud-default-" + Boolean(cloud), {
+          cloudUrl: cloud,
+          fetch: async (url) => {
+            requests.push(String(url));
+            return Response.json({
+              device_code: code, user_code: userCode, verification_uri: base + "/buzzy/device",
+              verification_uri_complete: base + "/buzzy/device?code=" + userCode, expires_in: 600, interval: 5,
+            });
+          },
+        });
+        try {
+          assert.equal((await manager.start()).verificationUri, base + "/buzzy/device");
+          assert.deepEqual(requests, [base + "/api/device/code"]);
+        } finally { await manager.close(); }
+      }
+    } finally {
+      if (saved !== undefined) process.env.BZ_CLOUD_URL = saved;
     }
   });
 

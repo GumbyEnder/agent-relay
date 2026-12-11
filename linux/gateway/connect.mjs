@@ -1,7 +1,7 @@
 import { hostname as machineHostname } from "node:os";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cloudBaseUrl } from "../../desktop/connect.mjs";
+import { cloudBaseUrl as normalizeCloudUrl } from "../../desktop/connect.mjs";
 import { readRegular, writeAtomic } from "../cli/system.mjs";
 import { explicitlyHttpCloud, mintedEndpoint } from "./relay.mjs";
 
@@ -9,6 +9,7 @@ const SCOPES = ["inference", "search", "music"];
 const RECONNECT = "Sign in to your BeeZilla account to continue.";
 const EXPIRED = "The sign-in code expired. Start again to get a new code.";
 const CLOUD_URL_ERROR = "Use an HTTPS URL for the BeeZilla account service. Plain HTTP requires an explicit http:// BZ_CLOUD_URL.";
+const DEFAULT_CLOUD_URL = "https://beezilla.net";
 const printable = (value) => String(value ?? "").replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 80);
 const safeIdentityChars = { "<": "‹", ">": "›", '"': "″", "'": "’", "&": "＆" };
 const identityText = (value) => typeof value === "string"
@@ -49,7 +50,7 @@ function readCredential({ stateDir, cipher, allowPlaintextKeys }) {
     const credential = saved.encrypted === true ? cipher?.decrypt?.(Buffer.from(saved.credential, "base64"))
       : saved.encrypted === false ? saved.credential : null;
     if (!deviceCredential(credential)) throw new Error();
-    return { credential, account: identity(saved.account) };
+    return { credential, account: identity(saved.account), encrypted: saved.encrypted };
   } catch (err) {
     if (err.code === "ENOENT") return {};
     return { detail: "BeeZilla could not open the saved account credential. Check the secret key file or reconnect." };
@@ -57,8 +58,11 @@ function readCredential({ stateDir, cipher, allowPlaintextKeys }) {
 }
 
 export function accountCredentialDiagnostic({ stateDir, cipher, allowPlaintextKeys = process.env.BZ_ALLOW_PLAINTEXT_KEYS === "1" }) {
-  const { credential, detail } = readCredential({ stateDir, cipher, allowPlaintextKeys });
-  return { ok: !detail, detail: detail ?? (credential ? "The saved BeeZilla account credential can be read." : "No BeeZilla account credential is saved.") };
+  const { credential, encrypted, detail } = readCredential({ stateDir, cipher, allowPlaintextKeys });
+  if (detail) return { ok: false, detail };
+  if (!credential) return { ok: true, detail: "No BeeZilla account is connected." };
+  return { ok: true, detail: encrypted ? "The connected BeeZilla account credential is encrypted."
+    : "The connected BeeZilla account credential is unencrypted and plaintext storage is enabled." };
 }
 
 function scheduleTimer(fn, ms) {
@@ -67,7 +71,9 @@ function scheduleTimer(fn, ms) {
   return () => clearTimeout(timer);
 }
 
-export { cloudBaseUrl };
+export function cloudBaseUrl(raw = process.env.BZ_CLOUD_URL || DEFAULT_CLOUD_URL) {
+  return normalizeCloudUrl(raw);
+}
 
 export function createConnect({
   cloudUrl, stateDir, dataDir = join(dirname(stateDir), "data"), cipher,
@@ -77,7 +83,7 @@ export function createConnect({
 }) {
   const file = join(stateDir, "device.json");
   const identityFile = join(dataDir, "identity.json");
-  const configuredCloud = cloudUrl ?? process.env.BZ_CLOUD_URL;
+  const configuredCloud = cloudUrl || process.env.BZ_CLOUD_URL || undefined;
   const allowHttp = explicitlyHttpCloud(configuredCloud);
   function accountService() {
     let base;

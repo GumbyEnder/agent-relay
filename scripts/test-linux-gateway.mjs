@@ -269,10 +269,33 @@ async function fakeLayer() {
       assert.match(complete.headers["set-cookie"][1], /^bz_device=[^;]+; HttpOnly; Path=\/; SameSite=Strict; Max-Age=31536000$/);
       deviceCookie = complete.headers["set-cookie"][1].split(";", 1)[0];
       assert.match(complete.headers["set-cookie"][0], /^bz_session=.+; HttpOnly; Path=\/; SameSite=Lax; Max-Age=2592000$/);
-      assert.equal((await go("/_bz/setup")).status, 404);
+      const setupAgain = await go("/_bz/setup");
+      assert.equal(setupAgain.status, 303);
+      assert.equal(setupAgain.headers.location, "/buzzy/talk");
       const mascot = await go("/_bz/static/bee.png");
       assert.equal(mascot.headers["content-type"], "image/png");
       assert.deepEqual(mascot.buffer.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    });
+
+    await check("signed-in visitors skip login and stale setup links go to the proper page", async () => {
+      for (const [path, expected] of [
+        ["/_bz/login", "/buzzy/talk"],
+        ["/_bz/login?next=%2Fbuzzy%2Flibrary%3Fview%3Dfiles", "/buzzy/library?view=files"],
+        ["/_bz/login?next=%2F%2Foutside.example", "/buzzy/talk"],
+        ["/_bz/login?next=%2F%5Coutside.example", "/buzzy/talk"],
+        ["/_bz/setup", "/buzzy/talk"],
+      ]) {
+        const result = await go(path);
+        assert.equal(result.status, 303, path);
+        assert.equal(result.headers.location, expected, path);
+      }
+      const stale = await go("/_bz/setup", { headers: { cookie: "" } });
+      assert.equal(stale.status, 303);
+      assert.equal(stale.headers.location, "/_bz/login");
+      const unsigned = await go(stale.headers.location, { headers: { cookie: "bz_session=" + "x".repeat(43) } });
+      assert.equal(unsigned.status, 200);
+      const reused = await go("/_bz/setup", form(origin, { code: setup.code, password }));
+      assert.equal(reused.status, 404);
     });
 
     await check("proxy replaces authorization, strips gateway cookies and forwards the request authority", async () => {
@@ -855,7 +878,12 @@ async function realLayer() {
       assert.equal(setup.headers.location, "/buzzy/talk");
       assert.match(setup.headers["set-cookie"][0], /^__Host-bz_session=.+; HttpOnly; Path=\/; SameSite=Lax; Max-Age=2592000; Secure$/);
       cookie = setup.headers["set-cookie"][0].split(";", 1)[0];
-      assert.equal((await go("/_bz/setup")).status, 404);
+      const stale = await go("/_bz/setup", { headers: { cookie: "" } });
+      assert.equal(stale.status, 303);
+      assert.equal(stale.headers.location, "/_bz/login");
+      const login = await go("/_bz/login", { headers: { cookie } });
+      assert.equal(login.status, 303);
+      assert.equal(login.headers.location, "/buzzy/talk");
     });
 
     await check("real gateway serves Talk, local_owner, capabilities, and Settings", async () => {
