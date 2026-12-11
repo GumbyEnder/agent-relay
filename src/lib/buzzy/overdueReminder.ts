@@ -274,6 +274,9 @@ export function hasReminderWarning(checks: ReminderCheck[]): boolean {
  * shared reader in `ownerWords.ts`. It used to be a second implementation here;
  * the customer proposal needs the identical rule (discovery answers plus the
  * four universal statements, never the draft), so there is one function and this
- * is an alias. Reminder behaviour is unchanged: same input, same output.
+ * is an alias. Reminder behaviour is unchanged: same input, same output — the
+ * optional second argument (the owner's turns, room 15439 condition 3) gates
+ * untagged discovery values exactly as the shared reader does, and the alias
+ * keeps working for callers and tests that pass one argument.
  */
 export const reminderOwnerText = ownerWordsFromJobData;

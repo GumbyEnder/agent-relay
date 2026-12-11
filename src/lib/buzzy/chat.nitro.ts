@@ -296,6 +296,35 @@ function safeParseJson(raw: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Room 15439 condition 4: the owner's own turns for ONE work item, loaded the
+ * same way the chat turn loads them (server.ts ~L847) — the newest 40 user rows
+ * for this job, reversed to chronological order, then the last six sliced to a
+ * 400-char cap. Matched on the job's NON-NULL id only: a null job_id is shared
+ * by every loose Talk (server.ts L839-840), so matching on it would pull another
+ * conversation's words into the gate. Returns "" when the job has no transcript,
+ * which the provenance gate reads as "no transcript found" — untagged discovery
+ * values are then excluded rather than trusted.
+ */
+async function ownerTurnsForJob(sql: Sql, userId: string, jobId: string): Promise<string> {
+  if (!jobId) return "";
+  try {
+    const rows = await sql`
+      SELECT role, content FROM buzzy_chat_messages
+      WHERE user_id = ${userId} AND job_id = ${jobId} AND role = 'user'
+      ORDER BY created_at DESC LIMIT 40
+    `;
+    return (rows as Array<{ role: string; content: string }>)
+      .reverse()
+      .filter((h) => h.role === "user" && typeof h.content === "string")
+      .slice(-6)
+      .map((h) => String(h.content).slice(0, 400))
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
 function queryValue(fullPath: string, key: string): string | null {
   const qs = fullPath.includes("?") ? fullPath.slice(fullPath.indexOf("?") + 1) : "";
   if (!qs) return null;
@@ -4547,35 +4576,40 @@ export default defineEventHandler(async (event) => {
       const jd = jr.length && jr[0].data && typeof jr[0].data === "object"
         ? (jr[0].data as Record<string, unknown>)
         : {};
+      // Room 15439 conditions 3-4: the executable checks (the reminder's
+      // included, through its alias) gate discovery on provenance, so they
+      // need the owner's turns for THIS job — matched on its non-null id,
+      // never on the null job_id loose Talks share. No transcript -> "".
+      const ownerTurns = await ownerTurnsForJob(sql, user.id, id);
       if (jd.starter === "overdue-reminder" || jd.recipe === "overdue-reminder") {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
-        reminderChecks = overdueReminderChecks(approvedDraft, reminderOwnerText(jd));
+        reminderChecks = overdueReminderChecks(approvedDraft, reminderOwnerText(jd, ownerTurns));
       }
       // BZ-J02 (#200): the proposal's four checks also run on approval, against
       // the approved draft and the answers persisted on the item. Warnings only.
       if (jd.starter === "customer-proposal" || jd.recipe === "customer-proposal") {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
-        proposalChecks = customerProposalChecks(approvedDraft, ownerWordsFromJobData(jd));
+        proposalChecks = customerProposalChecks(approvedDraft, ownerWordsFromJobData(jd, ownerTurns));
       }
       // BZ-J03 (#201): the handover's five checks also run on approval, against
       // the approved draft and the answers persisted on the item. Warnings only.
       if (jd.starter === "team-handover" || jd.recipe === "team-handover") {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
-        handoverChecks = teamHandoverChecks(approvedDraft, ownerWordsFromJobData(jd));
+        handoverChecks = teamHandoverChecks(approvedDraft, ownerWordsFromJobData(jd, ownerTurns));
       }
       // BZ-J04 (#202): the comparison's five checks also run on approval,
       // against the approved draft and the answers persisted on the item.
       // Warnings only.
       if (jd.starter === "quote-comparison" || jd.recipe === "quote-comparison") {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
-        quoteChecks = quoteComparisonChecks(approvedDraft, ownerWordsFromJobData(jd));
+        quoteChecks = quoteComparisonChecks(approvedDraft, ownerWordsFromJobData(jd, ownerTurns));
       }
       // CR-47 (#601): the meeting journey's four checks also run on approval,
       // against the approved draft and the source: the notes on the job, the
       // owner's confirmations, and the persisted answers. Warnings only.
       if (jd.starter === "meeting-capture" || jd.recipe === "meeting-capture") {
         const approvedDraft = typeof body.draft === "string" ? body.draft : String(jd.draft ?? "");
-        const source = await meetingSourceText(sql, user.id, id, [ownerWordsFromJobData(jd)]);
+        const source = await meetingSourceText(sql, user.id, id, [ownerWordsFromJobData(jd, ownerTurns)]);
         meetingChecksOut = meetingChecks(approvedDraft, source);
       }
     }
@@ -6117,11 +6151,15 @@ export default defineEventHandler(async (event) => {
         SELECT data FROM buzzy_jobs WHERE id = ${jobRef} AND user_id = ${user.id} LIMIT 1
       `;
       if (rows.length) {
+        // Room 15439 conditions 3-4: the same provenance gate as the approval
+        // route, so the same transcript — this job's user turns by its
+        // non-null id, never the null job_id loose Talks share.
+        const ownerTurns = await ownerTurnsForJob(sql, user.id, jobRef);
         // CR-47 (#601): the meeting journey's source is the notes on the job
         // plus the owner's confirmations, not only the persisted answers.
         ownerText = recipe.id === "meeting-capture"
-          ? await meetingSourceText(sql, user.id, jobRef, [ownerWordsFromJobData(rows[0].data)])
-          : ownerWordsFromJobData(rows[0].data);
+          ? await meetingSourceText(sql, user.id, jobRef, [ownerWordsFromJobData(rows[0].data, ownerTurns)])
+          : ownerWordsFromJobData(rows[0].data, ownerTurns);
       }
     }
     // BZ-J01/J02: each configured journey's own domain checks are pure

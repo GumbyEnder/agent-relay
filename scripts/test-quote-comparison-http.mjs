@@ -587,6 +587,59 @@ async function suite() {
   const legacyDoc = await res.text();
   check("BRIEF2 the repair still strips the stored inferred date the transcript never repeats",
     res.status === 200 && !legacyDoc.includes("2027-08-19"), legacyDoc.slice(0, 400));
+
+  // ── ROOM 15439 condition 1 (the last doors): the prompt's "Already
+  //    answered" block and journeyGuidance.answers read the ONE filtered view
+  //    over the discovery union. A stored untagged inference reaches neither —
+  //    it was never answered BY the owner — and a tagged form answer reaches
+  //    both even when the chat never restates it.
+
+  // (D) A pre-tag stored inferred date: an earlier turn's extraction wrote it
+  //     (the owner stated it then, so the merge guard let it through), the
+  //     follow-up turn runs in a fresh session, and its prompt must NOT show
+  //     the value as already answered. The slot stays askable.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/quote-comparison/start", {});
+  const promptJobId = r.json?.job?.id;
+  check("DOORS a form-less start for the prompt fixture", r.status === 201 && Boolean(promptJobId), r.text.slice(0, 200));
+  extractOverride = { ...DISCOVERY, terms_gaps: "Boreal is inc VAT and valid until 2027-08-19" };
+  r = await api(cookieA, "POST", "/api/buzzy/chat",
+    { jobId: promptJobId, message: "Boreal quoted $1,190 per tonne, valid until 2027-08-19, inc VAT", model: "stand-in" });
+  extractOverride = null;
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + promptJobId);
+  check("DOORS the earlier turn stored the date, untagged",
+    r.json?.job?.data?.discovery?.terms_gaps === "Boreal is inc VAT and valid until 2027-08-19" &&
+      !(r.json?.job?.data?.discovery_form ?? []).includes("terms_gaps"),
+    JSON.stringify({ d: r.json?.job?.data?.discovery, tag: r.json?.job?.data?.discovery_form }));
+  const beforePromptTurn = seenPrompts.length;
+  r = await api(cookieA, "POST", "/api/buzzy/chat",
+    { jobId: promptJobId, sessionId: "s_doors_untagged_" + run, message: "write up the comparison", execute: true, model: "stand-in" });
+  check("DOORS the follow-up draft turn is a draft turn", r.status === 200 && r.json?.draft === true, r.text.slice(0, 200));
+  const untaggedPrompt = seenPrompts.slice(beforePromptTurn).filter((p) => String(p.kind).startsWith("reply"))
+    .map((p) => p.system).join("\n");
+  check("DOORS a stored untagged inferred date reaches neither the answers nor the Already answered block",
+    !untaggedPrompt.includes("2027-08-19") && !untaggedPrompt.includes("terms_gaps:"),
+    untaggedPrompt.slice(0, 600));
+  check("DOORS the dropped slot stays askable — its question is still in the prompt",
+    /Any terms one supplier offered/i.test(untaggedPrompt),
+    untaggedPrompt.slice(0, 600));
+
+  // (E) The tagged twin: the SAME date entered via the form (discovery_form
+  //     tag present) MUST appear in "Already answered" although the chat never
+  //     states it — a form answer is the owner's typed words by construction.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/quote-comparison/start",
+    { discovery: { ...DISCOVERY, terms_gaps: "Boreal is inc VAT and valid until 2027-08-19" } });
+  const taggedJobId = r.json?.job?.id;
+  check("DOORS a form start carrying the same date, tagged", r.status === 201 && Boolean(taggedJobId), r.text.slice(0, 200));
+  const beforeTaggedTurn = seenPrompts.length;
+  r = await api(cookieA, "POST", "/api/buzzy/chat",
+    { jobId: taggedJobId, sessionId: "s_doors_tagged_" + run, message: "write up the comparison", execute: true, model: "stand-in" });
+  check("DOORS the tagged draft turn is a draft turn", r.status === 200 && r.json?.draft === true, r.text.slice(0, 200));
+  const taggedPrompt = seenPrompts.slice(beforeTaggedTurn).filter((p) => String(p.kind).startsWith("reply"))
+    .map((p) => p.system).join("\n");
+  check("DOORS the tagged form answer reaches Already answered although the chat never states it",
+    taggedPrompt.includes("Already answered (do not ask again)") &&
+      taggedPrompt.includes("terms_gaps: Boreal is inc VAT and valid until 2027-08-19"),
+    taggedPrompt.slice(0, 600));
 }
 
 async function main() {

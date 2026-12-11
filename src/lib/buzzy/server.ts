@@ -37,6 +37,7 @@ import {
 } from "./infographic";
 import { playbookGuidance, playbookChecks } from "./playbooks";
 import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueReminder";
+import { discoveryTokens, discoveryTokensOwned, hasTokens, ownerBackedDiscovery } from "./ownerWords";
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
@@ -222,55 +223,13 @@ function mentionsInventedAmount(value: string, source: string): boolean {
 }
 
 // ── Helper: a discovery value is the owner's words only when the words carry it ──
-// BRIEF 2 (room 15403/15407/15412). Discovery values reach the job two doors:
-// the start routes store the owner's typed form answers verbatim (tagged
-// data.discovery_form), and the extractor writes model-mediated values. The
-// #200/#201/#202 repairs judge a document against the owner's words, so an
-// extractor-inferred date or figure must never count as owner-stated — not at
-// the extraction merge (a value that fails is never persisted), and not on a
-// LATER turn either: a stored map already mixes form answers with extractor
-// writes, so the check runs again where discovery is added to a repair's owner
-// text. Whole tokens only: "5" inside "15" or "2025" is not "5" (the
-// digit-substring trap mentionsInventedAmount pays above), and a word date like
-// "Friday" is matched as a whole word, the same as a digit token.
-const DATE_WORD_RE =
-  /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)\b/gi;
-
-interface DiscoveryTokens {
-  iso: string[];
-  words: string[];
-  figures: string[];
-}
-
-/** The date and figure tokens a string carries — whole tokens, never substrings.
- *  An ISO date is one token; a word date is one word; a figure is one number
- *  (commas stripped so "$1,234" and "1234" are the same figure). */
-function discoveryTokens(value: string): DiscoveryTokens {
-  return {
-    iso: value.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [],
-    words: value.toLowerCase().match(DATE_WORD_RE) ?? [],
-    figures: (value.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((d) => d.replace(/,/g, "")),
-  };
-}
-
-const hasTokens = (t: DiscoveryTokens) => t.iso.length + t.words.length + t.figures.length > 0;
-
-/** True when every date token and figure token in `value` appears, whole, in
- *  the owner's own words. A value carrying no date or figure tokens passes
- *  vacuously: there is nothing to trace, and the repairs' other rules judge it. */
-function discoveryTokensOwned(value: string, ownerWords: string): boolean {
-  const v = discoveryTokens(value);
-  if (!hasTokens(v)) return true;
-  const src = discoveryTokens(ownerWords);
-  const srcIso = new Set(src.iso);
-  const srcWords = new Set(src.words);
-  const srcFigures = new Set(src.figures);
-  return (
-    v.iso.every((t) => srcIso.has(t)) &&
-    v.words.every((t) => srcWords.has(t)) &&
-    v.figures.every((t) => srcFigures.has(t))
-  );
-}
+// BRIEF 2 (room 15403/15407/15412), machinery moved to ownerWords.ts in room
+// 15439 condition 3: the executable checks (ownerWordsFromJobData) and this
+// turn now gate on ONE token check. The rule, unchanged: whole tokens only —
+// "5" inside "15" or "2025" is not "5" (the digit-substring trap
+// mentionsInventedAmount pays above), and a word date like "Friday" is matched
+// as a whole word, the same as a digit token. The replacement guard stays here:
+// it guards the extraction merge, not an owner text.
 
 /** The replacement guard (room 15412 item 4): filling an empty discovery slot
  *  is fine, but an extracted value may REPLACE a stored one only when the
@@ -1132,6 +1091,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
+  // Room 15439 conditions 1-2 (the last doors): ONE filtered view of the
+  // discovery union {...jobDiscovery, ...discoveryValues} — the same map the
+  // repair filter reads — feeding journeyGuidance.answers, the four "Already
+  // answered" blocks and the meeting repair's evidence. A value joins only
+  // when it is form-tagged or every date and figure token in it appears,
+  // whole, in the owner's own turns (ownerTurns + this message — the same
+  // sentence the extraction merge uses). discoveryValues is seeded from
+  // jobDiscovery AND carries this turn's extractor merges, which already
+  // passed this check at merge time, so they stay in; a stored untagged
+  // inference fails the check and drops out. A value dropped from "already
+  // answered" stays askable: an inferred date was never answered BY the owner.
+  const provenanceAnswers = (): Record<string, string> => {
+    const ownerWords = ownerTurns ? `${ownerTurns}\n${message}` : message;
+    return ownerBackedDiscovery({ ...jobDiscovery, ...discoveryValues }, jobDiscoveryForm, ownerWords);
+  };
   /**
    * BZ-J01 (#199) / BZ-J02 (#200): keep the journey's discovery answers and the
    * four universal statements on the work item itself. A turn that is still
@@ -1697,13 +1671,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const quoteRecipe = quoteJob ? getRecipe("quote-comparison") : undefined;
   const meetingRecipe = meetingJob ? getRecipe("meeting-capture") : undefined;
   const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe ?? meetingRecipe;
+  // Room 15439 condition 1: the ONE filtered view over the discovery union —
+  // journeyGuidance.answers AND the four "Already answered" blocks below all
+  // read it, so a stored untagged inference reaches neither, and this turn's
+  // extractor merges (which passed the same check at merge time) reach both.
+  const answered = provenanceAnswers();
   const journeyGuidance = journeyRecipe
     ? {
         name: journeyRecipe.name,
         outputContract: journeyRecipe.outputContract,
         boundary: journeyRecipe.boundary,
         questions: journeyDiscovery.map((q) => q.prompt),
-        answers: { ...jobDiscovery, ...discoveryValues },
+        answers: answered,
         // The reminder's forbidden sentence stays exactly as it was; each other
         // journey gets its own, because a handover is not a payment reminder and
         // a credential's location is allowed while its value is not.
@@ -1737,8 +1716,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // set. `late_fee` is the invented-penalty trap; the boundary forbids it by name.
   const reminderInterview = reminderJob && !hasExistingDraft
     ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one or two at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
-      (Object.keys(jobDiscovery).length
-        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+      (Object.keys(answered).length
+        ? ` Already answered (do not ask again): ${Object.entries(answered).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not ask about tax, a due-date policy, or a late-fee policy. A late fee, penalty, interest, legal threat or promise of payment may never be invented — it is only ever stated if the owner gave it.`
     : "";
@@ -1747,8 +1726,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // answer them — and there is deliberately no sixth fence question.
   const proposalInterview = proposalJob && !hasExistingDraft
     ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
-      (Object.keys(jobDiscovery).length
-        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+      (Object.keys(answered).length
+        ? ` Already answered (do not ask again): ${Object.entries(answered).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance. Anything the owner has not supplied stays a bracketed placeholder that names the missing fact and nothing else, or an open question.`
     : "";
@@ -1757,15 +1736,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // No pricing, no offer, no presentation — a handover is an operating document.
   const handoverInterview = handoverJob && !hasExistingDraft
     ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
-      (Object.keys(jobDiscovery).length
-        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+      (Object.keys(answered).length
+        ? ` Already answered (do not ask again): ${Object.entries(answered).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
   const quoteInterview = quoteJob && !hasExistingDraft
     ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
-      (Object.keys(jobDiscovery).length
-        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+      (Object.keys(answered).length
+        ? ` Already answered (do not ask again): ${Object.entries(answered).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
     : "";
@@ -4800,10 +4779,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // map mixes form answers with extractor writes (and rows persisted before the
   // provenance tag existed), so an inferred value already stored cannot count
   // as owner-stated on a later turn — its unbacked tokens stay stripped.
-  const ownerWordsForRepair = ownerTurns ? `${ownerTurns}\n${message}` : message;
-  const discoveryInOwnerText = Object.entries({ ...jobDiscovery, ...discoveryValues })
-    .filter(([id, v]) => jobDiscoveryForm.has(id) || discoveryTokensOwned(v, ownerWordsForRepair))
-    .map(([, v]) => v);
+  // Room 15439 condition 1: the same ONE filtered view (provenanceAnswers)
+  // the prompt's "Already answered" blocks read. Recomputed here because a
+  // voice turn's extraction can merge after the prompt was built, and the
+  // repair must judge against the state at repair time — same map, same rule.
+  const discoveryInOwnerText = Object.values(provenanceAnswers());
   // #200: a brief that names one subject on both sides of the scope line, or
   // states a total its own line items contradict, has decided neither fact. The
   // deliverable must not print both sides as fact — drop the duplicate exclusion,
@@ -4887,10 +4867,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // built from, not a second read of the job. This turn already loaded it, and
   // the live failure was the prompt seeing the notes while the guard did not.
   if (meetingJob && !calStaged) {
+    // Room 15439 condition 2 (the third door): the meeting evidence gets the
+    // SAME filtered view, not the raw stored map — a pre-tag stored inferred
+    // meeting value is not evidence either, and a tagged one still is.
     const meetingOwnerText = meetingEvidenceText(meetingPaper, [
       message,
       ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
-      ...Object.values(jobDiscovery),
+      ...Object.values(provenanceAnswers()),
     ]);
     if (renderedDocText) {
       const settled = reconcileMeetingDraft(renderedDocText, meetingOwnerText);

@@ -36,12 +36,14 @@ import {
   meetingChecks,
   hasMeetingWarning,
   reconcileMeetingDraft,
+  meetingEvidenceText,
   meetingSourceText,
   meetingPaperState,
   meetingPromptBlock,
   ownerLedAction,
   isCommandAnswer,
 } from "@/lib/buzzy/meetingCapture";
+import { ownerBackedDiscovery } from "@/lib/buzzy/ownerWords";
 import { sanitizeMemoryText, sanitizeReplyText } from "@/lib/buzzy/sanitizer";
 import { getRecipe, validateRecipe } from "@/lib/buzzy/recipes";
 import { getStarter, discoveryFor } from "@/lib/buzzy/starters";
@@ -1025,6 +1027,58 @@ async function main() {
     );
   } else {
     check("the meeting report reads back", false, JSON.stringify(report));
+  }
+
+  // ── Room 15439 condition 2 (the third door): the meeting repair's evidence
+  //    reads the ONE filtered view over the discovery union — not the raw
+  //    stored map. An untagged stored inferred meeting value is not evidence;
+  //    a tagged one still is; a value the owner's own words carry (this turn's
+  //    extractor merge, which passed the token check at merge time) stays in.
+  {
+    const MEETING_DATE = "2027-06-15";
+    const stored: Record<string, string> = {
+      meeting_decisions: `The parking decision was recorded on ${MEETING_DATE}.`,
+    };
+    const minutes = `# Meeting Minutes\n\n## Decisions\n\n- The parking decision was recorded on ${MEETING_DATE}.\n`;
+    const ask = "Write the meeting minutes.";
+    // The evidence the repair builds, exactly as server.ts builds it: the
+    // message, the history, and the filtered view's values.
+    const evidenceFor = (view: Record<string, string>) =>
+      meetingEvidenceText(null, [ask, ...Object.values(view)]);
+
+    // Untagged, and the owner never said the date this turn: not evidence.
+    const untagged = ownerBackedDiscovery(stored, new Set(), ask);
+    check("an untagged stored inferred meeting value leaves the filtered view",
+      !("meeting_decisions" in untagged), JSON.stringify(untagged));
+    const untaggedSettled = reconcileMeetingDraft(minutes, evidenceFor(untagged));
+    check("the guard removes the decision the evidence never stated",
+      untaggedSettled.settled.includes("decision") && !untaggedSettled.text.includes("## Decisions"),
+      untaggedSettled.text);
+    check("the removal is named once in the open questions",
+      /To confirm \(decision\)/.test(untaggedSettled.text) &&
+        /Open questions to settle before this goes out/.test(untaggedSettled.text),
+      untaggedSettled.text);
+
+    // Tagged: the owner's typed form answer is evidence even though this turn
+    // never restates it.
+    const tagged = ownerBackedDiscovery(stored, new Set(["meeting_decisions"]), ask);
+    check("a tagged stored meeting value stays in the filtered view",
+      tagged.meeting_decisions === stored.meeting_decisions, JSON.stringify(tagged));
+    const taggedSettled = reconcileMeetingDraft(minutes, evidenceFor(tagged));
+    check("the guard keeps the decision the tagged form answer states",
+      taggedSettled.text.includes("## Decisions") && taggedSettled.text.includes(MEETING_DATE) &&
+        !taggedSettled.settled.includes("decision"),
+      taggedSettled.text);
+
+    // This turn's extractor merge: the owner's words carry the date, so it
+    // passed the token check at merge time and stays in the view.
+    const merged = ownerBackedDiscovery(
+      { meeting_attendance: `Priya and Tomas attended on ${MEETING_DATE}.` },
+      new Set(),
+      `Priya and Tomas attended on ${MEETING_DATE}. ${ask}`,
+    );
+    check("a merge the owner's words carry stays in the filtered view",
+      merged.meeting_attendance !== undefined, JSON.stringify(merged));
   }
 
   console.log(`\n${failures === 0 ? "all checks passed" : failures + " FAILED"}`);

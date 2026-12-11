@@ -170,10 +170,15 @@ ok("the recipe permits no sending tool", () => {
     `tool list: ${r.tools.join(",")}`);
 });
 
-// ── owner text assembles from persisted answers only ────────────────────────
-ok("owner text comes from persisted discovery + statements", () => {
+// ── owner text assembles from persisted answers only, gated by provenance ──
+// Room 15437/15439: a stored discovery value counts as the owner's words only
+// when it is form-tagged (data.discovery_form) or every date and figure token
+// in it appears in the owner's turns. Untagged with no transcript at all is
+// excluded, not trusted. Statements are confirmed lines and stay unchanged.
+ok("a form-tagged discovery answer is the owner's words without a transcript", () => {
   const text = reminderOwnerText({
     discovery: { invoice_facts: "£640.00 due 14 November 2026", tone: "friendly" },
+    discovery_form: ["invoice_facts"],
     statements: { challenge: "unpaid invoice" },
     draft: "a draft must never be its own source",
     unrelated: 42,
@@ -181,9 +186,48 @@ ok("owner text comes from persisted discovery + statements", () => {
   assert.match(text, /£640\.00/);
   assert.match(text, /unpaid invoice/);
   assert.ok(!text.includes("draft must never"), "a draft must not become its own evidence");
+  assert.ok(!text.includes("friendly"), "an untagged value with no transcript to check against is excluded");
+});
+ok("an untagged discovery value passes with the owner's turns and drops without them", () => {
+  const row = { discovery: { invoice_facts: "£640.00 due 14 November 2026" } };
+  const withTurns = reminderOwnerText(row, "The invoice is £640.00 and it was due on 14 November 2026.");
+  assert.match(withTurns, /£640\.00/);
+  const without = reminderOwnerText(row);
+  assert.ok(!without.includes("640"), "no transcript -> the untagged value is excluded, not trusted");
+  const partial = reminderOwnerText(row, "The invoice is £640.00.");
+  assert.ok(!partial.includes("November"), "a value whose date tokens the owner never said is excluded");
+});
+ok("statements are untouched by the gate either way", () => {
+  assert.match(reminderOwnerText({ statements: { challenge: "unpaid invoice" } }), /unpaid invoice/);
+  assert.match(reminderOwnerText({ statements: { challenge: "unpaid invoice" } }, ""), /unpaid invoice/);
+  const mixed = reminderOwnerText({
+    discovery: { invoice_facts: "£640.00 due 14 November 2026" },
+    statements: { challenge: "unpaid invoice" },
+  });
+  assert.match(mixed, /unpaid invoice/);
+  assert.ok(!mixed.includes("640"), "the discovery value still gates, the statement does not");
+});
+ok("an untagged inferred date is absent from the owner text and draws its warning", () => {
+  const text = reminderOwnerText({ discovery: { invoice_facts: "£640.00 due 14 November 2026" } });
+  assert.ok(!text.includes("640"), "no transcript -> excluded");
+  const checks = overdueReminderChecks("The £640.00 invoice was due on 14 November 2026.", text);
+  assert.equal(checks.find((c) => c.id === "date_trace")?.verdict, "warning", JSON.stringify(checks));
+  assert.equal(checks.find((c) => c.id === "amount_trace")?.verdict, "warning", JSON.stringify(checks));
+});
+ok("a tagged form answer is present and draws no spurious warning", () => {
+  const text = reminderOwnerText({
+    discovery: { invoice_facts: "£640.00 due 14 November 2026" },
+    discovery_form: ["invoice_facts"],
+  });
+  assert.match(text, /640/);
+  const checks = overdueReminderChecks("The £640.00 invoice was due on 14 November 2026.", text);
+  assert.ok(!hasReminderWarning(checks), JSON.stringify(checks));
 });
 ok("owner text tolerates a JSON string row", () => {
-  const text = reminderOwnerText(JSON.stringify({ discovery: { invoice_facts: "£640.00" } }));
+  const text = reminderOwnerText(JSON.stringify({
+    discovery: { invoice_facts: "£640.00" },
+    discovery_form: ["invoice_facts"],
+  }));
   assert.match(text, /640/);
 });
 ok("owner text is empty, not a crash, for junk", () => {

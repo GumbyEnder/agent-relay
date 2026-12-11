@@ -365,6 +365,75 @@ async function suite() {
   r = await api(cookieB, "POST", "/api/buzzy/recipes/overdue-reminder/boundary-check", { draft: WARNING_DRAFT, jobId });
   const bAmount = (r.json?.warnings ?? []).find((w) => w.id === "amount_trace");
   check("another account's answers are never used as evidence", bAmount?.verdict === "warning", JSON.stringify(bAmount));
+
+  // ── ROOM 15439 conditions 3-4: the approval route's executable checks gate
+  //    discovery on provenance (tag or token check), against this job's own
+  //    transcript — loaded by its NON-NULL job id, never on the null job_id
+  //    loose Talks share. The reminder path gets the gated text through its
+  //    alias, exactly like the shared reader.
+  const CLEAN_DRAFT = "Dear Acme Ltd, our invoice INV-1042 for £640.00 was due on 14 November 2026. This is a draft — nothing has been sent.";
+
+  // (T) An untagged stored value the transcript carries passes: the owner
+  //     stated the facts in a recent turn of this job, so they are the
+  //     owner's words. Without the transcript wiring this case would warn.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/overdue-reminder/start", {});
+  const rescueJobId = r.json?.job?.id;
+  check("DOORS a form-less reminder start for the transcript fixture", r.status === 201 && Boolean(rescueJobId), r.text.slice(0, 200));
+  r = await api(cookieA, "POST", "/api/buzzy/chat",
+    { jobId: rescueJobId, message: "Our invoice INV-1042 for £640.00 from Acme Ltd to Veanox Ltd is due on 14 November 2026.", model: "stand-in" });
+  check("DOORS the stating turn answers", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + rescueJobId);
+  check("DOORS the turn stored the invoice facts, untagged",
+    r.json?.job?.data?.discovery?.invoice_facts === DISCOVERY.invoice_facts &&
+      !(r.json?.job?.data?.discovery_form ?? []).includes("invoice_facts"),
+    JSON.stringify(r.json?.job?.data?.discovery));
+  r = await api(cookieA, "PATCH", "/api/buzzy/jobs/" + rescueJobId, { approved: true, draft: CLEAN_DRAFT });
+  const rescueChecks = r.json?.reminderChecks ?? [];
+  check("DOORS approval re-runs the reminder checks", r.status === 200 && rescueChecks.length === 5, r.text.slice(0, 300));
+  check("DOORS an untagged value the transcript carries passes the gate",
+    rescueChecks.find((c) => c.id === "date_trace")?.verdict !== "warning" &&
+      rescueChecks.find((c) => c.id === "amount_trace")?.verdict !== "warning",
+    JSON.stringify(rescueChecks));
+
+  // (U) The same shape, but the owner stated the facts in a message whose
+  //     first 400 characters carry none of them: the merge guard saw the whole
+  //     message, the transcript the approval route loads caps each turn at 400
+  //     characters, so it cannot back the untagged value — the checks draw the
+  //     warning instead of trusting it.
+  const FILLER = "Thank you for your patience while we get the paperwork in order. The team has been reviewing the account, gathering the records, and preparing everything we need before we write to you about the open balance. We appreciate your business and we want to keep the tone friendly and professional throughout this whole process, so please bear with us while the numbers are checked one more time against the ledger before anything goes out. ";
+  check("DOORS the filler pushes the facts past the 400-char cap and carries no digits",
+    FILLER.length > 400 && !/\d/.test(FILLER) && !/november/i.test(FILLER), String(FILLER.length));
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/overdue-reminder/start", {});
+  const cappedJobId = r.json?.job?.id;
+  check("DOORS a form-less start for the capped-transcript fixture", r.status === 201 && Boolean(cappedJobId), r.text.slice(0, 200));
+  const longMessage = FILLER + "Our invoice INV-1042 for £640.00 from Acme Ltd to Veanox Ltd is due on 14 November 2026.";
+  r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: cappedJobId, message: longMessage, model: "stand-in" });
+  check("DOORS the stating turn answers", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + cappedJobId);
+  check("DOORS the merge guard stored the value the whole message carried",
+    r.json?.job?.data?.discovery?.invoice_facts === DISCOVERY.invoice_facts,
+    JSON.stringify(r.json?.job?.data?.discovery));
+  r = await api(cookieA, "PATCH", "/api/buzzy/jobs/" + cappedJobId, { approved: true, draft: CLEAN_DRAFT });
+  const cappedChecks = r.json?.reminderChecks ?? [];
+  check("DOORS an untagged value the transcript cannot back draws the date warning",
+    cappedChecks.find((c) => c.id === "date_trace")?.verdict === "warning",
+    JSON.stringify(cappedChecks));
+
+  // (G) A form answer is tagged: it is the owner's words by construction, with
+  //     no transcript at all — this job has never had a chat turn.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/overdue-reminder/start", { discovery: { invoice_facts: DISCOVERY.invoice_facts } });
+  const taggedRemJobId = r.json?.job?.id;
+  check("DOORS a form start carrying the invoice facts, tagged", r.status === 201 && Boolean(taggedRemJobId), r.text.slice(0, 200));
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + taggedRemJobId);
+  check("DOORS the start route tagged the form answer",
+    (r.json?.job?.data?.discovery_form ?? []).includes("invoice_facts"),
+    JSON.stringify(r.json?.job?.data?.discovery_form));
+  r = await api(cookieA, "PATCH", "/api/buzzy/jobs/" + taggedRemJobId, { approved: true, draft: CLEAN_DRAFT });
+  const taggedRemChecks = r.json?.reminderChecks ?? [];
+  check("DOORS a tagged form answer passes with no transcript at all",
+    taggedRemChecks.find((c) => c.id === "date_trace")?.verdict !== "warning" &&
+      taggedRemChecks.find((c) => c.id === "amount_trace")?.verdict !== "warning",
+    JSON.stringify(taggedRemChecks));
 }
 
 // One entry point with one summary. This suite used to stop at the export line:

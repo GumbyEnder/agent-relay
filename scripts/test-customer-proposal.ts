@@ -550,6 +550,7 @@ ok("the reminder's name and the shared reader are the same function", () => {
 ok("owner text comes from persisted discovery + statements, never the draft", () => {
   const text = ownerWordsFromJobData({
     discovery: { reader_decision: "Halden Group, operations director decides", price_assumptions: "Total £15,000" },
+    discovery_form: ["reader_decision", "price_assumptions"],
     statements: { challenge: "no proposal yet" },
     draft: "a draft must never be its own source",
     unrelated: 42,
@@ -558,8 +559,29 @@ ok("owner text comes from persisted discovery + statements, never the draft", ()
   assert.match(text, /15,000/);
   assert.ok(!text.includes("draft must never"), "a draft must not become its own evidence");
 });
+// Room 15437/15439: the same provenance rule the reminder's reader gives —
+// tag or token check; untagged with no transcript is excluded, not trusted.
+ok("provenance: an untagged inferred date is absent without a transcript and present with it", () => {
+  const row = { discovery: { timing: "Accepted by 15 March 2027" } };
+  assert.ok(!ownerWordsFromJobData(row).includes("March"), "no transcript -> untagged excluded, not trusted");
+  assert.match(ownerWordsFromJobData(row, "We accept by 15 March 2027."), /15 March 2027/);
+  assert.ok(!ownerWordsFromJobData(row, "We accept whenever it suits.").includes("March"),
+    "tokens the owner never said -> excluded");
+  const tagged = { discovery: { timing: "Accepted by 15 March 2027" }, discovery_form: ["timing"] };
+  assert.match(ownerWordsFromJobData(tagged), /15 March 2027/, "tagged -> present without a transcript");
+});
+ok("statements are untouched by the provenance gate either way", () => {
+  const row = { discovery: { timing: "Accepted by 15 March 2027" }, statements: { challenge: "no proposal yet" } };
+  assert.match(ownerWordsFromJobData(row), /no proposal yet/);
+  assert.ok(!ownerWordsFromJobData(row).includes("March"), "the discovery value still gates");
+  assert.match(ownerWordsFromJobData(row, "15 March 2027"), /no proposal yet/);
+  assert.match(ownerWordsFromJobData(row, "15 March 2027"), /15 March 2027/);
+});
 ok("owner text tolerates a JSON string row and junk", () => {
-  assert.match(ownerWordsFromJobData(JSON.stringify({ discovery: { reader_decision: "Halden Group" } })), /Halden/);
+  assert.match(ownerWordsFromJobData(JSON.stringify({
+    discovery: { reader_decision: "Halden Group" },
+    discovery_form: ["reader_decision"],
+  })), /Halden/);
   assert.equal(ownerWordsFromJobData(null), "");
   assert.equal(ownerWordsFromJobData("not json"), "");
   assert.equal(ownerWordsFromJobData({ discovery: { a: "" } }), "");
