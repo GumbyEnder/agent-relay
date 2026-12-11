@@ -238,6 +238,44 @@ ok("a conversation's pictures come back newest first, a recovered one older than
   eq(await C.conversationPictures(sql, "u1", "s3"), [2, 1], "B after A:");
 });
 
+ok("BZ041: recovery fits several pictures between millisecond neighbours and preserves them on retry", async () => {
+  const C = await import("../src/lib/buzzy/chatPictures");
+  const pg = new PGlite();
+  try {
+    for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) {
+      await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+    }
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return pg.query(text, values).then((r) => r.rows);
+    }) as unknown as Parameters<typeof C.keepConversationPictures>[0];
+    for (let id = 1; id <= 9; id++) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, 'u1', $2, 'p.png', 'p.png', 'image/png', 1, $3)", [id, "sha" + id, new Uint8Array([1])]);
+    }
+    for (const middle of [[9], [9, 8, 6, 5]]) {
+      await pg.exec("DELETE FROM buzzy_chat_pictures");
+      await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 1, '2026-12-10T00:00:00.000Z'), ('u1', 's1', 2, '2026-12-10T00:00:00.001Z')");
+      const anchors = await pg.query("SELECT asset_id, added_at::text FROM buzzy_chat_pictures ORDER BY asset_id");
+      const order = [2, ...middle.slice().reverse(), 1];
+      await C.keepConversationPictures(sql, "u1", "s1", [], order);
+      eq(await C.conversationPictures(sql, "u1", "s1"), order, "recovered History order:");
+      eq((await pg.query("SELECT asset_id, added_at::text FROM buzzy_chat_pictures WHERE asset_id IN (1, 2) ORDER BY asset_id")).rows, anchors.rows, "kept neighbours retain their timestamps:");
+      await C.keepConversationPictures(sql, "u1", "s1", [], order);
+      eq(await C.conversationPictures(sql, "u1", "s1"), order, "retry does not reorder:");
+      // Recover another picture between the first recovered one and the newer anchor.
+      // Reading the fractional timestamp through Date would lose that space again.
+      const again = [2, 3, ...order.slice(1)];
+      await C.keepConversationPictures(sql, "u1", "s1", [], again);
+      eq(await C.conversationPictures(sql, "u1", "s1"), again.slice(0, 6), "recovery inside a fractional gap:");
+      await C.keepConversationPictures(sql, "u1", "s1", [7], again);
+      eq(await C.conversationPictures(sql, "u1", "s1"), [7, ...again].slice(0, 6), "a fresh picture remains newest:");
+    }
+  } finally {
+    await pg.close();
+  }
+});
+
 ok("BZ040: History restores generated pictures among uploads in creation/addition order", async () => {
   const C = await import("../src/lib/buzzy/chatPictures");
   const P = await import("../src/lib/buzzy/model3dPlan");
