@@ -7670,7 +7670,7 @@
     var TYPE = "application/x-beezilla-card";
     function acceptable(e) {
       var t = e.dataTransfer && e.dataTransfer.types ? Array.prototype.slice.call(e.dataTransfer.types) : [];
-      return t.indexOf(TYPE) >= 0 || t.indexOf("text/uri-list") >= 0 || t.indexOf("Files") >= 0 || t.indexOf("text/plain") >= 0;
+      return t.indexOf(TYPE) >= 0 || t.indexOf("text/uri-list") >= 0 || t.indexOf("text/html") >= 0 || t.indexOf("Files") >= 0 || t.indexOf("text/plain") >= 0;
     }
     // What a drop holds, put on the board at `at` (a free spot near it). Also used by
     // the drop strip at the top of the window, which drops onto a folded board.
@@ -7685,16 +7685,30 @@
           // The globe (or an API node) dragged in from the tools: a new node, set up where it landed.
           if (c.kind === "browser" || c.kind === "api") { var nd = addNode(c.kind, at); return nd ? nd.id : null; }
           var made = addCard({ kind: c.kind, title: c.title, url: c.url, contentType: c.contentType, body: c.body, user: c.kind === "note" }, at);
+          if (made && kindOf(made) === "image" && /^https?:\/\//i.test(made.url || "")) importPicture(made, true);
           return made ? made.id : null;
         } catch (_) { return null; }
       }
-      var uri = (dt.getData("text/uri-list") || "").split("\n")[0].trim();
+      var uri = (dt.getData("text/uri-list") || "").split(/\r?\n/).filter(function (s) { return s.trim() && !/^\s*#/.test(s); })[0] || "";
+      uri = uri.trim();
       var text = String(dt.getData("text/plain") || "").trim();
       if (!/^https?:\/\//i.test(uri) && /^https?:\/\/\S+$/i.test(text)) uri = text;
+      // Browsers may supply the enclosing page's link in uri-list. The dragged
+      // image's src is the picture, including CDN URLs with no file extension.
+      var imageDrop = false;
+      try {
+        var html = dt.getData("text/html");
+        var img = html && new DOMParser().parseFromString(html, "text/html").querySelector("img[src]");
+        if (img) {
+          var src = new URL(img.getAttribute("src"), uri || undefined).href;
+          if (/^https?:\/\//i.test(src)) { uri = src; imageDrop = true; }
+        }
+      } catch (_) { /* a plain link, or no usable image source */ }
       if (/^https?:\/\//i.test(uri)) {
         var u;
         try { u = new URL(uri); } catch (_) { return null; }
         var link = addCard({ kind: "file", title: u.host + u.pathname.replace(/\/$/, ""), url: uri }, at);
+        if (link) importPicture(link, imageDrop || /\.(png|jpe?g|gif|webp)(?:$|[?#])/i.test(uri));
         return link ? link.id : null;
       }
       if (text) {
@@ -7702,6 +7716,29 @@
         return note ? note.id : null;
       }
       return null;
+    }
+
+    function importPicture(card, expected) {
+      var url = card.url;
+      var body = card.body || "";
+      settleCard(card.id, { state: "running", body: "Checking picture link…" });
+      fetch("/api/buzzy/assets/import-picture", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url, privacy: typeof window.bzPrivacy === "function" ? window.bzPrivacy() : undefined }),
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || !j.ok || !j.id) {
+          throw new Error(j && j.error || "The picture could not be imported.");
+        }
+        settleCard(card.id, { kind: "image", url: "/api/buzzy/assets/" + encodeURIComponent(j.id), contentType: j.contentType, state: "", body: body, err: "" });
+      }).catch(function (err) {
+        // A plain link may be a webpage, offline, or private. Unless the drop
+        // identified a picture, leave its ordinary link card alone.
+        if (!expected) { settleCard(card.id, { state: "", body: body }); return; }
+        var why = "Link kept; BeeZilla couldn't read the picture: " + String(err && err.message || "Download failed.");
+        settleCard(card.id, { state: "failed", body: body, err: why.slice(0, 240) });
+        say(why, 9000);
+      });
     }
     canvas.addEventListener("dragover", function (e) {
       if (!acceptable(e)) return;

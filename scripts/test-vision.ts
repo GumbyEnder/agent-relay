@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import vm from "node:vm";
 
 process.env.BZ_CHAT_KEY = "test-key";
 process.env.BZ_CHAT_BASE_URL = "https://provider.test/v1";
@@ -22,6 +23,7 @@ process.env.BZ_VISION_MODEL = "vision-model";
 process.env.BZ_IMAGE_MODEL = "image-model";
 
 const V = await import("../src/lib/buzzy/vision");
+const { fetchBoardPicture } = await import("../src/lib/buzzy/boardPicture");
 
 let pass = 0;
 let fail = 0;
@@ -88,6 +90,82 @@ function fakeFetch(reply: (body: any, url: string) => { status?: number; json?: 
   return { f, calls };
 }
 const says = (text: string) => ({ json: { choices: [{ message: { content: text } }] } });
+
+ok("BZ047: remote pictures are checked, bounded, and become vision-readable bytes", async () => {
+  const deps = { checkHost: async () => "ok" as const, fetchImpl: async () => new Response(PNG, { headers: { "content-type": "application/octet-stream" } }) };
+  const got = await fetchBoardPicture("https://pictures.example/view?id=7", deps);
+  truthy(got.ok);
+  if (!got.ok) return;
+  eq(got.contentType, "image/png");
+  const db = fakeSql([{ id: 301, user: "linked", type: got.contentType, body: got.bytes }]);
+  const net = fakeFetch(() => says("A yellow square."));
+  const look = await V.lookAtPicture(db.sql, "linked", { id: 301, why: "on the board" }, { fetchImpl: net.f });
+  truthy("note" in look && look.note === "A yellow square.");
+  eq(net.calls[0].body.messages[0].content[1].image_url.url, `data:image/png;base64,${PNG.toString("base64")}`);
+});
+
+ok("BZ047: private URLs and private redirect destinations never get fetched", async () => {
+  const calls: string[] = [];
+  const deps = { checkHost: async (host: string) => host === "pictures.example" ? "ok" as const : "blocked" as const,
+    fetchImpl: async (url: string | URL | Request) => { calls.push(String(url)); return new Response(null, { status: 302, headers: { location: "https://127.0.0.1/secret" } }); } };
+  for (const url of ["file:///etc/passwd", "https://localhost/a.png", "https://user:pass@pictures.example/a.png", "https://127.0.0.1/a.png", "http://pictures.example/a.png"]) {
+    const r = await fetchBoardPicture(url, deps);
+    truthy(!r.ok && r.code === "blocked_url");
+  }
+  eq(calls.length, 0);
+  const r = await fetchBoardPicture("https://pictures.example/a.png", deps);
+  truthy(!r.ok && r.code === "blocked_url");
+  eq(calls, ["https://pictures.example/a.png"]);
+});
+
+ok("BZ047: webpages, SVG and fake image bodies are not imported", async () => {
+  for (const type of ["text/html", "image/svg+xml", "image/png"]) {
+    const r = await fetchBoardPicture("https://pictures.example/a", { checkHost: async () => "ok", fetchImpl: async () => new Response("<html>not a picture</html>", { headers: { "content-type": type } }) });
+    truthy(!r.ok && r.code === "not_a_picture", type);
+  }
+});
+
+ok("BZ047: advertised and streamed oversized downloads are cancelled", async () => {
+  for (const advertised of [true, false]) {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(8 * 1024 * 1024 + 1)); }, cancel() { cancelled = true; } });
+    const r = await fetchBoardPicture("https://pictures.example/big.png", { checkHost: async () => "ok", fetchImpl: async () => new Response(body, { headers: { "content-type": "image/png", ...(advertised ? { "content-length": "9000000" } : {}) } }) });
+    truthy(!r.ok && r.code === "too_big");
+    truthy(cancelled, "download cancelled");
+  }
+});
+
+ok("BZ047: board drops import into the same card; ordinary links and failed imports retain their URL", async () => {
+  const src = readFileSync("public/buzzy/whiteboard.js", "utf8");
+  const start = src.indexOf("    function takeDrop(");
+  const code = src.slice(start, src.indexOf('    canvas.addEventListener("dragover"', start));
+  for (const mode of ["picture", "webpage", "failed", "offline-link", "html", "internal", "custom"]) {
+    const cards: any[] = [], requests: any[] = [];
+    const sandbox = { URL, TYPE: "application/x-beezilla-card", window: {}, kindOf: (c: any) => c.kind,
+      DOMParser: class { parseFromString() { return { querySelector: () => ({ getAttribute: () => "https://pictures.example/no-extension?id=7" }) }; } },
+      addCard: (c: any) => { const card = { ...c, id: "same-card" }; cards.push(card); return card; },
+      settleCard: (id: string, fields: any) => Object.assign(cards.find(c => c.id === id), fields), say: () => {},
+      fetch: async (_url: string, init: RequestInit) => { requests.push(JSON.parse(String(init.body))); if (mode === "offline-link") throw new Error("Offline"); return { json: async () => mode === "webpage" ? { ok: false, code: "not_a_picture" } : mode === "failed" ? { ok: false, code: "download_failed", error: "Offline" } : { ok: true, id: 302, contentType: "image/png" } }; },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    const url = mode === "internal" ? "/api/buzzy/assets/12" : mode === "webpage" || mode === "offline-link" ? "https://pictures.example/article" : "https://pictures.example/concept.png";
+    const payload: Record<string, string> = mode === "custom" || mode === "internal" ? { "application/x-beezilla-card": JSON.stringify({ kind: "image", url, title: "Concept" }) } : { "text/uri-list": "# ignored comment\r\n" + url, ...(mode === "html" ? { "text/html": '<a href="https://page.example"><img src="https://pictures.example/no-extension?id=7"></a>' } : {}) };
+    vm.runInContext("this.drop = takeDrop", sandbox);
+    (sandbox as any).drop({ files: [], getData: (t: string) => payload[t] || "" }, null);
+    await new Promise(resolve => setImmediate(resolve));
+    eq(cards.length, 1, mode);
+    eq(cards[0].id, "same-card");
+    if (mode === "internal") { eq(requests.length, 0); eq(cards[0].url, url); continue; }
+    eq(requests[0].url, mode === "html" ? "https://pictures.example/no-extension?id=7" : url);
+    if (mode === "webpage" || mode === "failed" || mode === "offline-link") {
+      eq(cards[0].url, url);
+      eq(cards[0].state, mode === "failed" ? "failed" : "");
+    } else {
+      eq([cards[0].kind, cards[0].url, cards[0].contentType], ["image", "/api/buzzy/assets/302", "image/png"]);
+    }
+  }
+});
 
 console.log("Which pictures");
 

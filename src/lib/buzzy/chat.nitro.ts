@@ -83,6 +83,7 @@ import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music"
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
+import { fetchBoardPicture } from "./boardPicture";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
@@ -1599,6 +1600,29 @@ export default defineEventHandler(async (event) => {
       },
       duplicate: stored.duplicate,
     };
+  }
+
+  // A dropped external picture becomes a Library asset, just like a file upload,
+  // so the board's existing picture/vision pipeline can read it.
+  if (method === "POST" && path === "/api/buzzy/assets/import-picture") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const body = await event.req.json().catch(() => null) as { url?: unknown; privacy?: unknown } | null;
+    if (body?.privacy === "lockdown" || await lockdownOn(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { ok: false, code: "lockdown", error: "Picture links are not fetched in Lockdown. The link is kept on the board." };
+    }
+    const picture = await fetchBoardPicture(typeof body?.url === "string" ? body.url : "");
+    if (!picture.ok) {
+      setResponseStatus(event, 400);
+      return picture;
+    }
+    const stored = await storeImage(user.id, picture.bytes, picture.filename, picture.contentType);
+    return { ok: true, id: stored.id, contentType: picture.contentType };
   }
 
   // ── POST /api/buzzy/assets — one file of a bulk upload ───────────────
