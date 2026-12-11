@@ -594,6 +594,33 @@ check("C. the painted faces became a primitive of their own", dC.meshes[0].lengt
 check("C. that part is see-through (alphaMode BLEND), the rest is not", dC.meshes[0].filter((p) => p.alpha === "BLEND").length === 1 && dC.meshes[0].filter((p) => p.alpha === "OPAQUE").length === 1, J(dC.meshes));
 await close();
 
+// BZ059. A fractional request stays exact in the preview and in the saved GLB material.
+await section("BZ059.", async () => {
+  for (const [words, opacity, preview] of [
+    ["12.5% transparent", 0.875, "12.5"],
+    ["37.25 percent opaque", 0.3725, "62.75"],
+  ]) {
+    await open("panel");
+    const painted = await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "red", 0.3));
+    await page.locator('.mp-area textarea').first().fill(words);
+    const note = await page.locator('.mp-area .mp-note').first().textContent();
+    check(`BZ059. ${words}: preview preserves the fractional percentage`, note.includes(`${preview}% see-through`), note);
+    if (SHOTS) {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.screenshot({ path: path.join(SHOTS, `bz059-${opacity}-preview.png`) });
+    }
+    const placed = await apply();
+    const d = await desc();
+    const changed = d.meshes[0].find((p) => p.alpha === "BLEND");
+    check(`BZ059. ${words}: saved material preserves the fractional opacity`,
+      !!placed && painted > 0 && changed?.faces === painted && Math.abs(changed.base[3] - opacity) < 1e-14, J(d.meshes));
+    check(`BZ059. ${words}: untouched faces and texture stay intact without a repaint`,
+      d.meshes[0].length === 2 && sum(d.meshes[0].map((p) => p.faces)) === 2048 && d.meshes[0][0].alpha === "OPAQUE" &&
+      await page.evaluate(() => window.__repaints.length === 0 && JSON.stringify(window.__imageBytes(window.__model(), 0)) === JSON.stringify(window.__imageBytes(window.__bytes.panel, 0))));
+    await close();
+  }
+});
+
 // D. Remove: exactly the painted faces go.
 await open("panel");
 const nRemove = await page.evaluate(() => window.__h.paintWorld(0, -0.6, 0, "red", 0.2));

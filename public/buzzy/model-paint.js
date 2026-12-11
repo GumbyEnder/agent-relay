@@ -106,10 +106,12 @@ function plainWords(text) {
  */
 export function readInstruction(text) {
   const raw = String(text || "").trim();
-  // "50% see-through": the number is kept as a word before the punctuation goes (a bare number next to one counts too).
+  // Keep the whole amount as a word before punctuation cleanup, encoding its decimal point.
+  // A bare number next to a transparency word counts too.
+  const amountWord = (_m, n) => " amount" + (Number(n) >= 100 ? "100" : n.replace(/^\./, "0.")).replace(".", "dot") + " ";
   const amountWords = raw.toLowerCase()
-    .replace(/(\d{1,3})(?:\.\d+)?\s*(?:%|per\s?cent)/g, (_m, n) => " amount" + Math.min(100, Number(n)) + " ")
-    .replace(/\b(\d{1,3})\s+(?=(?:see[ -]?through|transparent|translucent|opaque|solid)\b)/g, (_m, n) => " amount" + Math.min(100, Number(n)) + " ");
+    .replace(/(?<![\w.])(\d{1,3}(?:\.\d+)?|\.\d+)\s*(?:%|per\s?cent)/g, amountWord)
+    .replace(/(?<![\w.])(\d{1,3}(?:\.\d+)?|\.\d+)\s+(?=(?:see[ -]?through|transparent|translucent|opaque|solid)\b)/g, amountWord);
   let t = plainWords(amountWords);
   if (!t) return { kind: "none" };
   if (REMOVE.test(t)) return { kind: "remove" };
@@ -128,8 +130,8 @@ export function readInstruction(text) {
   const left = [];
   for (const w of toks) {
     const h = /^hex([0-9a-f]{3}|[0-9a-f]{6})$/.exec(w);
-    const am = /^amount(\d{1,3})$/.exec(w);
-    if (am) { amounts.push(Number(am[1])); content = true; }
+    const am = /^amount(\d{1,3}(?:dot\d+)?)$/.exec(w);
+    if (am) { amounts.push(Number(am[1].replace("dot", "."))); content = true; }
     else if (h) { hex = "#" + (h[1].length === 3 ? h[1].split("").map((c) => c + c).join("") : h[1]); colours.push(hex); content = true; }
     else if (COLOURS[w]) { colours.push(COLOURS[w]); content = true; }
     else if (SHADE[w]) { shade = SHADE[w]; content = true; }
@@ -175,7 +177,8 @@ export function describeInstruction(want) {
   if (want.kind === "ask") return want.why;
   const bits = [];
   if (want.opacity === 1) bits.push("makes it solid (not see-through)");
-  else if (typeof want.opacity === "number") bits.push(`makes it ${Math.round((1 - want.opacity) * 100)}% see-through`);
+  // Suppress floating-point subtraction noise without rounding to a whole percentage.
+  else if (typeof want.opacity === "number") bits.push(`makes it ${Number(((1 - want.opacity) * 100).toFixed(12))}% see-through`);
   if (want.colour) {
     const name = Object.keys(COLOURS).find((k) => COLOURS[k] === want.colour);
     bits.push("recolours it " + (name || want.colour));

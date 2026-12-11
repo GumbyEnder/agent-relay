@@ -72,6 +72,25 @@ ok("a direction next to something that is not a material word is just words: “
 // An amount of see-through is the part's own look at that opacity, not glass, and never a paid repaint.
 ok("“half transparent”, “50% transparent”, “semi-transparent” keep the part's look at half opacity", ["make it half transparent", "50% transparent", "make it semi-transparent", "make it 50 percent see-through"].every((t) => { const r = readInstruction(t); return r.kind === "look" && r.opacity === 0.5 && !r.colour; }), kinds(["make it half transparent", "50% transparent"]).join());
 ok("“30% see-through” is 70% opaque, “70% opaque” is 70% opaque", readInstruction("30% see-through").opacity === 0.7 && readInstruction("70% opaque").opacity === 0.7);
+// BZ059: decimal amounts survive punctuation cleanup, opacity calculation and the preview.
+for (const [words, opacity, preview] of [
+  ["12.5% transparent", 0.875, "12.5"],
+  ["37.25 percent opaque", 0.3725, "62.75"],
+  ["12.5 per cent see-through blue", 0.875, "12.5"],
+  ["12.5 transparent", 0.875, "12.5"],
+  ["0.1% transparent", 0.999, "0.1"],
+  ["0.01% transparent", 0.9999, "0.01"],
+  ["0.0000001% transparent", 0.999999999, "1e-7"],
+  [".5% transparent", 0.995, "0.5"],
+  ["12.3456789% opaque", 0.123456789, "87.6543211"],
+]) {
+  const want = readInstruction(words);
+  ok(`BZ059 ${words}: preserves the fractional opacity`, want.kind === "look" && Math.abs(want.opacity - opacity) < 1e-14, JSON.stringify(want));
+  ok(`BZ059 ${words}: preview keeps the fraction without floating-point noise`, describeInstruction(want).includes(`${preview}% see-through`), describeInstruction(want));
+}
+ok("BZ059 fractional glass amounts remain glass", readInstruction("12.5% transparent glass").kind === "glass" && readInstruction("12.5% transparent glass").opacity === 0.875);
+ok("BZ059 decimal amounts keep the existing opacity limits", readInstruction("100.5% opaque").opacity === 1 && readInstruction("99.5% transparent").opacity === 0.05);
+ok("BZ059 decimal amounts keep ambiguity and repaint rules", readInstruction("12.5% transparent and 37.25% opaque").kind === "ask" && readInstruction("12.5% bigger").kind === "repaint");
 ok("an amount can come with a colour: “40 percent transparent blue”", (() => { const r = readInstruction("make it 40 percent transparent blue"); return r.kind === "look" && r.opacity === 0.6 && r.colour === "#1e5bd8"; })());
 ok("an amount of glass is glass at that opacity; “0% transparent” is solid", readInstruction("make it half transparent glass").kind === "glass" && readInstruction("make it half transparent glass").opacity === 0.5 && readInstruction("0% transparent").opacity === 1);
 ok("a number that is not about how much shows through is not understood: “50% bigger” is a repaint", readInstruction("make it 50% bigger").kind === "repaint" && readInstruction("make it 5 apples").kind === "repaint");
