@@ -22,18 +22,30 @@
  *      replyGuards.ts — separators and trailing zeros are presentation, and
  *      "$1,250.75", "1250.75" and "1,250.750" are one number there too.
  *
- * Scope of the guard, stated plainly so the next reviewer does not have to guess:
- *   - It arms only when the turn actually READ a table (at least one successful
- *     read_table payload). A chat turn with no table in it is untouched — a
- *     guard that strips every number from every reply would be worse than none.
- *   - The evidence set is: every cell of every header and row this turn read,
- *     the parsed rowCount, every figure in a calculate result message, and the
- *     figures in the OWNER'S OWN message this turn (journey-guards' evidence
- *     parity: the person's words are always evidence — "does my total of 1,250
- *     match row 3?" must not be answered by deleting their own number).
+ * Scope of the guard, stated plainly so the next reviewer does not have to guess
+ * (revised by review 15463 — the three holds and their fixes):
+ *   - It arms on the journey's own terms: a read_table payload arms it ONLY
+ *     when the turn is the data-sheet journey (the job carries starter/recipe
+ *     "data-sheet"), and a table PASTED into the owner's message arms it on its
+ *     own — pasting is the journey's other intake door and never calls
+ *     read_table. Any other turn — a table read for an unrelated reason, a chat
+ *     with no table in it — is untouched: a guard that strips every number from
+ *     every reply would be worse than none.
+ *   - The evidence set is: every cell of every header and row this turn read OR
+ *     pasted, the parsed rowCount, every figure in a calculate result message,
+ *     and the figures in the OWNER'S OWN messages in this conversation
+ *     (journey-guards' evidence parity: the person's words are always evidence —
+ *     "does my total of 1,250 match row 3?" must not be answered by deleting
+ *     their own number).
  *   - Calendar years, dates, ordinals and row/column indices ("row 3") are not
  *     data figures and are not judged — same narrowing the live-figure guard
- *     applies through withoutDates/YEAR_OR_INDEX.
+ *     applies through withoutDates/YEAR_OR_INDEX. A bare 19xx/20xx is judged
+ *     UNLESS a calendar word or preposition fronts it ("in 2024", "December
+ *     2024"): "the total is 2042" is a figure; "founded in 1999" is a date.
+ *   - An ordered-list marker ("1.", "2)") is structure, never a figure. A sign
+ *     is part of its token: a cell of "-40" never vouches for a reply's "40".
+ *     "item" and "number" are NOT index words — an item's number is a value in
+ *     a data sheet (this fixture table's own header is "Item").
  *   - Prose: a sentence carrying an unvouched figure is replaced whole by an
  *     honest sentence (the deliveryClaims lesson — strip the claim, keep the
  *     rest of the reply). Table rows and list items keep their structure and
@@ -73,15 +85,20 @@ export const DATA_SHEET_RULE =
 // ── Figures ────────────────────────────────────────────────────────────
 
 /**
- * One figure as written: digits, optional thousands commas, optional decimals,
- * optional percent sign. The leading boundary keeps digits INSIDE identifiers
- * ("Q3", "col_3", "cell B2") out — they name things, they are not values.
+ * One figure as written: optional sign, digits, optional thousands commas,
+ * optional decimals, optional percent sign. The leading boundary keeps digits
+ * INSIDE identifiers ("Q3", "col_3", "cell B2") out — they name things, they
+ * are not values. The sign is part of the token (review 15463): a cell of
+ * "-40" states a different number than "40" and must never vouch for it, so
+ * the sign chars also join the lookbehind class — "col_-3" stays an
+ * identifier, not a signed figure.
  */
-const NUMBER_TOKEN = String.raw`\d[\d,]*(?:\.\d+)?%?`;
-const NUM_RE = new RegExp(`(?<![\\w.])${NUMBER_TOKEN}`, "g");
+const NUMBER_TOKEN = String.raw`[-+]?\d[\d,]*(?:\.\d+)?%?`;
+const NUM_LOOKBEHIND = String.raw`(?<![\w.+-])`;
+const NUM_RE = new RegExp(`${NUM_LOOKBEHIND}${NUMBER_TOKEN}`, "g");
 /** Same pattern, global, for replace callbacks. A fresh object per use: matchAll/replace inherit lastIndex traps. */
 function numRe(): RegExp {
-  return new RegExp(`(?<![\\w.])${NUMBER_TOKEN}`, "g");
+  return new RegExp(`${NUM_LOOKBEHIND}${NUMBER_TOKEN}`, "g");
 }
 
 const MONTH =
@@ -89,17 +106,45 @@ const MONTH =
 
 /**
  * Date expressions, blanked before judging. "December 11", "11 December 2026",
- * "2026-12-11", "12/11/2026" and a bare 19xx/20xx year are calendars, not data
- * figures — the same narrowing replyGuards applies through YEAR_OR_INDEX.
+ * "2026-12-11" and "12/11/2026" are calendars, not data figures — the same
+ * narrowing replyGuards applies through YEAR_OR_INDEX.
+ *
+ * A BARE 19xx/20xx is deliberately NOT blanked here (review 15463): "the total
+ * is 2042" is a figure and must be judged. It is excused lower down, in
+ * inCalendarContext, only when a calendar cue fronts it ("in 2024",
+ * "December 2024", "since 1999") — the same rule, one place.
  */
 const DATE_RE = new RegExp(
-  String.raw`\b(?:${MONTH})\.?\s*\d{1,2}(?:st|nd|rd|th)?(?:,?\s*(?:19|20)\d{2})?|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:${MONTH})\.?(?:\s*(?:19|20)\d{2})?|\b(?:19|20)\d{2}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}/(?:\d{2}|(?:19|20)\d{2})\b|\b(?:19|20)\d{2}\b`,
+  String.raw`\b(?:${MONTH})\.?\s*\d{1,2}(?:st|nd|rd|th)?(?:,?\s*(?:19|20)\d{2})?|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:${MONTH})\.?(?:\s*(?:19|20)\d{2})?|\b(?:19|20)\d{2}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}/(?:\d{2}|(?:19|20)\d{2})\b`,
   "gi",
 );
 
-/** Words whose following number is an index, not a value: "row 3", "item #12". */
+/**
+ * A bare year is a calendar year only when something calendar-ish fronts it
+ * within the last few words: a month name or a time preposition ("founded in
+ * 1999", "in the 1990s", "reported since 2020", "late 1998"). "The total is
+ * 2042" carries no cue — it is judged. Deliberately tight: "of"/"about"/
+ * "around" are NOT cues, because "the sum of 2042" and "about 2042 dollars"
+ * are figures, not dates.
+ */
+const YEAR_CUE_WORD_RE = new RegExp(
+  String.raw`^(?:(?:${MONTH})\.?|in|on|by|since|until|till|from|during|through|before|after|circa|late|early|mid|years?)$`,
+  "i",
+);
+const YEAR_CUE_WINDOW = 3;
+
+/**
+ * Words whose following number is an index, not a value: "row 3", "#12".
+ * "item" and "number" are NOT here (review 15463): an item's number is a value
+ * in a data sheet — this journey's own fixture table has an "Item" column — so
+ * "item 9999" and "number 7777" must be judged like any other figure.
+ */
 const INDEX_WORD_RE =
-  /(?:\b(?:row|rows|line|lines|item|items|entry|entries|record|records|page|pages|step|steps|question|number|no|#)\s*)$/i;
+  /(?:\b(?:row|rows|line|lines|entry|entries|record|records|page|pages|step|steps|question|no|#)\s*)$/i;
+
+/** An ordered-list marker at the head of a line or sentence: "1. ", "2)", a lone "1." fragment.
+ *  Structure, never a figure. The lookahead keeps "3.5" a decimal, not a marker. */
+const LIST_MARKER_RE = /^\s*\d+[.)](?=\s|$)/;
 
 /** Ordinal suffixes: "the 3rd row" — the 3 is a position. */
 const ORDINAL_RE = /^(?:st|nd|rd|th)\b/i;
@@ -120,11 +165,21 @@ export interface TablePayload {
   rowCount?: number;
 }
 
+function signedFigureKey(token: string): string | null {
+  const neg = token.startsWith("-");
+  const key = figureKey(neg ? token.slice(1) : token);
+  if (!key) return null;
+  // The sign is part of the figure (review 15463): "-40" and "40" are different
+  // numbers, so a cell of "-40" must never vouch for a reply's "40". "+" is
+  // presentation and folds away with figureKey.
+  return neg ? `-${key}` : key;
+}
+
 function keysIn(text: string, into: Set<string>): void {
   for (const m of String(text ?? "").matchAll(numRe())) {
-    const key = figureKey(m[0]);
-    // figureKey returns null for list-shaped tokens ("1,2,3") — not a number,
-    // never judged, never vouching.
+    const key = signedFigureKey(m[0]);
+    // signedFigureKey returns null for list-shaped tokens ("1,2,3") — not a
+    // number, never judged, never vouching.
     if (key) into.add(key);
   }
 }
@@ -138,13 +193,181 @@ export function tableFigureKeys(payload: TablePayload): Set<string> {
   return keys;
 }
 
+// ── Pasted-table intake (review 15463 hold 1) ──────────────────────────
+//
+// The journey's discovery offers two doors — upload the file (read_table) or
+// paste the table into the chat. Only the first ever reached the guard, so a
+// pasted table armed nothing and an invented total walked through. These
+// parsers give the second door the same treatment: the cells of a table the
+// OWNER pasted are evidence, and finding one arms the guard by itself.
+//
+// Every shape demands internal consistency — uniform width, at least one
+// numeric cell — so ordinary prose never parses as a table and never arms.
+
+/** A cell that reads as a number: sign, currency, thousands, decimals, percent, accounting parens. */
+const PASTED_NUM_CELL = /^[-+($€£¥]?\s*[-+]?\d[\d,]*(?:\.\d+)?\)?%?$/;
+
+function pastedCellIsNumeric(cell: string): boolean {
+  return PASTED_NUM_CELL.test(String(cell ?? "").trim());
+}
+
+function endsInNumericToken(tokens: string[]): boolean {
+  return pastedCellIsNumeric(tokens[tokens.length - 1] ?? "");
+}
+
+/** Assemble a payload from uniform-width rows; the first row is the header when it carries no figure. */
+function payloadFromRows(rows: string[][]): TablePayload | null {
+  if (rows.length < 2) return null;
+  const width = rows[0].length;
+  if (width < 2) return null;
+  if (!rows.every((r) => r.length === width)) return null;
+  if (!rows.some((r) => r.some(pastedCellIsNumeric))) return null;
+  const hasHeader = !rows[0].some(pastedCellIsNumeric);
+  const headers = hasHeader ? rows[0] : rows[0].map((_, i) => `Column ${i + 1}`);
+  const data = hasHeader ? rows.slice(1) : rows;
+  return { headers, rows: data, rowCount: data.length };
+}
+
+const PIPE_SEPARATOR_ROW = /^[\s|:-]+$/;
+
+function splitPipeRow(line: string): string[] | null {
+  const t = line.trim();
+  if (!t.startsWith("|") || !t.endsWith("|") || t.length < 2) return null;
+  const cells = t.slice(1, -1).split("|").map((c) => c.trim());
+  return cells.length >= 2 ? cells : null;
+}
+
+/**
+ * The longest consecutive sub-run of `run` whose lines ALL carry the delimiter.
+ * A paste usually sits inside a message ("here are the numbers:" above it, a
+ * question below); the delimiter itself is the strong signal, so the lines
+ * around it are excluded rather than failing the whole block. Prose lines
+ * rarely carry tabs/semicolons, and the uniform-width + numeric-cell gates in
+ * payloadFromRows do the safety work for the looser delimiters.
+ */
+function longestDelimitedRun(run: string[], has: (l: string) => boolean): string[] {
+  let best: string[] = [];
+  let cur: string[] = [];
+  for (const l of run) {
+    if (has(l)) {
+      cur.push(l);
+      if (cur.length > best.length) best = [...cur];
+    } else {
+      cur = [];
+    }
+  }
+  return best;
+}
+
+/** One run of consecutive lines: try every shape, the first that parses wins. */
+function parsePastedRun(run: string[]): TablePayload | null {
+  if (run.length >= 2) {
+    // Markdown pipe table, alignment rows dropped before assembly. Pipes are
+    // unambiguous — every line of the block must carry them.
+    const pipe = run.map(splitPipeRow);
+    if (pipe.every((r): r is string[] => r !== null)) {
+      const body = pipe.filter((cells) => !PIPE_SEPARATOR_ROW.test(cells.join("|")));
+      const p = payloadFromRows(body);
+      if (p) return p;
+    }
+    // Consistent delimiters, tightest first: tab, 2+ spaces, semicolon, comma.
+    for (const [has, cut] of [
+      [(l: string) => l.includes("\t"), (l: string) => l.split("\t")],
+      [(l: string) => /\s{2,}/.test(l), (l: string) => l.trim().split(/\s{2,}/)],
+      [(l: string) => l.includes(";"), (l: string) => l.split(";")],
+      [(l: string) => l.includes(","), (l: string) => l.split(",")],
+    ] as Array<[(l: string) => boolean, (l: string) => string[]]>) {
+      const block = longestDelimitedRun(run, has);
+      if (block.length < 2) continue;
+      const p = payloadFromRows(block.map((l) => cut(l).map((c) => c.trim())));
+      if (p) return p;
+    }
+    // Space-aligned columns — the loosest signal, so the strictest rule: a
+    // HEADER-like first row (no numeric cell), uniform width, and every data
+    // line ENDING in a number. Prose like "The rent is 2400 / The utilities
+    // are 800" has no header and never parses; a real paste almost always
+    // carries its header. Trailing lines that end in prose ("…what is the
+    // total?") are trimmed, never guessed.
+    let rows = run.map((l) => l.split(/\s+/).filter(Boolean));
+    while (rows.length > 2 && !endsInNumericToken(rows[rows.length - 1])) rows.pop();
+    if (
+      rows.length >= 2 &&
+      !rows[0].some(pastedCellIsNumeric) &&
+      rows.every((r) => r.length >= 2) &&
+      rows.every((r) => r.length === rows[0].length)
+    ) {
+      let endsOk = true;
+      for (let i = 1; i < rows.length; i++) if (!endsInNumericToken(rows[i])) { endsOk = false; break; }
+      if (endsOk) {
+        const p = payloadFromRows(rows);
+        if (p) return p;
+      }
+    }
+  }
+  // One line, " / "-separated segments — the chat-typed form:
+  // "Item Amount / Widget 100 / Gadget 250 / what is the total?"
+  if (run.length === 1) {
+    const segs = run[0].split(/\s+\/\s+/).map((s) => s.trim()).filter(Boolean);
+    if (segs.length >= 3) {
+      const tok = segs.map((s) => s.split(/\s+/));
+      const firstNum = tok.findIndex(endsInNumericToken);
+      if (firstNum >= 1) {
+        const dataRows = tok.slice(firstNum).filter(endsInNumericToken);
+        if (dataRows.length >= 2) {
+          const width = Math.max(...dataRows.map((r) => r.length));
+          // The header must be the same shape as the rows — "Item Amount /
+          // Widget 100 / Gadget 250" yes; "I have 3 dogs / 2 cats / 1 bird"
+          // (a 4-token lead over 2-token rows) no.
+          if (tok[0].length === width) {
+            const rows = dataRows.map((r) => (r.length === width ? r : r.concat(Array(width - r.length).fill(""))));
+            return { headers: tok[0], rows, rowCount: rows.length };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Every table pasted into a message, in order. Conservative: prose never parses as a table. */
+export function parsePastedTables(text: string): TablePayload[] {
+  const src = String(text ?? "");
+  const out: TablePayload[] = [];
+  if (!src.trim()) return out;
+  const runs: string[][] = [];
+  let cur: string[] = [];
+  for (const line of src.split(/\r?\n/)) {
+    const t = line.trim();
+    if (t) cur.push(t);
+    else if (cur.length) { runs.push(cur); cur = []; }
+  }
+  if (cur.length) runs.push(cur);
+  for (const run of runs) {
+    const p = parsePastedRun(run);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
 export interface TableFigureEvidence {
-  /** The tables this turn actually read — at least one is what arms the guard. */
+  /** The tables this turn READ with read_table — they vouch only on a journey turn. */
   tables?: TablePayload[];
+  /** Tables PARSED from the owner's message THIS turn — they arm the guard on their own
+   *  (review 15463 hold 1): pasting is the journey's other intake door and never calls read_table. */
+  pastedTables?: TablePayload[];
+  /** Tables parsed from EARLIER owner messages in this conversation — evidence only, never arming. */
+  historyTables?: TablePayload[];
   /** The calculate result messages of this turn (steps + value). */
   calcTexts?: string[];
-  /** The owner's own message this turn — their words are evidence. */
+  /** The owner's own message this turn — their words are evidence, and when
+   *  `pastedTables` is not supplied it is also scanned for a pasted table
+   *  (so a direct caller only needs the message to arm the guard). */
   ownerText?: string;
+  /** The owner's earlier messages this conversation — their words are evidence too. */
+  historyOwnerText?: string;
+  /** True when this turn IS the data-sheet journey (the job carries starter/recipe "data-sheet").
+   *  A read_table payload arms the guard only when this is true (review 15463 hold 3). Omitted = false. */
+  inJourney?: boolean;
 }
 
 export interface TableFigureGuardResult {
@@ -163,17 +386,36 @@ function inCalendarContext(sentence: string, start: number, end: number): boolea
   if (INDEX_WORD_RE.test(before)) return true;
   const after = sentence.slice(end, end + 4);
   if (ORDINAL_RE.test(after)) return true;
+  // A bare 19xx/20xx is a calendar year only when a month name or a time
+  // preposition fronts it within the last few words (review 15463): "in 2024"
+  // and "in the 1990s" are dates; "the total is 2042" is a figure and stays
+  // judged.
+  const token = sentence.slice(start, end);
+  if (/^[-+]?(?:19|20)\d{2}$/.test(token)) {
+    const words = before
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(-YEAR_CUE_WINDOW)
+      .map((w) => w.replace(/[^\w]+$/, ""));
+    if (words.some((w) => YEAR_CUE_WORD_RE.test(w))) return true;
+  }
   return false;
 }
 
 /** The unvouched figure tokens in one piece of prose, as written. */
 function unvouchedIn(sentence: string, allowed: Set<string>): string[] {
   const found: string[] = [];
+  // An ordered-list marker heads the sentence ("1. Widget is …"): structure,
+  // never a figure (review 15463 hold 2). Skip past it before judging tokens.
+  const marker = LIST_MARKER_RE.exec(sentence);
+  const from = marker ? marker[0].length : 0;
   for (const m of sentence.matchAll(numRe())) {
     const start = m.index ?? 0;
-    const end = start + m[0].length;
-    if (inCalendarContext(sentence, start, end)) continue;
-    const key = figureKey(m[0]);
+    if (start < from) continue;
+    const stop = start + m[0].length;
+    if (inCalendarContext(sentence, start, stop)) continue;
+    const key = signedFigureKey(m[0]);
     if (key && !allowed.has(key)) found.push(m[0]);
   }
   return found;
@@ -183,17 +425,41 @@ function unvouchedIn(sentence: string, allowed: Set<string>): string[] {
  * Strip the figures a data-sheet answer could not have sourced.
  *
  * Sentence level in prose, token level inside structured lines, both leaving a
- * reply that still answers everything it could source. Inert unless the turn
- * read at least one table — see the module header for why.
+ * reply that still answers everything it could source.
+ *
+ * Arming (review 15463, holds 1 and 3): a table PARSED from the owner's message
+ * THIS turn arms the guard by itself — pasting is the journey's other intake
+ * door and never calls read_table — and read_table payloads arm it ONLY on a
+ * data-sheet journey turn (`inJourney`), so a turn that read a table for an
+ * unrelated reason leaves its reply untouched. Anything else is inert: a guard
+ * that strips every number from every reply would be worse than none. See the
+ * module header for the full scope statement.
  */
 export function stripUnverifiedTableFigures(text: string, ev: TableFigureEvidence): TableFigureGuardResult {
   const body = String(text || "");
-  if (!body.trim() || !(ev.tables && ev.tables.length)) return { text: body, stripped: [] };
+  if (!body.trim()) return { text: body, stripped: [] };
 
+  // Pasted-table intake, with a fallback so a direct caller only needs the
+  // owner's message: when `pastedTables` was not supplied (undefined), scan
+  // `ownerText` for one. A caller that supplies an EMPTY array has already
+  // parsed and found nothing — that empty is honoured, not rescanned. The
+  // server supplies the parsed tables; the scan keeps the guard honest for
+  // every other caller (and for the review probes).
+  const pasted = ev.pastedTables ?? parsePastedTables(String(ev.ownerText ?? ""));
+  const readArmed = Boolean(ev.inJourney) && Boolean(ev.tables && ev.tables.length);
+  if (!pasted.length && !readArmed) return { text: body, stripped: [] };
+
+  // Evidence: every cell of every table read or pasted — this turn's AND
+  // earlier in the conversation — plus calculate results and the owner's own
+  // words (journey-guards' parity: the person's words are always evidence).
   const allowed = new Set<string>();
-  for (const t of ev.tables!) for (const k of tableFigureKeys(t)) allowed.add(k);
+  const historyTables = ev.historyTables ?? parsePastedTables(String(ev.historyOwnerText ?? ""));
+  for (const t of [...(ev.tables ?? []), ...pasted, ...historyTables]) {
+    for (const k of tableFigureKeys(t)) allowed.add(k);
+  }
   for (const c of ev.calcTexts ?? []) keysIn(String(c ?? ""), allowed);
   keysIn(String(ev.ownerText ?? ""), allowed);
+  keysIn(String(ev.historyOwnerText ?? ""), allowed);
 
   const stripped: string[] = [];
   const out = body
@@ -201,10 +467,15 @@ export function stripUnverifiedTableFigures(text: string, ev: TableFigureEvidenc
     .map((line) => {
       if (!line.trim()) return line;
       if (STRUCTURED_LINE.test(line)) {
-        // A table row or list item keeps its shape; only the token goes.
+        // A table row or list item keeps its shape; only the token goes. An
+        // ordered-list marker ("1. ", "2) ") is structure, never a figure
+        // (review 15463 hold 2): skip past it before judging tokens.
+        const marker = LIST_MARKER_RE.exec(line);
+        const markerEnd = marker ? marker[0].length : 0;
         let hit = false;
         const replaced = line.replace(numRe(), (token: string, offset: number, whole: string) => {
-          const key = figureKey(token);
+          if (offset < markerEnd) return token;
+          const key = signedFigureKey(token);
           if (key && !allowed.has(key)) {
             if (!inCalendarContext(whole, offset, offset + token.length)) {
               hit = true;

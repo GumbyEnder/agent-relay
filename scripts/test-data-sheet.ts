@@ -31,6 +31,7 @@ import {
   DATA_SHEET_UNVERIFIED_FIGURE,
   DATA_SHEET_UNVERIFIED_CELL,
   buildSheetContent,
+  parsePastedTables,
   stripUnverifiedTableFigures,
   tableFigureKeys,
   type TablePayload,
@@ -92,40 +93,40 @@ async function main() {
   // ── FIXTURE A: a known-cell question answered from that cell survives ───
   const a = stripUnverifiedTableFigures(
     "In budget.csv, Widget is listed at $1,250.75 and Gadget at 842. The table holds 2 rows.",
-    { tables: [TABLE] },
+    { tables: [TABLE], inJourney: true },
   );
   check("FIXTURE A: the answer is untouched", a.text === "In budget.csv, Widget is listed at $1,250.75 and Gadget at 842. The table holds 2 rows.", a.text);
   check("FIXTURE A: nothing was stripped", a.stripped.length === 0, a.stripped.join(","));
 
   // Separators and trailing zeros are presentation — same key space as replyGuards.
-  const aNorm = stripUnverifiedTableFigures("Widget is 1250.750 exactly.", { tables: [TABLE] });
+  const aNorm = stripUnverifiedTableFigures("Widget is 1250.750 exactly.", { tables: [TABLE], inJourney: true });
   check("…a re-formatted cell value still matches", aNorm.text === "Widget is 1250.750 exactly." && aNorm.stripped.length === 0, aNorm.text);
 
   // The rowCount blesses the row count; dates/years/ordinals/row indices are calendars, not data.
   const cal = stripUnverifiedTableFigures(
     "Reported December 11 and in 2024; the 3rd row is Widget, and row 2 agrees.",
-    { tables: [TABLE] },
+    { tables: [TABLE], inJourney: true },
   );
   check("…dates, years, ordinals and row indices are not judged", cal.text.includes("December 11") && cal.text.includes("2024") && cal.stripped.length === 0, cal.text);
 
   // ── FIXTURE B: an invented figure is removed, its sentence only ─────────
   const b = stripUnverifiedTableFigures(
     "Widget is listed at 1,250.75 in your file. The combined total is $9,999.99.",
-    { tables: [TABLE] },
+    { tables: [TABLE], inJourney: true },
   );
   check("FIXTURE B: the invented figure is gone", !b.text.includes("9,999"), b.text);
   check("FIXTURE B: the honest sentence stands in its place", b.text.includes(DATA_SHEET_UNVERIFIED_FIGURE), b.text);
   check("FIXTURE B: the sourced sentence survives", b.text.includes("1,250.75"), b.text);
   check("FIXTURE B: the catch is named", b.stripped.includes("9,999.99"), b.stripped.join(","));
-  const b2 = stripUnverifiedTableFigures(b.text, { tables: [TABLE] });
+  const b2 = stripUnverifiedTableFigures(b.text, { tables: [TABLE], inJourney: true });
   check("…and the guard is idempotent", b2.text === b.text && b2.stripped.length === 0, b2.text);
 
   // Bare integers are figures too — "the total is 4200" with no 4200 anywhere.
-  const bare = stripUnverifiedTableFigures("The total is 4200.", { tables: [TABLE] });
+  const bare = stripUnverifiedTableFigures("The total is 4200.", { tables: [TABLE], inJourney: true });
   check("…a bare invented integer is caught", !bare.text.includes("4200") && bare.stripped.includes("4200"), bare.text);
 
   // A table row keeps its shape; only the token goes.
-  const rowLine = stripUnverifiedTableFigures("| Total | 9999 |\n| Widget | 1,250.75 |", { tables: [TABLE] });
+  const rowLine = stripUnverifiedTableFigures("| Total | 9999 |\n| Widget | 1,250.75 |", { tables: [TABLE], inJourney: true });
   check(
     "…a structured line keeps its shape and carries the placeholder",
     rowLine.text === `| Total | ${DATA_SHEET_UNVERIFIED_CELL} |\n| Widget | 1,250.75 |`,
@@ -135,6 +136,7 @@ async function main() {
   // ── The calculator blesses its own working ──────────────────────────────
   const calcOk = stripUnverifiedTableFigures("Added together, the total comes to 2,092.75.", {
     tables: [TABLE],
+    inJourney: true,
     calcTexts: ["1,250.75 + 842 = 2,092.75. 2092.75"],
   });
   check("a calculate result vouches for its figures", calcOk.stripped.length === 0 && calcOk.text.includes("2,092.75"), calcOk.text);
@@ -142,6 +144,7 @@ async function main() {
   // The person's own words are evidence (journey-guards parity).
   const ownerWords = stripUnverifiedTableFigures("Yes — the 45-day term is in there.", {
     tables: [TABLE],
+    inJourney: true,
     ownerText: "can you check the 45-day term against the sheet?",
   });
   check("the owner's own figures are evidence", ownerWords.stripped.length === 0, ownerWords.text);
@@ -151,8 +154,71 @@ async function main() {
   check("the guard is inert when no table was read", inert.text === "The rent is $2,400 a month." && inert.stripped.length === 0, inert.text);
 
   // List-shaped tokens are not numbers and never judged.
-  const listy = stripUnverifiedTableFigures("Pick options 1,2,3 from the list.", { tables: [TABLE] });
+  const listy = stripUnverifiedTableFigures("Pick options 1,2,3 from the list.", { tables: [TABLE], inJourney: true });
   check("a list-shaped token is not judged", listy.text === "Pick options 1,2,3 from the list." && listy.stripped.length === 0, listy.text);
+
+  // ── Review 15463 — the three holds, pinned ──────────────────────────────
+  //
+  // HOLD 1: a pasted table is intake. It arms the guard on its own (it never
+  // calls read_table), its cells vouch, and an invented total over a paste is
+  // stripped. The reviewer's probe shape, all four paste forms:
+  const PASTE_TAB = "Item\tAmount\nWidget\t100\nGadget\t250\nwhat is the total?";
+  const pastedTab = parsePastedTables(PASTE_TAB);
+  check("HOLD 1: a tab-delimited paste parses into cells", pastedTab.length === 1 && pastedTab[0].rowCount === 2, JSON.stringify(pastedTab));
+  const h1 = stripUnverifiedTableFigures("Together they come to 999.", { ownerText: PASTE_TAB });
+  check("HOLD 1: the invented total over a paste is stripped", h1.stripped.includes("999") && !h1.text.includes("999"), h1.text);
+  const h1b = stripUnverifiedTableFigures("Widget is 100 and Gadget is 250.", { ownerText: PASTE_TAB });
+  check("HOLD 1: the quoted pasted cells survive", h1b.text === "Widget is 100 and Gadget is 250." && h1b.stripped.length === 0, h1b.text);
+  const PASTE_SLASH = "Item Amount / Widget 100 / Gadget 250 / what is the total?";
+  const pastedSlash = parsePastedTables(PASTE_SLASH);
+  check("…the one-line slash form parses too", pastedSlash.length === 1 && pastedSlash[0].rowCount === 2, JSON.stringify(pastedSlash));
+  const h1c = stripUnverifiedTableFigures("Together they come to 999.", { ownerText: PASTE_SLASH });
+  check("…and arms the guard the same way", h1c.stripped.includes("999"), h1c.text);
+  const PASTE_PIPE = "| Item | Amount |\n| --- | --- |\n| Widget | 100 |\n| Gadget | 250 |";
+  const pastedPipe = parsePastedTables(PASTE_PIPE);
+  check("…a markdown pipe table, alignment row dropped", pastedPipe.length === 1 && pastedPipe[0].rowCount === 2 && pastedPipe[0].headers.join(",") === "Item,Amount", JSON.stringify(pastedPipe));
+  const PASTE_COMMA = "Item,Amount\nWidget,100\nGadget,250";
+  check("…a comma-delimited paste parses", parsePastedTables(PASTE_COMMA).length === 1 && parsePastedTables(PASTE_COMMA)[0].rowCount === 2, JSON.stringify(parsePastedTables(PASTE_COMMA)));
+  // Negative control: prose never parses as a table, so it never arms.
+  check("…prose never parses as a table", parsePastedTables("The rent is 2400 and the utilities are 800.\nThanks!\nSee attached.").length === 0);
+  const h1d = stripUnverifiedTableFigures("The rent is 2400.", { ownerText: "The rent is 2400 and the utilities are 800.\nThanks!" });
+  check("…so an ordinary chat turn stays untouched", h1d.text === "The rent is 2400." && h1d.stripped.length === 0, h1d.text);
+
+  // HOLD 2: an ordered-list marker is structure, never a figure. The marker
+  // survives even when its number is not in the table; a figure INSIDE the
+  // item is still judged.
+  const h2 = stripUnverifiedTableFigures("1. Widget is 1,250.75.\n2. Gadget is 842.", { tables: [TABLE], inJourney: true });
+  check("HOLD 2: list markers are structure, never figures", h2.text === "1. Widget is 1,250.75.\n2. Gadget is 842." && h2.stripped.length === 0, h2.text);
+  const h2b = stripUnverifiedTableFigures("3. The total is 9,999.99.", { tables: [TABLE], inJourney: true });
+  check("…while a figure inside the item is still caught", h2b.text === "3. The total is " + DATA_SHEET_UNVERIFIED_CELL + "." && h2b.stripped.includes("9,999.99"), h2b.text);
+  const h2c = stripUnverifiedTableFigures("2) Gadget is 842.", { tables: [TABLE], inJourney: true });
+  check("…paren markers too", h2c.text === "2) Gadget is 842." && h2c.stripped.length === 0, h2c.text);
+
+  // HOLD 3: the guard belongs to the journey. A read_table payload arms it
+  // ONLY on a data-sheet journey turn; an unrelated turn that read a table is
+  // untouched. And a figure carried from the owner's earlier words is vouched
+  // (journey-guards parity — the person's words are always evidence).
+  const h3 = stripUnverifiedTableFigures("Your plan includes 5 agents and 3 boards.", { tables: [TABLE] });
+  check("HOLD 3: a non-journey turn that read a table is untouched", h3.text === "Your plan includes 5 agents and 3 boards." && h3.stripped.length === 0, h3.text);
+  const h3b = stripUnverifiedTableFigures("Your plan includes 5 agents and 3 boards.", { tables: [TABLE], inJourney: true });
+  check("…inside the journey the same reply is guarded", h3b.stripped.includes("5") && h3b.stripped.includes("3"), h3b.text);
+  const h3c = stripUnverifiedTableFigures("As I said before, the rent is 2400.", {
+    tables: [TABLE],
+    inJourney: true,
+    historyOwnerText: "my rent is 2400 a month, ok?",
+  });
+  check("…a figure the owner stated earlier vouches", h3c.stripped.length === 0 && h3c.text.includes("2400"), h3c.text);
+
+  // Smaller fixes from the same review, pinned with them:
+  const yr = stripUnverifiedTableFigures("The total is 2042. Founded in 1999.", { tables: [TABLE], inJourney: true });
+  check("a bare 20xx is judged, a cued year is not", yr.stripped.includes("2042") && !yr.stripped.includes("1999"), yr.text);
+  const ix = stripUnverifiedTableFigures("Item 9999 is not in the file.", { tables: [TABLE], inJourney: true });
+  check("'item 9999' is a value, not an index", ix.stripped.includes("9999"), ix.text);
+  const NEG: TablePayload = { headers: ["Item", "Adjustment"], rows: [["Refund", "-40"]], rowCount: 1 };
+  const neg1 = stripUnverifiedTableFigures("The refund is 40.", { tables: [NEG], inJourney: true });
+  check("a negative cell does not vouch for its absolute value", neg1.stripped.includes("40") && !neg1.text.includes("40"), neg1.text);
+  const neg2 = stripUnverifiedTableFigures("The refund is -40.", { tables: [NEG], inJourney: true });
+  check("…the signed figure itself does", neg2.stripped.length === 0 && neg2.text.includes("-40"), neg2.text);
 
   // ── FIXTURE C: render_sheet built from the SAME parsed rows ─────────────
   const csv = new TextEncoder().encode("Item,Amount\nWidget,\"1,250.75\"\nGadget,842\n");
@@ -219,6 +285,7 @@ async function main() {
   // DID read its own table, it is stripped exactly like an invented one.
   const mixed = stripUnverifiedTableFigures("Your file says 842. The other account's sheet says 77,777.", {
     tables: [TABLE],
+    inJourney: true,
   });
   check(
     "…so another account's figures cannot ride the turn",

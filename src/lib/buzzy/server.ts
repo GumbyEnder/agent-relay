@@ -173,7 +173,7 @@ import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration
 import { asksToOpenItem, openItem } from "./openItem";
 import { asksToSearchWork, searchMyWork } from "./searchWork";
 import { asksToReadTable, readTable } from "./tableRead";
-import { stripUnverifiedTableFigures, type TablePayload } from "./dataSheet";
+import { parsePastedTables, stripUnverifiedTableFigures, type TablePayload } from "./dataSheet";
 import {
   asksToManageSchedule,
   manageSchedule,
@@ -871,6 +871,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let handoverJob = false;
   let quoteJob = false;
   let meetingJob = false;
+  // CR-46 review 15463 (hold 3): the figure guard is scoped to THIS journey. A
+  // read_table payload only arms stripUnverifiedTableFigures when the turn is a
+  // data-sheet journey turn — an unrelated turn that happened to read a table
+  // must not have its figures rewritten.
+  let dataSheetJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -899,6 +904,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     handoverJob = journey === "team-handover";
     quoteJob = journey === "quote-comparison";
     meetingJob = journey === "meeting-capture";
+    dataSheetJob = journey === "data-sheet";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -4721,18 +4727,34 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     });
   }
   // ── CR-46 (#600): a data-sheet answer quotes the table or the calculator ──
-  // Armed only when this turn actually READ a table: every figure in the reply
-  // must be in one of those read_table payloads or be a calculate result (plus
-  // the person's own figures — their words are always evidence). An unevidenced
-  // figure is stripped at sentence level; the rest of the reply stands. Runs on
+  // Arming, revised by review 15463:
+  //   - a table PARSED from the owner's message THIS turn arms the guard on its
+  //     own (hold 1): pasting is the journey's other intake door and never
+  //     calls read_table, so without this an invented total walked through;
+  //   - a read_table payload arms it ONLY on a data-sheet journey turn
+  //     (hold 3): an unrelated turn that read a table for some other reason
+  //     leaves its reply untouched;
+  // Every figure in the reply must then be in a parsed cell (read OR pasted,
+  // this turn OR earlier in the conversation — the person's earlier words and
+  // tables are evidence too), a calculate result, or their own mouth. An
+  // unevidenced figure is stripped at sentence level; the rest stands. Runs on
   // BOTH surfaces on purpose: the live-figure guards above are text-only because
   // naming a citation aloud is meaningless, but a wrong number spoken is still a
   // wrong number, and the voice lane reads this settled text anyway.
-  if (tablePayloads.length) {
+  const pastedTables = parsePastedTables(message);
+  if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
+    // Earlier owner messages are evidence, neverarming: a figure they stated
+    // before (in words or in a pasted table) is theirs to quote, and a table
+    // they pasted earlier vouches for its cells on later turns of the journey.
+    const historyUserMessages = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
     const guarded = stripUnverifiedTableFigures(cleanReply, {
       tables: tablePayloads,
+      pastedTables,
+      historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
       calcTexts: calcResultTexts,
       ownerText: message,
+      historyOwnerText: historyUserMessages.join("\n"),
+      inJourney: dataSheetJob,
     });
     if (guarded.text !== cleanReply) {
       console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
