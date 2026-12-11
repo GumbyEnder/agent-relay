@@ -389,6 +389,62 @@ console.log("\nA picture put on the board");
 const turnLooks = (sql: Parameters<typeof V.lookAtPictures>[0], user: string, picks: Parameters<typeof V.lookAtPictures>[2], about: boolean, net: ReturnType<typeof fakeFetch>) =>
   V.lookAtPictures(sql, user, picks, { budgetMs: V.lookBudgetMs({ voice: false }), waitFor: (p) => V.waitsForLook(user, p, { aboutAPicture: about }), fetchImpl: net.f });
 
+ok("BZ045: an overlapping unrelated turn gets only the quick wait for a shared pending look", async () => {
+  const user = "bz045";
+  const pick = { id: 211, why: "on the board" as const };
+  const db = fakeSql([{ id: pick.id, user, type: "image/png", body: PNG }]);
+  let release!: () => void;
+  const pending = new Promise<void>((r) => { release = r; });
+  let began!: () => void;
+  const started = new Promise<void>((r) => { began = r; });
+  let calls = 0;
+  const net = { calls: [], f: async () => {
+    calls++;
+    began();
+    await pending;
+    return new Response(JSON.stringify(says("A purple bicycle.").json), { status: 200 });
+  } };
+  let firstFinished = false;
+  const first = turnLooks(db.sql, user, [pick], false, net).then((r) => { firstFinished = true; return r; });
+  await started; // Start the second turn before the first one's budget expires.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    truthy(!V.lookFailedRecently(user, pick.id), "the first look has not timed out or failed");
+    truthy(V.waitsForLook("another-user", pick, { aboutAPicture: false }), "pending looks are scoped to their owner");
+    truthy(V.waitsForLook(user, { ...pick, id: 212 }, { aboutAPicture: false }), "a different new picture is still waited for");
+    truthy(V.waitsForLook(user, pick, { aboutAPicture: true }), "a turn about the picture still waits");
+    const second = await Promise.race([
+      turnLooks(db.sql, user, [pick], false, net),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("overlapping turn waited beyond the quick look window")), 2500); }),
+    ]);
+    eq([second.looks.length, second.late, second.failed.length], [0, 1, 0], "the shared look is still in progress:");
+    truthy(!firstFinished, "the original turn keeps waiting for its first look");
+    truthy(!V.lookFailedRecently(user, pick.id), "a quick wait does not mark the shared look as failed");
+  } finally {
+    if (timer) clearTimeout(timer);
+    release();
+    await first;
+  }
+  const original = await first;
+  eq([original.looks[0]?.note, original.late, calls], ["A purple bicycle.", 0, 1], "one provider call, original turn sees the result:");
+  const cached = await turnLooks(db.sql, user, [pick], false, net);
+  eq([cached.looks[0]?.note, cached.looks[0]?.cached, calls], ["A purple bicycle.", true, 1], "the next turn reads the saved result:");
+});
+
+ok("BZ045: an overlapping turn about the picture still waits for the shared look", async () => {
+  const user = "bz045-about";
+  const pick = { id: 213, why: "on the board" as const };
+  const db = fakeSql([{ id: pick.id, user, type: "image/png", body: PNG }]);
+  const net = fakeFetch(() => ({ ...says("A yellow canoe."), delayMs: 1500 }));
+  // The first call starts synchronously; the second shares its look, but explicitly needs it.
+  const [first, second] = await Promise.all([
+    turnLooks(db.sql, user, [pick], false, net),
+    turnLooks(db.sql, user, [pick], true, net),
+  ]);
+  eq([first.looks[0]?.note, second.looks[0]?.note, second.late, net.calls.length],
+    ["A yellow canoe.", "A yellow canoe.", 0, 1], "both see the shared result, sent once:");
+});
+
 ok("a turn waits for the pictures on the board, whatever the words; a turn about a picture waits for all of them", () => {
   for (const why of ["on the board", "in view", "connected", "pointed"] as const) {
     truthy(V.waitsForLook("w1", { id: 1, why }, { aboutAPicture: false }), `"${why}", words not about a picture`);

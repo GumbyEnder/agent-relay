@@ -390,12 +390,12 @@ export function lookFailedRecently(userId: string, id: number, now: number = Dat
  * the turn right after one lands knows what it shows, whatever the words ("what do you see?",
  * "what's on my board?"). A picture already looked at costs no wait (its description is kept
  * and read back at once), so this only ever waits for one new to BeeZilla. Not waited for on
- * such a turn: pictures only from earlier in the conversation, and a board picture whose last
- * look failed in the last ten minutes.
+ * such a turn: pictures only from earlier in the conversation, a board picture already being
+ * looked at by another turn, and one whose last look failed in the last ten minutes.
  */
 export function waitsForLook(userId: string, p: Pick<LookPick, "id" | "why">, o: { aboutAPicture: boolean }): boolean {
   if (o.aboutAPicture) return true;
-  return ON_THE_BOARD.has(p.why) && !lookFailedRecently(userId, p.id);
+  return ON_THE_BOARD.has(p.why) && !inFlight.has(`${userId}:${p.id}`) && !lookFailedRecently(userId, p.id);
 }
 
 // Wait for `p`, but no longer than `ms` (the timer is cleared when `p` comes first).
