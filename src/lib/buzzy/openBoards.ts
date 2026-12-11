@@ -806,11 +806,13 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
       for (const ch of offer.improved) {
         const c = byId.get(ch.id);
         if (!c) continue;                       // the owner removed it since: not brought back
+        // A note in the shared copy may now be an instruction on the owner's board.
+        const instruction = INSTRUCTION_KINDS.has(String(c.kind ?? "note"));
         const nowText = { title: String(c.title ?? ""), body: String(c.body ?? ""), url: outsideLink(c.url) };
         const ownFile = OWN_FILE.exec(clip(c.url, 2048).trim());
         const currentFile = ownFile ? Number(ownFile[1]) : undefined;
         const file = await fetchFile(ch.after.file);
-        const unchanged = nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
+        const unchanged = !instruction && nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
           && await sameStoredFile(sql, userId, currentFile, r.from_user_id, ch.before.file);
         if (unchanged) {
           c.title = ch.after.title;
@@ -819,8 +821,8 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
           if (file !== undefined) { c.url = `/api/buzzy/assets/${file}`; if (ch.after.type) c.contentType = ch.after.type; }
           improved++;
         } else {
-          // The owner changed this card since: theirs stays, the suggestion goes beside it.
-          const card = boardCardOf({ ...ch.after, id: fresh(ch.id + "_s"), kind: String(c.kind ?? "note"), x: Number(c.x ?? 0) + 40, y: Number(c.y ?? 0) + 40, title: clip(`${ch.after.title || ch.before.title} (suggested by ${from})`, 200) } as OpenCard, file);
+          // Theirs stays; an instruction's suggestion is only a note to read.
+          const card = boardCardOf({ ...ch.after, id: fresh(ch.id + "_s"), kind: instruction ? "note" : String(c.kind ?? "note"), x: Number(c.x ?? 0) + 40, y: Number(c.y ?? 0) + 40, title: clip(`${ch.after.title || ch.before.title} (suggested by ${from})`, 200) } as OpenCard, file);
           cards.push(card);
           byId.set(String(card.id), card);
           added++;
