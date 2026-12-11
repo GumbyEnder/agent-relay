@@ -111,7 +111,7 @@ export function selfSignedCertificate({
 }
 
 export function certificateSigningRequest({ privateKey, publicKey, dnsNames = [], ipAddresses = [] }) {
-  const attr = sequence(oid("1.2.840.113549.1.9.14"), set(sequence(san(dnsNames, ipAddresses))));
+  const attr = sequence(oid("1.2.840.113549.1.9.14"), set(sequence(san(dnsNames, ipAddresses, true))));
   const info = sequence(integer(0n), name(), publicKey.export({ type: "spki", format: "der" }),
     context(0, attr, { constructed: true })); // Attributes is an implicitly tagged SET OF.
   return sequence(info, algorithm(), bitString(sign("sha256", info, privateKey)));

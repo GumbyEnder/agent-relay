@@ -15,8 +15,8 @@ a shell around the **same local runtime**, not a second product.
 1. On a fresh AlmaLinux 9 or 10 server, x86_64 or aarch64, **one command** installs BeeZilla
    as a system service that starts on boot:
    `curl -fsSL <install.sh> | sudo bash` — or `sudo dnf install ./beezilla-<v>-1.<arch>.rpm`.
-2. The install prints **one link and a one-time setup code**. Opening the link from another
-   computer's browser lets the owner choose a password, then lands on Talk.
+2. The install prints a setup link. `sudo beezilla setup` shows the one-time code. Opening
+   the setup link from another computer lets the owner choose a password, then lands on Talk.
 3. Everything the Windows app 0.3.7 does works from that browser: chat (own key or a
    connected BeeZilla account), voice (over HTTPS), files and Library, Studio/music,
    Sketch/art, board, recipes, memory, experts, Settings (keys), update notice, logs.
@@ -100,10 +100,12 @@ serving a real (non-self-signed) certificate.
 
 - **Setup code**: generated at first start when no owner exists, 10 characters from a
   31-symbol alphabet (≈49 bits), shown as `XXXXX-XXXXX`, valid 24 h, rate-limited, single
-  use. Written to the journal and to `/var/lib/beezilla/gateway/setup-code` (0600);
+  use. Kept in `/var/lib/beezilla/gateway/` (0700), with the code file at 0600;
   `sudo beezilla setup` prints the link and code (and makes a new code if expired).
-  The printed link carries the code in the URL fragment (`/_bz/setup#code=…`): one click
-  fills it in, and a fragment never reaches a request line, a proxy log or a Referer.
+  The CLI can put the code in the link's URL fragment (`/_bz/setup#code=…`). The fragment
+  fills in the code without reaching a request line, proxy log or Referer. Service journals
+  show setup links without the code. Containers (`BZ_CONTAINER=1`) display the complete
+  link on their admin console.
   This closes the "first visitor takes over the server" hole — Portainer shipped exactly
   that fix (a setup token) in its 2026-07-02 advisory after unclaimed instances were taken
   over through their first-run page.
@@ -114,9 +116,10 @@ serving a real (non-self-signed) certificate.
 - **Sessions**: 256-bit random ids, stored hashed; idle expiry 14 days, absolute 30 days;
   rotated at sign-in; all ended when the password changes. `sudo beezilla password` resets
   the password from the shell and ends every session.
-- **Throttling**: per-IP exponential delay after failures, a global cap per minute, and a
-  journal line per failure in a fail2ban-friendly format
-  (`beezilla-gateway: sign-in failed for <ip>`). No hard lockout of the owner.
+- **Throttling**: per-IP exponential delay after failures (IPv6 grouped by /64), a global
+  cap per minute for guests, and a fail2ban-compatible journal line
+  (`beezilla-gateway: sign-in failed for <ip>`). Remembered devices have their own
+  counters and a signed one-year cookie to retain access during a guest flood.
 - **Audit log**: sign-ins, sign-outs, password changes, setup, key changes, account
   connect/disconnect → `/var/lib/beezilla/gateway/audit.log` (JSON lines) and the journal.
 
@@ -124,9 +127,10 @@ serving a real (non-self-signed) certificate.
 
 `desktop/settings.mjs` takes a `cipher`. On Linux it is AES-256-GCM with a 32-byte key in
 `/etc/beezilla/secret.key` (root:beezilla 0640, made at install). The key lives outside the
-data directory, so a copy of `/var/lib/beezilla` alone does not reveal API keys. If the key
-file is missing the store falls back to 0600 plaintext and says so (as Windows does when
-`safeStorage` is unavailable).
+data directory on system installs. In containers, BeeZilla creates a 0600 key under the
+gateway state directory when the configured key file is absent. Settings reports an
+unusable key and refuses new saves. An operator can explicitly allow 0600 plaintext
+with `BZ_ALLOW_PLAINTEXT_KEYS=1`.
 
 ### Account connect (headless)
 
@@ -165,7 +169,7 @@ normal way in. Modes (`BZ_TLS`):
 |---|---|---|
 | `self-signed` (**default**) | fresh install, any network | HTTPS on `BZ_LISTEN` (default `:7331`) with a certificate the server makes for itself (ECDSA P-256, all host addresses as names). The browser warns once; the setup output prints the certificate's SHA-256 fingerprint so the owner can check it. |
 | `letsencrypt` | the server has a public address and ports 80/443 are free | Built-in ACME client. For a domain (`BZ_PUBLIC_HOSTS`), or for the bare public IP: Let's Encrypt has issued publicly trusted IP-address certificates since 2026-01-15 through its 160-hour `shortlived` profile, so a VPS gets a padlock with no domain at all. Listens on :443, answers challenges and redirects on :80, renews unattended at a third of the remaining lifetime (Let's Encrypt shortens default lifetimes to 64 days on 2027-02-10 and 45 days on 2028-02-16, so renewal must never need a person). |
-| `proxy` | the server already runs Apache/nginx/Caddy (cPanel, Plesk, CloudPanel…) | Plain HTTP on 127.0.0.1 only; `X-Forwarded-*` trusted from loopback only. `beezilla tls proxy` prints ready snippets for Caddy, nginx and Apache (cPanel userdata include) with SSE buffering off, and the SELinux switch nginx/Apache need (`setsebool -P httpd_can_network_connect 1`). |
+| `proxy` | the server already runs Apache/nginx/Caddy (cPanel, Plesk, CloudPanel…) | Plain HTTP on loopback. `beezilla tls proxy` generates a shared secret and prints Caddy, nginx and Apache snippets that set `X-BeeZilla-Proxy` for trusted forwarded headers and disable SSE buffering. It also prints the SELinux switch nginx and Apache need (`setsebool -P httpd_can_network_connect 1`). |
 | `files` | certificates managed elsewhere (certbot, a company CA) | Reads `BZ_TLS_CERT` / `BZ_TLS_KEY`, reloads when they change. |
 | `off` | testing | Plain HTTP; refused on non-loopback addresses unless `BZ_ALLOW_PLAIN_HTTP=1`, and the pages then say the microphone will not work. |
 

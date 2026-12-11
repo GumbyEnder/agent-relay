@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -160,7 +160,9 @@ function fakeFetch(serve) {
 
 async function fixture(t) {
   // Keep the checkout and /tmp free of test artifacts after each case.
-  const root = mkdtempSync(join(scripts, ".linux-publish-test-"));
+  const cache = join(scripts, "../linux/.cache");
+  mkdirSync(cache, { recursive: true });
+  const root = mkdtempSync(join(cache, "test-publish-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const dist = join(root, "dist-linux");
@@ -168,7 +170,9 @@ async function fixture(t) {
   const runner = join(root, "linux/release.mjs");
   copyFileSync(join(scripts, "../linux/release.mjs"), runner);
   for (const [name, fn] of [["git", fakeGit], ["gh", fakeGh]]) {
-    writeFileSync(join(bin, name), `#!${process.execPath}\n(${fn.toString()})();\n`, { mode: 0o755 });
+    // A Node path containing spaces cannot be the interpreter in a shebang.
+    writeFileSync(join(bin, name + ".cjs"), "(" + fn.toString() + ")();\n");
+    writeFileSync(join(bin, name), '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_BIN/' + name + '.cjs" "$@"\n', { mode: 0o755 });
   }
   json(join(root, "desktop/package.json"), { version });
   const log = join(root, "gh.jsonl");
@@ -239,6 +243,7 @@ async function fixture(t) {
         timeout: 15_000,
         env: {
           PATH: `${bin}:/usr/bin:/bin`,
+          FIXTURE_NODE: process.execPath, FIXTURE_BIN: bin,
           BZ_LINUX_FEED_URL: feed,
           BZ_LINUX_VERIFY_TIMEOUT_MS: String(timeout),
           FAKE_DIRTY: dirty,
@@ -425,7 +430,7 @@ test("the installer downloads a pinned package from the archived release", async
   const f = await fixture(t);
   const source = readFileSync(join(scripts, "../linux/install.sh"), "utf8");
   // Exercise the download and checksum logic without invoking systemd or a package manager.
-  const start = source.indexOf("download() {");
+  const start = source.indexOf("check_download_url() {");
   const end = source.indexOf("\naction=install", start);
   assert.ok(start >= 0 && end > start);
   const script = join(f.root, "pinned-install.sh");
@@ -447,10 +452,110 @@ test("the installer downloads a pinned package from the archived release", async
   const archive = f.feed.replace(/linux-channel$/, tag);
   const result = await exec("sh", [script], {
     cwd: f.root,
-    env: { ...process.env, FEED: f.feed, ARCHIVE: archive, PIN: version, DIST: f.dist },
+    env: { ...process.env, FEED: f.feed, ARCHIVE: archive, PIN: version, DIST: f.dist, BZ_ALLOW_HTTP_FEED: "1" },
   });
   const name = f.files[0].name;
   assert.deepEqual(result.stdout.trim().split("\n"), [
     archive + "/linux.json", archive + "/" + name, "Verified SHA-256 for " + name + ".",
   ]);
+});
+
+function installerFunctions(from, to) {
+  const source = readFileSync(join(scripts, "../linux/install.sh"), "utf8");
+  const start = source.indexOf(from);
+  const end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start);
+  return source.slice(start, end);
+}
+
+async function installerProbe(body, args = [], env = {}) {
+  try {
+    const result = await exec("sh", ["-eu", "-c", 'fail() { printf "%s\\n" "$*" >&2; exit 1; }; ' + body, "fixture", ...args],
+      { env: { ...process.env, BZ_ALLOW_HTTP_FEED: "0", ...env } });
+    return { ...result, code: 0 };
+  } catch (err) {
+    if (typeof err.code !== "number") throw err;
+    return { stdout: err.stdout, stderr: err.stderr, code: err.code };
+  }
+}
+
+function installerScratch(t) {
+  const cache = join(scripts, "../linux/.cache");
+  mkdirSync(cache, { recursive: true });
+  const path = mkdtempSync(join(cache, "test-installer-"));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+
+test("offline installer snapshots readable inputs privately and rejects outside links", async (t) => {
+  const work = installerScratch(t);
+  const source = join(work, "source");
+  const snapshot = join(work, "snapshot");
+  mkdirSync(source);
+  writeFileSync(join(source, "manifest"), "original");
+  symlinkSync("manifest", join(source, "internal-link"));
+  const stage = installerFunctions("validate_tree_links() {", "\nif [ -n \"$offline\" ]; then") + '\nstage_offline "$1" "$2"';
+  const staged = await installerProbe(stage, [source, snapshot]);
+  assert.equal(staged.code, 0, staged.stderr);
+  assert.equal(statSync(snapshot).mode & 0o777, 0o700);
+  writeFileSync(join(source, "manifest"), "changed");
+  assert.equal(readFileSync(join(snapshot, "internal-link"), "utf8"), "original");
+  writeFileSync(join(work, "outside"), "outside");
+  symlinkSync("../outside", join(source, "escaping-link"));
+  const rejected = await installerProbe(stage, [source, join(work, "unsafe")]);
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.stderr, /symbolic link.*input directory/);
+});
+
+test("installer rejects unsafe names and escaping symlinks in tar listings", async (t) => {
+  const work = installerScratch(t);
+  const validate = installerFunctions("validate_tarball() {", "\nread_manifest() {");
+  const check = (list, detail) => installerProbe(
+    // Model GNU tar's escaped output. macOS ships BSD tar.
+    'tar() { case "$*" in *-tvzf*) printf "%s\\n" "$DETAIL";; *) printf "%s\\n" "$LIST";; esac; }; ' +
+    'temp=$1; ' + validate + '\nvalidate_tarball fixture.tar.gz',
+    [work], { LIST: list, DETAIL: detail });
+  const file = "-rw-r--r-- 0/0 4 2026-01-01 00:00 release/share/value";
+  const link = (target) => "lrwxrwxrwx 0/0 0 2026-01-01 00:00 release/bin/value -> " + target;
+  const safe = await check("release/share/value\nrelease/bin/value", file + "\n" + link("../share/value"));
+  assert.equal(safe.code, 0, safe.stderr);
+  for (const [list, detail] of [
+    ["/release/value", file],
+    ["release/../value", file],
+    ["release/bin/value", link("../../outside")],
+    ["release/bin/value", link("/outside")],
+  ]) {
+    const result = await check(list, detail);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /unsafe path, symbolic link, or archive entry/);
+  }
+});
+
+test("installer requires HTTPS and configures bounded downloads and redirects", async () => {
+  const download = installerFunctions("check_download_url() {", "\nvalidate_tarball() {");
+  const fixture = 'curl() { printf "%s\\n" "$@"; }; ' + download + '\ndownload "$1" fixture';
+  const refused = await installerProbe(fixture, ["http://example.invalid/file"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /requires HTTPS/);
+  const secure = await installerProbe(fixture, ["https://example.invalid/file"]);
+  assert.equal(secure.code, 0, secure.stderr);
+  assert.match(secure.stdout, /--proto\n=https\n--proto-redir\n=https\n--max-time\n600\n--max-filesize\n1073741824/);
+  const allowed = await installerProbe(fixture, ["http://example.invalid/file"], { BZ_ALLOW_HTTP_FEED: "1" });
+  assert.equal(allowed.code, 0, allowed.stderr);
+  assert.match(allowed.stdout, /--proto-redir\n=http,https/);
+});
+
+test("the service seals its state and removal reports how to erase retained data and keys", async () => {
+  const packageDir = join(scripts, "../linux/packaging");
+  const unit = readFileSync(join(packageDir, "beezilla.service"), "utf8");
+  assert.match(unit, /^ExecStart=\/usr\/bin\/env BZ_STATE_DIR=\/var\/lib\/beezilla NODE_ENV=production /m);
+  assert.match(unit, /^TasksMax=1024$/m);
+  assert.doesNotMatch(unit, /^MemoryMax=/m);
+  for (const action of ["0", "remove"]) {
+    const { stdout } = await exec("sh", [join(packageDir, "scripts/postremove.sh"), action]);
+    assert.match(stdout, /\/var\/lib\/beezilla \(data\).*\/etc\/beezilla\/secret\.key \(unlocks saved keys\)/);
+    assert.match(stdout, /sudo rm -rf -- \/var\/lib\/beezilla/);
+    assert.match(stdout, /sudo rm -f -- \/etc\/beezilla\/secret\.key/);
+    assert.match(stdout, /sudo userdel beezilla/);
+  }
 });

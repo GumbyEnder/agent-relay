@@ -11,7 +11,7 @@ const knownKinds = new Set(settingsKinds.values());
 
 export function createBridge({
   dataDir, supervisor, cipher, restartRuntime, version, logPaths, log = () => {}, audit = () => {},
-  applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, log }),
+  applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, log }), allowPlaintextKeys = false,
 }) {
   // The desktop handlers still own the saves and their response shape. Starting
   // through the gateway lets it hide the old upstream and supervise the new child.
@@ -55,10 +55,17 @@ export function createBridge({
 
   async function handle(area, action, payload, ctx = {}) {
     if (area === "settings") {
-      if (action === "get") return success(settings.status());
+      if (action === "get") return success({
+        ...settings.status(), keysEncrypted: cipher?.encrypted === true,
+        keysEncryptionReason: cipher?.encrypted ? null : cipher?.reason ?? "the key file is unavailable",
+      });
       if (action === "connect") return fail(CONNECT_UNAVAILABLE);
       const kind = action === "clear" ? payload : settingsKinds.get(action);
       if (!knownKinds.has(kind)) return fail("Choose an inference, search, or music key to change.");
+      if (action !== "clear" && !cipher?.encrypted && !allowPlaintextKeys) {
+        return fail("BeeZilla cannot encrypt keys right now: " + (cipher?.reason ?? "the key file is unavailable")
+          + ". Fix the key file or run sudo beezilla doctor.");
+      }
       if (action !== "clear" && (typeof payload?.key !== "string" || !payload.key.trim())) {
         return fail("Paste the API key before saving.");
       }

@@ -1,10 +1,11 @@
-import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import {
   chmodSync, closeSync, constants, fchmodSync, fchownSync, fstatSync, linkSync,
   lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync,
 } from "node:fs";
 import { isIP } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { clientIpGroup } from "./client-ip.mjs";
 import { promisify } from "node:util";
 
 const MINUTE = 60_000;
@@ -99,45 +100,66 @@ async function verifyHash(password, stored) {
   return timingSafeEqual(hash, await derivePassword(password, salt, [logN, r, p]));
 }
 
+const ownerQueues = new Map();
+
 function createThrottle(now) {
-  // Keep attempts in memory so an attacker cannot cause a persistent lockout,
-  // fill the state directory, or carry a penalty across a service restart.
   const byIp = new Map();
+  const byDevice = new Map();
   const global = [];
   const window = 15 * MINUTE;
-  function expire(at) {
-    while (global.length && global[0] <= at - MINUTE) global.shift();
-    for (const [ip, failures] of byIp) {
-      while (failures.length && failures[0] <= at - window) failures.shift();
-      if (!failures.length) byIp.delete(ip);
-    }
+
+  function recent(failures, at, duration) {
+    while (failures.length && failures[0] <= at - duration) failures.shift();
+    return failures;
+  }
+
+  function identity(ip, deviceId) {
+    return deviceId && (byDevice.get(deviceId)?.total ?? 0) < 10
+      ? { deviceId, failures: byDevice.get(deviceId)?.failures ?? [] }
+      : { ipKey: clientIpGroup(ip), failures: byIp.get(clientIpGroup(ip)) ?? [] };
   }
 
   return {
-    check(ip) {
+    trustsDevice(deviceId) {
+      return Boolean(deviceId && (byDevice.get(deviceId)?.total ?? 0) < 10);
+    },
+    check(ip, deviceId) {
       const at = now();
-      expire(at);
-      const failures = byIp.get(ip) ?? [];
+      const selected = identity(ip, deviceId);
+      const failures = recent(selected.failures, at, window);
+      recent(global, at, MINUTE);
       const delay = failures.length >= 3 ? Math.min(window, 1000 * 2 ** (failures.length - 3)) : 0;
       const ipRetry = delay ? failures.at(-1) + delay - at : 0;
-      const globalRetry = global.length >= 30 ? global[0] + MINUTE - at : 0;
+      const globalRetry = !selected.deviceId && global.length >= 30 ? global[0] + MINUTE - at : 0;
       const retryAfterMs = Math.max(0, ipRetry, globalRetry);
       return { allowed: retryAfterMs === 0, retryAfterMs };
     },
-    record(ip, ok) {
+    record(ip, ok, deviceId) {
       const at = now();
-      expire(at);
+      const selected = identity(ip, deviceId);
       if (ok) {
-        byIp.delete(ip);
+        byIp.delete(clientIpGroup(ip));
+        // A correct password on another device restores trust. Ordinary IP
+        // failures never affect an already trusted device.
+        for (const [id, entry] of byDevice) {
+          if (entry.total >= 10 && id === deviceId) continue;
+          if (id === deviceId || entry.total >= 10) byDevice.delete(id);
+        }
         return;
       }
-      // Concurrent requests that were already admitted can finish after the cap.
-      // Retain the latest 30 timestamps to keep their penalty accurate and bounded.
-      global.push(at);
-      if (global.length > 30) global.shift();
-      const failures = byIp.get(ip) ?? [];
+      const failures = recent(selected.failures, at, window);
       failures.push(at);
-      byIp.set(ip, failures);
+      if (selected.deviceId) {
+        byDevice.set(selected.deviceId, { failures, total: (byDevice.get(selected.deviceId)?.total ?? 0) + 1 });
+        return;
+      }
+      recent(global, at, MINUTE).push(at);
+      if (global.length > 30) global.shift();
+      // Updating insertion order makes the least recently failing address the
+      // first to be evicted and avoids scanning the whole map per request.
+      byIp.delete(selected.ipKey);
+      byIp.set(selected.ipKey, failures);
+      if (byIp.size > 10_000) byIp.delete(byIp.keys().next().value);
     },
   };
 }
@@ -153,6 +175,15 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
   const sessionFile = "sessions.json";
   const setupFile = "setup-code";
   const setupTextFile = "setup-code.txt";
+
+  const queueKey = resolve(stateDir);
+  function serialize(operation) {
+    const task = (ownerQueues.get(queueKey) ?? Promise.resolve()).then(operation);
+    const end = task.catch(() => {});
+    ownerQueues.set(queueKey, end);
+    void end.then(() => { if (ownerQueues.get(queueKey) === end) ownerQueues.delete(queueKey); });
+    return task;
+  }
 
   function secureFile(fd) {
     // The root CLI writes alongside the service. A root-owned 0600 replacement
@@ -262,16 +293,18 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     requireCode(code);
     validatePassword(password);
     const passwordHash = await hashPassword(password);
-    requireCode(code); // The code can expire, be rotated, or be used while scrypt is running.
-    try {
-      writeJson(ownerFile, { passwordHash }, { exclusive: true });
-    } catch (err) {
-      if (err.code === "EEXIST") requireSetup();
-      throw err;
-    }
-    removeSetup();
-    audit("setup-completed", { ip });
-    return issueSession({ ip, userAgent }, passwordHash);
+    return serialize(() => {
+      requireCode(code); // The code can expire, be rotated, or be used while scrypt is running.
+      try {
+        writeJson(ownerFile, { passwordHash }, { exclusive: true });
+      } catch (err) {
+        if (err.code === "EEXIST") requireSetup();
+        throw err;
+      }
+      removeSetup();
+      audit("setup-completed", { ip });
+      return issueSession({ ip, userAgent }, passwordHash);
+    });
   }
 
   async function verifiedPasswordHash(password) {
@@ -296,21 +329,26 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     if (!previous) throw ownerError("invalid_password", "The current owner password is incorrect. Try again.");
     validatePassword(next);
     const passwordHash = await hashPassword(next);
-    if (readOwner()?.passwordHash !== previous) {
-      throw ownerError("password_changed", "The owner password changed while you were updating it. Sign in again and retry.");
-    }
-    updatePassword(passwordHash, "password-changed");
+    return serialize(() => {
+      if (readOwner()?.passwordHash !== previous) {
+        throw ownerError("password_changed", "The owner password changed while you were updating it. Sign in again and retry.");
+      }
+      updatePassword(passwordHash, "password-changed");
+    });
   }
 
   async function resetPassword(next) {
-    // An existing but corrupt owner file must be recoverable through this command.
-    try {
-      if (!hasOwner()) throw ownerError("owner_missing", "Run sudo beezilla setup to create the owner first.");
-    } catch (err) {
-      if (err.code !== "owner_unreadable") throw err;
-    }
     validatePassword(next);
-    updatePassword(await hashPassword(next), "password-reset");
+    const passwordHash = await hashPassword(next);
+    return serialize(() => {
+      // An existing but corrupt owner file must be recoverable through this command.
+      try {
+        if (!hasOwner()) throw ownerError("owner_missing", "Run sudo beezilla setup to create the owner first.");
+      } catch (err) {
+        if (err.code !== "owner_unreadable") throw err;
+      }
+      updatePassword(passwordHash, "password-reset");
+    });
   }
 
   const validateSessions = (value) => isHash(value?.ownerVersion) && isRecord(value.sessions)
@@ -348,21 +386,14 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     return { id, expiresAt: at + 30 * DAY };
   }
 
-  function createSession(details = {}) {
-    const owner = readOwner();
-    if (!owner) throw ownerError("owner_missing", "Set up the owner before starting a session.");
-    return issueSession(details, owner.passwordHash);
-  }
-
   async function signIn({ password, ip, userAgent }) {
-    // The gateway owns throttle checks and sign-in audit events.
-    // Use the exact credential verified, even if the root CLI resets it while
-    // a sign-in is finishing. A session issued from the old hash stays revoked.
     const passwordHash = await verifiedPasswordHash(password);
-    return passwordHash ? issueSession({ ip, userAgent }, passwordHash) : null;
+    if (!passwordHash) return null;
+    return serialize(() => readOwner()?.passwordHash === passwordHash
+      ? issueSession({ ip, userAgent }, passwordHash) : null);
   }
 
-  function verifySession(id) {
+  const verifySession = (id) => serialize(() => {
     if (!isSessionId(id)) return null;
     const owner = readOwner();
     if (!owner) return null;
@@ -375,9 +406,9 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
       writeJson(sessionFile, current);
     }
     return { ...sessionDetails(session), expiresAt: session.createdAt + 30 * DAY };
-  }
+  });
 
-  function endSession(id) {
+  const endSession = (id) => serialize(() => {
     if (!isSessionId(id)) return;
     const owner = readOwner();
     if (!owner) return;
@@ -386,20 +417,60 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
     if (!Object.hasOwn(current.sessions, hash)) return;
     delete current.sessions[hash];
     writeJson(sessionFile, current);
-  }
+  });
 
-  function endAllSessions() {
+  const endAllSessions = () => serialize(() => {
     const owner = readOwner();
     if (owner) writeJson(sessionFile, { ownerVersion: sha256(owner.passwordHash), sessions: {} });
-  }
+  });
 
-  function listSessions() {
+  const listSessions = () => serialize(() => {
     const owner = readOwner();
     if (!owner) return [];
     const at = now();
     return Object.values(readSessions(owner.passwordHash).sessions)
       .filter((session) => sessionActive(session, at)).map(sessionDetails);
+  });
+
+  let deviceKey;
+  function deviceMac(value) {
+    if (!deviceKey) {
+      const file = "device.key";
+      try {
+        deviceKey = readFileSync(path(file));
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+        try { writeAtomic(file, randomBytes(32), { exclusive: true }); }
+        catch (writeError) { if (writeError.code !== "EEXIST") throw writeError; }
+        deviceKey = readFileSync(path(file));
+      }
+      if (deviceKey.length !== 32) {
+        deviceKey = undefined;
+        throw new Error("BeeZilla could not read the device cookie key.");
+      }
+    }
+    return createHmac("sha256", deviceKey).update(value).digest();
   }
+
+  const devices = {
+    verify(cookie) {
+      const format = /^([\w-]{43})\.(\d{1,16})\.([\w-]{43})$/.exec(cookie);
+      if (!format || Number(format[2]) <= now()) return null;
+      try {
+        const signature = Buffer.from(format[3], "base64url");
+        return timingSafeEqual(signature, deviceMac(format[1] + "." + format[2])) ? format[1] : null;
+      } catch { return null; }
+    },
+    issue(id = randomBytes(32).toString("base64url")) {
+      const value = id + "." + (now() + 365 * DAY);
+      try { return value + "." + deviceMac(value).toString("base64url"); }
+      catch {
+        // A missing device cookie must not prevent an otherwise valid login.
+        log("BeeZilla could not remember this device. Check the gateway state directory.");
+        return null;
+      }
+    },
+  };
 
   function audit(event, fields = {}) {
     // Event names are fixed labels from the gateway. Admit only known metadata
@@ -441,7 +512,7 @@ export function createOwnerStore({ stateDir, now = () => Date.now(), log = () =>
 
   return {
     hasOwner, ensureSetupCode, checkSetupCode, completeSetup, verifyPassword, signIn,
-    changePassword, resetPassword, createSession, verifySession, endSession, endAllSessions,
-    listSessions, throttle: createThrottle(now), audit,
+    changePassword, resetPassword, verifySession, endSession, endAllSessions,
+    listSessions, devices, throttle: createThrottle(now), audit,
   };
 }

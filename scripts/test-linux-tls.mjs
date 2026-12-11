@@ -14,7 +14,7 @@ import { createAcme } from "../linux/gateway/acme.mjs";
 import { certificateSigningRequest, integer, ipBytes, oid, selfSignedCertificate, time } from "../linux/gateway/der.mjs";
 import { redactRuntimeLine, waitForRuntimeExit } from "../linux/gateway/runtime-process.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
-import { createTls } from "../linux/gateway/tls.mjs";
+import { certificateIdentifiers, createTls } from "../linux/gateway/tls.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(root, "linux/.cache");
@@ -289,6 +289,7 @@ async function acmeChecks() {
     console.log("INFO  ACME uses Pebble " + pebbleVersion + " with local DNS and real HTTP-01 validation");
     const { directoryUrl } = pebble;
     let validationDetail;
+    let orders = 0;
     let retryFrom;
     let retriedWithFreshNonce = false;
     async function fetcher(url, options) {
@@ -306,6 +307,7 @@ async function acmeChecks() {
         assert.ok(Date.now() - retryFrom.at >= 1000);
         retriedWithFreshNonce = true;
       }
+      if (new URL(url).pathname === "/order-plz") orders++;
       const response = await pebble.fetch(url, options);
       if (new URL(url).pathname.startsWith("/authZ/")) {
         const auth = await response.clone().json();
@@ -313,14 +315,16 @@ async function acmeChecks() {
       }
       return response;
     }
-    let at = Date.now();
+    let at = Date.now() - 60_000;
     const logs = [];
     const dnsName = "bee.example.test";
-    const controller = createTls({
-      mode: "letsencrypt", stateDir: join(scratch, "acme-dns"), listen: LOOPBACK,
-      hosts: [dnsName], ips: [], acme: { directoryUrl, fetch: fetcher, profile: "default" },
-      now: () => at, log: (message) => logs.push(message),
-    });
+    const stateDir = join(scratch, "acme-dns");
+    const options = {
+      mode: "letsencrypt", stateDir, listen: LOOPBACK, hosts: [dnsName], ips: [],
+      acme: { directoryUrl, fetch: fetcher, profile: "default" },
+      now: () => at, wallNow: () => Date.now() - 60_000, log: (message) => logs.push(message),
+    };
+    const controller = createTls(options);
     controllers.push(controller);
     active = controller;
     function expireWithinThird(cert) {
@@ -342,6 +346,11 @@ async function acmeChecks() {
         assert.notEqual(controller.fingerprint(), old);
         const leaf = new X509Certificate(controller.options().cert);
         assert.ok(leaf.checkHost(dnsName));
+        assert.ok(leaf.validFromDate.getTime() > at);
+        const cached = createTls(options);
+        assert.equal(cached.fingerprint(), controller.fingerprint());
+        assert.equal(cached.hsts(), true);
+        cached.close();
         assert.equal(leaf.validToDate - leaf.validFromDate, 90 * DAY - 1000);
         const agent = new Agent({ rejectUnauthorized: false });
         try {
@@ -402,8 +411,45 @@ async function acmeChecks() {
       at += HOUR;
       await controller.refresh();
       assert.ok(challengeRequests > failedRequests);
-      assert.equal(controller.retryAt(), at + 2 * HOUR);
+      assert.equal(controller.retryAt(), at + 6 * HOUR);
       assert.equal(controller.fingerprint(), replacement);
+      at += 6 * HOUR;
+      await controller.refresh();
+      assert.equal(controller.retryAt(), at + DAY);
+      at = new X509Certificate(controller.options().cert).validToDate.getTime() + 1000;
+      await controller.refresh();
+      assert.equal(controller.selfSigned(), true);
+      assert.equal(controller.hsts(), false);
+      assert.ok(logs.some((line) => line.includes("trusted certificate expired")));
+    });
+
+    await check("ACME retries local save and swap failures without reordering the issued certificate", async () => {
+      failChallenge = false;
+      at = Date.now();
+      const localState = join(scratch, "acme-save-retry");
+      const second = createTls({ ...options, stateDir: localState, hosts: ["save.example.test"] });
+      controllers.push(second);
+      active = second;
+      const blocked = join(localState, "tls/acme.pem");
+      mkdirSync(blocked);
+      let failSwap = true;
+      const before = orders;
+      second.start(() => { if (failSwap) throw new Error("Fixture swap failure."); });
+      await second.refresh();
+      assert.equal(orders, before + 1);
+      assert.match(second.notice(), /retry the local step/);
+      assert.equal(second.selfSigned(), true);
+      rmSync(blocked, { recursive: true });
+      at += HOUR;
+      await second.refresh();
+      assert.equal(orders, before + 1);
+      assert.equal(second.retryAt(), at + 6 * HOUR);
+      failSwap = false;
+      at += 6 * HOUR;
+      await second.refresh();
+      assert.equal(orders, before + 1);
+      assert.equal(second.hsts(), true);
+      assert.equal(second.notice(), undefined);
     });
   } finally {
     controllers.forEach((controller) => controller.close());
@@ -449,8 +495,9 @@ try {
     assert.equal(attrs.tag, 0xa0);
     const [attribute, values] = attrs.children()[0].children();
     assert.deepEqual(attribute.encoded, oid("1.2.840.113549.1.9.14"));
-    const [id, octet] = values.children()[0].children()[0].children();
+    const [id, critical, octet] = values.children()[0].children()[0].children();
     assert.deepEqual(id.encoded, oid("2.5.29.17"));
+    assert.deepEqual(critical.encoded, Buffer.of(1, 1, 255));
     const [dns, ip] = element(octet.value).children();
     assert.equal(dns.tag, 0x82);
     assert.equal(dns.value.toString(), "bee.example.test");
@@ -461,7 +508,7 @@ try {
 
   await check("self-signed TLS reuses its private bundle until names change or fewer than 30 days remain", () => {
     const stateDir = join(scratch, "self");
-    let at = Date.now();
+    let at = Date.now() - 60_000;
     const logs = [];
     const options = { stateDir, listen: LOOPBACK, hosts: ["bee.example.test:7331"], ips: ["2001:db8::1"],
       now: () => at, log: (line) => logs.push(line) };
@@ -594,11 +641,20 @@ try {
 
   await check("runtime journal redaction removes secret shapes and configured values before capping lines", () => {
     process.env.BZ_TEST_KEY = "private-fixture";
+    process.env.BZ_ALLOW_PLAINTEXT_KEYS = "1";
+    process.env.BZ_SECRET_KEY_FILE = "/etc/beezilla/secret.key";
     try {
+      const url = "http://127.0.0.1:27331";
+      assert.equal(redactRuntimeLine(url), url);
+      assert.equal(redactRuntimeLine(process.env.BZ_SECRET_KEY_FILE), process.env.BZ_SECRET_KEY_FILE);
       assert.equal(redactRuntimeLine("line\nBearer xyz sk-short bz1.test bzd_test " + "f".repeat(40) + " private-fixture"),
         "line [redacted] [redacted] [redacted] [redacted] [redacted] [redacted]");
       assert.equal(redactRuntimeLine("word ".repeat(500)).length, 2000);
-    } finally { delete process.env.BZ_TEST_KEY; }
+    } finally {
+      delete process.env.BZ_TEST_KEY;
+      delete process.env.BZ_ALLOW_PLAINTEXT_KEYS;
+      delete process.env.BZ_SECRET_KEY_FILE;
+    }
   });
 
   await check("installer opens selected ports in both firewalld rulesets without reloading", () => {
@@ -616,6 +672,42 @@ try {
       "firewall --permanent --add-port=8443/tcp\nfirewall --add-port=8443/tcp\n");
     assert.equal(simulate(":8443", "letsencrypt", "active", "1"), "ufw allow 80/tcp\nufw allow 443/tcp\n");
     assert.doesNotMatch(simulate(":8443", "off", "inactive", "1"), /^ufw/m);
+  });
+
+  await check("ACME uses stable addresses and explicit host configuration overrides discovery", () => {
+    const snapshot = [
+      "26000000000000000000000000000001 01 40 00 80 eth0",
+      "26000000000000000000000000000002 01 40 00 81 eth0",
+      "26000000000000000000000000000003 01 40 00 a0 eth0",
+    ].join("\n");
+    const ips = ["9.9.9.9", "2600::1", "2600::2", "2600::3", "2600::4", "127.0.0.1"];
+    assert.deepEqual(certificateIdentifiers({ ips, ipv6State: snapshot }), [
+      { type: "ip", value: "9.9.9.9" }, { type: "ip", value: "2600::1" },
+    ]);
+    assert.deepEqual(certificateIdentifiers({ ips, ipv6State: "" }), [{ type: "ip", value: "9.9.9.9" }]);
+    assert.deepEqual(certificateIdentifiers({ hosts: ["[2600::4]:443"], ips, ipv6State: snapshot }),
+      [{ type: "ip", value: "2600::4" }]);
+    assert.deepEqual(certificateIdentifiers({ hosts: ["bee.example.org"], ips, ipv6State: snapshot }),
+      [{ type: "dns", value: "bee.example.org" }]);
+  });
+
+  await check("ACME enforces its seven-day issuance budget across restarts", async () => {
+    const stateDir = join(scratch, "limited-acme");
+    mkdirSync(join(stateDir, "tls"), { recursive: true });
+    const at = Date.now();
+    const domain = "budget.example.test";
+    writeFileSync(join(stateDir, "tls/acme-history.json"), JSON.stringify({
+      [digest("dns:" + domain)]: [at - 4000, at - 3000, at - 2000, at - 1000],
+    }));
+    let requests = 0;
+    const limited = createTls({ mode: "letsencrypt", stateDir, listen: LOOPBACK,
+      hosts: [domain], ips: [], now: () => at, acme: { fetch: async () => { requests++; } } });
+    try {
+      await limited.refresh();
+      assert.equal(requests, 0);
+      assert.equal(limited.retryAt(), at - 4000 + 7 * DAY);
+      assert.match(limited.notice(), /four certificates.*seven days/);
+    } finally { limited.close(); }
   });
 
   await acmeChecks();

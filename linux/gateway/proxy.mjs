@@ -6,6 +6,8 @@ const BRIDGE = '<script src="/_bz/bridge.js"></script>';
 const HTML_LIMIT = 8 * 1024 * 1024;
 const HOP = new Set(["connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade"]);
 export const SESSION_COOKIES = ["bz_session", "__Host-bz_session"];
+export const DEVICE_COOKIES = ["bz_device", "__Host-bz_device"];
+const PRIVATE_COOKIES = new Set([...SESSION_COOKIES, ...DEVICE_COOKIES]);
 const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "same-origin",
@@ -34,14 +36,14 @@ function forwardHeaders(req, upstream, { publicOrigin, clientIp, forwardedFor },
   const headers = stripHop(req.headers);
   const origin = new URL(publicOrigin);
   const cookies = String(headers.cookie ?? "").split(";").map((cookie) => cookie.trim())
-    .filter((cookie) => cookie && !SESSION_COOKIES.includes(cookie.split("=", 1)[0].trim()));
+    .filter((cookie) => cookie && !PRIVATE_COOKIES.has(cookie.split("=", 1)[0].trim()));
 
   delete headers.cookie;
   if (cookies.length) headers.cookie = cookies.join("; ");
   // A direct client can send its own forwarding headers. Only the gateway may
   // supply a trusted chain, and the verified client goes at the end.
   for (const name of Object.keys(headers)) {
-    if (name === "forwarded" || name.startsWith("x-forwarded-")) delete headers[name];
+    if (name === "x-beezilla-proxy" || name === "forwarded" || name.startsWith("x-forwarded-")) delete headers[name];
   }
   headers.authorization = "Bearer " + upstream.token;
   headers.host = "127.0.0.1:" + upstream.port;
@@ -66,7 +68,7 @@ function canLoadBridge(policy, origin) {
       if (name && !directives.has(name.toLowerCase())) directives.set(name.toLowerCase(), values);
     }
     const sandbox = directives.get("sandbox");
-    if (sandbox && !sandbox.includes("allow-scripts")) return false;
+    if (sandbox && (!sandbox.includes("allow-scripts") || !sandbox.includes("allow-same-origin"))) return false;
     const sources = directives.get("script-src-elem") ?? directives.get("script-src") ?? directives.get("default-src");
     if (!sources) return true;
     if (sources.includes("'strict-dynamic'")) return false;
@@ -86,44 +88,109 @@ function canLoadBridge(policy, origin) {
   });
 }
 
-function injectBridge(body) {
-  // Look past comments and quoted attributes so a literal "<head>" in a
-  // comment or a ">" inside a head attribute cannot shift the insertion point.
-  const text = body.toString("latin1");
-  const tags = /<!--[\s\S]*?-->|<head(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>|<script(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>/gi;
-  let where = 0;
+function openingEnd(text, start) {
+  let quote;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (quote) {
+      if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === ">") return i + 1;
+  }
+  return -1;
+}
+
+function attributes(text, start, end) {
+  const result = new Map();
+  const special = " \r\n\t\f/=>";
+  for (let i = start; i < end;) {
+    if (special.includes(text[i])) { i++; continue; }
+    let next = i;
+    while (next < end && !special.includes(text[next])) next++;
+    const name = text.slice(i, next).toLowerCase();
+    i = next;
+    while (i < end && text[i].trim() === "") i++;
+    if (text[i] !== "=") continue;
+    i++;
+    while (i < end && text[i].trim() === "") i++;
+    const quote = text[i] === '"' || text[i] === "'" ? text[i++] : null;
+    next = i;
+    while (next < end && (quote ? text[next] !== quote : text[next] !== ">" && text[next].trim() !== "")) next++;
+    if (!result.has(name)) result.set(name, text.slice(i, next));
+    i = next + Number(Boolean(quote));
+  }
+  return result;
+}
+
+function injectBridge(body, origin) {
+  // Cap work even for malformed HTML. Byte offsets preserve the original
+  // encoding and comments/raw-text tags cannot supply a fake head or script.
+  const text = body.subarray(0, 64 * 1024).toString("latin1");
+  const lower = text.toLowerCase();
+  let fallback = body.subarray(0, 3).equals(Buffer.of(0xef, 0xbb, 0xbf)) ? 3 : 0;
+  let head = 0;
+  let headClosed = false;
   const existing = [];
-  for (const match of text.matchAll(tags)) {
-    const tag = match[0];
-    if (/^<head/i.test(tag) && !where) where = match.index + tag.length;
-    if (!/^<script/i.test(tag)) continue;
-    const opening = /^<script(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(tag)[0];
-    const attributes = opening.matchAll(/\s+([^\s/=<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g);
-    for (const [, name, quoted, single, bare] of attributes) {
-      if (name.toLowerCase() !== "src") continue;
-      if ((quoted ?? single ?? bare) === "/_bz/bridge.js") existing.push(match);
-      break;
+  for (let cursor = 0; cursor < text.length;) {
+    const start = text.indexOf("<", cursor);
+    if (start < 0) break;
+    if (text.startsWith("<!--", start)) {
+      const end = text.indexOf("-->", start + 4);
+      if (end < 0) break;
+      cursor = end + 3;
+      continue;
+    }
+    let nameEnd = start + 1;
+    if (text[nameEnd] === "/") nameEnd++;
+    while (nameEnd < text.length && /[a-z0-9!-]/.test(lower[nameEnd])) nameEnd++;
+    if (nameEnd === start + 1 || !(" \t\r\n\f/>".includes(text[nameEnd]))) {
+      cursor = start + 1;
+      continue;
+    }
+    const tag = lower.slice(start + 1, nameEnd);
+    const end = openingEnd(text, nameEnd);
+    if (end < 0) break;
+    cursor = end;
+    if (tag === "!doctype" || tag === "html") fallback = end;
+    if (tag === "head" && !head) head = end;
+    if (tag === "/head" || tag === "body") headClosed = true;
+    if (tag === "meta" && !headClosed) {
+      const attrs = attributes(text, nameEnd, end);
+      if (attrs.get("http-equiv")?.trim().toLowerCase() === "content-security-policy"
+        && !canLoadBridge(attrs.get("content") ?? "", origin)) return body;
+      // A same-origin script must be inserted after a policy delivered in HTML.
+      if (attrs.get("http-equiv")?.trim().toLowerCase() === "content-security-policy") head = end;
+    }
+    if (["script", "style", "title", "textarea"].includes(tag)) {
+      const close = lower.indexOf("</" + tag, end);
+      if (close < 0) break;
+      const closeEnd = text.indexOf(">", close);
+      if (closeEnd < 0) break;
+      cursor = closeEnd + 1;
+      if (tag === "script" && attributes(text, nameEnd, end).get("src") === "/_bz/bridge.js") {
+        existing.push([start, cursor]);
+      }
     }
   }
-  // Byte offsets preserve the UTF-8 bytes and any legacy encoding verbatim.
-  if (existing.length === 1 && existing[0].index === where && existing[0][0] === BRIDGE) return body;
+  if (body.length > text.length && !headClosed) return body;
+  const where = head || fallback;
   const pieces = [];
-  let cursor = 0;
-  for (const match of existing) {
-    if (match.index < where) {
-      pieces.push(body.subarray(cursor, match.index));
-      cursor = match.index + match[0].length;
+  let start = 0;
+  let inserted = false;
+  for (const [left, right] of existing) {
+    if (!inserted && left >= where) {
+      pieces.push(body.subarray(start, where), Buffer.from(BRIDGE));
+      start = where;
+      inserted = true;
     }
+    pieces.push(body.subarray(start, left));
+    start = right;
   }
-  pieces.push(body.subarray(cursor, where), Buffer.from(BRIDGE));
-  cursor = where;
-  for (const match of existing) {
-    if (match.index >= where) {
-      pieces.push(body.subarray(cursor, match.index));
-      cursor = match.index + match[0].length;
-    }
+  if (!inserted) {
+    pieces.push(body.subarray(start, where), Buffer.from(BRIDGE));
+    start = where;
   }
-  pieces.push(body.subarray(cursor));
+  pieces.push(body.subarray(start));
   return Buffer.concat(pieces);
 }
 
@@ -146,11 +213,12 @@ export function upgradeReply(socket, status, headers = {}) {
     [].concat(value).map((part) => name + ": " + part));
   const response = ["HTTP/1.1 " + status + " " + (STATUS_CODES[status] ?? ""), ...lines, "", ""].join("\r\n");
   if (status === 101) socket.write(response);
-  else socket.end(response);
+  else socket.end(response, () => socket.destroy());
 }
 
 export function createProxy({ getUpstream, log = () => {}, agent } = {}) {
   let warnedLarge = false;
+  const warnedPolicy = new Set();
   function warnLarge() {
     if (warnedLarge) return;
     warnedLarge = true;
@@ -192,16 +260,26 @@ export function createProxy({ getUpstream, log = () => {}, agent } = {}) {
       incoming.once("error", fail);
       incoming.once("aborted", fail);
       const headers = responseHeaders(stripHop(incoming.headers));
+      for (const policy of ["content-security-policy", "content-security-policy-report-only"]) {
+        if (incoming.headers[policy] !== undefined) headers[policy] = incoming.headers[policy];
+      }
       // The gateway knows if it is serving a public certificate or a fallback.
       delete headers["strict-transport-security"];
       const contentType = String(headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
       const encoding = String(headers["content-encoding"] ?? "identity").toLowerCase();
-      const pathname = req.url.split("?", 1)[0];
+      const pathname = new URL(req.url, ctx.publicOrigin).pathname;
+      const appPage = pathname.startsWith("/buzzy/");
       const html = incoming.statusCode === 200 && contentType === "text/html"
-        && encoding === "identity" && !pathname.startsWith("/_bz/") && req.method !== "HEAD";
+        && encoding === "identity" && appPage && req.method !== "HEAD";
+      const policy = headers["content-security-policy"];
+      const blocked = html && policy && !canLoadBridge(policy, ctx.origin ?? ctx.publicOrigin);
+      if (blocked && !warnedPolicy.has(pathname) && warnedPolicy.size < 1024) {
+        warnedPolicy.add(pathname);
+        log("BeeZilla skipped the settings bridge because the page CSP blocks it: " + pathname);
+      }
 
-      if (!html || Number(headers["content-length"]) > HTML_LIMIT) {
-        if (html) warnLarge();
+      if (!html || blocked || Number(headers["content-length"]) > HTML_LIMIT) {
+        if (html && !blocked) warnLarge();
         res.writeHead(incoming.statusCode, headers);
         if (contentType === "text/event-stream") {
           res.socket?.setTimeout(0);
@@ -232,13 +310,10 @@ export function createProxy({ getUpstream, log = () => {}, agent } = {}) {
         }
         if (streaming) return;
         const original = Buffer.concat(buffered, length);
-        const modified = injectBridge(original);
+        const modified = injectBridge(original, ctx.origin ?? ctx.publicOrigin);
         headers["content-length"] = modified.length;
         if (modified !== original) {
           for (const name of ["etag", "content-md5", "digest", "content-digest", "accept-ranges"]) delete headers[name];
-        }
-        if (headers["content-security-policy"] && !canLoadBridge(headers["content-security-policy"], ctx.publicOrigin)) {
-          delete headers["content-security-policy"];
         }
         res.writeHead(incoming.statusCode, headers);
         yield modified;

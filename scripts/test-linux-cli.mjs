@@ -166,19 +166,19 @@ try {
     assert.equal(owner().checkSetupCode(code).ok, false);
     assert.equal(owner().checkSetupCode(rotated.code).ok, true);
     savedOwner = await owner().completeSetup({ code: rotated.code, password: expectedPassword });
-    assert.ok(owner().verifySession(savedOwner.id));
+    assert.ok(await owner().verifySession(savedOwner.id));
     assert.match((await run(["setup"])).stdout, /already set up.*beezilla password/i);
     assert.ok(log().some((line) => line[0] === "runuser" && line.slice(1, 4).join(" ") === "-u beezilla --"));
   });
 
   await check("password --stdin rejects a short password and revokes every session after reset", async () => {
-    const extra = owner().createSession();
+    const extra = await owner().signIn({ password: expectedPassword });
     const rejected = await run(["password", "--stdin"], { code: 1, input: "short\n" });
     assert.match(rejected.stderr, /at least 15/);
-    assert.ok(owner().verifySession(savedOwner.id));
+    assert.ok(await owner().verifySession(savedOwner.id));
     assert.match((await run(["password", "--stdin"], { input: newPassword + "\nignored\n" })).stdout, /every browser was signed out/i);
-    assert.equal(owner().verifySession(savedOwner.id), null);
-    assert.equal(owner().verifySession(extra.id), null);
+    assert.equal(await owner().verifySession(savedOwner.id), null);
+    assert.equal(await owner().verifySession(extra.id), null);
     assert.equal(await owner().verifyPassword(newPassword), true);
     assert.equal(await owner().verifyPassword(expectedPassword), false);
   });
@@ -243,6 +243,11 @@ try {
     const result = await run(["tls", "proxy", "--domain", "beezilla.example.org"], { env: { BZ_TEST_HEALTH_PORT: String(httpPort) } });
     assert.equal(readSettings().BZ_TLS, "proxy");
     assert.equal(readSettings().BZ_LISTEN, "127.0.0.1:7331");
+    const secret = readSettings().BZ_PROXY_SECRET;
+    assert.match(secret, /^[a-f0-9]{64}$/);
+    assert.ok(result.stdout.includes("header_up X-BeeZilla-Proxy " + secret));
+    assert.ok(result.stdout.includes('proxy_set_header X-BeeZilla-Proxy "' + secret + '";'));
+    assert.ok(result.stdout.includes('RequestHeader set X-BeeZilla-Proxy "' + secret + '"'));
     for (const snippet of [/reverse_proxy 127\.0\.0\.1:7331/, /flush_interval -1/, /proxy_http_version 1\.1/, /proxy_set_header Upgrade/,
       /proxy_buffering off/, /proxy_read_timeout 3600s/, /client_max_body_size 1g/, /RequestHeader set X-Forwarded-Proto https/,
       /ProxyPass .*flushpackets=on/, /\/scripts\/rebuildhttpdconf/, /setsebool -P httpd_can_network_connect 1/]) assert.match(result.stdout, snippet);
@@ -255,6 +260,7 @@ try {
     assert.equal(readSettings().BZ_LISTEN, ":443");
     assert.equal(readSettings().BZ_PUBLIC_HOSTS, "");
     assert.equal(readSettings().BZ_ACME_EMAIL, "ops@example.org");
+    assert.equal(readSettings().BZ_TLS_EMAIL, undefined);
     assert.equal(readSettings().BZ_ACME_STAGING, "1");
     assert.match(result.stdout, /short-lived.*public IP/);
     assert.match(result.stdout, /Ports 80 and 443/);

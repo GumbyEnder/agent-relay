@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { closeSync, fchmodSync, linkSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const VERSION = 1;
 const IV_BYTES = 12;
@@ -7,15 +8,27 @@ const TAG_BYTES = 16;
 const TAG_OFFSET = 1 + IV_BYTES;
 const DATA_OFFSET = TAG_OFFSET + TAG_BYTES;
 
-export function loadCipher({ keyFile, log = () => {} }) {
+export function loadCipher({ keyFile }) {
   let key;
   try {
-    const hex = readFileSync(keyFile, "utf8").trim();
-    if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error("Invalid key file.");
-    key = Buffer.from(hex, "hex");
-  } catch {
-    log("BeeZilla will store new keys unencrypted. Restore a readable 32-byte key at " + keyFile + " and restart BeeZilla.");
-    return { encrypted: false };
+    const fd = openSync(keyFile, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) return { encrypted: false, reason: "the key path is not a regular file" };
+      const hex = stat.size > 4096 ? "" : readFileSync(fd, "utf8").trim();
+      if (!/^[0-9a-f]{64}$/i.test(hex)) return { encrypted: false, reason: "the key file must contain 64 hexadecimal characters" };
+      key = Buffer.from(hex, "hex");
+    } finally {
+      closeSync(fd);
+    }
+  } catch (err) {
+    let missing = false;
+    if (err.code === "ENOENT") {
+      // An existing dangling link is an unreadable configuration, not a
+      // missing key that a container may replace with a new identity.
+      try { lstatSync(keyFile); } catch (lookup) { missing = lookup.code === "ENOENT"; }
+    }
+    return { encrypted: false, missing, reason: missing ? "the key file is missing" : "the key file could not be read" };
   }
 
   return {
@@ -45,12 +58,28 @@ export function loadCipher({ keyFile, log = () => {} }) {
   };
 }
 
-export function createKeyFile(path) {
+export function loadGatewayCipher({ keyFile, gatewayDir, container, log = () => {} }) {
+  const configured = loadCipher({ keyFile });
+  if (!container || !configured.missing) return configured;
+  const local = join(gatewayDir, "secret.key");
+  const existing = loadCipher({ keyFile: local });
+  if (!existing.missing) return existing;
+  try { createKeyFile(local, 0o600); }
+  catch (err) {
+    if (err.code !== "EEXIST") {
+      log("BeeZilla could not prepare its container encryption key.");
+      return { encrypted: false, reason: "the container key file could not be created" };
+    }
+  }
+  return loadCipher({ keyFile: local });
+}
+
+export function createKeyFile(path, mode = 0o640) {
   const tmp = path + "." + randomBytes(8).toString("hex") + ".tmp";
-  const fd = openSync(tmp, "wx", 0o640);
+  const fd = openSync(tmp, "wx", mode);
   try {
     try {
-      fchmodSync(fd, 0o640);
+      fchmodSync(fd, mode);
       writeFileSync(fd, randomBytes(32).toString("hex") + "\n");
     } finally {
       closeSync(fd);

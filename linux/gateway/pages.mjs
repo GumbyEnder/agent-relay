@@ -52,7 +52,7 @@ function retryText(seconds) {
 }
 
 export function setupPage({ error, codeHint, fingerprint, fingerprintHint, retryAfterSec } = {}) {
-  return page("Set up BeeZilla", `<p>Run <code>sudo beezilla setup</code> on the server, or look in the service log.</p>
+  return page("Set up BeeZilla", `<p>Run <code>sudo beezilla setup</code> on the server to see the one-time setup code.</p>
     ${codeHint ? `<p>${html(codeHint)}</p>` : ""}
     ${fingerprint ? `<p>Server certificate fingerprint <code>${html(fingerprint)}</code></p>` : ""}
     ${fingerprintHint ? `<p>${html(fingerprintHint)}</p>` : ""}

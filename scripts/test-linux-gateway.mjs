@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Agent, createServer, request } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { join } from "node:path";
+import { createConnection } from "node:net";
 import { duplexPair, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,9 @@ import { createKeyFile, loadCipher } from "../linux/gateway/cipher.mjs";
 import { createOwnerStore } from "../linux/gateway/owner.mjs";
 import { createProxy } from "../linux/gateway/proxy.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
+import { createRuntimeEnv } from "../linux/gateway/runtime-env.mjs";
+import { saveInference } from "./lib/inference.mjs";
+import { saveMusicKey } from "./lib/music-keys.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(root, "linux/.cache");
@@ -115,8 +119,8 @@ function fixtureUpstream() {
       return;
     }
     if (req.url === "/reset") return req.socket.destroy();
-    if (req.url === "/large") {
-      res.writeHead(200, { "content-type": "text/html", "content-security-policy": "script-src 'none'" });
+    if (req.url === "/buzzy/large") {
+      res.writeHead(200, { "content-type": "text/html", "content-security-policy": "script-src 'self'" });
       res.write("<head></head>");
       const chunk = Buffer.alloc(1024 * 1024, 120);
       for (let i = 0; i < 9; i++) {
@@ -124,16 +128,18 @@ function fixtureUpstream() {
       }
       return res.end();
     }
-    if (["/html", "/already", "/blocked", "/compressed", "/no-head"].includes(req.url)) {
-      const markup = req.url === "/no-head" ? "<p>Hello</p>" :
+    const page = req.url.replace(/^\/buzzy(?=\/)/, "");
+    if (["/html", "/already", "/blocked", "/compressed", "/no-head", "/large-head"].includes(page)) {
+      const markup = page === "/no-head" ? "<!doctype html><html lang=en><p>Hello</p>" :
+        page === "/large-head" ? ("<!--" + "a".repeat(65536) + "--><head></head>") :
         '<!doctype html><!-- <head> --><head data-value="a>b"><title>Bee 🐝</title>'
-        + (req.url === "/already" ? bridgeTag : "") + "</head><body>Hello</body>";
-      const body = req.url === "/compressed" ? gzipSync(markup) : Buffer.from(markup);
+        + (page === "/already" ? bridgeTag : "") + "</head><body>Hello</body>";
+      const body = page === "/compressed" ? gzipSync(markup) : Buffer.from(markup);
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8", "content-length": body.length, etag: '"before"',
-        "content-security-policy": req.url === "/blocked" ? "default-src 'self'; script-src-elem 'none'" : "script-src 'self'",
+        "content-security-policy": page === "/blocked" ? "default-src 'self'; script-src-elem 'none'; sandbox; frame-ancestors 'none'" : "script-src 'self'",
         "permissions-policy": "microphone=()", server: "private", "x-powered-by": "private",
-        ...(req.url === "/compressed" ? { "content-encoding": "gzip" } : {}),
+        ...(page === "/compressed" ? { "content-encoding": "gzip" } : {}),
       });
       return res.end(body);
     }
@@ -202,6 +208,7 @@ async function fakeLayer() {
   const owner = createOwnerStore({ stateDir, now: () => at });
   const setup = owner.ensureSetupCode();
   let cookie = "";
+  let deviceCookie = "";
   const ui = [];
   let restarts = 0;
   let searchAtRestart;
@@ -259,6 +266,8 @@ async function fakeLayer() {
       assert.equal(complete.status, 303);
       assert.equal(complete.headers.location, "/buzzy/talk");
       cookie = complete.headers["set-cookie"][0].split(";", 1)[0];
+      assert.match(complete.headers["set-cookie"][1], /^bz_device=[^;]+; HttpOnly; Path=\/; SameSite=Strict; Max-Age=31536000$/);
+      deviceCookie = complete.headers["set-cookie"][1].split(";", 1)[0];
       assert.match(complete.headers["set-cookie"][0], /^bz_session=.+; HttpOnly; Path=\/; SameSite=Lax; Max-Age=2592000$/);
       assert.equal((await go("/_bz/setup")).status, 404);
       const mascot = await go("/_bz/static/bee.png");
@@ -292,31 +301,36 @@ async function fakeLayer() {
       }
     });
 
-    await check("HTML injection is byte-correct, idempotent, and only removes blocking CSP", async () => {
-      for (const path of ["/html", "/already", "/blocked", "/no-head"]) {
+    await check("bridge injection is limited to app HTML, preserves blocking CSP and follows the doctype", async () => {
+      for (const path of ["/html", "/buzzy/html", "/buzzy/already", "/buzzy/blocked", "/buzzy/no-head", "/buzzy/large-head"]) {
         const response = await go(path, { headers: { accept: "text/html" } });
         assert.equal(response.status, 200);
         assert.equal(response.headers["content-length"], String(response.buffer.length));
-        assert.equal(response.text.split(bridgeTag).length - 1, 1);
-        assert.ok(response.text.includes(path === "/no-head" ? bridgeTag + "<p>" : '<head data-value="a>b">' + bridgeTag));
-        assert.equal(response.headers["content-security-policy"], path === "/blocked" ? undefined : "script-src 'self'");
+        const shouldInject = ["/buzzy/html", "/buzzy/already", "/buzzy/no-head"].includes(path);
+        assert.equal(response.text.split(bridgeTag).length - 1, Number(shouldInject));
+        if (shouldInject) assert.ok(response.text.includes(path.endsWith("no-head")
+          ? "<!doctype html><html lang=en>" + bridgeTag + "<p>" : '<head data-value="a>b">' + bridgeTag));
+        assert.equal(response.headers["content-security-policy"], path.endsWith("/blocked")
+          ? "default-src 'self'; script-src-elem 'none'; sandbox; frame-ancestors 'none'" : "script-src 'self'");
         assert.equal(response.headers["permissions-policy"], "microphone=()");
         assert.equal(response.headers.server, undefined);
         assert.equal(response.headers["x-powered-by"], undefined);
-        assert.equal(response.headers.etag, undefined);
+        assert.equal(response.headers.etag, shouldInject ? undefined : '"before"');
       }
+      await go("/buzzy/blocked");
+      assert.equal(proxyLogs.filter((line) => line.includes("page CSP blocks it")).length, 1);
     });
 
     await check("compressed and oversized HTML pass through, with one warning for large HTML", async () => {
-      const compressed = await go("/compressed");
+      const compressed = await go("/buzzy/compressed");
       assert.equal(compressed.headers["content-encoding"], "gzip");
       assert.equal(compressed.headers["content-security-policy"], "script-src 'self'");
       assert.ok(!compressed.buffer.includes(bridgeTag));
       for (let i = 0; i < 2; i++) {
-        const response = await go("/large");
+        const response = await go("/buzzy/large");
         assert.equal(response.buffer.length, 9 * 1024 * 1024 + "<head></head>".length);
         assert.equal(response.text.slice(0, 13), "<head></head>");
-        assert.equal(response.headers["content-security-policy"], "script-src 'none'");
+        assert.equal(response.headers["content-security-policy"], "script-src 'self'");
       }
       assert.equal(proxyLogs.filter((line) => line.includes("8 MiB")).length, 1);
     });
@@ -444,6 +458,142 @@ async function fakeLayer() {
       assert.match(logout.headers["set-cookie"][0], /Max-Age=0/);
       assert.equal((await go("/api")).status, 401);
     });
+    await check("a stalled gateway form receives 408 and its raw connection closes", async () => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      const chunks = [];
+      socket.on("data", (chunk) => chunks.push(chunk));
+      const closed = once(socket, "close");
+      socket.setTimeout(14_000, () => socket.destroy());
+      try {
+        await once(socket, "connect");
+        socket.write("POST /_bz/login HTTP/1.1\r\nHost: bee.example\r\nOrigin: http://bee.example\r\n"
+          + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 16\r\n\r\nx");
+        await closed;
+        assert.match(Buffer.concat(chunks).toString(), /^HTTP\/1\.1 408 /);
+      } finally { socket.destroy(); }
+    });
+
+    await check("forwarded headers require the shared secret when configured", async () => {
+      const proxySecret = "test-shared-secret";
+      const secured = createGatewayServer({
+        root, proxy, owner, bridge, trustProxy: true, proxySecret,
+        publicHosts: ["bee.example"],
+      });
+      const securedPort = await listen(secured);
+      const pool = new Agent({ keepAlive: true });
+      const login = form("https://bee.example", { password });
+      const send = (secret) => exchange(securedPort, "/_bz/login", {
+        ...login, agent: pool, headers: { ...login.headers, host: "bee.example", "x-forwarded-proto": "https",
+          "x-forwarded-for": "198.51.100.42", ...(secret ? { "x-beezilla-proxy": secret } : {}) },
+      });
+      try {
+        assert.equal((await send()).status, 403);
+        assert.equal((await send("the-wrong-secret")).status, 403);
+        assert.match((await send(proxySecret)).headers["set-cookie"][0], /^__Host-bz_session=/);
+      } finally { pool.destroy(); secured.closeAllConnections(); await new Promise((resolve) => secured.close(resolve)); }
+    });
+
+    await check("an unauthenticated client gets 503 above 64 concurrent sockets", async () => {
+      const limited = createGatewayServer({ root, proxy, owner, bridge });
+      const limitedPort = await listen(limited);
+      const connections = [];
+      try {
+        for (let i = 0; i < 64; i++) {
+          const socket = createConnection({ host: "127.0.0.1", port: limitedPort });
+          connections.push(socket);
+          await once(socket, "connect");
+        }
+        assert.equal(limited.maxConnections, 2048);
+        assert.equal((await exchange(limitedPort, "/_bz/health")).status, 503);
+      } finally {
+        for (const socket of connections) socket.destroy();
+        limited.closeAllConnections();
+        await new Promise((resolve) => limited.close(resolve));
+      }
+    });
+
+    await check("per-IP throttling rejects before queueing behind a pending sign-in", async () => {
+      at += 15 * 60_000;
+      const badIp = "2001:db8:33:42::7";
+      for (let i = 0; i < 3; i++) owner.throttle.record(badIp, false);
+      const original = owner.signIn;
+      let reached, release;
+      const started = new Promise((resolve) => { reached = resolve; });
+      const barrier = new Promise((resolve) => { release = resolve; });
+      const input = (ip) => {
+        const options = form(origin, { password });
+        options.headers["x-forwarded-for"] = ip;
+        return go("/_bz/login", options);
+      };
+      owner.signIn = async (details) => { reached(); await barrier; return original(details); };
+      const pending = input("192.0.2.99");
+      try {
+        await started;
+        const blocked = await Promise.race([input("2001:db8:33:42::9"), delay(800, null)]);
+        assert.equal(blocked?.status, 429);
+      } finally {
+        release();
+        owner.signIn = original;
+        await pending;
+      }
+    });
+
+    await check("a flood from many IPs blocks guests but lets a remembered owner sign in", async () => {
+      at += 15 * 60_000;
+      for (let i = 1; i <= 30; i++) owner.throttle.record("198.51.100." + i, false);
+      const credentials = (cookie) => {
+        const options = form(origin, { password });
+        options.headers.cookie = cookie;
+        return go("/_bz/login", options);
+      };
+      assert.equal((await credentials("")).status, 429);
+      assert.equal((await credentials(deviceCookie + "a")).status, 429);
+      assert.equal((await credentials(deviceCookie)).status, 303);
+    });
+
+    await check("Settings fails closed without a cipher and allows only explicit plaintext saves", async () => {
+      const badKey = join(scratch, "malformed-settings.key");
+      writeFileSync(badKey, "malformed");
+      const settingsDir = join(scratch, "settings-storage");
+      mkdirSync(settingsDir);
+      const options = {
+        dataDir: settingsDir, cipher: loadCipher({ keyFile: badKey }), supervisor: { isHealthy: () => true },
+        restartRuntime: () => ({}),
+      };
+      const closed = createBridge(options);
+      const state = (await closed.handle("settings", "get")).data;
+      assert.equal(state.keysEncrypted, false);
+      assert.match(state.keysEncryptionReason, /hexadecimal/);
+      const result = await closed.handle("settings", "saveInference", { key: "fixture-plaintext-opt-in" });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /cannot encrypt keys.*sudo beezilla doctor/);
+      assert.equal(existsSync(join(settingsDir, "inference.json")), false);
+      const open = createBridge({ ...options, allowPlaintextKeys: true });
+      assert.equal((await open.handle("settings", "saveInference", { key: "fixture-plaintext-opt-in" })).ok, true);
+      assert.equal(JSON.parse(readFileSync(join(settingsDir, "inference.json"), "utf8")).encrypted, false);
+      await open.handle("settings", "clear", "inference");
+    });
+
+    await check("an undecryptable provider key leaves other runtime providers configured", () => {
+      const settingsDir = join(scratch, "runtime-storage");
+      const wrongKey = join(scratch, "runtime-wrong.key");
+      mkdirSync(settingsDir);
+      createKeyFile(wrongKey);
+      saveInference(settingsDir, { provider: "byok", key: "wrong-inference-key" }, loadCipher({ keyFile: wrongKey }));
+      saveMusicKey(settingsDir, { key: "sk_fixture_music_key" }, cipher);
+      const previous = process.env.BZ_ELEVEN_KEY;
+      delete process.env.BZ_ELEVEN_KEY;
+      const messages = [];
+      try {
+        createRuntimeEnv({ dataDir: settingsDir, cipher, log: (line) => messages.push(line) })();
+        assert.equal(process.env.BZ_CHAT_KEY, undefined);
+        assert.equal(process.env.BZ_ELEVEN_KEY, "sk_fixture_music_key");
+        assert.deepEqual(messages, ["BeeZilla could not load the stored inference key."]);
+      } finally {
+        if (previous === undefined) delete process.env.BZ_ELEVEN_KEY;
+        else process.env.BZ_ELEVEN_KEY = previous;
+      }
+    });
   } finally {
     if (externalSearch === undefined) delete process.env.BZ_BRAVE_KEY;
     else process.env.BZ_BRAVE_KEY = externalSearch;
@@ -563,7 +713,7 @@ async function realLayer() {
       ...process.env, BZ_STATE_DIR: state, BZ_LISTEN: "127.0.0.1:" + port, BZ_TLS: "self-signed",
       // PORT also forces the collision on gateways that predate BZ_RUNTIME_PORT.
       BZ_RUNTIME_PORT: String(port), PORT: String(port),
-      BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "",
+      BZ_SECRET_KEY_FILE: keyFile, BZ_PUBLIC_URL: "", BZ_PUBLIC_HOSTS: "", BZ_TRUST_PROXY: "loopback", BZ_PROXY_SECRET: "", BZ_CONTAINER: "0",
     },
   });
   let output = "";
@@ -581,13 +731,20 @@ async function realLayer() {
         if (!existsSync(appEntry) || output.includes("The built local runtime is missing")) {
           throw Object.assign(new Error("The built runtime disappeared while starting."), { code: "BUILD_MISSING" });
         }
-        throw new Error("Gateway exited early with code " + child.exitCode + ".");
+        throw new Error("Gateway exited early with code " + child.exitCode + ". " + output.trim().split("\n").slice(-6).join(" "));
       }
       try { return JSON.parse((await go("/_bz/health")).text).ok === true; } catch { return false; }
     }, 95_000, "The real gateway did not become ready.");
     const setupCode = readFileSync(join(state, "gateway/setup-code.txt"), "utf8").trim();
     const { pid, port: runtimePort } = JSON.parse(readFileSync(runtimeFile, "utf8"));
     let cookie;
+
+    await check("the service journal points to setup while keeping the code private", () => {
+      assert.match(output, /Run sudo beezilla setup to see the one-time setup code/);
+      assert.equal(output.split("Local users can spoof client addresses.").length - 1, 1);
+      assert.ok(!output.includes(setupCode));
+      assert.ok(!output.includes("#code="));
+    });
 
     await check("real gateway stays healthy when the requested runtime port equals the listener", async () => {
       const health = await go("/_bz/health");

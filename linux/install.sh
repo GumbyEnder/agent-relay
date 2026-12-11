@@ -122,9 +122,52 @@ if [ -z "$os_family" ]; then
     set +f
 fi
 
+umask 077
+temp=$(mktemp -d /tmp/beezilla-install.XXXXXX) || fail 'BeeZilla could not create a temporary directory.'
+config_temp=
+opt_temp=
+cleanup() {
+    rm -rf "$temp"
+    [ -z "$config_temp" ] || rm -f "$config_temp"
+    if [ -n "$opt_temp" ]; then
+        rm -rf "$opt_temp/new"
+        # Leave any previous runtime available for recovery if a rollback failed.
+        rmdir "$opt_temp" 2>/dev/null || :
+    fi
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+validate_tree_links() {
+    find "$1" -type l -exec sh -c '
+        base=$1; shift
+        for file do
+            target=$(readlink -- "$file") || exit 1
+            case "$target" in /*) exit 1 ;; esac
+            [ -e "$file" ] || exit 1
+            target=$(realpath "$file") || exit 1
+            case "$target" in "$base"|"$base"/*) ;; *) exit 1 ;; esac
+        done
+    ' sh "$1" {} + ||
+        fail 'A BeeZilla input contains a symbolic link that does not stay inside the input directory.'
+}
+
+stage_offline() {
+    original=$(CDPATH='' cd -P -- "$1" && pwd -P) || fail "BeeZilla could not open $1."
+    snapshot=$2
+    mkdir -m 0700 "$snapshot" && cp -a -- "$original/." "$snapshot/" && chmod 0700 "$snapshot" ||
+        fail 'BeeZilla could not snapshot the offline inputs.'
+    # cp -a preserves links without following them. Validate only the private
+    # snapshot, so the source cannot swap a link after the check.
+    special=$(find "$snapshot" ! -type d ! -type f ! -type l -print) ||
+        fail 'BeeZilla could not inspect the offline inputs.'
+    [ -z "$special" ] || fail 'The offline inputs must contain only regular files, directories, and internal links.'
+    validate_tree_links "$snapshot"
+}
+
 if [ -n "$offline" ]; then
-    offline_dir=$(CDPATH='' cd -P -- "$offline" && pwd -P) || fail "BeeZilla could not open $offline."
-    offline=$offline_dir
+    stage_offline "$offline" "$temp/offline"
+    offline=$temp/offline
     if [ -f "$offline/opt/beezilla/VERSION" ]; then
         [ -z "$format" ] || [ "$format" = tar ] || fail 'An unpacked BeeZilla archive requires --format tar.'
         format=tar
@@ -153,34 +196,65 @@ case "$format" in
 esac
 printf 'Selected the %s package for %s%s on %s.\n' "$format" "${ID:-this Linux distribution}" "${VERSION_ID:+ $VERSION_ID}" "$arch"
 
-umask 077
-temp=$(mktemp -d "${TMPDIR:-/tmp}/beezilla-install.XXXXXX") || fail 'BeeZilla could not create a temporary directory.'
-config_temp=
-opt_temp=
-cleanup() {
-    rm -rf "$temp"
-    [ -z "$config_temp" ] || rm -f "$config_temp"
-    if [ -n "$opt_temp" ]; then
-        rm -rf "$opt_temp/new"
-        # Leave any previous runtime available for recovery if a rollback failed.
-        rmdir "$opt_temp" 2>/dev/null || :
-    fi
+
+check_download_url() {
+    case "$1" in
+        https://*) return 0 ;;
+        http://*) [ "${BZ_ALLOW_HTTP_FEED:-0}" = 1 ] && return 0 ;;
+    esac
+    fail 'BeeZilla requires HTTPS for release feeds and package downloads. Set BZ_ALLOW_HTTP_FEED=1 only for an intentional HTTP test feed.'
 }
-trap cleanup 0
-trap 'exit 1' HUP INT TERM
 
 download() {
-    case "$1" in
-        http://*|https://*) ;;
-        *) return 1 ;;
-    esac
+    check_download_url "$1"
+    protocols='=https'
+    [ "${BZ_ALLOW_HTTP_FEED:-0}" != 1 ] || protocols='=http,https'
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --proto '=http,https' --proto-redir '=http,https' -o "$2" -- "$1"
+        curl -fsSL --proto "$protocols" --proto-redir "$protocols" --max-time 600 --max-filesize 1073741824 -o "$2" -- "$1"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$2" -- "$1"
+        if [ "$protocols" = '=https' ]; then
+            wget --https-only --timeout=60 -q -O "$2" -- "$1"
+        else
+            wget --timeout=60 -q -O "$2" -- "$1"
+        fi
     else
         fail 'Install curl or wget, or use --from-dir for an offline install.'
     fi
+}
+
+validate_tarball() {
+    # GNU tar's escaped listing makes each entry one record. Reject escape
+    # sequences and special entry types whose interpretation could differ
+    # between the listing and extraction.
+    LC_ALL=C tar --absolute-names --quoting-style=escape -tzf "$1" > "$temp/archive-names" &&
+    LC_ALL=C awk '
+        /^\// || /\\/ || /(^|\/)\.\.(\/|$)/ || !length {exit 1}
+        END {if (!NR) exit 1}
+    ' "$temp/archive-names" &&
+    LC_ALL=C tar --absolute-names --numeric-owner --quoting-style=escape -tvzf "$1" > "$temp/archive-detail" &&
+    LC_ALL=C awk '
+        {
+            type = substr($0, 1, 1)
+            if (type == "-" || type == "d") next
+            if (type != "l") exit 1
+            line = $0
+            for (i = 0; i < 5; i++) if (!sub(/^[^[:space:]]+[[:space:]]+/, "", line)) exit 1
+            if (split(line, link, " -> ") != 2 || link[2] ~ /^\// || link[2] ~ /\\/) exit 1
+            source = link[1]
+            sub(/^\.\//, "", source)
+            if (source !~ /\//) exit 1
+            depth = split(source, stack, "/") - 1
+            n = split(link[2], target, "/")
+            seenChild = 0
+            for (i = 1; i <= n; i++) {
+                if (target[i] == "" || target[i] == ".") continue
+                if (target[i] == "..") {
+                    if (seenChild || --depth < 1) exit 1
+                } else seenChild = 1
+            }
+        }
+    ' "$temp/archive-detail" ||
+        fail 'The BeeZilla tarball contains an unsafe path, symbolic link, or archive entry.'
 }
 
 read_manifest() {
@@ -305,6 +379,7 @@ if [ -z "${unpacked:-}" ]; then
         deb:"beezilla_${version}-1_arm64.deb") [ "$arch" = aarch64 ] || fail "Unexpected package name $name for $arch." ;;
         *) fail "The release manifest names an unexpected package for $arch and $format."
     esac
+    check_download_url "$url"
     package=$temp/$name
     if [ -n "$offline" ]; then
         cp "$offline/$name" "$package" || fail "BeeZilla could not copy $offline/$name."
@@ -316,9 +391,11 @@ if [ -z "${unpacked:-}" ]; then
     fi
     verify_package "$package"
     if [ "$format" = tar ]; then
+        validate_tarball "$package"
         tar -xzf "$package" -C "$temp" --no-same-owner --no-same-permissions ||
             fail "BeeZilla could not unpack $name."
         unpacked=$temp/beezilla-$version-linux-$arch
+        validate_tree_links "$unpacked"
     fi
 fi
 
@@ -501,7 +578,7 @@ printf '%s\n' 'Run sudo beezilla setup to get the one-time code. If the setup co
 case "$configured" in
     127.0.0.1:*|localhost:*)
         printf 'For private access, run ssh -L %s:127.0.0.1:%s user@server, then open %s://localhost:%s.\n' "$port" "$port" "$scheme" "$port"
-        if [ -f /opt/beezilla/app/linux/cli.mjs ] && /usr/bin/beezilla --help 2>&1 | awk '/^[[:space:]]*(beezilla[[:space:]]+)?listen([[:space:]]|$)/ {found=1} END {exit !found}'; then
+        if [ -f /opt/beezilla/app/linux/cli.mjs ]; then
             printf '%s\n' 'For network access, run sudo beezilla listen 0.0.0.0:7331 --open-firewall.'
         else
             printf '%s\n' 'For network access, set BZ_LISTEN=0.0.0.0:7331 in /etc/beezilla/beezilla.conf, restart with sudo systemctl restart beezilla, and allow TCP port 7331 in your firewall.'

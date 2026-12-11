@@ -14,11 +14,30 @@ export function applyIdentityToEnv(dataDir, log = () => {}) {
   }
 }
 
+function loadProvider(name, loader, cipher, log) {
+  // The shared desktop loaders recover by returning null. Record a failed
+  // decrypt without changing their contract or suppressing other providers.
+  let failed = false;
+  const checked = { decrypt(value) {
+    try {
+      if (typeof cipher?.decrypt !== "function") throw new Error("Encryption key unavailable.");
+      return cipher.decrypt(value);
+    } catch (err) {
+      failed = true;
+      throw err;
+    }
+  } };
+  let result;
+  try { result = loader(checked); } catch { failed = true; }
+  if (failed) log("BeeZilla could not load the stored " + name + " key.");
+  return result;
+}
+
 export function applyStoredInferenceToEnv(dataDir, cipher, log = () => {}) {
   for (const name of ["BZ_CHAT_KEY", "BZ_CHAT_BASE_URL", "BZ_CHAT_MODEL", "BZ_MUSIC_VIA_GATEWAY", "BZ_MANAGED_EXPIRED"]) {
     delete process.env[name];
   }
-  const inference = loadInference(dataDir, cipher);
+  const inference = loadProvider("inference", (checked) => loadInference(dataDir, checked), cipher, log);
   if (inference?.provider === "beezilla" && isExpired(inference)) {
     process.env.BZ_MANAGED_EXPIRED = "1";
     log("The BeeZilla inference session expired. Connect the account again in Settings.");
@@ -33,34 +52,34 @@ export function applyStoredInferenceToEnv(dataDir, cipher, log = () => {}) {
   }
 }
 
-export function applyStoredMusicToEnv(dataDir, cipher, configuredKey) {
+export function applyStoredMusicToEnv(dataDir, cipher, configuredKey, log = () => {}) {
   // The previous launch's injected key must not look like an operator override
   // after a change or removal in Settings.
-  const key = configuredKey || loadMusicKey(dataDir, cipher)?.key;
+  const key = configuredKey || loadProvider("music", (checked) => loadMusicKey(dataDir, checked), cipher, log)?.key;
   if (key) process.env.BZ_ELEVEN_KEY = key;
   else delete process.env.BZ_ELEVEN_KEY;
 }
 
-export function createRuntimeEnv({ dataDir, cipher, log }) {
+export function createRuntimeEnv({ dataDir, cipher, log = () => {} }) {
   const configuredMusic = process.env.BZ_ELEVEN_KEY?.trim();
   const configuredSearch = process.env.BZ_BRAVE_KEY?.trim();
 
   return function applyRuntimeEnv() {
     applyIdentityToEnv(dataDir, log);
     applyStoredInferenceToEnv(dataDir, cipher, log);
-    applyStoredMusicToEnv(dataDir, cipher, configuredMusic);
+    applyStoredMusicToEnv(dataDir, cipher, configuredMusic, log);
 
     // The launcher can read a plaintext search store but has no decryption
     // key. Pass decrypted search credentials through the same spawn environment.
     for (const name of ["BZ_BRAVE_KEY", "BZ_SEARCH_TOKEN", "BZ_SEARCH_GATEWAY_URL", "BZ_SEARCH_EXPIRED"]) {
       delete process.env[name];
     }
-    const searchKey = configuredSearch || loadSearchKey(dataDir, cipher)?.key;
+    const searchKey = configuredSearch || loadProvider("search", (checked) => loadSearchKey(dataDir, checked), cipher, log)?.key;
     if (searchKey) {
       process.env.BZ_BRAVE_KEY = searchKey;
       return;
     }
-    const managed = loadManagedSearch(dataDir, cipher);
+    const managed = loadProvider("managed search", (checked) => loadManagedSearch(dataDir, checked), cipher, log);
     if (managed?.expired) process.env.BZ_SEARCH_EXPIRED = "1";
     else if (managed) {
       process.env.BZ_SEARCH_TOKEN = managed.token;

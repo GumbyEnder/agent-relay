@@ -4,7 +4,7 @@
 // The service user can use data commands. Management commands require sudo.
 // All other users are directed to sudo without opening config or state files.
 
-import { createHash, X509Certificate } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import {
   accessSync, chownSync, closeSync, constants, createReadStream, createWriteStream, existsSync,
   fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync,
@@ -343,11 +343,12 @@ async function relabel(paths, knownMode) {
   if (["Enforcing", "Permissive", "Enabled"].includes(mode)) await requireSuccess("restorecon", ["-R", ...paths]);
 }
 
-function proxySnippets(domain, selinuxEnabled) {
+function proxySnippets(domain, secret, selinuxEnabled) {
   return [
     "Caddy",
     `${domain} {
     reverse_proxy 127.0.0.1:7331 {
+        header_up X-BeeZilla-Proxy ${secret}
         flush_interval -1
     }
 }`,
@@ -361,6 +362,7 @@ function proxySnippets(domain, selinuxEnabled) {
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-BeeZilla-Proxy "${secret}";
     proxy_buffering off;
     proxy_read_timeout 3600s;
     client_max_body_size 1g;
@@ -368,6 +370,7 @@ function proxySnippets(domain, selinuxEnabled) {
     "Apache / cPanel (inside the HTTPS virtual host)",
     `ProxyPreserveHost On
 RequestHeader set X-Forwarded-Proto https
+RequestHeader set X-BeeZilla-Proxy "${secret}"
 ProxyPass / http://127.0.0.1:7331/ upgrade=websocket flushpackets=on timeout=3600
 ProxyPassReverse / http://127.0.0.1:7331/`,
     "For cPanel, save the Apache snippet in /etc/apache2/conf.d/userdata/ssl/2_4/<user>/<domain>/beezilla.conf, then run /scripts/rebuildhttpdconf and reload Apache.",
@@ -741,11 +744,7 @@ async function configureTls(values, args) {
     if (values.email !== undefined && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(values.email)) usage("Pass a valid email address to --email.");
     next.BZ_LISTEN = ":443";
     next.BZ_ACME_STAGING = values.staging ? "1" : "0";
-    if (values.email) {
-      next.BZ_ACME_EMAIL = values.email;
-      // The current gateway also accepts its original config spelling.
-      next.BZ_TLS_EMAIL = values.email;
-    }
+    if (values.email) next.BZ_ACME_EMAIL = values.email;
     if (!domains.length) {
       const canonical = URL.parse(config.BZ_PUBLIC_URL ?? "");
       if (canonical && !isIP(canonical.hostname.replace(/^\[|\]$/g, ""))) {
@@ -758,6 +757,9 @@ async function configureTls(values, args) {
       values["open-firewall"] ? null : "Use --open-firewall to allow TCP ports 80 and 443 on this host.", cloudFirewall);
   } else if (mode === "proxy") {
     next.BZ_LISTEN = "127.0.0.1:7331";
+    // Keep a provisioned secret when reprinting snippets for deployed proxies.
+    next.BZ_PROXY_SECRET = /^[a-f0-9]{64}$/i.test(config.BZ_PROXY_SECRET ?? "")
+      ? config.BZ_PROXY_SECRET : randomBytes(32).toString("hex");
   } else if (mode === "off") {
     if (!loopbackHost(parseListen(config.BZ_LISTEN?.trim() || ":7331").host) && config.BZ_ALLOW_PLAIN_HTTP !== "1") {
       next.BZ_LISTEN = "127.0.0.1:7331";
@@ -776,7 +778,7 @@ async function configureTls(values, args) {
   const certificate = await waitAndReport(applied);
   if (mode === "proxy") {
     const domain = domains[0] || URL.parse(config.BZ_PUBLIC_URL ?? "")?.hostname || "beezilla.example.org";
-    lines.push(...proxySnippets(domain, !(await selinux()).startsWith("Disabled")));
+    lines.push(...proxySnippets(domain, applied.BZ_PROXY_SECRET, !(await selinux()).startsWith("Disabled")));
   }
   if (mode === "letsencrypt" && certificate?.selfSigned) lines.push("The listener is using a self-signed certificate while ACME issuance is pending.");
   show(values.json, { mode, listen: endpoint(applied).address, healthy: true, certificate, instructions: lines.filter(Boolean) },

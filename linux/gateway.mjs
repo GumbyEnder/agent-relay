@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { RuntimeSupervisor } from "../desktop/supervisor.mjs";
 import { createBridge } from "./gateway/bridge-routes.mjs";
-import { loadCipher } from "./gateway/cipher.mjs";
+import { loadGatewayCipher } from "./gateway/cipher.mjs";
 import { createOwnerStore } from "./gateway/owner.mjs";
 import { createProxy, responseHeaders } from "./gateway/proxy.mjs";
 import { createRuntimeEnv } from "./gateway/runtime-env.mjs";
@@ -67,14 +67,15 @@ function config(env) {
   }
   return {
     listen: listener, runtimePort, publicOrigin, publicHosts, mode,
-    trustProxy: env.BZ_TRUST_PROXY === "loopback",
+    trustProxy: env.BZ_TRUST_PROXY === "loopback", proxySecret: env.BZ_PROXY_SECRET?.trim(),
+    container: env.BZ_CONTAINER === "1", allowPlaintextKeys: env.BZ_ALLOW_PLAINTEXT_KEYS === "1",
     stateDir: env.BZ_STATE_DIR?.trim() || "/var/lib/beezilla",
     keyFile: env.BZ_SECRET_KEY_FILE?.trim() || "/etc/beezilla/secret.key",
     certFile: env.BZ_TLS_CERT?.trim(), tlsKey: env.BZ_TLS_KEY?.trim(),
     allowPlainHttp: env.BZ_ALLOW_PLAIN_HTTP === "1",
     acme: {
       directoryUrl: env.BZ_ACME_DIRECTORY_URL?.trim() || (env.BZ_ACME_STAGING === "1" ? STAGING_DIRECTORY : undefined),
-      profile: env.BZ_ACME_PROFILE?.trim(), email: env.BZ_TLS_EMAIL?.trim(),
+      profile: env.BZ_ACME_PROFILE?.trim(), email: env.BZ_ACME_EMAIL?.trim() || env.BZ_TLS_EMAIL?.trim(),
     },
   };
 }
@@ -155,12 +156,12 @@ export function setupLinks({ listen, publicOrigin, secure, code, ips = interface
 }
 
 function showSetup(options, port, tls, { code }) {
-  const { urls, tunnel } = setupLinks({ ...options, listen: { ...options.listen, port }, secure: tls.enabled, code });
-  // This one first-run block is for the service journal. Never place the code
-  // or the fragment links in the gateway file, audit log, or any response.
+  const { urls, tunnel } = setupLinks({ ...options, listen: { ...options.listen, port }, secure: tls.enabled, code: options.container ? code : undefined });
+  // Container stdout is the admin console. Systemd journals hold a setup
+  // address only, so the code requires access to the service's private state.
   console.log(["Set up BeeZilla with one of these links:", ...urls, ...(tunnel ? [tunnel] : []),
     ...(tls.selfSigned() ? ["Server certificate fingerprint: " + tls.fingerprint(), CHECK_FINGERPRINT] : []),
-    "Setup code: " + code,
+    options.container ? "Setup code: " + code : "Run sudo beezilla setup to see the one-time setup code.",
   ].join("\n"));
 }
 
@@ -220,6 +221,7 @@ async function main() {
     const canonicalHost = options.publicOrigin ? new URL(options.publicOrigin).hostname : undefined;
     tls = createTls({
       ...options, stateDir: options.stateDir, hosts: [...options.publicHosts, ...(canonicalHost ? [canonicalHost] : [])],
+      acmeHosts: options.publicHosts.length ? options.publicHosts : canonicalHost ? [canonicalHost] : [],
       keyFile: options.tlsKey, log,
     });
   } catch (err) {
@@ -228,7 +230,14 @@ async function main() {
     return;
   }
   const owner = createOwnerStore({ stateDir: gatewayDir, log });
-  const cipher = loadCipher({ keyFile: options.keyFile, log });
+  const cipher = loadGatewayCipher({ ...options, gatewayDir, log });
+  if (!cipher.encrypted) {
+    log(options.allowPlaintextKeys ? "BeeZilla was explicitly configured to allow plaintext keys."
+      : "BeeZilla disabled saving keys because " + cipher.reason + ".");
+  }
+  if ((options.trustProxy || tls.trustProxy) && !options.proxySecret) {
+    log("Trusted proxy mode has no BZ_PROXY_SECRET. Local users can spoof client addresses.", true);
+  }
   const applyRuntimeEnv = createRuntimeEnv({ dataDir, cipher, log });
   const supervisor = new RuntimeSupervisor({ root: ROOT, dataDir });
 
@@ -242,7 +251,7 @@ async function main() {
   const proxy = createProxy({ getUpstream: () => upstream, log });
   const bridge = createBridge({
     dataDir, supervisor, cipher, restartRuntime, version: appVersion(),
-    logPaths: paths, log, audit: owner.audit, applyRuntimeEnv,
+    logPaths: paths, log, audit: owner.audit, applyRuntimeEnv, allowPlaintextKeys: options.allowPlaintextKeys,
   });
   const server = createGatewayServer({
     ...options, root: ROOT, owner, bridge, proxy, log, logTail: tail, isReady: () => Boolean(upstream), tls,

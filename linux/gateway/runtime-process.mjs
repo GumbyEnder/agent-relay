@@ -3,7 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 export function redactRuntimeLine(value) {
   let line = String(value).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
   const secrets = Object.entries(process.env)
-    .filter(([name, secret]) => secret && /^(?:BZ_.*KEY|.*TOKEN)/i.test(name))
+    .filter(([name, secret]) => /^(?:BZ_.*KEY|.*TOKEN|BZ_PROXY_SECRET$)/i.test(name)
+      && /^[A-Za-z0-9][A-Za-z0-9_.+=-]{11,}$/.test(secret) && !/^\d+$/.test(secret))
     .map(([, secret]) => secret).sort((a, b) => b.length - a.length);
   for (const secret of secrets) line = line.replaceAll(secret, "[redacted]");
   return line

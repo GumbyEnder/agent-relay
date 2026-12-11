@@ -14,7 +14,7 @@ Use `--version X` to select a published version, `--format rpm|deb|tar` to choos
 
 ## Setup and service
 
-Use `sudo beezilla setup` to find the one-time code and setup link. The setup code and certificate fingerprint are also available in `sudo journalctl -u beezilla` on first start. For a loopback-only install using the default TLS mode, run `ssh -L 7331:127.0.0.1:7331 user@server` and open `https://localhost:7331`.
+Use `sudo beezilla setup` to find the one-time code and setup link. The setup address and certificate fingerprint are available in `sudo journalctl -u beezilla` on first start. For a loopback-only install using the default TLS mode, run `ssh -L 7331:127.0.0.1:7331 user@server` and open `https://localhost:7331`.
 
 The service reads `/etc/beezilla/beezilla.conf`. Apply changes with `sudo systemctl restart beezilla`. Check the service with `systemctl status beezilla` and its logs with `sudo journalctl -u beezilla`.
 

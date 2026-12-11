@@ -1,16 +1,21 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { isIP } from "node:net";
 import { join } from "node:path";
+import { clientIpGroup } from "./client-ip.mjs";
 import { CONNECT_UNAVAILABLE } from "./bridge-routes.mjs";
 import { connectPage, loginPage, logsPage, messagePage, safeNext, setupPage } from "./pages.mjs";
-import { acceptsHtml, responseHeaders, SESSION_COOKIES, upgradeReply } from "./proxy.mjs";
+import { acceptsHtml, responseHeaders, SESSION_COOKIES, DEVICE_COOKIES, upgradeReply } from "./proxy.mjs";
 import { CHECK_FINGERPRINT, loopbackHost } from "./tls.mjs";
 
 const DAY = 86_400;
 const BODY_LIMIT = 16 * 1024;
+const BODY_DEADLINE = 10_000;
+const GUEST_IDLE = 30_000;
+const PROXY_IDLE = 600_000;
+const MAX_CONNECTIONS = 2048;
 const NO_CACHE = { "cache-control": "no-store" };
 const CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -29,9 +34,13 @@ function rightmost(value) {
   return typeof value === "string" ? value.split(",").at(-1).trim() : "";
 }
 
-function getContext(req, { trustProxy, publicOrigin, publicHosts }) {
+const headerDigest = (value) => createHash("sha256").update(value).digest();
+
+function getContext(req, { trustProxy, proxySecret, publicOrigin, publicHosts }) {
   const peer = req.socket.remoteAddress ?? "";
-  const trusted = trustProxy && loopbackHost(peer);
+  const supplied = req.headers["x-beezilla-proxy"];
+  const trusted = trustProxy && loopbackHost(peer) && (!proxySecret
+    || (typeof supplied === "string" && timingSafeEqual(headerDigest(supplied), proxySecret)));
   const forwardedProto = trusted ? rightmost(req.headers["x-forwarded-proto"]) : "";
   const scheme = /^(http|https)$/.test(forwardedProto) ? forwardedProto : req.socket.encrypted ? "https" : "http";
   const forwardedHost = trusted ? rightmost(req.headers["x-forwarded-host"]) : "";
@@ -59,6 +68,11 @@ function send(req, res, status, type, body, headers = {}) {
 
 const html = (req, res, status, body, headers) => send(req, res, status, "text/html; charset=utf-8", body, headers);
 const json = (req, res, status, body) => send(req, res, status, "application/json; charset=utf-8", JSON.stringify(body));
+const hasBody = (req) => Number(req.headers["content-length"]) > 0 || Boolean(req.headers["transfer-encoding"]);
+function busy(req, res) {
+  res.setHeader("connection", "close");
+  return json(req, res, 503, { ok: false, code: "gateway_busy" });
+}
 
 function redirect(res, status, location, headers = {}) {
   res.writeHead(status, responseHeaders({ ...NO_CACHE, "content-length": 0, location, ...headers }));
@@ -78,8 +92,12 @@ function sessionCookie(secure, id = "") {
     + (secure ? "; Secure" : "");
 }
 
-function readSessionId(req, secure) {
-  const name = SESSION_COOKIES[Number(secure)];
+function deviceCookie(secure, value) {
+  return DEVICE_COOKIES[Number(secure)] + "=" + value
+    + "; HttpOnly; Path=/; SameSite=Strict; Max-Age=" + (365 * DAY) + (secure ? "; Secure" : "");
+}
+
+function readCookie(req, name) {
   for (const entry of (req.headers.cookie ?? "").split(";")) {
     const eq = entry.indexOf("=");
     if (eq !== -1 && entry.slice(0, eq).trim() === name) return entry.slice(eq + 1).trim();
@@ -87,29 +105,112 @@ function readSessionId(req, secure) {
   return "";
 }
 
+const readSessionId = (req, secure) => readCookie(req, SESSION_COOKIES[Number(secure)]);
+
 function requestPath(req, origin) {
   const raw = req.url;
   if (!raw?.startsWith("/") || raw.startsWith("//") || /[\\\x00-\x20\x7f]/.test(raw)) return null;
   try { return new URL(raw, origin); } catch { return null; }
 }
 
-async function readBody(req) {
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > BODY_LIMIT) {
-      req.resume();
-      throw Object.assign(new Error("Send a shorter request."), { status: 413 });
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let length = 0;
+
+    function cleanup() {
+      clearTimeout(timer);
+      req.off("data", data).off("end", end).off("error", aborted).off("aborted", aborted);
     }
-    chunks.push(chunk);
+
+    function rejectBody(status, message) {
+      cleanup();
+      req.pause();
+      reject(Object.assign(new Error(message), { status }));
+    }
+
+    function data(chunk) {
+      length += chunk.length;
+      if (length > BODY_LIMIT) return rejectBody(413, "Send a shorter request.");
+      chunks.push(chunk);
+    }
+
+    function end() {
+      cleanup();
+      resolve(Buffer.concat(chunks, length).toString("utf8"));
+    }
+
+    function aborted() {
+      cleanup();
+      reject(new Error("The request ended before the body arrived."));
+    }
+
+    const timer = setTimeout(() => rejectBody(408, "The request body did not arrive within ten seconds."), BODY_DEADLINE);
+    req.on("data", data).once("end", end).once("error", aborted).once("aborted", aborted);
+  });
+}
+
+function socketLimits(server, secure) {
+  const peers = new Map();
+  const sockets = new Map();
+  const socketKey = (socket) => socket.remoteAddress + ":" + socket.remotePort + ":" + socket.localPort;
+
+  function leave(state) {
+    if (state.group === undefined) return;
+    const count = peers.get(state.group) - 1;
+    if (count) peers.set(state.group, count);
+    else peers.delete(state.group);
+    state.group = undefined;
   }
-  return Buffer.concat(chunks, length).toString("utf8");
+
+  function admit(state, ip) {
+    const group = clientIpGroup(ip);
+    if (state.group === group) return true;
+    leave(state);
+    const count = peers.get(group) ?? 0;
+    if (count >= 64) return false;
+    peers.set(group, count + 1);
+    state.group = group;
+    return true;
+  }
+
+  function reject(socket) {
+    // Send the refusal before ending the stream. The net.Server limit is a
+    // backstop while admitted sockets and refusal responses are closing.
+    upgradeReply(socket, 503, { connection: "close", "content-length": 0 });
+  }
+
+  server.maxConnections = MAX_CONNECTIONS;
+  server.setTimeout(GUEST_IDLE);
+  server.on("connection", (socket) => {
+    const key = socketKey(socket);
+    const state = {};
+    state.denied = sockets.size >= MAX_CONNECTIONS - 1 || !admit(state, socket.remoteAddress ?? "");
+    sockets.set(key, state);
+    socket.once("close", () => { leave(state); sockets.delete(key); });
+    if (state.denied && !secure) reject(socket);
+  });
+  if (secure) server.on("secureConnection", (socket) => {
+    if (sockets.get(socketKey(socket))?.denied) reject(socket);
+  });
+
+  return (socket, ip, signed = false) => {
+    const state = sockets.get(socketKey(socket));
+    if (state?.denied) return false;
+    if (signed) {
+      if (state) leave(state);
+      socket.setTimeout(PROXY_IDLE);
+    } else {
+      if (state && !admit(state, ip)) return false;
+      socket.setTimeout(GUEST_IDLE);
+    }
+    return true;
+  };
 }
 
 export function createGatewayServer({
   root, owner, bridge, proxy, log = () => {}, logTail = () => "", isReady = () => true,
-  publicOrigin, publicHosts = [], trustProxy = false, tls,
+  publicOrigin, publicHosts = [], trustProxy = false, proxySecret, tls,
 }) {
   const publicFiles = new Map([
     ["/_bz/static/bee.png", [join(root, "public/buzzy/brand/revision6_expressions_16-smiling.png"), "image/png"]],
@@ -117,13 +218,12 @@ export function createGatewayServer({
     ["/_bz/static/connect.js", [new URL("./connect.js", import.meta.url), "application/javascript; charset=utf-8"]],
     ["/_bz/bridge.js", [new URL("./bridge.js", import.meta.url), "application/javascript; charset=utf-8"]],
   ]);
-  const config = { publicOrigin, publicHosts, trustProxy };
+  const config = { publicOrigin, publicHosts, trustProxy, proxySecret: proxySecret && headerDigest(proxySecret) };
 
-  // Check the throttle at admission, after previous attempts have recorded
-  // their result. A concurrent burst cannot queue unlimited scrypt requests
-  // or race past the per-IP and global thresholds.
-  let attempts = Promise.resolve();
-  let queued = 0;
+  // A guest backlog cannot hold the trusted-device slot. Recheck at execution
+  // because other requests can fail while an admitted attempt is waiting.
+  const guestQueue = { tail: Promise.resolve(), size: 0 };
+  const deviceQueue = { tail: Promise.resolve(), size: 0 };
 
   function setupDocument(params) {
     const selfSigned = tls?.selfSigned();
@@ -144,12 +244,16 @@ export function createGatewayServer({
       return html(req, res, 429, page({ next, retryAfterSec, error: "Too many attempts. Wait and try again." }),
         { "retry-after": retryAfterSec });
     }
-    if (queued >= 30) return throttled(1000);
-    queued++;
-    const attempt = attempts.then(async () => {
+    const deviceId = setup ? null : owner.devices.verify(readCookie(req, DEVICE_COOKIES[Number(ctx.secure)]));
+    const firstCheck = owner.throttle.check(ip, deviceId);
+    if (!firstCheck.allowed) return throttled(firstCheck.retryAfterMs);
+    const queue = owner.throttle.trustsDevice(deviceId) ? deviceQueue : guestQueue;
+    if (queue.size >= 30) return throttled(1000);
+    queue.size++;
+    const attempt = queue.tail.then(async () => {
       if (res.destroyed) return;
       if (setup && owner.hasOwner()) return notFound(req, res);
-      const limit = owner.throttle.check(ip);
+      const limit = owner.throttle.check(ip, deviceId);
       if (!limit.allowed) return throttled(limit.retryAfterMs);
       const details = { password: form.get("password"), ip, userAgent: req.headers["user-agent"] };
       let error;
@@ -165,18 +269,21 @@ export function createGatewayServer({
       } else {
         session = await owner.signIn(details);
       }
-      owner.throttle.record(ip, Boolean(session));
+      owner.throttle.record(ip, Boolean(session), deviceId);
       if (!setup) owner.audit(session ? "sign-in-succeeded" : "sign-in-failed", { ip, ok: Boolean(session) });
       else if (!session) owner.audit("setup-failed", { ip, ok: false });
       if (!session) {
-        const wait = owner.throttle.check(ip).retryAfterMs;
+        const wait = owner.throttle.check(ip, deviceId).retryAfterMs;
         const retryAfterSec = Math.ceil(wait / 1000);
         const headers = retryAfterSec ? { "retry-after": retryAfterSec } : {};
         return html(req, res, 401, page({ next, error: error ?? "The owner password is incorrect. Try again.", retryAfterSec }), headers);
       }
-      redirect(res, 303, setup ? "/buzzy/talk" : next, { "set-cookie": sessionCookie(ctx.secure, session.id) });
-    }).finally(() => queued--);
-    attempts = attempt.catch(() => {});
+      const cookies = [sessionCookie(ctx.secure, session.id)];
+      const remembered = owner.devices.issue(owner.throttle.trustsDevice(deviceId) ? deviceId : undefined);
+      if (remembered) cookies.push(deviceCookie(ctx.secure, remembered));
+      redirect(res, 303, setup ? "/buzzy/talk" : next, { "set-cookie": cookies });
+    }).finally(() => queue.size--);
+    queue.tail = attempt.catch(() => {});
     return attempt;
   }
 
@@ -188,7 +295,10 @@ export function createGatewayServer({
     const isGet = req.method === "GET" || req.method === "HEAD";
     // The service health probe uses a bare loopback address even when every
     // browser route is restricted to named public hosts.
-    if (req.method === "GET" && req.url === "/_bz/health") return json(req, res, 200, { ok: isReady() });
+    if (req.method === "GET" && req.url === "/_bz/health") {
+      if (hasBody(req)) await readBody(req);
+      return json(req, res, 200, { ok: isReady() });
+    }
     const ctx = getContext(req, config);
     if (!ctx) {
       const address = publicOrigin ?? publicHosts.join(", ");
@@ -201,6 +311,11 @@ export function createGatewayServer({
     const url = requestPath(req, ctx.origin);
     if (!url) return json(req, res, 400, { ok: false, code: "invalid_path" });
     const path = url.pathname;
+    const owned = path === "/_bz" || path.startsWith("/_bz/");
+    const id = readSessionId(req, ctx.secure);
+    ctx.session = id ? await owner.verifySession(id) : null;
+    if (!setAccess(req.socket, ctx.clientIp, Boolean(ctx.session))) return busy(req, res);
+    const body = owned && hasBody(req) ? await readBody(req) : "";
     if (CHANGING.has(req.method) && !sameOrigin(req, ctx.origin)) {
       return json(req, res, 403, { ok: false, code: "cross_site" });
     }
@@ -217,17 +332,16 @@ export function createGatewayServer({
       if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
         return json(req, res, 415, { ok: false, error: "Submit the BeeZilla sign-in form." });
       }
-      return authRequest(req, res, ctx, url, setup, new URLSearchParams(await readBody(req)));
+      return authRequest(req, res, ctx, url, setup, new URLSearchParams(body));
     }
 
-    const id = readSessionId(req, ctx.secure);
     if (path === "/_bz/logout") {
       if (req.method !== "POST") {
         res.setHeader("allow", "POST");
         return json(req, res, 405, { ok: false, code: "method_not_allowed" });
       }
-      if (owner.verifySession(id)) {
-        owner.endSession(id);
+      if (ctx.session) {
+        await owner.endSession(id);
         owner.audit("signed-out", { ip: ctx.clientIp });
       }
       return redirect(res, 303, "/_bz/login", { "set-cookie": sessionCookie(ctx.secure) });
@@ -235,11 +349,13 @@ export function createGatewayServer({
 
     const bridgeRoute = /^\/_bz\/bridge\/([a-z]+)\/([a-zA-Z]+)$/.exec(path);
     const ownerPage = path === "/_bz/connect" || path === "/_bz/logs";
-    if ((path === "/_bz" || path.startsWith("/_bz/")) && !bridgeRoute && !ownerPage) {
+    if (owned && !bridgeRoute && !ownerPage) {
       return notFound(req, res);
     }
-    ctx.session = owner.verifySession(id);
-    if (!ctx.session) return deny(req, res, req.url);
+    if (!ctx.session) {
+      if (hasBody(req)) res.setHeader("connection", "close");
+      return deny(req, res, req.url);
+    }
     if (bridgeRoute) {
       if (req.method !== "POST") {
         res.setHeader("allow", "POST");
@@ -248,7 +364,6 @@ export function createGatewayServer({
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
         return json(req, res, 415, { ok: false, error: "Send JSON for this BeeZilla action." });
       }
-      const body = await readBody(req);
       let payload;
       try {
         payload = body ? JSON.parse(body) : null;
@@ -267,14 +382,15 @@ export function createGatewayServer({
   }
 
   const createListener = tls?.enabled ? createHttpsServer : createServer;
-  const server = createListener({ ...tls?.options(), headersTimeout: 30_000, requestTimeout: 0, keepAliveTimeout: 65_000 }, (req, res) => {
+  const server = createListener({ ...tls?.options(), headersTimeout: 30_000, requestTimeout: 0, handshakeTimeout: GUEST_IDLE, keepAliveTimeout: GUEST_IDLE, keepAliveTimeoutBuffer: 0 }, (req, res) => {
     if (tls?.hsts()) res.setHeader("strict-transport-security", "max-age=31536000");
     route(req, res).catch((err) => {
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) return res.destroy();
-      if (err.status === 413) {
+      if (err.status === 408 || err.status === 413) {
         res.setHeader("connection", "close");
-        return json(req, res, 413, { ok: false, error: err.message });
+        res.once("finish", () => req.socket.destroy());
+        return json(req, res, err.status, { ok: false, error: err.message });
       }
       if (err.code === "owner_unreadable") {
         log(err.message);
@@ -284,13 +400,14 @@ export function createGatewayServer({
       return json(req, res, 500, { ok: false, code: "gateway_error" });
     });
   });
+  const setAccess = socketLimits(server, Boolean(tls?.enabled));
   server.maxHeadersCount = 100;
   server.on("clientError", (err, socket) => {
     if (err.code === "ECONNRESET" || !socket.writable) return socket.destroy();
     // Node's default parser error response cannot add the gateway headers.
     upgradeReply(socket, err.code === "HPE_HEADER_OVERFLOW" ? 431 : 400, { connection: "close" });
   });
-  server.on("upgrade", (req, socket, head) => {
+  server.on("upgrade", async (req, socket, head) => {
     socket.on("error", () => socket.destroy());
     const reject = (status) => upgradeReply(socket, status, { connection: "close" });
     try {
@@ -300,8 +417,9 @@ export function createGatewayServer({
       if (!url) return reject(400);
       if (!sameOrigin(req, ctx.origin)) return reject(403);
       if (url.pathname === "/_bz" || url.pathname.startsWith("/_bz/")) return reject(404);
-      ctx.session = owner.verifySession(readSessionId(req, ctx.secure));
+      ctx.session = await owner.verifySession(readSessionId(req, ctx.secure));
       if (!ctx.session) return reject(401);
+      if (!setAccess(socket, ctx.clientIp, true)) return reject(503);
       ctx.hsts = tls?.hsts();
       proxy.handleUpgrade(req, socket, head, ctx);
     } catch {

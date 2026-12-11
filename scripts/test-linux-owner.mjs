@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOwnerStore } from "../linux/gateway/owner.mjs";
-import { createKeyFile, loadCipher } from "../linux/gateway/cipher.mjs";
+import { createKeyFile, loadCipher, loadGatewayCipher } from "../linux/gateway/cipher.mjs";
 import { loginPage, messagePage, safeNext, setupPage } from "../linux/gateway/pages.mjs";
 import { loadInference, saveInference } from "./lib/inference.mjs";
 
@@ -116,7 +116,7 @@ try {
     firstSession = results.find((result) => result.status === "fulfilled").value;
     assert.equal(results.find((result) => result.status === "rejected").reason.code, "owner_exists");
     assert.equal(makeStore().hasOwner(), true);
-    assert.ok(store.verifySession(firstSession.id));
+    assert.ok(await store.verifySession(firstSession.id));
     assert.equal(existsSync(path("setup-code")), false);
     assert.equal(existsSync(path("setup-code.txt")), false);
     assert.throws(() => store.ensureSetupCode(), { code: "owner_exists" });
@@ -136,8 +136,8 @@ try {
     assert.equal(await store.verifyPassword(password.toUpperCase()), false);
     assert.equal(await store.signIn({ password: "the wrong password", ip }), null);
     const login = await store.signIn({ password, ip });
-    assert.ok(store.verifySession(login.id));
-    store.endSession(login.id);
+    assert.ok(await store.verifySession(login.id));
+    await store.endSession(login.id);
   });
 
   await check("verification reads the scrypt parameters from the stored hash", async () => {
@@ -175,65 +175,65 @@ try {
     }
   });
 
-  await check("sessions persist only hashed ids and touch at most once per minute", () => {
+  await check("sessions persist only hashed ids and touch at most once per minute", async () => {
     const createdAt = at;
-    const session = store.createSession({ ip, userAgent: "Test browser" });
+    const session = await store.signIn({ password, ip, userAgent: "Test browser" });
     assert.match(session.id, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(Buffer.from(session.id, "base64url").length, 32);
     assert.equal(session.expiresAt, createdAt + 30 * day);
     const onDisk = read("sessions.json");
     assert.ok(!onDisk.includes(session.id) && !onDisk.includes(firstSession.id));
     assert.ok(onDisk.includes(sha256(session.id)));
-    assert.deepEqual(makeStore().verifySession(session.id), {
+    assert.deepEqual(await makeStore().verifySession(session.id), {
       createdAt, lastSeenAt: createdAt, expiresAt: session.expiresAt, ip, ua: "Test browser",
     });
-    assert.equal(store.verifySession("unknown"), null);
-    assert.ok(store.listSessions().every((item) => !("id" in item) && !("hash" in item)));
+    assert.equal(await store.verifySession("unknown"), null);
+    assert.ok((await store.listSessions()).every((item) => !("id" in item) && !("hash" in item)));
     at += minute - 1;
-    assert.equal(store.verifySession(session.id).lastSeenAt, createdAt);
+    assert.equal((await store.verifySession(session.id)).lastSeenAt, createdAt);
     assert.equal(read("sessions.json"), onDisk);
     at++;
-    assert.equal(store.verifySession(session.id).lastSeenAt, at);
+    assert.equal((await store.verifySession(session.id)).lastSeenAt, at);
     assert.notEqual(read("sessions.json"), onDisk);
   });
 
-  await check("sessions expire at fourteen idle days and thirty absolute days", () => {
-    const idle = store.createSession({ ip });
+  await check("sessions expire at fourteen idle days and thirty absolute days", async () => {
+    const idle = await store.signIn({ password, ip });
     at += 14 * day;
-    assert.equal(store.verifySession(idle.id), null);
-    const active = store.createSession({ ip });
+    assert.equal(await store.verifySession(idle.id), null);
+    const active = await store.signIn({ password, ip });
     for (const elapsed of [10, 20, 29]) {
       at = active.expiresAt - (30 - elapsed) * day;
-      assert.equal(store.verifySession(active.id).lastSeenAt, at);
+      assert.equal((await store.verifySession(active.id)).lastSeenAt, at);
     }
     at = active.expiresAt;
-    assert.equal(store.verifySession(active.id), null);
-    assert.deepEqual(store.listSessions(), []);
+    assert.equal(await store.verifySession(active.id), null);
+    assert.deepEqual(await store.listSessions(), []);
   });
 
-  await check("one session or all sessions can be ended", () => {
-    const one = store.createSession({ ip });
-    const two = store.createSession({ ip });
-    store.endSession(one.id);
-    assert.equal(store.verifySession(one.id), null);
-    assert.ok(store.verifySession(two.id));
-    store.endAllSessions();
-    assert.equal(store.verifySession(two.id), null);
-    assert.deepEqual(store.listSessions(), []);
+  await check("one session or all sessions can be ended", async () => {
+    const one = await store.signIn({ password, ip });
+    const two = await store.signIn({ password, ip });
+    await store.endSession(one.id);
+    assert.equal(await store.verifySession(one.id), null);
+    assert.ok(await store.verifySession(two.id));
+    await store.endAllSessions();
+    assert.equal(await store.verifySession(two.id), null);
+    assert.deepEqual(await store.listSessions(), []);
   });
 
   await check("password change requires the current password and revokes every session", async () => {
-    const { id } = store.createSession({ ip });
+    const { id } = await store.signIn({ password, ip });
     await assert.rejects(store.changePassword({ current: nextPassword, next: resetPassword }), { code: "invalid_password" });
-    assert.ok(store.verifySession(id));
+    assert.ok(await store.verifySession(id));
     await store.changePassword({ current: password, next: nextPassword });
-    assert.equal(store.verifySession(id), null);
+    assert.equal(await store.verifySession(id), null);
     assert.equal(await store.verifyPassword(password), false);
     assert.equal(await store.verifyPassword(nextPassword), true);
   });
 
   await check("password reset from a separate process invalidates existing sessions", async () => {
-    const { id } = store.createSession({ ip });
+    const { id } = await store.signIn({ password: nextPassword, ip });
     const moduleUrl = new URL("../linux/gateway/owner.mjs", import.meta.url).href;
     // The package CLI will use the same store in a different process. Pass the
     // test password over stdin so this fixture models that path without argv.
@@ -244,8 +244,8 @@ try {
       const store = createOwnerStore({ stateDir, now: () => Number(time) });
       await store.resetPassword(readFileSync(0, "utf8"));
     `, "--", stateDir, String(at)], { input: resetPassword, timeout: 15_000 });
-    assert.equal(store.verifySession(id), null);
-    assert.deepEqual(store.listSessions(), []);
+    assert.equal(await store.verifySession(id), null);
+    assert.deepEqual(await store.listSessions(), []);
     assert.equal(await store.verifyPassword(resetPassword), true);
   });
 
@@ -323,25 +323,25 @@ try {
     assert.ok(logs.at(-1).includes("could not append to audit.log"));
   });
 
-  await check("corrupt session JSON is treated as missing and logged", () => {
-    const { id } = store.createSession({ ip });
+  await check("corrupt session JSON is treated as missing and logged", async () => {
+    const { id } = await store.signIn({ password: resetPassword, ip });
     for (const contents of ["{", "null", '{"ownerVersion":"bad","sessions":[]}']) {
       writeFileSync(path("sessions.json"), contents);
-      assert.equal(store.verifySession(id), null);
-      assert.deepEqual(store.listSessions(), []);
+      assert.equal(await store.verifySession(id), null);
+      assert.deepEqual(await store.listSessions(), []);
     }
     assert.ok(logs.some((line) => line.includes("could not read sessions.json.")));
-    assert.ok(store.verifySession(store.createSession({ ip }).id));
+    assert.ok(await store.verifySession((await store.signIn({ password: resetPassword, ip })).id));
   });
 
   await check("corrupt owner gives the admin command and CLI reset recovers it", async () => {
-    const { id } = store.createSession({ ip });
+    const { id } = await store.signIn({ password: resetPassword, ip });
     writeFileSync(path("owner.json"), '{"passwordHash":"');
     assert.throws(() => store.hasOwner(), { code: "owner_unreadable", message: /Run sudo beezilla password/ });
     assert.throws(() => store.ensureSetupCode(), { code: "owner_unreadable" });
     await makeStore().resetPassword(password);
     assert.equal(store.hasOwner(), true);
-    assert.equal(store.verifySession(id), null);
+    assert.equal(await store.verifySession(id), null);
     assert.equal(await store.verifyPassword(password), true);
   });
 
@@ -381,22 +381,59 @@ try {
     assert.equal(loadInference(root, cipher).key, value);
   });
 
-  await check("missing and invalid key files fall back to 0600 plaintext without cipher methods", () => {
+  await check("cipher distinguishes missing and invalid keys and creates a private container key", () => {
     const badKey = join(root, "bad.key");
     writeFileSync(badKey, "not hex", { mode: 0o600 });
-    // A directory is an unreadable key file even when this script runs as root.
     const directoryKey = join(root, "directory.key");
     mkdirSync(directoryKey);
-    for (const file of [join(root, "missing.key"), badKey, directoryKey]) {
-      const warnings = [];
-      const cipher = loadCipher({ keyFile: file, log: (line) => warnings.push(line) });
-      assert.deepEqual(cipher, { encrypted: false });
-      assert.equal(warnings.length, 1);
-      assert.match(warnings[0], /store new keys unencrypted.*Restore a readable/);
-      saveInference(root, { provider: "byok", key: "plain-key" }, cipher);
-      assert.equal(mode(join(root, "inference.json")), 0o600);
-      assert.equal(loadInference(root, cipher).key, "plain-key");
-    }
+    const missing = join(root, "missing.key");
+    assert.equal(loadCipher({ keyFile: missing }).missing, true);
+    assert.match(loadCipher({ keyFile: badKey }).reason, /64 hexadecimal/);
+    assert.match(loadCipher({ keyFile: directoryKey }).reason, /regular file|could not be read/);
+    const gatewayDir = join(root, "container");
+    mkdirSync(gatewayDir, { mode: 0o700 });
+    assert.equal(loadGatewayCipher({ keyFile: badKey, gatewayDir, container: true }).encrypted, false);
+    assert.equal(existsSync(join(gatewayDir, "secret.key")), false);
+    const cipher = loadGatewayCipher({ keyFile: missing, gatewayDir, container: true });
+    assert.equal(cipher.encrypted, true);
+    assert.equal(mode(join(gatewayDir, "secret.key")), 0o600);
+    assert.equal(loadGatewayCipher({ keyFile: missing, gatewayDir, container: true }).decrypt(cipher.encrypt("retained")), "retained");
+  });
+
+  await check("device cookies are authenticated and ten failures suspend trust until another sign-in", () => {
+    const cookie = store.devices.issue();
+    const id = makeStore().devices.verify(cookie);
+    assert.ok(id);
+    assert.equal(store.devices.verify((cookie.startsWith("x") ? "y" : "x") + cookie.slice(1)), null);
+    assert.equal(mode(path("device.key")), 0o600);
+    const { throttle } = makeStore();
+    for (let i = 0; i < 10; i++) throttle.record(ip, false, id);
+    assert.equal(throttle.trustsDevice(id), false);
+    throttle.record("192.0.2.99", true);
+    assert.equal(throttle.trustsDevice(id), true);
+  });
+
+  await check("throttle groups IPv6 clients by /64 and bounds the number of remembered IPs", () => {
+    const { throttle } = makeStore();
+    for (let i = 0; i < 13; i++) throttle.record("2001:db8:1:2::1", false);
+    assert.equal(throttle.check("2001:db8:1:2::9").allowed, false);
+    assert.equal(throttle.check("2001:db8:1:3::9").allowed, true);
+    for (let i = 0; i < 10_000; i++) throttle.record("2001:db8:3:" + i.toString(16) + "::9", false);
+    at += minute;
+    assert.equal(throttle.check("2001:db8:1:2::9").allowed, true);
+  });
+
+  await check("a queued session touch from another store cannot resurrect a logged-out session", async () => {
+    assert.equal("createSession" in store, false);
+    const { id } = await store.signIn({ password, ip });
+    at += minute;
+    const other = makeStore();
+    const [before, , after] = await Promise.all([
+      other.verifySession(id), store.endSession(id), other.verifySession(id),
+    ]);
+    assert.equal(before?.lastSeenAt, at);
+    assert.equal(after, null);
+    assert.ok(!read("sessions.json").includes(sha256(id)));
   });
 
   await check("redirects only accept same-site paths", () => {
