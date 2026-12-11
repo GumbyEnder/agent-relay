@@ -1200,7 +1200,8 @@ export async function open(opts) {
       if (repaintGroups.length) {
         const estimate = await build(planned, true);
         if (estimate > SAVE_LIMIT) throw new Refusal(`The changed model could need up to ${(Math.ceil(estimate / 1048576 * 100) / 100).toFixed(2)} MB, and the Library keeps files up to ${mb(SAVE_LIMIT)} MB, so this repaint could not be saved safely. Nothing has been asked of the picture maker. Change fewer areas, or use a smaller texture or model.`);
-        const uncached = repaintGroups.filter((g) => !repaintCache.has(g.pieceKey)).length;
+        // Match repaintInto's cache: identical pieces share one paid call even across groups.
+        const uncached = new Set(repaintGroups.map((g) => g.pieceKey).filter((key) => !repaintCache.has(key))).size;
         if (uncached) await allowanceFor(uncached);
       }
       guard();

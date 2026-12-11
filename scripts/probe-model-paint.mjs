@@ -1371,6 +1371,60 @@ await section("BZ050.", async () => {
     await close();
   }
 });
+// BZ058. Two nodes can paint the same texels of a shared image with the same words.
+// The cache buys that piece once: preflight must count it once too, including retries.
+await section("BZ058.", async () => {
+  const paintShared = (words = "add rust stains", differentMask = false) => page.evaluate(([words, differentMask]) => {
+    const red = window.__h.paintWorld(-1, 0, 0, "red", 0.8);
+    const blue = window.__h.paintWorld(1, 0, 0, "blue", differentMask ? 0.25 : 0.8);
+    window.__h.ask("red", "add rust stains"); window.__h.ask("blue", words);
+    return { red, blue };
+  }, [words, differentMask]);
+  const asked = () => page.evaluate(() => window.__allowanceAsked);
+  for (const retry of [false, true]) {
+    await open("shared", { allowanceLeft: 1, failSave: retry ? 1 : 0 });
+    const painted = await paintShared();
+    await apply();
+    if (retry) {
+      check("BZ058. a failed save retains the paint after buying the identical piece once",
+        (await state()).dirty && /Library said no/.test(await statusText()) && J(await asked()) === "[1]" &&
+        (await page.evaluate(() => window.__repaints.length)) === 1, `${J(await asked())} | ${await statusText()}`);
+      await apply();
+    }
+    check(`BZ058. identical pieces ${retry ? "on retry" : "with one generation left"} need one allowance unit and one repaint`,
+      painted.red > 0 && painted.red === painted.blue && J(await asked()) === "[1]" &&
+      (await page.evaluate(() => window.__repaints.length)) === 1 && !!(await page.evaluate(() => window.__placed)),
+      `${J(painted)} | ${J(await asked())} | ${await statusText()}`);
+    if (await page.evaluate(() => !!window.__model())) {
+      const saved = await page.evaluate(async () => {
+        const bytes = window.__model(), d = window.__desc(bytes);
+        const images = d.nodes.map((n) => d.meshes[n.mesh][0].image);
+        return { images, pixels: await Promise.all(images.map(async (i) => (await window.__sample(bytes, i, [[0.5, 0.5]]))[0])),
+          original: JSON.stringify(window.__imageBytes(bytes, 0)) === JSON.stringify(window.__imageBytes(window.__bytes.shared, 0)),
+          loaded: (await window.__loads(bytes)).meshes.length };
+      });
+      check(`BZ058. ${retry ? "retry" : "first Apply"} saves both painted nodes and preserves the source image`,
+        saved.images.every((i) => i > 0) && saved.pixels.every((p) => J(p) === "[255,0,255]") && saved.original && saved.loaded === 2, J(saved));
+      if (SHOTS && !retry) await page.screenshot({ path: path.join(SHOTS, "bz058-identical-repaint-saved.png") });
+    }
+    await close();
+  }
+  for (const [label, left, words, differentMask, units] of [
+    ["identical pieces with no allowance", 0, "add rust stains", false, 1],
+    ["different instructions", 1, "add scratches", false, 2],
+    ["different masks", 1, "add rust stains", true, 2],
+  ]) {
+    await open("shared", { allowanceLeft: left });
+    await paintShared(words, differentMask);
+    await apply();
+    check(`BZ058. ${label} checks ${units} distinct piece(s) and refuses before repaint or save`,
+      J(await asked()) === J([units]) && (await page.evaluate(() => window.__repaints.length)) === 0 &&
+      (await page.evaluate(() => window.__saveCalls)) === 0 && (await state()).dirty && /Nothing has been spent/.test(await statusText()),
+      `${J(await asked())} | ${await statusText()}`);
+    await close();
+  }
+});
+
 // Q8. The picture maker's allowance is checked for ALL its calls before the first is paid for; and the Library's limit too.
 await section("Q8.", async () => {
   await open("panel", { allowanceLeft: 1 });
