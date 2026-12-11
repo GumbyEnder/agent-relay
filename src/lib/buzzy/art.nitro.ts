@@ -19,6 +19,7 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { checkQuota, recordUsage } from "./entitlements";
 import { artConfigured, generateImage, storeImage, imageModel } from "./art";
+import { projectImageAssetIds } from "./projectImages";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -59,7 +60,8 @@ export default defineEventHandler(async (event) => {
     const data = (rows[0] as { data: Record<string, unknown> }).data ?? {};
     const images = await sql`
       SELECT id, filename, content_type, bytes, created_at FROM buzzy_assets
-      WHERE user_id = ${user.id} AND job_id = ${jobId} AND content_type LIKE 'image/%'
+      WHERE user_id = ${user.id} AND content_type LIKE 'image/%'
+        AND (job_id = ${jobId} OR id::text = ANY(${projectImageAssetIds(data)}::text[]))
       ORDER BY created_at ASC`;
     return json(200, {
       ok: true,
@@ -150,7 +152,7 @@ export default defineEventHandler(async (event) => {
       : `sketch-${Date.now()}.${ext}`;
     const stored = await storeImage(user.id, bytes, name, parsed[1] as string);
     try {
-      await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+      await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${stored.id}`;
       await sql`
         UPDATE buzzy_jobs SET
           data = jsonb_set(COALESCE(data, '{}'::jsonb), '{artifacts}', COALESCE(data->'artifacts', '[]'::jsonb) || ${JSON.stringify([
@@ -194,9 +196,13 @@ export default defineEventHandler(async (event) => {
     if (!Number.isFinite(imageId) || imageId <= 0) return json(400, { error: "imageId is required", code: "bad_request" });
     if (!mask) return json(400, { error: "Draw the area to change first.", code: "bad_request" });
     if (!instruction) return json(400, { error: "Say what to change in that area.", code: "bad_request" });
+    const jobs = await sql<{ data: Record<string, unknown> }>`
+      SELECT data FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${user.id} LIMIT 1`;
+    if (!jobs.length) return json(404, { error: "No such project", code: "not_found" });
     const rows = await sql`
       SELECT body, content_type FROM buzzy_assets
-      WHERE id = ${imageId} AND user_id = ${user.id} AND job_id = ${jobId} LIMIT 1`;
+      WHERE id = ${imageId} AND user_id = ${user.id} AND content_type LIKE 'image/%'
+        AND (job_id = ${jobId} OR id::text = ANY(${projectImageAssetIds(jobs[0].data ?? {})}::text[])) LIMIT 1`;
     if (!rows.length) return json(404, { error: "No such picture on this project", code: "not_found" });
     const row = rows[0] as { body: Uint8Array | Buffer; content_type: string | null };
     const base = `data:${row.content_type || "image/png"};base64,${Buffer.from(row.body).toString("base64")}`;
@@ -268,7 +274,9 @@ export default defineEventHandler(async (event) => {
         const bytes = Buffer.from(m[2]!, "base64");
         const stampRef = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
         const refStored = await storeImage(user.id, bytes, `reference-${stampRef}.png`, m[1]!);
-        if (jobId) await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${refStored.id}`;
+        // A reference is also filed in this project's sources below. Reusing its
+        // bytes must never move the original project's content-addressed file.
+        if (jobId) await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${refStored.id}`;
         referenceSource = {
           kind: "reference",
           label: `Reference image used for "${prompt.slice(0, 60)}${prompt.length > 60 ? "…" : ""}"`,
@@ -300,7 +308,7 @@ export default defineEventHandler(async (event) => {
   // board was loose — a file that no work item claims is the bug we just fixed.
   if (jobId) {
     try {
-      await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+      await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${stored.id}`;
       const inputs = [
         { kind: "prompt", label: `Instruction: ${prompt.slice(0, 120)}`, url: `/buzzy/sketch?job=${jobId}`, updatedAt: new Date().toISOString() },
         ...(referenceSource ? [{ ...referenceSource, updatedAt: new Date().toISOString() }] : []),

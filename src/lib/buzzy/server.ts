@@ -85,6 +85,7 @@ import {
 } from "./oneMode";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
+import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
@@ -2420,7 +2421,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           url: renderedImage.url, contentType: renderedImage.type,
         });
         try {
-          await sql`UPDATE buzzy_assets SET session_id = ${sessionId}
+          await sql`UPDATE buzzy_assets SET session_id = COALESCE(session_id, ${sessionId})
                     WHERE user_id = ${userId} AND id = ${stored.id}`;
         } catch (_) { /* the link is an improvement, not a gate */ }
         // No filename in the note: the model copies whatever identifier it is handed
@@ -4940,8 +4941,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // url column silently updated nothing, so the project showed no deliverables.
       const assetId = Number((renderedImage.url.match(/\/(\d+)$/) || [])[1] || 0);
       if (assetId) {
-        await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${sessionId}
+        await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${artJobId}), session_id = COALESCE(session_id, ${sessionId})
                   WHERE user_id = ${userId} AND id = ${assetId}`;
+        await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
       // The card's "In your Library →" link is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
@@ -4992,8 +4994,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       for (const deliverable of [renderedAudio, renderedImage].filter(Boolean) as Array<{ url?: string }>) {
         const assetId = Number(String(deliverable.url || "").split("/").pop());
         if (Number.isFinite(assetId) && assetId > 0) {
-          await sql`UPDATE buzzy_assets SET job_id = ${audioJobId}, session_id = ${sessionId}
+          await sql`UPDATE buzzy_assets SET
+                    job_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(job_id, ${audioJobId}) ELSE ${audioJobId} END,
+                    session_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(session_id, ${sessionId}) ELSE ${sessionId} END
                     WHERE user_id = ${userId} AND id = ${assetId}`;
+          if (deliverable === renderedImage && renderedImage) {
+            await recordProjectImage(sql, userId, audioJobId, { id: assetId, ...renderedImage });
+          }
         }
       }
       if (sessionId && !jobId) {

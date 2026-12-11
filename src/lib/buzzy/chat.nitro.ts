@@ -171,6 +171,7 @@ import {
   type InfographicSpec,
 } from "./infographic";
 import { renderVersionDocx } from "./artifact";
+import { projectImageAssetIds, recordProjectImage } from "./projectImages";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
@@ -4955,7 +4956,14 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 500);
       return { error: "The picture could not be filed. Nothing was written to the board.", code: "store_failed" };
     }
-    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${boardId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+    await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}), session_id = COALESCE(session_id, ${boardId})
+      WHERE user_id = ${user.id} AND id = ${stored.id}`;
+    // A deduplicated PNG can belong to another project already; keep this
+    // document's board filing discoverable without moving that original file.
+    await recordProjectImage(sql, user.id, jobId, {
+      id: stored.id, name: `infographic-${docCard[1].replace(/^doc_/, "").slice(0, 60)}.png`,
+      bytes: stored.bytes, type: parsedShot[1] as string,
+    });
 
     // The card: the same picture the page shows, sized to the board. Width is
     // fixed so a poster and a slide read the same on the board; the height comes
@@ -6451,7 +6459,9 @@ export default defineEventHandler(async (event) => {
     const job = rows[0] as { id: string; title: string; status: string | null; data: Record<string, unknown> };
     const assets = await sql`
       SELECT id, filename, content_type, bytes, created_at FROM buzzy_assets
-      WHERE user_id = ${user.id} AND job_id = ${jobId} ORDER BY created_at ASC`;
+      WHERE user_id = ${user.id} AND (job_id = ${jobId}
+        OR (content_type LIKE 'image/%' AND id::text = ANY(${projectImageAssetIds(job.data ?? {})}::text[])))
+      ORDER BY created_at ASC`;
     const artifacts = (job.data?.artifact ?? null) as unknown;
     const session = await sql`
       SELECT id, title FROM buzzy_sessions WHERE user_id = ${user.id} AND job_id = ${jobId}
