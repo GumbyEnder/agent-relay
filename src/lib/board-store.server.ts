@@ -1081,6 +1081,21 @@ export const durableBoard = {
       return sql.transaction((tx) => boardTransaction.run(tx, () => fn(tx)));
     }),
 
+  /** Keep delivery/cost rows stable until the enclosing board transaction commits. */
+  lockMissions: async (missionIds: string[]): Promise<void> => {
+    const tx = boardTransaction.getStore();
+    if (!tx) throw new Error("Mission locks require a board transaction");
+    const ids = [...new Set(missionIds.filter(Boolean))];
+    if (!ids.length) return;
+    // The process queue cannot stop another server's delivery. Row locks also
+    // block its mission UPDATE, and a delivery that won the lock is visible to
+    // the caller's subsequent reads. Sort so overlapping sets lock consistently.
+    await tx.query(
+      "SELECT id FROM ar_missions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE",
+      [ids],
+    );
+  },
+
   snapshot: (projectId?: string | null) =>
     withLock(async () => {
       const sql = await getSql();

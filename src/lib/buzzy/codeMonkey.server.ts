@@ -375,7 +375,14 @@ async function loadLink(sql: Sql, userId: string, jobId: string, forUpdate = fal
   );
   if (!rows.length) return null;
   const link = parseData(rows[0].data).codeMonkey as CodeMonkeyLink | undefined;
-  return link?.projectId ? link : null;
+  if (!link?.projectId) return null;
+  if (forUpdate) {
+    // The job lock serializes ticks/owner actions, but agents deliver through the
+    // board. Freeze every spend source too, before reading any mission: another
+    // server must not change a cost between the budget check and paid release.
+    await boardOps.lockMissions(link.slices.flatMap((s) => [s.missionId, s.reviewMissionId ?? ""]));
+  }
+  return link;
 }
 
 async function saveLink(sql: Sql, userId: string, jobId: string, link: CodeMonkeyLink, status?: string): Promise<void> {
