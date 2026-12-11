@@ -147,6 +147,7 @@
     // "KEEP THIS BRIEF" / "KEEP THESE WORDS"). CR-17's rule, on the studio: a page
     // that did not read must not write.
     var loaded = false;
+    var renderPending = false;
     var selection = null; // {fromMs,toMs}
     var audioCtx = null;
 
@@ -262,7 +263,7 @@
       $("selLabel").textContent = selection
         ? "Selected " + fmt(selection.fromMs) + " – " + fmt(selection.toMs) + " (" + ((selection.toMs - selection.fromMs) / 1000).toFixed(1) + "s)"
         : "Selection too short — drag a longer passage.";
-      $("editBtn").disabled = !selection;
+      armRenders();
       $("playSel").disabled = !selection;
       drawWave(peaksCache);
     });
@@ -425,10 +426,17 @@
     // The three buttons that write the form back. An unread track keeps them off, and
     // the handlers check again so a hidden path cannot slip a save through.
     function armWrites(on) {
-      ["savePlan", "saveLyrics", "renderBtn"].forEach(function (id) {
+      ["savePlan", "saveLyrics"].forEach(function (id) {
         var b = $(id);
         if (b) b.disabled = !on;
       });
+      armRenders();
+    }
+    // Selecting another passage must not unlock a paid request already in flight.
+    // Create track and Change this passage both re-render the same track.
+    function armRenders() {
+      $("renderBtn").disabled = !loaded || renderPending;
+      $("editBtn").disabled = !loaded || renderPending || !selection;
     }
     function canWrite() {
       if (loaded) return true;
@@ -459,11 +467,14 @@
     });
 
     function busy(btn, label) {
+      var renders = btn.id === "renderBtn" || btn.id === "editBtn";
+      if (renders) { renderPending = true; armRenders(); }
       btn.disabled = true;
       var old = btn.textContent;
       btn.textContent = label;
       return function () {
-        btn.disabled = !loaded || (btn.id === "editBtn" && !selection);
+        if (renders) { renderPending = false; armRenders(); }
+        else btn.disabled = !loaded;
         btn.textContent = old;
       };
     }
@@ -490,6 +501,7 @@
 
     $("renderBtn").addEventListener("click", function () {
       if (!canWrite()) return;
+      if (renderPending) return;
       var btn = this;
       var done = busy(btn, "Composing…");
       setStatus("Composing the track — this takes as long as the track is long…");
@@ -505,6 +517,7 @@
 
     $("editBtn").addEventListener("click", function () {
       if (!canWrite()) return;
+      if (renderPending) return;
       var instruction = $("instruction").value.trim();
       if (!instruction) { setStatus("Say what should change in the selection.", "bad"); return; }
       if (!selection) { setStatus("Select a passage on the waveform first.", "bad"); return; }
