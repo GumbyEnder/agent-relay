@@ -45,6 +45,7 @@ import { H3 } from "h3";
 import * as wb from "../src/lib/buzzy/whiteboards";
 import {
   CONFIRM_OPEN, DEFAULT_MODE, MODE_WORDS, OPEN_NOT_HERE, getModeReply, openBoardsRoute, openStateOf,
+  MAX_BUILD_FILES, MAX_BUILD_FILE_BYTES,
   positiveChanges, readFile, readMode, setMode, shownName, summarise, wordsOf,
 } from "../src/lib/buzzy/openBoards";
 import { mayShare } from "../src/lib/buzzy/pageShare";
@@ -581,6 +582,100 @@ await ok("building on it copies the work into the builder's own account, once", 
   assert.equal((again.body.build as { board: string }).board, halBoard, "asking again opens the same copy");
   const untouched = await route("hal", "POST", `builds/${halBuild}/send`, {});
   assert.equal(untouched.body.code, "nothing_to_send", "a fresh copy has nothing to send, files included");
+});
+
+// BZ009: a successful build must never quietly lose files at either copy limit.
+await person("limit-owner", "Limit Owner");
+await person("limit-builder", "Limit Builder");
+await goOpen("limit-owner");
+const limitHandle = await handleOf("limit-owner");
+const limitFiles: number[] = [];
+for (let i = 0; i <= MAX_BUILD_FILES; i++) {
+  limitFiles.push(await asset("limit-owner", `limit-${i}.png`, "image/png", `picture-${i}`));
+}
+const limitCard = (id: string, file: number) => card(id, {
+  kind: "image", url: `/api/buzzy/assets/${file}`, contentType: "image/png",
+});
+const rejectLimitedBuild = async (board: string) => {
+  const before = (await db.query("SELECT count(*) AS n FROM buzzy_assets WHERE user_id = 'limit-builder'")).rows;
+  const r = await route("limit-builder", "POST", `${limitHandle}/${board}/build`);
+  assert.equal(r.status, 413, JSON.stringify(r.body));
+  assert.equal(r.body.ok, false);
+  assert.equal(r.body.code, "build_file_limit");
+  assert.match(String(r.body.error), /no copy was made/i);
+  assert.equal((await db.query("SELECT 1 FROM buzzy_board_builds WHERE user_id = 'limit-builder' AND source_board_id = $1", [board])).rows.length, 0, "no partial or busy build remains");
+  assert.deepEqual((await db.query("SELECT count(*) AS n FROM buzzy_assets WHERE user_id = 'limit-builder'")).rows, before, "no files were copied");
+  assert.equal((await db.query("SELECT 1 FROM buzzy_sessions WHERE user_id = 'limit-builder'")).rows.length, 0, "no partial conversation was made");
+};
+
+await ok("BZ009: one file over the count limit refuses the whole build before copying", async () => {
+  await session("s_file_limit", "limit-owner");
+  await saveBoard("limit-owner", "s_file_limit", limitFiles.map((f, i) => limitCard(`f${i}`, f)));
+  await rejectLimitedBuild("s_file_limit");
+});
+
+// Use declared byte sizes to exercise the production metadata budget without allocating
+// hundreds of MiB of test media. Stored asset bytes are immutable after upload.
+for (const [name, sizes] of [
+  ["one_large_file", [MAX_BUILD_FILE_BYTES + 1]],
+  ["aggregate_bytes", [MAX_BUILD_FILE_BYTES - 1, 2]],
+] as const) {
+  await ok(`BZ009: ${name} over the byte limit refuses the whole build before copying`, async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < sizes.length; i++) {
+      const file = await asset("limit-owner", `${name}-${i}.png`, "image/png", "test media");
+      await db.query("UPDATE buzzy_assets SET bytes = $1 WHERE id = $2", [sizes[i], file]);
+      ids.push(file);
+    }
+    const board = `s_${name}`;
+    await session(board, "limit-owner");
+    await saveBoard("limit-owner", board, ids.map((f, i) => limitCard(`f${i}`, f)));
+    await rejectLimitedBuild(board);
+  });
+}
+
+await ok("BZ009: exactly the count limit copies every file, including repeated references", async () => {
+  const board = "s_exact_files";
+  await session(board, "limit-owner");
+  const unsafe = await asset("limit-owner", "not-shared.html", "text/html", "not shared");
+  const cards = limitFiles.slice(0, MAX_BUILD_FILES).map((f, i) => limitCard(`f${i}`, f));
+  // Repetition comes first: it must not consume the budget for later distinct files.
+  cards.unshift(limitCard("repeat", limitFiles[0]!));
+  cards.push(limitCard("unsafe", unsafe), limitCard("missing", 999999999));
+  await saveBoard("limit-owner", board, cards);
+  const r = await route("limit-builder", "POST", `${limitHandle}/${board}/build`);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const b = r.body.build as { id: string; board: string; files: number };
+  assert.equal(b.files, MAX_BUILD_FILES, "unique shareable files only");
+  const copy = (await wb.getWhiteboard(sql, "limit-builder", b.board))!;
+  const urls = new Map(copy.state.cards.map((c) => [c.id, c.url]));
+  assert.equal(urls.get("repeat"), urls.get("f0"));
+  for (let i = 0; i < MAX_BUILD_FILES; i++) {
+    const match = /^\/api\/buzzy\/assets\/(\d+)$/.exec(String(urls.get(`f${i}`)));
+    assert.ok(match, `file ${i} is attached`);
+    const rows = (await db.query("SELECT body FROM buzzy_assets WHERE user_id = 'limit-builder' AND id = $1", [Number(match[1])])).rows as { body: Uint8Array }[];
+    assert.equal(Buffer.from(rows[0]!.body).toString(), `picture-${i}`);
+  }
+  assert.equal(urls.get("unsafe"), "", "unsupported files still show by name only");
+  assert.equal(urls.get("missing"), "", "missing files still show by name only");
+  assert.equal((await route("limit-builder", "POST", `builds/${b.id}/send`)).body.code, "nothing_to_send");
+  const again = await route("limit-builder", "POST", `${limitHandle}/${board}/build`);
+  assert.equal(again.status, 200);
+  assert.equal((again.body.build as { board: string }).board, b.board);
+});
+
+await ok("BZ009: exactly the byte limit succeeds and duplicate references keep their file", async () => {
+  const file = await asset("limit-owner", "exact-bytes.png", "image/png", "test media");
+  await db.query("UPDATE buzzy_assets SET bytes = $1 WHERE id = $2", [MAX_BUILD_FILE_BYTES, file]);
+  await session("s_exact_bytes", "limit-owner");
+  await saveBoard("limit-owner", "s_exact_bytes", [limitCard("a", file), limitCard("b", file)]);
+  const r = await route("limit-builder", "POST", `${limitHandle}/s_exact_bytes/build`);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const b = r.body.build as { board: string; files: number };
+  assert.equal(b.files, 1);
+  const copy = (await wb.getWhiteboard(sql, "limit-builder", b.board))!;
+  assert.match(String(copy.state.cards[0]!.url), /^\/api\/buzzy\/assets\/\d+$/);
+  assert.equal(copy.state.cards[0]!.url, copy.state.cards[1]!.url);
 });
 
 await ok("an instruction card never changes by an offer: it arrives as a note", async () => {

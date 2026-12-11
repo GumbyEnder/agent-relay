@@ -75,7 +75,7 @@ export const MAX_ADDED = 100;
 export const MAX_IMPROVED = 100;
 export const MAX_NEW_LINES = 200;
 export const MAX_NOTE = 500;
-/** Files copied by one build, and their total size. The rest show by name. */
+/** Files copied by one build, and their total size. Oversized builds are refused in full. */
 export const MAX_BUILD_FILES = 40;
 export const MAX_BUILD_FILE_BYTES = 200 * 1024 * 1024;
 /** Opportunities shown at once, and what they are chosen from. */
@@ -455,6 +455,21 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     return reply(429, { ok: false, error: `You have built on ${MAX_BUILDS} boards already.`, code: "too_many_builds" });
   }
   const open = openStateOf(stateOf(src.state));
+  // Check the whole copy before claiming it or writing any files. Only available,
+  // shareable files count, once each even when several cards hold the same file.
+  // Read metadata here so an oversized board never loads all its media into memory.
+  const fileIds = [...new Set(open.cards.flatMap((c) => c.file === undefined ? [] : [c.file]))];
+  const rows = fileIds.length ? await sql<{ id: number | string; content_type: string | null; bytes: number | string }>`
+    SELECT id, content_type, bytes FROM buzzy_assets
+    WHERE user_id = ${src.user_id} AND id = ANY(${fileIds}::bigint[])` : [];
+  const shareable = rows.filter((r) => SHAREABLE_TYPE.test(typeOf(r.content_type)));
+  if (shareable.length > MAX_BUILD_FILES || shareable.reduce((n, r) => n + Number(r.bytes), 0) > MAX_BUILD_FILE_BYTES) {
+    return reply(413, {
+      ok: false, code: "build_file_limit",
+      error: `This board has more files than can be copied at once (up to ${MAX_BUILD_FILES} files and ${MAX_BUILD_FILE_BYTES / (1024 * 1024)} MiB). No copy was made.`,
+    });
+  }
+  const available = new Set(shareable.map((r) => Number(r.id)));
   const sourceTitle = titleFor(open.cards);
   const id = "bb_" + hex(8);
   const sessionId = `sess_${hex(10)}`;
@@ -474,15 +489,17 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
   }
   try {
   // The work comes too: each file on the board is copied into the builder's account.
-  let files = 0;
-  let bytes = 0;
+  const fileFor = new Map<number, number>();
   const cards: WhiteboardCard[] = [];
   for (const c of open.cards) {
     let file: number | undefined;
-    if (c.file !== undefined && files < MAX_BUILD_FILES && bytes < MAX_BUILD_FILE_BYTES) {
-      const copied = await copyFile(sql, src.user_id, c.file, userId);
-      if (copied) { file = copied.id; files++; bytes += copied.bytes; }
-      await sql`UPDATE buzzy_board_builds SET created_at = now() WHERE id = ${id}`;
+    if (c.file !== undefined && available.has(c.file)) {
+      if (!fileFor.has(c.file)) {
+        const copied = await copyFile(sql, src.user_id, c.file, userId);
+        if (copied) fileFor.set(c.file, copied.id);
+        await sql`UPDATE buzzy_board_builds SET created_at = now() WHERE id = ${id}`;
+      }
+      file = fileFor.get(c.file);
     }
     cards.push(boardCardOf(c, file));
   }
@@ -513,7 +530,7 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     await sql`DELETE FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}`;
     return reply(409, { ok: false, error: BUSY_COPY, code: "busy" });
   }
-  return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files } });
+  return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files: fileFor.size } });
   } catch (e) {
     await sql`DELETE FROM buzzy_board_builds WHERE id = ${id}`;
     await sql`DELETE FROM buzzy_whiteboard_versions WHERE user_id = ${userId} AND session_id = ${sessionId}`;

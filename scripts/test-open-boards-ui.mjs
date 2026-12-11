@@ -97,6 +97,7 @@ const textOf = (n) => walk(n).map((x) => x.textContent).join(" | ");
 
 const body = fakeEl("body");
 const calls = [];
+const statuses = {};
 const json = (data, status = 200) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(data)) });
 const routes = {
   "GET /api/buzzy/open-boards/changes": {
@@ -128,7 +129,7 @@ const ctx = {
   fetch: (url, init) => {
     const k = (init.method || "GET") + " " + url;
     calls.push(k);
-    return routes[k] ? json(routes[k]) : json({ ok: false, error: "nope" }, 404);
+    return routes[k] ? json(routes[k], statuses[k] ?? 200) : json({ ok: false, error: "nope" }, 404);
   },
   encodeURIComponent, JSON, Promise, Array, String, Number, Date, console,
 };
@@ -161,6 +162,21 @@ ok(
     calls.includes("GET /api/buzzy/open-boards/builds") && !calls.some((c) => c.includes("opportunities")),
   "Open mode asks changes, boards and builds only",
 );
+
+// BZ009: the server refuses an oversized copy. Keep its explanation visible,
+// allow a retry, and never announce success or open a nonexistent conversation.
+const buildPath = "POST /api/buzzy/open-boards/bob/x/build";
+const limitError = "This board has more files than can be copied at once. No copy was made.";
+routes[buildPath] = { ok: false, code: "build_file_limit", error: limitError };
+statuses[buildPath] = 413;
+const opened = [];
+win.bzOpenSession = (b) => opened.push(b);
+const buildButton = walk(host).find((n) => n.tag === "button" && n.textContent === "Build on it");
+buildButton.listeners.click[0]();
+await new Promise((r) => setTimeout(r, 50));
+ok(textOf(host).includes(limitError), "BZ009: oversized build displays the server's explanation");
+ok(buildButton.disabled === false, "BZ009: failed build re-enables the button for retry");
+ok(opened.length === 0 && !win.location.href && !/It is now in your own conversations/.test(textOf(host)), "BZ009: failed build does not open or announce a copy");
 inst.destroy();
 ok(host.children.length === 0, "destroy removes the screen piece");
 
