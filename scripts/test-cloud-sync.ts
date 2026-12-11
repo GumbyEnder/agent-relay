@@ -57,12 +57,17 @@ async function db(): Promise<{ sql: Sql; pg: PGlite }> {
   const pg = new PGlite({ parsers: { 20: Number, 1082: (v: string) => v, 1186: (v: string) => v } });
   const dir = join(process.cwd(), "migrations");
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".sql")).sort()) await pg.exec(readFileSync(join(dir, f), "utf8"));
-  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
-    let text = "";
-    strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
-    return pg.query(text, values).then((r) => r.rows);
-  }) as unknown as Sql;
-  (sql as unknown as { query: unknown }).query = (text: string, params?: unknown[]) => pg.query(text, params ?? []).then((r) => r.rows);
+  const sqlFor = (client: Pick<PGlite, "query">): Sql => {
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return client.query(text, values).then((r) => r.rows);
+    }) as unknown as Sql;
+    sql.query = async <T>(text: string, params: unknown[] = []) => (await client.query<T>(text, params)).rows;
+    return sql;
+  };
+  const sql = sqlFor(pg);
+  sql.transaction = (fn) => pg.transaction((tx) => fn(sqlFor(tx)));
   return { sql, pg };
 }
 
