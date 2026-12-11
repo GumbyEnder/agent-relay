@@ -217,6 +217,24 @@ export function pictureOrdinal(message: string): { at: number; not: boolean } | 
   return { at, not: /\b(?:not|except|without|but not|other than|instead of)\s+(?:the\s+|my\s+)?$/.test(before) };
 }
 
+/** A short answer only resumes the immediately pending, harness-written question. */
+export function model3dClarificationReply(message: string, history: Array<{ role: string; content: string; model?: string | null }>): { request: string; question: string; at: number } | null {
+  const bareOrdinal = /^\s*(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+(?:one|photo|picture|image|pic|upload|attachment|view)\s*[.!]?\s*$/i;
+  if (!bareOrdinal.test(message)) return null;
+  const at = pictureOrdinal(message)!.at;
+  const last = history[history.length - 1];
+  if (last?.role !== "assistant" || last.model !== "model3d-clarification") return null;
+  // An out-of-range answer can ask again. Keep the original output requirements
+  // through those retries, but never reach past an unrelated conversational turn.
+  for (let i = history.length - 2; i >= 0; i -= 2) {
+    const user = history[i];
+    if (user?.role !== "user") return null;
+    if (is3dRequest(user.content)) return { request: user.content, question: last.content, at };
+    if (!bareOrdinal.test(user.content) || history[i - 1]?.model !== "model3d-clarification" || history[i - 1]?.role !== "assistant") return null;
+  }
+  return null;
+}
+
 /** They chose words over a picture ("from my words", "no photo", "just the description"). */
 export function wantsWordsOnly(message: string): boolean {
   return /\bfrom\s+(?:my|the|these|those|your)?\s*(?:own\s+)?(?:words|description|text|prompt)\b|\b(?:without|no)\s+(?:a\s+|the\s+|any\s+)?(?:picture|photo|image|reference)s?\b|\b(?:words|text|description)\s+only\b|\bjust\s+(?:from\s+)?(?:the\s+|my\s+)?(?:words|description|text)\b/i.test(String(message || ""));
@@ -257,6 +275,8 @@ export function choosePictures(input: {
   /** Pictures added earlier in this conversation (Talk), newest first. */
   inChat?: number[];
   newestMade: number | null;
+  /** The pending question fixes the ordinal's order, even if board/chat order changed. */
+  clarification?: { question: string; at: number } | null;
 }): PictureChoice | PictureAsk | null {
   const { message } = input;
   const uniq = (ids: Array<number | null | undefined>) =>
@@ -318,6 +338,20 @@ export function choosePictures(input: {
   // "…from Helicopter concept"): that one. Only names that can't be ordinary words (a file
   // name, a number, two words or more); a single word goes by what the pictures show (6).
   const allKnown = uniq([input.pointed, ...attached, ...connected, ...conversation, ...input.onBoard, ...input.seen.map((s) => s.id)]);
+  if (input.clarification) {
+    const { question, at } = input.clarification;
+    const list = /Which picture should the 3D model be made from: ([\s\S]*?)\? Say, for example,/.exec(question)?.[1] ?? "";
+    const names = [...list.matchAll(/“([^“”]+)”/g)].map((m) => m[1]!);
+    const quotedNames = names.map((name) => `“${name}”`);
+    const rebuilt = quotedNames.length <= 1 ? quotedNames.join("") : `${quotedNames.slice(0, -1).join(", ")} or ${quotedNames[quotedNames.length - 1]}`;
+    if (!names.length || list !== rebuilt) return { ask: true, question, candidates: [] };
+    const name = names[at === -1 ? names.length - 1 : at];
+    const matches = name === undefined ? [] : allKnown.filter((id) => nameOf(id) === name);
+    // Missing, renamed, duplicate or out-of-range choices ask again. Never fall
+    // through to a different picture or a model made from these few words.
+    if (name !== undefined && names.filter((n) => n === name).length === 1 && matches.length === 1) return one(matches[0]!, "named");
+    return { ask: true, question, candidates: [] };
+  }
   const lower = message.toLowerCase();
   const byName = allKnown.filter((id) => {
     const l = labelOf(id).toLowerCase().trim();
@@ -467,6 +501,7 @@ export async function planModel3d(input: {
   inChat?: number[];
   newestMade: number | null;
   boardText: string;
+  clarification?: { question: string; at: number } | null;
   load: (id: number) => Promise<string | null>;
   write?: (instruction: string, ask: string) => Promise<string | null>;
 }): Promise<{ plan: ModelPlan; from: PictureChoice | null } | { error: string; code: string; candidates?: string[] }> {

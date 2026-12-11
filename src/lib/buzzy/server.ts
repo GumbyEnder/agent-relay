@@ -189,7 +189,7 @@ import {
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { startModel, threeDConfigured } from "./models3d";
-import { planModel3d, picturesConnectedTo3d } from "./model3dPlan";
+import { planModel3d, picturesConnectedTo3d, model3dClarificationReply } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
@@ -774,19 +774,19 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
   // loose Talk, so matching on job_id alone pulls another conversation in.
   const rows = sessionId
     ? await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND session_id = ${sessionId}
         ORDER BY created_at DESC LIMIT 40
       `
     : await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND job_id IS NOT DISTINCT FROM ${jobId}
         ORDER BY created_at DESC LIMIT 40
       `;
 
   // Reverse to chronological order, then compact to the context budget
   // (Phase 4: explicit about what was dropped — the marker states it).
-  const rawHistory = rows.reverse() as Array<{ role: string; content: string }>;
+  const rawHistory = rows.reverse() as Array<{ role: string; content: string; model?: string | null }>;
   // Budget a slice of the model's real window, so compaction happens well
   // before the request would fail — not at an arbitrary 12k. The window used is
   // the conversation's, not this turn's lane: one history is shared by the typed
@@ -991,7 +991,8 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
-  const wants3d = is3dRequest(message);
+  const threeDClarification = model3dClarificationReply(message, rawHistory);
+  const wants3d = is3dRequest(message) || threeDClarification !== null;
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -2485,7 +2486,8 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
       // into the step or named — or, with no picture in play, words rewritten into the
       // one-object description Text to 3D needs (never the sentence as typed).
       const planned = await planModel3d({
-        message,
+        message: threeDClarification?.request ?? message,
+        clarification: threeDClarification,
         pointed: pointedPictureId,
         attached: attachedPictureIds,
         connected: picturesConnectedTo3d(boardPictureIds, req.boardView),

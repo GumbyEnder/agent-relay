@@ -62,6 +62,39 @@ const boardView = (items: Array<Pick<BoardViewItem, "id" | "kind" | "title"> & P
   offItems: offItems.map((item) => ({ x: 0, y: 0, w: 200, h: 120, d: 0, ...item })),
 })!;
 
+ok("BZ044: a bare ordinal resumes the pending 3D question in the order it offered", async () => {
+  const seen = [look(201, "Robot front", "A robot, front."), look(202, "Robot side", "A robot, side.")];
+  const request = "make this a low-poly 3D model in T-pose";
+  const base = { message: request, pointed: null, attached: [201, 202], connected: [], seen, onBoard: [], newestMade: null, boardText: "", load: async () => PIC };
+  const asked = await P.planModel3d(base);
+  if (!("error" in asked) || asked.code !== "which_picture") throw new Error("expected clarification");
+  const history = [{ role: "user", content: request }, { role: "assistant", content: asked.error, model: "model3d-clarification" }];
+  for (const [answer, id] of [["the second one", 202], ["the first picture.", 201], ["The last one!", 202], ["2nd photo", 202]] as const) {
+    const clarification = P.model3dClarificationReply(answer, history);
+    truthy(clarification, answer);
+    const loaded: number[] = [];
+    const result = await P.planModel3d({ ...base, message: clarification!.request, clarification, attached: [], inChat: [202, 201], seen: [...seen].reverse(), onBoard: [202, 201], load: async (id) => { loaded.push(id); return PIC; } });
+    if ("error" in result) throw new Error(result.error);
+    eq([result.plan.kind, result.from?.ids, loaded, result.plan.purpose, result.plan.pose], ["image", [id], [id], "lowpoly", "t-pose"], answer);
+  }
+  // Invalid choices stay pending and do not load a picture or write a text model.
+  for (const altered of [seen, [seen[0]!], [seen[0]!, { ...seen[1]!, label: "Renamed picture" }], [...seen, look(203, "Robot side", "Another robot.")]]) {
+    const clarification = P.model3dClarificationReply(altered === seen ? "the fourth one" : "the second one", history)!;
+    let calls = 0;
+    const result = await P.planModel3d({ ...base, message: clarification.request, clarification, attached: [], seen: altered, onBoard: altered.map((s) => s.id), load: async () => { calls++; return PIC; }, write: async () => { calls++; return "A robot"; } });
+    truthy("error" in result && result.code === "which_picture", JSON.stringify(result));
+    eq(calls, 0, "invalid choice starts nothing:");
+  }
+  for (const unrelated of [[], history.slice(0, 1), [...history, { role: "user", content: "hello" }], [...history, { role: "user", content: "hello" }, { role: "assistant", content: "Hi" }], [{ role: "user", content: request }, { role: "assistant", content: asked.error }]]) {
+    eq(P.model3dClarificationReply("the second one", unrelated), null, "no pending harness question:");
+  }
+  for (const answer of ["don't use the second one", "the second one is wrong", "what is the second one?", "cancel", "make a picture of the second one"]) eq(P.model3dClarificationReply(answer, history), null, answer);
+  const retry = [...history, { role: "user", content: "the fourth one" }, history[1]!];
+  eq(P.model3dClarificationReply("the second one", retry)?.request, request, "a correction retains the original requirements:");
+  const quoted = P.choosePictures({ ...base, message: "make this a 3D model", seen: [look(201, "Robot “front”", ""), seen[1]!, look(203, "front", "")], clarification: { question: 'Which picture should the 3D model be made from: “Robot “front”” or “Robot side”? Say, for example, “make the 3D model from Robot “front””', at: 0 } });
+  asks(quoted); // A quote inside a label must never shift the ordinal to another picture.
+});
+
 ok("BZ043: a generic 3D request never loads a picture joined only to an unrelated step", async () => {
   const view = boardView([
     { id: "photo", kind: "Picture", title: "Helicopter concept", file: 121, to: ["poem"] },
