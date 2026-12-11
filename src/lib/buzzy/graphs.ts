@@ -298,30 +298,35 @@ export async function deleteGraph(
 ): Promise<{ ok: true; runs: number } | { ok: false; code: "not_found" | "active_run"; status?: string }> {
   const sql = sqlIn ?? await getSql();
 
-  const owned = await sql<{ id: string }>`
-    SELECT id FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} LIMIT 1
-  `;
-  if (!owned.length) return { ok: false, code: "not_found" };
+  if (!sql.transaction) throw new Error("This SQL client does not support graph transactions");
+  return sql.transaction(async (sql) => {
+    // A run INSERT takes a KEY SHARE lock on its graph through the foreign key.
+    // FOR UPDATE conflicts with that lock: wait for earlier inserts, then read
+    // their live runs in a fresh statement, and block later inserts until commit.
+    // A weaker FOR NO KEY UPDATE lock would still let new runs slip through.
+    const owned = await sql<{ id: string }>`
+      SELECT id FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} LIMIT 1 FOR UPDATE
+    `;
+    if (!owned.length) return { ok: false, code: "not_found" };
 
-  const live = await sql<{ status: string }>`
-    SELECT status FROM buzzy_graph_runs
-     WHERE graph_id = ${graphId} AND user_id = ${userId}
-       AND status IN ('pending', 'running', 'awaiting_approval')
-     ORDER BY started_at DESC
-     LIMIT 1
-  `;
-  if (live.length) return { ok: false, code: "active_run", status: live[0]!.status };
+    const live = await sql<{ status: string }>`
+      SELECT status FROM buzzy_graph_runs
+       WHERE graph_id = ${graphId} AND user_id = ${userId}
+         AND status IN ('pending', 'running', 'awaiting_approval')
+       ORDER BY started_at DESC
+       LIMIT 1
+    `;
+    if (live.length) return { ok: false, code: "active_run", status: live[0]!.status };
 
-  const counted = await sql<{ n: number }>`
-    SELECT COUNT(*)::int AS n FROM buzzy_graph_runs WHERE graph_id = ${graphId} AND user_id = ${userId}
-  `;
-  const gone = await sql<{ id: string }>`
-    DELETE FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} RETURNING id
-  `;
-  // Lost the race to a second delete in another tab: the row is gone either way,
-  // so the caller gets the same answer the second tab got.
-  if (!gone.length) return { ok: false, code: "not_found" };
-  return { ok: true, runs: Number(counted[0]?.n ?? 0) };
+    const counted = await sql<{ n: number }>`
+      SELECT COUNT(*)::int AS n FROM buzzy_graph_runs WHERE graph_id = ${graphId} AND user_id = ${userId}
+    `;
+    const gone = await sql<{ id: string }>`
+      DELETE FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} RETURNING id
+    `;
+    if (!gone.length) return { ok: false, code: "not_found" };
+    return { ok: true, runs: Number(counted[0]?.n ?? 0) };
+  });
 }
 
 export async function listGraphs(userId: string, limit = 50): Promise<Array<{
