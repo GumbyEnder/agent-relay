@@ -61,6 +61,7 @@ import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
+import { displayJobStatus } from "./jobLifecycle";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
@@ -3897,7 +3898,10 @@ export default defineEventHandler(async (event) => {
     const includeArchived = queryValue(fullPath, "archived") === "1";
     const rows = companyFilter
       ? await sql`
-          SELECT id, template, title, status, company_id, data, created_at, updated_at
+          SELECT id, template, title, status, company_id, data, created_at, updated_at,
+            (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+             OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id} AND company_id = ${companyFilter}
             AND (${includeArchived}::boolean OR status IS DISTINCT FROM 'Archived')
@@ -3905,7 +3909,10 @@ export default defineEventHandler(async (event) => {
           LIMIT 500
         `
       : await sql`
-          SELECT id, template, title, status, company_id, data, created_at, updated_at
+          SELECT id, template, title, status, company_id, data, created_at, updated_at,
+            (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+             OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id}
             AND (${includeArchived}::boolean OR status IS DISTINCT FROM 'Archived')
@@ -3917,7 +3924,9 @@ export default defineEventHandler(async (event) => {
         id: r.id,
         template: r.template,
         title: r.title,
-        status: r.status,
+        // A legacy 'Discovering' row says what its own evidence says (see
+        // displayJobStatus); the stored column is left alone.
+        status: displayJobStatus(r.status, r.has_started === true),
         companyId: typeof r.company_id === "string" ? r.company_id : null,
         data: typeof r.data === "string" ? safeParseJson(r.data) : r.data,
         createdAt: r.created_at,
@@ -3942,7 +3951,10 @@ export default defineEventHandler(async (event) => {
       }
       const sql = await getSql();
       const rows = await sql`
-        SELECT id, template, title, status, company_id, data, created_at, updated_at
+        SELECT id, template, title, status, company_id, data, created_at, updated_at,
+          (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+           OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
         FROM buzzy_jobs
         WHERE id = ${id} AND user_id = ${user.id}
         LIMIT 1
@@ -3959,7 +3971,7 @@ export default defineEventHandler(async (event) => {
           id: r.id,
           template: r.template,
           title: r.title,
-          status: r.status,
+          status: displayJobStatus(r.status, r.has_started === true),
           companyId: typeof r.company_id === "string" ? r.company_id : null,
           data,
           createdAt: r.created_at,

@@ -44,6 +44,37 @@ export async function markJobStarted(sql: Sql, jobId: string, userId: string): P
 }
 
 /**
+ * The status a reader is allowed to see.
+ *
+ * 'Discovering' is a legacy value: the old start routes wrote it and nothing
+ * moved it. Once the routes stopped writing it, the rows that still carry it
+ * are not one thing — a job with a chat message or a job event is a
+ * conversation someone actually had (markJobStarted would have promoted it had
+ * the row been touched since), and a row with neither is a start that never
+ * began. Showing the raw column would put the word "Discovering" on a finished
+ * work list; showing "Not started" for the first kind would be a lie.
+ *
+ * Display only. The column, the sweeper and the schedules keep reading the
+ * stored value; this is what the API hands the page.
+ *
+ * Every query that returns a job status must also return the evidence, by the
+ * same two checks the sweeper uses (see reapAbandonedJobs):
+ *
+ *   (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+ *             WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+ *    OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id))
+ *
+ * The message check carries user_id as well as job_id so it can use
+ * idx_buzzy_messages_user_job (user_id, job_id, created_at); job_id alone
+ * cannot lead that index.
+ */
+export function displayJobStatus(status: unknown, hasStarted: boolean): string {
+  const s = typeof status === "string" ? status.trim() : "";
+  if (s === "Discovering") return hasStarted ? "In progress" : "Not started";
+  return s || "Not started";
+}
+
+/**
  * Reap starts that never got a single turn.
  *
  * Deliberately does NOT touch `updated_at`: the whole point is that these rows
