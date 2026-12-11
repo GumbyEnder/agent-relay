@@ -52,7 +52,7 @@
  *   PUT  /api/buzzy/brain/place     — move a memory, conversation, file or recipe ({ item, path })
  */
 
-import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
+import { defineEventHandler, getMethod, getHeader, getCookie, setCookie, setResponseHeader, setResponseStatus, type H3Event } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
@@ -590,6 +590,19 @@ function pngSizeOf(bytes: Buffer): { w: number; h: number } | null {
   const w = bytes.readUInt32BE(16);
   const h = bytes.readUInt32BE(20);
   return w > 0 && h > 0 ? { w, h } : null;
+}
+
+// A browser's explicit choice survives page/panel navigation. The cookie is only
+// a preference, never authority: every scoped request rechecks active membership.
+// Bind it to the signed-in identity so a different login cannot inherit it.
+const TEAM_ACCOUNT_COOKIE = "bz_team_account";
+function requestedTeamAccount(event: H3Event, userId: string): string | null {
+  const explicit = queryValue(event.path ?? "", "owner");
+  if (explicit !== null) return explicit || "self";
+  try {
+    const choice = JSON.parse(getCookie(event, TEAM_ACCOUNT_COOKIE) || "null");
+    return choice?.userId === userId && typeof choice.ownerId === "string" ? choice.ownerId : null;
+  } catch { return null; }
 }
 
 export default defineEventHandler(async (event) => {
@@ -4611,6 +4624,7 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const jobFilter = queryValue(fullPath, "jobId");
     const statusFilter = queryValue(fullPath, "status");
     const offsetRaw = Number(queryValue(fullPath, "offset") ?? "0");
@@ -4621,7 +4635,7 @@ export default defineEventHandler(async (event) => {
              (SELECT content FROM buzzy_document_versions v
                WHERE v.doc_id = d.id AND v.version = d.current_version) AS content
       FROM buzzy_documents d
-      WHERE d.user_id = ${user.id}
+      WHERE d.user_id = ${acting.accountId}
         AND (${jobFilter}::text IS NULL OR d.job_id = ${jobFilter})
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
       ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
@@ -4638,9 +4652,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, type, status, current_version, accepted_version, expert, created_at, updated_at
-      FROM buzzy_documents WHERE id = ${docMatch[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docMatch[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -4741,7 +4756,7 @@ export default defineEventHandler(async (event) => {
         // fallback, exactly like an account with no kit.
         let exportBrand: RenderBrand | undefined;
         try {
-          exportBrand = brandForRender(await getBrandKit(sql, user.id));
+          exportBrand = brandForRender(await getBrandKit(sql, acting.accountId));
         } catch {
           exportBrand = undefined;
         }
@@ -5049,7 +5064,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const owned = await sql`SELECT id, current_version FROM buzzy_documents WHERE id = ${docDiff[1]} AND user_id = ${user.id} LIMIT 1`;
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
+    const owned = await sql`SELECT id, current_version FROM buzzy_documents WHERE id = ${docDiff[1]} AND user_id = ${acting.accountId} LIMIT 1`;
     if (!owned.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
@@ -5085,9 +5101,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version, created_at, updated_at
-      FROM buzzy_documents WHERE id = ${docPack[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docPack[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -5317,9 +5334,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version, expert
-      FROM buzzy_documents WHERE id = ${docSheet[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docSheet[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -5333,7 +5351,7 @@ export default defineEventHandler(async (event) => {
     `;
     const decisions = await sql`
       SELECT version, action, role, note, created_at FROM buzzy_document_decisions
-      WHERE doc_id = ${doc.id} AND user_id = ${user.id}
+      WHERE doc_id = ${doc.id} AND user_id = ${acting.accountId}
       ORDER BY created_at DESC LIMIT 10
     `;
     const review = (() => {
@@ -5389,7 +5407,8 @@ export default defineEventHandler(async (event) => {
     // BZ-F034: a teammate acts on the OWNER's account through membership, and
     // the action itself is authorized by role or an explicit delegation (with
     // its cap) — scope is never granted by being signed in.
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const needAction = action === "accept" ? "accept_document" : action === "request_changes" ? "request_changes" : "read";
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version
@@ -5618,6 +5637,47 @@ export default defineEventHandler(async (event) => {
   // Members are real signed-in accounts. The owner's data stays keyed by the
   // owner's id; a member request resolves to it THROUGH membership. Every
   // owner-only action is gated by canPerform(), not by prose.
+  // Selection is an explicit write. Joining a team never changes this cookie.
+  if (path === "/api/buzzy/team/account" && (method === "GET" || method === "POST")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    let selected = requestedTeamAccount(event, user.id) || user.id;
+    if (method === "POST") {
+      const origin = getHeader(event, "origin");
+      if (origin && origin !== new URL(event.req.url).origin) {
+        setResponseStatus(event, 403);
+        return { error: "Choose an account from BeeZilla.", code: "bad_origin" };
+      }
+      const body = await event.req.json().catch(() => null) as { owner?: unknown } | null;
+      if (!body || typeof body.owner !== "string" || !body.owner) {
+        setResponseStatus(event, 400);
+        return { error: "Choose My account or a team.", code: "account_required" };
+      }
+      const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, body.owner);
+      selected = acting.accountId;
+      setCookie(event, TEAM_ACCOUNT_COOKIE, JSON.stringify({ userId: user.id, ownerId: selected }), {
+        path: "/api/buzzy", httpOnly: true, sameSite: "strict", secure: new URL(event.req.url).protocol === "https:",
+      });
+    }
+    const teams = await sql`
+      SELECT m.owner_user_id, m.role, u.email, u.name
+      FROM buzzy_team_members m JOIN "user" u ON u.id = m.owner_user_id
+      WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      ORDER BY u.email, m.owner_user_id
+    `;
+    const accounts = [
+      { accountId: user.id, email: user.email ?? null, name: "My account", role: "owner" },
+      ...teams.map((m) => ({ accountId: m.owner_user_id, email: m.email, name: m.name, role: m.role })),
+    ];
+    if (selected === "self") selected = user.id;
+    return { ok: true, selectedAccount: selected, accounts,
+      available: accounts.some((a) => a.accountId === selected) };
+  }
+
   if (path === "/api/buzzy/team" && method !== "POST") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -5626,19 +5686,26 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
-      queryValue(fullPath, "owner"));
+      requestedTeamAccount(event, user.id));
     const own = await sql`
       SELECT id, email, role, status, invited_at, accepted_at
-      FROM buzzy_team_members WHERE owner_user_id = ${user.id}
+      FROM buzzy_team_members WHERE owner_user_id = ${acting.accountId}
       ORDER BY invited_at DESC
     `;
     const belonging = await sql`
-      SELECT m.id, m.owner_user_id, m.role, m.status, m.accepted_at
-      FROM buzzy_team_members m WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      SELECT m.id, m.owner_user_id, m.role, m.status, m.accepted_at, u.name AS owner_name, u.email AS owner_email
+      FROM buzzy_team_members m JOIN "user" u ON u.id = m.owner_user_id
+      WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      ORDER BY u.email, m.owner_user_id
     `;
     return {
       ok: true,
-      acting: { accountId: acting.accountId, role: acting.role, isOwner: acting.role === "owner" },
+      acting: { accountId: acting.accountId, role: acting.role, isOwner: acting.role === "owner",
+        canManageTeam: canPerform(acting.role, "manage_team") },
+      accounts: [
+        { accountId: user.id, email: user.email ?? null, name: "My account", role: "owner" },
+        ...belonging.map((m) => ({ accountId: m.owner_user_id, email: m.owner_email, name: m.owner_name, role: m.role })),
+      ],
       members: own,
       memberOf: belonging,
       roles: {
@@ -5658,7 +5725,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -5789,7 +5857,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -5823,7 +5892,7 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
-      queryValue(fullPath, "owner"));
+      requestedTeamAccount(event, user.id));
     const jobs = await sql<{ n: number }>`
       SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = ${acting.accountId}
     `;
@@ -5850,7 +5919,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -5911,7 +5981,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const member = await sql`
       SELECT id FROM buzzy_team_members WHERE id = ${delegationList[1]} AND owner_user_id = ${acting.accountId} LIMIT 1
     `;
@@ -5935,7 +6006,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -6169,23 +6241,34 @@ export default defineEventHandler(async (event) => {
       ? body.idempotencyKey.trim().slice(0, 80)
       : `out_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     // Retry idempotent: the same key returns the same action, never a duplicate.
     const prior = await sql`
       SELECT id, status, doc_id, version, recipient, receipt FROM buzzy_outbound_actions
-      WHERE user_id = ${user.id} AND idempotency_key = ${idempotencyKey} LIMIT 1
+      WHERE user_id = ${acting.accountId} AND idempotency_key = ${idempotencyKey} LIMIT 1
     `;
     if (prior.length) {
       return { ok: true, created: false, action: prior[0] };
     }
     const docs = await sql`
       SELECT id, title, status, current_version, accepted_version FROM buzzy_documents
-      WHERE id = ${m[1]} AND user_id = ${user.id} LIMIT 1
+      WHERE id = ${m[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
     }
     const doc = docs[0];
+    const spaces = await sql<{ company_id: string | null }>`
+      SELECT j.company_id FROM buzzy_documents d
+      LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
+      WHERE d.id = ${doc.id} AND d.user_id = ${acting.accountId} LIMIT 1
+    `;
+    const permission = await authorize(sql as never, acting, "send_outbound", { companyId: spaces[0]?.company_id ?? null });
+    if (!permission.allowed) {
+      setResponseStatus(event, 403);
+      return { error: permission.reason, code: "role_denied", role: acting.role, via: permission.via };
+    }
     if (doc.status !== "accepted" || doc.accepted_version == null) {
       setResponseStatus(event, 409);
       return { error: "Only an accepted version can be sent or shared — accept it first.", code: "not_accepted" };
@@ -6193,7 +6276,7 @@ export default defineEventHandler(async (event) => {
     const id = `out_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     await sql`
       INSERT INTO buzzy_outbound_actions (id, user_id, doc_id, version, kind, recipient, status, idempotency_key)
-      VALUES (${id}, ${user.id}, ${doc.id}, ${doc.accepted_version}, ${kind}, ${recipient}, 'pending', ${idempotencyKey})
+      VALUES (${id}, ${acting.accountId}, ${doc.id}, ${doc.accepted_version}, ${kind}, ${recipient}, 'pending', ${idempotencyKey})
     `;
     setResponseStatus(event, 201);
     return {
@@ -6217,28 +6300,31 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const rows = await sql<{ id: string; doc_id: string; version: number; kind: string; recipient: string; status: string }>`
       SELECT id, doc_id, version, kind, recipient, status FROM buzzy_outbound_actions
-      WHERE id = ${outboundDecide[1]} AND user_id = ${user.id} LIMIT 1
+      WHERE id = ${outboundDecide[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!rows.length) {
       setResponseStatus(event, 404);
       return { error: "That action isn't on your account.", code: "not_found" };
     }
     const action = rows[0];
-    if (outboundDecide[2] === "cancel") {
-      await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
-                receipt = ${JSON.stringify({ result: "cancelled by owner", at: new Date().toISOString() })}::jsonb
-                WHERE id = ${action.id} AND user_id = ${user.id}`;
-      return { ok: true, action: { ...action, status: "cancelled" } };
-    }
-    // BZ-F034: sending is authorized by role or an explicit delegation, in the
-    // acting account's scope — never merely because the caller is signed in.
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
-    const sendDecision = await authorize(sql as never, acting, "send_outbound", {});
+    const spaces = await sql<{ company_id: string | null }>`
+      SELECT j.company_id FROM buzzy_documents d
+      LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
+      WHERE d.id = ${action.doc_id} AND d.user_id = ${acting.accountId} LIMIT 1
+    `;
+    const sendDecision = await authorize(sql as never, acting, "send_outbound", { companyId: spaces[0]?.company_id ?? null });
     if (!sendDecision.allowed) {
       setResponseStatus(event, 403);
       return { error: sendDecision.reason, code: "role_denied", role: acting.role, via: sendDecision.via };
+    }
+    if (outboundDecide[2] === "cancel") {
+      await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
+                receipt = ${JSON.stringify({ result: "cancelled by owner", at: new Date().toISOString() })}::jsonb
+                WHERE id = ${action.id} AND user_id = ${acting.accountId}`;
+      return { ok: true, action: { ...action, status: "cancelled" } };
     }
     // Approve: re-verify the pinned version is still the accepted one — a
     // material change since preview invalidates this approval (QA-16/QA-20).
@@ -6249,7 +6335,7 @@ export default defineEventHandler(async (event) => {
     if (!docs.length || docs[0].status !== "accepted" || docs[0].accepted_version !== action.version) {
       await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
                 receipt = ${JSON.stringify({ result: "invalidated: the accepted version changed since preview", at: new Date().toISOString() })}::jsonb
-                WHERE id = ${action.id} AND user_id = ${user.id}`;
+                WHERE id = ${action.id} AND user_id = ${acting.accountId}`;
       setResponseStatus(event, 409);
       return {
         error: "What you previewed is no longer the accepted version — review the latest and approve again.",
@@ -6268,7 +6354,7 @@ export default defineEventHandler(async (event) => {
     await sql`
       UPDATE buzzy_outbound_actions SET status = 'blocked', decided_at = now(),
         receipt = ${JSON.stringify(receipt)}::jsonb
-      WHERE id = ${action.id} AND user_id = ${user.id}
+      WHERE id = ${action.id} AND user_id = ${acting.accountId}
     `;
     return {
       ok: true,
@@ -6285,9 +6371,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const rows = await sql`
       SELECT id, doc_id, version, kind, recipient, status, receipt, created_at, decided_at
-      FROM buzzy_outbound_actions WHERE user_id = ${user.id}
+      FROM buzzy_outbound_actions WHERE user_id = ${acting.accountId}
       ORDER BY created_at DESC LIMIT 100
     `;
     return { actions: rows };
