@@ -110,7 +110,15 @@ import {
   rememberedPromptSection,
   REMEMBERED_PROMPT_ROWS,
 } from "./remember";
-import { materializeDraft, documentIdForJob } from "./documents";
+import { materializeDraft, documentIdForJob, acceptedDocumentForExecution } from "./documents";
+import {
+  asksForCalendarDates,
+  buildCalendarIcs,
+  extractStatedDates,
+  looksLikeCalendarIcs,
+  type StatedEvent,
+  type NeedsDateLine,
+} from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -211,6 +219,76 @@ function mentionsInventedAmount(value: string, source: string): boolean {
     const n = amount.replace(/\D/g, "");
     return n.length > 0 && !digits.includes(n);
   });
+}
+
+// ── Helper: a discovery value is the owner's words only when the words carry it ──
+// BRIEF 2 (room 15403/15407/15412). Discovery values reach the job two doors:
+// the start routes store the owner's typed form answers verbatim (tagged
+// data.discovery_form), and the extractor writes model-mediated values. The
+// #200/#201/#202 repairs judge a document against the owner's words, so an
+// extractor-inferred date or figure must never count as owner-stated — not at
+// the extraction merge (a value that fails is never persisted), and not on a
+// LATER turn either: a stored map already mixes form answers with extractor
+// writes, so the check runs again where discovery is added to a repair's owner
+// text. Whole tokens only: "5" inside "15" or "2025" is not "5" (the
+// digit-substring trap mentionsInventedAmount pays above), and a word date like
+// "Friday" is matched as a whole word, the same as a digit token.
+const DATE_WORD_RE =
+  /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)\b/gi;
+
+interface DiscoveryTokens {
+  iso: string[];
+  words: string[];
+  figures: string[];
+}
+
+/** The date and figure tokens a string carries — whole tokens, never substrings.
+ *  An ISO date is one token; a word date is one word; a figure is one number
+ *  (commas stripped so "$1,234" and "1234" are the same figure). */
+function discoveryTokens(value: string): DiscoveryTokens {
+  return {
+    iso: value.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [],
+    words: value.toLowerCase().match(DATE_WORD_RE) ?? [],
+    figures: (value.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((d) => d.replace(/,/g, "")),
+  };
+}
+
+const hasTokens = (t: DiscoveryTokens) => t.iso.length + t.words.length + t.figures.length > 0;
+
+/** True when every date token and figure token in `value` appears, whole, in
+ *  the owner's own words. A value carrying no date or figure tokens passes
+ *  vacuously: there is nothing to trace, and the repairs' other rules judge it. */
+function discoveryTokensOwned(value: string, ownerWords: string): boolean {
+  const v = discoveryTokens(value);
+  if (!hasTokens(v)) return true;
+  const src = discoveryTokens(ownerWords);
+  const srcIso = new Set(src.iso);
+  const srcWords = new Set(src.words);
+  const srcFigures = new Set(src.figures);
+  return (
+    v.iso.every((t) => srcIso.has(t)) &&
+    v.words.every((t) => srcWords.has(t)) &&
+    v.figures.every((t) => srcFigures.has(t))
+  );
+}
+
+/** The replacement guard (room 15412 item 4): filling an empty discovery slot
+ *  is fine, but an extracted value may REPLACE a stored one only when the
+ *  replacement keeps every date token and figure token the stored value already
+ *  held. A paraphrase with no tokens would pass the token check and quietly
+ *  drop a form answer's date — this blocks it. */
+function replacementKeepsStoredFacts(replacement: string, stored: string): boolean {
+  const keep = discoveryTokens(stored);
+  if (!hasTokens(keep)) return true;
+  const rep = discoveryTokens(replacement);
+  const repIso = new Set(rep.iso);
+  const repWords = new Set(rep.words);
+  const repFigures = new Set(rep.figures);
+  return (
+    keep.iso.every((t) => repIso.has(t)) &&
+    keep.words.every((t) => repWords.has(t)) &&
+    keep.figures.every((t) => repFigures.has(t))
+  );
 }
 
 function str(v: unknown): string | undefined {
@@ -531,6 +609,7 @@ const TOOL_SKILL_NAMES: Record<string, string> = {
   open_item: "Open what they named",
   search_my_work: "Search their own work",
   schedule_job: "Set up a recurring job",
+  calendar_dates: "Keep these dates",
   run_orchestration: "Run a saved flow",
   check_paper: "Check the paper",
   check_paper_dates: "What runs out",
@@ -874,6 +953,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
   const discoveryValues: Record<string, string> = {};
+  // BRIEF 2 (room 15412 item 1): the ids the start routes wrote from the
+  // owner's submitted form. Those count as owner-stated by construction; every
+  // other stored value (extractor writes, rows persisted before the tag
+  // existed) must show its date and figure tokens in the owner's own turns
+  // before it may enter a repair's owner text.
+  const jobDiscoveryForm = new Set<string>();
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
@@ -908,6 +993,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       };
       collect(data.discovery, jobDiscovery);
       collect(data.statements, jobStatements);
+      // BRIEF 2 (room 15412 item 1): read the provenance the start routes wrote.
+      // An array of ids is the shape they write; tolerate an object map too so a
+      // hand-seeded row still tags. An older row has no tag at all — its values
+      // then get the token check, exactly as an inferred one does.
+      const formTag = data.discovery_form;
+      if (Array.isArray(formTag)) {
+        for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
+      } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
+        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+      }
       // CR-47 B4: a command is not a discovery answer. A job written by the old
       // extractor carries "Put the confirmed actions on the board" as its
       // meeting_actions; that slot is evidence the meeting guard traces against,
@@ -1088,6 +1183,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
+    // BRIEF 2 (room 15412 items 1-4): the extractor is model-mediated — a date
+    // or figure it infers is not the owner's words. The evidence is the
+    // owner-words transcript the extractor was given (ownerTurns + this
+    // message — the same source, not the single-message one the amount guard
+    // at parseExtracted uses): a value whose date or figure tokens are not all
+    // in it is never merged, never persisted, never becomes jobDiscovery, and
+    // never enters a repair's owner text. Form answers never pass through here
+    // — the start routes store them verbatim and tag them.
+    const ownerWords = ownerTurns ? `${ownerTurns}\n${message}` : message;
     for (const [slotId, val] of Object.entries(found)) {
       // A discovery answer belongs to this work item, not to account-wide memory.
       if (!SLOT_IDS.includes(slotId)) {
@@ -1097,7 +1201,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           val &&
           // CR-47 B4: "Put the confirmed actions on the board" is a command, not
           // the meeting's record of its actions. Never persist it as one.
-          !(meetingJob && isCommandAnswer(val))
+          !(meetingJob && isCommandAnswer(val)) &&
+          // Room 15412 item 4: filling an empty slot is fine; replacing a
+          // stored answer needs the replacement to keep every date and figure
+          // token the stored value already held, so a token-less paraphrase
+          // cannot quietly drop a form answer's date.
+          discoveryTokensOwned(val, ownerWords) &&
+          (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
         ) {
           discoveryValues[slotId] = val;
         }
@@ -2802,6 +2912,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // quote spreadsheet", "read the csv")? Same cost as the recall ask: one buffered
   // turn, answered from the file's real cells instead of a guess.
   const readTableAsk = asksToReadTable(message);
+  // calendar-dates (stamped, room 15326): did the owner ask, in words, to KEEP
+  // the dates as calendar files ("put these dates in my calendar", "give me an
+  // .ics")? The gate is the ask, never the surface — same rule as the schedule
+  // ask above — and the tool itself reads only the APPROVED version of this
+  // job, so no turn can stage dates nobody approved.
+  const calendarDatesAsk = asksForCalendarDates(message);
   // CR-56: did the owner ask for arithmetic? "Loaves at $7, cost $1.45 each,
   // cover $400 rent" was answered 57 and then 58 on a voice turn — the margin
   // never entered the sum (400 / 5.55 = 72.07 → 73 loaves). The calculator is
@@ -2822,7 +2938,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // date). Nothing else changes: every other chat turn still offers no tool list.
   // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
   // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk;
+  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk || calendarDatesAsk;
   const paperOnJob =
     wantsToolSurface && jobId
       ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
@@ -2839,6 +2955,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // tool list is open for another reason (a completed brief, a browser node) must
     // not be able to create a job out of a narrated routine.
     schedule: scheduleJobAsk,
+    // calendar-dates rides the ASK too (stamped, room 15326): only a turn whose
+    // words ask to keep the dates is offered the staging tool.
+    calendar: calendarDatesAsk,
     hive,
   };
   // Only a turn that can actually produce something gets a tool surface. An
@@ -2920,6 +3039,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ? { type: "function", function: { name: "run_orchestration" } }
     : scheduleJobAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
       ? { type: "function", function: { name: "schedule_job" } }
+    // calendar-dates (stamped, room 15326): asked to KEEP the approved work's
+    // dates as calendar files. Forced for the same reason every ask is forced —
+    // an optional tool is optional, and the owner asked for the .ics, not prose
+    // about one. Free and deterministic, so forcing it spends nothing; the tool
+    // reads the approved version itself and takes no dates from the model.
+    : calendarDatesAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk && !runFlowAsk && !scheduleJobAsk
+      ? { type: "function", function: { name: "calendar_dates" } }
     : openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
       ? { type: "function", function: { name: "open_item" } }
     // CR-37: asked to search or recall their own past work. Force the read for the
@@ -2940,6 +3066,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const toolMax = browserTurn ? 6 : 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
+  // calendar-dates (stamped, room 15326): what the calendar turn staged — the
+  // events and the undated lines — so the post-loop block can hand over the
+  // single-event links alongside the file. TS narrows outer variables assigned
+  // inside the tool loop's closure, so reads go through typed locals below.
+  let renderedCalendar: { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null = null;
   // CR-52: the grounded spec and its SVG. Stored as the document version's spec
   // after the job row exists (the document id is derived from the job id), so the
   // artifact page and every export read the same grounded picture.
@@ -3343,6 +3474,103 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 };
               }
               return { message: plan.text, bytes: plan.text.length, path: "plan" };
+            }
+            if (tc.name === "calendar_dates") {
+              // calendar-dates (stamped, room 15326): the dates the APPROVED
+              // work states become one downloadable .ics plus a same-origin
+              // single-event .ics per event. Bounds, verbatim from the stamp:
+              // only dates the approved job STATES (extractStatedDates reads
+              // literals — nothing is counted from a clock), no invented time
+              // (date-only in = all-day out), money and health stay "needs
+              // your date", no Google/Outlook compose link and no calendar
+              // connect exist anywhere in this path. Staged exactly like
+              // render_document: the job artifact rides data.artifact (the
+              // approval-gated /api/buzzy/jobs/:id/document route serves it
+              // once approved) and the version content IS the .ics text, on
+              // its own Library row (…_calendar), exportable via
+              // /api/buzzy/documents/<id>?format=ics[&event=N].
+              if (!jobId) {
+                return {
+                  message: "calendar_dates refused: this conversation has no work item yet, so there is nothing approved to take dates from. Finish and approve the work first.",
+                  errorCode: "no_job",
+                };
+              }
+              const accepted = await acceptedDocumentForExecution(sql, userId, jobId);
+              if (!accepted) {
+                return {
+                  message: "calendar_dates refused: nothing on this job is approved yet. Only dates the APPROVED version states may go on a calendar — get the work approved first, then ask again. Do not state or compute dates yourself.",
+                  errorCode: "not_approved",
+                };
+              }
+              const picked = extractStatedDates(accepted.content);
+              if (!picked.ok) {
+                return {
+                  message: `calendar_dates refused: ${picked.error}. Do not compute dates yourself — tell the person what is missing.`,
+                  errorCode: "too_many_dates",
+                };
+              }
+              const calEvents = picked.events;
+              const calNeeds = picked.needsDate;
+              // Review (room 15364): no stated dates means NO file. An empty
+              // VCALENDAR would stage a download the export route refuses
+              // (looksLikeCalendarIcs requires a VEVENT → 422 bad_spec), and a
+              // file that cannot be opened is not a delivery. Undated lines —
+              // money, health, relative times — come back as the needs-your-date
+              // list instead, labelled and never dated.
+              if (!calEvents.length) {
+                const needLines = calNeeds.slice(0, 10).map(
+                  (n) => `- ${n.line.slice(0, 160)} (${n.why === "money-or-health" ? "money or health" : n.why === "no-year-stated" ? "no year stated" : "a relative time"})`,
+                );
+                return {
+                  message: [
+                    "calendar_dates staged no file: the approved work states no dates outright.",
+                    calNeeds.length
+                      ? "These lines need the owner's date — list them plainly and never count one from a clock:"
+                      : "Tell the person which dates the work names outright — never count one from today and never invent a deadline.",
+                    ...needLines,
+                    "Do not call a tool again.",
+                  ].join("\n"),
+                  errorCode: "no_stated_dates",
+                };
+              }
+              const rawTz = (content as { timezone?: unknown }).timezone;
+              const ics = buildCalendarIcs({
+                title: "BeeZilla dates",
+                events: calEvents,
+                uidSeed: jobId,
+                generatedAt: new Date(),
+                ...(typeof rawTz === "string" && rawTz.trim() ? { timezone: rawTz.trim() } : {}),
+              });
+              const calDocId = `${documentIdForJob(jobId)}_calendar`;
+              const baseUrl = `/api/buzzy/documents/${encodeURIComponent(calDocId)}?format=ics`;
+              renderedDocument = {
+                filename: "calendar-dates.ics",
+                bytesB64: Buffer.from(ics, "utf-8").toString("base64"),
+                contentType: "text/calendar",
+              };
+              // The stored version IS the file: the export route serves this
+              // text verbatim for format=ics and rebuilds single events from it.
+              renderedDocText = ics;
+              renderedCalendar = { events: calEvents, needsDate: calNeeds, filename: "calendar-dates.ics" };
+              const shown = calEvents.slice(0, 20);
+              const lines = [
+                `calendar_dates succeeded: ${calEvents.length} stated date${calEvents.length === 1 ? "" : "s"} staged as a calendar file (${ics.length} bytes).`,
+                `Downloadable .ics: ${baseUrl}`,
+              ];
+              if (shown.length) {
+                lines.push("Single-event .ics links (same-origin), print each verbatim:");
+                shown.forEach((ev, i) => lines.push(`${i + 1}. ${ev.date} — ${ev.title} — ${baseUrl}&event=${i + 1}`));
+                if (calEvents.length > shown.length) lines.push(`…and ${calEvents.length - shown.length} more in the file.`);
+              }
+              if (calNeeds.length) {
+                lines.push("Needs your date (never computed — say so plainly):");
+                for (const n of calNeeds.slice(0, 10)) {
+                  lines.push(`- ${n.line.slice(0, 160)} (${n.why === "money-or-health" ? "money or health" : n.why === "no-year-stated" ? "no year stated" : "a relative time"})`);
+                }
+              }
+              lines.push("Reply to the owner now with this dated list — what, when, and why it is on there — and every link VERBATIM. Never add, move or infer a date, never build a Google/Outlook compose link, never offer to connect a calendar. Do not call a tool again.");
+              const msg = lines.join("\n");
+              return { message: msg, bytes: ics.length, path: "calendar" };
             }
             if (tc.name === "open_item") {
               // CR-36: the item's own text, by id. Read-only — openItem writes nothing,
@@ -4199,7 +4427,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
@@ -4548,16 +4776,44 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // calculator settled the value; this makes the bubble say it, whatever the model
   // wrote around it (QA heard "You need to sell 72.0720720720721 loaves").
   if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
+  // Review (room 15364): a calendar turn's rendered text IS the packed .ics —
+  // buildCalendarIcs output, stored verbatim and served verbatim by the export
+  // route. The prose repairs below append markdown sections and strip dates:
+  // fine for a document, corruption for a calendar file. When this turn staged
+  // a calendar AND the .ics is still the rendered text, skip them and keep the
+  // stored version byte-identical to the packed .ics. Both halves matter: the
+  // cast reads what the tool loop staged (TS narrows the outer variable), and
+  // the content check means a turn that staged a calendar and THEN rendered a
+  // document is still repaired on its document.
+  const calStaged =
+    (renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null) !== null &&
+    renderedDocText !== null &&
+    looksLikeCalendarIcs(renderedDocText);
+  // BRIEF 2 (room 15403/15412): the #200/#201/#202 repairs judge the document
+  // against the owner's words, and a discovery answer IS one of the owner's
+  // words — when the owner's words carry it. A discovery value joins the owner
+  // text only when it is tagged form-entered (the start routes store the
+  // owner's typed answers verbatim) or every date token and figure token in it
+  // appears, whole, in the owner's own turns — ownerTurns plus this message,
+  // the extractor's own transcript source, not the narrower single-message one
+  // the amount guard uses. This is where STORED rows are covered: the persisted
+  // map mixes form answers with extractor writes (and rows persisted before the
+  // provenance tag existed), so an inferred value already stored cannot count
+  // as owner-stated on a later turn — its unbacked tokens stay stripped.
+  const ownerWordsForRepair = ownerTurns ? `${ownerTurns}\n${message}` : message;
+  const discoveryInOwnerText = Object.entries({ ...jobDiscovery, ...discoveryValues })
+    .filter(([id, v]) => jobDiscoveryForm.has(id) || discoveryTokensOwned(v, ownerWordsForRepair))
+    .map(([, v]) => v);
   // #200: a brief that names one subject on both sides of the scope line, or
   // states a total its own line items contradict, has decided neither fact. The
   // deliverable must not print both sides as fact — drop the duplicate exclusion,
   // turn the contradicted total into the decision it is, and name the clash once
   // as an open question. The review still warns; this is what makes the document
-  // itself acceptable to sign.
-  if (proposalJob) {
+  // itself acceptable to sign. (Not on a calendar turn — see calStaged above.)
+  if (proposalJob && !calStaged) {
     // The owner's own total is what a client will hold the document to, so the
     // repair judges the total against their words as well as the line items.
-    const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileProposalDraft(renderedDocText, proposalOwnerText);
       if (settled.text !== renderedDocText) {
@@ -4576,9 +4832,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // a written credential value is removed, and the open-questions list that
   // records both is part of the deliverable. Same shape as the #200 repair, and
   // on the rendered document rather than only the chat note — checking the note
-  // let an unsafe file review as clean.
-  if (handoverJob) {
-    const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+  // let an unsafe file review as clean. (Not on a calendar turn — see calStaged
+  // above: the stored .ics must stay byte-identical to the packed file.)
+  if (handoverJob && !calStaged) {
+    const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
       if (settled.text !== renderedDocText) {
@@ -4597,9 +4854,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // removed, a unit conversion is shown in the row, and a contradictory pair
   // keeps both numbers as one named open decision. Same shape as #200/#201 and
   // on the rendered document first — checking only the chat note let an invented
-  // price live in the file the owner actually exports.
-  if (quoteJob) {
-    const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+  // price lives in the file the owner actually exports. (Not on a calendar turn —
+  // see calStaged above: stripInferredDates would strip the stated dates out of
+  // SUMMARY/DESCRIPTION, and ensureOpenDecisions appends markdown after
+  // END:VCALENDAR.)
+  if (quoteJob && !calStaged) {
+    const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileQuoteDraft(renderedDocText, quoteOwnerText);
       if (settled.text !== renderedDocText) {
@@ -4618,13 +4878,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // left in the minutes, and an action with no stated owner is marked as the
   // open question it is. Same shape as #200/#201/#202, on the rendered document
   // first — checking only the chat note let an invented line live in the file
-  // the owner actually exports. The source is the notes on the job plus the
-  // owner's confirmations, never the draft itself.
+  // the owner actually exports. (Not on a calendar turn — see calStaged above:
+  // the stored .ics must stay byte-identical to the packed file.)
+  // The source is the notes on the job plus the owner's confirmations, never
+  // the draft itself.
   //
   // B1 (room 13815): the evidence is the SAME `meetingPaper` the prompt was
   // built from, not a second read of the job. This turn already loaded it, and
   // the live failure was the prompt seeing the notes while the guard did not.
-  if (meetingJob) {
+  if (meetingJob && !calStaged) {
     const meetingOwnerText = meetingEvidenceText(meetingPaper, [
       message,
       ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
@@ -5050,7 +5312,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // checking that note let a contradictory proposal come back all "stated"
     // while the file itself held the contradiction. Universal/type checks keep
     // their existing subject — this ticket owns the journey checks only.
-    const journeyParts: Array<string | null> = [renderedDocText, renderedSheetText];
+    // Review (room 15364): the journey checks judge the deliverable's PROSE. On a
+    // calendar turn the rendered text is the packed .ics — running handover or
+    // quote checks over it is noise, not review. The chat note is the subject.
+    const journeyParts: Array<string | null> = [calStaged ? null : renderedDocText, renderedSheetText];
     const journeyReviewText = journeyParts.filter((x): x is string => Boolean(x && x.trim())).join("\n\n") || cleanReply;
     // BZ-J01 (#199): the reminder's own executable checks. Warnings only — the
     // owner still decides; the check never blocks approval.
@@ -5125,12 +5390,37 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             : slotValues.challenge && slotValues.challenge !== "skipped"
               ? slotValues.challenge
               : message;
+    // Review (room 15364): a calendar turn derives a file FROM the approved job —
+    // it is not a new draft of it. The .ics lives on its own …_calendar row
+    // (materialized below); the job's draft, artifact and approval must survive
+    // the turn untouched — whether the tool staged the calendar or refused
+    // because the work states no dates (a file-shaped ask like "export the due
+    // dates as a calendar file" still opens the draft gate, and the old patch
+    // would have rewritten approved:false over an approved job). So such a turn
+    // merges an empty patch (the || below changes nothing) and rides the
+    // 'In progress' status case, which keeps whatever status the job already had
+    // instead of demoting it to "Draft ready". A compound turn that ALSO rendered
+    // a real document is a draft turn after all and takes the normal path.
+    const calTurnNoDraft =
+      calendarDatesAsk &&
+      (calStaged ||
+        (renderedDocText === null && renderedDocument === null && !renderedInfographic && !renderedAudio && !renderedImage));
+    const jobStatus = calTurnNoDraft
+      ? "In progress"
+      : renderedDocument || renderedInfographic
+        ? "Draft ready"
+        : renderedAudio
+          ? "Audio ready"
+          : "In progress";
+    const jobData = calTurnNoDraft
+      ? {}
+      : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
     const savedJob = await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
       VALUES (
         ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
-        ${renderedDocument || renderedInfographic ? "Draft ready" : (renderedAudio ? "Audio ready" : "In progress")}, null,
-        ${JSON.stringify({ draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument })}::jsonb, now()
+        ${jobStatus}, null,
+        ${JSON.stringify(jobData)}::jsonb, now()
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -5169,36 +5459,57 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // TS cannot see the assignment inside the tool loop's closure and narrows the
     // outer variable to null (the same trap the rendered document hits below).
     const renderedInfo = renderedInfographic as { spec: InfographicSpec; svg: string } | null;
+    // Same narrowing trap as renderedDocument: assigned inside the tool loop.
+    const renderedCal = renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null;
+    // Review (room 15364): a calendar turn that staged NOTHING must not stage the
+    // reply either. The needs-your-date note is a chat answer, not a deliverable —
+    // materializing it would append a version to the job's CANONICAL document and
+    // re-open its approval (materializeDraft re-opens review on any new version),
+    // silently revoking the approval the calendar turn was asked to build on.
+    const calRefusedTurn = calTurnNoDraft && !calStaged;
     let materializedId: string | null = null;
-    try {
-      // The rendered document when there is one; the reply only when the turn
-      // produced no artifact at all. An infographic stores its SPEC as the
-      // version's content: the export route renders SVG/PDF from that spec, so a
-      // stored version is the picture, not a description of it (CR-52).
-      const mat = await materializeDraft(
-        sql,
-        userId,
-        recordId,
-        baseTitle,
-        renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
-        {
-          slots: slotValues,
-          review: response.review,
-          creator: userId,
-          ...(renderedInfo
-            ? {
-                type: "infographic",
-                expert: "infographic",
-                // Its own row: a conversation that also made a Word document keeps
-                // that document's text exactly as it was.
-                docId: `${documentIdForJob(recordId)}_infographic`,
-              }
-            : {}),
-        },
-      );
-      materializedId = mat && mat.id ? String(mat.id) : null;
-    } catch (derr) {
-      console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
+    if (!calRefusedTurn) {
+      try {
+        // The rendered document when there is one; the reply only when the turn
+        // produced no artifact at all. An infographic stores its SPEC as the
+        // version's content: the export route renders SVG/PDF from that spec, so a
+        // stored version is the picture, not a description of it (CR-52).
+        // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
+        // version content: the export route serves it verbatim for format=ics and
+        // rebuilds single events from it — the stored version IS the file.
+        const mat = await materializeDraft(
+          sql,
+          userId,
+          recordId,
+          baseTitle,
+          renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
+          {
+            slots: slotValues,
+            review: response.review,
+            creator: userId,
+            ...(renderedInfo
+              ? {
+                  type: "infographic",
+                  expert: "infographic",
+                  // Its own row: a conversation that also made a Word document keeps
+                  // that document's text exactly as it was.
+                  docId: `${documentIdForJob(recordId)}_infographic`,
+                }
+              : renderedCal
+                ? {
+                    type: "calendar",
+                    expert: "calendar",
+                    // Its own row, for the same reason: the job's canonical document
+                    // stays whatever the conversation actually delivered.
+                    docId: `${documentIdForJob(recordId)}_calendar`,
+                  }
+                : {}),
+          },
+        );
+        materializedId = mat && mat.id ? String(mat.id) : null;
+      } catch (derr) {
+        console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
+      }
     }
     // The chat must hand over the file it just made. A banner at the top of the
     // page is not "delivered": the link belongs in the reply that announced it.
@@ -5225,13 +5536,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         //     version on demand and is NOT approval-gated (the owner's own file,
         //     made in this conversation).
         //   libraryUrl  — the Library row for the work item this chat produced.
-        const fmt = /pdf/i.test(renderedDoc?.contentType ?? "")
-          ? "pdf"
-          : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-            ? "docx"
-            : "md";
+        // calendar-dates: a text/calendar artifact exports as format=ics — the
+        // same version-exact route, and &event=N on it is the same-origin
+        // single-event .ics (never a Google/Outlook compose link).
+        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
+        const fmt = isCal
+          ? "ics"
+          : /pdf/i.test(renderedDoc?.contentType ?? "")
+            ? "pdf"
+            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
+              ? "docx"
+              : "md";
         response.document = {
-          filename: renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
+          filename: isCal
+            ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`
+            : renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
           contentType: renderedDoc?.contentType ?? "text/markdown",
           bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
           documentId: docId,
@@ -5241,7 +5560,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
       req.onFlow?.({
         kind: "output", id: "out:doc:" + docId, title: response.document.filename,
-        parent: renderedInfo ? "tool:render_infographic" : renderedDoc ? "tool:render_document" : "agent",
+        parent: renderedInfo ? "tool:render_infographic" : renderedCal ? "tool:calendar_dates" : renderedDoc ? "tool:render_document" : "agent",
         state: "done",
         url: renderedInfo ? response.document.downloadUrl : response.document.libraryUrl,
         contentType: response.document.contentType,
@@ -5283,6 +5602,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       contentType: response.document.contentType,
       ...(response.document.libraryUrl ? { libraryUrl: response.document.libraryUrl } : {}),
     });
+  }
+  // calendar-dates (stamped, room 15326): the chat delivers what it makes —
+  // every single-event .ics gets its own card with a working same-origin link,
+  // so delivery never depends on the model quoting a URL correctly. Each card
+  // IS a one-tap entry: tap, the device's calendar app owns it from there.
+  const calArt = renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null;
+  if (calArt && response.document) {
+    for (let i = 0; i < calArt.events.length; i++) {
+      const ev = calArt.events[i]!;
+      artifacts.push({
+        kind: "document",
+        name: `${ev.date} — ${ev.title.slice(0, 48)}.ics`,
+        url: `${response.document.downloadUrl}&event=${i + 1}`,
+        bytes: null,
+        contentType: "text/calendar",
+      });
+    }
   }
   if (animationRun?.made.length) {
     for (const m of animationRun.made) {
