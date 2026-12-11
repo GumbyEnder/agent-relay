@@ -300,6 +300,20 @@ async function copyFile(sql: Sql, fromUser: string, id: number, toUser: string):
   return had[0] ? { id: Number(had[0].id), bytes: Number(r.bytes), type: typeOf(r.content_type) } : null;
 }
 
+/** Copies have different IDs per account, but keep their content-addressed identity. */
+async function sameStoredFile(sql: Sql, owner: string, current: number | undefined, builder: string, before: number | undefined): Promise<boolean> {
+  if (current === undefined || before === undefined) return current === before;
+  // Read only identities, not the media bytes. A missing baseline is a conflict too:
+  // without it we cannot establish that the owner's file is still the one copied.
+  const rows = await sql<{ id: number }>`
+    SELECT current_file.id FROM buzzy_assets current_file
+    JOIN buzzy_assets before_file ON before_file.sha256 = current_file.sha256
+    WHERE current_file.id = ${current} AND current_file.user_id = ${owner}
+      AND before_file.id = ${before} AND before_file.user_id = ${builder}
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
 /**
  * GET …/<handle>/<board>/files/<id> — a file that is on a shared board right now — and
  * GET …/changes/<cid>/files/<id> — a file in a change sent to or by the viewer.
@@ -793,8 +807,11 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
         const c = byId.get(ch.id);
         if (!c) continue;                       // the owner removed it since: not brought back
         const nowText = { title: String(c.title ?? ""), body: String(c.body ?? ""), url: outsideLink(c.url) };
+        const ownFile = OWN_FILE.exec(clip(c.url, 2048).trim());
+        const currentFile = ownFile ? Number(ownFile[1]) : undefined;
         const file = await fetchFile(ch.after.file);
-        const unchanged = nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url;
+        const unchanged = nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
+          && await sameStoredFile(sql, userId, currentFile, r.from_user_id, ch.before.file);
         if (unchanged) {
           c.title = ch.after.title;
           c.body = ch.after.body;

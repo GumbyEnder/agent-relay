@@ -673,6 +673,121 @@ await ok("Accept never writes over a card the owner changed since; the suggestio
   assert.equal(sug!.body, "Gold letters, lit at night");
 });
 
+// BZ003: stored-file URLs are not web links, so title/body/url alone cannot detect
+// an owner replacing a file. The build's file IDs also differ from the owner's.
+await person("media-owner", "Media Owner");
+await person("media-builder", "Media Builder");
+await goOpen("media-owner");
+let mediaCase = 0;
+const mediaOffer = async (type: string, hasFile = true) => {
+  const name = `media-${++mediaCase}`;
+  const board = `s_${name}`;
+  const original = await asset("media-owner", `${name}-original`, type, `${name}: original`);
+  const newer = await asset("media-owner", `${name}-newer`, type, `${name}: owner's newer work`);
+  const suggested = await asset("media-builder", `${name}-suggested`, type, `${name}: suggestion`);
+  await session(board, "media-owner", name);
+  await saveBoard("media-owner", board, [card("media", {
+    kind: "file", title: "My work", body: "Keep these words", contentType: type,
+    url: hasFile ? `/api/buzzy/assets/${original}` : "",
+  })]);
+  const built = await route("media-builder", "POST", `${await handleOf("media-owner")}/${board}/build`, {});
+  assert.equal(built.status, 201, JSON.stringify(built.body));
+  const build = built.body.build as { id: string; board: string };
+  const copy = (await wb.getWhiteboard(sql, "media-builder", build.board))!;
+  if (hasFile) assert.notEqual(copy.state.cards[0]!.url, `/api/buzzy/assets/${original}`, "copy has its own file ID");
+  await saveBoard("media-builder", build.board, copy.state.cards.map((c) => ({ ...c, url: `/api/buzzy/assets/${suggested}`, contentType: type })));
+  const sent = await route("media-builder", "POST", `builds/${build.id}/send`, {});
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const change = (sent.body.change as { id: string }).id;
+  return { name, board, build, original, newer, suggested, change };
+};
+const checkMediaConflict = async (f: Awaited<ReturnType<typeof mediaOffer>>, url: string) => {
+  const before = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+  await saveBoard("media-owner", f.board, before.state.cards.map((c) => ({ ...c, url })));
+  const changed = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+  const accepted = await route("media-owner", "POST", `changes/${f.change}/accept`);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const after = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+  assert.deepEqual(after.state.cards.find((c) => c.id === "media"), changed.state.cards[0], "owner's newer card must stay exactly as saved");
+  assert.equal(accepted.body.improved, 0);
+  assert.equal(accepted.body.added, 1);
+  assert.equal(after.state.cards.length, 2, "suggestion must be added beside the owner's card");
+  const suggestion = after.state.cards.find((c) => c.id !== "media")!;
+  assert.match(String(suggestion.title), /suggested by Media/);
+  assert.equal(suggestion.contentType, changed.state.cards[0]!.contentType);
+  const id = Number(String(suggestion.url).split("/").pop());
+  const file = (await db.query("SELECT user_id, body FROM buzzy_assets WHERE id = $1", [id])).rows[0] as { user_id: string; body: Uint8Array };
+  assert.equal(file.user_id, "media-owner", "suggested file is copied to the owner");
+  assert.equal(Buffer.from(file.body).toString(), `${f.name}: suggestion`);
+  const history = await db.query("SELECT state FROM buzzy_whiteboard_versions WHERE user_id = $1 AND session_id = $2 AND rev = $3", ["media-owner", f.board, changed.rev]);
+  assert.deepEqual((history.rows[0]!.state as wb.WhiteboardState).cards, changed.state.cards, "history keeps the owner's newer work too");
+};
+
+for (const type of ["image/png", "audio/mpeg", "video/mp4", "model/gltf-binary"]) {
+  await ok(`BZ003: Accept preserves a newer ${type} file when the words did not change`, async () => {
+    const f = await mediaOffer(type);
+    await checkMediaConflict(f, `/api/buzzy/assets/${f.newer}`);
+  });
+}
+await ok("BZ003: Accept preserves the owner's removal of a file", async () => {
+  const f = await mediaOffer("image/png");
+  await checkMediaConflict(f, "");
+});
+await ok("BZ003: Accept preserves a file the owner added to a card without one", async () => {
+  const f = await mediaOffer("image/png", false);
+  await checkMediaConflict(f, `/api/buzzy/assets/${f.newer}`);
+});
+await ok("BZ003: unchanged media can still improve in place, including a later offer", async () => {
+  const f = await mediaOffer("image/png");
+  for (let round = 0; round < 2; round++) {
+    const accepted = await route("media-owner", "POST", `changes/${f.change}/accept`);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.equal(accepted.body.improved, 1, "equal file contents across accounts are unchanged");
+    assert.equal(accepted.body.added, 0);
+    const after = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+    assert.equal(after.state.cards.length, 1);
+    assert.equal(after.state.cards[0]!.id, "media");
+    const id = Number(String(after.state.cards[0]!.url).split("/").pop());
+    const file = (await db.query("SELECT body FROM buzzy_assets WHERE id = $1 AND user_id = $2", [id, "media-owner"])).rows[0] as { body: Uint8Array };
+    assert.equal(Buffer.from(file.body).toString(), `${f.name}: suggestion`);
+    assert.equal((await route("media-builder", "POST", `builds/${f.build.id}/send`, {})).body.code, "nothing_to_send");
+    if (round === 0) {
+      const copy = (await wb.getWhiteboard(sql, "media-builder", f.build.board))!;
+      await saveBoard("media-builder", f.build.board, copy.state.cards.map((c) => ({ ...c, body: "An improved caption" })));
+      const sent = await route("media-builder", "POST", `builds/${f.build.id}/send`, {});
+      assert.equal(sent.status, 201);
+      f.change = (sent.body.change as { id: string }).id;
+    }
+  }
+});
+await ok("BZ003: a missing baseline file cannot authorize replacing the owner's file", async () => {
+  const f = await mediaOffer("image/png");
+  const stored = (await db.query("SELECT changes FROM buzzy_board_changes WHERE id = $1", [f.change])).rows[0] as { changes: { improved: Array<{ before: { file: number } }> } };
+  await db.query("DELETE FROM buzzy_assets WHERE id = $1 AND user_id = $2", [stored.changes.improved[0]!.before.file, "media-builder"]);
+  await checkMediaConflict(f, `/api/buzzy/assets/${f.original}`);
+});
+await ok("BZ003: Accept rechecks the file after a concurrent owner save", async () => {
+  const f = await mediaOffer("image/png");
+  let savedDuringAccept = false;
+  const concurrentSql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    if (!savedDuringAccept && strings.join("").includes("UPDATE buzzy_whiteboards")) {
+      savedDuringAccept = true;
+      const current = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+      await saveBoard("media-owner", f.board, current.state.cards.map((c) => ({ ...c, url: `/api/buzzy/assets/${f.newer}` })));
+    }
+    return sql(strings, ...values);
+  }) as Sql;
+  concurrentSql.query = sql.query;
+  const accepted = await openBoardsRoute(concurrentSql, "media-owner", "POST", `changes/${f.change}/accept`, {}, {});
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.equal(savedDuringAccept, true, "the owner saved between Accept's read and write");
+  assert.equal(accepted.body.improved, 0);
+  assert.equal(accepted.body.added, 1);
+  const after = (await wb.getWhiteboard(sql, "media-owner", f.board))!;
+  assert.equal(after.state.cards.find((c) => c.id === "media")!.url, `/api/buzzy/assets/${f.newer}`);
+  assert.equal(after.state.cards.length, 2);
+});
+
 await ok("new work in an offer: the owner can look at it, and Accept copies it to them", async () => {
   const halPic = await asset("hal", "night-sign.png", "image/png", "PNGDATA-hal-night");
   const copy = (await wb.getWhiteboard(sql, "hal", halBoard))!;
