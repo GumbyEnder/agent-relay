@@ -372,6 +372,78 @@ await ok("positive changes only: additions and improvements travel, removals nev
   assert.equal(emptied.improved.length, 0, "emptying a card takes something away: not sent");
 });
 
+await ok("BZ008: clearing one field is not an improvement, even with other content left", () => {
+  const original = card("kept", { title: "Bakery plan", body: "Keep the opening date", url: "https://example.com/plan" });
+  for (const field of ["title", "body", "url"]) {
+    for (const empty of ["", "   "]) {
+      const base = openStateOf({ cards: [original] as never });
+      const now = openStateOf({ cards: [{ ...original, [field]: empty }] as never });
+      assert.equal(summarise(positiveChanges(base, now)), "", `${field}: a removal alone must not be offered`);
+    }
+  }
+  const media = card("media", { title: "Bakery logo", url: "/api/buzzy/assets/123", contentType: "image/png" });
+  assert.equal(summarise(positiveChanges(
+    openStateOf({ cards: [media] as never }),
+    openStateOf({ cards: [{ ...media, url: "" }] as never }),
+  )), "", "removing a file alone must not be offered");
+  const mixedMedia = positiveChanges(
+    openStateOf({ cards: [media] as never }),
+    openStateOf({ cards: [{ ...media, title: "Bakery logo, with a caption", url: "" }] as never }),
+  );
+  assert.deepEqual(mixedMedia.improved[0]!.after, { title: "Bakery logo, with a caption", body: "", url: "", file: 123, type: "image/png" }, "a text improvement must keep the removed file");
+});
+
+await ok("BZ008: a mixed offer preserves cleared fields in its preview and on Accept", async () => {
+  await person("partial-owner", "Partial Owner");
+  await person("partial-builder", "Partial Builder");
+  await session("s_partial", "partial-owner", "Partial removal regression");
+  const original = card("target", { title: "Bakery plan", body: "Keep the opening date", url: "https://example.com/plan" });
+  await saveBoard("partial-owner", "s_partial", [original]);
+  await goOpen("partial-owner");
+  const built = await route("partial-builder", "POST", `${await handleOf("partial-owner")}/s_partial/build`);
+  assert.equal(built.status, 201);
+  const build = built.body.build as { id: string; board: string };
+  await saveBoard("partial-builder", build.board, [{ ...original, body: "" }]);
+  const removedOnly = await route("partial-builder", "POST", `builds/${build.id}/send`);
+  assert.equal(removedOnly.body.code, "nothing_to_send", "a partial removal cannot create an offer");
+  await saveBoard("partial-builder", build.board, [{ ...original, title: "Bakery plan, with a poster", body: "", url: "" }]);
+  const sent = await route("partial-builder", "POST", `builds/${build.id}/send`);
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const id = (sent.body.change as { id: string }).id;
+  const preview = (await route("partial-owner", "GET", `changes/${id}`)).body.change as { improved: Array<{ after: { title: string; body: string; url: string } }> };
+  assert.equal((await route("partial-owner", "POST", `changes/${id}/accept`)).status, 200);
+  const after = (await wb.getWhiteboard(sql, "partial-owner", "s_partial"))!;
+  assert.equal(after.state.cards[0]!.title, "Bakery plan, with a poster");
+  assert.equal(after.state.cards[0]!.body, original.body);
+  assert.equal(after.state.cards[0]!.url, original.url);
+  assert.deepEqual(preview.improved[0]!.after, { title: "Bakery plan, with a poster", body: original.body, url: original.url });
+  assert.equal((await route("partial-builder", "POST", `builds/${build.id}/send`)).body.code, "nothing_to_send", "the ignored removals do not get offered again");
+});
+
+await ok("BZ008: an offer already waiting before the fix also preserves cleared fields", async () => {
+  await session("s_partial_old", "partial-owner", "Old offer regression");
+  const original = card("target", { title: "Bakery plan", body: "Keep the opening date", url: "https://example.com/plan" });
+  await saveBoard("partial-owner", "s_partial_old", [original]);
+  const built = await route("partial-builder", "POST", `${await handleOf("partial-owner")}/s_partial_old/build`);
+  assert.equal(built.status, 201);
+  const build = built.body.build as { id: string; board: string };
+  await saveBoard("partial-builder", build.board, [{ ...original, body: "Keep the opening date, add a poster" }]);
+  const sent = await route("partial-builder", "POST", `builds/${build.id}/send`);
+  assert.equal(sent.status, 201);
+  const id = (sent.body.change as { id: string }).id;
+  // Simulate the old sender persisting a partial removal, before the guard existed.
+  await db.query(`UPDATE buzzy_board_changes SET changes = jsonb_set(jsonb_set(changes,
+    '{improved,0,after,title}', '""'::jsonb), '{improved,0,after,url}', '""'::jsonb) WHERE id = $1`, [id]);
+  const preview = (await route("partial-owner", "GET", `changes/${id}`)).body.change as { improved: Array<{ after: { title: string; body: string; url: string } }> };
+  assert.equal(preview.improved[0]!.after.title, original.title);
+  assert.equal(preview.improved[0]!.after.url, original.url);
+  assert.equal((await route("partial-owner", "POST", `changes/${id}/accept`)).status, 200);
+  const after = (await wb.getWhiteboard(sql, "partial-owner", "s_partial_old"))!;
+  assert.equal(after.state.cards[0]!.title, original.title);
+  assert.equal(after.state.cards[0]!.body, "Keep the opening date, add a poster");
+  assert.equal(after.state.cards[0]!.url, original.url);
+});
+
 let changeId = "";
 await ok("send back: Cat's additions and improvements reach Ann, waiting for her yes", async () => {
   const copy = (await wb.getWhiteboard(sql, "cat", built))!;
@@ -526,6 +598,35 @@ await person("gus", "Gus");
 await person("hal", "Hal");
 const asset = async (user: string, name: string, type: string, bytes: string) =>
   Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, md5($2 || $1), $2, $2, $3, $4, $5) RETURNING id", [user, name, type, bytes.length, Buffer.from(bytes)])).rows[0] as { id: number }).id);
+await ok("BZ008: improving a caption while clearing the copied file keeps the owner's work", async () => {
+  const file = await asset("partial-owner", "partial.png", "image/png", "KEEP-OWNER-IMAGE");
+  await session("s_partial_file", "partial-owner", "Partial file removal regression");
+  const original = card("media", { title: "Bakery logo", body: "Keep the caption", url: `/api/buzzy/assets/${file}`, contentType: "image/png" });
+  await saveBoard("partial-owner", "s_partial_file", [original]);
+  const built = await route("partial-builder", "POST", `${await handleOf("partial-owner")}/s_partial_file/build`);
+  assert.equal(built.status, 201);
+  const build = built.body.build as { id: string; board: string };
+  const copy = (await wb.getWhiteboard(sql, "partial-builder", build.board))!;
+  const copiedFile = Number(String(copy.state.cards[0]!.url).split("/").pop());
+  await saveBoard("partial-builder", build.board, [{ ...original, title: "", body: "Keep the caption, add a round badge", url: "" }]);
+  const sent = await route("partial-builder", "POST", `builds/${build.id}/send`);
+  assert.equal(sent.status, 201);
+  const id = (sent.body.change as { id: string }).id;
+  const preview = (await route("partial-owner", "GET", `changes/${id}`)).body.change as { improved: Array<{ after: { title: string; file: number; type: string }; fileUrl: string }> };
+  assert.equal(preview.improved[0]!.after.title, original.title);
+  assert.equal(preview.improved[0]!.after.file, copiedFile);
+  assert.equal(preview.improved[0]!.after.type, "image/png");
+  assert.equal((await readFile(sql, "partial-owner", `changes/${id}/files/${copiedFile}`)).status, 200);
+  const accepted = await route("partial-owner", "POST", `changes/${id}/accept`);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.improved, 1);
+  const after = (await wb.getWhiteboard(sql, "partial-owner", "s_partial_file"))!;
+  assert.equal(after.state.cards[0]!.title, original.title);
+  assert.equal(after.state.cards[0]!.url, original.url);
+  assert.equal(after.state.cards[0]!.contentType, original.contentType);
+  assert.equal(after.state.cards[0]!.body, "Keep the caption, add a round badge");
+  assert.equal((await route("partial-builder", "POST", `builds/${build.id}/send`)).body.code, "nothing_to_send");
+});
 const gusPic = await asset("gus", "logo.png", "image/png", "PNGDATA-gus-logo");
 const gusPage = await asset("gus", "page.html", "text/html", "<script>alert(1)</script>");
 const gusPrivate = await asset("gus", "tax-return.png", "image/png", "PRIVATE-not-on-a-board");

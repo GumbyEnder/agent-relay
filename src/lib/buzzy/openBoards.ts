@@ -568,6 +568,18 @@ const textOf = (c: OpenCard): CardText => ({ title: c.title, body: c.body, url: 
 const sameText = (a: CardText, b: CardText) => a.title === b.title && a.body === b.body && a.url === b.url && (a.file ?? null) === (b.file ?? null);
 const isEmpty = (c: CardText) => !c.title.trim() && !c.body.trim() && !c.url && c.file === undefined;
 
+/** Clearing part of a card is a removal too. Keep its link/file as one field. */
+function withoutRemovals(before: CardText, after: CardText): CardText {
+  const link = after.url || after.file !== undefined ? after : before;
+  return {
+    title: after.title.trim() ? after.title : before.title,
+    body: after.body.trim() ? after.body : before.body,
+    url: link.url,
+    ...(link.file !== undefined ? { file: link.file } : {}),
+    ...(link.type ? { type: link.type } : {}),
+  };
+}
+
 /**
  * What the builder added or improved since the copy. Removals are never part of it, and
  * an instruction card (agent.md, a skill, an API or browser node) is never changed by it:
@@ -586,12 +598,12 @@ export function positiveChanges(base: OpenState, now: OpenState): Offer {
       continue;
     }
     const was = textOf(b);
-    const is = textOf(c);
+    const is = withoutRemovals(was, textOf(c));
     if (sameText(was, is)) continue;
     // Emptying a card takes something away: that is not sent.
     if (isEmpty(is)) continue;
     if (INSTRUCTION_KINDS.has(b.kind)) {
-      added.push({ ...c, id: (c.id.slice(0, 30) + "_note").slice(0, 40), kind: "note", title: clip("Suggested change: " + (c.title || b.title), 200), x: c.x + 40, y: c.y + 40 });
+      added.push({ ...c, ...is, id: (c.id.slice(0, 30) + "_note").slice(0, 40), kind: "note", title: clip("Suggested change: " + is.title, 200), x: c.x + 40, y: c.y + 40 });
       noted.push({ id: c.id, ...is });
       continue;
     }
@@ -727,7 +739,9 @@ interface ChangeRow {
 function offerOf(v: unknown): Offer {
   const o = (typeof v === "string" ? JSON.parse(v) : v) as Partial<Offer> | null;
   return {
-    added: Array.isArray(o?.added) ? o!.added : [], improved: Array.isArray(o?.improved) ? o!.improved : [],
+    added: Array.isArray(o?.added) ? o!.added : [],
+    // Offers sent before this guard must be safe to preview and accept as well.
+    improved: Array.isArray(o?.improved) ? o!.improved.map((ch) => ({ ...ch, after: withoutRemovals(ch.before, ch.after) })) : [],
     lines: Array.isArray(o?.lines) ? o!.lines : [], ...(Array.isArray(o?.noted) ? { noted: o!.noted } : {}),
   };
 }
