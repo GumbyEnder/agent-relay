@@ -69,8 +69,17 @@ writeFileSync(shim, [
   '    id) if [ "$1" = -u ]; then echo 991; else echo 992; fi ;;',
   '    runuser) shift 3; exec "$@" ;;',
   '    systemctl) if [ "$1" = is-active ]; then echo "${FIXTURE_SERVICE:-active}"; [ "${FIXTURE_SERVICE:-active}" = active ] || exit 3; fi ;;',
-  '    firewall-cmd) if [ "$1" = --state ]; then [ "$FIXTURE_FIREWALL" = firewalld ] || exit 252; echo running; fi ;;',
-  '    ufw) if [ "$FIXTURE_FIREWALL" = ufw ]; then echo "Status: active"; echo "7331/tcp ALLOW Anywhere"; else echo "Status: inactive"; fi ;;',
+  '    firewall-cmd)',
+  '      case "$1" in',
+  '        --state) [ "$FIXTURE_FIREWALL" = firewalld ] || exit 252; echo running ;;',
+  '        --query-port=*) [ "$1" = "--query-port=$FIXTURE_FIREWALL_PORT/tcp" ] ;;',
+  '        --query-service=beezilla) [ "$FIXTURE_FIREWALL_SERVICE" = yes ] ;;',
+  '        --list-all) [ -z "$FIXTURE_FIREWALL_TARGET" ] || printf "  target: %s\\n" "$FIXTURE_FIREWALL_TARGET" ;;',
+  '      esac ;;',
+  '    ufw) if [ "$FIXTURE_FIREWALL" = ufw ]; then echo "Status: active"; printf "%s\\n" "$FIXTURE_UFW_RULES"; else echo "Status: inactive"; fi ;;',
+  '    nft) [ -n "$FIXTURE_NFT" ] || exit 127; printf "%s\\n" "$FIXTURE_NFT" ;;',
+  '    iptables) [ -n "$FIXTURE_IPTABLES" ] || exit 127; printf "%s\\n" "$FIXTURE_IPTABLES" ;;',
+  '    ip6tables) [ -n "$FIXTURE_IP6TABLES" ] || exit 127; printf "%s\\n" "$FIXTURE_IP6TABLES" ;;',
   '    journalctl) [ -z "$FIXTURE_NO_JOURNAL" ] || exit 1; echo "fixture journal line" ;;',
   '    getenforce) echo Enforcing ;;',
   '    ausearch) echo "<no matches>"; exit 1 ;;',
@@ -87,7 +96,7 @@ writeFileSync(shim, [
   "",
 ].join("\n"), { mode: 0o755 });
 for (const name of ["id", "runuser", "systemctl", "firewall-cmd", "ufw", "journalctl", "getenforce",
-  "ausearch", "restorecon", "getconf", "rpm", "dpkg-query", "dnf", "apt-get"]) symlinkSync(shim, join(bins, name));
+  "ausearch", "restorecon", "getconf", "rpm", "dpkg-query", "dnf", "apt-get", "nft", "iptables", "ip6tables"]) symlinkSync(shim, join(bins, name));
 symlinkSync(shim, join(opt, "node/bin/node"));
 
 let manifest;
@@ -356,6 +365,55 @@ try {
     assert.match(result.stdout, /✗ Service active.*sudo systemctl start/);
     assert.ok(requests.some((entry) => entry.url === "/cloud" && entry.method === "HEAD"));
     assert.ok(log().some((args) => args[0] === "runuser" && args.at(-1) === "doctor" && args.includes(join(root, "bin/beezilla.mjs"))));
+  });
+
+  await check("doctor distinguishes open, allowed, and blocking host firewall configurations", async () => {
+    const port = httpPort;
+    const base = { family: "inet", table: "filter", name: "input", hook: "input" };
+    const accept = { rule: { family: "inet", table: "filter", chain: "input", expr: [
+      { match: { op: "==", left: { payload: { protocol: "tcp", field: "dport" } }, right: { set: [80, port] } } },
+      { accept: null },
+    ] } };
+    const output = (...nftables) => JSON.stringify({ nftables });
+    const cases = [
+      ["firewalld open port", true, { FIXTURE_FIREWALL: "firewalld", FIXTURE_FIREWALL_PORT: String(port) }],
+      ["firewalld missing port", false, { FIXTURE_FIREWALL: "firewalld" }],
+      ["firewalld accepts by default", true, { FIXTURE_FIREWALL: "firewalld", FIXTURE_FIREWALL_TARGET: "ACCEPT" }],
+      ["UFW active with IPv6 inbound rule", true, { FIXTURE_FIREWALL: "ufw", FIXTURE_UFW_RULES: port + "/tcp (v6) ALLOW IN Anywhere (v6)" }],
+      ["UFW active with a port range", true, { FIXTURE_FIREWALL: "ufw", FIXTURE_UFW_RULES: (port - 1) + ":" + port + "/tcp ALLOW IN Anywhere" }],
+      ["UFW active with only an outbound rule", false, { FIXTURE_FIREWALL: "ufw", FIXTURE_UFW_RULES: port + "/tcp ALLOW OUT Anywhere" }],
+      ["UFW accepts by default", true, { FIXTURE_FIREWALL: "ufw", FIXTURE_UFW_RULES: "Default: allow (incoming), allow (outgoing)" }],
+      ["UFW has an explicit deny despite accepting by default", false, {
+        FIXTURE_FIREWALL: "ufw", FIXTURE_UFW_RULES: "Default: allow (incoming), allow (outgoing)\n" + port + "/tcp DENY IN Anywhere",
+      }],
+      ["no firewall tools", true, {}],
+      ["empty nftables", true, { FIXTURE_NFT: output({ metainfo: {} }) }],
+      ["nftables accepts by default", true, { FIXTURE_NFT: output({ chain: { ...base, policy: "accept" } }) }],
+      ["nftables drop without a rule", false, { FIXTURE_NFT: output({ chain: { ...base, policy: "drop" } }) }],
+      ["nftables drop with an allow rule", true, { FIXTURE_NFT: output({ chain: { ...base, policy: "drop" } }, accept) }],
+      ["iptables accepts by default", true, { FIXTURE_IPTABLES: "-P INPUT ACCEPT" }],
+      ["iptables drop allows TCP but IPv6 also drops", false, {
+        FIXTURE_IPTABLES: "-P INPUT DROP\n-A INPUT -p tcp -m multiport --dports 80," + port + " -j ACCEPT",
+        FIXTURE_IP6TABLES: "-P INPUT DROP",
+      }],
+      ["iptables drop with accept rule", true, { FIXTURE_IPTABLES: "-P INPUT DROP\n-A INPUT -p tcp -m tcp --dport " + port + " -j ACCEPT" }],
+    ];
+    for (const [label, ok, env] of cases) {
+      // Other doctor checks use the real loopback server; make only firewall
+      // assertions from its per-check JSON output.
+      const result = await run(["doctor", "--json"], { code: ok ? 0 : 1, env });
+      const check = result.json().checks.find(({ name }) => name === "Firewall");
+      assert.equal(check.ok, ok, label + " — " + check.detail);
+      if (label === "empty nftables") assert.equal(check.detail, "No host firewall blocks TCP " + port + "; cloud firewalls are separate.");
+    }
+    const recorded = readFileSync(conf, "utf8");
+    try {
+      setConfig(["BZ_TLS=off", "BZ_LISTEN=127.0.0.1:7331"]);
+      const result = await run(["doctor", "--json"], {
+        code: 1, env: { FIXTURE_FIREWALL: "firewalld", FIXTURE_FIREWALL_SERVICE: "yes", FIXTURE_SERVICE: "inactive" },
+      });
+      assert.match(result.json().checks.find(({ name }) => name === "Firewall").detail, /allows the BeeZilla service/);
+    } finally { writeFileSync(conf, recorded); }
   });
 
   await check("update refreshes the cache over loopback, uses semver and skips prereleases", async () => {

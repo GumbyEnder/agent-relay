@@ -185,3 +185,57 @@ export function certificateFile(config, target, stateDir) {
     return target.mode === "letsencrypt" && existsSync(cache + "acme.pem") ? cache + "acme.pem" : cache + "self-signed.pem";
   }
 }
+
+const restrictive = (policy) => /^(drop|reject)$/i.test(policy);
+
+function portIncludes(value, port) {
+  if (Array.isArray(value?.set)) return value.set.some((entry) => portIncludes(entry, port));
+  if (Array.isArray(value?.range)) return value.range[0] <= port && port <= value.range[1];
+  return typeof value === "number" && value === port;
+}
+
+export function nftInputBlocked(ruleset, port) {
+  const rows = ruleset.nftables;
+  if (!Array.isArray(rows)) throw new Error("Invalid nftables ruleset.");
+  const chains = rows.flatMap((row) => row.chain ? [row.chain] : []);
+  const rules = rows.flatMap((row) => row.rule ? [row.rule] : []);
+  const inputs = chains.filter((chain) => chain.hook === "input"
+    && ["ip", "ip6", "inet"].includes(chain.family) && restrictive(chain.policy));
+  function allows({ family, table, name }, visited = new Set()) {
+    if (visited.has(name)) return false;
+    const seen = new Set(visited).add(name);
+    return rules.some((rule) => {
+      if (rule.family !== family || rule.table !== table || rule.chain !== name) return false;
+      const matches = rule.expr.flatMap(({ match }) => match ? [match] : []);
+      const portTests = matches.filter(({ left }) => ["tcp", "udp"].includes(left?.payload?.protocol)
+        && left.payload.field === "dport");
+      const portMatches = portTests.length && portTests.every(({ op, left, right }) =>
+        ["==", "in"].includes(op) && left.payload.protocol === "tcp" && portIncludes(right, port));
+      const unconditional = !matches.length && rule.expr.every((item) =>
+        ["accept", "counter", "comment", "jump", "goto"].some((key) => Object.hasOwn(item, key)));
+      if (!unconditional && !portMatches) return false;
+      if (rule.expr.some(({ accept }) => accept === null)) return true;
+      const jump = rule.expr.find((item) => item.jump || item.goto);
+      const target = (jump?.jump ?? jump?.goto)?.target;
+      return Boolean(target && allows({ family, table, name: target }, seen));
+    });
+  }
+  return inputs.length ? inputs.some((chain) => !allows(chain)) : null;
+}
+
+export function iptablesInputBlocked(rules, port) {
+  const lines = rules.split(/\r?\n/);
+  if (!lines.some((line) => /^-P INPUT (DROP|REJECT)\s*$/i.test(line))) return null;
+  const allows = lines.some((line) => {
+    const rule = line.split(/\s+/);
+    if (rule[0] !== "-A" || rule[1] !== "INPUT" || !/ -j ACCEPT(?:\s|$)/.test(line)) return false;
+    if (/^-A INPUT(?: -p tcp)? -j ACCEPT\s*$/.test(line)) return true;
+    if (!/ -p tcp(?:\s|$)/.test(line) || /(?:^|\s)!\s/.test(line)) return false;
+    const ports = / --dports? (\d+(?::\d+)?(?:,\d+(?::\d+)?)*)\b/.exec(line)?.[1];
+    return ports?.split(",").some((entry) => {
+      const [min, max = min] = entry.split(":").map(Number);
+      return min <= port && port <= max;
+    });
+  });
+  return !allows;
+}

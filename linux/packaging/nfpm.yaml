@@ -41,6 +41,11 @@ contents:
   - src: root/usr/share/doc/beezilla
     dst: /usr/share/doc/beezilla
     type: tree
+  # The build runs nFPM from linux/stage/<arch>. These examples stay inactive.
+  - src: ../../packaging/fail2ban/beezilla.conf
+    dst: /usr/share/doc/beezilla/fail2ban/beezilla.conf
+  - src: ../../packaging/fail2ban/beezilla.local
+    dst: /usr/share/doc/beezilla/fail2ban/beezilla.local
   - src: root/usr/share/licenses/beezilla/NODE-LICENSE
     dst: /usr/share/licenses/beezilla/NODE-LICENSE
     type: license

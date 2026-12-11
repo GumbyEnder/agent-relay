@@ -22,3 +22,5 @@ curl -fsSL "$feed/linux.json"
 ```
 
 On clean AlmaLinux and Debian VMs, use the manifest's installer command and check that the selected package verifies and the service starts. Also test a pinned install with `--version` after the channel has advanced. An unchanged `install.sh` stays in place. When it changes, GitHub deletes the old asset before uploading its replacement. If that upload is interrupted, rerun the release tool to restore the URL.
+
+To enable Linux CI, a maintainer with workflow write access can copy [the Linux workflow](ci/linux-server.yml) to `.github/workflows/linux-server.yml` and commit it. It builds both architectures and runs package acceptance on disposable systemd hosts.

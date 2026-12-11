@@ -29,7 +29,7 @@ import { createUpdates, DEFAULT_FEED } from "./gateway/updates.mjs";
 import { isExpired, loadInference, redactKey } from "../scripts/lib/inference.mjs";
 import { extractBackup, writeBackup } from "./cli/archive.mjs";
 import {
-  certificateFile, command, endpoint, parseListen, probeHealth, probePort, readConfig, readOptional,
+  certificateFile, command, endpoint, iptablesInputBlocked, nftInputBlocked, parseListen, probeHealth, probePort, readConfig, readOptional,
   readRegular, updateConfig, waitForHealth, writeAtomic,
 } from "./cli/system.mjs";
 
@@ -384,9 +384,9 @@ async function serviceState() {
 async function firewall() {
   const firewalld = await command(FIREWALL, ["--state"]);
   if (firewalld.code === 0 && firewalld.stdout.trim() === "running") return { type: "firewalld" };
-  const ufw = await command(UFW, ["status"]);
+  const ufw = await command(UFW, ["status", "verbose"]);
   if (ufw.code === 0 && /^Status:\s*active\b/im.test(ufw.stdout)) return { type: "ufw", status: ufw.stdout };
-  return { type: program("nft") ? "nftables" : "unavailable" };
+  return { type: null };
 }
 
 async function openFirewall(ports) {
@@ -420,7 +420,7 @@ async function relabel(paths, knownMode) {
   if (["Enforcing", "Permissive", "Enabled"].includes(mode)) await requireSuccess("restorecon", ["-R", ...paths]);
 }
 
-function proxySnippets(domain, secret, selinuxEnabled) {
+export function proxySnippets(domain, secret, selinuxEnabled) {
   return [
     "Caddy",
     `${domain} {
@@ -615,26 +615,45 @@ async function firewallCheck(port) {
     if (port === 7331 && (await command(FIREWALL, ["--query-service=beezilla"])).code === 0) {
       return { ok: true, detail: "Firewalld allows the BeeZilla service in the default zone." };
     }
-  } else if (active.type === "ufw") {
-    const line = new RegExp("^\\s*" + port + "(?:/tcp)?\\s+ALLOW(?:\\s+IN)?\\s+", "im");
-    if (line.test(active.status)) return { ok: true, detail: "UFW lists an allow rule for TCP port " + port + "." };
-  } else if (active.type === "nftables") {
-    const result = await command("nft", ["-j", "list", "ruleset"]);
-    if (result.code === 0) {
-      try {
-        const ruleset = JSON.parse(result.stdout).nftables ?? [];
-        const input = ruleset.filter(({ chain }) => chain?.hook === "input").map(({ chain }) => chain);
-        const rules = ruleset.map(({ rule }) => rule).filter((rule) => input.some(
-          ({ family, table, name }) => rule?.family === family && rule.table === table && rule.chain === name,
-        ));
-        const accepted = rules.some(({ expr }) => expr.some((item) => item.accept === null) && expr.some(({ match }) =>
-          match?.op === "==" && match.left?.payload?.protocol === "tcp" && match.left.payload.field === "dport" &&
-          (match.right === port || match.right?.set?.includes(port))));
-        if (accepted) return { ok: true, detail: "nftables lists an ingress allow rule for TCP port " + port + "." };
-      } catch {}
+    const zone = await command(FIREWALL, ["--list-all"]);
+    if (zone.code === 0 && /^\s*target:\s*ACCEPT\s*$/im.test(zone.stdout)) {
+      return { ok: true, detail: "The firewalld default zone accepts unmatched inbound traffic." };
     }
+    return { ok: false, detail: "The firewalld default zone does not list an allow rule for TCP port " + port + "." };
+  } else if (active.type === "ufw") {
+    const matching = active.status.split(/\r?\n/).map((line) =>
+      /^\s*(\d+)(?::(\d+))?(?:\/tcp)?(?:\s+\(v6\))?\s+(ALLOW|DENY|REJECT)(?!\s+(?:OUT|FWD)\b)\s+/i.exec(line))
+      .find((rule) => rule && Number(rule[1]) <= port && port <= Number(rule[2] ?? rule[1]));
+    if (matching?.[3].toUpperCase() === "ALLOW") return { ok: true, detail: "UFW lists an allow rule for TCP port " + port + "." };
+    if (matching) return { ok: false, detail: "UFW lists a blocking rule for TCP port " + port + "." };
+    if (/^Default:\s*allow\s+\(incoming\)/im.test(active.status)) {
+      return { ok: true, detail: "UFW defaults to allowing incoming traffic." };
+    }
+    return { ok: false, detail: "UFW is active and does not list an inbound allow rule for TCP port " + port + "." };
   }
-  return { ok: false, detail: active.type + " did not confirm an allow rule for TCP port " + port + "." };
+  const tables = [
+    ["nft", ["-j", "list", "ruleset"], (text) => text.trim() ? nftInputBlocked(JSON.parse(text), port) : null],
+    ...["iptables", "ip6tables"].map((tool) => [tool, ["-S", "INPUT"], (text) => iptablesInputBlocked(text, port)]),
+  ];
+  let unverified = false;
+  const allowed = [];
+  for (const [tool, args, blocked] of tables) {
+    const result = await command(tool, args);
+    if (result.code === 127) continue;
+    if (result.code !== 0) { unverified = true; continue; }
+    try {
+      const policy = blocked(result.stdout);
+      if (policy === true) {
+        return { ok: false, detail: tool + " has a restrictive input policy and no matching accept rule for TCP " + port + "." };
+      }
+      if (policy === false) allowed.push(tool);
+    } catch { unverified = true; }
+  }
+  if (allowed.length && !unverified) {
+    return { ok: true, detail: "Found TCP " + port + " accept rules for restrictive input policies in " + allowed.join(", ") + "." };
+  }
+  return { ok: true, detail: unverified ? "No blocking input policy was found. Some host rules could not be read."
+    : "No host firewall blocks TCP " + port + "; cloud firewalls are separate." };
 }
 
 function checkDisk(path) {
@@ -1086,9 +1105,11 @@ async function main([verb = "help", ...args]) {
   }
 }
 
-try {
-  process.exitCode = await main(process.argv.slice(2));
-} catch (err) {
-  console.error(err.message);
-  process.exitCode = err.exitCode ?? 1;
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = err.exitCode ?? 1;
+  }
 }
