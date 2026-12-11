@@ -224,6 +224,36 @@ ok("never a photo the words didn't point at: the reviewer's cases (final review,
   eq(P.choosePictures({ message: "make a low poly version of this in gold", pointed: null, attached: [80], connected: [], seen: [look(80, "IMG_9.jpg", "A helicopter.")], onBoard: [], newestMade: null })?.ids, [80], "a look:");
 });
 
+ok("BZ038: an output pose keeps the pointed source and reaches the 3D maker", async () => {
+  const seen = [look(7, "IMG_0007.png", "A cartoon robot standing with its arms down.")];
+  const base = { pointed: 7, attached: [], connected: [], seen, onBoard: [7], newestMade: null, boardText: "" };
+  for (const [instruction, pose] of [
+    ["in T-pose", "t-pose"], ["in a T pose", "t-pose"], ["into a tpose", "t-pose"],
+    ["as a T-pose", "t-pose"], ["in A-pose", "a-pose"], ["in an A pose", "a-pose"],
+  ]) {
+    const loaded: number[] = [];
+    const result = await P.planModel3d({
+      ...base, message: `make this a 3D model ${instruction}`,
+      load: async (id) => { loaded.push(id); return PIC; },
+      write: async () => { throw new Error("a pointed picture must not fall back to words"); },
+    });
+    if ("error" in result) throw new Error(`${instruction}: ${result.error}`);
+    eq([result.from?.ids, result.from?.why, result.plan.kind, result.plan.images, loaded], [[7], "pointed", "image", [PIC], [7]], instruction);
+    eq(result.plan.pose, pose, "the requested output pose:");
+    eq(M.meshyRequest(result.plan).body.pose_mode, pose, "the pose reaches the maker:");
+  }
+  eq(P.choosePictures({ ...base, message: "make this robot a 3D model in T-pose" })?.ids, [7], "a matching subject survives:");
+  asks(P.choosePictures({ ...base, message: "make this helicopter a 3D model in T-pose" }), ["IMG_0007.png"]);
+});
+
+ok("BZ038: output poses do not select a different source or resolve ambiguity", () => {
+  const seen = [look(7, "IMG_0007.png", "A cartoon robot with its arms down."), look(8, "IMG_0008.png", "A cartoon robot in T-pose.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [7, 8], newestMade: null };
+  eq(P.choosePictures({ ...base, pointed: 7, message: "make this robot a 3D model in T-pose" })?.ids, [7], "the pointed robot stays:");
+  asks(P.choosePictures({ ...base, message: "make a 3D model from the robot photo, in T-pose" }), ["IMG_0007.png", "IMG_0008.png"]);
+  eq(P.choosePictures({ ...base, message: "make a 3D model from IMG_0007.png in T-pose" })?.ids, [7], "a named source stays:");
+});
+
 ok("output colours never choose between source pictures (BZ037)", () => {
   const seen = [look(131, "IMG_0131.jpg", "A red wooden chair."), look(132, "IMG_0132.jpg", "A gold metal chair.")];
   const base = { pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null };

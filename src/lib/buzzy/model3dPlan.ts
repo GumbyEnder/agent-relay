@@ -103,6 +103,9 @@ const OUTPUT_LOOK_WORDS = new RegExp(
   String.raw`3d\s+(?:model|version)\s+(?:in|with|made of|painted|coloured|colored)\s+)` +
   String.raw`(?:(?:${[...LOOK_WORDS].join("|")})\b[\s-]*)+`, "gi",
 );
+// A requested output pose need not already be visible in the source picture.
+// Keep the subject around it ("this robot in T-pose") for the usual mismatch checks.
+const OUTPUT_POSE_WORDS = /\b(?:in|into|as)\s+(?:an?\s+)?[at][\s-]?pose\b/gi;
 // Words about how many pictures or which of them — never the thing.
 // Little words that join a sentence, never the thing ("but in gold", "with a hat too").
 const FILLER_WORDS = new Set("but with also too very really maybe some any more less way than then yet still even quite".split(" "));
@@ -273,7 +276,7 @@ export function choosePictures(input: {
     return words || (inChat.includes(id) ? "the picture added earlier" : id === input.newestMade ? "the picture made here" : "a picture");
   };
   // "Painted/coloured" joins a source to its colour; it isn't another object to find.
-  const { thing, looks } = thingWords(message.replace(OUTPUT_LOOK_WORDS, " ").replace(/\b(?:painted|coloured|colored)\b/gi, " "));
+  const { thing, looks } = thingWords(message.replace(OUTPUT_LOOK_WORDS, " ").replace(OUTPUT_POSE_WORDS, " ").replace(/\b(?:painted|coloured|colored)\b/gi, " "));
   const says = (id: number, words: string[]) => {
     const text = textOf(id);
     return Boolean(text) && words.every((w) => new RegExp(`\\b${w.replace(/[^a-z0-9]/g, "")}(?:s|es)?\\b`, "i").test(text));
