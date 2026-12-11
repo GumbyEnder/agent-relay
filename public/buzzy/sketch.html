@@ -178,6 +178,69 @@
        column, and normal wrapping keeps the whole sentence readable there. */
     #status { flex: 1 1 100%; min-width: 0; white-space: normal; }
   }
+  /* ── #705: phone full screen — the canvas IS the screen ─────────────────
+     Signed-in QA (buzzygrok, live c101e74f, room 15176 pt 1 / 15189): entering
+     Sketch full screen on a phone, the wrapped tool rows (421px tall at 360,
+     five rows of buttons), the sliders, the swatches and the selection bar
+     filled the viewport and the canvas sat at y=724 with 16% of it on the first
+     screen (scripts/probe-sketch-phone-fs.mjs, measured on main 1e67a244).
+     Full screen means the page IS the screen, so on a phone in focus mode:
+       - the tool BUTTONS become one swipeable row (nowrap + overflow-x),
+       - everything that is not a tool — size, fill tolerance, remove
+         background, colours, palette, zoom, fit, grid, rulers, Canvas…, shape
+         style — folds behind the More toggle into a bottom sheet over the
+         board. The sheet is position:fixed: opening it moves no layout, so
+         the canvas never shifts under a finger mid-stroke,
+       - the selection bar becomes one swipeable row like the tools,
+       - the contextual option bars spend a row only while their tool is in
+         hand (the CR-15 trick extended to poly/fill),
+       - the canvas floor grows to the majority of the screen: 100svh minus
+         the stack, so it is the majority of the viewport on entry with no
+         scrolling, while the stack above plus the footer below still grow the
+         page past the screen — the CR-51 phone hold: the document stays the
+         scroller, never locked, never clipped, never panned sideways.
+     Scoped to html.bz-focus at ≤640: desktop and phone-without-full-screen
+     keep today's layout exactly. #toolSheet is display:contents everywhere
+     else, so its controls lay out as the direct children of the toolbar they
+     always were; #toolSheetBtn is display:none until this mode. */
+  #toolSheet { display: contents; }
+  #toolSheetBtn { display: none; }
+  @media (max-width: 640px) {
+    html.bz-focus #toolbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+                             scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    html.bz-focus #toolbar::-webkit-scrollbar { display: none; }
+    html.bz-focus #toolbar .tool { flex: none; }
+    /* The toggle rides the end of the row: tools swipe under it, it never swipes away. */
+    html.bz-focus #toolSheetBtn { display: inline-flex; align-items: center; justify-content: center;
+                                   position: sticky; right: 0; z-index: 2; flex: none;
+                                   background: #111; border-left: 1px solid var(--bz-line); }
+    html.bz-focus #toolSheet { display: none; }
+    /* Open: a bottom sheet over the board, capped at half the screen, scrolling inside. */
+    html.bz-focus #toolbar.sheet-open #toolSheet {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      flex-wrap: wrap; align-items: center; gap: 0.5rem 0.7rem;
+      background: var(--bz-card); border-top: 1px solid var(--bz-line);
+      padding: 0.7rem 0.9rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+      max-height: 55svh; overflow-y: auto; overscroll-behavior: contain;
+      box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.55);
+    }
+    /* Contextual option bars: only the one whose tool is in hand spends a row. */
+    html.bz-focus #toolopts > *:not(.on) { display: none; }
+    /* The selection bar is twelve buttons of context, not a shelf: one swipeable row. */
+    html.bz-focus #selbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+                            scrollbar-width: none; }
+    html.bz-focus #selbar::-webkit-scrollbar { display: none; }
+    html.bz-focus #selbar > * { flex: none; }
+    /* The canvas floor: the majority of the screen on entry at every phone height,
+       and the compact stack above plus the footer below still grow the page past
+       the screen (CR-51: the document stays the scroller — probe-fullscreen.mjs
+       section 4 fails the moment the page fits one screen exactly). 240px ≈ the
+       compact stack's worst case (head block ~130 + tool row 46 + selection row
+       42 + edges) measured by scripts/probe-sketch-phone-fs.mjs; whatever the
+       stack costs, the footer hangs below the fold, so the page always scrolls a
+       little. The max() keeps the old 46svh floor on short screens. */
+    html.bz-focus #work { min-height: max(46svh, calc(100svh - 240px)); }
+  }
   #selbar .lbl { color:var(--bz-muted); font-size:0.76rem; }
   #orderbar { display:flex; visibility:hidden; align-items:center; gap:0.35rem; flex-wrap:wrap;
               padding:0.3rem 1rem; border-bottom:1px solid var(--bz-line); background:#0d0d0d; }
@@ -274,6 +337,13 @@
   <button class="tool" data-tool="text" title="Text — click to place a text box (T)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-text"/></svg></span></button>
   <button class="tool" data-tool="zoom" title="Zoom (Z) — click to zoom in, Alt-click out"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-zoom"/></svg></span></button>
   <button class="tool" data-tool="pan" title="Pan (H) — drag the board"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-pan"/></svg></span></button>
+  <!-- #705: on a phone in full screen everything below this button folds behind the
+       toggle into a bottom sheet over the board, and the tool buttons above become one
+       swipeable row. Everywhere else the wrapper is display:contents and the button is
+       display:none, so these controls lay out exactly where they always did. -->
+  <button id="toolSheetBtn" type="button" aria-expanded="false" aria-controls="toolSheet"
+          title="Size, colour, zoom and the rest — opens a panel over the board">More</button>
+  <div id="toolSheet">
   <span class="sep"></span>
   <div id="sizeWrap"><span>Size</span><input id="size" type="range" min="1" max="50" value="6" /><span id="sizeVal">6</span></div>
   <div id="tolWrap"><span>Fill tol.</span><input id="tol" type="range" min="0" max="120" value="24" /><span id="tolVal">24</span></div>
@@ -302,6 +372,7 @@
     <option value="fill">Fill</option>
     <option value="both" selected>Outline + fill</option>
   </select>
+  </div><!-- /#toolSheet -->
 </div>
 
 <div id="toolopts">
@@ -3059,6 +3130,34 @@
     document.querySelectorAll("[data-tool]").forEach(function (btn) {
       btn.addEventListener("click", function () { setTool(btn.getAttribute("data-tool")); });
     });
+
+    // #705: on a phone in full screen everything that is not a tool folds behind this
+    // toggle into a bottom sheet over the board (the #705 block in the page stylesheet).
+    // The sheet is position:fixed while open, so opening or closing it moves no layout —
+    // the board never shifts under a finger mid-stroke. Outside that mode the button is
+    // display:none and the sheet is display:contents, so none of this runs.
+    var sheetBtn = document.getElementById("toolSheetBtn");
+    var toolbarEl = document.getElementById("toolbar");
+    function setToolSheet(shouldOpen) {
+      if (!sheetBtn || !toolbarEl) return;
+      toolbarEl.classList.toggle("sheet-open", shouldOpen);
+      sheetBtn.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+      sheetBtn.textContent = shouldOpen ? "Done" : "More";
+      sheetBtn.title = shouldOpen
+        ? "Close the panel — size, colour, zoom and the rest go back behind it"
+        : "Size, colour, zoom and the rest — opens a panel over the board";
+    }
+    if (sheetBtn) {
+      sheetBtn.addEventListener("click", function () {
+        setToolSheet(!toolbarEl.classList.contains("sheet-open"));
+      });
+      // Entering or leaving full screen must not leave the sheet hanging open across
+      // the mode change: the board underneath changes shape, and a stale sheet would
+      // cover it. A listener from an earlier soft hop goes inert once its nodes detach.
+      window.addEventListener("bz:fullscreen", function () {
+        if (sheetBtn.isConnected) setToolSheet(false);
+      });
+    }
 
     var sizeEl = document.getElementById("size"), sizeVal = document.getElementById("sizeVal");
     sizeEl.addEventListener("input", function () { size = Number(sizeEl.value); sizeVal.textContent = size; });
