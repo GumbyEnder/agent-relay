@@ -106,6 +106,11 @@ function controlsIn(source, ref, file) {
   const match = refMatcher(ref);
   if (!match) return [];
   const body = withoutComments(source, file);
+  // Parse each label's target once: an explicit for= overrides wrapping, even when it
+  // names a missing field or is empty. data-for is not for=.
+  const labels = [...body.matchAll(/<label\b([^<>]*)>([\s\S]*?)<\/label>/gi)].map((m) => ({
+    target: attrsOf(m[1]).for, words: textOf(m[2]), start: m.index, end: m.index + m[0].length,
+  }));
   const found = [];
   for (const t of body.matchAll(/<([a-zA-Z][\w-]*)(\s[^<>]*?)?\/?>/g)) {
     const tag = { name: t[1].toLowerCase(), raw: t[0], attrs: attrsOf(t[2] || "") };
@@ -117,14 +122,12 @@ function controlsIn(source, ref, file) {
       // A field's own <label>: the one that names it (for="its id"), the one wrapped around it,
       // or else an unbound one (no for=) right before it.
       const id = tag.attrs.id;
-      const head = body.slice(Math.max(0, t.index - 400), t.index);
-      const named = id && new RegExp(`<label\\b[^<>]*\\bfor=\\\\?["']${escRe(id)}\\\\?["'][^<>]*>([\\s\\S]*?)</label>`).exec(body);
-      const open = head.lastIndexOf("<label");
-      const around = open >= 0 && head.indexOf("</label>", open) < 0
-        ? /^<label\b[^<>]*>([\s\S]*?)<\/label>/.exec(body.slice(t.index - head.length + open)) : null;
-      const before = /<label\b([^<>]*)>((?:(?!<label\b)[\s\S])*?)<\/label>\s*$/.exec(head);
-      const label = named ? named[1] : around ? around[1] : before && !/\bfor\s*=/.test(before[1]) ? before[2] : null;
-      if (label != null) words.push(textOf(label));
+      const nearby = labels.filter((l) => l.target === undefined && l.start >= t.index - 400 && l.start < t.index);
+      const named = id && labels.find((l) => l.target === id);
+      const around = nearby.find((l) => l.end > t.index);
+      const before = nearby.find((l) => l.end <= t.index && /^\s*$/.test(body.slice(l.end, t.index)));
+      const label = named || around || before;
+      if (label) words.push(label.words);
     }
     found.push({ tag: tag.name, words: words.filter(Boolean) });
   }
@@ -268,7 +271,8 @@ if (!failed) ok(`${OPTIONS.length} options in ${blocks.length} groups, each with
 // is refused on a control that has words; a function is no control; a <label> counts only for
 // the field it belongs to. And it still finds the names the real files carry: in a script's
 // strings, in a field's <label>, in el(), past an "image/*" or an address in a string, and
-// after double slashes in HTML prose. The file type matters, including in the memoized result.
+// after double slashes in HTML prose. Explicit label targets override wrapping and are read
+// as attributes, including spacing and case. The file type matters, including in the memoized result.
 const SAMPLES = [
   ["a label renamed behind an id that stayed (a comment still says the old name)", { name: "Do it" }, "chatDoIt",
     '<!-- the Do it button -->\n<button id="chatDoIt" type="button" title="Stop asking">Go</button>\n<script>// Do it: stop asking</script>', false],
@@ -286,6 +290,24 @@ const SAMPLES = [
     'var sw = el("span", "wb-sk-swatches");\nsw.title = "Ink colours";\nstrip.appendChild(sw);', false],
   ["a <label> right before the field that belongs to another one (for=)", { name: "Background" }, "cvBg",
     '<div class="row"><label for="cvW">Background</label><input id="cvBg" type="color" /></div>', false],
+  ["a wrapping label explicitly targeting another field", { name: "Background" }, "cvBg",
+    '<label for="cvW">Background <input id="cvBg" /></label><input id="cvW" />', false],
+  ["a wrapping label with a missing explicit target", { name: "Background" }, "cvBg",
+    '<label for="missing">Background <input id="cvBg" /></label>', false],
+  ["a wrapping label with an empty explicit target", { name: "Background" }, "cvBg",
+    '<label for="">Background <input id="cvBg" /></label>', false],
+  ["data-for is not an explicit label target", { name: "Background" }, "cvBg",
+    '<label data-for="cvBg">Background</label><div><input id="cvBg" /></div>', false],
+  ["a preceding unbound label may have data-for", { name: "Background" }, "cvBg",
+    '<label data-for="cvW">Background</label><input id="cvBg" />', true],
+  ["an explicit label target with spaces around equals", { name: "Background" }, "cvBg",
+    '<label for = "cvBg">Background</label><div><input id="cvBg" /></div>', true],
+  ["an explicit label target with mixed case and single quotes", { name: "Background" }, "cvBg",
+    "<LABEL FOR = 'cvBg'>Background</LABEL><div><input id='cvBg' /></div>", true],
+  ["an explicit target in escaped script markup", { name: "Background" }, "cvBg",
+    'h += "<label for = \\"cvBg\\">Background</label><div><input id=\\"cvBg\\" /></div>";', true],
+  ["a wrapping label explicitly targeting its contained field", { name: "Background" }, "cvBg",
+    '<label for="cvBg">Background <input id="cvBg" /></label>', true],
   ["the name on the control, over two lines", { name: "Do it" }, "chatDoIt", '<button id="chatDoIt" class="secondary"\n    title="Stop asking">Do it</button>', true],
   ["markup in a script's strings", { name: "Open" }, "fw-open", 'h += "<button type=\\"button\\" class=\\"secondary fw-open\\" data-key=\\"" + k + "\\">Open</button>";', true],
   ["past an \"image/*\" and an address in strings, and a comment after", { name: "Delete" }, "<button id=\"del\"",
@@ -328,7 +350,7 @@ for (const [what, o, ref, body, passes, file = "sample.js"] of SAMPLES) {
   if (!problem === passes) samplesRight++;
   else fail(`the name check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
 }
-if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, and preserves HTML prose (${SAMPLES.length} samples)`);
+if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, respects label targets, and preserves HTML prose (${SAMPLES.length} samples)`);
 
 // ── the page ─────────────────────────────────────────────────────────────────
 const pagePath = join(BUZZY, "options.html");
