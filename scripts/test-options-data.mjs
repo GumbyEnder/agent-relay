@@ -21,6 +21,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BUZZY = join(ROOT, "public", "buzzy");
@@ -351,6 +352,95 @@ for (const [what, o, ref, body, passes, file = "sample.js"] of SAMPLES) {
   else fail(`the name check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
 }
 if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, respects label targets, and preserves HTML prose (${SAMPLES.length} samples)`);
+
+// ── board shortcuts must actually reach their actions ────────────────────────
+// Independent `also` matches can come from unrelated handlers or toolbar buttons.
+// Run the registered key handler and its undo/redo helpers, with the board focused;
+// only DOM guards and unrelated side effects are stubbed. Parsing keeps braces in
+// strings/comments and nested branches from truncating a handler.
+function shortcutProblem(source) {
+  const tree = ts.createSourceFile("whiteboard.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const names = ["onKeyDown", "doUndo", "doRedo"];
+  const functions = new Map(names.map((name) => [name, []]));
+  let registered = false;
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && functions.has(node.name?.text)) functions.get(node.name.text).push(node.getText(tree));
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "document.addEventListener" &&
+        ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === "keydown" &&
+        node.arguments[1]?.getText(tree) === "onKeyDown") registered = true;
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  if (!registered) return "the board must register onKeyDown for keydown";
+  for (const [name, found] of functions) if (found.length !== 1) return `expected one ${name} handler, found ${found.length}`;
+  const effects = [];
+  const outside = { contains: () => false };
+  const canvas = { closest: () => null };
+  const context = vm.createContext({
+    root: { isConnected: true }, document: { activeElement: canvas }, canvas,
+    body: { contains: () => true }, sideWrap: outside, side: outside, hist: outside, fly: outside,
+    typingInto: () => false, pointerBusy: false, spaceDown: false,
+    state: { cards: [], links: [] },
+    stopBuild() {}, paintUndo() {},
+    restore(value) { effects.push(value); },
+    duplicateSelected() { effects.push("duplicate"); },
+  });
+  try {
+    vm.runInContext([...functions.values()].flat().join("\n"), context, { timeout: 1000 });
+    for (const modifier of ["ctrlKey", "metaKey"]) {
+      for (const [key, shiftKey, expected] of [["d", false, "duplicate"], ["z", false, "undo"], ["z", true, "redo"], ["y", false, "redo"]]) {
+        for (const letter of [key, key.toUpperCase()]) {
+          effects.length = 0;
+          context.undo = ["undo"];
+          context.redo = ["redo"];
+          let prevented = false;
+          context.event = { key: letter, ctrlKey: false, metaKey: false, altKey: false, shiftKey,
+            [modifier]: true, target: canvas, preventDefault() { prevented = true; } };
+          vm.runInContext("onKeyDown(event)", context, { timeout: 1000 });
+          if (!prevented || effects.length !== 1 || effects[0] !== expected) {
+            return `${modifier}${shiftKey ? "+Shift" : ""}+${letter} must prevent the browser default and run ${expected}; got ${JSON.stringify(effects)}`;
+          }
+        }
+      }
+    }
+  } catch (error) { return `could not exercise the board shortcut: ${error.message}`; }
+  return null;
+}
+const shortcutIssue = shortcutProblem(text("whiteboard.js"));
+if (shortcutIssue) fail("Idea Board Duplicate / Undo / Redo shortcuts", shortcutIssue);
+else ok("Duplicate, Undo and Redo keys reach their own actions (Ctrl and Cmd, lower/upper case, Shift+Z and Y)");
+
+// Prove this check refuses actions left in another handler, another key branch,
+// a comment, or an unrelated undo/redo button. These self-checks run in test:ci too.
+const shortcutSample = (handler, undo = "restore(undo.pop());") => `
+  function onKeyDown(e) { var mod = e.ctrlKey || e.metaKey; ${handler} }
+  function doUndo() { ${undo} }
+  function doRedo() { restore(redo.pop()); }
+  document.addEventListener("keydown", onKeyDown);
+`;
+const goodKeys = `
+  if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); duplicateSelected(); }
+  if (mod && (e.key === "z" || e.key === "Z")) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
+  if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); doRedo(); }
+`;
+const SHORTCUT_SAMPLES = [
+  ["connected keys and actions", shortcutSample(goodKeys), true],
+  ["Duplicate action in another handler", shortcutSample(goodKeys.replace("duplicateSelected();", "")) +
+    "function unrelated(e) { e.preventDefault(); duplicateSelected(); }", false],
+  ["Undo action in another handler", shortcutSample(goodKeys.replace("else doUndo();", "else {}")) +
+    "function unrelated() { doUndo(); }", false],
+  ["Duplicate action under a different key", shortcutSample(goodKeys.replace('e.key === "d"', 'e.key === "q"')), false],
+  ["Undo and Redo swapped", shortcutSample(goodKeys.replace("if (e.shiftKey) doRedo(); else doUndo();", "if (e.shiftKey) doUndo(); else doRedo();")), false],
+  ["Duplicate action only in a comment", shortcutSample(goodKeys.replace("duplicateSelected();", "/* duplicateSelected(); */")), false],
+  ["Undo restore only in another button", shortcutSample(goodKeys, "") + "function button() { restore(undo.pop()); }", false],
+];
+let shortcutsRight = 0;
+for (const [what, source, passes] of SHORTCUT_SAMPLES) {
+  const problem = shortcutProblem(source);
+  if (!problem === passes) shortcutsRight++;
+  else fail(`the shortcut check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
+}
+if (shortcutsRight === SHORTCUT_SAMPLES.length) ok(`the shortcut check rejects disconnected keys and actions (${SHORTCUT_SAMPLES.length} samples)`);
 
 // ── the page ─────────────────────────────────────────────────────────────────
 const pagePath = join(BUZZY, "options.html");
