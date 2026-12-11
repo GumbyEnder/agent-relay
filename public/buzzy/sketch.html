@@ -1608,11 +1608,12 @@
         for (x = 0; x < w; x++) { fn(x * 4); fn(((h - 1) * w + x) * 4); }
         for (y = 1; y < h - 1; y++) { fn(y * w * 4); fn((y * w + w - 1) * 4); }
       }
-      var used = [];
+      var used = [], edgeAt = new Array(BUCKETS);
       eachEdge(function (i) {
         if (d[i + 3] < 128) return;           // already see-through: not a colour to take out
         var k = bucketOf(i);
-        if (!cnt[k]) used.push(k);
+        if (!cnt[k]) { used.push(k); edgeAt[k] = []; }
+        edgeAt[k].push(i);
         cnt[k]++; sr[k] += d[i]; sg[k] += d[i + 1]; sb[k] += d[i + 2]; sa[k] += d[i + 3];
       });
       if (!used.length) return null;
@@ -1634,9 +1635,15 @@
           if ((!dr && !dg && !db && !da) || R < 0 || R > 15 || G < 0 || G > 15 || B < 0 || B > 15 || A < 0 || A > 3) continue;
           var nb = (R << 10) | (G << 6) | (B << 2) | A, n = cnt[nb];
           if (!n) continue;
-          var er = sr[nb] / n - kr, eg = sg[nb] / n - kg, eb = sb[nb] / n - kb, ea = sa[nb] / n - ka;
-          if (er * er + eg * eg + eb * eb + ea * ea > lim) continue;     // out of the flood's reach
-          score += n;
+          // Count real pixels within the flood's reach. A neighbour's mean can hide
+          // matching pixels behind outliers, or credit pixels the flood cannot clear.
+          var matches = 0, pixels = edgeAt[nb];
+          for (var p = 0; p < pixels.length; p++) {
+            var j = pixels[p], er = d[j] - kr, eg = d[j + 1] - kg, eb = d[j + 2] - kb, ea = d[j + 3] - ka;
+            if (er * er + eg * eg + eb * eb + ea * ea <= lim) matches++;
+          }
+          if (!matches) continue;
+          score += matches;
           if (n > cnt[k]) peak = false;
         }
         // The fullest bucket of all is always a peak, so there is always a winner.
