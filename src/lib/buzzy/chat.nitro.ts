@@ -2227,31 +2227,10 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // ── Plan + quota, before any provider call ───────────────────────────────
-    // The web app calls the provider from OUR server, not through /api/inference,
-    // so a session turn is metered and refused here. Without this a free account
-    // could spend our quota from the web while the gateway refused the same account.
-    // A display label is not a model id, so the allowlist applies to ids only.
-    const modelId = model && model.includes("/") ? model : undefined;
-    const quota = await reserveInference({ userId, model: modelId });
-    if (!quota.ok) {
-      await recordUsage({
-        userId,
-        scope: "inference",
-        units: 0,
-        ms: 0,
-        status: "refused",
-        code: quota.code ?? "quota",
-        model: modelId ?? null,
-      });
-      setResponseStatus(event, quota.code === "model_not_allowed" ? 403 : quota.code === "plan_required" ? 402 : 429);
-      return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
-    }
-    // The reservation already charged this turn, before any provider call.
-
     // ── BZ-F024: attempt reconciliation (QA-09/10) ─────────────────────
     // A retried send with the same attemptId returns the STORED reply —
-    // the model is not called twice, so no duplicate charge or artifact.
+    // reconcile before reserving allowance: no new work means no new charge,
+    // and a completed reply remains recoverable even at the daily limit.
     if (attemptId) {
       const prior = await sql<{ content: string }>`
         SELECT content FROM buzzy_chat_messages
@@ -2276,6 +2255,28 @@ export default defineEventHandler(async (event) => {
         return { ok: true, reply: prior[0].content, reconciled: true, slots };
       }
     }
+
+    // ── Plan + quota, before any provider call ───────────────────────────────
+    // The web app calls the provider from OUR server, not through /api/inference,
+    // so a session turn is metered and refused here. Without this a free account
+    // could spend our quota from the web while the gateway refused the same account.
+    // A display label is not a model id, so the allowlist applies to ids only.
+    const modelId = model && model.includes("/") ? model : undefined;
+    const quota = await reserveInference({ userId, model: modelId });
+    if (!quota.ok) {
+      await recordUsage({
+        userId,
+        scope: "inference",
+        units: 0,
+        ms: 0,
+        status: "refused",
+        code: quota.code ?? "quota",
+        model: modelId ?? null,
+      });
+      setResponseStatus(event, quota.code === "model_not_allowed" ? 403 : quota.code === "plan_required" ? 402 : 429);
+      return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
+    }
+    // The reservation already charged this turn, before any provider call.
 
     let companyId: string | null = null;
     if (typeof body.companyId === "string" && isCompanyId(body.companyId)) {
