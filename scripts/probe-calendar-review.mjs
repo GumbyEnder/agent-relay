@@ -490,6 +490,46 @@ async function suite() {
   check("the quote job's status did not demote", jobC.status === statusBeforeC && jobC.status !== "Draft ready", `${jobC.status} (was ${statusBeforeC})`);
   const canonC = await getRaw(cookie, `/api/buzzy/documents/${docIdOf(jobIdC)}?format=md`);
   check("the quote job's canonical document is unchanged", canonC.status === 200 && canonC.text === draftC, `status ${canonC.status}`);
+
+  // ── C2. BRIEF 2 (room 15412): the dates live in discovery alone. Same job
+  //         shape as C, but the draft-turn message never restates a date. The
+  //         form-tagged discovery answers carry the dates into the #202
+  //         repair's owner text, so they survive the draft turn and still
+  //         reach the packed .ics. Before BRIEF 2 the repair's owner text was
+  //         the message plus history, and "2027-03-05" — an ISO date the chat
+  //         never typed — was stripped from the draft as "inferred".
+  r = await api(cookie, "POST", "/api/buzzy/recipes/quote-comparison/start", { discovery: QUOTE_DISCOVERY_C });
+  const jobIdC2 = r.json?.job?.id;
+  check("recipe start -> a second quote work item", r.status === 201 && Boolean(jobIdC2), r.text.slice(0, 200));
+
+  script = [{ content: QUOTE_DRAFT_C }];
+  r = await chat(cookie, { jobId: jobIdC2, message: "write up the comparison", execute: true, sessionId: "s_calC2_" + run });
+  check("the quote draft turn answers with no date restated in chat", r.status === 200 && typeof r.json?.reply === "string", r.raw.slice(0, 200));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + jobIdC2);
+  const draftC2 = r.json?.job?.data?.draft ?? "";
+  check("the dates stated only in discovery survived the draft turn",
+    draftC2.includes("2027-03-05") && draftC2.includes("March 19, 2027"), draftC2.slice(0, 200));
+
+  r = await api(cookie, "PATCH", "/api/buzzy/jobs/" + jobIdC2, { status: "Approved", approved: true, draft: draftC2 });
+  check("the second quote work item is approved", r.status === 200, r.text.slice(0, 200));
+
+  script = [calToolCall(), { content: "Here are the quote dates." }];
+  r = await chat(cookie, { jobId: jobIdC2, message: "put these dates in my calendar", sessionId: "s_calC2b_" + run });
+  const turnC2 = r.json ?? {};
+  check("the quote calendar turn answers", r.status === 200 && typeof turnC2.reply === "string", r.raw.slice(0, 200));
+  const docC2 = turnC2.document;
+  check("the chat delivers the calendar file", Boolean(docC2 && /format=ics/.test(docC2.downloadUrl || "")), JSON.stringify(docC2));
+  if (docC2) {
+    const dl = await getRaw(cookie, docC2.downloadUrl);
+    check("the discovery-only-dates .ics exports as 200", dl.status === 200, `status ${dl.status}: ${dl.text.slice(0, 200)}`);
+    const bodyC2 = dl.text;
+    check("the stored .ics ends at END:VCALENDAR (no appended prose)", bodyC2.trimEnd().endsWith("END:VCALENDAR"), JSON.stringify(bodyC2.slice(-120)));
+    const unfoldedC2 = bodyC2.replace(/\r\n /g, "");
+    check("the discovery-only dates reached the packed .ics",
+      unfoldedC2.includes("2027-03-05") && unfoldedC2.includes("March 19\\, 2027") &&
+      unfoldedC2.includes("20270305") && unfoldedC2.includes("20270319"),
+      unfoldedC2.slice(0, 500));
+  }
 }
 
 await new Promise((r) => standIn.listen(0, "127.0.0.1", r));

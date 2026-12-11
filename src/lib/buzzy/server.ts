@@ -221,6 +221,76 @@ function mentionsInventedAmount(value: string, source: string): boolean {
   });
 }
 
+// ── Helper: a discovery value is the owner's words only when the words carry it ──
+// BRIEF 2 (room 15403/15407/15412). Discovery values reach the job two doors:
+// the start routes store the owner's typed form answers verbatim (tagged
+// data.discovery_form), and the extractor writes model-mediated values. The
+// #200/#201/#202 repairs judge a document against the owner's words, so an
+// extractor-inferred date or figure must never count as owner-stated — not at
+// the extraction merge (a value that fails is never persisted), and not on a
+// LATER turn either: a stored map already mixes form answers with extractor
+// writes, so the check runs again where discovery is added to a repair's owner
+// text. Whole tokens only: "5" inside "15" or "2025" is not "5" (the
+// digit-substring trap mentionsInventedAmount pays above), and a word date like
+// "Friday" is matched as a whole word, the same as a digit token.
+const DATE_WORD_RE =
+  /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|january|february|march|april|may|june|july|august|september|october|november|december)\b/gi;
+
+interface DiscoveryTokens {
+  iso: string[];
+  words: string[];
+  figures: string[];
+}
+
+/** The date and figure tokens a string carries — whole tokens, never substrings.
+ *  An ISO date is one token; a word date is one word; a figure is one number
+ *  (commas stripped so "$1,234" and "1234" are the same figure). */
+function discoveryTokens(value: string): DiscoveryTokens {
+  return {
+    iso: value.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [],
+    words: value.toLowerCase().match(DATE_WORD_RE) ?? [],
+    figures: (value.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((d) => d.replace(/,/g, "")),
+  };
+}
+
+const hasTokens = (t: DiscoveryTokens) => t.iso.length + t.words.length + t.figures.length > 0;
+
+/** True when every date token and figure token in `value` appears, whole, in
+ *  the owner's own words. A value carrying no date or figure tokens passes
+ *  vacuously: there is nothing to trace, and the repairs' other rules judge it. */
+function discoveryTokensOwned(value: string, ownerWords: string): boolean {
+  const v = discoveryTokens(value);
+  if (!hasTokens(v)) return true;
+  const src = discoveryTokens(ownerWords);
+  const srcIso = new Set(src.iso);
+  const srcWords = new Set(src.words);
+  const srcFigures = new Set(src.figures);
+  return (
+    v.iso.every((t) => srcIso.has(t)) &&
+    v.words.every((t) => srcWords.has(t)) &&
+    v.figures.every((t) => srcFigures.has(t))
+  );
+}
+
+/** The replacement guard (room 15412 item 4): filling an empty discovery slot
+ *  is fine, but an extracted value may REPLACE a stored one only when the
+ *  replacement keeps every date token and figure token the stored value already
+ *  held. A paraphrase with no tokens would pass the token check and quietly
+ *  drop a form answer's date — this blocks it. */
+function replacementKeepsStoredFacts(replacement: string, stored: string): boolean {
+  const keep = discoveryTokens(stored);
+  if (!hasTokens(keep)) return true;
+  const rep = discoveryTokens(replacement);
+  const repIso = new Set(rep.iso);
+  const repWords = new Set(rep.words);
+  const repFigures = new Set(rep.figures);
+  return (
+    keep.iso.every((t) => repIso.has(t)) &&
+    keep.words.every((t) => repWords.has(t)) &&
+    keep.figures.every((t) => repFigures.has(t))
+  );
+}
+
 function str(v: unknown): string | undefined {
   if (typeof v === "string") return v;
   if (typeof v === "number") return String(v);
@@ -883,6 +953,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
   const discoveryValues: Record<string, string> = {};
+  // BRIEF 2 (room 15412 item 1): the ids the start routes wrote from the
+  // owner's submitted form. Those count as owner-stated by construction; every
+  // other stored value (extractor writes, rows persisted before the tag
+  // existed) must show its date and figure tokens in the owner's own turns
+  // before it may enter a repair's owner text.
+  const jobDiscoveryForm = new Set<string>();
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
@@ -917,6 +993,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       };
       collect(data.discovery, jobDiscovery);
       collect(data.statements, jobStatements);
+      // BRIEF 2 (room 15412 item 1): read the provenance the start routes wrote.
+      // An array of ids is the shape they write; tolerate an object map too so a
+      // hand-seeded row still tags. An older row has no tag at all — its values
+      // then get the token check, exactly as an inferred one does.
+      const formTag = data.discovery_form;
+      if (Array.isArray(formTag)) {
+        for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
+      } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
+        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+      }
       // CR-47 B4: a command is not a discovery answer. A job written by the old
       // extractor carries "Put the confirmed actions on the board" as its
       // meeting_actions; that slot is evidence the meeting guard traces against,
@@ -1097,6 +1183,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
+    // BRIEF 2 (room 15412 items 1-4): the extractor is model-mediated — a date
+    // or figure it infers is not the owner's words. The evidence is the
+    // owner-words transcript the extractor was given (ownerTurns + this
+    // message — the same source, not the single-message one the amount guard
+    // at parseExtracted uses): a value whose date or figure tokens are not all
+    // in it is never merged, never persisted, never becomes jobDiscovery, and
+    // never enters a repair's owner text. Form answers never pass through here
+    // — the start routes store them verbatim and tag them.
+    const ownerWords = ownerTurns ? `${ownerTurns}\n${message}` : message;
     for (const [slotId, val] of Object.entries(found)) {
       // A discovery answer belongs to this work item, not to account-wide memory.
       if (!SLOT_IDS.includes(slotId)) {
@@ -1106,7 +1201,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           val &&
           // CR-47 B4: "Put the confirmed actions on the board" is a command, not
           // the meeting's record of its actions. Never persist it as one.
-          !(meetingJob && isCommandAnswer(val))
+          !(meetingJob && isCommandAnswer(val)) &&
+          // Room 15412 item 4: filling an empty slot is fine; replacing a
+          // stored answer needs the replacement to keep every date and figure
+          // token the stored value already held, so a token-less paraphrase
+          // cannot quietly drop a form answer's date.
+          discoveryTokensOwned(val, ownerWords) &&
+          (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
         ) {
           discoveryValues[slotId] = val;
         }
@@ -4688,6 +4789,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     (renderedCalendar as { events: StatedEvent[]; needsDate: NeedsDateLine[]; filename: string } | null) !== null &&
     renderedDocText !== null &&
     looksLikeCalendarIcs(renderedDocText);
+  // BRIEF 2 (room 15403/15412): the #200/#201/#202 repairs judge the document
+  // against the owner's words, and a discovery answer IS one of the owner's
+  // words — when the owner's words carry it. A discovery value joins the owner
+  // text only when it is tagged form-entered (the start routes store the
+  // owner's typed answers verbatim) or every date token and figure token in it
+  // appears, whole, in the owner's own turns — ownerTurns plus this message,
+  // the extractor's own transcript source, not the narrower single-message one
+  // the amount guard uses. This is where STORED rows are covered: the persisted
+  // map mixes form answers with extractor writes (and rows persisted before the
+  // provenance tag existed), so an inferred value already stored cannot count
+  // as owner-stated on a later turn — its unbacked tokens stay stripped.
+  const ownerWordsForRepair = ownerTurns ? `${ownerTurns}\n${message}` : message;
+  const discoveryInOwnerText = Object.entries({ ...jobDiscovery, ...discoveryValues })
+    .filter(([id, v]) => jobDiscoveryForm.has(id) || discoveryTokensOwned(v, ownerWordsForRepair))
+    .map(([, v]) => v);
   // #200: a brief that names one subject on both sides of the scope line, or
   // states a total its own line items contradict, has decided neither fact. The
   // deliverable must not print both sides as fact — drop the duplicate exclusion,
@@ -4697,7 +4813,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (proposalJob && !calStaged) {
     // The owner's own total is what a client will hold the document to, so the
     // repair judges the total against their words as well as the line items.
-    const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    const proposalOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileProposalDraft(renderedDocText, proposalOwnerText);
       if (settled.text !== renderedDocText) {
@@ -4719,7 +4835,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // let an unsafe file review as clean. (Not on a calendar turn — see calStaged
   // above: the stored .ics must stay byte-identical to the packed file.)
   if (handoverJob && !calStaged) {
-    const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    const handoverOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
       if (settled.text !== renderedDocText) {
@@ -4743,7 +4859,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // SUMMARY/DESCRIPTION, and ensureOpenDecisions appends markdown after
   // END:VCALENDAR.)
   if (quoteJob && !calStaged) {
-    const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join(" ");
+    const quoteOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), ...discoveryInOwnerText].join(" ");
     if (renderedDocText) {
       const settled = reconcileQuoteDraft(renderedDocText, quoteOwnerText);
       if (settled.text !== renderedDocText) {
