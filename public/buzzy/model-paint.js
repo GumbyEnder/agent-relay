@@ -1539,6 +1539,7 @@ export async function open(opts) {
             if (pbr.baseColorFactor) pbr.baseColorFactor[3] = 1;
             if (def.extensions) {
               delete def.extensions.KHR_materials_transmission; delete def.extensions.KHR_materials_diffuse_transmission;
+              delete def.extensions.KHR_materials_volume; delete def.extensions.KHR_materials_dispersion;
               if (!Object.keys(def.extensions).length) delete def.extensions;
             }
           } else if (typeof want.opacity === "number") {

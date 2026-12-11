@@ -134,6 +134,39 @@ function buildGlb() {
 }
 const base = buildGlb();
 const bytes = writeGlb(base.json, base.bin);
+// BZ056: exercise the painter's actual build closure and inspect its saved GLB.
+// No texture work is needed for an opacity/finish change, so only the file and face records are supplied.
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const buildCode = painter.slice(painter.indexOf("  async function build(planned, preflight = false) {"), painter.indexOf("  async function defaultSave("));
+  const optical = {
+    KHR_materials_transmission: { transmissionFactor: 1 },
+    KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5 },
+    KHR_materials_volume: { thicknessFactor: 0.7, attenuationDistance: 2 },
+    KHR_materials_dispersion: { dispersion: 0.8 },
+  };
+  for (const [label, extensions] of [["with clearcoat", { ...optical, KHR_materials_clearcoat: { clearcoatFactor: 0.6 } }], ["optical only", optical], ["volume and dispersion only", { KHR_materials_volume: optical.KHR_materials_volume, KHR_materials_dispersion: optical.KHR_materials_dispersion }], ["no extensions", null]]) {
+    for (const words of ["make it solid", "make it opaque", "0% transparent", "make it matte"]) {
+      const json = copyOf(base.json);
+      const original = json.materials[0] = { name: "windshield", alphaMode: "BLEND", alphaCutoff: 0.3, pbrMetallicRoughness: { baseColorFactor: [0.2, 0.4, 0.8, 0.3] }, ...(extensions ? { extensions: copyOf(extensions) } : {}) };
+      const source = readGlb(writeGlb(json, base.bin));
+      const part = { assoc: { node: 0, mesh: 0, prim: 0 }, triCount: 2, v: (t, i) => [[0, 1, 2], [2, 1, 3]][t][i] };
+      const edit = { part, region: REGIONS[0], prim: source.json.meshes[0].primitives[0], matDef: source.json.materials[0], want: readInstruction(words), faces: [0], mrMode: "" };
+      const build = vm.runInNewContext(buildCode + "\nbuild", { GlbPatch, copyOf, source, parts: [part], guard() {} });
+      const saved = readGlb(await build({ groups: [], edits: [edit] })).json;
+      const prims = saved.meshes[saved.nodes[0].mesh].primitives;
+      const changed = saved.materials[prims[1].material];
+      const solid = edit.want.opacity === 1;
+      ok(`BZ056 ${label}, ${words}: optical extensions ${solid ? "removed" : "preserved"}`,
+        Object.keys(optical).every((key) => solid ? changed.extensions?.[key] === undefined : same(changed.extensions?.[key], original.extensions?.[key])));
+      ok(`BZ056 ${label}, ${words}: unrelated extensions and unpainted material stay intact`,
+        same(changed.extensions?.KHR_materials_clearcoat, original.extensions?.KHR_materials_clearcoat) && same(saved.materials[prims[0].material], original) && same(source.json.materials[0], original) && saved.nodes[1].mesh === 0);
+      if (solid) {
+        ok(`BZ056 ${label}, ${words}: opaque alpha and no empty extension object`, !changed.alphaMode && changed.alphaCutoff === undefined && changed.pbrMetallicRoughness.baseColorFactor[3] === 1 && (label === "with clearcoat" || changed.extensions === undefined));
+      }
+    }
+  }
+}
 ok("a .glb is recognised, and read back as it was written", isGlb(bytes) && bytes.length % 4 === 0 && same(readGlb(bytes).json, base.json) && same(Array.from(readGlb(bytes).bin), Array.from(base.bin)));
 ok("bytes that are not a .glb say so in words", (() => { try { readGlb(new Uint8Array([123, 34, 97, 34, 58, 49, 125, 0, 0, 0, 0, 0, 0])); return false; } catch (e) { return e instanceof GlbError && /not a \.glb/.test(e.message); } })());
 ok("a .glb whose data lives outside the file is refused, not half-changed", (() => { try { new GlbPatch({ json: { buffers: [{ uri: "model.bin", byteLength: 4 }] }, bin: new Uint8Array(0) }); return false; } catch (e) { return e instanceof GlbError; } })());

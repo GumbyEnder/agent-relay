@@ -333,7 +333,7 @@ await page.evaluate(async () => {
   }
   // A windshield that lets light through by transmission (alphaMode OPAQUE, yet see-through).
   {
-    const m = new THREE.MeshPhysicalMaterial({ color: 0x99ccff, transmission: 1, roughness: 0.1 });
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x99ccff, transmission: 1, thickness: 0.7, dispersion: 0.8, clearcoat: 0.6, roughness: 0.1 });
     await keep("transmission", scene(mesh(plane(2, 2, 8, 8), m, "windshield")));
   }
   // Vertex colours that carry opacity (RGBA) on a blended surface.
@@ -1201,6 +1201,24 @@ await section("Q5.", async () => {
   const d = await desc();
   check("Q. (the windshield transmits light and is alphaMode OPAQUE)", d0.meshes[0][0].transmission === true && d0.meshes[0][0].alpha === "OPAQUE");
   check("Q. “make it opaque” turns the painted part's transmission off, and the part that was not painted keeps its own", d.meshes[0].length === 2 && d.meshes[0][0].transmission === true && d.meshes[0][1].transmission === false && d.meshes[0][1].alpha === "OPAQUE", J(d.meshes));
+  const solid = await page.evaluate(async () => {
+    const { readGlb } = await import("/buzzy/glb-patch.js");
+    const before = readGlb(window.__bytes.transmission).json;
+    const { json } = readGlb(window.__model());
+    const prims = json.meshes[json.nodes[0].mesh].primitives;
+    const original = before.materials[before.meshes[before.nodes[0].mesh].primitives[0].material];
+    const kept = json.materials[prims[0].material], changed = json.materials[prims[1].material];
+    return { original, kept, changed, reloads: (await window.__loads(window.__model())).meshes.length > 0 };
+  });
+  check("BZ056. source windshield has volume and dispersion", !!solid.original.extensions.KHR_materials_volume && !!solid.original.extensions.KHR_materials_dispersion, J(solid));
+  check("BZ056. solid painted faces lose volume and dispersion", !solid.changed.extensions?.KHR_materials_volume && !solid.changed.extensions?.KHR_materials_dispersion, J(solid.changed));
+  check("BZ056. clearcoat and unpainted faces keep their original properties", J(solid.changed.extensions?.KHR_materials_clearcoat) === J(solid.original.extensions.KHR_materials_clearcoat) && J(solid.kept) === J(solid.original), J(solid));
+  check("BZ056. saved solid model reloads", solid.reloads);
+  if (SHOTS) {
+    await page.screenshot({ path: path.join(SHOTS, "bz056-solid-windshield.png") });
+    fs.writeFileSync(path.join(SHOTS, "bz056-solid-windshield.glb"), Buffer.from(await page.evaluate(() => Array.from(window.__model()))));
+    fs.writeFileSync(path.join(SHOTS, "bz056-materials.json"), JSON.stringify(solid, null, 2));
+  }
   await close();
   await open("valpha");
   const before = await page.evaluate(() => window.__colours(window.__bytes.valpha, "valpha")[0]);
