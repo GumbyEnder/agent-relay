@@ -13,6 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { turnSignal } from "./turnCancellation";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -268,7 +269,9 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
   ep: { url: string; model: string; key?: string },
   messages: ReadonlyArray<T>,
   send: (messages: T[]) => Promise<R>,
+  signal = turnSignal(),
 ): Promise<R> {
+  signal?.throwIfAborted();
   if (!hasLateSystem(messages)) return send([...messages]);
   const who = createHash("sha256").update(ep.key || "").digest("hex").slice(0, 12);
   const remembered = ep.url + " " + ep.model + " " + who;
@@ -276,6 +279,7 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
   try {
     return await send([...messages]);
   } catch (err) {
+    signal?.throwIfAborted();
     if (!refusesLateSystem(providerWords(err))) throw err;
     const folded = foldLateSystem(messages);
     if (hasLateSystem(folded)) throw err; // a shape folding can't fix: neither remembered nor resent
@@ -334,8 +338,11 @@ export async function chatCompletionFull(
     maxTokens?: number;
     tools?: unknown[];
     toolChoice?: string | object;
+    signal?: AbortSignal;
   },
 ): Promise<FullCompletion> {
+  const signal = turnSignal(opts?.signal);
+  signal?.throwIfAborted();
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
   // (an absolute path would REPLACE the base path and drop "/v1").
   const ep = endpoint(opts?.model);
@@ -374,8 +381,9 @@ export async function chatCompletionFull(
           body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
         try {
-          return await postCompletionFull(body);
+          return await postCompletionFull(body, signal);
         } catch (err) {
+          signal?.throwIfAborted();
           lastError = err;
           if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
             throw err; // auth/permission errors won't fix themselves — fail fast
@@ -399,7 +407,7 @@ export async function chatCompletionFull(
       );
     }
     throw last;
-  });
+  }, signal);
 }
 
 /**
@@ -412,12 +420,14 @@ export async function chatCompletionFull(
  */
 export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
-  opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
+  opts: { model?: string; temperature?: number; maxTokens?: number; signal?: AbortSignal } | undefined,
   onText: (delta: string) => void,
   // Internal: the ladder this call belongs to, so a retry moves to the next model
   // instead of restarting at the top. Callers never pass this.
   _ladder?: string[],
 ): Promise<FullCompletion> {
+  const signal = turnSignal(opts?.signal);
+  signal?.throwIfAborted();
   const ep = endpoint(opts?.model);
   const model = ep.model;
   const ladder = _ladder ?? modelLadder(model);
@@ -426,6 +436,7 @@ export async function chatCompletionStream(
   const res = await sendLateSystemSafely(ep, messages, async (sent) => {
     const r = await fetch(ep.url, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${ep.key}` },
       body: JSON.stringify({
         model,
@@ -440,7 +451,7 @@ export async function chatCompletionStream(
       throw requestFailed("LLM", r.status, text);
     }
     return r;
-  });
+  }, signal);
 
   // send() above already threw when there was no body; this only tells TypeScript.
   if (!res.body) throw new Error(`LLM request failed (${res.status}): no body`);
@@ -454,33 +465,41 @@ export async function chatCompletionStream(
   // Whether any word reached the person. A retry is only safe while nothing did:
   // resending after a partial answer would say the first half twice (#541).
   let emitted = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload) continue;
-      if (payload === "[DONE]") { completed = true; continue; }
-      let parsed: any;
-      try { parsed = JSON.parse(payload); } catch { continue; }
-      if (parsed.error) throw new Error("LLM stream interrupted by provider error");
-      if (parsed.model) servedModel = String(parsed.model);
-      const choice = parsed.choices?.[0];
-      if (!choice) continue;
-      const delta = choice.delta?.content;
-      if (typeof delta === "string" && delta) {
-        content += delta;
-        emitted = true;
-        onText(delta);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        signal?.throwIfAborted();
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        if (payload === "[DONE]") { completed = true; continue; }
+        let parsed: any;
+        try { parsed = JSON.parse(payload); } catch { continue; }
+        if (parsed.error) throw new Error("LLM stream interrupted by provider error");
+        if (parsed.model) servedModel = String(parsed.model);
+        const choice = parsed.choices?.[0];
+        if (!choice) continue;
+        const delta = choice.delta?.content;
+        if (typeof delta === "string" && delta) {
+          content += delta;
+          emitted = true;
+          onText(delta);
+        }
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
       }
-      if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
+  signal?.throwIfAborted();
   if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
   // A provider can end a stream cleanly having said nothing (glm-5.3-flash does
   // this on fact-bearing input — #541). Nothing was emitted, so another model can
@@ -506,12 +525,14 @@ export async function chatCompletionStream(
   };
 }
 
-async function postCompletionFull(body: Record<string, unknown>): Promise<FullCompletion> {
+async function postCompletionFull(body: Record<string, unknown>, signal?: AbortSignal): Promise<FullCompletion> {
+  signal?.throwIfAborted();
   const ep = endpoint(typeof body.model === "string" ? body.model : undefined);
   const started = Date.now();
 
   const res = await fetch(ep.url, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${ep.key}`,
@@ -546,6 +567,7 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
   };
 
   const msg = json.choices?.[0]?.message;
+  signal?.throwIfAborted();
   const content = msg?.content?.trim() ?? "";
 
   // Tool calls: a tool-call turn legitimately has empty content, so the
@@ -607,7 +629,7 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
  */
 export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
-  opts?: { model?: string; temperature?: number; maxTokens?: number },
+  opts?: { model?: string; temperature?: number; maxTokens?: number; signal?: AbortSignal },
 ): Promise<string> {
   const full = await chatCompletionFull(messages, opts);
   return full.content;

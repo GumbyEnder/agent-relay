@@ -18,6 +18,7 @@
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
 import { selectModel } from "./modelPolicy";
+import { throwIfTurnAborted, withTurnSignal } from "./turnCancellation";
 import { readModelPrefs } from "./modelPrefs";
 import {
   renderDocument,
@@ -244,6 +245,7 @@ async function readAloud(speech: VoiceHandlers, text: string): Promise<boolean> 
     );
     return true;
   } catch (err) {
+    throwIfTurnAborted();
     console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
     return false;
   }
@@ -381,6 +383,8 @@ export interface ConfirmedCompanyFact {
 }
 
 export interface ChatRequest {
+  /** Cancels this turn and its nested provider calls when the client leaves. */
+  signal?: AbortSignal;
   userId: string;
   jobId: string | null;
   sessionId: string | null;
@@ -698,6 +702,11 @@ function confirmedCompanySection(
 }
 
 export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
+  return withTurnSignal(req.signal, () => runChatTurn(req));
+}
+
+async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
+  throwIfTurnAborted();
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // Turn clock: every stage below is timed so a slow turn names its own cause.
@@ -729,6 +738,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   const sql = await getSql();
+  throwIfTurnAborted();
   // A started job is 'Not started' until the person actually speaks; the first
   // turn that carries its id is when discovery begins. Without this, `status`
   // was written once at creation and never moved, so an abandoned start was
@@ -1088,6 +1098,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
+    throwIfTurnAborted();
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
     for (const [slotId, val] of Object.entries(found)) {
       // A discovery answer belongs to this work item, not to account-wide memory.
@@ -3133,9 +3144,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const turnFiles: string[] = [];
     let lastFollowUpMessages = messages;
     for (let iteration = 0; iteration < toolMax && reply.toolCalls.length > 0; iteration++) {
+      throwIfTurnAborted();
       const followUpMessages: Array<{ role: string; content: string }> = [...messages, ...carried];
       followUpMessages.push({ role: "assistant", content: reply.content || "" });
       for (const tc of reply.toolCalls) {
+        throwIfTurnAborted();
         // A declared-but-withheld tool gets a REASON, never the dead phrase
         // "not available" — that phrase is what made the model invent a
         // limitation the product does not have.
@@ -4132,6 +4145,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           },
         );
 
+        throwIfTurnAborted();
         toolLog.push({ name: tc.name, ms: run.ms ?? 0, ok: run.ok, code: run.ok ? undefined : "failed" });
         req.onTool?.({ name: tc.name, state: run.ok ? "done" : "failed", ms: run.ms ?? 0 });
         if (tc.name !== "use_browser" && !TALK_TOOLS.has(tc.name)) req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: run.ok ? "done" : "failed" });
@@ -4246,6 +4260,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const limitError = pendingToolError(reply.toolCalls, reply.content);
     if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
   } catch (err) {
+    throwIfTurnAborted();
     // "The model said nothing" is not a connection problem (#541). Saying so sends
     // people to check their network for a provider-side empty completion, so it gets
     // its own code and its own sentence — and the message already carries the model
@@ -4272,6 +4287,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     };
   }
 
+  throwIfTurnAborted();
   // Deferred merge: the owner already heard (or read) the answer — fold in the
   // slot extraction that ran alongside it instead of gating the turn on it.
   if (surface === "voice" || !Object.keys(newlyExtracted).length) {
@@ -4750,6 +4766,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     reply.usage?.promptTokens ?? null,
     reply.usage?.completionTokens ?? null,
   ).catch(() => null);
+  throwIfTurnAborted();
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,

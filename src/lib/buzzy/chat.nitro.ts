@@ -2319,6 +2319,9 @@ export default defineEventHandler(async (event) => {
     // Their own AI key, when they saved one: every completion in this turn goes to
     // their provider instead of the deployment's (owner, 2026-11-18).
     const ownKey = await overrideFor(sql, userId);
+    const cancellation = new AbortController();
+    const signal = AbortSignal.any([event.req.signal, cancellation.signal]);
+    const cancelTurn = () => cancellation.abort();
     const runTurn = (opts?: {
       speech?: VoiceHandlers;
       onText?: (t: string) => void;
@@ -2328,6 +2331,7 @@ export default defineEventHandler(async (event) => {
       onTalk?: (e: TalkEvent) => void;
     }) =>
       withLlmOverride(ownKey, () => chatLoop({
+        signal,
         userId,
         jobId,
         sessionId,
@@ -2366,6 +2370,7 @@ export default defineEventHandler(async (event) => {
         boardPictures,
         expert,
       })).then(async (result) => {
+        signal.throwIfAborted();
         try {
           await sql`
             INSERT INTO buzzy_turn_log (user_id, session_id, job_id, surface, model, latency_ms, stages, tools, artifacts)
@@ -2396,14 +2401,18 @@ export default defineEventHandler(async (event) => {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
             } catch {
               closed = true;
+              cancelTurn();
             }
           };
           // A turn that waits on a long tool (BeeZilla's browser doing a job) still says something
           // every 15 s: a proxy on the way closes a connection that goes quiet.
           const beat = setInterval(() => {
             if (closed) return;
-            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { cancelTurn(); }
           }, 15_000);
+          const disconnected = () => { closed = true; clearInterval(beat); };
+          signal.addEventListener("abort", disconnected, { once: true });
+          if (signal.aborted) disconnected();
           try {
             const result = await runTurn({
               speech: {
@@ -2441,10 +2450,12 @@ export default defineEventHandler(async (event) => {
               });
             }
           } catch (err) {
+            if (signal.aborted) return;
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
             clearInterval(beat);
+            signal.removeEventListener("abort", disconnected);
             closed = true;
             try {
               controller.close();
@@ -2453,6 +2464,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         },
+        cancel() { cancelTurn(); },
       });
       return new Response(stream, {
         status: 200,
@@ -2480,12 +2492,16 @@ export default defineEventHandler(async (event) => {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
             } catch {
               closed = true;
+              cancelTurn();
             }
           };
           const beat = setInterval(() => {
             if (closed) return;
-            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { cancelTurn(); }
           }, 15_000);
+          const disconnected = () => { closed = true; clearInterval(beat); };
+          signal.addEventListener("abort", disconnected, { once: true });
+          if (signal.aborted) disconnected();
           try {
             const result = await runTurn({
               onText: (t) => send("text", { t }),
@@ -2496,14 +2512,17 @@ export default defineEventHandler(async (event) => {
             });
             send("done", result);
           } catch (err) {
+            if (signal.aborted) return;
             console.error("[buzzy/text] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The turn failed. Try again." });
           } finally {
             clearInterval(beat);
+            signal.removeEventListener("abort", disconnected);
             closed = true;
             try { controller.close(); } catch { /* already closed */ }
           }
         },
+        cancel() { cancelTurn(); },
       });
       return new Response(stream, {
         headers: {
@@ -2515,7 +2534,13 @@ export default defineEventHandler(async (event) => {
       });
     }
 
-    const result = await runTurn();
+    let result;
+    try {
+      result = await runTurn();
+    } catch (err) {
+      if (!signal.aborted) throw err;
+      return new Response(null, { status: 499 });
+    }
     // Typed turns belong in the same log. Until now only the voice lane wrote a
     // server sample, so a slow typed turn left no trace at all — which is
     // exactly the turn the owner asked to have reviewed.
