@@ -48,20 +48,31 @@ const attrsOf = (raw) => {
 };
 const textOf = (html) => html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-// The source with its comments blanked (<!-- -->, /* */, //; line breaks kept), so a control or a
-// line of code left in a comment does not count. Strings and regular expressions are kept whole
+// The source with its comments blanked (line breaks kept), so a control or a line of code left
+// in a comment does not count. In HTML, only script/style contents use code comment rules;
+// punctuation in page text is kept. Strings and regular expressions in code are kept whole
 // (markup in a script's strings is real; "image/*", "https://" or the backtick in /[*_`]/ is not
 // a comment or a string's start); a regular expression is a / after an operator, a bracket, a
-// comma or return. A quote not closed on its line (an apostrophe in a page's text) ends there.
+// comma or return. A quote not closed on its line ends there.
 const COMMENT_OR_STRING = new RegExp([
   /<!--[\s\S]*?(?:-->|$)/, /\/\*[\s\S]*?(?:\*\/|$)/, /\/\/[^\n]*/,
   /(?<=(?:^|[=(,:;!&|?{}[\n]|\breturn|\btypeof)[ \t]*)\/(?![*/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/,
   /\\[\s\S]/, /"(?:[^"\\\n]|\\[\s\S])*"?/, /'(?:[^'\\\n]|\\[\s\S])*'?/, /`(?:[^`\\]|\\[\s\S])*`?/,
 ].map((r) => r.source).join("|"), "g");
-const bareMemo = new Map();
-const withoutComments = (src) => {
-  if (!bareMemo.has(src)) bareMemo.set(src, src.replace(COMMENT_OR_STRING, (t) => (/^(?:<!--|\/\*|\/\/)/.test(t) ? t.replace(/[^\n]/g, " ") : t)));
-  return bareMemo.get(src);
+const blank = (s) => s.replace(/[^\n]/g, " ");
+const bareCode = (src) => src.replace(COMMENT_OR_STRING, (t) => (/^(?:<!--|\/\*|\/\/)/.test(t) ? blank(t) : t));
+const bareMemo = { html: new Map(), code: new Map() };
+const withoutComments = (src, file) => {
+  const html = /\.html$/i.test(file || "");
+  const memo = html ? bareMemo.html : bareMemo.code;
+  if (!memo.has(src)) {
+    const bare = html ? src.replace(/<!--[\s\S]*?(?:-->|$)|(<(script|style)\b[^>]*>)([\s\S]*?)(<\/\2\s*>|$)/gi,
+      (whole, open, _tag, body, close) => open
+        ? open + bareCode(body) + close
+        : blank(whole)) : bareCode(src);
+    memo.set(src, bare);
+  }
+  return memo.get(src);
 };
 const literals = (code) => [...code.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1] ?? m[2]);
 // What a code src points at: <button id="del" (a tag), aria-label="Send" (an attribute),
@@ -91,10 +102,10 @@ function innerText(body, name, from) {
 // it: its text, aria-label, title, placeholder or alt (a button-like input's value; a field's own
 // <label>). whiteboard.js builds its controls with el("tag", "classes", text) and may give one
 // words on the lines after, until it is put in place. Comments are not looked in.
-function controlsIn(source, ref) {
+function controlsIn(source, ref, file) {
   const match = refMatcher(ref);
   if (!match) return [];
-  const body = withoutComments(source);
+  const body = withoutComments(source, file);
   const found = [];
   for (const t of body.matchAll(/<([a-zA-Z][\w-]*)(\s[^<>]*?)?\/?>/g)) {
     const tag = { name: t[1].toLowerCase(), raw: t[0], attrs: attrsOf(t[2] || "") };
@@ -136,7 +147,7 @@ function controlsIn(source, ref) {
 // What is wrong with an entry whose src is code, or null: its name is not on the control the code
 // names, the code names no control, or it says label: false on a control that has words.
 function nameProblem(o, ref, body, file) {
-  const controls = controlsIn(body, ref);
+  const controls = controlsIn(body, ref, file);
   if (!controls.length) return `src "${ref}" is code that names no control in ${file} (no element with that id, class, attribute or address): point src at the control, or at the words on it.`;
   const words = controls.flatMap((c) => c.words);
   const says = words.length ? words.map((w) => `“${w.slice(0, 50)}”`).join(", ") : "nothing";
@@ -205,7 +216,7 @@ OPTIONS.forEach((o, i) => {
       if (at < 1) fail(id, `also "${s}" must be "<file>|<words in it>"`);
       else if (!s.slice(at + 1).trim()) fail(id, `also "${s}" names no words to find (an empty source proves nothing)`);
       else if (alsoBody === null) fail(id, `also names ${s.slice(0, at)}, which does not exist`);
-      else if (!withoutComments(alsoBody).includes(s.slice(at + 1))) fail(id, `${s.slice(0, at)} no longer has "${s.slice(at + 1)}" in its code: what this option does may have been removed or changed. Fix this line.`);
+      else if (!withoutComments(alsoBody, s.slice(0, at)).includes(s.slice(at + 1))) fail(id, `${s.slice(0, at)} no longer has "${s.slice(at + 1)}" in its code: what this option does may have been removed or changed. Fix this line.`);
       else alsoFound++;
     }
   }
@@ -256,7 +267,8 @@ if (!failed) ok(`${OPTIONS.length} options in ${blocks.length} groups, each with
 // name, or still holds the old control (markup, a script's string, an el() line); label: false
 // is refused on a control that has words; a function is no control; a <label> counts only for
 // the field it belongs to. And it still finds the names the real files carry: in a script's
-// strings, in a field's <label>, in el(), past an "image/*" or an address in a string.
+// strings, in a field's <label>, in el(), past an "image/*" or an address in a string, and
+// after double slashes in HTML prose. The file type matters, including in the memoized result.
 const SAMPLES = [
   ["a label renamed behind an id that stayed (a comment still says the old name)", { name: "Do it" }, "chatDoIt",
     '<!-- the Do it button -->\n<button id="chatDoIt" type="button" title="Stop asking">Go</button>\n<script>// Do it: stop asking</script>', false],
@@ -285,14 +297,38 @@ const SAMPLES = [
   ["el() with its words", { name: "Draw / Done" }, "wb-sk-btn", 'var b = el("button", "wb-sk-btn", on ? "Done" : "Draw");', true],
   ["label: false on an el() control with no words", { name: "Colours", label: false }, "wb-sk-swatches",
     'var sw = el("span", "wb-sk-swatches");\nINK.forEach(function (c) { var b = el("button", "wb-sk-ink"); b.title = c; sw.appendChild(b); });\nstrip.appendChild(sw);', true],
+  ["double slashes in an HTML control's text", { name: "Left // Right" }, "choice",
+    '<button id="choice">Left // Right</button>', true, "sample.html"],
+  ["a URL in prose before a control on the same line", { name: "Open" }, "choice",
+    '<p>Visit https://example.test/help</p><button id="choice">Open</button>', true, "sample.html"],
+  ["apostrophes and backticks in prose before double slashes", { name: "Open" }, "choice",
+    '<p>Don\'t treat `left // right` as code.</p><button id="choice">Open</button>', true, "sample.html"],
+  ["a real HTML comment after double slashes in prose", { name: "Open" }, "choice",
+    '<p>Left // right</p><!-- <button id="choice">Open</button> --><button id="choice">View</button>', false, "sample.html"],
+  ["an inline script comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<script>// old: <button id="choice">Open</button>\n</script><button id="choice">View</button>', false, "sample.html"],
+  ["a script line comment ends at its script block", { name: "Open" }, "choice",
+    '<script>// comment</script><button id="choice">Open</button>', true, "sample.html"],
+  ["a script block comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<script>/* <button id="choice">Open</button> */</script><button id="choice">View</button>', false, "sample.html"],
+  ["a string in an inline script keeps its double slashes", { name: "Left // Right" }, "choice",
+    '<script>h = \'<button id="choice">Left // Right</button>\';</script>', true, "sample.html"],
+  ["a line comment in a JavaScript file", { name: "Open" }, "choice",
+    '// <button id="choice">Open</button>', false, "sample.js"],
+  ["the same double slashes are prose in an HTML file", { name: "Open" }, "choice",
+    '// <button id="choice">Open</button>', true, "sample.html"],
+  ["a CSS comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<style>/* <button id="choice">Open</button> */</style><button id="choice">View</button>', false, "sample.html"],
+  ["block-comment punctuation in page text is prose too", { name: "Open" }, "choice",
+    '<p>Use /* for this example</p><button id="choice">Open</button>', true, "sample.html"],
 ];
 let samplesRight = 0;
-for (const [what, o, ref, body, passes] of SAMPLES) {
-  const problem = nameProblem(o, ref, body, "the sample");
+for (const [what, o, ref, body, passes, file = "sample.js"] of SAMPLES) {
+  const problem = nameProblem(o, ref, body, file);
   if (!problem === passes) samplesRight++;
   else fail(`the name check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
 }
-if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, and passes the right ones (${SAMPLES.length} samples)`);
+if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, and preserves HTML prose (${SAMPLES.length} samples)`);
 
 // ── the page ─────────────────────────────────────────────────────────────────
 const pagePath = join(BUZZY, "options.html");
