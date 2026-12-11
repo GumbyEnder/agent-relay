@@ -16,6 +16,9 @@
 //   - the canvas top is on screen and the canvas covers at least half the viewport,
 //   - at least half the canvas is inside the first screen without any scrolling,
 //   - the tool strip is one row (its buttons stay reachable by swiping along it),
+//   - the More toggle is ON SCREEN on entry — inside the viewport and the hit
+//     target at its own centre (room 15244: it used to sit at x≈942 of the
+//     toolbar's 1040px scroll content, off screen at every phone width),
 //   - the page still grows past the screen (body scrolls) and never pans sideways,
 //   - the way out of full screen is on screen.
 import { createRequire } from "node:module";
@@ -119,7 +122,18 @@ const READ = () => {
     work: vp(document.getElementById("work")),
     stage: vp(document.getElementById("stage")),
     board: board ? { ...vp(board), cssW: board.clientWidth, cssH: board.clientHeight, bw: board.width, bh: board.height, dpr: devicePixelRatio } : null,
-    sheetBtn: (() => { const b = document.getElementById("toolSheetBtn"); return b ? { ...vp(b), display: disp(b) } : null; })(),
+    sheetBtn: (() => {
+      const b = document.getElementById("toolSheetBtn");
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      // #705 follow-up (room 15244): the bug was More sitting at x≈942 of a 1040px
+      // scroll content — off screen at every phone width on entry. Geometry AND a
+      // hit test: the button must be the element under its own centre point.
+      const cx = Math.round(r.left + r.width / 2), cy = Math.round(r.top + r.height / 2);
+      const hit = document.elementFromPoint(cx, cy);
+      return { ...vp(b), left: Math.round(r.left), right: Math.round(r.right),
+               display: disp(b), hit: !!(hit && (hit === b || b.contains(hit))) };
+    })(),
     toggle: vp(document.querySelector("[data-bz-fullscreen-toggle]")),
   };
 };
@@ -190,6 +204,18 @@ function verdictFor(width, height, m) {
   if (s.toolbar && !(s.toolbar.h <= 72 && (s.toolbar.wrap === "nowrap" || s.toolbar.overflowX === "auto" || s.toolbar.overflowX === "scroll"))) {
     fails.push(`tool strip is not one compact row (h=${s.toolbar.h} wrap=${s.toolbar.wrap} overflowX=${s.toolbar.overflowX})`);
   }
+  // #705 follow-up (room 15244): the More toggle must be ON SCREEN on entry at
+  // every phone width — inside the viewport and the hit target at its own
+  // centre. The bug: it sat at x≈942 of the toolbar's 1040px scroll content
+  // (inline position:relative !important from shapes.js beat the sticky rule),
+  // so nothing hinted size/colour/zoom were behind it.
+  const sb = s.sheetBtn;
+  if (!sb || sb.display === "none") fails.push("the More toggle is not shown in phone full screen");
+  else {
+    if (!(sb.left >= -1 && sb.right <= s.innerW + 1)) fails.push(`More toggle is off screen on entry (left=${sb.left} right=${sb.right} innerW=${s.innerW})`);
+    if (!(sb.top >= -1 && sb.bottom <= s.innerH + 1)) fails.push(`More toggle is off screen vertically (top=${sb.top} bottom=${sb.bottom} innerH=${s.innerH})`);
+    if (!sb.hit) fails.push("More toggle is not the hit target at its own centre on entry");
+  }
   if (s.visibleTools !== s.toolCount) fails.push(`only ${s.visibleTools}/${s.toolCount} tool buttons have a box`);
   // CR-51 phone holds (probe-fullscreen.mjs section 4) must survive the fix.
   if (!(s.scrollH > s.innerH)) fails.push(`page no longer grows past the screen (scrollH=${s.scrollH} innerH=${s.innerH})`);
@@ -208,6 +234,7 @@ function verdictFor(width, height, m) {
       selbar: s.selbar, footer: s.footer,
       board: board ? { top: board.top, bottom: board.bottom, h: board.h, fracOfViewport: +(board.h / s.innerH).toFixed(2) } : null,
       chromeStackAboveCanvas: board ? board.top : null,
+      sheetBtn: s.sheetBtn,
       drawer: m.drawer,
     },
   };
