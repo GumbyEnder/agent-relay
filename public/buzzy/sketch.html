@@ -178,6 +178,46 @@
        column, and normal wrapping keeps the whole sentence readable there. */
     #status { flex: 1 1 100%; min-width: 0; white-space: normal; }
   }
+  /* #705: phone full screen used to put the board at y=725 in a 780px window.
+     Keep tools and selection actions in single swipeable rows; put options in a
+     sheet that moves no layout when opened. The document still scrolls (CR-51).
+     Outside phone full screen, display:contents keeps the original toolbar layout. */
+  #toolStrip, #toolSheet { display: contents; }
+  #toolSheetBtn { display: none; }
+  @media (max-width: 640px) {
+    html.bz-focus #toolbar { flex-wrap: nowrap; padding: 0.4rem 0.85rem 0.5rem; }
+    html.bz-focus #toolStrip { display: flex; flex: 1; min-width: 0; gap: inherit;
+                              overflow-x: auto; overscroll-behavior-x: contain;
+                              scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    html.bz-focus #toolStrip::-webkit-scrollbar { display: none; }
+    html.bz-focus #toolbar .tool { flex: none; }
+    /* Only the tools scroll: the options toggle is always visible beside the strip. */
+    html.bz-focus #toolSheetBtn { display: inline-flex; align-items: center; justify-content: center;
+                                   flex: none;
+                                   min-height: 36px;
+                                   background: #111; border-left: 1px solid var(--bz-line); }
+    html.bz-focus #toolSheet { display: none; }
+    /* Open: a bottom sheet over the board, capped at half the screen, scrolling inside. */
+    html.bz-focus #toolbar.sheet-open #toolSheet {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      flex-wrap: wrap; align-items: center; gap: 0.5rem 0.7rem;
+      background: var(--bz-card); border-top: 1px solid var(--bz-line);
+      padding: 0.7rem 0.9rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+      max-height: 55svh; overflow-y: auto; overscroll-behavior: contain;
+      box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.55);
+    }
+    /* Contextual option bars: only the one whose tool is in hand spends a row. */
+    html.bz-focus #toolopts > *:not(.on) { display: none; }
+    /* The selection bar is twelve buttons of context, not a shelf: one swipeable row. */
+    html.bz-focus #selbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+                            scrollbar-width: none; }
+    html.bz-focus #selbar::-webkit-scrollbar { display: none; }
+    html.bz-focus #selbar > * { flex: none; }
+    /* Reserve room for the compact header/tool/selection stack. The canvas takes
+       most of a phone screen; the Create footer remains reachable by scrolling.
+       Keep the existing floor on short screens. */
+    html.bz-focus #work { min-height: max(46svh, calc(100svh - 240px)); }
+  }
   #selbar .lbl { color:var(--bz-muted); font-size:0.76rem; }
   #orderbar { display:flex; visibility:hidden; align-items:center; gap:0.35rem; flex-wrap:wrap;
               padding:0.3rem 1rem; border-bottom:1px solid var(--bz-line); background:#0d0d0d; }
@@ -251,6 +291,7 @@
 </header>
 
 <div id="toolbar">
+  <div id="toolStrip">
   <button class="tool on" data-tool="select" title="Select / move a mark (S)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-select"/></svg></span></button>
   <button class="tool" data-tool="selrect" title="Rectangle select (M)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-selrect"/></svg></span></button>
   <button class="tool" data-tool="selfree" title="Free-form select (N)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-selfree"/></svg></span></button>
@@ -274,6 +315,14 @@
   <button class="tool" data-tool="text" title="Text — click to place a text box (T)"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-text"/></svg></span></button>
   <button class="tool" data-tool="zoom" title="Zoom (Z) — click to zoom in, Alt-click out"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-zoom"/></svg></span></button>
   <button class="tool" data-tool="pan" title="Pan (H) — drag the board"><span class="glyph"><svg class="tic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="/buzzy/icons/bz-icons.svg#tool-pan"/></svg></span></button>
+  </div><!-- /#toolStrip -->
+  <!-- #705: on a phone in full screen everything below this button folds behind the
+       toggle into a bottom sheet over the board, and the tool buttons above become one
+       swipeable row. Everywhere else the wrapper is display:contents and the button is
+       display:none, so these controls lay out exactly where they always did. -->
+  <button id="toolSheetBtn" type="button" aria-expanded="false" aria-controls="toolSheet"
+          title="Size, colour, zoom and the rest — opens a panel over the board">More</button>
+  <div id="toolSheet">
   <span class="sep"></span>
   <div id="sizeWrap"><span>Size</span><input id="size" type="range" min="1" max="50" value="6" /><span id="sizeVal">6</span></div>
   <div id="tolWrap"><span>Fill tol.</span><input id="tol" type="range" min="0" max="120" value="24" /><span id="tolVal">24</span></div>
@@ -302,6 +351,7 @@
     <option value="fill">Fill</option>
     <option value="both" selected>Outline + fill</option>
   </select>
+  </div><!-- /#toolSheet -->
 </div>
 
 <div id="toolopts">
@@ -3059,6 +3109,44 @@
     document.querySelectorAll("[data-tool]").forEach(function (btn) {
       btn.addEventListener("click", function () { setTool(btn.getAttribute("data-tool")); });
     });
+
+    // #705: on a phone in full screen everything that is not a tool folds behind this
+    // toggle into a bottom sheet over the board (the #705 block in the page stylesheet).
+    // The sheet is position:fixed while open, so opening or closing it moves no layout —
+    // the board never shifts under a finger mid-stroke. Outside that mode the button is
+    // display:none and the sheet is display:contents, so none of this runs.
+    var sheetBtn = document.getElementById("toolSheetBtn");
+    var toolbarEl = document.getElementById("toolbar");
+    function setToolSheet(shouldOpen) {
+      if (!sheetBtn || !toolbarEl) return;
+      toolbarEl.classList.toggle("sheet-open", shouldOpen);
+      sheetBtn.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+      sheetBtn.textContent = shouldOpen ? "Close" : "More";
+      sheetBtn.title = shouldOpen
+        ? "Close the panel — size, colour, zoom and the rest go back behind it"
+        : "Size, colour, zoom and the rest — opens a panel over the board";
+    }
+    if (sheetBtn) {
+      sheetBtn.addEventListener("click", function () {
+        setToolSheet(!toolbarEl.classList.contains("sheet-open"));
+      });
+      // The sheet gets the first Esc, before fullscreen.js's document listener.
+      // A press on the board keeps the options open, like the other site panels.
+      window.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || !sheetBtn.isConnected || !toolbarEl.classList.contains("sheet-open") ||
+            !document.documentElement.classList.contains("bz-focus") || !window.matchMedia("(max-width: 640px)").matches) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setToolSheet(false);
+        sheetBtn.focus({ preventScroll: true });
+      }, true);
+      // Entering or leaving full screen must not leave the sheet hanging open across
+      // the mode change: the board underneath changes shape, and a stale sheet would
+      // cover it. A listener from an earlier soft hop goes inert once its nodes detach.
+      window.addEventListener("bz:fullscreen", function () {
+        if (sheetBtn.isConnected) setToolSheet(false);
+      });
+    }
 
     var sizeEl = document.getElementById("size"), sizeVal = document.getElementById("sizeVal");
     sizeEl.addEventListener("input", function () { size = Number(sizeEl.value); sizeVal.textContent = size; });

@@ -31,6 +31,8 @@
  *
  * Usage: node scripts/probe-fullscreen.mjs [base-url]
  *   base-url defaults to http://127.0.0.1:7471 (a local `node .output/server/index.mjs`).
+ *   BZ_PROBE_CDP: reuse a hidden test browser (never close that browser).
+ *   BZ_PROBE_COOKIE: local dev-auth cookie; BZ_PROBE_SHOTS: screenshot directory.
  */
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -42,7 +44,7 @@ const { chromium } = require("playwright");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = (process.argv[2] || "http://127.0.0.1:7471").replace(/\/$/, "");
-const SHOTS = join(ROOT, ".probe-fullscreen");
+const SHOTS = process.env.BZ_PROBE_SHOTS || join(ROOT, ".probe-fullscreen");
 mkdirSync(SHOTS, { recursive: true });
 
 let pass = 0;
@@ -98,11 +100,49 @@ async function settle(page, ms = 350) {
   await page.waitForTimeout(ms);
 }
 
-const browser = await chromium.launch();
+const browser = process.env.BZ_PROBE_CDP
+  ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP)
+  : await chromium.launch({ headless: true, args: ["--mute-audio"] });
+const contexts = new Set();
+async function context(options) {
+  const ctx = await browser.newContext(options);
+  contexts.add(ctx);
+  // Silent verification even when the shared browser's launch flags are unavailable.
+  await ctx.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "play", { value: function () { this.muted = true; return Promise.resolve(); } });
+    for (const key of ["AudioContext", "webkitAudioContext"]) {
+      Object.defineProperty(window, key, { value: function () { throw Error("Audio disabled for silent probe"); } });
+    }
+    if (window.speechSynthesis) Object.defineProperty(window.speechSynthesis, "speak", { value: function () {} });
+  });
+  await ctx.route("**/*", (route) => {
+    const request = route.request();
+    return request.url().startsWith(BASE + "/") && request.resourceType() !== "media" ? route.continue() : route.abort();
+  });
+  const silent = await ctx.newPage();
+  await silent.goto("about:blank");
+  if (!await silent.evaluate(() => HTMLMediaElement.prototype.play.toString().includes("this.muted = true") && AudioContext.toString().includes("Audio disabled"))) {
+    throw Error("Silent playback controls not active");
+  }
+  await silent.close();
+  if (process.env.BZ_PROBE_COOKIE) {
+    const at = process.env.BZ_PROBE_COOKIE.indexOf("=");
+    await ctx.addCookies([{ name: process.env.BZ_PROBE_COOKIE.slice(0, at), value: process.env.BZ_PROBE_COOKIE.slice(at + 1), url: BASE }]);
+  }
+  return ctx;
+}
+
+function canvasMajority(tag, board, height) {
+  const visible = board ? Math.max(0, Math.min(height, board.bottom) - Math.max(0, board.top)) : 0;
+  check(tag + ": the canvas occupies most of the viewport without scrolling", visible > height / 2,
+    "visible=" + visible + " viewport=" + height + " board=" + JSON.stringify(board));
+}
+
+try {
 
 /* ── 1. the pages, in a browser that can go native ─────────────────────────── */
 for (const name of ["sketch", "orchestrate"]) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await context({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -189,7 +229,7 @@ for (const name of ["sketch", "orchestrate"]) {
 
 /* ── 2. CSS-only full screen (requestFullscreen unavailable) ──────────────── */
 {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await context({ viewport: { width: 1280, height: 800 } });
   await ctx.addInitScript(() => {
     try {
       delete Element.prototype.requestFullscreen;
@@ -222,7 +262,7 @@ for (const name of ["sketch", "orchestrate"]) {
 
 /* ── 3. a soft hop must not carry full screen onto another page ───────────── */
 {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await context({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
   console.log("\nsoft hop — sketch → talk → sketch");
   await page.goto(BASE + "/buzzy/sketch", { waitUntil: "networkidle" });
@@ -307,7 +347,7 @@ const PHONE_READ = () => {
     canvasWrap: doc(document.getElementById("canvasWrap")),
     board:
       board && board.tagName === "CANVAS"
-        ? { ...doc(board), cssW: board.clientWidth, cssH: board.clientHeight, w: board.width, h: board.height, dpr: devicePixelRatio }
+        ? { ...view(board), cssW: board.clientWidth, cssH: board.clientHeight, w: board.width, h: board.height, dpr: devicePixelRatio }
         : null,
     work: doc(document.getElementById("work")),
     toggle: toggle ? { ...doc(toggle), view: view(toggle) } : null,
@@ -327,7 +367,9 @@ async function reveal(page, selector) {
 
 for (const name of ["orchestrate", "sketch"]) {
   for (const width of [360, 390, 430]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const ctx = await context({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    // Exercise the phone's CSS-only path too (iOS has no requestFullscreen).
+    await ctx.addInitScript(() => { delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen; });
     const page = await ctx.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -383,6 +425,57 @@ for (const name of ["orchestrate", "sketch"]) {
       const insp = await reveal(page, "#inspector");
       check(tag + ": the inspector is reachable", insp && insp.onScreen && insp.h >= 40, JSON.stringify(insp));
     } else {
+      canvasMajority(tag, s.board, s.innerH);
+      await page.screenshot({ path: join(SHOTS, "canvas-entry-" + width + ".png") });
+      check(tag + ": More is visible and hittable on entry", await page.locator("#toolSheetBtn").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("button") === el;
+      }));
+      const tools = page.locator("#toolbar [data-tool]");
+      check(tag + ": all tools remain reachable in the compact strip", await tools.count() === 22 && await page.evaluate(() => {
+        const bar = document.getElementById("toolbar");
+        const tools = Array.from(bar.querySelectorAll("[data-tool]"));
+        return getComputedStyle(bar).flexWrap === "nowrap" && tools.every((tool) => {
+          tool.scrollIntoView({ block: "nearest", inline: "center" });
+          const r = tool.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("[data-tool]") === tool;
+        });
+      }));
+      await page.click("#toolSheetBtn");
+      const openBoard = await page.evaluate(PHONE_READ);
+      check(tag + ": options open without moving the canvas", near(openBoard.board.top, s.board.top) && near(openBoard.board.h, s.board.h));
+      check(tag + ": the options toggle reports open", await page.locator("#toolSheetBtn").getAttribute("aria-expanded") === "true");
+      for (const id of ["size", "tol", "colorP", "palette", "opMode", "canvasBtn"]) {
+        await page.locator("#" + id).scrollIntoViewIfNeeded();
+        check(tag + ": options reach " + id, await page.locator("#" + id).isVisible() && await page.locator("#" + id).evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+        }));
+      }
+      await page.locator("#size").fill("12");
+      check(tag + ": the size slider still works", await page.locator("#sizeVal").textContent() === "12");
+      await page.screenshot({ path: join(SHOTS, "options-open-" + width + ".png") });
+      await page.click("#toolSheetBtn");
+      check(tag + ": the options close explicitly", await page.locator("#toolSheetBtn").getAttribute("aria-expanded") === "false" && !(await page.locator("#toolSheet").isVisible()));
+      await page.locator('[data-tool="pencil"]').click();
+      const beforeStroke = await page.evaluate(() => window.__bzSketch.board().strokes.length);
+      const drawing = await page.locator("#board").boundingBox();
+      await page.mouse.move(drawing.x + 40, drawing.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(drawing.x + 120, drawing.y + 90, { steps: 8 });
+      await page.mouse.up();
+      check(tag + ": the visible canvas accepts a drawing", await page.evaluate((before) => window.__bzSketch.board().strokes.length === before + 1, beforeStroke));
+      await page.click("#toolSheetBtn");
+      await page.mouse.click(drawing.x + 30, drawing.y + 20);
+      check(tag + ": an outside press keeps options open", await page.locator("#toolSheetBtn").getAttribute("aria-expanded") === "true");
+      await page.keyboard.press("Escape");
+      check(tag + ": Esc closes options before leaving full screen", await page.locator("#toolSheetBtn").getAttribute("aria-expanded") === "false" && await page.evaluate(() => document.documentElement.classList.contains("bz-focus")));
+      await page.reload({ waitUntil: "networkidle" });
+      await settle(page);
+      const restored = await page.evaluate(PHONE_READ);
+      canvasMajority(tag + " restored", restored.board, restored.innerH);
+      check(tag + ": reload restores CSS full screen with options closed", restored.fs === "css" && await page.locator("#toolSheetBtn").getAttribute("aria-expanded") === "false");
       const board = await reveal(page, "#board");
       check(tag + ": the drawing canvas is reachable", board && board.onScreen && board.h >= 200, JSON.stringify(board));
       const create = await reveal(page, "#create");
@@ -435,7 +528,7 @@ const ENTRY_READ = () => {
 
 for (const name of ["orchestrate", "sketch"]) {
   for (const width of [360, 390, 430]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const ctx = await context({ viewport: { width, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const page = await ctx.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -469,16 +562,20 @@ for (const name of ["orchestrate", "sketch"]) {
       check(tag + ": ENTER the canvas is on screen, not gone", s.canvasWrap && s.canvasWrap.top < s.innerH && s.canvasWrap.bottom > 0, JSON.stringify(s.canvasWrap) + " innerH=" + s.innerH);
       check(tag + ": ENTER the output pane stays below, reachable by scrolling", s.outputPane && s.outputPane.top >= 0, JSON.stringify(s.outputPane));
     } else {
-      check(tag + ": ENTER the drawing canvas is on screen", s.board && s.board.top < s.innerH && s.board.bottom > 0 && s.board.h >= 200, JSON.stringify(s.board) + " innerH=" + s.innerH);
+      canvasMajority(tag, s.board, s.innerH);
     }
     check(tag + ": no page errors", errors.length === 0, errors.join(" | "));
     await ctx.close();
   }
 }
 
-await browser.close();
+} finally {
+  if (browser.isConnected()) for (const ctx of contexts) await ctx.close();
+  if (!process.env.BZ_PROBE_CDP) await browser.close();
+}
 console.log("\n" + (fails.length ? fails.length + " FAILED" : pass + " passed") + "  (screenshots in " + SHOTS + ")");
 if (fails.length) {
   fails.forEach((f) => console.log("  - " + f));
   process.exit(1);
 }
+process.exit(0);
