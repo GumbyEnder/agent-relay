@@ -121,7 +121,7 @@ import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./r
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
 import { MODEL_POLICY_VERSION } from "./modelPolicy";
 import {
-  checkQuota,
+  reserveInference,
   describeEntitlement,
   getEntitlement,
   recordUsage,
@@ -2233,7 +2233,7 @@ export default defineEventHandler(async (event) => {
     // could spend our quota from the web while the gateway refused the same account.
     // A display label is not a model id, so the allowlist applies to ids only.
     const modelId = model && model.includes("/") ? model : undefined;
-    const quota = await checkQuota({ userId, scope: "inference", units: 1, model: modelId });
+    const quota = await reserveInference({ userId, model: modelId });
     if (!quota.ok) {
       await recordUsage({
         userId,
@@ -2247,8 +2247,7 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, quota.code === "model_not_allowed" ? 403 : quota.code === "plan_required" ? 402 : 429);
       return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
     }
-    // A turn is charged when it runs: the provider cost is incurred by starting it.
-    await recordUsage({ userId, scope: "inference", units: 1, ms: 0, status: "ok", model: modelId ?? null });
+    // The reservation already charged this turn, before any provider call.
 
     // ── BZ-F024: attempt reconciliation (QA-09/10) ─────────────────────
     // A retried send with the same attemptId returns the STORED reply —
@@ -4056,13 +4055,12 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: input.error, code: "bad_request" };
     }
-    const quota = await checkQuota({ userId: user.id, scope: "inference", units: 1 });
+    const quota = await reserveInference({ userId: user.id });
     if (!quota.ok) {
       await recordUsage({ userId: user.id, scope: "inference", units: 0, ms: 0, status: "refused", code: quota.code ?? "quota", model: null });
       setResponseStatus(event, quota.code === "plan_required" ? 402 : 429);
       return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
     }
-    await recordUsage({ userId: user.id, scope: "inference", units: 1, ms: 0, status: "ok", model: null });
     const ownKey = await overrideFor(await getSql(), user.id);
     return boardBuildResponse(input, (fn) => withLlmOverride(ownKey, fn));
   }

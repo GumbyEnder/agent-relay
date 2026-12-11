@@ -997,7 +997,9 @@ const model = http.createServer((req, res) => {
     const result = await hv.askAgent(sql, user, { agentRef: agent!.name, question: "Which day?", deadlineMs: 1 });
     eq(result.ok, false, "the answer timed out");
     const limit = Date.now() + 3000;
-    while (!(await count("bz_usage", user)) && Date.now() < limit) await sleep(20);
+    // A reservation now exists before the provider answers; wait for settlement,
+    // rather than mistaking that pending charge for a completed late response.
+    while (!(await sql.query("SELECT id FROM bz_usage WHERE user_id = $1 AND cost_usd IS NOT NULL", [user])).length && Date.now() < limit) await sleep(20);
     eq(await count("bz_usage", user), 1, "the late provider result is still billable");
     eq(await count("buzzy_hive_messages", user), 0, "no late answer or sessionless exchange is kept");
     eq((await readModelPrefs(sql, user)).spentCents, 2);

@@ -23,7 +23,7 @@ export { inferenceEndpoint, mintInferenceToken, verifyInferenceToken } from "./i
 export type { TokenScope } from "./inferenceToken";
 
 // Plans and quotas — whose request is allowed which model, voice or minute.
-export { checkQuota, getEntitlement, recordUsage } from "./entitlements";
+export { checkQuota, getEntitlement, recordUsage, reserveInference } from "./entitlements";
 
 // Music generation behind that entitlements gate.
 export { gatedMusic, musicConfigured } from "./music";

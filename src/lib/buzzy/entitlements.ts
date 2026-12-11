@@ -8,7 +8,8 @@
  *   2. is this plan allowed to ask?      (plan → scope allowance, model allowlist)
  *   3. is there quota left in the window? (ledger sum over 24 h)
  *
- * Only then does the gateway call the provider, and only then is a row written.
+ * Inference reserves a ledger row atomically before calling the provider; a
+ * provider refusal releases that same row rather than writing a second charge.
  * Refusals are recorded too, with status='refused' and the code — because "why did
  * this user hit a wall" must be answerable from data, not from memory.
  *
@@ -324,6 +325,46 @@ export async function checkQuota(opts: {
   return { ok: true, plan: ent.plan, used, limit: rules.inferencePerDay };
 }
 
+export type InferenceReservation =
+  | (QuotaVerdict & { ok: true; reservationId: string })
+  | (QuotaVerdict & { ok: false });
+
+/**
+ * Admit and charge one inference request. checkQuota alone is only a preview:
+ * another process can spend the last slot between its SELECT and an audit write.
+ * The database function serializes the rolling sum + insert per account. An
+ * unreadable/unwritable ledger refuses the call before any provider can run.
+ */
+export async function reserveInference(opts: {
+  userId: string;
+  model?: string;
+  jti?: string;
+}): Promise<InferenceReservation> {
+  const quota = await checkQuota({ ...opts, scope: "inference" });
+  if (!quota.ok) return { ...quota, ok: false };
+  try {
+    const sql = await getSql();
+    const rows = await sql<{ reservation_id: string | number | null; used: string | number }>`
+      SELECT reservation_id::text, used
+      FROM bz_reserve_inference(${opts.userId}, ${quota.limit}, ${opts.model ?? null}, ${opts.jti ?? null})
+    `;
+    const used = Number(rows[0]?.used);
+    if (!rows.length || !Number.isFinite(used)) throw new UsageUnreadable("inference");
+    if (rows[0].reservation_id != null) {
+      return { ...quota, ok: true, used, reservationId: String(rows[0].reservation_id) };
+    }
+    return {
+      ...quota, ok: false, used, code: "quota_exhausted",
+      error: `inference quota for the ${quota.plan} plan is ${quota.limit} requests per day — it resets on a rolling 24 h window`,
+    };
+  } catch {
+    return {
+      ok: false, code: "usage_unknown", plan: quota.plan,
+      error: "BeeZilla can't read how much chat is left today, so it won't start more until it can — try again in a moment",
+    };
+  }
+}
+
 /** Write one ledger row. Never throws: a failed audit write must not fail the request. */
 export async function recordUsage(opts: {
   userId: string;
@@ -337,9 +378,24 @@ export async function recordUsage(opts: {
   /** Provider-reported tokens and price for a separately metered completion. */
   usage?: CompletionUsage | null;
   costUsd?: number | null;
+  /** Settle an existing reservation, preserving its original rolling-window time. */
+  reservationId?: string;
 }): Promise<void> {
   try {
     const sql = await getSql();
+    if (opts.reservationId) {
+      await sql`
+        UPDATE bz_usage SET
+          units = ${opts.units}, ms = ${Math.max(0, Math.round(opts.ms))},
+          status = ${opts.status}, code = ${opts.code ?? null},
+          model = ${opts.model ?? null}, jti = ${opts.jti ?? null},
+          prompt_tokens = ${opts.usage?.promptTokens ?? null},
+          completion_tokens = ${opts.usage?.completionTokens ?? null},
+          total_tokens = ${opts.usage?.totalTokens ?? null}, cost_usd = ${opts.costUsd ?? null}
+        WHERE id = ${opts.reservationId}::bigint AND user_id = ${opts.userId} AND scope = ${opts.scope}
+      `;
+      return;
+    }
     await sql`
       INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti,
                             prompt_tokens, completion_tokens, total_tokens, cost_usd)

@@ -49,7 +49,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { chatCompletionFull } from "./llm";
-import { recordUsage } from "./entitlements";
+import { recordUsage, reserveInference } from "./entitlements";
 import { costOf } from "./pricing";
 import {
   AGENTS_MAX,
@@ -613,6 +613,9 @@ async function converse(
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // Nested completions share the parent's daily ledger; reserve before spend.
+    const reservation = await reserveInference({ userId });
+    if (!reservation.ok) return null;
     const answered = chatCompletionFull(
       [{ role: "system", content: system }, { role: "user", content: user }],
       { model: opts.model, maxTokens: TALK_MAX_TOKENS },
@@ -621,8 +624,15 @@ async function converse(
       await recordUsage({
         userId, scope: "inference", units: 1, ms: done.latencyMs, status: "ok",
         code, model: done.model, usage: done.usage, costUsd,
+        reservationId: reservation.reservationId,
       });
       return done;
+    }, async (err: unknown) => {
+      await recordUsage({
+        userId, scope: "inference", units: 0, ms: 0, status: "failed", code,
+        model: opts.model, reservationId: reservation.reservationId,
+      });
+      throw err;
     });
     const tooSlow = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("no answer in time")), opts.deadlineMs ?? TALK_DEADLINE_MS);
