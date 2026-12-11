@@ -1176,6 +1176,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /me — human session + role (agents ignore; no agent key required for same-origin)
     if (parts.length === 1 && parts[0] === "me" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
+
       // #221: a caller can see the allowances its own key is spending. The state
       // comes from the same counters the gate charges, so a client can back off
       // on its own instead of discovering the ceiling as a 429.
@@ -1183,6 +1184,16 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         await getSql(),
         machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
       );
+      // First-run detection: admin with zero boards means onboarding hasn't finished.
+      let firstRun = false;
+      if (ctx.role === "admin" && ctx.user) {
+        const boards = await boardOps.listProjects({
+          ownerUserId: ctx.user.id,
+          includeShared: true,
+          admin: false,
+        });
+        firstRun = boards.length === 0;
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
@@ -1202,6 +1213,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 
