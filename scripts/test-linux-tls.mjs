@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, verify, X509Certificate } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, verify, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -37,6 +37,16 @@ async function check(name, run) {
     failures++;
     console.log("FAIL  " + name + " — " + err.message);
     if (process.env.BZ_TEST_STACK === "1") console.error(err.stack);
+  }
+}
+
+async function waitFor(observed, describe) {
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error("Timed out waiting for " + describe() + ".");
+    if (await observed(remaining)) return;
+    await delay(Math.min(50, Math.max(0, deadline - performance.now())));
   }
 }
 
@@ -245,19 +255,19 @@ async function startPebble(challengePort, dnsPort) {
   const directoryUrl = "https://" + LOOPBACK.host + ":" + servicePort + "/dir";
   let lastProbe;
   try {
-    for (let i = 0; i < 60; i++) {
+    await waitFor(async (remaining) => {
       if (spawnError) throw spawnError;
-      if (child.exitCode !== null || child.signalCode) break;
+      if (child.exitCode !== null || child.signalCode) throw new Error("Pebble exited before its directory answered: " + output.trim().split("\n").at(-1));
       try {
         const response = await transport.fetch(directoryUrl, {
-          headers: { "user-agent": "BeeZilla Pebble test" }, signal: AbortSignal.timeout(500),
+          headers: { "user-agent": "BeeZilla Pebble test" }, signal: AbortSignal.timeout(Math.min(500, Math.ceil(remaining))),
         });
-        if (response.ok) return { directoryUrl, fetch: transport.fetch, close, output: () => output };
+        if (response.ok) return true;
         lastProbe = "HTTP " + response.status + " " + (await response.text()).slice(0, 220);
       } catch (err) { lastProbe = err.code ?? err.message; }
-      await delay(100);
-    }
-    throw new Error("Pebble directory did not answer " + (lastProbe ?? "before exit") + ": " + output.trim().split("\n").at(-1));
+      return false;
+    }, () => "the Pebble directory (" + (lastProbe ?? "no response") + "): " + output.trim().split("\n").at(-1));
+    return { directoryUrl, fetch: transport.fetch, close, output: () => output };
   } catch (error) {
     await close();
     throw error;
@@ -267,11 +277,11 @@ async function startPebble(challengePort, dnsPort) {
 async function acmeChecks() {
   let active;
   let failChallenge = false;
-  let challengeRequests = 0;
+  const validatedTokens = new Set();
   const listener = createAcmeListener({ tls: {
     challenge(token) {
       const answer = active?.challenge(token);
-      if (answer) challengeRequests++;
+      if (answer) validatedTokens.add(token);
       return answer && failChallenge ? "wrong validation response" : answer;
     },
   } });
@@ -288,8 +298,11 @@ async function acmeChecks() {
     }
     console.log("INFO  ACME uses Pebble " + pebbleVersion + " with local DNS and real HTTP-01 validation");
     const { directoryUrl } = pebble;
+    const dnsName = "bee.example.test";
+    const dnsAuthorizations = new Map();
     let validationDetail;
     let orders = 0;
+    let ordersUnavailable = false;
     let retryFrom;
     let retriedWithFreshNonce = false;
     async function fetcher(url, options) {
@@ -298,26 +311,32 @@ async function acmeChecks() {
         const header = JSON.parse(Buffer.from(jws.protected, "base64url"));
         assert.equal(typeof header.kid, "string");
         if (!retryFrom) {
-          retryFrom = { nonce: header.nonce, at: Date.now() };
+          retryFrom = { nonce: header.nonce, at: performance.now() };
           return new Response(JSON.stringify({ type: "urn:ietf:params:acme:error:badNonce" }), {
             status: 400, headers: { "retry-after": "1" },
           });
         }
         assert.notEqual(header.nonce, retryFrom.nonce);
-        assert.ok(Date.now() - retryFrom.at >= 1000);
+        assert.ok(performance.now() - retryFrom.at >= 1000);
         retriedWithFreshNonce = true;
       }
-      if (new URL(url).pathname === "/order-plz") orders++;
+      if (new URL(url).pathname === "/order-plz") {
+        orders++;
+        if (ordersUnavailable) return new Response("{}", { status: 503 });
+      }
       const response = await pebble.fetch(url, options);
       if (new URL(url).pathname.startsWith("/authZ/")) {
         const auth = await response.clone().json();
+        if (auth.status === "valid" && auth.identifier?.value === dnsName) {
+          const header = JSON.parse(Buffer.from(JSON.parse(options.body).protected, "base64url"));
+          dnsAuthorizations.set(url, header.kid);
+        }
         validationDetail = auth.challenges?.find((challenge) => challenge.error)?.error?.detail ?? validationDetail;
       }
       return response;
     }
     let at = Date.now() - 60_000;
     const logs = [];
-    const dnsName = "bee.example.test";
     const stateDir = join(scratch, "acme-dns");
     const options = {
       mode: "letsencrypt", stateDir, listen: LOOPBACK, hosts: [dnsName], ips: [],
@@ -327,9 +346,45 @@ async function acmeChecks() {
     const controller = createTls(options);
     controllers.push(controller);
     active = controller;
+    async function deactivateDnsAuthorizations() {
+      // Pebble v2.10.3 can reuse valid authorizations even at 0% reuse.
+      // Deactivate them through ACME so each tested renewal gets a real challenge.
+      assert.ok(dnsAuthorizations.size > 0, "Pebble did not report a valid DNS authorization.");
+      const key = readFileSync(join(stateDir, "tls/acme-account.key"));
+      const signal = AbortSignal.timeout(5000);
+      const headers = { "user-agent": "BeeZilla Pebble test" };
+      const directory = await pebble.fetch(directoryUrl, { headers, signal });
+      assert.ok(directory.ok, "Pebble did not send its ACME directory.");
+      const { newNonce } = await directory.json();
+      for (const [url, kid] of dnsAuthorizations) {
+        const nonceResponse = await pebble.fetch(newNonce, { method: "HEAD", headers, signal });
+        const nonce = nonceResponse.headers.get("replay-nonce");
+        assert.ok(nonceResponse.ok && nonce, "Pebble did not send a nonce for authorization deactivation.");
+        const protectedHeader = Buffer.from(JSON.stringify({ alg: "ES256", nonce, url, kid })).toString("base64url");
+        const payload = Buffer.from(JSON.stringify({ status: "deactivated" })).toString("base64url");
+        const signature = sign("sha256", Buffer.from(protectedHeader + "." + payload),
+          { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+        const response = await pebble.fetch(url, {
+          method: "POST", headers: { ...headers, "content-type": "application/jose+json" }, signal,
+          body: JSON.stringify({ protected: protectedHeader, payload, signature }),
+        });
+        assert.equal((await response.json()).status, "deactivated");
+      }
+      dnsAuthorizations.clear();
+    }
     function expireWithinThird(cert) {
       const full = cert.validToDate.getTime() - cert.validFromDate.getTime();
       return Math.ceil(cert.validToDate.getTime() - full / 3);
+    }
+    async function refreshAfterChallenge(previous, state, description) {
+      // Pebble may send duplicate validation requests for one order. Wait for
+      // a new token so a late request from the prior order can't satisfy this.
+      await Promise.all([
+        controller.refresh(),
+        waitFor(() => validatedTokens.size > previous && state(),
+          () => description + " (HTTP-01 tokens served: " + validatedTokens.size + "). " +
+            logs.join(" ") + " " + (validationDetail ?? "") + "\n" + pebble.output()),
+      ]);
     }
     await check("Pebble issues a DNS certificate and the gateway hot-swaps the fallback context", async () => {
       assert.equal(controller.selfSigned(), true);
@@ -338,9 +393,7 @@ async function acmeChecks() {
       const tlsPort = await listen(server);
       controller.start((options) => server.setSecureContext(options));
       try {
-        await controller.refresh();
-        assert.equal(controller.notice(), undefined,
-          logs.join(" ") + " (HTTP-01 requests served: " + challengeRequests + "). " + (validationDetail ?? ""));
+        await refreshAfterChallenge(0, () => !controller.selfSigned() && controller.notice() === undefined, "the first trusted certificate");
         assert.equal(retriedWithFreshNonce, true);
         assert.equal(controller.selfSigned(), false);
         assert.notEqual(controller.fingerprint(), old);
@@ -358,7 +411,6 @@ async function acmeChecks() {
           assert.equal(res.peer, controller.fingerprint());
           assert.equal(res.headers["strict-transport-security"], "max-age=31536000");
         } finally { agent.destroy(); }
-        assert.ok(challengeRequests > 0);
         assert.equal(statSync(join(scratch, "acme-dns/tls/acme-account.key")).mode & 0o777, 0o600);
       } finally {
         await closeServer(server);
@@ -369,6 +421,7 @@ async function acmeChecks() {
       // Direct ACME fixture: the production manager orders only public IPs,
       // while Pebble can validate the test listener at a loopback address.
       const challengeMap = new Map();
+      const previous = validatedTokens.size;
       active = { challenge: (token) => challengeMap.get(token) };
       const acme = createAcme({ directoryUrl, fetch: fetcher, privateKey: keys().privateKey, profile: "default" });
       const pair = keys();
@@ -380,6 +433,7 @@ async function acmeChecks() {
         },
       });
       const leaf = new X509Certificate(chain);
+      await waitFor(() => validatedTokens.size > previous, () => "Pebble's IP validation request");
       assert.ok(leaf.checkIP("127.0.0.1"));
       assert.equal(leaf.validToDate - leaf.validFromDate, 160 * HOUR - 1000);
       assert.equal(challengeMap.size, 0);
@@ -388,39 +442,49 @@ async function acmeChecks() {
     await check("ACME renews at one third and keeps the old certificate after a real HTTP-01 failure", async () => {
       active = controller;
       const original = controller.fingerprint();
-      const before = challengeRequests;
+      const before = validatedTokens.size;
+      const ordersBeforeRenewal = orders;
       const due = expireWithinThird(new X509Certificate(controller.options().cert));
       at = due - 1000;
       await controller.refresh();
       assert.equal(controller.fingerprint(), original);
-      assert.equal(challengeRequests, before);
+      assert.equal(orders, ordersBeforeRenewal);
+      await deactivateDnsAuthorizations();
       at = due;
-      await controller.refresh();
+      await refreshAfterChallenge(before, () => controller.fingerprint() !== original, "renewal at one third of the certificate lifetime");
       const replacement = controller.fingerprint();
       assert.notEqual(replacement, original, logs.join(" ") + "\n" + pebble.output());
 
+      await deactivateDnsAuthorizations();
       at = expireWithinThird(new X509Certificate(controller.options().cert));
       failChallenge = true;
-      await controller.refresh();
+      await refreshAfterChallenge(validatedTokens.size, () => controller.retryAt() === at + HOUR, "the first failed HTTP-01 validation");
       assert.equal(controller.fingerprint(), replacement);
       assert.equal(controller.retryAt(), at + HOUR);
       assert.match(controller.notice(), /port 80/);
-      const failedRequests = challengeRequests;
+      const ordersInBackoff = orders;
       await controller.refresh();
-      assert.equal(challengeRequests, failedRequests);
+      assert.equal(orders, ordersInBackoff);
       at += HOUR;
-      await controller.refresh();
-      assert.ok(challengeRequests > failedRequests);
+      await refreshAfterChallenge(validatedTokens.size, () => controller.retryAt() === at + 6 * HOUR, "the second failed HTTP-01 validation");
       assert.equal(controller.retryAt(), at + 6 * HOUR);
       assert.equal(controller.fingerprint(), replacement);
       at += 6 * HOUR;
-      await controller.refresh();
+      await refreshAfterChallenge(validatedTokens.size, () => controller.retryAt() === at + DAY, "the third failed HTTP-01 validation");
       assert.equal(controller.retryAt(), at + DAY);
-      at = new X509Certificate(controller.options().cert).validToDate.getTime() + 1000;
-      await controller.refresh();
-      assert.equal(controller.selfSigned(), true);
-      assert.equal(controller.hsts(), false);
-      assert.ok(logs.some((line) => line.includes("trusted certificate expired")));
+      // The clock jump passes the retry deadline too. Keep the CA unavailable
+      // for this step so a new order cannot obscure the expiry fallback.
+      ordersUnavailable = true;
+      try {
+        at = new X509Certificate(controller.options().cert).validToDate.getTime() + 1000;
+        await Promise.all([
+          controller.refresh(),
+          waitFor(() => controller.selfSigned() && !controller.hsts(), () => "self-signed fallback after expiry: " + logs.join(" ")),
+        ]);
+        assert.ok(logs.some((line) => line.includes("trusted certificate expired")));
+      } finally {
+        ordersUnavailable = false;
+      }
     });
 
     await check("ACME retries local save and swap failures without reordering the issued certificate", async () => {
