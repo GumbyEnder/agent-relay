@@ -312,6 +312,35 @@ ok("the focused review's wrong-photo cases (review of dc18c1b): never an exclude
   eq(P.choosePictures({ message: "make the 3D model from my words", pointed: null, attached: [], connected: [], seen: two, onBoard: [116, 117], newestMade: null }), null, "their words:");
 });
 
+ok("BZ034: ambiguity returns the planner's question without loading or describing a picture", async () => {
+  let loads = 0, writes = 0;
+  for (const seen of [[], [look(131, "Robot front", "A robot."), look(132, "Robot side", "A robot.")]]) {
+    const input = {
+      message: "make this a 3D model", pointed: null, attached: seen.map((p) => p.id), connected: [],
+      seen, onBoard: [], newestMade: null, boardText: "",
+      load: async () => { loads++; return PIC; },
+      write: async () => { writes++; return "Your 3D model is ready."; },
+    };
+    const choice = P.choosePictures(input);
+    truthy(choice && "ask" in choice, JSON.stringify(choice));
+    const planned = await P.planModel3d(input);
+    truthy("error" in planned && planned.code === "which_picture", JSON.stringify(planned));
+    if (choice && "ask" in choice && "error" in planned) eq(planned.error, choice.question, "exact question:");
+  }
+  eq([loads, writes], [0, 0], "no image load or model description:");
+});
+
+ok("BZ034: the chat returns and saves the clarification before calling the reply model", () => {
+  const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  const beforeLlm = server.split("// ── Call LLM ──")[0]!;
+  const direct = beforeLlm.match(/if \(threeDRefusal\?\.code === "which_picture"\) \{([\s\S]*?)return clarification;\s*\}/)?.[1];
+  truthy(direct, "the question must return before the reply model (including streamed and voice turns)");
+  truthy(/reply: replyText/.test(direct!) && /replyText = threeDRefusal.error/.test(direct!), "the planner's exact question is returned");
+  truthy(/INSERT INTO buzzy_chat_messages/.test(direct!) && /'assistant', \$\{replyText\}/.test(direct!), "history keeps the question");
+  truthy(/req.onText\?\.\(replyText\)/.test(direct!), "streamed text uses the question");
+  truthy(/readAloud\(req.speech, replyText\)/.test(direct!), "voice reads the settled question");
+});
+
 ok("what is recorded is the picture actually sent (independent review, 2026-11-25)", async () => {
   const seen = [look(31, "front view", "A robot, front."), look(32, "side view", "A robot, side.")];
   // A view that can't be sent is never quietly left out of the set they chose: nothing is started.

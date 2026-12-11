@@ -2511,9 +2511,6 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
         // Not plain which picture (model3dPlan.ts): nothing is started; the reply asks.
         threeDRefusal = { code: planned.code, error: planned.error };
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "done", detail: "Asked which picture to make it from" });
-        messages[0]!.content +=
-          `\n\nNo 3D model was started: it isn't plain which picture to make it from, so nothing was sent and nothing was paid for. ` +
-          `Ask exactly this, and nothing else about the model: ${JSON.stringify(planned.error)} Do not start, describe or promise a model.`;
       } else if ("error" in planned) {
         threeDRefusal = { code: planned.code, error: planned.error };
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: planned.error });
@@ -2743,6 +2740,35 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
     INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
     VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
   `;
+
+  // The planner already knows the exact clarification. Return it directly: a chat
+  // model can omit it, invent a success, or fail before asking. Persist and stream
+  // the same words, including on voice turns, without offering tools or a draft.
+  if (threeDRefusal?.code === "which_picture") {
+    const replyText = threeDRefusal.error;
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'model3d-clarification', ${req.attemptId ?? null})
+    `;
+    if (sessionId) await touchSession(sql, sessionId, userId);
+    req.onText?.(replyText);
+    if (surface === "voice") req.speech?.onText?.(replyText);
+    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    const clarification: ChatResponse = {
+      ok: true,
+      reply: replyText,
+      context: ctx,
+      timings: {
+        extractMs, artMs, llmMs: 0, honchoMs: 0,
+        totalMs: Date.now() - turnStart,
+        ttftMs: null, ttfaMs: null,
+        model: "model3d-clarification", surface, lane: spoke ? "audio" : "text",
+      },
+    };
+    if (Object.keys(newlyExtracted).length) clarification.slots = { ...newlyExtracted };
+    void extractPromise.then(mergeExtracted).catch(() => {});
+    return clarification;
+  }
 
   // ── Call LLM ───────────────────────────────────────────────────────
   // Phase 1 (plan doc 23): when the draft gate is satisfied, the model gets
@@ -4522,9 +4548,7 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
   if (wants3d && finalReply !== guardedReply && !renderedAudio) {
     finalReply = model3dTask
       ? `I'm making that 3D model now${model3dFrom && model3dFrom !== "their words" ? ` from ${model3dFrom.replace(/^their /, "your ")}` : ""} — it will appear right here when it's finished, usually in two to four minutes.`
-      : threeDRefusal?.code === "which_picture"
-        ? threeDRefusal.error
-        : `I couldn't make that 3D model: ${threeDRefusal?.error ?? "the 3D service did not start it"}.`;
+      : `I couldn't make that 3D model: ${threeDRefusal?.error ?? "the 3D service did not start it"}.`;
   }
 
   // A video turn's reply went through checks written for audio, pictures and 3D,
