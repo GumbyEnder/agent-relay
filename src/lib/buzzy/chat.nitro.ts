@@ -170,7 +170,7 @@ import {
   validateInfographicSpec,
   type InfographicSpec,
 } from "./infographic";
-import { renderVersionDocx } from "./artifact";
+import { documentArtifactFormat, renderVersionDocx, type DocumentArtifact } from "./artifact";
 import { projectImageAssetIds, recordProjectImage } from "./projectImages";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
@@ -4634,14 +4634,16 @@ export default defineEventHandler(async (event) => {
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
              (SELECT content FROM buzzy_document_versions v
-               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content
+               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content,
+             (SELECT artifact->>'contentType' FROM buzzy_document_versions v
+               WHERE v.doc_id = d.id AND v.version = d.current_version) AS original_content_type
       FROM buzzy_documents d
       WHERE d.user_id = ${acting.accountId}
         AND (${jobFilter}::text IS NULL OR d.job_id = ${jobFilter})
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
       ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
-    return { documents: rows };
+    return { documents: rows.map((row) => ({ ...row, original_format: documentArtifactFormat(String(row.original_content_type ?? "")) })) };
   }
 
   // ── GET /api/buzzy/documents/:id?version=N — one document, chosen version ─
@@ -4668,7 +4670,7 @@ export default defineEventHandler(async (event) => {
     // renders always match it; unknown versions are a clean 404, never a
     // silent fall-through to the latest.
     const vrows = await sql`
-      SELECT version, content, created_at FROM buzzy_document_versions
+      SELECT version, content, artifact, created_at FROM buzzy_document_versions
       WHERE doc_id = ${docMatch[1]} AND version = ${Number.isFinite(version) ? version : -1} LIMIT 1
     `;
     if (!vrows.length) {
@@ -4714,6 +4716,23 @@ export default defineEventHandler(async (event) => {
       const text = infoSpec ? infographicToText(infoSpec) : String(vrows[0].content ?? "");
       const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "document";
       const versionTag = `-v${vrows[0].version}`;
+      if (format === "xlsx" || format === "pptx") {
+        // Only the chosen version's original file is valid. The latest job
+        // artifact may belong to a different version, even with identical text.
+        const artifact = vrows[0].artifact as DocumentArtifact | null;
+        if (typeof artifact?.bytesB64 !== "string" || !artifact.bytesB64 || documentArtifactFormat(artifact.contentType) !== format) {
+          setResponseStatus(event, 422);
+          return { error: "The original file was not saved for that version. Create a new spreadsheet or presentation to download it in its original format.", code: "original_file_unavailable" };
+        }
+        return new Response(Buffer.from(artifact.bytesB64, "base64"), {
+          status: 200,
+          headers: {
+            "Content-Type": artifact.contentType,
+            "Content-Disposition": `attachment; filename="${base}${versionTag}.${format}"`,
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
       if (format === "md") {
         return new Response(text, {
           status: 200,
@@ -4813,7 +4832,8 @@ export default defineEventHandler(async (event) => {
       };
     }
 
-    return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version }, versions };
+    return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version,
+      original_format: documentArtifactFormat(String((vrows[0].artifact as DocumentArtifact | null)?.contentType ?? "")) }, versions };
   }
 
   // ── POST /api/buzzy/documents/:id/edit — owner manual edit (BZ-F016) ──

@@ -23,6 +23,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Sql } from "../src/lib/db";
 import {
   ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything,
@@ -277,6 +278,8 @@ const L = "local_owner";     // the same person, on their computer
   eq((await saveWhiteboard(c, U, "sess_c1", board([box("b1", "Flights"), box("b2", "Beach", { url: `/api/buzzy/assets/${cloudFile}`, contentType: "image/png" })]), null)).ok, true);
   await c`INSERT INTO buzzy_documents (id, user_id, title) VALUES ('doc_1', ${U}, 'Packing list')`;
   await c`INSERT INTO buzzy_document_versions (doc_id, version, content) VALUES ('doc_1', 1, 'Sunscreen, hat')`;
+  const officeArtifact = { filename: "packing.xlsx", contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytesB64: "UEsDBA==" };
+  await c`UPDATE buzzy_document_versions SET artifact = ${JSON.stringify(officeArtifact)}::jsonb WHERE doc_id = 'doc_1' AND version = 1`;
   await c`INSERT INTO buzzy_agent_colonies (id, user_id, name, purpose) VALUES ('col_1', ${U}, 'Travel', 'Trips')`;
   await c`INSERT INTO buzzy_agents (id, user_id, creature, name, color, role, colony_id) VALUES ('agt_1', ${U}, 'bunny', 'Hops', '#ffd40d', 'Books trips', 'col_1')`;
   const golden = JSON.parse(readFileSync(join(process.cwd(), "scripts/fixtures/orchestration-golden.json"), "utf8"));
@@ -324,6 +327,7 @@ const L = "local_owner";     // the same person, on their computer
   await ok("documents, agents, colonies, orchestrations, memory, the business and the brain come down too", async () => {
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_documents WHERE id = 'doc_1' AND user_id = $1", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_document_versions WHERE doc_id = 'doc_1'"), 1);
+    truthy(isDeepStrictEqual((await h`SELECT artifact FROM buzzy_document_versions WHERE doc_id = 'doc_1' AND version = 1`)[0]?.artifact, officeArtifact), "original Office bytes come down with their version");
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_agents WHERE id = 'agt_1' AND user_id = $1 AND colony_id = 'col_1'", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_agent_colonies WHERE id = 'col_1' AND user_id = $1", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_graphs WHERE id = $1 AND user_id = $2", [orch.id, L]), 1);

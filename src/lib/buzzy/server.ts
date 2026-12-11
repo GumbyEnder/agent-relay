@@ -24,6 +24,8 @@ import {
   renderDocument,
   renderPresentation,
   renderSheet,
+  documentArtifactFormat,
+  type DocumentArtifact,
   parseToolArguments,
   reviewDraft,
   documentToMarkdown,
@@ -5193,7 +5195,10 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
     // TS cannot see the assignment inside the tool loop's closure and narrows the
     // outer variable to null (the same trap the rendered document hits below).
     const renderedInfo = renderedInfographic as { spec: InfographicSpec; svg: string } | null;
+    const renderedDoc = renderedDocument as DocumentArtifact | null;
+    const renderedFormat = documentArtifactFormat(renderedDoc?.contentType ?? "");
     let materializedId: string | null = null;
+    let materializedVersion: number | null = null;
     try {
       // The rendered document when there is one; the reply only when the turn
       // produced no artifact at all. An infographic stores its SPEC as the
@@ -5209,6 +5214,10 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
           slots: slotValues,
           review: response.review,
           creator: userId,
+          // Word/PDF exports keep their existing text-rendering path. Only
+          // sheets/slides need original bytes to preserve their native format.
+          ...(!renderedInfo && renderedDoc && (renderedFormat === "xlsx" || renderedFormat === "pptx")
+            ? { artifact: renderedDoc } : {}),
           ...(renderedInfo
             ? {
                 type: "infographic",
@@ -5221,14 +5230,12 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
         },
       );
       materializedId = mat && mat.id ? String(mat.id) : null;
+      materializedVersion = mat?.version ?? null;
     } catch (derr) {
       console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
     }
     // The chat must hand over the file it just made. A banner at the top of the
     // page is not "delivered": the link belongs in the reply that announced it.
-    // TS narrows the outer variable to null here (it is assigned inside the
-    // tool loop), so take it through an explicitly typed local.
-    const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
     if (renderedDoc || materializedId) {
       const docId = materializedId ?? documentIdForJob(recordId);
       if (renderedInfo) {
@@ -5249,17 +5256,13 @@ async function runChatTurn(req: ChatRequest): Promise<ChatResponse> {
         //     version on demand and is NOT approval-gated (the owner's own file,
         //     made in this conversation).
         //   libraryUrl  — the Library row for the work item this chat produced.
-        const fmt = /pdf/i.test(renderedDoc?.contentType ?? "")
-          ? "pdf"
-          : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-            ? "docx"
-            : "md";
+        const fmt = renderedFormat ?? "md";
         response.document = {
           filename: renderedDoc?.filename ?? `${baseTitle.slice(0, 60)}.${fmt}`,
           contentType: renderedDoc?.contentType ?? "text/markdown",
           bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
           documentId: docId,
-          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
+          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}${materializedVersion ? `&version=${materializedVersion}` : ""}`,
           libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
         };
       }

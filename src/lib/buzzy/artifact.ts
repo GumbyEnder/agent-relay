@@ -42,6 +42,25 @@ export interface RenderResult {
   contentType?: string;
 }
 
+/** The original rendered file belongs to the immutable document version. */
+export interface DocumentArtifact {
+  filename: string;
+  bytesB64: string;
+  contentType: string;
+}
+
+/** Office MIME types share a prefix; that prefix does not mean Word. */
+export function documentArtifactFormat(contentType: string): string | null {
+  switch (contentType) {
+    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": return "xlsx";
+    case "application/vnd.openxmlformats-officedocument.presentationml.presentation": return "pptx";
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": return "docx";
+    case "application/pdf": return "pdf";
+    case "text/markdown": return "md";
+    default: return null;
+  }
+}
+
 /**
  * The person's saved brand (CR-45), already validated by `saveBrandKit`.
  *
