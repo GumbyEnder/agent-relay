@@ -288,7 +288,7 @@ function parsePastedRun(run: string[]): TablePayload | null {
     // are 800" has no header and never parses; a real paste almost always
     // carries its header. Trailing lines that end in prose ("…what is the
     // total?") are trimmed, never guessed.
-    let rows = run.map((l) => l.split(/\s+/).filter(Boolean));
+    const rows = run.map((l) => l.split(/\s+/).filter(Boolean));
     while (rows.length > 2 && !endsInNumericToken(rows[rows.length - 1])) rows.pop();
     if (
       rows.length >= 2 &&
