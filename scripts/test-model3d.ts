@@ -567,6 +567,35 @@ ok("a picture that can't be sent is said plainly — never swapped for words", a
   truthy("error" in r && /can't be sent to the 3D maker/.test(r.error) && /huge\.tif/.test(r.error), JSON.stringify(r));
 });
 
+ok("BZ042: a refused view set names only the views that could not be read", async () => {
+  const seen = [look(31, "front view", "A robot, front."), look(32, "side view", "A robot, side."), look(33, "back view", "A robot, back.")];
+  for (const failed of [[31], [32], [33], [31, 33], [31, 32, 33]]) {
+    const loaded: number[] = [];
+    let writes = 0;
+    const result = await P.planModel3d({
+      message: "make a 3D model from these views", pointed: null, attached: [32, 33, 31], connected: [], seen, onBoard: [], newestMade: null,
+      boardText: "", load: async (id) => { loaded.push(id); return failed.includes(id) ? null : PIC; },
+      write: async () => { writes++; return "An unrelated model."; },
+    });
+    truthy("error" in result && result.code === "picture_unreadable" && !("plan" in result), JSON.stringify(result));
+    if (!("error" in result)) return;
+    for (const view of seen) eq(result.error.includes(`“${view.label}”`), failed.includes(view.id), `${failed}: ${view.label}:`);
+    truthy(/can't be sent to the 3D maker/.test(result.error) && /20 MB/.test(result.error), result.error);
+    eq(loaded, [31, 32, 33], "all selected views checked, front first:");
+    eq(writes, 0, "a refused view set never falls back to words:");
+  }
+});
+
+ok("BZ042: an unnamed unreadable view never borrows the readable view's name", async () => {
+  const result = await P.planModel3d({
+    message: "make a 3D model from these views", pointed: null, attached: [31, 32], connected: [],
+    seen: [look(31, "front view", "A robot, front.")], onBoard: [], newestMade: null, boardText: "",
+    load: async (id) => id === 31 ? PIC : null,
+  });
+  truthy("error" in result && result.code === "picture_unreadable", JSON.stringify(result));
+  if ("error" in result) truthy(!result.error.includes("front view") && /picture/.test(result.error), result.error);
+});
+
 ok("a rough sketch is cleaned up; anything else keeps its exact look; a look they ask for is passed on", () => {
   truthy(P.keepsLook("make it 3D", ["Concept art of a six-legged tank, olive green."]), "concept art keeps its look");
   truthy(!P.keepsLook("make it 3D", ["A rough pencil sketch of a car."]), "a sketch is cleaned up");

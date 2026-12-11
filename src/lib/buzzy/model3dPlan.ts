@@ -517,9 +517,11 @@ export async function planModel3d(input: {
     // what a repaint is painted from). All of them, or none: a view that can't be sent is
     // never quietly left out of the set they chose.
     const sent: Array<{ id: number; url: string }> = [];
+    const unreadable: number[] = [];
     for (const id of choice.ids) {
       const url = await input.load(id);
       if (url) sent.push({ id, url });
+      else unreadable.push(id);
     }
     if (sent.length === choice.ids.length) {
       const ids = sent.map((x) => x.id);
@@ -540,9 +542,13 @@ export async function planModel3d(input: {
     }
     // The picture they meant can't be sent (too big, not a JPG/PNG/WebP): say so. Never make
     // an unrelated model from their words instead, and spend credits on it.
+    const pictures = unreadable.map((id) => {
+      const label = input.seen.find((s) => s.id === id)?.label;
+      return label ? `the picture “${label}”` : "a selected picture";
+    });
     return {
       code: "picture_unreadable",
-      error: `the picture${choice.label ? ` “${choice.label}”` : ""} can't be sent to the 3D maker (it takes JPG, PNG or WebP pictures up to 20 MB)`,
+      error: `${pictures.join(" and ")} can't be sent to the 3D maker (it takes JPG, PNG or WebP pictures up to 20 MB)`,
     };
   }
   const ask = `What they asked: ${String(input.message).slice(0, 900)}` + (input.boardText ? `\n\nNotes from their board:\n${input.boardText.slice(0, 1800)}` : "");
