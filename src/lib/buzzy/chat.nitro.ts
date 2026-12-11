@@ -71,6 +71,8 @@ import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } f
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
+import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
+import { publicCategories } from "./sessionCategories";
 import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
@@ -6548,29 +6550,12 @@ export default defineEventHandler(async (event) => {
         return { error: "Company not found", code: "not_found" };
       }
     }
-    const rows = companyFilter
-      ? await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-            (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
-              ORDER BY m.created_at ASC LIMIT 1) AS preview
-          FROM buzzy_sessions s
-          WHERE s.user_id = ${user.id} AND s.company_id = ${companyFilter}
-          ORDER BY s.updated_at DESC
-          LIMIT 100
-        `
-      : await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-            (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
-              ORDER BY m.created_at ASC LIMIT 1) AS preview
-          FROM buzzy_sessions s
-          WHERE s.user_id = ${user.id}
-          ORDER BY s.updated_at DESC
-          LIMIT 100
-        `;
+    const agentFilter = queryValue(fullPath, "agent");
+    if (agentFilter && !AGENT_PARAM.test(agentFilter)) {
+      setResponseStatus(event, 400);
+      return { error: "Unknown agent.", code: "bad_agent" };
+    }
+    const rows = await listSessions(sql, { userId: user.id, companyId: companyFilter || null, agent: agentFilter || null });
     // The bots that spoke to each other in each conversation (agentTalk.ts): a list shows their
     // faces, the conversation's own bot first (owner, 2026-11-30: "you will see in the session…
     // the two faces"). Only conversations where one bot asked another have it.
@@ -6595,7 +6580,10 @@ export default defineEventHandler(async (event) => {
         // First thing the owner said — the row always carries text even before
         // the summariser has run.
         preview: typeof r.preview === "string" ? r.preview : null,
+        // Pinned, category and emoji, and whether a person named it (the summariser leaves those alone).
+        ...pinFields(r),
       })),
+      categories: publicCategories(),
     };
   }
 
@@ -6618,6 +6606,8 @@ export default defineEventHandler(async (event) => {
     const title = typeof body.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 120)
       : "New session";
+    // A title given here comes from the app (the whiteboard's "Chat about …"), not from a person,
+    // so it still follows the topic (title_custom stays false). Only a rename keeps a name for good.
     let companyId: string | null = null;
     if (typeof body.companyId === "string" && body.companyId) {
       if (!isCompanyId(body.companyId)) {
@@ -6706,25 +6696,28 @@ export default defineEventHandler(async (event) => {
       }
     } catch { /* handled below */ }
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
-    if (!title) {
+    const pinned = typeof body.pinned === "boolean" ? body.pinned : undefined;
+    // A title of only spaces is refused, even beside a pin: dropping it quietly would report a
+    // rename that never happened.
+    if (typeof body.title === "string" && !title) {
       setResponseStatus(event, 400);
-      return { error: "title is required", code: "bad_request" };
+      return { error: "title is empty", code: "bad_request" };
+    }
+    if (!title && pinned === undefined) {
+      setResponseStatus(event, 400);
+      return { error: "title or pinned is required", code: "bad_request" };
     }
     const sql = await getSql();
-    const rows = await sql`
-      UPDATE buzzy_sessions SET title = ${title}, updated_at = now()
-      WHERE id = ${renameMatch[1]} AND user_id = ${user.id}
-      RETURNING id, job_id, title, summary, created_at, updated_at
-    `;
-    if (!rows.length) {
+    const s = await patchSession(sql, { id: renameMatch[1]!, userId: user.id, title: title || undefined, pinned });
+    if (!s) {
       setResponseStatus(event, 404);
       return { error: "session not found", code: "not_found" };
     }
-    const s = rows[0];
     return {
       session: {
         id: s.id, jobId: s.job_id, title: s.title, summary: s.summary,
         createdAt: s.created_at, updatedAt: s.updated_at,
+        ...pinFields(s),
       },
     };
   }

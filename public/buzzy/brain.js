@@ -60,7 +60,37 @@
     "systems/recipes": "Recipes you made on the Idea Board: chains of skills you can run again.",
   };
   var wanted = null;
+  var wantedItem = null;
+  var wantedAt = 0; // when wantedItem was asked for: after 15 s it is stale and a later visit ignores it
   var live = [];
+
+  // The page's pinned bars (nav.js: the name row, and the Talk/search/places bar under it) cover
+  // whatever scrolls beneath them, so a row only counts as in view below them.
+  function pinnedHeight() {
+    var px = 0;
+    Array.prototype.forEach.call(document.querySelectorAll("header.bz-chrome-head, #bzHead"), function (n) {
+      var cs = window.getComputedStyle(n);
+      if (cs.position === "sticky" || cs.position === "fixed") px = Math.max(px, (parseFloat(cs.top) || 0) + n.getBoundingClientRect().height);
+    });
+    return px;
+  }
+  // A row from search, brought to where it can be seen: left where it is when it already shows in
+  // full below the pinned bars, else centred in the space under them.
+  function bringIntoView(row) {
+    if (!row || !row.getBoundingClientRect) return;
+    var top = pinnedHeight();
+    var r = row.getBoundingClientRect();
+    if (!r.width && !r.height) return; // not on screen yet (its tab is still hidden): nothing to scroll to
+    if (r.top >= top + 8 && r.bottom <= window.innerHeight - 8) return;
+    var root = document.scrollingElement || document.documentElement;
+    var was = root.style.scrollPaddingTop;
+    root.style.scrollPaddingTop = top + "px";
+    try { row.scrollIntoView({ block: "center" }); } catch { /* old browsers */ }
+    root.style.scrollPaddingTop = was;
+    // A browser that ignores the padding leaves the row under the bars: move it down into the clear.
+    r = row.getBoundingClientRect();
+    if (r.top < top + 8) try { window.scrollBy(0, r.top - top - Math.max(8, (window.innerHeight - top - r.height) / 2)); } catch { /* old browsers */ }
+  }
 
   // Keep the newest copy of each entry, preferring useful work over bot metadata.
   function selectRecents(entries) {
@@ -94,10 +124,21 @@
     var d = kind === "circle" ? '<circle cx="12" cy="12" r="8.5"/>'
       : kind === "square" ? '<rect x="4" y="4" width="16" height="16" rx="3.5"/>'
       : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="round"/>'
-      : '<path d="M12 2.6l8.2 4.7v9.4L12 21.4l-8.2-4.7V7.3z" stroke-linejoin="round"/>';
+      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="round"/>'; // regular: 18.8 tall, so 2 x 9.4 x sqrt(3)/2 = 16.281 wide
     w.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '">' + d + "</svg>";
     w.style.setProperty("--bc", color);
     return w;
+  }
+  // The folder outline (FOLDER_PATH, body x 2-22, y 6.5-19.5) and the same four shapes at the middle of
+  // its body (centre 12, 13), big enough to tell apart at a glance and all regular: circle r 3.9;
+  // square 7; triangle with 8.31 sides, point up, centroid on the centre; pointy-top hexagon with
+  // circumradius 4.2. Each stays inside the body's inner edge with its stroke.
+  var FOLDER_PATH = "M2 4.5h7.5l2 2H22v13H2z";
+  function folderShape(kind) {
+    return kind === "circle" ? '<circle class="bzb-fi-shape" cx="12" cy="13" r="3.9"/>'
+      : kind === "square" ? '<rect class="bzb-fi-shape" x="8.5" y="9.5" width="7" height="7" rx="1.2"/>'
+      : kind === "triangle" ? '<path class="bzb-fi-shape" d="M12 8.2L16.157 15.4H7.843Z" stroke-linejoin="round"/>'
+      : '<path class="bzb-fi-shape" d="M12 8.8L15.637 10.9V15.1L12 17.2L8.363 15.1V10.9Z" stroke-linejoin="round"/>';
   }
   function shapeFor(path, px) { var b = branchOf(path); return shape(b.shape, b.color, px); }
   function api(method, path, body) {
@@ -139,6 +180,15 @@
     var recentKey = "bz.brain.recent.paths";
     var start = (opts && opts.path) || wanted || "";
     wanted = null;
+    // A memory opened from search: scrolled to and lit once the folder's items are painted (revealItem).
+    // It waits through paints that do not hold it yet (the brain still loading) for up to 15 s, and is
+    // let go as soon as the person opens another folder themselves.
+    // One asked for by search more than 15 s ago (the Memory tab never came up) is not acted on now.
+    var fromSearch = !(opts && opts.itemId) && wantedItem && Date.now() - wantedAt < 15000 ? wantedItem : null;
+    var wantItem = (opts && opts.itemId) || fromSearch || null;
+    var wantUntil = wantItem ? (fromSearch ? wantedAt : Date.now()) + 15000 : 0;
+    wantedItem = null;
+    M.exItem = wantItem;
     var root = el("div", "bzb", { "data-bzb": "1" });
     host.textContent = "";
     host.appendChild(root);
@@ -245,12 +295,12 @@
     }
 
 
-    // A quiet folder outline with the branch shape inside it.
+    // A quiet folder outline with the branch shape inside it, drawn in the one SVG so it is always
+    // in the middle of the folder's body (owner, 2026-12-08), wherever the icon is shown.
     function folderIcon(path) {
       var b = branchOf(path), w = el("span", "bzb-folder-icon", {"aria-hidden": "true"});
       w.style.setProperty("--bc", b.color);
-      w.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M2.5 5.5h7l2 2H21v10.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-      w.appendChild(shape(b.shape, b.color, 9));
+      w.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="' + FOLDER_PATH + '" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' + folderShape(b.shape) + "</svg>";
       return w;
     }
     function recentPaths() {
@@ -466,6 +516,46 @@
       main.appendChild(list);
       main.appendChild(el("div", "bzb-recent", { hidden: "" }));
       if (M.lastInfo) paintFolderInfo(M.lastInfo);
+      revealItem();
+    }
+    // The row of an item from search: scrolled to the middle and tinted in its branch's colour for
+    // 2.5 s (no animation for someone who asks for less motion; the CSS decides). Runs at the end of
+    // every paint of the folder window, which is the moment the items exist. A paint that does not
+    // hold the item yet keeps it waiting (see wantUntil); a paint inside the 2.5 s (the brain
+    // reloading, a sort, a row opened) carries the tint on from where it was, so it is never lost
+    // half way and never starts again.
+    function itemRow(id) {
+      return Array.prototype.filter.call(main.querySelectorAll("[data-item]"), function (n) { return n.getAttribute("data-item") === id; })[0] || null;
+    }
+    function revealItem() {
+      var now = Date.now();
+      if (wantItem && M.data) {
+        var row = itemRow(wantItem);
+        if (row) {
+          M.lit = { id: wantItem, at: now };
+          wantItem = null;
+          bringIntoView(row);
+          lightRow(row, 0);
+          clearTimeout(M.litTimer);
+          M.litTimer = setTimeout(unlightRows, 2500);
+          return;
+        }
+        if (now > wantUntil) wantItem = null;
+      }
+      var age = M.lit ? now - M.lit.at : 2500;
+      var again = age < 2500 ? itemRow(M.lit.id) : null;
+      if (!again) return;
+      lightRow(again, age);
+      bringIntoView(again);
+    }
+    function lightRow(row, age) {
+      row.style.setProperty("--bc", branchOf(M.path).color);
+      row.style.animationDelay = age ? -age + "ms" : "";
+      row.classList.add("bzb-found");
+    }
+    function unlightRows() {
+      M.lit = null;
+      Array.prototype.forEach.call(main.querySelectorAll(".bzb-found"), function (n) { n.classList.remove("bzb-found"); n.style.animationDelay = ""; });
     }
     function emptyWords(path) {
       if (inside(path, "assets")) return "Nothing here yet. Pictures, videos, music and files BeeZilla makes or you upload are filed here, so you can use them again.";
@@ -485,11 +575,10 @@
         info.workers.forEach(function (w, i) {
           var b = el("button", "bzb-worker" + (i < 3 ? " is-top" : ""), { type: "button", "data-agent": w.id, title: w.name + (w.role ? ", " + w.role : "") });
           b.style.setProperty("--c", /^#[0-9a-fA-F]{6}$/.test(w.color) ? w.color : "#ffd40d");
-          // BeeZilla is its top-left face here too (standing still, as in every list), never a
-          // second picture of it (agents.js).
-          var bee = w.id === "bzilla" && window.BeeZillaAgents && window.BeeZillaAgents.beeStill;
-          var pic = el("img", "", bee ? { alt: "", draggable: "false" } : { src: /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(w.image) ? w.image : "/buzzy/zillas/bee.webp", alt: "", draggable: "false" });
-          b.appendChild(bee ? window.BeeZillaAgents.beeStill(pic) : pic);
+          // The picture is fitted to its box so the creature's visible shape is centred (agents.js
+          // pic; BeeZilla is its top-left face there, standing still). Without agents.js, the plain picture.
+          if (window.BeeZillaAgents && window.BeeZillaAgents.pic) b.appendChild(window.BeeZillaAgents.pic(w, 24));
+          else b.appendChild(el("img", "", { src: /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(w.image) ? w.image : "/buzzy/zillas/bee.webp", alt: "", draggable: "false" }));
           b.appendChild(text("span", "", w.name));
           workers.appendChild(b);
         });
@@ -767,6 +856,7 @@
       if (go && root.contains(go)) { if (full) root.classList.add("bzb-show-right");
         var itemId = go.getAttribute("data-recent-item");
         if (itemId) M.exItem = itemId;
+        wantItem = null; // a folder the person chose: a search hit still waiting is let go
         open(go.getAttribute("data-path"));
         if (itemId) { var item = Array.prototype.find.call(main.querySelectorAll("[data-item]"), function (n) { return n.getAttribute("data-item") === itemId; }); if (item && item.scrollIntoView) item.scrollIntoView({block:"nearest"}); }
         var f = root.querySelector('.bzb-row[data-path="' + go.getAttribute("data-path") + '"]'); if (f && go.classList.contains("bzb-row")) f.focus({ preventScroll: true }); }
@@ -788,7 +878,7 @@
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         if (M.open[path] && childrenOf(path).length) { M.open[path] = false; paintTree(); }
-        else if (path) { open(parentOf(path)); }
+        else if (path) { wantItem = null; open(parentOf(path)); }
         var back = tree.querySelector('.bzb-row[data-path="' + (M.open[path] ? path : parentOf(path)) + '"]') || tree.querySelector('.bzb-row[data-path="' + path + '"]');
         if (back) back.focus();
       }
@@ -818,7 +908,19 @@
       } catch { /* best effort */ }
     });
     var handle = {
-      open: function (p) { if (!M.data) { M.path = String(p || ""); return; } open(p); },
+      open: function (p, itemId) {
+        wantItem = itemId ? String(itemId) : null;
+        if (wantItem) { wantUntil = Date.now() + 15000; M.exItem = wantItem; }
+        if (!M.data) { M.path = String(p || ""); return; }
+        open(p);
+      },
+      // The Memory tab may only have become visible a moment ago: the row is scrolled to the middle
+      // again, and lit now if no paint had it yet.
+      scrollToItem: function (itemId) {
+        var id = String(itemId);
+        if (wantItem === id) { revealItem(); return; }
+        bringIntoView(itemRow(id));
+      },
       reload: function () { return load(); },
       updateRemembered: function () { if (full) paintTree(); },
       destroy: function () {
@@ -839,20 +941,27 @@
   }
 
   // The Memory tab at a folder: the explorer on screen if there is one, else Talk's places row.
-  function show(path) {
+  // itemId (a hit from search) is scrolled to and lit once that folder's items are painted.
+  function show(path, itemId) {
     var p = String(path || "");
+    var it = itemId ? String(itemId) : "";
     var on = live.filter(function (h) { return h.node && h.node.isConnected && h.node.offsetParent !== null; })[0];
     if (on) {
-      on.open(p);
-      try { on.node.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { /* old browsers */ }
+      on.open(p, it);
+      // With an item, the row itself is scrolled to; scrolling the explorer's top into view would undo that.
+      if (!it) try { on.node.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { /* old browsers */ }
       return;
     }
     wanted = p;
+    wantedItem = it || null;
+    wantedAt = Date.now();
     if (window.bzBrowseSelect) {
       window.bzBrowseSelect("memory");
       setTimeout(function () {
         var now = live.filter(function (h) { return h.node && h.node.isConnected && h.node.offsetParent !== null; })[0];
-        if (now) try { now.node.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { /* old browsers */ }
+        if (!now) return;
+        if (it) now.scrollToItem(it);
+        else try { now.node.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { /* old browsers */ }
       }, 450);
       return;
     }
@@ -862,7 +971,7 @@
   window.BeeZillaBrain = {
     mount: mount,
     show: show,
-    want: function (p) { wanted = p == null ? null : String(p); },
+    want: function (p, itemId) { wanted = p == null ? null : String(p); wantedItem = p == null || !itemId ? null : String(itemId); wantedAt = Date.now(); },
     wanted: function () { return wanted; },
     BRANCH: BRANCH,
   };

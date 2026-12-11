@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import type { Sql } from "../src/lib/db";
 import {
-  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything,
+  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything, rowHash, stampSql,
   asksToPushSomethingElse, cleanCloudUrl, filesComingDown, filesGoingUp, offerIdOfChoice, whereThingsLiveNote,
 } from "../src/lib/buzzy/cloudSync";
 import {
@@ -40,6 +40,8 @@ import { getWhiteboard, saveWhiteboard, cleanWhiteboard } from "../src/lib/buzzy
 import { saveOrchestrationGraph } from "../src/lib/buzzy/graphs";
 import { ensureSeeded } from "../src/lib/buzzy/agents";
 import { DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
+import { patchSession } from "../src/lib/buzzy/sessionList";
+import { summarizeSessionNow } from "../src/lib/buzzy/sessions";
 
 let pass = 0, fail = 0;
 const ok = async (name: string, fn: () => Promise<void> | void) => {
@@ -51,6 +53,15 @@ const eq = (a: unknown, b: unknown, msg = "") => {
   if (A !== B) throw new Error(`${msg} expected ${B}, got ${A}`);
 };
 const truthy = (v: unknown, msg = "expected truthy") => { if (!v) throw new Error(msg); };
+
+/** The real summariser, with its model answering `reply` (no network: fetch is stubbed for the call). */
+async function summarizeWith(sql: Sql, sessionId: string, userId: string, reply: { title: string; summary: string; category: string }) {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    model: "test-model", choices: [{ message: { content: JSON.stringify(reply) }, finish_reason: "stop" }],
+  }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  try { await summarizeSessionNow(sql, sessionId, userId); } finally { globalThis.fetch = real; }
+}
 
 async function db(): Promise<{ sql: Sql; pg: PGlite }> {
   // Same parsers as src/lib/db.ts: a bigint id is a number on both drivers.
@@ -451,6 +462,57 @@ const L = "local_owner";     // the same person, on their computer
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_c2'"), 0);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE content = 'milk'"), 0);
   });
+  await ok("a pin, a category and a typed title made in the cloud come down with the conversation", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_c3', ${U}, 'Garden')`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT title, title_custom, category, pinned_at FROM buzzy_sessions WHERE id = 'sess_c3'`)[0], { title: "Garden", title_custom: false, category: null, pinned_at: null });
+    await c`UPDATE buzzy_sessions SET pinned_at = now(), category = 'travel', title = 'My garden', title_custom = true, updated_at = now() WHERE id = 'sess_c3'`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT title, title_custom, category, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_c3'`)[0],
+      { title: "My garden", title_custom: true, category: "travel", pinned: true });
+  });
+  await ok("a pin made here is never undone by what comes down: the cloud's change waits beside it", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_c4', ${U}, 'Recipes')`;
+    await pullNow(h, L, deps);
+    await h`UPDATE buzzy_sessions SET pinned_at = now() WHERE id = 'sess_c4'`;
+    await c`UPDATE buzzy_sessions SET title = 'Recipes (new)', updated_at = now() WHERE id = 'sess_c4'`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT title, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_c4'`)[0], { title: "Recipes", pinned: true });
+    truthy((await bothChanged(h, L)).some((w) => w.kind === "conversation" && w.name === "Recipes"), "the cloud's version waits for a pick");
+  });
+  await ok("a conversation that came down before pins existed is not taken as changed here", () => {
+    const conv = SYNC_KINDS.find((x) => x.kind === "conversation")!;
+    const row = { title: "Holiday plan", job_id: null, company_id: null, agent_id: null, pinned_at: null, title_custom: true, category: "travel" };
+    const before = rowHash({ ...conv, laterEdits: undefined }, row);
+    eq(rowHash(conv, row), before, "no pin: the same hash as before pins");
+    truthy(rowHash(conv, { ...row, pinned_at: new Date().toISOString() }) !== before, "a pin made here is a change here");
+  });
+  await ok("a pin and an unpin made on the website come down, though a pin is not activity", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_c5', ${U}, 'Reading list')`;
+    await pullNow(h, L, deps);
+    const before = (await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_c5'`)[0];
+    truthy(await patchSession(c, { id: "sess_c5", userId: U, pinned: true }), "pinned on the website");
+    eq((await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_c5'`)[0], before, "a pin is not activity");
+    await pullNow(h, L, deps);
+    eq((await h`SELECT pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_c5'`)[0], { pinned: true }, "the pin came down");
+    await patchSession(c, { id: "sess_c5", userId: U, pinned: false });
+    await pullNow(h, L, deps);
+    eq((await h`SELECT pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_c5'`)[0], { pinned: false }, "the unpin came down");
+  });
+  await ok("the summariser's new title, summary and category come down, though they are not activity", async () => {
+    // The last activity a minute ago, so the summariser's write is always later than it.
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_c6', ${U}, 'New session', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_c6', 'user', 'When should I sow the tomato seeds?'), (${U}, 'sess_c6', 'assistant', 'Six weeks before the last frost.')`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT title FROM buzzy_sessions WHERE id = 'sess_c6'`)[0], { title: "New session" });
+    const before = (await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_c6'`)[0];
+    await summarizeWith(c, "sess_c6", U, { title: "Tomato sowing dates", summary: "When to sow tomato seeds indoors.", category: "plans" });
+    eq((await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_c6'`)[0], before, "a summary is not activity");
+    await pullNow(h, L, deps);
+    eq((await h`SELECT title, summary, category, title_custom FROM buzzy_sessions WHERE id = 'sess_c6'`)[0],
+      { title: "Tomato sowing dates", summary: "When to sow tomato seeds indoors.", category: "plans", title_custom: false });
+  });
 
   console.log("\nPushing: only what was chosen, only with the yes\n");
 
@@ -493,6 +555,257 @@ const L = "local_owner";     // the same person, on their computer
     const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_l1" }], { confirm: true }, deps);
     truthy(r.ok && (r as { refused: Array<{ code: string }> }).refused.some((x) => x.code === "cloud_changed"), JSON.stringify(r));
     eq((await c`SELECT title FROM buzzy_sessions WHERE id = 'sess_l1'`)[0], { title: "Novel (edited online)" });
+  });
+  await ok("a summary the summariser wrote here goes up, and the cloud keeps when the conversation was last used", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q1', ${U}, 'Bake sale', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q1', 'user', 'What should we bake for the school sale?'), (${U}, 'sess_q1', 'assistant', 'Cupcakes and flapjacks sell best.')`;
+    await pullNow(h, L, deps);
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q1"), "just came down: nothing changed here");
+    await summarizeWith(h, "sess_q1", L, { title: "Bake sale", summary: "Planning the school bake sale.", category: "plans" });
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q1");
+    truthy(u && u.state === "changed_here" && /summary/.test(u.detail), JSON.stringify(u));
+    const before = (await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q1'`)[0];
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q1" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0 && (r as { pushed: number }).pushed > 0, JSON.stringify(r));
+    eq((await c`SELECT title, summary, category FROM buzzy_sessions WHERE id = 'sess_q1'`)[0],
+      { title: "Bake sale", summary: "Planning the school bake sale.", category: "plans" });
+    eq((await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q1'`)[0], before, "a summary is not activity, in the cloud either");
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q1"), "once pushed, no longer changed here");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q1")), "nothing to pick between");
+  });
+  await ok("a pin made here goes up without moving the conversation up the cloud's list", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q2', ${U}, 'Packing list', now() - interval '1 minute')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(h, { id: "sess_q2", userId: L, pinned: true }), "pinned here");
+    await patchSession(h, { id: "sess_q2", userId: L, pinned: false });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q2"), "pinned and unpinned again: nothing to push");
+    await patchSession(h, { id: "sess_q2", userId: L, pinned: true });
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q2");
+    truthy(u && u.state === "changed_here" && /pin/.test(u.detail), JSON.stringify(u));
+    const before = (await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q2'`)[0];
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q2" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT pinned_at IS NOT NULL AS pinned, meta_changed_at IS NOT NULL AS seen FROM buzzy_sessions WHERE id = 'sess_q2'`)[0],
+      { pinned: true, seen: true }, "pinned in the cloud, and its stamp moved for the other computers");
+    eq((await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q2'`)[0], before, "a pin is not activity, in the cloud either");
+  });
+  await ok("renamed here while the cloud's summariser wrote a summary: no clash, the name waits to go up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q3', ${U}, 'Garden plan', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q3', 'user', 'What can I plant in May?'), (${U}, 'sess_q3', 'assistant', 'Beans, courgettes and sweetcorn.')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(h, { id: "sess_q3", userId: L, title: "Garden plan (May)" }), "renamed here");
+    await summarizeWith(c, "sess_q3", U, { title: "Planting in May", summary: "What to plant in May.", category: "plans" });
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q3")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary, category FROM buzzy_sessions WHERE id = 'sess_q3'`)[0],
+      { title: "Garden plan (May)", title_custom: true, summary: "What to plant in May.", category: "plans" }, "the name typed here stays; the summary came down");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q3");
+    truthy(u && u.state === "changed_here" && /name/.test(u.detail), JSON.stringify(u));
+    const before = (await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q3'`)[0];
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q3" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, summary, category FROM buzzy_sessions WHERE id = 'sess_q3'`)[0],
+      { title: "Garden plan (May)", title_custom: true, summary: "What to plant in May.", category: "plans" });
+    truthy(JSON.stringify((await c`SELECT updated_at::text AS u FROM buzzy_sessions WHERE id = 'sess_q3'`)[0]) !== JSON.stringify(before),
+      "a rename is activity: the conversation moves up the cloud's list");
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q3"), "once pushed, no longer changed here");
+  });
+  const waitABit = () => new Promise<void>((done) => { setTimeout(done, 10); });
+  await ok("pinned here while the cloud's summariser renamed it: no clash, the new name comes down, the pin waits to go up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q4', ${U}, 'Trip ideas', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q4', 'user', 'Where should we go in June?'), (${U}, 'sess_q4', 'assistant', 'The coast is lovely then.')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(h, { id: "sess_q4", userId: L, pinned: true }), "pinned here");
+    await summarizeWith(c, "sess_q4", U, { title: "June coast trip", summary: "Planning a June trip to the coast.", category: "plans" });
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q4")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary, category, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_q4'`)[0],
+      { title: "June coast trip", title_custom: false, summary: "Planning a June trip to the coast.", category: "plans", pinned: true },
+      "the new name and summary came down; the pin stays");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q4");
+    truthy(u && u.state === "changed_here" && /pin/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q4" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_q4'`)[0],
+      { title: "June coast trip", title_custom: false, pinned: true });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q4"), "once pushed, no longer changed here");
+  });
+  await ok("named here by the summariser while the cloud pinned it: no clash, the pin comes down, the name waits to go up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q5', ${U}, 'Recipe swap', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q5', 'user', 'Can I use honey instead of sugar?'), (${U}, 'sess_q5', 'assistant', 'Yes, use a little less.')`;
+    await pullNow(h, L, deps);
+    await summarizeWith(h, "sess_q5", L, { title: "Honey instead of sugar", summary: "Swapping sugar for honey in baking.", category: "plans" });
+    truthy(await patchSession(c, { id: "sess_q5", userId: U, pinned: true }), "pinned in the cloud");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q5")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_q5'`)[0],
+      { title: "Honey instead of sugar", title_custom: false, summary: "Swapping sugar for honey in baking.", pinned: true },
+      "the name made here stays; the pin came down");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q5");
+    truthy(u && u.state === "changed_here" && /name/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q5" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, summary, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_q5'`)[0],
+      { title: "Honey instead of sugar", title_custom: false, summary: "Swapping sugar for honey in baking.", pinned: true });
+  });
+  await ok("both summarisers renamed it: no clash, the name from the newer summary stays", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES
+      ('sess_q6', ${U}, 'Old car', now() - interval '1 minute'), ('sess_q9', ${U}, 'Garden shed', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q6', 'user', 'What is my old car worth?'), (${U}, 'sess_q6', 'assistant', 'About two thousand.'),
+      (${U}, 'sess_q9', 'user', 'How do I build a shed?'), (${U}, 'sess_q9', 'assistant', 'Start with a level base.')`;
+    await pullNow(h, L, deps);
+    // Old car: the cloud's summary first, then this computer's (newer, so its name stays).
+    // Garden shed: this computer's summary first, then the cloud's (newer, so its name comes down).
+    await summarizeWith(c, "sess_q6", U, { title: "Selling the old car", summary: "Selling an old car.", category: "plans" });
+    await summarizeWith(h, "sess_q9", L, { title: "Shed plans", summary: "Planning a shed.", category: "plans" });
+    await waitABit();
+    await summarizeWith(h, "sess_q6", L, { title: "Car sale price", summary: "What the old car would sell for.", category: "plans" });
+    await summarizeWith(c, "sess_q9", U, { title: "Building a garden shed", summary: "How to build a garden shed.", category: "plans" });
+    await pullNow(h, L, deps);
+    const clashes = JSON.stringify(await bothChanged(h, L));
+    truthy(!clashes.includes("sess_q6") && !clashes.includes("sess_q9"), "nothing to pick between: " + clashes);
+    eq((await h`SELECT title, summary FROM buzzy_sessions WHERE id = 'sess_q6'`)[0],
+      { title: "Car sale price", summary: "What the old car would sell for." }, "the newer summary here keeps its name");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q6");
+    truthy(u && u.state === "changed_here" && /name/.test(u.detail), JSON.stringify(u));
+    eq((await h`SELECT title, summary FROM buzzy_sessions WHERE id = 'sess_q9'`)[0],
+      { title: "Building a garden shed", summary: "How to build a garden shed." }, "the cloud's newer summary brings its name");
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q9"), "nothing of it left to push");
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q6" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, summary FROM buzzy_sessions WHERE id = 'sess_q6'`)[0],
+      { title: "Car sale price", title_custom: false, summary: "What the old car would sell for." });
+  });
+  await ok("named here by the summariser while a name was typed in the cloud: no clash, the typed name comes down", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q13', ${U}, 'Bike repair', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q13', 'user', 'How do I fix a flat tyre?'), (${U}, 'sess_q13', 'assistant', 'Find the hole, then patch it.')`;
+    await pullNow(h, L, deps);
+    await summarizeWith(h, "sess_q13", L, { title: "Fixing a flat tyre", summary: "Patching a flat bike tyre.", category: "plans" });
+    truthy(await patchSession(c, { id: "sess_q13", userId: U, title: "Bike stuff" }), "named in the cloud");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q13")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary FROM buzzy_sessions WHERE id = 'sess_q13'`)[0],
+      { title: "Bike stuff", title_custom: true, summary: "Patching a flat bike tyre." }, "the typed name came down; the summary made here stays");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q13");
+    truthy(u && u.state === "changed_here" && /summary/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q13" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, summary FROM buzzy_sessions WHERE id = 'sess_q13'`)[0],
+      { title: "Bike stuff", title_custom: true, summary: "Patching a flat bike tyre." });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q13"), "once pushed, no longer changed here");
+  });
+  await ok("named here by hand while the cloud's summariser renamed it: no clash, the typed name stays and goes up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q14', ${U}, 'Paint colours', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q14', 'user', 'Which paint suits a small kitchen?'), (${U}, 'sess_q14', 'assistant', 'A light warm white.')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(h, { id: "sess_q14", userId: L, title: "Kitchen paint" }), "named here");
+    await summarizeWith(c, "sess_q14", U, { title: "Choosing kitchen paint", summary: "Picking paint for a small kitchen.", category: "plans" });
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q14")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary, category FROM buzzy_sessions WHERE id = 'sess_q14'`)[0],
+      { title: "Kitchen paint", title_custom: true, summary: "Picking paint for a small kitchen.", category: "plans" },
+      "the name typed here stays; the summary came down");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q14");
+    truthy(u && u.state === "changed_here" && /name/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q14" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, summary FROM buzzy_sessions WHERE id = 'sess_q14'`)[0],
+      { title: "Kitchen paint", title_custom: true, summary: "Picking paint for a small kitchen." });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q14"), "once pushed, no longer changed here");
+  });
+  await ok("a summary written here after the cloud's stays here, and goes up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q7', ${U}, 'Book club', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q7', 'user', 'Which book next month?'), (${U}, 'sess_q7', 'assistant', 'A short mystery would suit everyone.')`;
+    await pullNow(h, L, deps);
+    await summarizeWith(c, "sess_q7", U, { title: "Book club", summary: "Older summary from the cloud.", category: "plans" });
+    await waitABit();
+    await summarizeWith(h, "sess_q7", L, { title: "Book club", summary: "Newer summary written here.", category: "plans" });
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q7")), "nothing to pick between");
+    eq((await h`SELECT summary FROM buzzy_sessions WHERE id = 'sess_q7'`)[0], { summary: "Newer summary written here." }, "the newer summary stays");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q7");
+    truthy(u && u.state === "changed_here" && /summary/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q7" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0 && (r as { pushed: number }).pushed > 0, JSON.stringify(r));
+    eq((await c`SELECT summary FROM buzzy_sessions WHERE id = 'sess_q7'`)[0], { summary: "Newer summary written here." });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q7"), "once pushed, no longer changed here");
+  });
+  await ok("a summary written here after the question was asked stays here, and goes up next time", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q8', ${U}, 'Move house', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q8', 'user', 'When should we book the van?'), (${U}, 'sess_q8', 'assistant', 'About a month before.')`;
+    await pullNow(h, L, deps);
+    await summarizeWith(h, "sess_q8", L, { title: "Move house", summary: "First summary.", category: "plans" });
+    const o = await offerPush(h, L, { sessionId: "sess_q8", everything: false }, deps);
+    const offer = offerIdOfChoice(o.options?.[0]?.value);
+    truthy(offer, o.text);
+    await waitABit();
+    await summarizeWith(h, "sess_q8", L, { title: "Move house", summary: "Second summary.", category: "plans" });
+    const said = (await acceptOffer(h, L, offer!, deps)).text;
+    truthy(/Still only on this computer/.test(said), said);
+    eq((await c`SELECT summary FROM buzzy_sessions WHERE id = 'sess_q8'`)[0], { summary: "First summary." }, "what the question showed went");
+    const u = (await onlyHere(h, L)).find((x) => x.id === "sess_q8");
+    truthy(u && u.state === "changed_here" && /summary/.test(u.detail), JSON.stringify(u));
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q8" }], { confirm: true }, deps);
+    truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r));
+    eq((await c`SELECT summary FROM buzzy_sessions WHERE id = 'sess_q8'`)[0], { summary: "Second summary." });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q8"), "once pushed, no longer changed here");
+  });
+  await ok("pinned on both sides before a sync: no clash, one pin on both", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q10', ${U}, 'Tax return', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q10', 'user', 'When is the tax deadline?'), (${U}, 'sess_q10', 'assistant', 'The end of April.')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(c, { id: "sess_q10", userId: U, pinned: true }), "pinned in the cloud");
+    await waitABit();
+    truthy(await patchSession(h, { id: "sess_q10", userId: L, pinned: true }), "pinned here too, a moment later");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q10")), "nothing to pick between");
+    const pinMs = async (s: Sql) =>
+      (await s`SELECT floor(extract(epoch FROM pinned_at) * 1000)::bigint::text AS p FROM buzzy_sessions WHERE id = 'sess_q10'`)[0]?.p;
+    const here = await pinMs(h);
+    truthy(here, "still pinned here");
+    eq(here, await pinMs(c), "the cloud's pin time came down: one pin, the same on both");
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q10"), "nothing of it left to push");
+  });
+  await ok("the same name typed on both sides: no clash", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, title_custom, updated_at) VALUES ('sess_q11', ${U}, 'Bike', true, now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q11', 'user', 'Which bike should I buy?'), (${U}, 'sess_q11', 'assistant', 'A hybrid suits town and trail.')`;
+    await pullNow(h, L, deps);
+    truthy(await patchSession(c, { id: "sess_q11", userId: U, title: "New bike" }), "renamed in the cloud");
+    truthy(await patchSession(h, { id: "sess_q11", userId: L, title: "New bike" }), "the same name typed here");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q11")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom FROM buzzy_sessions WHERE id = 'sess_q11'`)[0], { title: "New bike", title_custom: true });
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q11"), "nothing of it left to push");
+  });
+  await ok("a name typed here that the cloud's summariser chose too stays typed, and the typed mark goes up", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_q12', ${U}, 'New session', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES
+      (${U}, 'sess_q12', 'user', 'My bike chain keeps slipping'), (${U}, 'sess_q12', 'assistant', 'The chain may be worn.')`;
+    await pullNow(h, L, deps);
+    await summarizeWith(c, "sess_q12", U, { title: "Bike repair", summary: "Fixing a slipping bike chain.", category: "plans" });
+    eq((await c`SELECT title, title_custom FROM buzzy_sessions WHERE id = 'sess_q12'`)[0], { title: "Bike repair", title_custom: false }, "named by the cloud's summariser");
+    truthy(await patchSession(h, { id: "sess_q12", userId: L, title: "Bike repair" }), "the same name typed here");
+    await pullNow(h, L, deps);
+    truthy(!(await bothChanged(h, L)).some((w) => JSON.stringify(w).includes("sess_q12")), "nothing to pick between");
+    eq((await h`SELECT title, title_custom, summary FROM buzzy_sessions WHERE id = 'sess_q12'`)[0],
+      { title: "Bike repair", title_custom: true, summary: "Fixing a slipping bike chain." }, "typed here, so it stays typed; the summary came down");
+    truthy((await onlyHere(h, L)).some((x) => x.id === "sess_q12"), "the typed mark still waits to go up");
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_q12" }], { confirm: true }, deps);
+    truthy(r.ok, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom FROM buzzy_sessions WHERE id = 'sess_q12'`)[0], { title: "Bike repair", title_custom: true }, "typed in the cloud too");
+    truthy(!(await onlyHere(h, L)).some((x) => x.id === "sess_q12"), "nothing of it left to push");
   });
   await ok("the agent kept here, once pushed, replaces the cloud's", async () => {
     const r = await pushUnits(h, L, [{ kind: "agent", id: "agt_1" }], { confirm: true }, deps);
@@ -619,6 +932,53 @@ const L = "local_owner";     // the same person, on their computer
     const r = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_new"], local: '["sess_new"]', values: { title: "Mine", user_id: U2, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), summary_messages: 0 }, base: null }]);
     truthy(Array.isArray(r) && r[0]!.ok, JSON.stringify(r));
     eq((await c`SELECT user_id FROM buzzy_sessions WHERE id = 'sess_new'`)[0], { user_id: U });
+  });
+  await ok("a computer that does not know pins yet leaves the cloud's pin, category and typed title alone", async () => {
+    await c`UPDATE buzzy_sessions SET pinned_at = now(), category = 'travel', title_custom = true WHERE id = 'sess_new'`;
+    const r = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_new"], local: '["sess_new"]', values: { title: "Mine again", summary_messages: 0 }, base: null }], true);
+    truthy(Array.isArray(r) && r[0]!.ok, JSON.stringify(r));
+    eq((await c`SELECT title, title_custom, category, pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_new'`)[0],
+      { title: "Mine again", title_custom: true, category: "travel", pinned: true });
+  });
+  await ok("a computer that has not seen a pin made on the website cannot push over it", async () => {
+    const conv = SYNC_KINDS.find((x) => x.kind === "conversation")!;
+    // Made a minute ago: the test database's clock counts whole milliseconds, so a pin in the
+    // same millisecond as the row's making would leave its stamp unchanged.
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_pin', ${U}, 'Trip', now() - interval '1 minute')`;
+    const seen = String((await c.query<{ s: string }>(`SELECT ${stampSql(conv)} AS s FROM buzzy_sessions t WHERE t.id = 'sess_pin'`))[0]!.s);
+    await patchSession(c, { id: "sess_pin", userId: U, pinned: true });
+    const r = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_pin"], local: '["sess_pin"]', values: { title: "Trip", pinned_at: null, title_custom: false, summary_messages: 0 }, base: seen }]);
+    truthy(Array.isArray(r) && r[0]!.ok === false && r[0]!.code === "cloud_changed", JSON.stringify(r));
+    eq((await c`SELECT pinned_at IS NOT NULL AS pinned FROM buzzy_sessions WHERE id = 'sess_pin'`)[0], { pinned: true }, "the website's pin stays");
+  });
+  await ok("a computer that has not seen the summariser's new title cannot push the old one over it", async () => {
+    const conv = SYNC_KINDS.find((x) => x.kind === "conversation")!;
+    await c`INSERT INTO buzzy_sessions (id, user_id, title, updated_at) VALUES ('sess_auto', ${U}, 'New session', now() - interval '1 minute')`;
+    await c`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${U}, 'sess_auto', 'user', 'Plan the bake sale')`;
+    const seen = String((await c.query<{ s: string }>(`SELECT ${stampSql(conv)} AS s FROM buzzy_sessions t WHERE t.id = 'sess_auto'`))[0]!.s);
+    await summarizeWith(c, "sess_auto", U, { title: "Bake sale plan", summary: "Planning the school bake sale.", category: "plans" });
+    const r = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_auto"], local: '["sess_auto"]', values: { title: "New session", summary_messages: 0 }, base: seen }]);
+    truthy(Array.isArray(r) && r[0]!.ok === false && r[0]!.code === "cloud_changed", JSON.stringify(r));
+    eq((await c`SELECT title, title_custom FROM buzzy_sessions WHERE id = 'sess_auto'`)[0], { title: "Bake sale plan", title_custom: false }, "the summariser's title stays, still automatic");
+  });
+  await ok("a title a computer from before typed titles changes is kept as typed; one it leaves alone stays automatic", async () => {
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_old', ${U}, 'Notes'), ('sess_same', ${U}, 'Errands')`;
+    const r = await receiveRows(c, dev, [
+      { kind: "conversation", key: ["sess_old"], local: '["sess_old"]', values: { title: "Wedding speech", summary_messages: 0 }, base: null },
+      { kind: "conversation", key: ["sess_same"], local: '["sess_same"]', values: { title: "Errands", summary_messages: 0 }, base: null },
+    ], true);
+    truthy(Array.isArray(r) && r.every((x) => x.ok), JSON.stringify(r));
+    eq(await c`SELECT id, title, title_custom FROM buzzy_sessions WHERE id IN ('sess_old', 'sess_same') ORDER BY id`,
+      [{ id: "sess_old", title: "Wedding speech", title_custom: true }, { id: "sess_same", title: "Errands", title_custom: false }]);
+  });
+  await ok("a conversation a computer from before typed titles makes keeps its own name as typed; an unnamed one stays automatic", async () => {
+    const r = await receiveRows(c, dev, [
+      { kind: "conversation", key: ["sess_oldnew"], local: '["sess_oldnew"]', values: { title: "Wedding toast", summary_messages: 0 }, base: null },
+      { kind: "conversation", key: ["sess_oldblank"], local: '["sess_oldblank"]', values: { title: "New session", summary_messages: 0 }, base: null },
+    ]);
+    truthy(Array.isArray(r) && r.every((x) => x.ok), JSON.stringify(r));
+    eq(await c`SELECT id, title, title_custom FROM buzzy_sessions WHERE id IN ('sess_oldnew', 'sess_oldblank') ORDER BY id`,
+      [{ id: "sess_oldblank", title: "New session", title_custom: false }, { id: "sess_oldnew", title: "Wedding toast", title_custom: true }]);
   });
   await ok("unknown kinds and unknown columns are refused or ignored", async () => {
     const r = await receiveRows(c, dev, [{ kind: "buzzy_user_ai_keys", key: ["x"], local: "x", values: {}, base: null }]);

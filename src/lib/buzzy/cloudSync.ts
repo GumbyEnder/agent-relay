@@ -149,10 +149,31 @@ export interface SyncKind {
   where?: string;
   /** The columns whose change here means the person changed it here (default: all). */
   edits?: string[];
+  /**
+   * More of the person's own changes, added after computers had already brought rows down: in a
+   * row's hash only while they hold something (not null, not false), so a hash taken before they
+   * existed still matches a row that has none (pins did not turn every conversation that came
+   * down before them into "changed here").
+   */
+  laterEdits?: string[];
   /** Columns that become the later of the two values rather than the cloud's. */
   latest?: string[];
   /** Columns this computer keeps as its own once the row is here (where an agent sits in the list). */
   keepHere?: string[];
+  /**
+   * A time column moved by changes that are not activity (a pin, the summariser). A push that
+   * brings no activity keeps the cloud's activity time and moves this instead, so a conversation
+   * only pinned or summarised does not jump to the top of the list on other computers.
+   */
+  quietAt?: string;
+  /**
+   * Columns only BeeZilla itself writes (the summariser's), never the person: not in the row's
+   * hash, so a change to them here is found by its time instead (autoAt), and a change to them in
+   * the cloud is taken without asking even when the person changed something else here.
+   */
+  auto?: string[];
+  /** When the auto columns were last written. */
+  autoAt?: string;
   /** Never changed once made: a row in the map is done. */
   appendOnly?: boolean;
   /** The key the cloud and this computer share by meaning rather than number (memory's key). */
@@ -235,10 +256,18 @@ export const SYNC_KINDS: readonly SyncKind[] = [
   },
   {
     kind: "conversation", noun: "conversation", table: "buzzy_sessions", pk: ["id"], key: ["id"], owned: true,
-    stamp: "t.updated_at",
-    columns: ["job_id", "title", "summary", "company_id", "summary_at", "summary_messages", "agent_id", ...TS],
-    times: ["summary_at", ...TS], edits: ["title", "job_id", "company_id", "agent_id"], latest: ["updated_at"],
-    refs: { agent_id: "agent" },
+    // A pin, and the summariser's title, summary and category, are not activity (they leave
+    // updated_at alone) but are changes the other side must see, so meta_changed_at counts too.
+    // GREATEST skips its NULL, so a conversation that never had one keeps exactly the stamp it
+    // had before migration 0093.
+    stamp: "GREATEST(t.updated_at, t.meta_changed_at)",
+    // A typed title stays typed wherever it goes (title_custom travels with its title, so the
+    // summariser on the other side leaves it alone); the category is the summariser's, like the
+    // summary; a pin is the person's own (migration 0093).
+    columns: ["job_id", "title", "summary", "company_id", "summary_at", "summary_messages", "agent_id", "title_custom", "pinned_at", "category", ...TS],
+    times: ["summary_at", "pinned_at", ...TS], edits: ["title", "job_id", "company_id", "agent_id"], laterEdits: ["pinned_at"],
+    latest: ["updated_at"], refs: { agent_id: "agent" },
+    quietAt: "meta_changed_at", auto: ["summary", "summary_at", "summary_messages", "category"], autoAt: "summary_at",
   },
   {
     kind: "message", noun: "message", table: "buzzy_chat_messages", pk: ["id"], key: ["id"], serial: true, owned: true,
@@ -375,6 +404,14 @@ export function rowHash(k: SyncKind, row: Row): string {
   const picked: Record<string, unknown> = {};
   for (const c of cols) {
     let v = row[c];
+    if (k.json?.includes(c)) v = jsonOf(v);
+    if (k.times?.includes(c)) v = isoOf(v);
+    picked[c] = v;
+  }
+  // Only while they hold something: a hash taken before these columns existed stays the same.
+  for (const c of k.laterEdits ?? []) {
+    let v = row[c];
+    if (v === undefined || v === null || v === false) continue;
     if (k.json?.includes(c)) v = jsonOf(v);
     if (k.times?.includes(c)) v = isoOf(v);
     picked[c] = v;

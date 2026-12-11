@@ -91,6 +91,19 @@
   // first paint; the markup must be honest on its own. JS then lengthens the
   // wording to the longest that fits and re-picks on resize.
   var PLACEHOLDER_SHRINKS = ["Search your work or a web address", "Search your work or a link", "Search your work", "Search"];
+  // With a place chosen the box names it ("Search memory"): searching still covers everything,
+  // and the wording only says where the results come from first (owner, 2026-12-08: "it should
+  // say search history, search library, search inspiration"). Each list is longest-first and
+  // ends in one word, so the same measured chooser can always fit it.
+  var TAB_PLACEHOLDERS = {
+    history: ["Search history", "History"],
+    library: ["Search library", "Library"],
+    inspiration: ["Search inspiration", "Inspiration"],
+    memory: ["Search memory", "Memory"],
+    experts: ["Search experts", "Experts"],
+    recipes: ["Search recipes", "Recipes"],
+  };
+  var repickPlaceholder = function () {};
   (function () {
     if (!input) return;
     var long = input.getAttribute("data-placeholder-full") || input.getAttribute("placeholder") || PLACEHOLDER_SHRINKS[0];
@@ -112,9 +125,14 @@
       var ctx = canvas.getContext && canvas.getContext("2d");
       if (!ctx) return;
       ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-      var chosen = all[all.length - 1];
-      for (var i = 0; i < all.length; i++) {
-        if (ctx.measureText(all[i]).width <= room) { chosen = all[i]; break; }
+      // The tab chosen (current is set once the tabs below exist) names its own wording; with
+      // none chosen the long sentence and its shrinks apply, as before.
+      var words = (current && TAB_PLACEHOLDERS[current]) || all;
+      // Lockdown hides Inspiration, so its box must not promise to search it.
+      if (current === "inspiration" && window.bzPrivacy && window.bzPrivacy() === "lockdown") words = all;
+      var chosen = words[words.length - 1];
+      for (var i = 0; i < words.length; i++) {
+        if (ctx.measureText(words[i]).width <= room) { chosen = words[i]; break; }
       }
       if (input.placeholder !== chosen) input.placeholder = chosen;
       input.style.textOverflow = "ellipsis";
@@ -126,6 +144,8 @@
     // A webfont that lands after first paint measures wider than it renders, so
     // re-pick once the fonts are ready rather than keeping the too-short word.
     if (document.fonts && document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(soon);
+    // select() calls this when the tab changes: no wait, the room is already known.
+    repickPlaceholder = pick;
     pick();
   })();
   var results = $("bzResults");
@@ -137,27 +157,97 @@
   var pane = $("bzPane");
   var recent = $("recentBelow");
 
-  // ── Icons: one glyph per kind, in the reference's colours ─────────────
-  var ICON = {
-    word: '<span class="bz-ico bz-ico-word" aria-hidden="true">W</span>',
-    sheet: '<span class="bz-ico bz-ico-sheet" aria-hidden="true">E</span>',
-    slides: '<span class="bz-ico bz-ico-slides" aria-hidden="true">P</span>',
-    pdf: '<span class="bz-ico bz-ico-pdf" aria-hidden="true">PDF</span>',
-    image: '<span class="bz-ico bz-ico-image" aria-hidden="true">&#9638;</span>',
-    track: '<span class="bz-ico bz-ico-track" aria-hidden="true">&#9835;</span>',
-    model: '<span class="bz-ico bz-ico-model" aria-hidden="true">&#9671;</span>',
-    file: '<span class="bz-ico bz-ico-file" aria-hidden="true">&#128206;</span>',
-    work: '<span class="bz-ico bz-ico-work" aria-hidden="true">&#9673;</span>',
-    chat: '<span class="bz-ico bz-ico-chat" aria-hidden="true">&#8230;</span>',
-    skill: '<svg class="bz-ico bz-ico-skill" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2l1.8 5.2L16 9l-5.2 1.8L9 16l-1.8-5.2L2 9l5.2-1.8zM18 12l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/></svg>',
-    recipe: '<span class="bz-ico bz-ico-recipe" aria-hidden="true"><i></i><i></i><i></i></span>',
-    web: '<span class="bz-ico bz-ico-web" aria-hidden="true">&#8599;</span>',
+  // ── Icons: one small hexagon per kind of result ───────────────────────
+  // Every icon is the same regular pointy-top hexagon (the theme's shape) holding one simple
+  // line glyph, tinted by the place the result belongs to (colours match the Memory explorer's
+  // branches). No letters or text inside: the interface gets translated, and the row's type
+  // word is the label. All drawn by iconSvg() so they cannot drift apart.
+  var HEX_POINTS = "12,1 21.526,6.5 21.526,17.5 12,23 2.474,17.5 2.474,6.5";
+  var PAGE = '<path d="M8.8 7.4H13.2L15.6 9.8V16.6H8.8Z"/><path d="M13.2 7.4V9.8H15.6"/>';
+  var GLYPH = {
+    chat: '<path d="M8.2 12A4.4 4.4 0 1 1 9.5 15.1"/><path d="M6.6 10.6L8.2 12.4L9.8 10.6"/><path d="M12.6 9.6V12L14.4 13.4"/>',
+    word: PAGE + '<path d="M10.6 12.4H13.8M10.6 14.5H13.8"/>',
+    sheet: PAGE + '<path d="M8.8 12.3H15.6M8.8 14.5H15.6M12.2 12.3V16.6"/>',
+    slides: '<path d="M8 8.2H16V13.4H8Z"/><path d="M12 13.4V16M10 16H14"/>',
+    pdf: PAGE,
+    file: PAGE,
+    work: '<path d="M7.8 10H16.2V16H7.8Z"/><path d="M10.6 10V8.4H13.4V10"/><path d="M7.8 12.8H16.2"/>',
+    image: '<rect x="7.4" y="8.2" width="9.2" height="7.6" rx="1.2"/><path d="M7.8 15L10.8 11.8L12.8 13.8L14.1 12.5L16.2 14.8"/><circle cx="14.2" cy="10.4" r="0.9"/>',
+    track: '<path d="M10 15.2V8.6L15.6 7.6V14.2"/><ellipse class="bz-ico-fill" cx="8.9" cy="15.3" rx="1.5" ry="1.2"/><ellipse class="bz-ico-fill" cx="14.5" cy="14.3" rx="1.5" ry="1.2"/>',
+    model: '<path d="M7.8 11.2H13.6V16.6H7.8Z"/><path d="M7.8 11.2L10 8.6H15.8L13.6 11.2"/><path d="M15.8 8.6V14L13.6 16.6"/>',
+    // The brain: the outline of Lucide's "brain" icon (ISC licence; the app already ships
+    // lucide-react), scaled to 64% about the centre so it sits inside the hexagon.
+    memory: '<path d="M12 7.52A1.92 1.92 0 1 0 8.162 7.6A2.56 2.56 0 0 0 6.545 11.293A2.56 2.56 0 0 0 6.901 15.509A2.56 2.56 0 1 0 12 15.84Z"/><path d="M12 7.52A1.92 1.92 0 1 1 15.838 7.6A2.56 2.56 0 0 1 17.455 11.293A2.56 2.56 0 0 1 17.099 15.509A2.56 2.56 0 1 1 12 15.84Z"/><path d="M13.92 12.64A2.88 2.88 0 0 1 12 10.08A2.88 2.88 0 0 1 10.08 12.64"/>',
+    skill: '<circle cx="12" cy="9.8" r="2.4"/><path d="M7.8 16.6C8.2 14 9.9 12.9 12 12.9C14.1 12.9 15.8 14 16.2 16.6"/>',
+    recipe: '<circle class="bz-ico-fill" cx="8.6" cy="9" r="0.8"/><circle class="bz-ico-fill" cx="8.6" cy="12" r="0.8"/><circle class="bz-ico-fill" cx="8.6" cy="15" r="0.8"/><path d="M11 9H16M11 12H16M11 15H16"/>',
+    web: '<circle cx="12" cy="12" r="4.8"/><ellipse cx="12" cy="12" rx="2.1" ry="4.8"/><path d="M7.2 12H16.8"/>',
   };
+  // Which place each kind belongs to: its colour (bz-t-<place> in browse.css) and, for the
+  // places that are tabs, which results lead when that tab is open.
+  var ICON_TAB = {
+    chat: "history",
+    word: "library", sheet: "library", slides: "library", pdf: "library", file: "library", work: "library",
+    image: "inspiration", track: "inspiration", model: "inspiration",
+    memory: "memory", skill: "experts", recipe: "recipes", web: "web",
+  };
+  function iconSvg(kind) {
+    var k = GLYPH[kind] ? kind : "file";
+    return '<svg class="bz-ico bz-t-' + ICON_TAB[k] + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<polygon class="bz-ico-frame" points="' + HEX_POINTS + '"/><g class="bz-ico-glyph">' + GLYPH[k] + "</g></svg>";
+  }
+
+  // ── Memory results: the brain's own notes and folders ──────────────────
+  // GET /api/buzzy/brain is the one brain.js reads. Fetched once and kept ~60 s; a search typed
+  // while it is still on its way waits on the same request instead of starting another.
+  var brainCache = { at: 0, p: null };
+  function brain() {
+    if (brainCache.p && Date.now() - brainCache.at < 60000) return brainCache.p;
+    brainCache.at = Date.now();
+    brainCache.p = getJSON("/api/buzzy/brain").then(function (j) {
+      if (!j) brainCache.p = null; // a failure is not worth remembering
+      return j;
+    });
+    return brainCache.p;
+  }
+  // Every word must appear (any order, any case); notes by title, sub line or body, folders by label.
+  function brainFor(ql) {
+    var words = ql.split(/\s+/).filter(Boolean);
+    function hit(text) {
+      var t = String(text || "").toLowerCase();
+      return words.length > 0 && words.every(function (w) { return t.indexOf(w) >= 0; });
+    }
+    if (ql.length < 2) return Promise.resolve([]);
+    return brain().then(function (b) {
+      if (!b) return [];
+      var folders = Array.isArray(b.folders) ? b.folders : [];
+      var label = {};
+      folders.forEach(function (f) { label[f.path] = f.label; });
+      var notes = (Array.isArray(b.items) ? b.items : []).filter(function (it) {
+        return it && it.kind === "memory" && (hit(it.title) || hit(it.sub) || hit(it.body));
+      }).map(function (it) {
+        return { group: "memory", icon: "memory", title: it.title || "Memory", type: "Memory", sub: label[it.path] || "", noDrag: true,
+          memory: { path: it.path, id: it.id } };
+      });
+      var places = folders.filter(function (f) { return hit(f.label); }).map(function (f) {
+        return { group: "memory", icon: "memory", title: f.label, type: "Memory", sub: "Folder", noDrag: true, memory: { path: f.path, id: null } };
+      });
+      // Up to 6 in all; notes first, folders keep a couple of places so a folder name still finds its folder.
+      var out = notes.slice(0, 4).concat(places.slice(0, 2));
+      var more = notes.slice(4).concat(places.slice(2));
+      return out.concat(more.slice(0, 6 - out.length));
+    });
+  }
+  // Open it in the Memory tab, at that folder, with the note lit.
+  function showMemory(m) {
+    var A = window.BeeZillaAgents, B = window.BeeZillaBrain;
+    if (A && A.showFolder) { if (m.id) A.showFolder(m.path, m.id); else A.showFolder(m.path); return; }
+    if (B && B.show) { if (m.id) B.show(m.path, m.id); else B.show(m.path); }
+  }
 
   function fileKind(name, type) {
     var n = String(name || "").toLowerCase(), t = String(type || "").toLowerCase();
-    if (/^image\//.test(t) || /\.(png|jpe?g|gif|webp|svg)$/.test(n)) return { icon: "image", label: "Image" };
-    if (/^audio\//.test(t) || /\.(mp3|wav|m4a|ogg)$/.test(n)) return { icon: "track", label: "Track" };
+    if (/^image\//.test(t) || /\.(png|jpe?g|gif|webp|svg)$/.test(n)) return { icon: "image", label: "Picture" };
+    if (/^audio\//.test(t) || /\.(mp3|wav|m4a|ogg)$/.test(n)) return { icon: "track", label: "Music" };
     if (/\.(glb|gltf|obj|usdz)$/.test(n) || /model\//.test(t)) return { icon: "model", label: "3D model" };
     if (/\.(xlsx?|csv)$/.test(n) || /sheet|csv/.test(t)) return { icon: "sheet", label: "Spreadsheet" };
     if (/\.(pptx?|key)$/.test(n) || /presentation/.test(t)) return { icon: "slides", label: "Presentation" };
@@ -165,6 +255,9 @@
     if (/\.(docx?|md|txt|rtf)$/.test(n) || /word|text\//.test(t)) return { icon: "word", label: "Document" };
     return { icon: "file", label: "File" };
   }
+  // The type word shown under every title, so colour and shape are never the only cue. Things
+  // that live in the Library say so.
+  function kindWord(k) { return ICON_TAB[k.icon] === "library" ? k.label + " · Library" : k.label; }
   function docKind(type) {
     var t = String(type || "").toLowerCase();
     if (/sheet|csv|budget|spreadsheet/.test(t)) return { icon: "sheet", label: "Spreadsheet" };
@@ -241,7 +334,10 @@
 
   // ── Search ─────────────────────────────────────────────────────────────
   var items = [];
-  var filter = store("bz.search.filter") || "all";
+  // Every search starts on All: by default it covers everything (owner, 2026-12-08). A chip
+  // narrows only the search in front of you; closing or clearing the search puts it back on All,
+  // and it is not remembered for the next visit.
+  var filter = "all";
   var seq = 0;
 
   function contains(hay, q) { return String(hay || "").toLowerCase().indexOf(q) >= 0; }
@@ -250,20 +346,21 @@
     var my = ++seq;
     var url = asUrl(q);
     var ql = q.toLowerCase();
-    var webItem = url ? [{ group: "all", icon: "web", title: "Open " + url.replace(/^https?:\/\//, "").replace(/\/$/, ""), type: "Web page · read it here", reader: url }] : [];
+    var webItem = url ? [{ group: "all", icon: "web", title: "Open " + url.replace(/^https?:\/\//, "").replace(/\/$/, ""), type: "Web · read it here", reader: url }] : [];
     if (q.length < 2) { show(webItem, q); return; }
     Promise.all([
       getJSON("/api/buzzy/search?q=" + encodeURIComponent(q)),
       files(),
       recipes(),
       boardRecipes(),
+      brainFor(ql),
     ]).then(function (r) {
       if (my !== seq) return; // a newer keystroke won
       var s = r[0] || {};
       var list = webItem.slice();
       (s.documents || []).forEach(function (d) {
         var k = docKind(d.type);
-        list.push({ group: "documents", icon: k.icon, title: d.title || "Untitled document", type: k.label,
+        list.push({ group: "documents", icon: k.icon, title: d.title || "Untitled document", type: kindWord(k),
           sub: d.snippet || "", href: "/buzzy/library?job=" + encodeURIComponent(d.job_id || d.jobId || d.id) });
       });
       // Saved pictures, music, 3D and files, found by their search words (45+ per file,
@@ -273,36 +370,37 @@
         seenAsset[a.id] = 1;
         var media = a.kind === "picture" ? "pictures" : a.kind === "music" ? "music" : a.kind === "3d" ? "models" : "documents";
         var k = fileKind(a.filename, a.contentType);
-        list.push({ group: media, media: a.kind, icon: k.icon, title: a.description || a.filename || "File", type: k.label,
+        list.push({ group: media, media: a.kind, icon: k.icon, title: a.description || a.filename || "File", type: kindWord(k),
           sub: a.description ? a.filename : "", href: a.url, url: a.url, contentType: a.contentType, name: a.filename, external: true });
       });
       (r[1] || []).filter(function (f) { return !seenAsset[f.id] && contains(f.filename || f.rel_path, ql); }).slice(0, 12).forEach(function (f) {
         var k = fileKind(f.filename || f.rel_path, f.content_type);
         var media = /^image\//.test(f.content_type || "") ? "pictures" : /^audio\//.test(f.content_type || "") ? "music" : /gltf|glb/.test(f.content_type || "") ? "models" : "documents";
         list.push({ group: media, media: media === "pictures" ? "picture" : media === "music" ? "music" : media === "models" ? "3d" : "", icon: k.icon,
-          title: f.filename || f.rel_path || "File", type: k.label, sub: f.job_title ? "In " + f.job_title : "",
+          title: f.filename || f.rel_path || "File", type: kindWord(k), sub: f.job_title ? "In " + f.job_title : "",
           href: "/api/buzzy/assets/" + encodeURIComponent(f.id), url: "/api/buzzy/assets/" + encodeURIComponent(f.id),
           contentType: f.content_type, name: f.filename, external: true });
       });
       (s.jobs || []).forEach(function (j) {
-        list.push({ group: "documents", icon: "work", title: j.title || "Untitled work", type: "Work",
+        list.push({ group: "documents", icon: "work", title: j.title || "Untitled work", type: "Work · Library",
           sub: [j.companyName, j.status].filter(Boolean).join(" · "), href: "/buzzy/project?job=" + encodeURIComponent(j.id) });
       });
       (s.sessions || []).forEach(function (c) {
-        list.push({ group: "documents", icon: "chat", title: c.title || "Untitled chat", type: "Chat",
+        list.push({ group: "history", icon: "chat", title: c.title || "Untitled chat", type: "History",
           sub: c.companyName || "", session: c });
       });
       skills().filter(function (x) { return contains(x.skill, ql) || contains(x.expert.name, ql); }).slice(0, 12).forEach(function (x) {
-        list.push({ group: "skills", icon: "skill", title: x.skill, type: "Skill · " + x.expert.name,
+        list.push({ group: "skills", icon: "skill", title: x.skill, type: "Expert · " + x.expert.name,
           prompt: "I need help with " + x.skill.charAt(0).toLowerCase() + x.skill.slice(1) });
       });
       (r[3] || []).filter(function (rc) { return contains(rc.name, ql) || contains(rc.instructions, ql); }).slice(0, 12).forEach(function (rc) {
-        list.push({ group: "recipes", icon: "recipe", title: rc.name, type: "Your recipe", sub: "From your Idea Board", boardRecipe: rc });
+        list.push({ group: "recipes", icon: "recipe", title: rc.name, type: "Recipe", sub: "From your Idea Board", boardRecipe: rc });
       });
       (r[2] || []).filter(function (rc) { return contains(rc.name, ql) || contains(rc.outcome, ql); }).slice(0, 12).forEach(function (rc) {
         list.push({ group: "recipes", icon: "recipe", title: rc.name || rc.id, type: "Recipe",
           sub: rc.outcome || "", href: "/buzzy/recipes#" + encodeURIComponent(rc.id) });
       });
+      (r[4] || []).forEach(function (m) { list.push(m); });
       show(list, q);
     });
   }
@@ -317,9 +415,23 @@
     if (!visible.length) {
       grid.innerHTML = '<p class="bz-results-empty">' + (q.length < 2
         ? "Keep typing — two letters or more."
-        : "Nothing of yours matches “" + esc(q) + "”" + (filter === "all" ? "." : " in " + ({ pictures: "pictures", music: "music", models: "3D", documents: "documents", skills: "skills", recipes: "recipes" }[filter] || filter) + ".")) + "</p>";
+        : "Nothing of yours matches “" + esc(q) + "”" + (filter === "all" ? "." : " in " + ({ history: "history", memory: "memory", pictures: "pictures", music: "music", models: "3D", documents: "documents", skills: "experts", recipes: "recipes" }[filter] || filter) + ".")) + "</p>";
       return;
     }
+    // The place you are on speaks first: its results lead, everything else follows in the
+    // order it had. With no place chosen the order is as it always was.
+    var first = current && TAB_PLACEHOLDERS[current] ? visible.filter(function (it) { return ICON_TAB[it.icon] === current; }) : [];
+    var parts = first.length ? [first, visible.filter(function (it) { return first.indexOf(it) < 0; })] : [visible];
+    var html = parts.map(function (part) { return resultsHtml(part, list); }).join("");
+    grid.innerHTML = html;
+    // Music always shows its sound.
+    grid.querySelectorAll("[data-wave]").forEach(function (slot) {
+      var it = list[Number(slot.getAttribute("data-wave"))];
+      if (it && window.BeeZillaWave) slot.appendChild(window.BeeZillaWave.player(it.url, { title: it.title }));
+    });
+  }
+
+  function resultsHtml(visible, list) {
     var pics = visible.filter(function (it) { return it.media === "picture"; });
     var tracks = visible.filter(function (it) { return it.media === "music"; });
     var rest = visible.filter(function (it) { return it.media !== "picture" && it.media !== "music"; });
@@ -327,15 +439,18 @@
     if (pics.length) {
       html += '<div class="bz-media-row">' + pics.map(function (it) {
         var i = list.indexOf(it);
+        // A picture carries its type icon too, in the tile's top-left corner.
         return '<a class="bz-hit-img" draggable="true" data-i="' + i + '" href="' + esc(it.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(it.title) + '">' +
-          '<img src="' + esc(it.url) + '" alt="' + esc(it.title) + '" loading="lazy" draggable="false" />' +
+          '<img src="' + esc(it.url) + '" alt="' + esc(it.title) + '" loading="lazy" draggable="false" />' + iconSvg("image") +
           '<span class="bz-hit-cap">' + esc(it.title) + "</span>" +
           '<span class="bz-hit-tools"><button type="button" data-board="' + i + '">Add to board</button></span></a>';
       }).join("") + "</div>";
     }
     tracks.forEach(function (it) {
       var i = list.indexOf(it);
-      html += '<div class="bz-hit-track" draggable="true" data-i="' + i + '"><span class="bz-hit-title">' + esc(it.title) + "</span>" +
+      // A track carries its type icon too, like every other result.
+      html += '<div class="bz-hit-track" draggable="true" data-i="' + i + '"><span class="bz-hit-head">' + iconSvg("track") +
+        '<span class="bz-hit-title">' + esc(it.title) + "</span></span>" +
         '<span class="bz-hit-wave" data-wave="' + i + '"></span>' +
         '<span class="bz-hit-tools"><button type="button" data-board="' + i + '">Add to board</button>' +
         '<a href="' + esc(it.url) + '" download>Download</a></span></div>';
@@ -346,23 +461,19 @@
       var attrs = it.href
         ? ' href="' + esc(it.href) + '"' + (it.external ? ' target="_blank" rel="noopener noreferrer"' : "")
         : ' type="button"';
-      return "<" + tag + ' class="bz-result" draggable="true" data-i="' + i + '"' + attrs + ">" +
-        (ICON[it.icon] || ICON.file) +
-        '<span class="bz-result-text"><span class="bz-result-title">' + esc(it.title) + "</span>" +
+      return "<" + tag + ' class="bz-result"' + (it.noDrag ? "" : ' draggable="true"') + ' data-i="' + i + '"' + attrs + ">" +
+        iconSvg(it.icon) +
+        // A title such as "Remembered:favourite flower" may wrap after its colon, not be cut mid-word.
+        '<span class="bz-result-text"><span class="bz-result-title">' + esc(it.title).replace(/:(?=\S)/g, ":<wbr>") + "</span>" +
         '<span class="bz-result-type">' + esc(it.type) + (it.sub ? " · " + esc(it.sub) : "") + "</span></span></" + tag + ">";
     }).join("");
-    grid.innerHTML = html;
-    // Music always shows its sound.
-    grid.querySelectorAll("[data-wave]").forEach(function (slot) {
-      var it = list[Number(slot.getAttribute("data-wave"))];
-      if (it && window.BeeZillaWave) slot.appendChild(window.BeeZillaWave.player(it.url, { title: it.title }));
-    });
+    return html;
   }
 
   // A result as a whiteboard card (drag it onto the board, or press Add to board).
   function asCard(it) {
     var kind = it.media === "picture" ? "image" : it.media === "music" ? "track" : it.media === "3d" ? "model" :
-      it.group === "skills" ? "skill" : it.icon === "word" ? "document" : it.icon === "sheet" ? "sheet" : it.icon === "pdf" ? "pdf" : "file";
+      it.group === "memory" ? "note" : it.group === "skills" ? "skill" : it.icon === "word" ? "document" : it.icon === "sheet" ? "sheet" : it.icon === "pdf" ? "pdf" : "file";
     return { kind: kind, title: it.name || it.title, url: it.url || (it.href && !/^\/buzzy\//.test(it.href) ? it.href : "") || it.href || "",
       contentType: it.contentType || "", body: it.group === "skills" ? (it.prompt || "") : "" };
   }
@@ -376,7 +487,7 @@
   });
 
   function paintChips() {
-    var counts = { all: items.length, pictures: 0, music: 0, models: 0, documents: 0, skills: 0, recipes: 0 };
+    var counts = { all: items.length, history: 0, memory: 0, pictures: 0, music: 0, models: 0, documents: 0, skills: 0, recipes: 0 };
     items.forEach(function (it) { if (counts[it.group] != null && it.group !== "all") counts[it.group]++; });
     results.querySelectorAll(".bz-chips [data-f]").forEach(function (b) {
       var f = b.getAttribute("data-f");
@@ -389,7 +500,10 @@
   }
 
   function closeSearch() {
+    // A search still waiting on the typing pause must not reopen the results after this.
+    clearTimeout(timer);
     seq++;
+    filter = "all";
     input.value = "";
     results.classList.add("hidden");
     var rd = document.getElementById("bzReader");
@@ -414,10 +528,25 @@
     }
   });
   $("bzResultsClose").addEventListener("click", function () { closeSearch(); input.focus(); });
+  // Conversations and memory have their own groups now; the page ships chips for the older ones, so
+  // the two new ones are added here (History after All, Memory after Documents).
+  (function () {
+    var row = results.querySelector(".bz-chips");
+    if (!row) return;
+    function chip(f, label, after) {
+      if (row.querySelector('[data-f="' + f + '"]')) return;
+      var b = document.createElement("button");
+      b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("data-f", f); b.setAttribute("aria-selected", "false");
+      b.innerHTML = label + ' <span class="bz-chip-n"></span>';
+      var at = row.querySelector('[data-f="' + after + '"]');
+      row.insertBefore(b, at ? at.nextSibling : null);
+    }
+    chip("history", "History", "all");
+    chip("memory", "Memory", "documents");
+  })();
   results.querySelectorAll(".bz-chips [data-f]").forEach(function (b) {
     b.addEventListener("click", function () {
       filter = b.getAttribute("data-f");
-      store("bz.search.filter", filter);
       show(items, input.value.trim());
     });
   });
@@ -435,6 +564,7 @@
     var it = items[Number(el.getAttribute("data-i"))];
     if (!it) return;
     if (it.reader) { e.preventDefault(); openReader(it.reader); return; }
+    if (it.memory) { e.preventDefault(); closeSearch(); showMemory(it.memory); return; }
     if (it.session && window.bzOpenSession) { e.preventDefault(); closeSearch(); window.bzOpenSession(it.session); return; }
     if (it.prompt && window.bzPrompt) { e.preventDefault(); closeSearch(); window.bzPrompt(it.prompt); return; }
     if (it.boardRecipe && window.bzPutRecipeOnBoard) { e.preventDefault(); closeSearch(); window.bzPutRecipeOnBoard(it.boardRecipe); return; }
@@ -562,8 +692,6 @@
   // ── Tabs: Inspiration · Library · Memory · Experts ─────────────────────
   var current = null;
   var mounted = null;
-  // History shows everything again once, after "Show everything" (the next look filters again).
-  var historyAll = false;
 
   function parkRecent() {
     // Recent work belongs to Library; elsewhere it waits, hidden, in Talk's own page
@@ -617,6 +745,315 @@
     if (current === "scheduled" && onTalk()) select("scheduled");
   });
 
+  // ── History: one bot's conversations ───────────────────────────────────
+  var hist = null; // the History tab's state while it is on screen
+
+  // Run cb(BeeZillaAgents) once agents.js is loaded (nav.js adds it asynchronously).
+  function waitForAgents(cb) {
+    var tries = 0;
+    (function poll() {
+      if (window.BeeZillaAgents && window.BeeZillaAgents.ready) { cb(window.BeeZillaAgents); return; }
+      if (tries++ < 80) setTimeout(poll, 250);
+    })();
+  }
+  // The bot Talk is using now: an agent id, or "bzilla" for BeeZilla itself.
+  function histFocusId() {
+    var A = window.BeeZillaAgents;
+    var f = A && A.focus ? A.focus() : null;
+    return f && f.agent && f.agent.id ? f.agent.id : "bzilla";
+  }
+  function histBots(h) {
+    var A = window.BeeZillaAgents;
+    return [h.bz].concat(A && A.list ? A.list() : []);
+  }
+  function histBot(h, id) {
+    return histBots(h).filter(function (b) { return b.id === id; })[0] || h.bz;
+  }
+  function safeColour(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || "")) ? c : "#FFC107"; }
+  // 34 px is the largest face that sits wholly inside the 50 px inner hexagon: at 40 px the
+  // hexagon's slanted top cut BeeZilla's antennae and Bunny's ears (measured per picture).
+  var BOT_PIC = 34;
+  function botPic(bot) {
+    var A = window.BeeZillaAgents;
+    if (A && A.pic) { try { var p = A.pic(bot, BOT_PIC); if (p) return p; } catch { /* fall through to the plain picture */ } }
+    var holder = document.createElement("span");
+    holder.className = "bz-hist-fallback";
+    if (bot.image) {
+      var img = document.createElement("img");
+      img.src = bot.image;
+      img.alt = "";
+      img.width = BOT_PIC; img.height = BOT_PIC;
+      img.style.objectFit = "contain";
+      holder.appendChild(img);
+    } else {
+      // No picture yet: the first letter of the name, so the button is never empty.
+      holder.textContent = String(bot.name || "?").charAt(0).toUpperCase();
+    }
+    return holder;
+  }
+
+  // The row of bots, like the left strip: the chosen one in colour and ringed, the rest greyed.
+  function paintHistBots(h) {
+    var row = h.botsEl;
+    var hadFocus = row.contains(document.activeElement) ? document.activeElement.getAttribute("data-bot") : null;
+    row.textContent = "";
+    histBots(h).forEach(function (bot) {
+      var on = bot.id === h.sel;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "bz-hist-bot bz-hex-icon" + (on ? " on" : "");
+      b.setAttribute("data-bot", bot.id);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("aria-label", (bot.name || "Bot") + "’s conversations");
+      b.title = bot.name || "";
+      b.style.setProperty("--c", safeColour(bot.color));
+      var inner = document.createElement("span");
+      inner.className = "bz-hist-bot-in";
+      inner.appendChild(botPic(bot));
+      b.appendChild(inner);
+      row.appendChild(b);
+      if (hadFocus === bot.id) b.focus({ preventScroll: true });
+    });
+    // The name as text, so the row reads without seeing the picture.
+    var who = document.createElement("span");
+    who.className = "bz-hist-who";
+    who.textContent = histBot(h, h.sel).name || "";
+    row.appendChild(who);
+  }
+
+  function setHistBot(h, id) {
+    // The same bot again does nothing once its list is in, but after a failed load it tries again
+    // (the failure text says "press the bot again").
+    if (hist !== h || !id || (id === h.sel && h.loaded && !h.failed)) return;
+    h.sel = id;
+    h.cat = "all"; // switching bot starts from everything
+    paintHistBots(h);
+    loadHist(h);
+  }
+
+  function loadHist(h) {
+    var my = ++h.seq;
+    h.loaded = false;
+    // The last bot's list goes at once: nothing may act on it while this one loads.
+    h.sessions = [];
+    h.categories = [];
+    h.listEl.innerHTML = '<p class="ob-empty">Loading…</p>';
+    h.catsEl.hidden = true;
+    getJSON("/api/buzzy/sessions?agent=" + encodeURIComponent(h.sel)).then(function (j) {
+      if (my !== h.seq || hist !== h) return; // a newer choice won, or the tab was left
+      h.loaded = true;
+      h.failed = !j;
+      h.sessions = (j && Array.isArray(j.sessions)) ? j.sessions : [];
+      h.categories = (j && Array.isArray(j.categories)) ? j.categories : [];
+      paintHistCats(h);
+      paintHistList(h);
+    });
+  }
+
+  // Only the kinds that occur in THIS bot's conversations, in the server's order.
+  function histPresent(h) {
+    return h.categories.filter(function (c) { return h.sessions.some(function (s) { return s.category === c.key; }); });
+  }
+  function histCatLabel(h, key) {
+    var c = h.categories.filter(function (x) { return x.key === key; })[0];
+    return c ? c.label : "";
+  }
+  function paintHistCats(h) {
+    var present = histPresent(h);
+    if (h.cat !== "all" && !present.some(function (c) { return c.key === h.cat; })) h.cat = "all";
+    // The row stays under the bots whenever this bot's conversations have a kind, even just one,
+    // so it is always where you look and the list does not jump as you switch bots.
+    if (!present.length) { h.catsEl.hidden = true; h.catsEl.textContent = ""; h.catsSig = ""; return; }
+    h.catsEl.hidden = false;
+    var oldName = h.catsEl.querySelector(".bz-hist-catname");
+    if (oldName) oldName.remove();
+    var sig = JSON.stringify(present.map(function (c) { return [c.key, c.emoji, c.label]; }));
+    if (sig === h.catsSig && h.catsEl.querySelector("button.bz-hist-cat")) {
+      // Same kinds as before (a press, a pin): only the highlight moves. The keys stay put, so
+      // the pressed one keeps the keyboard focus, and the tooltip a press closed stays closed
+      // instead of popping back up over the bots.
+      Array.prototype.forEach.call(h.catsEl.querySelectorAll("button.bz-hist-cat"), function (b) {
+        var on = b.getAttribute("data-cat") === h.cat;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      paintHistCatName(h);
+      return;
+    }
+    h.catsSig = sig;
+    // Other kinds (another bot): redrawn, and a key that had the keyboard focus keeps it.
+    var hadFocus = h.catsEl.contains(document.activeElement) ? document.activeElement.getAttribute("data-cat") : null;
+    h.catsEl.textContent = "";
+    [{ key: "all", emoji: "", label: "All" }].concat(present).forEach(function (c) {
+      var on = c.key === h.cat;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "bz-hist-cat bz-hex-icon" + (c.key === "all" ? " bz-hist-all" : "") + (on ? " on" : "");
+      b.setAttribute("data-cat", c.key);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("aria-label", c.label);
+      b.title = c.label;
+      var word = null;
+      if (c.key === "all") {
+        word = document.createElement("span");
+        word.className = "bz-hist-all-word";
+        word.textContent = "All";
+        b.appendChild(word);
+      } else b.textContent = c.emoji;
+      h.catsEl.appendChild(b);
+      if (word) fitHexWord(b, word);
+      if (hadFocus === c.key) b.focus({ preventScroll: true });
+    });
+    paintHistCatName(h);
+  }
+  // The chosen kind's name as text, like the bot's name above it: an emoji alone can be read
+  // more than one way, and a tooltip needs a mouse.
+  function paintHistCatName(h) {
+    if (h.cat === "all") return;
+    var name = document.createElement("span");
+    name.className = "bz-hist-catname";
+    name.textContent = histCatLabel(h, h.cat);
+    h.catsEl.appendChild(name);
+  }
+
+  // A word inside a regular hexagon has to fit its middle band. A longer word (the interface
+  // gets translated) first shrinks a little, then the hexagon grows; it stays square, so it
+  // stays regular, and the word is never cut off.
+  function fitHexWord(btn, word) {
+    if (!btn.offsetWidth) return; // not laid out yet (pane hidden): keep the default size
+    var px = 16;
+    while (word.offsetWidth > btn.offsetWidth * 0.7 && px > 12) { px -= 1; btn.style.fontSize = px + "px"; }
+    if (word.offsetWidth > btn.offsetWidth * 0.7) {
+      var side = Math.ceil(word.offsetWidth / 0.7) + "px";
+      btn.style.width = side;
+      btn.style.height = side;
+    }
+  }
+
+  var PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3.5h6l-.9 5.2 3 3.3v1.8H6.9V12l3-3.3zM12 13.8v6.7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function paintHistList(h, note) {
+    var listEl = h.listEl;
+    var name = histBot(h, h.sel).name || "this bot";
+    var shown = h.cat === "all" ? h.sessions : h.sessions.filter(function (s) { return s.category === h.cat; });
+    var html = note ? '<p class="bz-hist-note" role="status" tabindex="-1">' + esc(note) + "</p>" : "";
+    if (h.failed) {
+      listEl.innerHTML = html + '<p class="ob-empty">Your conversations could not be loaded. Check the connection and press the bot again.</p>';
+      return;
+    }
+    if (!shown.length) {
+      var msg = h.cat === "all"
+        ? "No conversations with " + name + " yet. " + (h.sel === "bzilla" ? "Talk to BeeZilla and your conversations collect here." : "Press Talk to " + name + " at the top to start one.")
+        : "No " + histCatLabel(h, h.cat) + " conversations with " + name + " yet.";
+      listEl.innerHTML = html + '<p class="ob-empty">' + esc(msg) + "</p>";
+      return;
+    }
+    listEl.innerHTML = html + shown.slice(0, 60).map(function (c) {
+      var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
+      // Drag a conversation onto the Idea Board: it lands as a note with its gist.
+      var card = { kind: "note", title: String(c.title || "Conversation").slice(0, 120), body: String(c.summary || n || "").slice(0, 600) };
+      // A conversation where bots talked to each other shows their faces (agents.js draws them).
+      var faces = Array.isArray(c.faces) && c.faces.length > 1
+        ? '<span class="ob-faces" data-bz-px="22" data-bz-faces="' + esc(JSON.stringify(c.faces)) + '"></span>'
+        : "";
+      var pinned = !!c.pinned;
+      // The name carries the title, so a screen reader can tell the rows apart; aria-pressed
+      // says whether it is pinned. The tooltip says what a press does.
+      var pinTip = pinned ? "Unpin" : "Pin to the top";
+      var rowTitle = c.title || "Untitled conversation";
+      return '<div class="ob-item ob-drag' + (pinned ? " bz-pinned" : "") + '" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '">' +
+        '<span class="bz-hist-emoji" role="img" aria-label="' + esc(histCatLabel(h, c.category) || "Conversation") + '">' + esc(c.emoji || "💬") + "</span>" +
+        '<div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
+        '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
+        '<div class="ob-item-tools"><button type="button" class="bz-pin" data-pin="' + esc(c.id) + '" aria-pressed="' + pinned +
+        '" aria-label="' + esc("Pin to the top: " + rowTitle) + '" title="' + pinTip + '">' + PIN_SVG + "</button>" +
+        '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button></div></div>';
+    }).join("") +
+      // The list stops at 60 (pinned first, then the most recent); say so, so the rest are not simply gone.
+      (shown.length > 60 ? '<p class="ob-empty">' + (shown.some(function (s) { return s.pinned; })
+        ? "Showing 60: pinned first, then the most recent. Search finds the rest."
+        : "Showing the 60 most recent. Search finds the older ones.") + "</p>" : "");
+    if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
+  }
+
+  function histTime(v) { return typeof v === "number" ? v : (Date.parse(v) || 0); }
+  // Pinned first (newest pin first), then the most recently used: the order the server also uses.
+  function histSort(list) {
+    return list.map(function (s, i) { return { s: s, i: i }; }).sort(function (a, b) {
+      if (!!a.s.pinned !== !!b.s.pinned) return a.s.pinned ? -1 : 1;
+      if (a.s.pinned) return histTime(b.s.pinnedAt) - histTime(a.s.pinnedAt) || a.i - b.i;
+      return histTime(b.s.updatedAt) - histTime(a.s.updatedAt) || a.i - b.i;
+    }).map(function (x) { return x.s; });
+  }
+  function pinSel(id) { return '[data-pin="' + String(id).replace(/["\\]/g, "\\$&") + '"]'; }
+
+  function pinSession(h, id) {
+    if (!h.loaded) return;
+    var s = h.sessions.filter(function (x) { return x.id === id; })[0];
+    if (!s) return;
+    // The list this pin was pressed in: another bot's list, loaded meanwhile, is left alone.
+    var my = h.seq;
+    var want = !s.pinned;
+    var btn = h.listEl.querySelector(pinSel(id));
+    if (btn) btn.disabled = true;
+    var stillHere = function () { return hist === h && my === h.seq && h.loaded; };
+    // Redrawn in place: same filter, same scroll, and the focus back on this pin (the redraw
+    // replaced the button), or on the note when the pin is gone, so a keyboard user keeps their place.
+    var repaint = function (note) {
+      var y = window.scrollY;
+      paintHistList(h, note);
+      try { window.scrollTo(0, y); } catch { /* best effort */ }
+      var again = h.listEl.querySelector(pinSel(id)) || (note ? h.listEl.querySelector(".bz-hist-note") : null);
+      if (again && again.focus) again.focus({ preventScroll: true });
+    };
+    fetch("/api/buzzy/sessions/" + encodeURIComponent(id), {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ pinned: want }),
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          if (!r.ok) { var e = new Error("pin"); e.status = r.status; throw e; }
+          return j;
+        });
+      })
+      .then(function (j) {
+        if (!stillHere()) return;
+        var got = j && j.session;
+        s.pinned = got && got.pinned != null ? !!got.pinned : want;
+        s.pinnedAt = got && got.pinnedAt != null ? got.pinnedAt : (s.pinned ? new Date().toISOString() : null);
+        h.sessions = histSort(h.sessions);
+        repaint();
+      }, function (e) {
+        if (!stillHere()) return;
+        var status = e && e.status;
+        if (status === 404) {
+          // Deleted meanwhile (in another tab, or on another computer): it leaves the list.
+          h.sessions = h.sessions.filter(function (x) { return x.id !== id; });
+          paintHistCats(h);
+          repaint("That conversation is no longer there.");
+          return;
+        }
+        repaint(status === 401 ? "You are signed out. Sign in again to pin conversations."
+          : "Could not " + (want ? "pin" : "unpin") + " that conversation. Try again.");
+      });
+  }
+
+  // The person switched bots in the left strip: agents.js dresses the page for the bot in use
+  // by setting data-bz-agent on <html> (and removing it for BeeZilla). There is no event for
+  // that, so watch the attribute and let the row follow.
+  if (window.MutationObserver) {
+    new window.MutationObserver(function () {
+      var h = hist;
+      if (!h || current !== "history" || !h.botsEl.isConnected) return;
+      var now = histFocusId();
+      if (now === h.seen) return;
+      h.seen = now;
+      setHistBot(h, now);
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-bz-agent"] });
+  }
+
   var mountedBoards = null; // Open boards above the wall (open-boards.js)
   var TABS = {
     inspiration: function () {
@@ -667,66 +1104,84 @@
       if (recent) { recent.classList.remove("bz-parked"); pane.appendChild(recent); }
     },
     history: function () {
-      // Past conversations, newest first (owner: "History can move down to where
-      // library, memory, and experts is"). Open one to carry on where it stopped.
+      // Past conversations of ONE bot (owner, 2026-12-08: "limited to the bot that you have
+      // selected"). The bots sit in a row like the left strip; the server does the filtering
+      // (?agent=), already sorted pinned first. Open one to carry on where it stopped.
       pane.innerHTML = '<div class="bz-pane-head"><h2>History</h2>' +
-        '<button type="button" class="ob-new" data-new="1">New conversation</button></div><div class="ob-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
-      var listEl = pane.querySelector(".ob-list");
+        '<button type="button" class="ob-new" data-new="1">New conversation</button></div>' +
+        '<div class="bz-hist-bots" role="group" aria-label="Whose conversations to show"></div>' +
+        '<div class="bz-hist-cats" role="group" aria-label="Kinds of conversation" hidden></div>' +
+        '<div class="ob-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
       pane.querySelector("[data-new]").addEventListener("click", function () {
         var b = document.getElementById("newSessionBtn");
         if (b) b.click();
         try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
       });
-      getJSON("/api/buzzy/sessions").then(function (j) {
-        var sessions = (j && Array.isArray(j.sessions)) ? j.sessions : [];
-        // Talking to one of your agents: its conversations first, the rest one press away (owner,
-        // 2026-11-23: "If you click a bot, it'll give you a list of recent sessions related to
-        // that bot under history").
-        var focus = window.BeeZillaAgents && window.BeeZillaAgents.focus ? window.BeeZillaAgents.focus() : null;
-        var who = focus && focus.agent;
-        if (who && !historyAll) {
-          // Its own conversations, and the ones it spoke in when another bot asked it or it asked
-          // another (agentTalk.ts: `faces` names everyone who spoke).
-          var theirs = sessions.filter(function (c) {
-            return c.agentId === who.id || (Array.isArray(c.faces) && c.faces.some(function (f) { return f && f.id === who.id; }));
-          });
-          var chip = document.createElement("div");
-          chip.className = "ob-filter";
-          chip.innerHTML = '<span>Conversations with <b></b></span><button type="button" data-all="1">Show everything</button>';
-          chip.querySelector("b").textContent = who.name;
-          listEl.parentNode.insertBefore(chip, listEl);
-          chip.querySelector("[data-all]").addEventListener("click", function () { historyAll = true; select("history"); });
-          sessions = theirs;
-          if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty"></p>'; listEl.querySelector(".ob-empty").textContent = "No conversations with " + who.name + " yet. Press Talk to " + who.name + " at the top to start one."; return; }
+      if (hist && hist.off) hist.off();
+      var h = {
+        botsEl: pane.querySelector(".bz-hist-bots"),
+        catsEl: pane.querySelector(".bz-hist-cats"),
+        listEl: pane.querySelector(".ob-list"),
+        bz: { id: "bzilla", name: "BeeZilla", color: "#FFC107" },
+        sel: histFocusId(),   // starts on the bot in use
+        seen: histFocusId(),  // the bot Talk last had, so a switch in the left strip is noticed
+        cat: "all",
+        sessions: [],
+        categories: [],
+        failed: false,
+        loaded: false,
+        seq: 0,
+        off: null,
+      };
+      hist = h;
+      paintHistBots(h);
+      h.listEl.addEventListener("click", function (e) {
+        var pin = e.target.closest ? e.target.closest("[data-pin]") : null;
+        if (pin) { pinSession(h, pin.getAttribute("data-pin")); return; }
+        var b = e.target.closest ? e.target.closest("[data-open]") : null;
+        if (!b) return;
+        var c = h.sessions.filter(function (s) { return s.id === b.getAttribute("data-open"); })[0];
+        if (c && window.bzOpenSession) {
+          // Talk moves the board along once the conversation has loaded (openSession):
+          // switching it here first drew a reply still on its way in the one being left
+          // onto the board of the one being opened.
+          window.bzOpenSession(c);
+          try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* best effort */ }
         }
-        historyAll = false;
-        if (!sessions.length) { listEl.innerHTML = '<p class="ob-empty">Nothing yet. Talk to BeeZilla and your conversations collect here.</p>'; return; }
-        listEl.innerHTML = sessions.slice(0, 60).map(function (c, i) {
-          var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
-          // Drag a conversation onto the Idea Board: it lands as a note with its gist.
-          var card = { kind: "note", title: String(c.title || "Conversation").slice(0, 120), body: String(c.summary || n || "").slice(0, 600) };
-          // A conversation where bots talked to each other shows their faces (agents.js draws them).
-          var faces = Array.isArray(c.faces) && c.faces.length > 1
-            ? '<span class="ob-faces" data-bz-px="22" data-bz-faces="' + esc(JSON.stringify(c.faces)) + '"></span>'
-            : "";
-          return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
-            '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
-            '<div class="ob-item-tools"><button type="button" class="ob-go" data-open="' + i + '">Open</button></div></div>';
-        }).join("");
-        if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
-        listEl.addEventListener("click", function (e) {
-          var b = e.target.closest ? e.target.closest("[data-open]") : null;
-          if (!b) return;
-          var c = sessions[Number(b.getAttribute("data-open"))];
-          if (c && window.bzOpenSession) {
-            // Talk moves the board along once the conversation has loaded (openSession):
-            // switching it here first drew a reply still on its way in the one being left
-            // onto the board of the one being opened.
-            window.bzOpenSession(c);
-            try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
-          }
-        });
       });
+      h.botsEl.addEventListener("click", function (e) {
+        var b = e.target.closest ? e.target.closest("[data-bot]") : null;
+        if (b) { h.picked = true; setHistBot(h, b.getAttribute("data-bot")); }
+      });
+      h.catsEl.addEventListener("click", function (e) {
+        var b = e.target.closest ? e.target.closest("[data-cat]") : null;
+        if (!b) return;
+        h.cat = b.getAttribute("data-cat");
+        paintHistCats(h);
+        paintHistList(h);
+      });
+      // The agents strip loads after this page: take its bots when it is there, and again
+      // whenever the list changes.
+      waitForAgents(function (A) {
+        if (hist !== h) return;
+        var again = function () {
+          if (hist !== h) return;
+          paintHistBots(h);
+          // A bot that was deleted while selected: fall back to the one in use.
+          if (h.sel !== "bzilla" && !A.list().some(function (a) { return a.id === h.sel; })) setHistBot(h, histFocusId());
+        };
+        A.ready.then(function () {
+          if (hist !== h) return;
+          if (A.get) A.get("bzilla").then(function (b) { if (b && hist === h) { h.bz = b; paintHistBots(h); } });
+          // The strip may know who is in use only now.
+          h.seen = histFocusId();
+          if (h.seen !== h.sel && !h.picked) setHistBot(h, h.seen);
+          again();
+        });
+        window.addEventListener("bz:agents", again);
+        h.off = function () { window.removeEventListener("bz:agents", again); };
+      });
+      loadHist(h);
     },
     recipes: function () {
       // Recipes you made from the whiteboard (select an area → Create recipe), then
@@ -1002,9 +1457,12 @@
     mounted = null;
     if (mountedBoards && mountedBoards.destroy) { try { mountedBoards.destroy(); } catch (_) { /* nothing to do */ } }
     mountedBoards = null;
+    if (hist && hist.off) hist.off();
+    hist = null;
     parkRecent();
     pane.innerHTML = "";
     current = name;
+    repickPlaceholder();
     store("bz.browse.tab", name);
     paintPlaces();
     TABS[name]();

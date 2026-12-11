@@ -1884,7 +1884,7 @@
           <button type="button" role="tab" data-f="music" aria-selected="false">Music <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="models" aria-selected="false">3D <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="documents" aria-selected="false">Documents <span class="bz-chip-n"></span></button>
-          <button type="button" role="tab" data-f="skills" aria-selected="false">Skills <span class="bz-chip-n"></span></button>
+          <button type="button" role="tab" data-f="skills" aria-selected="false">Experts <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="recipes" aria-selected="false">Recipes <span class="bz-chip-n"></span></button>
         </div>
         <div class="bz-results-grid" id="bzResultsGrid"></div>
@@ -9142,8 +9142,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function renameSession(s, card) {
       const current = s.title || "";
       const next = prompt("Rename this session:", current);
-      if (!next || next.trim() === current) return;
+      if (next === null) return; // cancelled
       const title = next.trim();
+      if (!title) { alert("A name can't be empty."); return; }
+      if (title === current) return;
       fetch(SESSIONS_BASE + "/" + encodeURIComponent(s.id), {
         method: "PATCH",
         credentials: "same-origin",

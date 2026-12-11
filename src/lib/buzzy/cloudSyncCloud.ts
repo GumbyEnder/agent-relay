@@ -481,13 +481,16 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
     if (ownerOf.length && ownerOf[0]!.user_id !== u) return notYours();
   }
 
-  const cols = [...(k.owned ? ["user_id"] : []), ...k.key, ...k.columns];
+  // A column the computer did not send (a computer older than the cloud) is left as it is: the
+  // table's default for a new row, the cloud's own value for a row already there.
+  const sent = k.columns.filter((c) => c === "updated_at" || ALWAYS_SET_TIMES.has(c) || values[c] !== undefined);
+  const cols = [...(k.owned ? ["user_id"] : []), ...k.key, ...sent];
   const params: unknown[] = [];
   const placeholders: string[] = [];
   const put = (v: unknown, cast = "") => { params.push(v); placeholders.push(`$${params.length}${cast}`); };
   if (k.owned) put(u);
   key.forEach((v, i) => put(k.fileKey?.includes(k.key[i]!) ? Number(v) : v));
-  for (const c of k.columns) {
+  for (const c of sent) {
     // A row pushed now changed in the cloud now, by the database's own clock (the one every
     // computer's cursor follows), so the next computer sees it.
     if (c === "updated_at") { placeholders.push("now()"); continue; }
@@ -497,13 +500,37 @@ async function receiveOne(sql: Sql, device: Device, k: SyncKind, raw: PushRow, f
     else if (k.times?.includes(c)) put(v, "::timestamptz");
     else put(v);
   }
+  // A computer from before typed titles sends no title_custom. A conversation it makes with a
+  // name of its own may have been named by the person, so the new row keeps that name as typed
+  // (as migration 0093 did for every title it could not prove automatic); an unnamed one
+  // ('New session') stays automatic. For a row already there, see the update rule below.
+  const oldComputerTitle = k.columns.includes("title_custom") && values.title_custom === undefined && values.title !== undefined;
+  if (oldComputerTitle) {
+    cols.push("title_custom");
+    params.push(values.title === null ? null : String(values.title));
+    placeholders.push(`(coalesce(btrim($${params.length}::text), '') NOT IN ('', 'New session'))`);
+  }
   // One statement decides and writes: a row already there is replaced only if it is this
   // person's AND still the version the computer last saw (its stamp is `base`), unless the
   // person chose to replace the cloud's (force). A row the computer has never seen (base null)
   // is never written over. Checked as it is written, so a change on the website a moment
   // before is never lost.
-  const updates = k.columns.map((c) => `${c} = EXCLUDED.${c}`);
+  const updates = sent.map((c) => `${c} = EXCLUDED.${c}`);
+  // A computer from before typed titles sends no title_custom. A title it changes may have been
+  // typed there, so it is kept as typed: the cloud's summariser must never rename it back.
+  if (oldComputerTitle) updates.push("title_custom = t.title_custom OR t.title IS DISTINCT FROM EXCLUDED.title");
   if (k.stamp.includes("sync_at")) updates.push("sync_at = now()");
+  // A row not used on the computer since the cloud's last activity (only pinned, summarised…)
+  // keeps the cloud's activity time, so it does not jump to the top of every list; its stamp
+  // still moves, through the quiet column, so the other computers see the change. A computer
+  // that sends no activity time is taken as active, as before.
+  const activity = updates.indexOf("updated_at = EXCLUDED.updated_at");
+  if (k.quietAt && activity >= 0) {
+    params.push(isoOf(values.updated_at));
+    const was = `$${params.length}::timestamptz`;
+    updates[activity] = `updated_at = CASE WHEN ${was} <= t.updated_at THEN t.updated_at ELSE EXCLUDED.updated_at END`;
+    updates.push(`${k.quietAt} = CASE WHEN ${was} <= t.updated_at THEN now() ELSE t.${k.quietAt} END`);
+  }
   const conds: string[] = [];
   if (k.owned) conds.push("t.user_id = EXCLUDED.user_id");
   if (!force) {
