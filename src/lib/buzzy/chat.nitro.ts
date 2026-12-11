@@ -5575,6 +5575,12 @@ export default defineEventHandler(async (event) => {
                 boundary: starter.boundary,
                 discoveryQuestions,
                 discovery,
+                // BRIEF 2 (room 15412 item 1): provenance. These ids came from
+                // the owner's submitted form, verbatim — they count as
+                // owner-stated by construction. Values the extractor writes
+                // later carry no tag and must show their date and figure tokens
+                // in the owner's own turns before a repair trusts them.
+                discovery_form: Object.keys(discovery),
                 statements,
               })}::jsonb, now())
     `;
@@ -6057,6 +6063,9 @@ export default defineEventHandler(async (event) => {
                 outputContract: recipe.outputContract,
                 discoveryQuestions,
                 discovery,
+                // BRIEF 2 (room 15412 item 1): provenance, same as the starter
+                // route — these ids are the owner's typed form answers, verbatim.
+                discovery_form: Object.keys(discovery),
                 statements,
               })}::jsonb, now())
     `;
