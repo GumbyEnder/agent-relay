@@ -3474,8 +3474,11 @@
         : paperNone() ? (paper === "solid" ? "#ffffff" : null)
         : doc.bg;
       if (under) { c.fillStyle = under; c.fillRect(0, 0, doc.w, doc.h); }
-      var layer = rasterWithFloating();          // a lifted area goes out where it floats, as if dropped
-      if (layer) c.drawImage(layer, 0, 0, doc.w, doc.h);
+      // Draw the lifted area straight into the output, avoiding a second doc-sized
+      // pixel-layer canvas (244 MiB at 8000×8000). Keep the same board clipping.
+      c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
+      if (rasterCv) c.drawImage(rasterCv, 0, 0, doc.w, doc.h);
+      if (floating) c.drawImage(floating.buf, floating.x, floating.y, floating.w, floating.h);
       // Images are decoded first and then painted in `doc.order` interleaved with the
       // vector marks, so the PNG is the board and not a re-drawing of it.
       var loaded = {};
@@ -3488,7 +3491,6 @@
         });
       });
       return Promise.all(pending).then(function () {
-        c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
         orderSync();
         doc.order.forEach(function (e) {
           if (e.kind === "image") {
