@@ -115,12 +115,27 @@ function pack(json, bin0) {
     return at;
   };
   const embedded = (uri) => {
-    const m = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i.exec(String(uri || ""));
+    const m = /^data:([^;,]*)(;[^,]*)?,([\s\S]*)$/i.exec(String(uri || ""));
     if (!m) throw new GlbError(OUTSIDE);
-    const raw = atob(m[2]);
-    const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-    return { bytes: out, type: m[1] };
+    if (/;base64$/i.test(m[2] || "")) {
+      const raw = atob(decodeURIComponent(m[3]));
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+      return { bytes: out, type: m[1] };
+    }
+    // Percent escapes represent octets, not UTF-8 text: %80 and %ff are valid binary
+    // data. Decode in place, once, preserving literal '+' and ',' in the payload.
+    const out = new TextEncoder().encode(m[3]);
+    let length = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === 0x25) {
+        const hex = String.fromCharCode(out[i + 1], out[i + 2]);
+        if (!/^[\da-f]{2}$/i.test(hex)) throw new GlbError("This model contains an invalid percent escape in a data: address.");
+        out[length++] = parseInt(hex, 16);
+        i += 2;
+      } else out[length++] = out[i];
+    }
+    return { bytes: out.subarray(0, length), type: m[1] };
   };
   // Checked in full before anything is read: a refused file is refused whole.
   (json.buffers || []).forEach((b, i) => { if (b.uri === undefined ? !(i === 0 && bin0) : !/^data:/i.test(String(b.uri))) throw new GlbError(OUTSIDE); });

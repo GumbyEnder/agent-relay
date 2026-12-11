@@ -322,6 +322,39 @@ console.log("\nA .gltf with its data inside");
   ok("text that is not a model says so too", (() => { try { readModel(new TextEncoder().encode("hello")); return false; } catch (e) { return e instanceof GlbError && /not a \.glb or \.gltf/.test(e.message); } })());
 }
 
+console.log("\nPercent-escaped embedded model data (BZ060)");
+{
+  const octets = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const escaped = (b) => Array.from(b, (v) => "%" + v.toString(16).padStart(2, "0")).join("");
+  const variants = [
+    ["percent-escaped", (b) => escaped(b)],
+    ["escaped base64", (b) => encodeURIComponent(Buffer.from(b).toString("base64")), ";base64"],
+  ];
+  for (const kind of ["gltf", "glb"]) for (const [encoding, encode, marker = ""] of variants) {
+    const j = copyOf(base.json);
+    j.buffers = [{ byteLength: base.bin.length, uri: "data:application/octet-stream" + marker + "," + encode(base.bin) }];
+    j.images = [{ uri: "data:image/png;name=embedded" + marker + "," + encode(octets) }];
+    try {
+      const input = kind === "glb" ? writeGlb(j, new Uint8Array(0)) : new TextEncoder().encode(JSON.stringify(j));
+      const packed = readModel(input), saved = readGlb(new GlbPatch(packed).bytes());
+      const image = saved.json.images[0], view = saved.json.bufferViews[image.bufferView];
+      ok(`${kind}, ${encoding}: every geometry byte survives packing and saving`, Buffer.from(saved.bin.subarray(0, base.bin.length)).equals(Buffer.from(base.bin)));
+      ok(`${kind}, ${encoding}: all 256 image octets survive without UTF-8 conversion`, image.uri === undefined && image.mimeType === "image/png" && view.byteLength === 256 && Buffer.from(saved.bin.subarray(view.byteOffset, view.byteOffset + view.byteLength)).equals(Buffer.from(octets)));
+    } catch (e) { ok(`${kind}, ${encoding}: embedded model opens`, false, e.message); }
+  }
+  const fromUri = (uri, byteLength = 9) => readModel(new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength, uri }] })));
+  const packed = fromUri("data:,A+,%00%80%fF%2520");
+  ok("literal plus/comma, binary octets and a percent escape are decoded exactly once", same(Array.from(packed.bin.subarray(0, 9)), [65, 43, 44, 0, 128, 255, 37, 50, 48]));
+  ok("uppercase data scheme, hex and base64 marker are supported", same(Array.from(fromUri("DATA:application/octet-stream;BASE64,%2B%2F8%3D", 2).bin.subarray(0, 2)), [251, 255]));
+  ok("a base64 media parameter is not mistaken for the encoding marker", same(Array.from(fromUri("data:application/octet-stream;base64=no,AQID", 4).bin), [65, 81, 73, 68]));
+  ok("an empty percent-encoded payload is accepted", fromUri("data:application/octet-stream,", 0).bin.length === 0);
+  for (const payload of ["%", "%0", "%GG"]) {
+    let error;
+    try { fromUri("data:," + payload); } catch (e) { error = e; }
+    ok(`malformed escape ${payload} is refused clearly`, error instanceof GlbError && /invalid percent escape/.test(error.message));
+  }
+}
+
 console.log("\nMeshopt references survive packing and painting (BZ054)");
 {
   // A real quad compressed with meshoptimizer 1.3 (MIT, https://github.com/zeux/meshoptimizer).

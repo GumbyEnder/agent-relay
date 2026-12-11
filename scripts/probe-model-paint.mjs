@@ -254,6 +254,20 @@ await page.evaluate(async () => {
     const text = new TextEncoder().encode(JSON.stringify(out));
     window.__bytes.gltf = text;
     window.__glbs.gltf = URL.createObjectURL(new Blob([text], { type: "model/gltf+json" }));
+    // BZ060: both geometry and real PNG bytes use URL escapes, including binary
+    // octets that are not UTF-8. Exercise the same embedded data in both file types.
+    for (const encoding of ["percent", "escapedBase64"]) for (const kind of ["gltf", "glb"]) {
+      const j = JSON.parse(JSON.stringify(out));
+      for (const item of [...j.buffers, ...j.images]) {
+        const [header, data] = item.uri.split(",");
+        item.uri = encoding === "percent"
+          ? header.replace(/;base64$/i, "") + "," + Array.from(atob(data), (c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join("")
+          : header + "," + encodeURIComponent(data);
+      }
+      const key = `bz060-${encoding}-${kind}`;
+      window.__bytes[key] = kind === "glb" ? writeGlb(j, new Uint8Array(0)) : new TextEncoder().encode(JSON.stringify(j));
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    }
     await fetch("/put/external", { method: "POST", body: new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ uri: "model.bin", byteLength: 8 }] })) });
   }
   await keep("unlit", scene(mesh(plane(2, 2, 8, 8), new THREE.MeshBasicMaterial({ color: 0x336699 }), "unlit")));
@@ -1718,6 +1732,28 @@ await section("BZ054.", async () => {
       if (SHOTS && changed.bytes) fs.writeFileSync(path.join(SHOTS, `bz054-${key}-apply-${i + 1}.glb`), Buffer.from(changed.bytes));
     }
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz054-${key}-after-two-applies.png`) });
+    await close();
+  }
+});
+
+await section("BZ060.", async () => {
+  for (const encoding of ["percent", "escapedBase64"]) for (const kind of ["gltf", "glb"]) {
+    const key = `bz060-${encoding}-${kind}`;
+    const opened = await open(key);
+    check(`BZ060. ${key}: percent-escaped geometry and texture open`, opened.loaded && opened.faces === 128 && !opened.failed, J(opened));
+    const result = await page.evaluate(async (key) => {
+      const painted = window.__h.paintWorld(-0.5, 0, 0, "red", 0.3);
+      window.__h.ask("red", "make it black");
+      const applied = !!(await window.__h.apply());
+      const { readModel } = await import("/buzzy/glb-patch.js");
+      const saved = window.__model();
+      if (!saved) return { painted, applied };
+      const before = readModel(window.__bytes[key]), after = readModel(saved);
+      const imageBytes = (g) => { const v = g.json.bufferViews[g.json.images[0].bufferView]; return Array.from(g.bin.slice(v.byteOffset, v.byteOffset + v.byteLength)); };
+      return { painted, applied, imageUnchanged: JSON.stringify(imageBytes(before)) === JSON.stringify(imageBytes(after)), geometryUnchanged: Array.from(before.bin).every((v, i) => after.bin[i] === v), loads: (await window.__loads(saved)).meshes.length > 0, parts: window.__h.state().parts };
+    }, key);
+    check(`BZ060. ${key}: painted copy saves and reloads, preserving original geometry and image bytes`, result.painted > 0 && result.applied && result.loads && result.parts === 2 && result.imageUnchanged && result.geometryUnchanged, J(result));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${key}-painted.png`) });
     await close();
   }
 });
