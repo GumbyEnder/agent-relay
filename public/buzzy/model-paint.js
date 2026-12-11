@@ -1335,32 +1335,33 @@ export async function open(opts) {
       const i0 = repeat(map.wrapS) ? Math.floor(minX / w) : 0, i1 = repeat(map.wrapS) ? Math.floor(maxX / w) : 0;
       const j0 = repeat(map.wrapT) ? Math.floor(minY / hgt) : 0, j1 = repeat(map.wrapT) ? Math.floor(maxY / hgt) : 0;
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 16) { k.fillRect(0, 0, w, hgt); any = true; continue; }     // covers the picture over and over
-      // Where the picture is clamped, a face past its edge shows the edge texels: those are painted too (drawn over the face's own span).
       const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-      if (!repeat(map.wrapS) && (minX < 0 || maxX > w)) {
-        const ry0 = clampTo(Math.floor(minY), 0, hgt - 1), ry1 = clampTo(Math.ceil(maxY), ry0 + 1, hgt);
-        if (minX < 0) k.fillRect(0, ry0, 1, ry1 - ry0);
-        if (maxX > w) k.fillRect(w - 1, ry0, 1, ry1 - ry0);
-        any = true;
-      }
-      if (!repeat(map.wrapT) && (minY < 0 || maxY > hgt)) {
-        const rx0 = clampTo(Math.floor(minX), 0, w - 1), rx1 = clampTo(Math.ceil(maxX), rx0 + 1, w);
-        if (minY < 0) k.fillRect(rx0, 0, rx1 - rx0, 1);
-        if (maxY > hgt) k.fillRect(rx0, hgt - 1, rx1 - rx0, 1);
-        any = true;
-      }
       for (let jj = j0; jj <= j1; jj++) {
         for (let ii = i0; ii <= i1; ii++) {
+          let tileMinX = Infinity, tileMaxX = -Infinity, tileMinY = Infinity, tileMaxY = -Infinity;
           k.beginPath();
           for (let q = 0; q < 3; q++) {
             let px = corner[q][0], py = corner[q][1];
             if (repeat(map.wrapS)) px = map.wrapS === THREE.MirroredRepeatWrapping && (ii & 1) ? (ii + 1) * w - px : px - ii * w;
             if (repeat(map.wrapT)) py = map.wrapT === THREE.MirroredRepeatWrapping && (jj & 1) ? (jj + 1) * hgt - py : py - jj * hgt;
+            tileMinX = Math.min(tileMinX, px); tileMaxX = Math.max(tileMaxX, px);
+            tileMinY = Math.min(tileMinY, py); tileMaxY = Math.max(tileMaxY, py);
             if (q === 0) k.moveTo(px, py); else k.lineTo(px, py);
           }
           k.closePath();
           k.fill();
           k.stroke();
+          // A clamped edge shows edge texels over this tile's wrapped/mirrored span.
+          if (!repeat(map.wrapS) && (tileMinX < 0 || tileMaxX > w)) {
+            const ry0 = clampTo(Math.floor(tileMinY), 0, hgt - 1), ry1 = clampTo(Math.ceil(tileMaxY), ry0 + 1, hgt);
+            if (tileMinX < 0) k.fillRect(0, ry0, 1, ry1 - ry0);
+            if (tileMaxX > w) k.fillRect(w - 1, ry0, 1, ry1 - ry0);
+          }
+          if (!repeat(map.wrapT) && (tileMinY < 0 || tileMaxY > hgt)) {
+            const rx0 = clampTo(Math.floor(tileMinX), 0, w - 1), rx1 = clampTo(Math.ceil(tileMaxX), rx0 + 1, w);
+            if (tileMinY < 0) k.fillRect(rx0, 0, rx1 - rx0, 1);
+            if (tileMaxY > hgt) k.fillRect(rx0, hgt - 1, rx1 - rx0, 1);
+          }
           any = true;
         }
       }

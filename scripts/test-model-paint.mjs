@@ -9,11 +9,40 @@ import { readInstruction, describeInstruction, recolourPixels, fillChannel, REGI
 import { GlbError, GlbPatch, copyOf, isGlb, readGlb, readModel, writeGlb } from "../public/buzzy/glb-patch.js";
 import { textureByteLimit, storedRgbaPng } from "../public/buzzy/png-bound.js";
 import { PNG } from "pngjs";
+import * as THREE from "../public/buzzy/vendor/three/three.module.min.js";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log("  ok   " + name); } else { fail++; console.log("  FAIL " + name + (detail ? " — " + detail : "")); } };
 const kinds = (list) => list.map((t) => readInstruction(t).kind);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+console.log("Clamped texture edge strips (BZ057)");
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const code = painter.slice(painter.indexOf("  function textureMask("), painter.indexOf("  const repaintCache ="));
+  const rects = [];
+  const context = { fillRect: (...r) => rects.push(r), beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}, getImageData: () => ({ data: new Uint8ClampedArray(100 * 80 * 4) }) };
+  const textureMask = vm.runInNewContext(code + "\ntextureMask", { THREE, uvName: () => "uv", document: { createElement: () => ({ getContext: () => context }) } });
+  const checkStrip = (name, points, wrapS, wrapT, expected, flipY = false) => {
+    rects.length = 0;
+    const map = new THREE.Texture();
+    Object.assign(map, { wrapS, wrapT, flipY });
+    const uv = { getX: (i) => points[i][0] / 100, getY: (i) => flipY ? 1 - points[i][1] / 80 : points[i][1] / 80 };
+    textureMask({ mesh: { geometry: { getAttribute: () => uv } }, v: (_, i) => i }, [0], map, 100, 80);
+    ok(name, same(rects, expected), JSON.stringify(rects));
+  };
+  const C = THREE.ClampToEdgeWrapping, R = THREE.RepeatWrapping, M = THREE.MirroredRepeatWrapping;
+  checkStrip("clamped U uses repeated V's actual rows", [[120, 100], [140, 100], [120, 120]], C, R, [[99, 20, 1, 20]]);
+  checkStrip("clamped U uses negative repeated V's actual rows", [[-40, -60], [-20, -60], [-40, -40]], C, R, [[0, 20, 1, 20]]);
+  checkStrip("clamped U mirrors V on an odd tile", [[120, 100], [140, 100], [120, 120]], C, M, [[99, 40, 1, 20]]);
+  checkStrip("clamped U mirrors V on a negative odd tile", [[-40, -60], [-20, -60], [-40, -40]], C, M, [[0, 40, 1, 20]]);
+  checkStrip("a repeated V seam paints both edge spans", [[120, 72], [140, 72], [120, 88]], C, R, [[99, 72, 1, 8], [99, 0, 1, 8]]);
+  checkStrip("flipped textures use the same wrapped image rows", [[120, 100], [140, 100], [120, 120]], C, R, [[99, 20, 1, 20]], true);
+  checkStrip("clamped V also uses repeated U's actual columns", [[125, 100], [150, 100], [125, 120]], R, C, [[25, 79, 25, 1]]);
+  checkStrip("clamped V also mirrors U on an odd tile", [[125, -40], [150, -40], [125, -20]], M, C, [[50, 0, 25, 1]]);
+  checkStrip("ordinary clamped edge spans stay unchanged", [[120, 20], [140, 20], [120, 40]], C, C, [[99, 20, 1, 20]]);
+  checkStrip("an interior face needs no edge strips", [[20, 20], [40, 20], [20, 40]], C, C, []);
+}
 
 console.log("Bounded repaint textures (BZ051)");
 for (const [w, h] of [[1, 1], [256, 256], [16384, 1], [1, 20000]]) {

@@ -363,6 +363,13 @@ await page.evaluate(async () => {
     for (let i = 0; i < uv.count; i++) uv.setX(i, 1.2 + uv.getX(i) * 0.2);
     await keep("clamp", scene(mesh(g, std({ map: tex("#c00000", "#00a000") }), "clamp")));
   }
+  // BZ057: U is clamped beyond the image while V repeats into its middle rows.
+  for (const [key, wrapT, offset] of [["clampRepeat", THREE.RepeatWrapping, 1.25], ["clampMirror", THREE.MirroredRepeatWrapping, 1.25], ["clampNegative", THREE.RepeatWrapping, -0.75], ["clampSeam", THREE.RepeatWrapping, 0.875]]) {
+    const g = plane(2, 2, 8, 8), uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) { uv.setX(i, 1.25 + uv.getX(i) * 0.25); uv.setY(i, offset + uv.getY(i) * 0.25); }
+    const map = tex("#c00000", "#c00000"); map.wrapT = wrapT;
+    await keep(key, scene(mesh(g, std({ map }), key)));
+  }
   // A finish map that is a JPEG: roughness (green) 200, metalness (blue) a gradient the compressor would move.
   {
     const mr = document.createElement("canvas"); mr.width = 256; mr.height = 256;
@@ -1283,6 +1290,27 @@ await section("Q6.", async () => {
   check("Q. a finish map edited for roughness is saved lossless (PNG), and the channel nobody asked about (metalness, blue) is exactly what it was", !!made && made.mrMime === "image/png" && J(blueOrig) === J(blueCopy), `${made && made.mrMime} ${J(blueOrig)} ${J(blueCopy)}`);
   await close();
 });
+// BZ057. Mixed clamp/repeat wrapping paints only the displayed edge rows.
+await section("BZ057.", async () => {
+  for (const [key, changedRows, keptRows] of [["clampRepeat", [0.375], [0.05, 0.625, 0.95]], ["clampMirror", [0.625], [0.05, 0.375, 0.95]], ["clampNegative", [0.375], [0.05, 0.625, 0.95]], ["clampSeam", [0.05, 0.95], [0.375, 0.625]]]) {
+    await open(key);
+    const painted = await page.evaluate(() => window.__h.paintWorld(0, 0, 0, "red", 4));
+    await page.evaluate(() => window.__h.ask("red", "make it black"));
+    const applied = await apply(), d = await desc();
+    const copy = d.meshes[0].find((p) => p.image !== 0);
+    const changed = copy ? await sample(copy.image, changedRows.map((v) => [0.999, v])) : [];
+    const kept = copy ? await sample(copy.image, [...keptRows.map((v) => [0.999, v]), [0.5, 0.375]]) : [];
+    check(`BZ057. ${key}: Apply changes the wrapped edge rows and preserves unrelated pixels`, painted === 128 && !!applied && changed.length === changedRows.length && changed.every(dark) && kept.length === keptRows.length + 1 && kept.every(red), J({ painted, changed, kept }));
+    check(`BZ057. ${key}: the original texture survives byte for byte and the result reloads`,
+      J(await page.evaluate(() => window.__imageBytes(window.__model(), 0))) === J(await page.evaluate((k) => window.__imageBytes(window.__bytes[k], 0), key)) && (await page.evaluate(() => window.__loads(window.__model()))).meshes.length === 1);
+    if (SHOTS) {
+      await page.screenshot({ path: path.join(SHOTS, `bz057-${key}-after-apply.png`) });
+      fs.writeFileSync(path.join(SHOTS, `bz057-${key}.glb`), Buffer.from(await page.evaluate(() => Array.from(window.__model()))));
+    }
+    await close();
+  }
+});
+
 // Q7. Words: which way, and how much.
 await section("Q7.", async () => {
   await open("panel");
