@@ -7256,7 +7256,17 @@ export default defineEventHandler(async (event) => {
         }));
       }
     }
-    const check = checkMoney({ draft, facts, brief, kind });
+    const check = checkMoney({
+      draft,
+      facts,
+      brief,
+      kind,
+      // C-04 (room 15576, door c): pass the caller's owner-typed words through
+      // so their amounts count as supplied. The page never calls this route
+      // (it runs the shared check in-process); a future caller that supplies
+      // owner words gets the same behaviour as the page.
+      ownerWords: typeof body.ownerWords === "string" ? body.ownerWords.slice(0, 40000) : "",
+    });
     return {
       ok: true,
       items: check.items,

@@ -167,7 +167,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable, conversationAsksForWrittenMessage } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
@@ -1684,6 +1684,34 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // bracket blanks, sensible defaults listed under the assumptions heading.
   const printWanted = step.kind === "go" && printIntent(message);
   if (goHow !== "fresh" && !wants3d && !wantsVideo) requestedDraft = true;
+  // C-04 (room 15576, door a): a go turn in a conversation whose OWNER words
+  // asked for a written reminder, notice, letter or email delivers that
+  // writing. The repro ("I need to send a payment reminder to Acme about
+  // invoice 1042…") is conversational — no single-turn detector matched, so
+  // the model volunteered the whole reminder in prose and nothing was
+  // persisted: no work item, no Library draft, no approval. The conversation's
+  // own words decide (this message or an earlier owner turn, never an
+  // assistant turn) — not the reply's shape, not a size guess. A turn that
+  // already requested the draft is untouched, and a schedule ask keeps its
+  // own door (door b in the same ruling): "make a reminder every Monday"
+  // schedules, it does not open the document gate here.
+  // Requested means the existing machine runs end to end: the render surface
+  // opens, and when the model writes the document in prose instead of calling
+  // render_document, the reply IS the draft — persisted to the job, response.draft
+  // set, the banner opens with something to approve. The offer ladder and the
+  // question turns never reach this line (they return above, before the go block).
+  if (
+    step.kind === "go" &&
+    !requestedDraft &&
+    !wants3d &&
+    !wantsVideo &&
+    !scheduleJobAsk &&
+    conversationAsksForWrittenMessage(
+      [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join("\n"),
+    )
+  ) {
+    requestedDraft = true;
+  }
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is

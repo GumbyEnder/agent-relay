@@ -7005,6 +7005,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    // C-04 (room 15576, door c): the owner's OWN chat messages in this
+    // conversation — never an assistant turn — so a figure the owner typed in
+    // chat counts as supplied and the chat-born draft naming it can be
+    // approved. An amount that appears only in a reply still blocks.
+    function ownerWordsForCheck() {
+      var out = [];
+      var msgs = chatState.messages || [];
+      for (var i = 0; i < msgs.length; i++) {
+        if (msgs[i] && msgs[i].role === "user" && typeof msgs[i].content === "string") {
+          out.push(msgs[i].content);
+        }
+      }
+      return out.join("\n");
+    }
+
     function currentMoneyCheck() {
       var body = draftBodyEl();
       var text = body ? body.value : (chatState.draftText || "");
@@ -7014,6 +7029,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         facts: paperFactsForCheck(),
         brief: briefLinesForCheck(),
         kind: (chatState.paper && chatState.paper.kind) || "",
+        ownerWords: ownerWordsForCheck(),
       });
     }
 
