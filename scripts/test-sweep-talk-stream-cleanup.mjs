@@ -22,6 +22,9 @@ for (const mode of ['event', 'read']) {
   let stages=0, reads=0;
   const frame = new TextEncoder().encode('event: stage\ndata: {"label":"old"}\n\nevent: done\ndata: {"ok":true}\n\n');
   const c={fetch:async()=>({ok:true,body:{getReader:()=>({read:async()=>reads++?{done:true}:{value:frame}})}}),CHAT_BASE:'/',longTurnClock:()=>({signal:null,heard(){},done(){},stretch(){}}),getAuthHeaders:()=>({}),TextDecoder,window:{__bzStage(){stages++;}},document:{},performance:{now:()=>0}};
+  // MK-04/M-17/M-18: streamVoiceTurn's finally hands the status line back
+  // through paintVoice (voice.progress is the tool line it owned this turn).
+  c.voice={progress:""}; c.paintVoice=()=>{};
   vm.createContext(c);
   vm.runInContext(source.slice(source.indexOf('    function streamVoiceTurn('),source.indexOf('    // Typed turns stream')),c);
   await c.streamVoiceTurn({}, {}, 0, 1, ()=>false);
