@@ -571,14 +571,16 @@ export function asksToSearchWork(message: string): boolean {
   //     and "where is my payment" do not name written work and stay plain chat;
   //   - "did you save …" — the natural follow-up when a person cannot find what
   //     the product just made for them ("Did you save it? I can't find it.").
-  // Pictures, songs, videos, cards and boards are deliberately absent (room
-  // 15557 condition 2): the tool path excludes assets, so detecting an asset
-  // recall here would answer "I can't find it" about a file the person owns.
-  // Asset recall is a separate follow-up with its own scope call.
+  //     It stands down when the message names an asset (room 15585): search_my_work
+  //     excludes assets, so firing on "Did you save my picture?" would answer
+  //     "I can't find it" about a file the person owns (ruling condition 2).
+  //     Asset recall is a separate follow-up with its own scope call.
   const WRITTEN_WORK =
     /\b(?:outline|drafts?|files?|documents?|docs?|sheets?|spreadsheets?|plans?|notes?)\b/i;
   if (/\bwhere\s+(?:is|are|was|were)\s+(?:my|our)\b/i.test(m) && WRITTEN_WORK.test(m)) return true;
   if (/\bwhere\s+did\s+(?:my|our)\b[^.!?]{0,40}?\bgo\b/i.test(m) && WRITTEN_WORK.test(m)) return true;
-  if (/\bdid\s+you\s+save\b/i.test(m)) return true;
+  const ASSET_NOUN =
+    /\b(?:pictures?|photos?|photographs?|images?|drawings?|paintings?|art(?:work)?|illustrations?|songs?|music|tracks?|audio|videos?|clips?|reels?|cards?|boards?|charts?|infographics?|models?)\b/i;
+  if (/\bdid\s+you\s+save\b/i.test(m) && !ASSET_NOUN.test(m)) return true;
   return false;
 }

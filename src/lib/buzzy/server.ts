@@ -4346,7 +4346,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                     "Answer from the search_my_work result instead; if it found nothing, say plainly that you found nothing. Do not call a tool again.",
                   errorCode: "recall_no_new_document",
                 };
-              }              // The saved brand kit (CR-45) is applied to documents only. A kit
+              }
+              // The saved brand kit (CR-45) is applied to documents only. A kit
               // that cannot be read must never fail the render: an un-branded
               // document is the fallback, so the lookup's failure is silence.
               let brand: RenderBrand | undefined;

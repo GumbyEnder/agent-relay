@@ -102,6 +102,14 @@ async function main() {
     "where is my song",
     "where is my card",
     "where is my board",
+    // 15585 (W-04 re-review): "did you save" stood down for no noun, so these
+    // asset recalls forced search_my_work, which excludes assets — the exact
+    // "I can't find it" outcome condition 2 rules out. Watched failing on
+    // head 5b394ffc before the fix.
+    "Did you save my picture?",
+    "did you save the song I made?",
+    "Did you save the video?",
+    "Did you save the changes to my board?",
     "search the web for my outline",
     "find my file online",
     "remind me to check my files",
