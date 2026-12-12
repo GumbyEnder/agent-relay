@@ -121,7 +121,53 @@ export function asksForArithmetic(message: string): boolean {
   // the operative word: realOperatorIn() is what keeps a date, a phone number, a
   // ratio, a dimension and a range out of it.
   if (realOperatorIn(m, asksForResult(m))) return true;
+  if (wordOperatorIn(m, asksForResult(m))) return true;
   return asks && numbers.length >= 2;
+}
+
+/**
+ * AG-02 (room 15576) — the SPOKEN operators, which the symbol path cannot see.
+ * "What is 568,406 times 2?" failed both doors on main: "times" is neither an
+ * ASK verb nor a symbol, and the model answered 1,136,812 in prose with no
+ * calculate call recorded. The everyday spoken forms — times, multiplied by,
+ * plus, minus, divided by, over — now reach the calculator under the SAME
+ * narrow conditions the symbol path taught us:
+ *   - the words must ASK FOR THE RESULT (asksForResult): "what is 10 over 2"
+ *     computes, while "3 times a week", "I did it 3 times" and "call 2 times"
+ *     (no result ask, no number after the operator) never do;
+ *   - the operator sits BETWEEN two numbers: "over" only directly between
+ *     them, so "what is the total over 3 months" and "sales over 500" stay
+ *     out;
+ *   - the hard shapes stay masked (a date, a phone number, a clock time, a
+ *     dimension, 24/7), and a drafting turn ("draft a reminder … invoice 1042
+ *     for 380 dollars, 30 days late?") keeps asking for a document, not a sum.
+ * Detected = surface + the forced toolChoice the symbol path already has
+ * (server.ts) — no separate voice path, no retry machinery.
+ */
+function wordOperatorIn(m: string, resultAsk: boolean): boolean {
+  if (!resultAsk) return false;
+  const masked = notASumSpans(m);
+  // A number with an optional currency sign, like the symbol path's line.
+  const n = "([$€£]?\\d[\\d,]*(?:\\.\\d+)?)";
+  const wordOps = [
+    new RegExp(`${n}\\s+times\\s+${n}`, "gi"),
+    new RegExp(`${n}\\s+multiplied\\s+by\\s+${n}`, "gi"),
+    new RegExp(`${n}\\s+plus\\s+${n}`, "gi"),
+    new RegExp(`${n}\\s+minus\\s+${n}`, "gi"),
+    new RegExp(`${n}\\s+divided\\s+by\\s+${n}`, "gi"),
+    // "over" ONLY directly between two numbers: no room for "the total over
+    // 3 months" or "sales over 500" to ride in.
+    new RegExp(`${n}\\s+over\\s+${n}`, "gi"),
+  ];
+  for (const re of wordOps) {
+    for (const hit of m.matchAll(re)) {
+      const raw = hit[0];
+      const start = hit.index ?? 0;
+      if (masked.some(([a, b]) => start < b && start + raw.length > a)) continue;
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
