@@ -52,6 +52,12 @@ ok("the input carries no fixed size/style (390px clip trap)",
 const clearM = page.match(/<button type='button' id='fwSearchClear'[^>]*>/);
 ok("the clear control is a real button (keyboard reachable, condition 5)", !!clearM);
 
+// The settings gear (#bzDock) owns the rightmost 60px of a phone screen at any
+// scroll position; without the reserve it sits on the input's right end and on
+// Clear, and the Clear tap lands on the gear (buzzygrok 15553, condition 5).
+ok("the row reserves the #bzDock gear column on phones (condition 5)",
+  /@media \(max-width: 640px\)\s*\{\s*\.fw-search-row \{ padding-right: 60px; \}/.test(page));
+
 const rowM = page.match(/<div class='fw-search-row' role='search'>/);
 ok("the row is a role=search island", !!rowM);
 if (rowM && inputM) {

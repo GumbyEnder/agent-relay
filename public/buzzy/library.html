@@ -353,6 +353,18 @@
     .fw-search-row input::placeholder { color: #6F6F6F; }
     .fw-search-row input:focus { outline: none; border-color: var(--bz-accent); }
     .fw-search-clear { flex: none; font-size: 0.8rem; padding: 0.4rem 0.7rem; }
+    /* The settings gear (#bzDock, nav.js) is fixed 16px in from the bottom-right on
+       a phone and is 44px wide, so it owns the rightmost 60px of the screen at any
+       scroll position. The search row is full-width page flow, so when it scrolls
+       down to the corner the gear sits on the input's right end and on the Clear
+       button — at 390 the Clear centre lands on the gear and the tap clears nothing
+       (buzzygrok review of #722, 12 Dec 2026). Reserve the gear's column on the row
+       itself, the same fix the browse History rows got (browse.css, #714): 60px =
+       gear 44px + 16px inset, and this is padding, not width, so the input shrinks
+       instead of clipping. */
+    @media (max-width: 640px) {
+      .fw-search-row { padding-right: 60px; }
+    }
     /* A real <label for=…>, not just an aria-*: the name survives every
        reader, and the guard test asserts it in the markup. */
     .fw-search-label { position: absolute; width: 1px; height: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
