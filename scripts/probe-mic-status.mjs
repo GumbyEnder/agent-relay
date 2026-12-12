@@ -49,6 +49,12 @@ const server = createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/auth/get-session") {
     return send(200, JSON.stringify({ user: { id: "probe", name: "Probe", email: "probe@example.com" } }));
   }
+  if (req.method === "POST" && url.pathname === "/api/buzzy/sessions") {
+    // ensureChatSession(): a typed turn creates the conversation first; the
+    // canned id is all the send path reads.
+    req.resume();
+    return send(200, JSON.stringify({ session: { id: "probe-session" } }));
+  }
   if (req.method === "POST" && url.pathname === "/api/buzzy/transcribe") {
     state.transcribePosts++;
     req.resume();
