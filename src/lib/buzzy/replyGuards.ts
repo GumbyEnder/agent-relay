@@ -1465,3 +1465,52 @@ export function pinCalculatorFigures(text: string, results: CalculatorFigure[]):
   });
   return fixed ? repaired.join(" ") : out;
 }
+
+// ── H-06: a weekday beside a date is its own, or it is gone ────────────────
+
+/**
+ * H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
+ * invented "Tuesday, December 24th" — a Thursday in 2026. The quote-journey
+ * interview block has the date rule ("by Friday" is "Friday"); a general
+ * draft-edit turn carries none, and nothing anywhere checked a written weekday
+ * against its own date.
+ *
+ * The guard is deliberately the narrow half: it only DROPS a weekday that does
+ * not match the calendar date it stands beside — it never computes or
+ * substitutes a date. When the year is explicit, the check is exact. When it is
+ * not, an implicit year is any of the three around today (last, this, next):
+ * a date that reads correctly in any of them is left alone, and only a weekday
+ * that matches none of them is dropped. A weekday without a full date
+ * ("Tuesday the 24th") cannot be checked and is left alone.
+ */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAY_BESIDE_DATE =
+  /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b,?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/g;
+
+function weekdayOfMonth(year: number, month: number, day: number): string | null {
+  // A day the month does not have (February 30th) is not checkable: Date would
+  // roll it over silently, and the guard must never judge a rolled-over date.
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) return null;
+  return WEEKDAYS[new Date(Date.UTC(year, month, day)).getUTCDay()];
+}
+
+export function fixWeekdayDateMismatches(text: string, todayYear: number): string {
+  const src = String(text || "");
+  if (!/Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday/.test(src)) return src;
+  return src.replace(WEEKDAY_BESIDE_DATE, (whole, weekday: string, month: string, dayRaw: string, yearRaw?: string) => {
+    const monthIndex = MONTHS.indexOf(month);
+    const day = Number(dayRaw);
+    if (monthIndex < 0 || !Number.isInteger(day)) return whole;
+    const years = yearRaw ? [Number(yearRaw)] : [todayYear - 1, todayYear, todayYear + 1];
+    // Correct in ANY plausible year → not ours to judge (an implicit year).
+    for (const y of years) {
+      const real = weekdayOfMonth(y, monthIndex, day);
+      if (real === null || real === weekday) return whole;
+    }
+    // The weekday matches no year it could be: drop it, keep the date as written.
+    console.warn(`[buzzy/dates] dropped weekday "${weekday}" from "${whole}" — it does not match the date`);
+    return whole.slice(whole.indexOf(month));
+  });
+}

@@ -97,7 +97,8 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures } from "./replyGuards";import { markJobStarted } from "./jobLifecycle";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches } from "./replyGuards";
+import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -4959,6 +4960,22 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (calcResults.length) {
     const pinned = pinCalculatorFigures(cleanReply, calcResults);
     if (pinned !== cleanReply) cleanReply = pinned;
+  }
+  // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
+  // invented "Tuesday, December 24th" — a Thursday in 2026. The guard below
+  // drops ONLY a weekday that does not match the calendar date it stands
+  // beside; it never computes or substitutes a date. Deterministic, every
+  // reply and every rendered document, both surfaces.
+  {
+    const fixed = fixWeekdayDateMismatches(cleanReply, new Date().getFullYear());
+    if (fixed !== cleanReply) cleanReply = fixed;
+    if (renderedDocText) {
+      const fixedDoc = fixWeekdayDateMismatches(renderedDocText, new Date().getFullYear());
+      if (fixedDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
+        renderedDocText = fixedDoc;
+      }
+    }
   }
   if (!turnMakesSomething) {
     // H-01 (room 15720): the invented list still goes, but a relative date the
