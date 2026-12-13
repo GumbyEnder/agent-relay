@@ -28,6 +28,7 @@ import {
   recommendationGroundedCheck,
 } from "./quoteComparison";
 import { RESEARCH_DISCOVERY, RESEARCH_RULE, researchShapeCheck } from "./researchBrief";
+import { DATA_SHEET_DISCOVERY, DATA_SHEET_RULE } from "./dataSheet";
 import {
   MEETING_DISCOVERY,
   attendanceSourcedCheck,
@@ -242,6 +243,17 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     extraQuestions: RESEARCH_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
     artifactHint: `${RESEARCH_RULE} One page unless the owner asked for more: what is settled, what is contested, what the sources actually say, and a source list. Read a page before quoting a figure from it; a snippet is a lead, never evidence. If search is unavailable, say so in the first line.`,
     checks: [{ id: "brief_shape", label: "Sources in the brief", run: researchShapeCheck }],
+  },
+  // CR-46 (#600): a data job answers from the person's own table or the
+  // calculator — nothing arrives from memory. The deterministic half of that
+  // rule lives in server.ts (stripUnverifiedTableFigures), armed per turn by the
+  // read_table payloads; this block is the prompt-side companion, the same
+  // divide the research playbook keeps (its guard runs on every reply).
+  data_sheet: {
+    name: "a spreadsheet and data job",
+    extraQuestions: DATA_SHEET_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint: `${DATA_SHEET_RULE} Name the file or table each answer comes from. A sheet you offer is built from the same rows read_table returned — one row per data row, no new figures — and its totals are the renderer's computed ones, never typed. No charts in this journey.`,
+    checks: [],
   },
   presentation: {
     name: "a presentation",

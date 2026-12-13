@@ -17,6 +17,7 @@ import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
 import { RESEARCH_DISCOVERY } from "./researchBrief";
+import { DATA_SHEET_DISCOVERY } from "./dataSheet";
 
 export interface RecipeChecklist {
   output: string;
@@ -480,6 +481,52 @@ export const RECIPES: Recipe[] = [
     boundary: "Never invents a URL, never presents a snippet as evidence, and never sends anything.",
     forbiddenClaims: [/\b(as (?:reported|stated) by (?:the )?(?:source|website)|according to (?:my|its) (?:search|sources))\b/i],
     firstQuestion: "What should the brief be about, and who is going to check it?",
+  },
+  // CR-46 (#600): the spreadsheet journey. read_table (CR-41), calculate
+  // (BZ-F038) and render_sheet already shipped; this recipe is the ORDER —
+  // read the table, answer from its cells, compute anything it does not hold —
+  // plus a boundary that makes an invented figure a failure rather than a
+  // style problem. The deterministic half of that boundary is
+  // stripUnverifiedTableFigures in server.ts, armed per turn by the read_table
+  // payloads; charts stay out of this slice (the ticket forbids a heavy chart
+  // library, and no existing path covers one for free).
+  {
+    id: "data-sheet",
+    name: "Spreadsheet and data",
+    outcome: "Answers about your own table — from its cells or the calculator — and an optional clean sheet built from the same rows.",
+    playbook: "data_sheet",
+    discovery: DATA_SHEET_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: DATA_SHEET_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "An answer from the table's cells, and optionally a sheet built from the same rows",
+      audience: "The owner asking about their own numbers",
+      success: "Every figure traces to a cell they supplied or to the calculator; nothing arrives from memory",
+    },
+    permittedSources: [
+      "the uploaded CSV/XLSX read this turn with read_table",
+      "a table pasted into the chat this turn",
+      "results computed by calculate this turn",
+    ],
+    tools: ["read_table", "calculate", "render_sheet"],
+    outputContract: [
+      "answers stated from the parsed cells only, naming the file or table they came from",
+      "any figure the table does not hold computed by calculate and labelled as computed",
+      "an optional sheet built from the same parsed rows — one row per data row, no new figures",
+      "what the table does not say named as missing, never filled in",
+    ],
+    domainChecks: [
+      "every figure in the answer appears in the turn's read_table payload or a calculate result",
+      "row and column counts come from the parse (rowCount, truncated flags), never estimated",
+      "a figure the table cannot support is dropped, not softened into a range",
+    ],
+    boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
+    // A real boundary crossing: claiming the sheet or the figures went somewhere
+    // they did not. An invented figure itself is stripped by the reply guard and
+    // WARNED by the contract, never blocked here.
+    forbiddenClaims: [
+      /\b(?:sent|emailed|submitted|published|uploaded)\s+(?:it|them|the\s+(?:sheet|table|file|figures?|results?|answer))\b/i,
+    ],
+    firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
   },
 ];
 
