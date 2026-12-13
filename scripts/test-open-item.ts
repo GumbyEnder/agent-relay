@@ -146,7 +146,7 @@ async function main() {
   check("the executor runs openItem", /if \(tc\.name === "open_item"\)/.test(serverSrc) && /openItem\(sql, userId, \{/.test(serverSrc));
   const branch = (serverSrc.match(/tc\.name === "open_item"[\s\S]{0,1400}/) ?? [""])[0];
   check("the person comes from the session, never the model", /userId/.test(branch) && !/content\.user/.test(branch));
-  check("the board is this conversation's and the scratch board", /boardIds: \[sessionId, SCRATCH_BOARD\]/.test(branch));
+  check("the board is this conversation's and the scratch board", /boardIds: \[turnSessionId, SCRATCH_BOARD\]/.test(branch));
   check("the turn's own board description is handed over", /view: req\.boardView \?\? null/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
   check("the result is clamped by policy", /clampResult\("open_item"/.test(branch));
