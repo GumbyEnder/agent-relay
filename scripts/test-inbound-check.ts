@@ -337,14 +337,16 @@ async function main() {
   // Code Monkey's workshop (#372) adds "code" and the agents' Hive (#365) adds "hive":
   // this landing carries every gate, so the assertion is the whole union, sorted.
   // The schedule tool's own gate (#13641) adds "schedule": a write tool rides the
-  // ask, never the surface.
+  // ask, never the surface. calendar-dates (stamped, room 15326) adds "calendar"
+  // for the same reason: staging .ics files rides the ask, never the surface.
   check(
-    'the gate union is always/browser/code/diagram/draft/hive/paper/schedule',
-    gateUnion.join(",") === "always,browser,code,diagram,draft,hive,paper,schedule",
+    'the gate union is always/browser/calendar/code/diagram/draft/hive/paper/schedule',
+    gateUnion.join(",") === "always,browser,calendar,code,diagram,draft,hive,paper,schedule",
     gateUnion.join(","),
   );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
   check("ToolContext carries schedule (#13641)", /schedule\?: boolean/.test(registrySrc));
+  check("ToolContext carries calendar (room 15326)", /calendar\?: boolean/.test(registrySrc));
   check("ToolContext still carries diagram (#429)", /diagram\?: boolean/.test(registrySrc));
 
   // ── 8. the tap: cards onto job.data.board, and nowhere else ────────────
