@@ -599,6 +599,25 @@ export function questionOptions(suggested: string): ChoiceOption[] {
   return suggested ? [{ label: suggested, send: suggested, value: "accept" }, go] : [go];
 }
 
+/**
+ * H-04 (room 15720): the door stop that names what is missing. "Email my
+ * accountant about the Q4 numbers" answered the generic offer 5 of 5 times —
+ * the door held and nothing was sent, but the reply named neither the address
+ * nor the numbers. On such a door the stop is ONE question naming the missing
+ * fields, with the reminder that nothing is sent without approval. Other
+ * doors, and an email/send whose fields are all named, keep the offer.
+ */
+export function doorFieldQuestion(o: { recipient: string | null; missing: Array<"address" | "content">; aboutNumbers: boolean }): string {
+  const asks: string[] = [];
+  // A recipient that cannot be read cleanly is never named and never "them's"
+  // — the question says "their email address" (room 15762).
+  if (o.missing.includes("address")) asks.push(o.recipient ? `what's ${o.recipient}'s email address` : "what's their email address");
+  if (o.missing.includes("content"))
+    asks.push(o.aboutNumbers ? "which numbers it should include" : "exactly what it should include");
+  const question = asks.length === 2 ? `${asks[0]}, and ${asks[1]}` : asks[0] ?? "";
+  return `Nothing is sent until you approve it — one thing first: ${question}?`;
+}
+
 // ── 2. Prompts ──────────────────────────────────────────────────────────
 
 /**

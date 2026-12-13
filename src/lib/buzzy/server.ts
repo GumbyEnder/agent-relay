@@ -49,7 +49,7 @@ import {
   searchKnowledge,
 } from "./info";
 import { calculate, asksForArithmetic, asksForCount, asksForComparison } from "./calc";
-import { askBudget, askOrGo, assessRequest, handsToAgents } from "./askOrGo";
+import { askBudget, askOrGo, assessRequest, doorFields, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
   OFFER_OPTIONS,
@@ -77,6 +77,7 @@ import {
   pendingPrompt,
   questionOptions,
   questionText,
+  doorFieldQuestion,
   quoteTheirWords,
   stripAssumptions,
   stripAssumptionsKeepDateLine,
@@ -1601,14 +1602,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // ── The quick choice, a question, or how much to spend: written here, no model reply needed ──
   if (step.kind === "offer" || step.kind === "budget" || (step.kind === "ask" && asked)) {
     const tier = oneState?.stakes ?? assessment.stakes;
+    // H-04 (room 15720): a performed email/send door that is missing its own
+    // required fields stops on those fields — one question naming them, with
+    // the reminder that nothing is sent without approval — not the generic
+    // offer, which named none of them 5 of 5 times. Other doors keep the offer.
+    const doorStop = step.kind === "offer" && assessment.performsDoor ? doorFields(message) : null;
     const replyText =
       step.kind === "offer"
-        ? OFFER_TEXT
+        ? doorStop
+          ? doorFieldQuestion(doorStop)
+          : OFFER_TEXT
         : step.kind === "budget"
           ? questionText(BUDGET_QUESTION, budgetSuggestion(tier))
           : questionText(asked!.q, asked!.suggested);
     const options =
-      step.kind === "offer" ? OFFER_OPTIONS : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
+      step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
       VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
@@ -1631,7 +1639,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ok: true,
       reply: replyText,
       context: quickCtx,
-      choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE },
+      // H-04: the door's field question is answered in their own words, so it
+      // carries no buttons — the offer's two choices do not fit it, and the
+      // answer they type is "more detail" in the state machine (never a second
+      // offer; the draft gate still holds the send).
+      ...(doorStop ? {} : { choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE } }),
       oneMode: { step: step.kind, why: oneModeWhy },
       timings: {
         extractMs,
