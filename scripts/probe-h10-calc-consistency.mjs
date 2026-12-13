@@ -71,6 +71,15 @@ const DEFECTIVE_REPLY_15816 =
 
 // ── the stand-in model: both legs computed, then the misquoted total ────────
 let legsEmitted = 0;
+// Room 15908 (live regression after #732): the real model sliced its leg
+// arithmetic into SIX sequential calculate calls — one per round — and the
+// 3-round cap killed the turn with code tool_limit before the reply ran
+// (sess_57d0e8251f654657821c, 4 of 4 runs). In serial mode the stand-in does
+// exactly that: one sliced call per completion, answer only at the end. The
+// fix gives a comparison turn 6 rounds, so this must now finish clean.
+const SLICES = ["1800*5", "42000+9000", "51000-18000", "720*60", "43200-33000"];
+let serialMode = false;
+let serialSlices = 0;
 // Room 15773: set by the probe right before its extra turn — that turn's
 // final reply carries the shapes the re-review caught.
 let reply15773 = false;
@@ -101,12 +110,22 @@ const model = createServer((req, res) => {
     const calcResultsSeen = (allText.match(/calculate result \(exact/g) ?? []).length;
     seen.push({ sys, tools: names, calcResultsSeen, persona: /You are BeeZilla/.test(sys) });
     const out = { id: "stand-in", object: "chat.completion", model: "stand-in", usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
-    if (names.includes("calculate") && legsEmitted < LEGS.length) {
+    if (names.includes("calculate") && legsEmitted < LEGS.length && !serialMode) {
       const expression = LEGS[legsEmitted++];
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
         ...out,
         choices: [{ index: 0, message: { role: "assistant", content: "", tool_calls: [{ id: `call_${legsEmitted}`, type: "function", function: { name: "calculate", arguments: JSON.stringify({ expression }) } }] }, finish_reason: "tool_calls" }],
+      }));
+      return;
+    }
+    if (serialMode && names.includes("calculate") && serialSlices < SLICES.length) {
+      // One sliced call per round — the live failure's exact shape.
+      const expression = SLICES[serialSlices++];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        ...out,
+        choices: [{ index: 0, message: { role: "assistant", content: "", tool_calls: [{ id: `slice_${serialSlices}`, type: "function", function: { name: "calculate", arguments: JSON.stringify({ expression }) } }] }, finish_reason: "tool_calls" }],
       }));
       return;
     }
@@ -248,6 +267,8 @@ for (let i = 1; i <= 5; i++) {
   if (clean) green++;
   check(`run ${i}: the compare note reached the model`, /THIS TURN COMPARES OPTIONS/.test(prompt),
     `note ${/THIS TURN COMPARES OPTIONS/.test(prompt) ? "present" : "absent"}`);
+  check(`run ${i}: the note demands every leg call up front (room 15908)`, /emit ALL of those calculate calls together in THIS first response/.test(prompt),
+    `batching instruction ${/emit ALL of those calculate calls together/.test(prompt) ? "present" : "absent"}`);
   check(`run ${i}: both legs were computed by the calculator`, legs >= 2, `calculator results seen by the model: ${legs}`);
   check(`run ${i}: the misquoted total is pinned to the calculator's $43,200`,
     reply.includes("$43,200") && !reply.includes("$43,000"),
@@ -356,6 +377,43 @@ reply15816 = true;
   check("room 15816: a cue word right after the earlier figure labels it, not the total after it",
     reply.includes("Against a $43,000 budget") && reply.includes("the total came to $43,200") && !/came to \$43,000/.test(reply),
     `reply: ${JSON.stringify(reply.slice(0, 160))}`);
+}
+
+// ── room 15908: the live regression — a serial-slicing model ────────────────
+// Five sliced calculate calls, one per round, then the same defective reply.
+// Before the fix this died at tool_limit (HTTP 200, code tool_limit, no saved
+// reply) after 3 rounds; the comparison turn now carries 6 rounds, so the
+// reply must run and the misquote must still be pinned.
+serialMode = true;
+serialSlices = 0;
+reply15773 = false;
+reply15783 = false;
+reply15816 = false;
+{
+  const cookie = await signIn();
+  const s = await fetch(`${ORIGIN}/api/buzzy/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+    body: JSON.stringify({ fresh: true }),
+  });
+  const sb = await s.json().catch(() => ({}));
+  const sessionId = sb?.session?.id ?? sb?.id ?? sb?.sessionId ?? null;
+  if (!sessionId) throw new Error(`no session id: ${JSON.stringify(sb).slice(0, 200)}`);
+  const res = await fetch(`${ORIGIN}/api/buzzy/chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN, cookie },
+    body: JSON.stringify({ message: QA, sessionId, attemptId: `probe-h10e-${Date.now().toString(36)}` }),
+  });
+  const body = await res.json().catch(() => ({}));
+  const reply = String(body.reply ?? "");
+  check("room 15908: a serial-slicing comparison turn finishes, not tool_limit",
+    res.status === 200 && body.code !== "tool_limit" && reply.length > 0,
+    `status ${res.status}, code ${JSON.stringify(body.code ?? null)}, reply: ${JSON.stringify(reply.slice(0, 140))}`);
+  check("room 15908: every slice ran (5 calculator results reached the model)",
+    serialSlices === SLICES.length, `slices emitted: ${serialSlices}`);
+  check("room 15908: the misquoted total is still pinned after the long loop",
+    reply.includes("$43,200") && !reply.includes("$43,000"),
+    `reply: ${JSON.stringify(reply.slice(0, 140))}`);
 }
 
 stop();
