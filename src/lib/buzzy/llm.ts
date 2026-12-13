@@ -301,9 +301,24 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
  */
 export class EmptyCompletionError extends Error {
   readonly code = "empty_completion";
-  constructor(message: string, readonly model: string, readonly finishReason: string | null, readonly reasoningOnly: boolean) {
+  /**
+   * The usage the failed attempt DID burn (T-16). postCompletionFull parses
+   * usage before it throws, so a "the model said nothing" attempt still cost
+   * tokens; without this field the retry loop dropped them on the floor and
+   * the turn's cost_usd undercounted every failure it recovered from.
+   * Null only when the attempt never got far enough to report usage.
+   */
+  readonly usage: CompletionUsage | null;
+  constructor(
+    message: string,
+    readonly model: string,
+    readonly finishReason: string | null,
+    readonly reasoningOnly: boolean,
+    usage: CompletionUsage | null = null,
+  ) {
     super(message);
     this.name = "EmptyCompletionError";
+    this.usage = usage;
   }
 }
 
@@ -366,6 +381,19 @@ export async function chatCompletionFull(
     // that survives a bad provider day (#541).
     const ladder = modelLadder(model);
     let lastError: unknown = null;
+    // T-16: every attempt the ladder burns before one answers still spent
+    // tokens (the provider reports usage on the empty completion too). Sum the
+    // dropped attempts here so the winning result's usage is the call's real
+    // spend, not just the last attempt's.
+    const sumUsage = (a: CompletionUsage | null, b: CompletionUsage | null): CompletionUsage | null =>
+      a && b
+        ? {
+            promptTokens: a.promptTokens + b.promptTokens,
+            completionTokens: a.completionTokens + b.completionTokens,
+            totalTokens: a.totalTokens + b.totalTokens,
+          }
+        : (a ?? b);
+    let droppedUsage: CompletionUsage | null = null;
     for (let m = 0; m < ladder.length; m++) {
       const attemptModel = ladder[m]!;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -374,7 +402,20 @@ export async function chatCompletionFull(
           body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
         try {
-          return await postCompletionFull(body);
+          const full = await postCompletionFull(body);
+          if (droppedUsage) {
+            // The failed attempts may have run on a different ladder model than
+            // the winner; they are still summed under the served model's price
+            // (15623: "sum it" — a close price beats a known undercount).
+            full.usage = full.usage
+              ? {
+                  promptTokens: full.usage.promptTokens + droppedUsage.promptTokens,
+                  completionTokens: full.usage.completionTokens + droppedUsage.completionTokens,
+                  totalTokens: full.usage.totalTokens + droppedUsage.totalTokens,
+                }
+              : droppedUsage;
+          }
+          return full;
         } catch (err) {
           lastError = err;
           if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
@@ -386,6 +427,7 @@ export async function chatCompletionFull(
           // is the same request on a different model, not a fix, and retrying it
           // against a second provider can double a charge for no benefit.
           if (!isEmptyCompletion(err)) throw err;
+          if (err.usage) droppedUsage = sumUsage(droppedUsage, err.usage);
         }
       }
       if (m + 1 < ladder.length) {
@@ -577,15 +619,16 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
     if (msg?.reasoning?.trim()) {
       // No answer text this turn — the model spent the budget on thinking.
       // Throw so the retry loop recovers rather than ever returning
-      // chain-of-thought as the reply.
+      // chain-of-thought as the reply. T-16: the parse above already read
+      // usage, so carry it out on the error — the attempt is not free.
       throw new EmptyCompletionError(
         `LLM returned reasoning only (no content) [model=${servedModel} finish=${finish ?? "none"}]`,
-        servedModel, finish, true,
+        servedModel, finish, true, usage,
       );
     }
     throw new EmptyCompletionError(
       `LLM returned no content in first choice [model=${servedModel} finish=${finish ?? "none"}]`,
-      servedModel, finish, false,
+      servedModel, finish, false, usage,
     );
   }
 
@@ -607,9 +650,19 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
  */
 export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
-  opts?: { model?: string; temperature?: number; maxTokens?: number },
+  opts?: {
+    model?: string;
+    temperature?: number;
+    maxTokens?: number;
+    /** T-16: the usage this call burned (with the model that burned it), so a
+     *  caller can add a side call to the turn's ledger — chatCompletion returns
+     *  only the text, and before this the extraction and question calls were
+     *  invisible to the row's cost. Called only when the provider sent usage. */
+    onUsage?: (usage: CompletionUsage, model: string) => void;
+  },
 ): Promise<string> {
   const full = await chatCompletionFull(messages, opts);
+  if (full.usage) opts?.onUsage?.(full.usage, full.model);
   return full.content;
 }
 
