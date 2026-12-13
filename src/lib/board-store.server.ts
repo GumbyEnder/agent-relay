@@ -1368,6 +1368,27 @@ export const durableBoard = {
       };
     }),
 
+  /**
+   * First-run probe: does this user own any live board?
+   *
+   * One indexed row (`ar_projects_owner_idx`, migrations/0006). Deliberately not
+   * listProjects(): that path upserts every SEED_PROJECTS row under the store
+   * lock, which is a write on a page-load read, and it is unbounded.
+   */
+  userOwnsAnyBoard: (userId: string) =>
+    withLock(async () => {
+      const sql = await getSql();
+      const owner = userId.trim();
+      if (!owner) return false;
+      const rows = await sql`
+        select 1 from ar_projects
+        where owner_user_id = ${owner}
+          and archived_at is null
+        limit 1
+      `;
+      return rows.length > 0;
+    }),
+
   listProjects: (opts?: {
     ownerUserId?: string | null;
     includeShared?: boolean;
