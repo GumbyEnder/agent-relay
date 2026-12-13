@@ -48,7 +48,7 @@ import {
   fetchWebsitePage,
   searchKnowledge,
 } from "./info";
-import { calculate, asksForArithmetic, asksForCount } from "./calc";
+import { calculate, asksForArithmetic, asksForCount, asksForComparison } from "./calc";
 import { askBudget, askOrGo, assessRequest, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
@@ -97,8 +97,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep } from "./replyGuards";
-import { markJobStarted } from "./jobLifecycle";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures } from "./replyGuards";import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -2601,6 +2600,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
   const turnEvidenceText: string[] = [];
+  // H-10 (room 15720): the calculator's results for this turn. The consistency
+  // guard (replyGuards.ts) pins the reply's stated figures to these — a reply
+  // that misquotes a total the calculator computed ($43,000 for $43,200) is
+  // repaired from the calculator's own output, and anything ambiguous is left
+  // alone.
+  const calcResults: Array<{ expression: string; value: number }> = [];
   // …and the subset of it that is the LIVE WEB. Only these URLs may stand as the
   // source of a live figure: a read_table result can quote a link out of the owner's
   // CSV, and a board result carries ticket URLs — naming one of those is not citing
@@ -2971,6 +2976,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     : browserTurn && (req.execute === true || browserCommand(message, browserNodes))
       ? { type: "function", function: { name: "use_browser" } }
       : undefined;
+  // H-10 (room 15720): a comparison ask carries more than one total, and the
+  // forced calculate call computes only the expression the model picks — one
+  // leg got computed, the other stayed in prose and drifted. On such a turn
+  // every leg's total comes from its own calculate call (the calculator stays
+  // offered on the follow-up rounds), and the reply states each figure from
+  // the calculator's results only (the consistency guard below pins them).
+  const compareLegs = arithmeticTool && asksForComparison(message);
+  if (compareLegs) {
+    messages[0] = {
+      role: "system",
+      content:
+        String(messages[0]!.content) +
+        "\n\nTHIS TURN COMPARES OPTIONS: compute EACH option's total with its own calculate call — one call per leg, " +
+        "in this same turn — and state each leg's total and any difference using only the calculator's results. " +
+        "Never do a leg's arithmetic in prose, and never state a figure the calculator did not return.",
+    };
+  }
   // A board's work can reach more than one browser node (make the song, then post it).
   const toolMax = browserTurn ? 6 : 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
@@ -3352,6 +3374,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // tool's own words.
               const countAsk = calc.ok && !Number.isInteger(calc.value) && asksForCount(message);
               if (countAsk && calc.ok) countAnswerValue = calc.value;
+              if (calc.ok) calcResults.push({ expression: calc.expression, value: calc.value });
               return {
                 message: calc.ok
                   ? `calculate result (exact, computed by the calculator, not by you): ${calc.steps}.` +
@@ -4331,7 +4354,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
       carried = followUpMessages.slice(messages.length);
       lastFollowUpMessages = followUpMessages;
-      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name));
+      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs);
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
     }
     // ── Guard: a tool name is not an answer ────────────────────────────
@@ -4811,6 +4834,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (strippedReply !== cleanReply) console.warn("[buzzy/print] removed bracket blanks from a printable reply");
     cleanReply = strippedReply;
     if (renderedDocText) renderedDocText = stripBracketBlanks(renderedDocText);
+  }
+  // H-10 (room 15720): the reply's stated figures are pinned to the calculator's
+  // results for this turn — a misquoted total ($43,000 for the computed
+  // $43,200) is repaired from the calculator's own output, and an internally
+  // inconsistent stated difference is rewritten from the two calculator
+  // results. Anything ambiguous is left alone.
+  if (calcResults.length) {
+    const pinned = pinCalculatorFigures(cleanReply, calcResults);
+    if (pinned !== cleanReply) cleanReply = pinned;
   }
   if (!turnMakesSomething) {
     // H-01 (room 15720): the invented list still goes, but a relative date the

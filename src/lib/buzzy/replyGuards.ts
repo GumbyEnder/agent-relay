@@ -1268,3 +1268,200 @@ export function stripBracketBlanksDeep<T>(value: T): T {
   }
   return value;
 }
+
+// ── H-10: the reply's figures are the calculator's figures ─────────────────
+
+/**
+ * H-10 (room 15720, flaky 2 of 5): the calculator fired, but toolChoice forces
+ * exactly one call — "$720 x 60" was computed while the buy leg stayed in
+ * prose and drifted: one reply said leasing costs $43,000 (the calculator said
+ * $43,200) while giving the gap as $10,200. Nothing pinned the reply's stated
+ * totals to the calculator's results, and nothing checked the reply's own
+ * figures against each other.
+ *
+ * This guard rewrites figures ONLY from the calculator's results for the turn:
+ *
+ *   - a money figure that is a near-match of exactly ONE calculator result AND
+ *     is presented as that calculation's own result ("Leasing costs $43,000",
+ *     "the total came to $43,000") — and not a deliberate rounding of it — is
+ *     pinned to that exact result. The owner's own inputs and other stated
+ *     amounts ("The budget is $42,000", "Revenue was $10,000 last year") are
+ *     not results and are never rewritten (room 15762 — the first cut pinned
+ *     them from the near-match window alone). Room 15783: an input cue BEFORE
+ *     the figure counts only within its own segment — from the nearest clause
+ *     boundary (a comma that joins two clauses is one) or the previous figure,
+ *     whichever is nearer — and a cue AFTER the figure counts only when it
+ *     DIRECTLY names it an input ("in the quote", "quoted", "budgeted"), so
+ *     "The total came to $43,000 before tax" and "…, which is under budget"
+ *     still pin;
+ *   - when the reply states exactly two totals that each equal a distinct
+ *     calculator result, a stated difference that is not |A − B| is rewritten
+ *     to |A − B| — derived from the calculator's own two results, never
+ *     invented.
+ *
+ * Ambiguity leaves the text alone: a figure near two results, a reply with
+ * more than two exact totals, no unique pair — all untouched. Figures with no
+ * calculator result behind them are never rewritten.
+ */
+export interface CalculatorFigure {
+  expression: string;
+  value: number;
+}
+
+// The digit run stops at a trailing comma: "…costs $43,000, so…" must not
+// swallow the sentence's comma into the figure (room 15762).
+const MONEY_FIGURE = /\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/g;
+/** How a reply presents a figure as the calculation's own outcome. */
+const RESULT_CUE =
+  /\b(?:total(?:s|led| comes| came)?|comes? to|came to|works? out(?: to| at)?|adds? up(?: to)?|amounts? to|equals?|costs?|is|was|are|were|all in|altogether|in all|that is|it'd be|it would be)\s*(?:about|roughly|around|just|only|nearly)?\s*$/i;
+/** How a reply presents a figure as an input or another stated amount, never the result. */
+const INPUT_CUE =
+  /\b(?:budget|revenue|earn(?:ings|ed|s)?|income|make|makes|made|salary|deposit|spent|spend|paid|pay|charge[ds]?|last year|previous(?:ly)?|before|originally|quoted?|worth|priced at|budgeted|allocated|set aside|earns?)\b/i;
+const DIFFERENCE_WORDS = /\b(?:difference|gap|cheaper by|more expensive by|less by|save[sd]? (?:you|us)?)\b/i;
+/**
+ * Room 15773: a figure's cue words are the words ATTACHED to it — within its
+ * own clause, from the nearest boundary before it to the nearest one after
+ * it. The first cut read a fixed 64 characters before the figure, which cut
+ * both ways: a "budget" in an earlier clause shielded a misquoted total that
+ * followed it ("The budget is $42,000 and the total came to $42,000."), and
+ * an input named AFTER its figure was invisible ("The price was $43,000 in
+ * the quote" pinned to the calculator's result). Boundaries are sentence and
+ * clause punctuation plus the coordinating conjunctions, so "and" separates
+ * "The budget is $42,000" from "the total came to $42,000" — the misquoted
+ * total after an input is still pinned, the input is not.
+ *
+ * Room 15783: a comma that joins two clauses is a boundary too ("The budget
+ * is $42,000, the total came to…"), and when there is no boundary at all the
+ * previous figure is one ("With a budget of $42,000 the total came to…" — a
+ * cue attached to an EARLIER figure does not shield a later one).
+ */
+const CLAUSE_BREAK = /\r?\n|[.;:!?…|—–,]|\b(?:and|but|or|nor|yet|so|because|while|whereas|although|though|if|then)\b/gi;
+/**
+ * Room 15783: a cue AFTER the figure counts only when it DIRECTLY names that
+ * figure as an input — "in the quote", "quoted", "budgeted". The blanket
+ * window-after reading regressed 0403f947's pins: "before tax", "before
+ * discounts", "which is under budget", "to make" and "worth knowing" do not
+ * name the figure as an input, they merely follow it.
+ */
+const DIRECT_INPUT_LABEL = /\b(?:in the quote|quoted|budgeted)\b/i;
+/**
+ * Room 15783: the direct-label window AFTER a figure is wider than a clause —
+ * a comma directly after the figure does not cut it off, because
+ * "$43,000, quoted in the offer" still has the participle labelling THAT
+ * figure. A conjunction or real sentence punctuation does end it: a label
+ * after "and" belongs to the next clause's subject, not to this figure.
+ *
+ * Room 15816: a label inside that window shields the figure only when it
+ * labels THAT figure and not a later one — when another figure follows inside
+ * the same window ("$43,000, budgeted at $50,000", "…, which is under the
+ * $44,000 budgeted"), the label belongs to the later figure and must not
+ * shield the earlier one.
+ */
+const DIRECT_BREAK = /\r?\n|[.;:!?…|—–]|\b(?:and|but|or|nor|yet|so|because|while|whereas|although|though|if|then)\b/gi;
+
+function formatMoney(value: number, withCommas: boolean): string {
+  const n = Number.isInteger(value) ? value : Number(value.toFixed(2));
+  const s = withCommas || Math.abs(n) >= 1000
+    ? n.toLocaleString("en-US", { useGrouping: true, maximumFractionDigits: Number.isInteger(n) ? 0 : 2 })
+    : String(n);
+  return `$${s}`;
+}
+
+export function pinCalculatorFigures(text: string, results: CalculatorFigure[]): string {
+  const src = String(text || "");
+  const vals = (results || []).map((r) => r.value).filter((v) => Number.isFinite(v));
+  if (!vals.length || !src.includes("$")) return src;
+
+  // Room 15773: each figure is judged within its own clause — the words
+  // attached to it, before AND after it, not a fixed window before it.
+  // Room 15783: the before-window starts at the nearest clause boundary OR
+  // the end of the previous figure, whichever is nearer — so a comma that
+  // joins two clauses, and even no boundary at all, no longer lets an input
+  // cue shield the result figure that follows it.
+  const breaks: number[] = [];
+  for (const m of src.matchAll(CLAUSE_BREAK)) breaks.push(m.index!, m.index! + m[0].length);
+  let prevFigureEnd = 0;
+
+  // 1. Pin a misquoted total to the calculator's exact result — but only a
+  // figure the reply itself presents as the calculation's outcome. A near
+  // match alone is not enough (room 15762: "The budget is $42,000 and the
+  // total came to $42,300" pinned the budget, an input, to the result).
+  const out = src.replace(MONEY_FIGURE, (whole, digits: string, offset: number) => {
+    const judged = (() => {
+      const f = Number(digits.replace(/,/g, ""));
+      if (!Number.isFinite(f)) return whole;
+      const end = offset + whole.length;
+      // The figure's own segment: from the nearest break (or the previous
+      // figure's end) up to the figure, and from the figure to the nearest
+      // break after it. A break inside the figure's own digits ("$42,300")
+      // is a thousands separator, not a boundary.
+      let from = prevFigureEnd;
+      for (let i = 0; i < breaks.length; i += 2) if (breaks[i + 1]! <= offset && breaks[i + 1]! > from) from = breaks[i + 1]!;
+      let to = src.length;
+      for (let i = 0; i < breaks.length; i += 2) if (breaks[i]! >= end && breaks[i]! < to) to = breaks[i]!;
+      // Room 15783: the direct-label window reaches past a comma right after
+      // the figure ("$43,000, quoted in the offer") but not past a
+      // conjunction or sentence punctuation.
+      let directTo = src.length;
+      for (const m of src.matchAll(DIRECT_BREAK)) {
+        if (m.index! >= end && m.index! < directTo) directTo = m.index!;
+      }
+      // Room 15816: when nothing separates this figure from the previous one,
+      // the word right after that previous figure labels IT ("a $42,000
+      // budget", "the $43,000 quote") — it is not a cue for this figure.
+      let cueScope = src.slice(from, offset);
+      if (from === prevFigureEnd && prevFigureEnd > 0) {
+        const attached = cueScope.match(/^\s*([A-Za-z']+)/);
+        if (attached && INPUT_CUE.test(attached[1]!)) cueScope = cueScope.slice(attached[0].length);
+      }
+      // Room 15783: a cue before the figure counts within its segment; a cue
+      // after it only when it directly names the figure an input.
+      if (INPUT_CUE.test(cueScope)) return whole;
+      // Room 15816: a direct label after the figure shields it only when it
+      // labels THAT figure — when another figure follows inside the same
+      // direct window, the label belongs to that later one and must not
+      // shield this one.
+      const directWindow = src.slice(end, directTo);
+      if (!directWindow.match(MONEY_FIGURE) && DIRECT_INPUT_LABEL.test(directWindow)) return whole;
+      const before = src.slice(Math.max(0, offset - 64), offset);
+      if (!RESULT_CUE.test(before)) return whole; // not presented as the result
+      const near = vals.filter((v) => Math.abs(f - v) <= Math.max(Math.abs(v) * 0.01, 1));
+      if (near.length !== 1) return whole; // none or ambiguous → leave alone
+      const v = near[0]!;
+      if (f === v) return whole; // already the calculator's figure
+      // A deliberate rounding or the count's ceiling is the tool's own answer.
+      if (f === Math.round(v) || f === Math.ceil(v) || f === Math.floor(v)) return whole;
+      console.warn(`[buzzy/calc] pinned ${whole} to the calculator's ${formatMoney(v, digits.includes(","))}`);
+      return formatMoney(v, digits.includes(","));
+    })();
+    prevFigureEnd = offset + whole.length;
+    return judged;
+  });
+
+  // 2. The difference check, only when the pair is unambiguous: exactly two
+  // distinct figures in the reply equal two distinct calculator results, and a
+  // sentence names a difference that is not |A − B|.
+  const exact = [...new Set((out.match(MONEY_FIGURE) ?? [])
+    .map((f) => Number(f.replace(/^\$\s?/, "").replace(/,/g, "")))
+    .filter((f) => vals.some((v) => v === f)))];
+  if (exact.length !== 2) return out;
+  const [a, b] = exact as [number, number];
+  const realDiff = Math.abs(a - b);
+  // The calculator already produced the difference: step 1 pinned it.
+  if (vals.some((v) => v === realDiff)) return out;
+  const sentences = out.split(/(?<=[.!?])\s+/);
+  let fixed = false;
+  const repaired = sentences.map((sentence) => {
+    if (!DIFFERENCE_WORDS.test(sentence) || !/\$\s?[\d,]/.test(sentence)) return sentence;
+    const stated = [...sentence.matchAll(MONEY_FIGURE)].map((m) => Number(m[1]!.replace(/,/g, "")));
+    // The sentence's difference figure: the one that is neither total.
+    const diffFigs = stated.filter((f) => f !== a && f !== b && Number.isFinite(f));
+    if (diffFigs.length !== 1) return sentence;
+    if (diffFigs[0] === realDiff) return sentence;
+    console.warn(`[buzzy/calc] rewrote a stated difference of ${formatMoney(diffFigs[0]!, true)} to |${formatMoney(a, true)} − ${formatMoney(b, true)}| = ${formatMoney(realDiff, true)}`);
+    fixed = true;
+    return sentence.replace(MONEY_FIGURE, (whole, digits: string) =>
+      Number(digits.replace(/,/g, "")) === diffFigs[0] ? formatMoney(realDiff, digits.includes(",")) : whole);
+  });
+  return fixed ? repaired.join(" ") : out;
+}

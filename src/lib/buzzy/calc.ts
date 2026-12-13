@@ -257,6 +257,22 @@ export function asksForCount(message: string): boolean {
   return /\bhow many\b/i.test(String(message || ""));
 }
 
+/**
+ * H-10 (room 15720, flaky 2 of 5): a comparison ask ("vs", "which is cheaper",
+ * "compare the cost") has more than one total in it, and one forced calculate
+ * call computed only one leg — "$720 x 60" was computed while the buy leg
+ * stayed in prose and drifted ($43,000 for a lease the calculator priced at
+ * $43,200). On such a turn every leg's total must come from its own calculate
+ * call; the note that says so is added in server.ts, and the consistency guard
+ * (replyGuards.ts) pins the reply's stated figures to the calculator's
+ * results.
+ */
+export function asksForComparison(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  return /\b(?:vs\.?|versus|compare|comparison|which is (?:cheaper|better|best|faster|smarter)|cheaper\b|the difference between|cost difference)\b/i.test(m);
+}
+
 /** JSON schema for the calculate tool. */
 export const CALCULATE_TOOL = {
   type: "function",
