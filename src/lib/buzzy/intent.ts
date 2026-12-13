@@ -176,7 +176,14 @@ export function isDraftRequest(message: string): boolean {
   // CR-52: an infographic is a written deliverable, not a conversational answer.
   // Without this the draft gate stayed shut for "make me an infographic" and the
   // typed-spec tool was never offered.
-  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager)\b/i.test(m)) return true;
+  // C-04 (room 15576, door a): the written-message nouns — "reminder" and
+  // "notice" — join the list. "Can you make a payment reminder for invoice
+  // 1042?" is a document ask: without the noun, the gate stayed shut, the
+  // model volunteered the whole reminder in prose, and nothing was persisted.
+  // The schedule classifier keeps its own doors (door b in the same ruling):
+  // a cadence anywhere makes "make a reminder every Monday" a schedule, not
+  // a draft, and asksToManageSchedule decides that, not this list.
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|reminders?|notices?)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".
@@ -247,6 +254,33 @@ export function producesDeliverable(input: {
     input.requestedDraft ||
     (input.hasExistingDraft && isRevisionRequest(input.message))
   );
+}
+
+/**
+ * C-04 (room 15576, door a): did the OWNER's own words in this conversation ask
+ * for a written reminder, notice, letter or email? This is the conversation's
+ * own words, never the reply's shape and never a size guess: the repro
+ * "I need to send a payment reminder to Acme about invoice 1042…" volunteered
+ * the whole reminder in chat and nothing was persisted, because no single-turn
+ * detector matched "need to send". The caller passes ONLY owner messages
+ * (this turn and earlier owner turns, never assistant turns) and consults this
+ * only on a go turn that is not already requested and not a schedule ask — the
+ * schedule classifier keeps its own doors (door b).
+ *
+ * Narrow on purpose: a making verb near the written thing, or the "need/want/
+ * have to send" shape near it. Narration ("the notice arrived"), questions
+ * about writing ("how do I write a notice?") and reminders-to-do ("remind me
+ * to call about the notice" — a schedule ask the caller already excluded)
+ * do not match.
+ */
+export function conversationAsksForWrittenMessage(ownerText: string): boolean {
+  const m = String(ownerText || "");
+  if (!m) return false;
+  const WRITTEN_MESSAGE = /\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i;
+  if (!WRITTEN_MESSAGE.test(m)) return false;
+  if (/\b(?:write|draft|compose|make|prepare|produce|put\s+together)\b[^.!?\n]{0,60}\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i.test(m)) return true;
+  if (/\b(?:need|want|have)\s+to\s+send\b[^.!?\n]{0,60}\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i.test(m)) return true;
+  return false;
 }
 
 /**
