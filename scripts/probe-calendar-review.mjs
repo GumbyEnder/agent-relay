@@ -341,6 +341,8 @@ async function suite() {
   script = [{ content: HANDOVER_DRAFT }];
   r = await chat(cookie, { jobId: jobIdA, message: "write it up - the handover for Priya Raman", execute: true, sessionId: "s_calA_" + run });
   check("the draft turn answers", r.status === 200 && typeof r.json?.reply === "string", r.raw.slice(0, 200));
+  // A REAL draft turn still opens the review panel (room 15403 check).
+  check("the draft turn opens the review panel", r.json?.draft === true, `draft=${JSON.stringify(r.json?.draft)}`);
   r = await api(cookie, "GET", "/api/buzzy/jobs/" + jobIdA);
   const draftA = r.json?.job?.data?.draft ?? "";
   check("the draft persisted", draftA.includes("2027-03-05"), draftA.slice(0, 200));
@@ -357,6 +359,11 @@ async function suite() {
   const turnA = r.json ?? {};
   check("the calendar turn answers", r.status === 200 && typeof turnA.reply === "string", r.raw.slice(0, 200));
   check("the tool ran", (turnA.tools ?? []).some((t) => t.name === "calendar_dates"), JSON.stringify(turnA.tools));
+  // Room 15403: a calendar turn delivers the .ics card, not a draft — the review
+  // panel stays shut. response.done is untouched (no client reads it for the
+  // panel), so it stays true on this delivering turn.
+  check("no draft panel over the calendar turn", !turnA.draft, `draft=${JSON.stringify(turnA.draft)}`);
+  check("response.done stays true on the calendar turn", turnA.done === true, `done=${JSON.stringify(turnA.done)}`);
 
   // (1) the file the tool built is the file that was stored — no prose repair
   //     touched it: no markdown after END:VCALENDAR, the stated dates intact.
@@ -413,6 +420,8 @@ async function suite() {
   r = await chat(cookie, { jobId: jobIdB, message: "put these dates in my calendar", sessionId: "s_calB_" + run });
   const turnB = r.json ?? {};
   check("the refusal turn answers", r.status === 200 && typeof turnB.reply === "string", r.raw.slice(0, 200));
+  // Room 15403: a REFUSED calendar turn (no stated dates) opens no panel either.
+  check("no draft panel on the refused calendar turn", !turnB.draft, `draft=${JSON.stringify(turnB.draft)}`);
   const refusal = toolResultTexts().filter((t) => t.includes("staged no file")).pop() || "";
   check("the tool staged no file and named what needs a date", /need[s]? the owner's date/.test(refusal) && refusal.includes("Dental appointment next week") && refusal.includes("staged no file"), refusal.slice(0, 300));
   check("no document card was delivered", turnB.document == null, JSON.stringify(turnB.document));
@@ -427,6 +436,10 @@ async function suite() {
   r = await chat(cookie, { jobId: jobIdB, message: "export the due dates as a calendar file", sessionId: "s_calB_" + run });
   const turnB2 = r.json ?? {};
   check("the file-shaped refusal answers", r.status === 200 && typeof turnB2.reply === "string", r.raw.slice(0, 200));
+  // This ask IS a file request, so the draft gate opens — but the tool refused
+  // and nothing was rendered, so it is still a calendar turn, not a draft: no
+  // panel (room 15403). Before the fix this turn answered with draft=true.
+  check("no draft panel on the file-shaped refusal", !turnB2.draft, `draft=${JSON.stringify(turnB2.draft)}`);
   check("no document card was delivered on the file-shaped refusal", turnB2.document == null, JSON.stringify(turnB2.document));
   const canonB = await getRaw(cookie, `/api/buzzy/documents/${docIdOf(jobIdB)}?format=md`);
   check("the canonical document was not versioned by the refusal", canonB.status === 200 && canonB.text === draftB, `status ${canonB.status}`);
@@ -460,6 +473,9 @@ async function suite() {
   const turnC = r.json ?? {};
   check("the quote calendar turn answers", r.status === 200 && typeof turnC.reply === "string", r.raw.slice(0, 200));
   check("the calendar tool ran on the quote job", (turnC.tools ?? []).some((t) => t.name === "calendar_dates"), JSON.stringify(turnC.tools));
+  // Room 15403: same rule on the quote journey — the calendar turn delivers the
+  // .ics card, not a draft panel.
+  check("no draft panel over the quote calendar turn", !turnC.draft, `draft=${JSON.stringify(turnC.draft)}`);
 
   const docC = turnC.document;
   check("the chat delivers the calendar file", Boolean(docC && /format=ics/.test(docC.downloadUrl || "")), JSON.stringify(docC));
