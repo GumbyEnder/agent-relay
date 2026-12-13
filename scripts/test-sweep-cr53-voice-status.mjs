@@ -123,7 +123,11 @@ check("a denied permission ends the session", /err === "not-allowed"[\s\S]{0,200
 check("audio-capture (no device) ends the session", /err === "audio-capture"[\s\S]{0,300}listenFailed\(/.test(talk));
 check("an unreachable transcriber ends the session", /listenFailed\("Couldn't reach the transcriber — check the connection\."\)/.test(talk));
 check("a refused clip ends the session", /listenFailed\(\(data && data\.error\) \|\| "Couldn't transcribe that — try again\."\)/.test(talk));
-check("hearing words again clears the note", /function bzSpeechHeard\(\) \{[\s\S]{0,160}voice\.note = "";/.test(talk));
+// MK-04/M-17/M-18: the clear moved into clearVoiceNote() (which empties the
+// note AND drops the error flag, so no red line outlives its failure — asserted
+// in test-sweep-talk-status.mjs). The CR-53 guarantee this check guards is that
+// hearing words again clears the note; the call shape is the new honest form.
+check("hearing words again clears the note", /function bzSpeechHeard\(\) \{[\s\S]{0,200}clearVoiceNote\(\);/.test(talk));
 check("the page still never uses speechSynthesis", !/speechSynthesis/.test(talk));
 
 // ── 4. CR-57: dictation stays tap-to-send, and the copy says so ──────────

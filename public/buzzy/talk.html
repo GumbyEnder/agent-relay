@@ -4249,6 +4249,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var LISTEN_KEY = "bz_listen_mode";
     var voice = {
       replies: false, mic: false, armed: false, rec: null, speaking: false, sending: false, note: "",
+      // MK-04/M-17/M-18: noteErr says the note is a FAILURE (every stageNote
+      // call today is one), so the status line carries it in red — the only
+      // line the calm page un-hides. progress is the running turn's tool line
+      // ("Working — read web page…"); paintVoice owns both, and neither the
+      // speaking line nor the progress line ever inherits the red.
+      noteErr: false, progress: "",
       // Barge-in is a TURN state, not a session flag. A reply streams in over
       // SSE and plays on a schedule, so the stream usually closes BEFORE the
       // owner hears the end of it: cutting during that tail left a global
@@ -4562,17 +4568,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // voice.mic up painted "Listening — speak, then tap Send." over the error
         // and the person never saw why nothing happened. Speaking still wins:
         // the mic is off while the reply is read out.
+        // MK-04/M-17/M-18: the error colour (bz-err — the one state the calm
+        // page un-hides) rides ONLY the error note. The speaking line and a
+        // running turn's tool progress outrank the note, so noteShown — not
+        // voice.noteErr alone — gates the class: "Speaking — mic off…" and
+        // "Working — …" can never show in red off the back of an old failure.
+        var noteShown = !voice.speaking && !voice.progress && !!voice.note;
         var msg = voice.speaking
           ? "Speaking — mic off until I finish. (Tap the mic to cut me off.)"
-          : voice.note
-            ? voice.note
-            : voice.mic
-              ? "Listening — speak, then tap Send."
-              : voice.armed
-                ? "Paused — touch the page and I'll listen again."
-                : "";
+          : voice.progress
+            ? voice.progress
+            : voice.note
+              ? voice.note
+              : voice.mic
+                ? "Listening — speak, then tap Send."
+                : voice.armed
+                  ? "Paused — touch the page and I'll listen again."
+                  : "";
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
+        s.classList.toggle("bz-err", noteShown && !!voice.noteErr);
       }
       // The stage is the face of the conversation: only while voice is live.
       // `voice.replies` alone no longer counts — replies only exist inside a
@@ -4623,9 +4638,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // directly is not enough: paintVoice repaints the status line immediately
       // after and used to wipe the message that had just been written.
       voice.note = msg;
+      // MK-04/M-17/M-18: every caller today is a failure (a mic that would not
+      // open, a transcriber that could not be reached), so the note carries the
+      // error flag; paintVoice turns the line red only while THIS text is the
+      // one on the line, never on the speaking or progress text above it.
+      voice.noteErr = true;
       var mb = document.getElementById("micBtn");
       if (mb) mb.title = msg;
       paintVoice();
+    }
+
+    // MK-04/M-17/M-18: the recovery points — a mic that opened, words heard
+    // again, a fresh listen, a turn that submitted — all clear the note, and
+    // they must clear the error flag with it or a red line outlives the failure
+    // that earned it.
+    function clearVoiceNote() {
+      voice.note = "";
+      voice.noteErr = false;
     }
 
     // CR-53: a listen session that cannot hear is over. The error IS the state
@@ -5784,7 +5813,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false,
                        uttId: (voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1)) };
           dictCloseStale(recState.uttId);
-          voice.note = "";
+          clearVoiceNote();
           setAvatarState("listening");
           paintVoice();
         })
@@ -5997,7 +6026,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function submitHeard(text, id) {
-      if (text) voice.note = "";
+      if (text) clearVoiceNote();
       dictFinal(id || voice.uttId, text || "");
       paintVoice();
     }
@@ -6058,7 +6087,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // nothing to send — the session ends on the error rather than
             // repainting "Listening" over the server's own words.
             listenFailed((data && data.error) || "Couldn't transcribe that — try again.");
-          } else if (text) voice.note = "";
+          } else if (text) clearVoiceNote();
           dictFinal(id, text);
           paintVoice();
         })
@@ -6079,7 +6108,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function bzSpeechHeard() {
       // CR-53: words are being heard again, so the last failure's line is
       // stale — the status goes back to the live state.
-      voice.note = "";
+      clearVoiceNote();
       var W = bzBoard();
       if (W && W.markSpeech) setTimeout(function () { try { W.markSpeech(); } catch (_) { /* the board's view is a help, never a gate */ } }, 0);
     }
@@ -6264,7 +6293,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.mic = true;
       saveListenPref(true);
       // A fresh listen clears whatever the last failure said.
-      voice.note = "";
+      clearVoiceNote();
       voice.bargeClip = false;
       voice.bargeSent = false;
       // A cut belongs to a turn id, so there is nothing global to clear here:
@@ -6755,15 +6784,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else if (ev === "tool") {
             // Name the work instead of leaving a bare clock: "running
             // read_web_page" explains a 30-second silence; dots do not.
-            var status = document.getElementById("voiceStatus");
-            if (status) {
-              status.classList.remove("hidden");
-              status.textContent = payload.state === "running"
-                ? "Working — " + String(payload.name || "a tool").replace(/_/g, " ") + "…"
-                : (payload.state === "failed"
-                    ? "That step failed — answering without it."
-                    : "Done — " + Math.round((payload.ms || 0) / 100) / 10 + "s. Writing the reply…");
-            }
+            // MK-04/M-17/M-18: paintVoice is the ONLY writer of this line now —
+            // the progress text goes through voice.progress, so paintVoice's
+            // bz-err rule (red only on the error note) governs here too: the
+            // progress never inherits a red left over from an earlier mic
+            // failure, and on the calm page it stays hidden exactly as it is
+            // today (only bz-err un-hides the line).
+            voice.progress = payload.state === "running"
+              ? "Working — " + String(payload.name || "a tool").replace(/_/g, " ") + "…"
+              : (payload.state === "failed"
+                  ? "That step failed — answering without it."
+                  : "Done — " + Math.round((payload.ms || 0) / 100) / 10 + "s. Writing the reply…");
+            paintVoice();
             var clock = document.getElementById("thinkingElapsed");
             if (clock && payload.state !== "running") clock.textContent = "";
           } else if (ev === "audio") {
@@ -6814,6 +6846,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).finally(function () {
         turnClock.done();
         if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
+        // MK-04/M-17/M-18: this turn's steps are over — hand the status line
+        // back (to the speaking line while the audio plays out, or to the
+        // standing error note if the mic is still broken). paintVoice owns the
+        // repaint, so the colour rule travels with it.
+        voice.progress = "";
+        paintVoice();
       });
     }
 
@@ -8303,6 +8341,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         voice.playEndAt = 0;
         voice.lastSpeechEnd = 0;
         voice.userSpeechMs = 0;
+        // MK-04/M-17/M-18: a new turn owns the progress line; the last turn's
+        // "Done — …" must not bleed into it.
+        voice.progress = "";
 
         let data;
         if (useVoiceLane) {
