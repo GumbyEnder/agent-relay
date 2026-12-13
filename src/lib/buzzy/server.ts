@@ -17,6 +17,7 @@
  */
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
+import type { CompletionUsage } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import {
@@ -413,6 +414,8 @@ async function extractDecisions(
   transcript?: string,
   /** A configured journey's own discovery questions (the reminder's five). */
   extra?: Array<{ id: string; prompt: string }>,
+  /** T-16: where this call's usage lands, so the turn's row prices it. */
+  onUsage?: (usage: CompletionUsage, model: string) => void,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
@@ -426,7 +429,7 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200 });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onUsage });
       return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -824,6 +827,17 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // What ran this turn, in order. The "what happened" strip is built from this,
   // so latency and tool activity are visible to the owner, not just to us.
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
+  // T-16 — the side calls this turn runs (slot extraction, the interview
+  // question) burn real tokens. chatCompletion returns only the text, so their
+  // usage was invisible to the row's cost_usd; they land here, each with the
+  // model that burned them. The race on a slow interview question may reject
+  // before the call finishes — the tokens were still spent, so a late landing
+  // is kept, and one that lands after the INSERT is simply not counted (best
+  // effort, never a gate).
+  const turnSideUsage: Array<{ model: string; usage: CompletionUsage }> = [];
+  const noteSideUsage = (usage: CompletionUsage, model: string) => {
+    turnSideUsage.push({ model, usage });
+  };
   // CR-38d: what `schedule_job` actually did this turn. The reply guard is
   // settled against this, never against the model's prose. A list, because one
   // turn can create more than one job and every created row is named (CR-38f).
@@ -1190,6 +1204,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     slotValues,
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
+    noteSideUsage,
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1578,7 +1593,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // or, after the openers, the work starts.
       complete: (messages, o) =>
         Promise.race([
-          chatCompletion(messages, o),
+          // T-16: the question call reports its usage even if the race below
+          // gives up on it — the tokens are spent either way.
+          chatCompletion(messages, { ...o, onUsage: noteSideUsage }),
           new Promise<string>((_, reject) =>
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
@@ -5228,19 +5245,46 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // £0.00 while a million tokens went through, and the monthly cap had nothing
   // to count. An unpriced model still writes NULL, which is a different claim
   // from free: `modelPrefs.ts` reports those turns as unpriced, not as spend.
-  const turnCost = await costOf(
-    reply.model,
-    reply.usage?.promptTokens ?? null,
-    reply.usage?.completionTokens ?? null,
-  ).catch(() => null);
+  //
+  // T-16 — the row prices the TURN, not only the answering call: reply.usage
+  // already carries the buffered ladder's failed attempts (summed in llm.ts),
+  // and the side calls this turn ran (slot extraction, the interview question)
+  // are on turnSideUsage, each priced with its own model. Any entry that cannot
+  // be priced makes the whole sum NULL — a partial number written as a total is
+  // the same false claim as £0.00. A voice row keeps NULL: the spoken lane is
+  // capture-first (15623), so no side-call-only figure is written as if it were
+  // the turn's total. costOf takes (model, promptTokens, completionTokens) —
+  // never the usage object.
+  const pricedEntries: Array<{ model: string; usage: CompletionUsage }> = reply.usage
+    ? [{ model: reply.model, usage: reply.usage }, ...turnSideUsage]
+    : [];
+  let turnCost: number | null = null;
+  for (const entry of pricedEntries) {
+    const c = await costOf(
+      entry.model,
+      entry.usage.promptTokens,
+      entry.usage.completionTokens,
+    ).catch(() => null);
+    if (c === null) { turnCost = null; break; }
+    turnCost = (turnCost ?? 0) + c;
+  }
+  const turnPromptTokens = reply.usage
+    ? reply.usage.promptTokens + turnSideUsage.reduce((n, e) => n + e.usage.promptTokens, 0)
+    : null;
+  const turnCompletionTokens = reply.usage
+    ? reply.usage.completionTokens + turnSideUsage.reduce((n, e) => n + e.usage.completionTokens, 0)
+    : null;
+  const turnTotalTokens = reply.usage
+    ? reply.usage.totalTokens + turnSideUsage.reduce((n, e) => n + e.usage.totalTokens, 0)
+    : null;
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,
        prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
     VALUES
       (${userId}, ${jobId}, ${sessionId}, 'assistant', ${cleanReply},
-       ${reply.usage?.promptTokens ?? null}, ${reply.usage?.completionTokens ?? null},
-       ${reply.usage?.totalTokens ?? null}, ${reply.latencyMs}, ${reply.model},
+       ${turnPromptTokens}, ${turnCompletionTokens},
+       ${turnTotalTokens}, ${reply.latencyMs}, ${reply.model},
        ${turnCost}, ${req.attemptId ?? null})
   `;
 
