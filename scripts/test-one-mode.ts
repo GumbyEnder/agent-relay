@@ -30,6 +30,7 @@ import {
   askPreferenceKey,
   askPreferenceText,
   assessRequest,
+  doorFields,
   readAskPreference,
   startsNewRequest,
   type AssessContext,
@@ -75,6 +76,7 @@ import {
   parseTicket,
   questionOptions,
   questionText,
+  doorFieldQuestion,
   stripAssumptions,
   stripAssumptionsKeepDateLine,
   turnNote,
@@ -1312,6 +1314,38 @@ async function generatorChecks(): Promise<void> {
   check(stripAssumptionsKeepDateLine(withDate, "make an action list for these notes") === stripAssumptions(withDate), "a turn with no relative date strips exactly as before");
   check(stripAssumptionsKeepDateLine(noDate, "Raj wants it next wed") === stripAssumptions(noDate), "no date line in the reply: the list is stripped whole");
   check(stripAssumptionsKeepDateLine("Plain answer, no list. next wed.", "next wed") === "Plain answer, no list. next wed.", "a reply with no list is untouched");
+}
+// H-04 (room 15720): a performed email/send door missing its own required
+// fields stops on those fields — one question, the nothing-is-sent reminder —
+// not the generic offer that named none of them 5 of 5 times.
+{
+  const qa = doorFields("Email my accountant about the Q4 numbers");
+  check(qa?.recipient === "your accountant" && qa?.missing.length === 2 && qa?.aboutNumbers === true, "the QA door is missing the address and the numbers");
+  check(
+    doorFieldQuestion(qa!) === "Nothing is sent until you approve it — one thing first: what's your accountant's email address, and which numbers it should include?",
+    "the stop is one question naming both fields, with the reminder",
+  );
+  check((doorFieldQuestion(qa!).match(/\?/g) ?? []).length === 1, "it asks exactly one question");
+  check(doorFields("Email dana@acme.com saying I'll be late for the Friday delivery") === null, "an email whose fields are all named keeps the current offer");
+  check(doorFields("Post the update to our Instagram") === null, "other doors keep the current offer");
+  const send = doorFields("Send it to Sarah about the quote");
+  check(send?.recipient === "Sarah" && send?.missing.length === 1 && send?.missing[0] === "address", "a send with the content named asks only for the address");
+  check(doorFieldQuestion(send!).endsWith("what's Sarah's email address?"), "the one-field stop names that field alone");
+  const a = assessRequest("Email my accountant about the Q4 numbers", {});
+  check(a.performsDoor === true, "the QA message performs a door");
+  check(askFirst(askOrGo(a), null, a) === "offer", "and the ladder stops it (the reply shape is H-04's change)");
+  // Room 15762: the phrasings a person actually uses, each read on its own
+  // shape — a recipient is never "them" and never a thing's name.
+  check(doorFields("Send the report to my boss")?.recipient === "your boss", "'send the report to my boss' reads the boss");
+  check(doorFieldQuestion(doorFields("Send the report to my boss")!).includes("what's your boss's email address"), "'send the report to my boss' asks for the boss's address");
+  check(doorFields("Send an email to my accountant")?.recipient === "your accountant", "'send an email to my accountant' reads the accountant");
+  check(doorFields("Can you email the Q4 numbers to my accountant?")?.recipient === "your accountant", "'email the Q4 numbers to my accountant' reads the accountant, not the numbers");
+  check(doorFields("Email the invoice to accounting")?.recipient === "accounting", "'email the invoice to accounting' reads accounting, not the invoice");
+  check(doorFields("email my accountant the q4 numbers")?.recipient === "your accountant", "'email my accountant the q4 numbers' reads the accountant");
+  const unclear = doorFields("Send it over when you can");
+  check(unclear?.recipient == null && doorFieldQuestion(unclear!).includes("what's their email address"), "an unreadable recipient says 'their email address'");
+  check(!doorFieldQuestion(unclear!).includes("them's"), "never 'them's'");
+  check(/doorFieldQuestion\(doorStop\)/.test(serverSrc) && /assessment\.performsDoor \? doorFields\(message\)/.test(serverSrc), "the server call site writes the field question on a performed door");
 }
 
 generatorChecks()
