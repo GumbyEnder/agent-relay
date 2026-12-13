@@ -9,8 +9,8 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep } from "../src/lib/buzzy/replyGuards";
-
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures } from "../src/lib/buzzy/replyGuards";
+import { asksForComparison } from "../src/lib/buzzy/calc";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
  * fixture is the only way to pin "the reply names a page" against "the reply's number
@@ -1219,6 +1219,86 @@ expect(
   expect("a list written as prose is not the list", stripBracketBlanks("What I assumed for you:\nI used 9am for [Opening Time].\nThen set [Temperature]."), "What I assumed for you:\nI used 9am for your opening time.\nThen set your temperature.");
   expect("prose on the heading line itself is allowed", stripBracketBlanks("What I assumed for you: I used 9am for [Opening Time]."), "What I assumed for you: I used 9am for [Opening Time].");
   expect("an indented continuation of a list item is still the list", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet [Temperature]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet your temperature");
+}
+// H-10 (room 15720, flaky 2 of 5): the reply's figures are the calculator's
+// figures. The guard rewrites ONLY from the calculator's results for the turn;
+// ambiguous numbers are left alone.
+{
+  console.log("H-10: a misquoted total is pinned to the calculator's result:");
+  expect("the QA shape: $43,000 pinned to the computed $43,200", pinCalculatorFigures("Leasing costs $43,000 over five years.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200 over five years.");
+  expect("an exact figure is untouched", pinCalculatorFigures("Leasing costs $43,200.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200.");
+  expect("a figure near TWO results is ambiguous and left alone", pinCalculatorFigures("It costs $43,150.", [{ expression: "a", value: 43200 }, { expression: "b", value: 43100 }]), "It costs $43,150.");
+  expect("a figure with no result behind it is untouched", pinCalculatorFigures("The resale is $18,000.", [{ expression: "720*60", value: 43200 }]), "The resale is $18,000.");
+  expect("a deliberate rounding of a result is untouched", pinCalculatorFigures("About $72 all in.", [{ expression: "400/(7-1.45)", value: 72.07 }]), "About $72 all in.");
+  expect("no results, no change", pinCalculatorFigures("It costs $43,000.", []), "It costs $43,000.");
+
+  console.log("H-10 (room 15762): an input is never pinned, and the comma after a figure survives:");
+  expect("a stated budget is an input, not a misquote of the result", pinCalculatorFigures("The budget is $42,000 and the total came to $42,300.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000 and the total came to $42,300.");
+  expect("last year's revenue is an input", pinCalculatorFigures("Revenue was $10,000 last year; this year it is $10,050.", [{ expression: "10000+50", value: 10050 }]), "Revenue was $10,000 last year; this year it is $10,050.");
+  expect("the comma after a pinned figure survives", pinCalculatorFigures("Leasing costs $43,000, so the gap is $10,200.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, so the gap is $10,200.");
+  expect("a figure not presented as the result is untouched", pinCalculatorFigures("They mentioned $43,000 in passing, but the total came to $43,200.", [{ expression: "720*60", value: 43200 }]), "They mentioned $43,000 in passing, but the total came to $43,200.");
+  expect("the pin still lands on a presented misquote", pinCalculatorFigures("The total came to $43,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200.");
+
+  // Room 15773 (re-review): a figure is judged by its own clause — an input
+  // cue in an earlier clause no longer shields a misquoted total after it,
+  // and an input named AFTER its figure is recognised and never pinned.
+  console.log("H-10 (room 15773): the cue is judged per clause, words after it included:");
+  expect("a 'budget' in an earlier clause no longer shields the misquoted total", pinCalculatorFigures("The budget is $42,000 and the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000 and the total came to $42,300.");
+  expect("the same across a sentence boundary", pinCalculatorFigures("Your budget is $42,000. The total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Your budget is $42,000. The total came to $42,300.");
+  expect("an input named after its figure is not pinned", pinCalculatorFigures("The price was $43,000 in the quote, and the total came to $43,200.", [{ expression: "720*60", value: 43200 }]), "The price was $43,000 in the quote, and the total came to $43,200.");
+  expect("a misquote near the input's own figure still reads as an input", pinCalculatorFigures("The buy leg was $33,200 in the quote, and leasing came to $43,200.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "The buy leg was $33,200 in the quote, and leasing came to $43,200.");
+
+  // Room 15783 (re-review round 2): a comma that joins two clauses is a
+  // boundary, a cue attached to an EARLIER figure never shields a later one,
+  // and a cue AFTER the figure counts only when it DIRECTLY names the figure
+  // an input ("in the quote", "quoted", "budgeted") — "before tax", "under
+  // budget", "to make" and "worth knowing" do not (0403f947's pins restored).
+  console.log("H-10 (room 15783): clause boundaries, and only direct labels count after the figure:");
+  expect("comma joins two clauses: the total after it still pins", pinCalculatorFigures("The budget is $42,000, the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000, the total came to $42,300.");
+  expect("no conjunction at all: the total still pins", pinCalculatorFigures("With a budget of $42,000 the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "With a budget of $42,000 the total came to $42,300.");
+  expect("'before tax' after the figure does not name it an input", pinCalculatorFigures("The total came to $43,000 before tax.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200 before tax.");
+  expect("'before discounts' after the figure does not name it an input", pinCalculatorFigures("The total came to $43,000 before discounts.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200 before discounts.");
+  expect("'under budget' after a comma does not name the figure an input", pinCalculatorFigures("The total came to $43,000, which is under budget.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, which is under budget.");
+  expect("'to make' after the figure does not name it an input", pinCalculatorFigures("It costs $43,000 to make.", [{ expression: "720*60", value: 43200 }]), "It costs $43,200 to make.");
+  expect("'worth knowing' after a comma does not name the figure an input", pinCalculatorFigures("Leasing costs $43,000, which is worth knowing.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, which is worth knowing.");
+  expect("'quoted' after the figure directly names it an input", pinCalculatorFigures("The total came to $43,000, quoted in the offer.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,000, quoted in the offer.");
+  expect("'budgeted' after the figure directly names it an input", pinCalculatorFigures("The total came to $43,000 budgeted for leasing.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,000 budgeted for leasing.");
+
+  // Room 15816 (re-review round 3): a direct label after the figure shields it
+  // only when it labels THAT figure — when another figure follows inside the
+  // same direct window, the label belongs to the later one and must not
+  // shield the earlier (0403f947 pinned these). And when nothing separates two
+  // figures, the word right after the earlier one labels the EARLIER figure
+  // ("a $42,000 budget"), not the later total.
+  console.log("H-10 (room 15816): a direct label shields only the figure it labels:");
+  expect("'budgeted at' a later figure: the earlier total pins", pinCalculatorFigures("Leasing costs $43,000, budgeted at $50,000.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, budgeted at $50,000.");
+  expect("'quoted at' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, quoted at $45,000 by the dealer.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, quoted at $45,000 by the dealer.");
+  expect("'budgeted' after a later figure: the earlier total pins", pinCalculatorFigures("Leasing costs $43,000, which is under the $44,000 budgeted.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, which is under the $44,000 budgeted.");
+  expect("'in the quote it was' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, in the quote it was $45,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, in the quote it was $45,000.");
+  expect("'quoted by the dealer at' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, quoted by the dealer at $45,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, quoted by the dealer at $45,000.");
+  expect("the later figure the label names is never pinned", pinCalculatorFigures("Leasing costs $43,000, budgeted at $50,000.", [{ expression: "720*60", value: 43200 }]).includes("$50,000"), true);
+  console.log("H-10 (room 15816): a word right after the earlier figure labels it, not the later one:");
+  expect("'budget' right after the earlier figure: the later total pins", pinCalculatorFigures("Against a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Against a $42,000 budget the total came to $42,300.");
+  expect("the earlier figure itself is untouched", pinCalculatorFigures("Against a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]).includes("a $42,000 budget"), true);
+  expect("'budget' right after the earlier figure, 'On a…' wording", pinCalculatorFigures("On a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "On a $42,000 budget the total came to $42,300.");
+  expect("'budget' right after the earlier figure, 'Compared with…' wording", pinCalculatorFigures("Compared with a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Compared with a $42,000 budget the total came to $42,300.");
+  expect("'quote' right after the earlier figure: the later total pins", pinCalculatorFigures("From the $43,000 quote leasing costs $43,000.", [{ expression: "720*60", value: 43200 }]), "From the $43,000 quote leasing costs $43,200.");
+  expect("a word right after the earlier figure that is not a cue still shields nothing", pinCalculatorFigures("With a budget of $42,000 the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "With a budget of $42,000 the total came to $42,300.");
+
+  console.log("H-10: a stated difference that contradicts two exact totals is rewritten from them:");
+  expect("the gap becomes |A − B| of the calculator's totals", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,000.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
+  expect("a correct gap is untouched", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,200.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
+  expect("three exact totals is ambiguous and left alone", pinCalculatorFigures("A is $10, B is $20, C is $30, so the gap is $5.", [{ expression: "a", value: 10 }, { expression: "b", value: 20 }, { expression: "c", value: 30 }]), "A is $10, B is $20, C is $30, so the gap is $5.");
+}
+
+// H-10: the comparison ask detector (calc.ts) — every leg's total comes from
+// its own calculate call.
+{
+  console.log("H-10: a comparison ask is recognised:");
+  expect("the QA wording", asksForComparison("Buying costs $42,000 plus $1,800 a year for 5 years, minus an $18,000 resale. Leasing is $720 x 60. Which is cheaper — what's the total for each?"), true);
+  expect("buy vs lease", asksForComparison("Is it cheaper to buy or to lease?"), true);
+  expect("a single total is not a comparison", asksForComparison("What's 15/3?"), false);
+  expect("no comparison words", asksForComparison("Add up 400 and 90 for me."), false);
 }
 
 console.log("");
