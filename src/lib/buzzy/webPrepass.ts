@@ -216,6 +216,54 @@ export interface WebPrepassInput {
   wantsLibraryFile: boolean;
 }
 
+/**
+ * H-01 (room 15720, the Dec 12 evening run): a make-request over pasted
+ * content. Sales-sync notes were pasted and the ask was "make an action list
+ * with owner and due date"; the pre-pass judged the whole blob, a link inside
+ * the notes flipped it, and 5 of 5 replies ended "Source:
+ * https://autoaction.app/" — a page nobody needed — with a resolved "next
+ * wed" the reply never disclosed.
+ *
+ * On such a turn the ASK is the request and the pasted lines are material, so
+ * the lookup tests judge the ask, not the blob. A real lookup ask keeps its
+ * pre-pass, because the ask itself is what gets judged: "look up today's gold
+ * price and make me a note of it" still searches, and a link the person wants
+ * read still opens (the ask carries the link).
+ *
+ * Returns the ask when the message is notes-shaped AND carries a short
+ * make-request paragraph; null otherwise, and the caller falls through to
+ * today's tests unchanged.
+ */
+/** Lines a paste is written with: bullets, numbered items, headings, brackets. */
+const NOTE_LINE = /^\s*(?:[-*•–—]|\d+[.)]\s|#{1,4}\s|\[[^\]]+\])/;
+/** "Raj: chase the Chinon quote" — a labelled line, the shape of sync notes. */
+const LABELLED_LINE = /^[A-Za-z][A-Za-z0-9 &'/.-]{0,40}:\s+\S/;
+/** A paragraph that asks for something to be made of the material. */
+const PASTE_ASK =
+  /\b(?:make|write|draft|create|build|prepare|produce|summari[sz]e|organi[sz]e|put together|turn|convert|edit|rewrite|checklist|to-?do list|action list|task list)\b/i;
+
+export function askOverPastedContent(message: string): string | null {
+  const m = String(message || "").trim();
+  if (!m) return null;
+  const lines = m.split("\n");
+  if (lines.length < 5) return null;
+  const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+  // A messy paste is not always bulleted: a long many-line message counts too,
+  // as long as some line carries a paste cue.
+  if (cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
+  const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  if (paragraphs.length < 2) return null;
+  // The ask is short; a paragraph hundreds of characters long is blob, whatever
+  // verb it happens to contain ("make sure the order ships").
+  const asking = paragraphs.filter((p) => p.length <= 400 && PASTE_ASK.test(p));
+  if (!asking.length) return null;
+  const askText = asking.join("\n");
+  // The ask must be a minority of the words: a request with a bullet or two
+  // inside it is a make-request turn the existing tests already handle.
+  if (askText.replace(/\s+/g, " ").length >= m.replace(/\s+/g, " ").length * 0.6) return null;
+  return askText;
+}
+
 export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (opts.lockdown || opts.orchestrating) return false;
   // The spoken lane has no tools: the pre-pass is its only way to look anything up,
@@ -224,6 +272,15 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (opts.surface !== "text") return false;
   // The file answers this turn: nothing was opened but the person's own table or item.
   if (readsOwnFileThisTurn(opts.message)) return false;
+  // H-01 (room 15720): a make-request over pasted content is judged on its ask.
+  // The notes are material to organise; a link, a name or a price word inside
+  // them is not a question about the world. The ask is still judged by the same
+  // two tests, so a lookup ask over pasted content keeps its pre-pass.
+  const pasteAsk = askOverPastedContent(opts.message);
+  if (pasteAsk != null) {
+    if (asksTheLiveWorldThisTurn(pasteAsk)) return true;
+    return needsWebLookup(pasteAsk, opts.earlierAsks ?? []);
+  }
   // A world ask is a lookup on its own, whatever `needsWebLookup` thinks of the
   // wording. Fifth pass (room 14060): "Read my quote.csv and compare it against BTC
   // now" read as a file turn to `readsOwnFileThisTurn` (no) and as nothing at all to

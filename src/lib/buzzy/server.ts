@@ -77,6 +77,7 @@ import {
   questionText,
   quoteTheirWords,
   stripAssumptions,
+  stripAssumptionsKeepDateLine,
   turnNote,
   withTheirWords,
   WAITING_NOTE,
@@ -4645,7 +4646,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
   }
   if (!turnMakesSomething) {
-    const withoutList = stripAssumptions(cleanReply);
+    // H-01 (room 15720): the invented list still goes, but a relative date the
+    // reply resolved from their words ("next wed" → Wednesday, December 23)
+    // is a decision the reply must disclose — that one line stays.
+    const withoutList = stripAssumptionsKeepDateLine(cleanReply, message);
     if (withoutList !== cleanReply) console.warn("[buzzy] stripped an assumptions list from a turn that did no work");
     cleanReply = withoutList;
   }
