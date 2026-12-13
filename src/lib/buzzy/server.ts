@@ -17,7 +17,7 @@
  */
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
-import type { CompletionUsage } from "./llm";
+import type { CallLedger, CallUsage, CompletionUsage } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import {
@@ -306,12 +306,21 @@ function str(v: unknown): string | undefined {
 /**
  * Say a settled text aloud in BeeZilla's own voice (the audio model as a reader).
  * AUDIO ONLY: the readout must not emit text deltas, or the spoken words leak into
- * the visible transcript before the real reply lands. True when it was spoken; the
- * client keeps its own fallback, so a failure never fails the turn.
+ * the visible transcript before the real reply lands. `spoken` is true when it
+ * was said; the client keeps its own fallback, so a failure never fails the turn.
+ *
+ * T-16: the readout is a real audio-model call and burns real tokens, so the
+ * usage rides back with the boolean (15665 §3). Capture-first: voice.ts sends
+ * no include_usage yet, so usage is null today and the turn's row correctly
+ * stays unpriced — the plumbing exists so the day a captured stream proves
+ * usage frames, the read-aloud lands on the row with no further edits here.
  */
-async function readAloud(speech: VoiceHandlers, text: string): Promise<boolean> {
+async function readAloud(
+  speech: VoiceHandlers,
+  text: string,
+): Promise<{ spoken: boolean; usage: CompletionUsage | null; model: string }> {
   try {
-    await voiceCompletion(
+    const spoken = await voiceCompletion(
       [
         {
           role: "system",
@@ -325,10 +334,10 @@ async function readAloud(speech: VoiceHandlers, text: string): Promise<boolean> 
       { maxTokens: 320 },
       { onAudio: speech.onAudio },
     );
-    return true;
+    return { spoken: true, usage: spoken.usage, model: spoken.model };
   } catch (err) {
     console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    return false;
+    return { spoken: false, usage: null, model: VOICE_MODEL };
   }
 }
 
@@ -414,8 +423,14 @@ async function extractDecisions(
   transcript?: string,
   /** A configured journey's own discovery questions (the reminder's five). */
   extra?: Array<{ id: string; prompt: string }>,
-  /** T-16: where this call's usage lands, so the turn's row prices it. */
-  onUsage?: (usage: CompletionUsage, model: string) => void,
+  /**
+   * T-16: where this call's burned usage lands, so the turn's row prices it.
+   * The ledger fires per candidate attempt (success or failure — a candidate
+   * that came back empty still spent its tokens before the loop moved on),
+   * and a candidate that completed WITHOUT usage lands as unreported: the row
+   * then stays NULL instead of being priced without it (15665 §5).
+   */
+  onLedger?: (ledger: CallLedger) => void,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
@@ -429,7 +444,7 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onUsage });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger });
       return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -827,16 +842,34 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // What ran this turn, in order. The "what happened" strip is built from this,
   // so latency and tool activity are visible to the owner, not just to us.
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
-  // T-16 — the side calls this turn runs (slot extraction, the interview
-  // question) burn real tokens. chatCompletion returns only the text, so their
-  // usage was invisible to the row's cost_usd; they land here, each with the
-  // model that burned them. The race on a slow interview question may reject
-  // before the call finishes — the tokens were still spent, so a late landing
-  // is kept, and one that lands after the INSERT is simply not counted (best
-  // effort, never a gate).
-  const turnSideUsage: Array<{ model: string; usage: CompletionUsage }> = [];
-  const noteSideUsage = (usage: CompletionUsage, model: string) => {
-    turnSideUsage.push({ model, usage });
+  // T-16 — the turn's ledger. Every gateway call this turn makes lands here,
+  // each entry with the model that burned it (a turn mixes models: the routed
+  // model, the ladder's fallbacks, the audio model on a read-aloud), because
+  // one model's prices must never price another's tokens (15620 §3):
+  //  - turnMainLedger: the answering lane's calls — the streamed/buffered
+  //    completion plus every follow-up round, tool-echo retry and go-mode
+  //    retry (each `reply = await chatCompletionFull(...)` used to discard the
+  //    previous round's usage, so a multi-round tool turn was priced as if
+  //    only its last call happened — 15665 §2);
+  //  - turnSideLedger: the side calls (slot extraction, the interview
+  //    question) via onLedger;
+  //  - turnUnreportedCalls: calls that RAN but reported no usage — including
+  //    side calls that completed silently (onUsage only fires when usage
+  //    exists, so a silent side call used to leave the row priced without it,
+  //    15665 §5) and, by design, the voice lane and every read-aloud while the
+  //    voice capture-first rule stands. Unknown is not zero: any unreported
+  //    call keeps cost_usd NULL; the token columns keep only the sums of what
+  //    reported.
+  const turnMainLedger: CallUsage[] = [];
+  const turnSideLedger: CallUsage[] = [];
+  let turnUnreportedCalls = 0;
+  const noteMainCall = (r: { usageLedger: CallUsage[]; unreportedCalls: number }) => {
+    turnMainLedger.push(...r.usageLedger);
+    turnUnreportedCalls += r.unreportedCalls;
+  };
+  const noteSideLedger = (ledger: CallLedger) => {
+    turnSideLedger.push(...ledger.entries);
+    turnUnreportedCalls += ledger.unreported;
   };
   // CR-38d: what `schedule_job` actually did this turn. The reply guard is
   // settled against this, never against the model's prose. A list, because one
@@ -911,14 +944,29 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model)
       VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message}, 'cloud-sync')
     `;
-    await sql`
-      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
-      VALUES (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'cloud-sync', ${req.attemptId ?? null})
-    `;
     if (sessionId) await touchSession(sql, sessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    // T-16: this quick path makes no LLM call of its own, so the read-aloud is
+    // the row's ONLY usage source (15620 §3) — its tokens and cost land on the
+    // row when it ran and reported. Capture-first: the read-aloud reports
+    // nothing today, so the columns stay NULL, never 0-from-missing. The text
+    // is already on screen (onText above) before the audio call starts.
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const readUsage = read?.usage ?? null;
+    const readCost = read && readUsage
+      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
+      : null;
+    const spoke = read?.spoken ?? false;
+    await sql`
+      INSERT INTO buzzy_chat_messages
+        (user_id, job_id, session_id, role, content,
+         prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
+      VALUES
+        (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText},
+         ${readUsage?.promptTokens ?? null}, ${readUsage?.completionTokens ?? null},
+         ${readUsage?.totalTokens ?? null}, ${Date.now() - turnStart}, 'cloud-sync', ${readCost}, ${req.attemptId ?? null})
+    `;
     return {
       ok: true,
       reply: replyText,
@@ -1204,7 +1252,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     slotValues,
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
-    noteSideUsage,
+    noteSideLedger,
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1593,9 +1641,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // or, after the openers, the work starts.
       complete: (messages, o) =>
         Promise.race([
-          // T-16: the question call reports its usage even if the race below
-          // gives up on it — the tokens are spent either way.
-          chatCompletion(messages, { ...o, onUsage: noteSideUsage }),
+          // T-16: the question call reports its whole ledger (usage AND any
+          // silent attempt — 15665 §5) even if the race below gives up on it:
+          // the tokens are spent either way, and the ledger fires from inside
+          // chatCompletionFull, so a rejected race still lands the burn.
+          chatCompletion(messages, { ...o, onLedger: noteSideLedger }),
           new Promise<string>((_, reject) =>
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
@@ -1646,14 +1696,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
       VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
     `;
-    await sql`
-      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
-      VALUES (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'one-mode', ${req.attemptId ?? null})
-    `;
     if (sessionId) await touchSession(sql, sessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    // T-16: same as the cloud-sync quick path — the read-aloud is this row's
+    // only usage source; NULL while the voice lane is capture-first (15620 §3).
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const readUsage = read?.usage ?? null;
+    const readCost = read && readUsage
+      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
+      : null;
+    const spoke = read?.spoken ?? false;
+    await sql`
+      INSERT INTO buzzy_chat_messages
+        (user_id, job_id, session_id, role, content,
+         prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
+      VALUES
+        (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText},
+         ${readUsage?.promptTokens ?? null}, ${readUsage?.completionTokens ?? null},
+         ${readUsage?.totalTokens ?? null}, ${Date.now() - turnStart}, 'one-mode', ${readCost}, ${req.attemptId ?? null})
+    `;
     const quickCtx = contextState(
       estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS,
       ctxLimit,
@@ -3296,6 +3358,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         content: spoken.text,
         toolCalls: [],
         usage: null,
+        // T-16: the voice call RAN and reported nothing — capture-first
+        // (15620 §2/15623): the gateway's gpt-audio stream has not been shown
+        // to carry a usage frame, so this is unreported by design, not by
+        // omission, and the row keeps cost_usd NULL by the rule. The day a
+        // captured stream proves usage frames, voice.ts reports them and this
+        // entry stops being unreported.
+        usageLedger: [],
+        unreportedCalls: 1,
         latencyMs: spoken.totalMs,
         model: spoken.model,
         finishReason: spoken.finishReason,
@@ -3339,11 +3409,20 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         // a browser job, a paper's cards…): without its tool it could only claim the work.
         const onlyHive = loopTools.length > 0 && !wantsToolSurface;
         if (!onlyHive || !/LLM request failed \((400|404|415|422)\)/.test(err instanceof Error ? err.message : "")) throw err;
+        // T-16: the rejected request reported no usage and its tokens are
+        // unknowable from here — unknown is not zero, so the fallback call is
+        // priced but this one keeps the row's cost NULL (15665 §5's rule
+        // applied to the main lane).
+        turnUnreportedCalls += 1;
         console.warn("[buzzy/agent-talk] the model rejected the asking tools; answering this turn without them");
         reply = await chatCompletionFull(messages, { model: routedModel, maxTokens: 4096 });
       }
       llmMs = Date.now() - llmStarted;
     }
+    // T-16: the answering call's ledger lands on the turn (its ladder's failed
+    // attempts included, each with its own model). Placed after the lane
+    // branches so the voice lane's unreported call is counted here too.
+    noteMainCall(reply);
 
     // How many times this turn has asked someone else (agentTalk.ts). A turn may ask at most
     // TALK_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
@@ -4588,6 +4667,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       lastFollowUpMessages = followUpMessages;
       const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8);
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
+      // T-16: this round replaced the previous one's reply object — its usage
+      // would have been discarded with it (15665 §2), so every round's ledger
+      // lands on the turn as it happens.
+      noteMainCall(reply);
     }
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
@@ -4603,6 +4686,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         echoRetryMessages(lastFollowUpMessages, reply.content),
         { model: routedModel, maxTokens: 1200 },
       );
+      // T-16: the echoed reply's call was real spend — note it before the
+      // retry replaces it (15665 §2).
+      noteMainCall(reply);
       if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
         console.error("[buzzy/chat] reply stayed a tool echo after retry");
         return {
@@ -4637,6 +4723,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         [...messages, { role: "assistant", content: reply.content }, { role: "user", content: printWanted ? DO_IT_NOW_PRINT : DO_IT_NOW }],
         { model: routedModel, maxTokens: 4096 },
       );
+      // T-16: the questionnaire reply's call was real spend — note it before
+      // the go retry replaces it (15665 §2).
+      noteMainCall(reply);
     }
     const limitError = pendingToolError(reply.toolCalls, reply.content);
     if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
@@ -5221,7 +5310,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const spokenText = deliversThisTurn
       ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
       : cleanReply.slice(0, 900);
-    if (await readAloud(req.speech, spokenText)) spokeThisTurn = true;
+    // T-16: the read-aloud is a real audio-model call on the turn — its usage
+    // (or, capture-first, its silence) lands on the ledger like any other
+    // call (15665 §3). It only runs when the voice lane did not already speak
+    // (spokeThisTurn), so it is never double-counted.
+    const read = await readAloud(req.speech, spokenText);
+    if (read.spoken) spokeThisTurn = true;
+    if (read.usage) turnMainLedger.push({ model: read.model, usage: read.usage });
+    else turnUnreportedCalls += 1;
   }
 
   if (leaksJargon(sanitizedReply)) {
@@ -5246,37 +5342,43 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // to count. An unpriced model still writes NULL, which is a different claim
   // from free: `modelPrefs.ts` reports those turns as unpriced, not as spend.
   //
-  // T-16 — the row prices the TURN, not only the answering call: reply.usage
-  // already carries the buffered ladder's failed attempts (summed in llm.ts),
-  // and the side calls this turn ran (slot extraction, the interview question)
-  // are on turnSideUsage, each priced with its own model. Any entry that cannot
-  // be priced makes the whole sum NULL — a partial number written as a total is
-  // the same false claim as £0.00. A voice row keeps NULL: the spoken lane is
-  // capture-first (15623), so no side-call-only figure is written as if it were
-  // the turn's total. costOf takes (model, promptTokens, completionTokens) —
-  // never the usage object.
-  const pricedEntries: Array<{ model: string; usage: CompletionUsage }> = reply.usage
-    ? [{ model: reply.model, usage: reply.usage }, ...turnSideUsage]
-    : [];
+  // T-16 — the row prices the TURN, not only the answering call. The ledgers
+  // carry every gateway call this turn made — the answering call's ladder
+  // (failed attempts included, each with its own model), every follow-up /
+  // tool-echo / go retry round, the side calls (slot extraction, the
+  // interview question), and the read-aloud. Each entry is priced with its OWN
+  // model and tokens: a turn mixes models, and one model's prices must never
+  // price another's tokens (15620 §3). costOf takes (model, promptTokens,
+  // completionTokens) — never the usage object.
+  //
+  // NULL rule (15620 §3): if ANY call the turn made reported no usage
+  // (turnUnreportedCalls — including a silent side call and, by design while
+  // the voice capture-first rule stands, the voice lane and every read-aloud),
+  // or costOf returns null for any entry (an unpriced model), cost_usd stays
+  // NULL; the token columns keep only the sums of what reported. Never coerce
+  // missing usage to 0 — the row may land "counted but unpriced", which is
+  // the honest claim. A voice-surface turn is unreported by design, so it
+  // stays NULL by the rule, not by accident.
+  const pricedEntries: CallUsage[] = [...turnMainLedger, ...turnSideLedger];
   let turnCost: number | null = null;
-  for (const entry of pricedEntries) {
-    const c = await costOf(
-      entry.model,
-      entry.usage.promptTokens,
-      entry.usage.completionTokens,
-    ).catch(() => null);
-    if (c === null) { turnCost = null; break; }
-    turnCost = (turnCost ?? 0) + c;
+  if (turnUnreportedCalls === 0 && pricedEntries.length > 0) {
+    let sum: number | null = 0;
+    for (const entry of pricedEntries) {
+      const c = await costOf(
+        entry.model,
+        entry.usage.promptTokens,
+        entry.usage.completionTokens,
+      ).catch(() => null);
+      if (c === null) { sum = null; break; }
+      sum += c;
+    }
+    turnCost = sum;
   }
-  const turnPromptTokens = reply.usage
-    ? reply.usage.promptTokens + turnSideUsage.reduce((n, e) => n + e.usage.promptTokens, 0)
-    : null;
-  const turnCompletionTokens = reply.usage
-    ? reply.usage.completionTokens + turnSideUsage.reduce((n, e) => n + e.usage.completionTokens, 0)
-    : null;
-  const turnTotalTokens = reply.usage
-    ? reply.usage.totalTokens + turnSideUsage.reduce((n, e) => n + e.usage.totalTokens, 0)
-    : null;
+  const sumReported = (pick: (u: CompletionUsage) => number) =>
+    pricedEntries.length ? pricedEntries.reduce((n, e) => n + pick(e.usage), 0) : null;
+  const turnPromptTokens = sumReported((u) => u.promptTokens);
+  const turnCompletionTokens = sumReported((u) => u.completionTokens);
+  const turnTotalTokens = sumReported((u) => u.totalTokens);
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,

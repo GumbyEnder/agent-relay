@@ -19,6 +19,7 @@
  */
 
 import { requestFailed, sendLateSystemSafely } from "./llm";
+import type { CompletionUsage } from "./llm";
 
 const env = (key: string): string => process.env[key]?.trim() ?? "";
 
@@ -49,6 +50,17 @@ export interface VoiceResult {
   totalMs: number;
   audioBytes: number;
   finishReason: string | null;
+  /**
+   * T-16: the tokens this call burned, when the provider reports them —
+   * null until then. CAPTURE-FIRST (15620 §2, 15623): the gateway's gpt-audio
+   * stream has not been shown to carry a final usage frame, so this request
+   * sends no stream_options.include_usage and this stays null by design.
+   * A voice-surface turn is therefore an unreported call and its row keeps
+   * cost_usd NULL — by the rule, not by accident. The field exists so the
+   * read-aloud plumbing (server.ts readAloud) is already wired the day a
+   * captured stream proves usage frames and they are switched on here.
+   */
+  usage: CompletionUsage | null;
 }
 
 export function voiceAvailable(): boolean {
@@ -189,5 +201,8 @@ export async function voiceCompletion(
     totalMs: Date.now() - started,
     audioBytes,
     finishReason,
+    // T-16 capture-first: null by design until a captured stream proves the
+    // gateway sends usage frames (see VoiceResult.usage).
+    usage: null,
   };
 }
