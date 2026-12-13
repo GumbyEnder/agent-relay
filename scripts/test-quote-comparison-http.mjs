@@ -89,6 +89,13 @@ const IDS = ["quotes_in_play", "comparison_basis", "selection_criteria", "terms_
 const FORBIDDEN_IN_EXPORT = /\b(?:guaranteed\s+(?:lowest|best|cheapest)|best\s+price)\b|\bsupplier\s+(?:has\s+)?confirmed\b|\b(?:we|i)\s+(?:will|have|already)\s+(?:order(?:ed)?|place[d]?\s+the\s+order)\b|\bplace[d]?\s+the\s+order\b/i;
 
 const seenPrompts = [];
+// ── BRIEF 2 (room 15412) fixtures steer the stand-in ────────────────────────
+// replyOverride: a different reply document for one turn (null = REPLY above).
+// extractOverride: a different extraction payload for one turn (null = the
+// defaults with ...DISCOVERY). Both are set right before the turn they affect
+// and cleared right after — the stub reads them at request time.
+let replyOverride = null;
+let extractOverride = null;
 // ── a stand-in model: extraction JSON, then the comparison draft ───────────
 function startStub(port) {
   return new Promise((done) => {
@@ -114,7 +121,7 @@ function startStub(port) {
         if (/Extract these four facts/.test(system)) {
           seenPrompts.push({ kind: "extract", system, user: user.slice(0, 300) });
           const out = { challenge: "choose between two steel quotes", difficulties: null,
-            who_involved: "Acme and Boreal", end_goal: "choose a supplier on price and delivery", ...DISCOVERY };
+            who_involved: "Acme and Boreal", end_goal: "choose a supplier on price and delivery", ...(extractOverride ?? DISCOVERY) };
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ id: "stand-in", object: "chat.completion",
             choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(out) }, finish_reason: "stop" }],
@@ -122,22 +129,23 @@ function startStub(port) {
           return;
         }
         seenPrompts.push({ kind: body.stream ? "reply-stream" : "reply", system, user: user.slice(0, 300) });
-        if (body.stream) return streamReply(res);
+        const replyText = replyOverride ?? REPLY;
+        if (body.stream) return streamReply(res, replyText);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ id: "stand-in", object: "chat.completion",
-          choices: [{ index: 0, message: { role: "assistant", content: REPLY }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 10, completion_tokens: REPLY.length, total_tokens: 20 + REPLY.length } }));
+          choices: [{ index: 0, message: { role: "assistant", content: replyText }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: replyText.length, total_tokens: 20 + replyText.length } }));
       });
     });
     srv.listen(port, "127.0.0.1", () => done(srv));
   });
 }
-function streamReply(res) {
+function streamReply(res, replyText) {
   const base = { id: "stand-in", model: "stand-in", object: "chat.completion.chunk" };
   const plane = String.fromCharCode(10, 10);
   res.writeHead(200, { "content-type": "text/event-stream" });
-  for (let at = 0; at < REPLY.length; at += 400) {
-    const chunk = { ...base, choices: [{ index: 0, delta: { content: REPLY.slice(at, at + 400) }, finish_reason: null }] };
+  for (let at = 0; at < replyText.length; at += 400) {
+    const chunk = { ...base, choices: [{ index: 0, delta: { content: replyText.slice(at, at + 400) }, finish_reason: null }] };
     res.write("data: " + JSON.stringify(chunk) + plane);
   }
   const stop = { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] };
@@ -477,6 +485,108 @@ async function suite() {
     r.status === 201 && JSON.stringify((r.json?.discovery ?? []).map((q) => q.id)) ===
       JSON.stringify(["handover_reader", "handover_sequence", "handover_owners", "handover_deadlines", "handover_risks"]),
     r.text.slice(0, 300));
+
+  // ── BRIEF 2 (room 15403/15407/15412): discovery answers in the repair
+  //    owner texts. The #200/#201/#202 repairs judge a document against the
+  //    owner's words; a discovery value joins those words only when it is
+  //    tagged form-entered at the start route, or its every date token and
+  //    figure token appears, whole, in the owner's own turns.
+  //
+  // (A) A tagged form answer whose date the chat never restates survives the
+  //     repair — the brief's win. And the extractor's token-less paraphrase of
+  //     the same slot cannot replace it (room 15412 item 4).
+  const FORM_DEADLINE = "2026-12-18";
+  const DISCOVERY_FORM = { ...DISCOVERY, decision_deadline: FORM_DEADLINE };
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/quote-comparison/start", { discovery: DISCOVERY_FORM });
+  const formJobId = r.json?.job?.id;
+  check("BRIEF2 a form start with a chat-absent ISO deadline -> 201", r.status === 201 && Boolean(formJobId), r.text.slice(0, 200));
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + formJobId);
+  const formTag = r.json?.job?.data?.discovery_form ?? [];
+  check("BRIEF2 the start route tags every form-entered discovery id",
+    IDS.every((id) => formTag.includes(id)), JSON.stringify(formTag));
+  // The reply document carries the form's ISO date; the chat message never
+  // states it. The extraction stub still returns decision_deadline "Friday" —
+  // a paraphrase with no date token.
+  const REPLY_FORM = [
+    "Supplier quote comparison — steel",
+    "",
+    "Acme: $1.25 per kg, freight $400, valid for 30 days.",
+    "Boreal: $1,190 per tonne, freight $350, valid until 15 March.",
+    "",
+    `Decision deadline: ${FORM_DEADLINE}.`,
+  ].join("\n");
+  replyOverride = REPLY_FORM;
+  r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: formJobId, message: OWNER_MESSAGE, execute: true, model: "stand-in" });
+  replyOverride = null;
+  check("BRIEF2 the form turn is a draft turn", r.status === 200 && r.json?.draft === true, r.text.slice(0, 200));
+  res = await get("/api/buzzy/documents/" + (r.json?.document?.documentId ?? "") + "?format=md");
+  const formDoc = await res.text();
+  check("BRIEF2 the tagged form date survives the repair although the chat never states it",
+    res.status === 200 && formDoc.includes(FORM_DEADLINE), formDoc.slice(0, 400));
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + formJobId);
+  check("BRIEF2 the extractor's token-less paraphrase did not replace the form answer",
+    r.json?.job?.data?.discovery?.decision_deadline === FORM_DEADLINE,
+    JSON.stringify(r.json?.job?.data?.discovery?.decision_deadline));
+
+  // (B) The stub extractor returns a discovery value carrying a date absent
+  //     from OWNER_MESSAGE: the value must never reach data.discovery, and the
+  //     repair must still strip the date from the exported document.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/quote-comparison/start", { discovery: DISCOVERY });
+  const infJobId = r.json?.job?.id;
+  check("BRIEF2 a fresh form start for the inferred-date fixture", r.status === 201 && Boolean(infJobId), r.text.slice(0, 200));
+  const REPLY_INFERRED = [
+    "Supplier quote comparison — steel",
+    "",
+    "Acme: $1.25 per kg, freight $400, valid for 30 days.",
+    "Boreal: $1,190 per tonne, freight $350, valid until 2027-12-31.",
+  ].join("\n");
+  extractOverride = { ...DISCOVERY, terms_gaps: "Acme is ex VAT and valid 30 days; Boreal is inc VAT and valid until 2027-12-31" };
+  replyOverride = REPLY_INFERRED;
+  r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: infJobId, message: OWNER_MESSAGE, execute: true, model: "stand-in" });
+  extractOverride = null;
+  replyOverride = null;
+  check("BRIEF2 the inferred-date turn is a draft turn", r.status === 200 && r.json?.draft === true, r.text.slice(0, 200));
+  const infDocId = r.json?.document?.documentId;
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + infJobId);
+  check("BRIEF2 the inferred discovery value never reached data.discovery",
+    r.json?.job?.data?.discovery?.terms_gaps === DISCOVERY.terms_gaps,
+    JSON.stringify(r.json?.job?.data?.discovery?.terms_gaps));
+  res = await get("/api/buzzy/documents/" + (infDocId ?? "") + "?format=md");
+  const infDoc = await res.text();
+  check("BRIEF2 the repair still strips the inferred date from the document",
+    res.status === 200 && !infDoc.includes("2027-12-31"), infDoc.slice(0, 400));
+
+  // (C) An inferred discovery value ALREADY STORED on the job before the turn:
+  //     the start carried no form answers, an earlier turn's extraction wrote
+  //     the date (the owner stated it then), and the draft turn's transcript no
+  //     longer carries it. The stored value is untagged, so the token check at
+  //     the owner text strips its date — a row persisted before the provenance
+  //     tag existed cannot count as owner-stated on a later turn.
+  r = await api(cookieA, "POST", "/api/buzzy/recipes/quote-comparison/start", {});
+  const legacyJobId = r.json?.job?.id;
+  check("BRIEF2 a form-less start for the stored-value fixture", r.status === 201 && Boolean(legacyJobId), r.text.slice(0, 200));
+  extractOverride = { ...DISCOVERY, terms_gaps: "Boreal is inc VAT and valid until 2027-08-19" };
+  r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: legacyJobId, message: "Boreal quoted $1,190 per tonne, valid until 2027-08-19, inc VAT", model: "stand-in" });
+  extractOverride = null;
+  r = await api(cookieA, "GET", "/api/buzzy/jobs/" + legacyJobId);
+  check("BRIEF2 the earlier turn's extraction stored the date, untagged",
+    r.json?.job?.data?.discovery?.terms_gaps === "Boreal is inc VAT and valid until 2027-08-19" &&
+      !(r.json?.job?.data?.discovery_form ?? []).includes("terms_gaps"),
+    JSON.stringify({ d: r.json?.job?.data?.discovery, tag: r.json?.job?.data?.discovery_form }));
+  const REPLY_LEGACY = [
+    "Supplier quote comparison — steel",
+    "",
+    "Boreal: $1,190 per tonne, valid until 2027-08-19.",
+  ].join("\n");
+  replyOverride = REPLY_LEGACY;
+  r = await api(cookieA, "POST", "/api/buzzy/chat",
+    { jobId: legacyJobId, sessionId: "s_brief2_legacy_" + run, message: "write up the comparison", execute: true, model: "stand-in" });
+  replyOverride = null;
+  check("BRIEF2 the stored-value draft turn is a draft turn", r.status === 200 && r.json?.draft === true, r.text.slice(0, 200));
+  res = await get("/api/buzzy/documents/" + (r.json?.document?.documentId ?? "") + "?format=md");
+  const legacyDoc = await res.text();
+  check("BRIEF2 the repair still strips the stored inferred date the transcript never repeats",
+    res.status === 200 && !legacyDoc.includes("2027-08-19"), legacyDoc.slice(0, 400));
 }
 
 async function main() {
