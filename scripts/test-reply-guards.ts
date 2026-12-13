@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches } from "../src/lib/buzzy/replyGuards";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
@@ -1299,6 +1299,21 @@ expect(
   expect("buy vs lease", asksForComparison("Is it cheaper to buy or to lease?"), true);
   expect("a single total is not a comparison", asksForComparison("What's 15/3?"), false);
   expect("no comparison words", asksForComparison("Add up 400 and 90 for me."), false);
+}
+
+// H-06 (room 15720, flaky 4 of 5): a weekday beside a date is its own, or it
+// is gone. The guard only DROPS the weekday; it never computes or substitutes
+// a date.
+{
+  console.log("H-06: a weekday that does not match its own date is dropped:");
+  expect("the QA shape (a Thursday in 2026)", fixWeekdayDateMismatches("See you on Tuesday, December 24th!", 2026), "See you on December 24th!");
+  expect("an explicit wrong year is certain", fixWeekdayDateMismatches("Tuesday, December 24th, 2026", 2026), "December 24th, 2026");
+  expect("a weekday without a month cannot be checked", fixWeekdayDateMismatches("Join us Tuesday the 24th.", 2026), "Join us Tuesday the 24th.");
+  console.log("H-06: a correct date is never touched:");
+  expect("Friday the 25th in 2026", fixWeekdayDateMismatches("Merry Christmas! Friday, December 25th.", 2026), "Merry Christmas! Friday, December 25th.");
+  expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
+  expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
+  expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
 }
 
 console.log("");

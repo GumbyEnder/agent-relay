@@ -860,6 +860,14 @@ check(questionOptions("").length === 1 && questionOptions("")[0]!.value === "go"
 
 // ── 4. The prompts ─────────────────────────────────────────────────────
 check(/never ask "does this plan look right\?"/i.test(ONE_PERSONA), "the persona forbids plan-for-approval");
+// H-06 (room 15720): a weekday beside a calendar date is that date's own.
+// Relative dates follow H-01 (may be resolved, one-line disclosure), so the
+// persona must not also freeze them, and a rebase must not duplicate the
+// never-write line (buzzygrok hold, room 15875).
+check(/DATES AS THEY WROTE THEM/.test(ONE_PERSONA) && /must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona carries the weekday-date rule (H-06)");
+check(!/"by Friday" is "Friday"/.test(ONE_PERSONA), "the persona leaves relative dates to H-01, not frozen (15875)");
+check((ONE_PERSONA.match(/Leave a clearly marked blank instead\./g) || []).length === 1, "the never-write rule appears exactly once, not duplicated by a rebase (15875)");
+check(/must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona never writes a weekday its date contradicts (H-06)");
 check(!/ask exactly one question per turn|DISCOVERY FIRST|MANDATED GOAL|Decisions Made box|define the work/i.test(ONE_PERSONA), "no Work-mode interview in the persona");
 check(/DON'T REINVENT THE WHEEL/.test(ONE_PERSONA) && /THE RESULT, NOT THE MEANS/.test(ONE_PERSONA), "result over means, and what already exists");
 check(turnNote("fresh").includes(ASSUMPTIONS_HEADING) && /Leave the list out/.test(turnNote("fresh")), "fresh go lists assumptions when there are any");
