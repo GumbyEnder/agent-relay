@@ -62,6 +62,8 @@ import {
   goOnRequest,
   readBudget,
   DO_IT_NOW,
+  DO_IT_NOW_PRINT,
+  printIntent,
   asksInsteadOfDoing,
   goReminder,
   decodeState,
@@ -95,7 +97,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep } from "./replyGuards";
 import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
@@ -1557,18 +1559,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // A schedule ask is answered by plan_dates alone: it must not open the document gate,
   // or a "work out when" turn would also be offered the renderers.
   const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;
+  // H-09 (room 15720): a deliverable the person said they will print ("they'll
+  // print it", "hand it out", "post it on the door") is complete on paper — no
+  // bracket blanks, sensible defaults listed under the assumptions heading.
+  const printWanted = step.kind === "go" && printIntent(message);
   if (goHow !== "fresh" && !wants3d && !wantsVideo) requestedDraft = true;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
   // Colony?" and the reply ended with "What I assumed for you:" and two bullets.
-  const turnMakesSomething = goHow !== "fresh" || requestedDraft || goMakesSomething;
+  // A print turn makes its printable, whatever the size ladder said (H-09): the
+  // defaults it chose for paper are exactly what the list is for.
+  const turnMakesSomething = goHow !== "fresh" || requestedDraft || goMakesSomething || printWanted;
   const oneModeNote = orchestrating || browserGo ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
     budget: step.kind === "go" ? step.budget : undefined,
     agentWork: step.kind === "go" ? step.agentWork : undefined,
     assumptions: turnMakesSomething,
+    print: printWanted,
   });
   // The amount they set is kept for this conversation, so a follow-up to the same work
   // is not asked again (a turn with no conversation id would write an account-wide row).
@@ -2718,8 +2727,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Not as a system message after theirs: some providers refuse a system message
   // anywhere but first ("system message must be at the beginning", Ollama, seen
   // 2026-11-23), and a person's own AI key may be one of them.
-  if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething)) {
-    messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice") };
+  if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething || printWanted)) {
+    messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
 
@@ -4135,6 +4144,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (["render_document", "render_presentation", "render_sheet"].includes(tc.name)) {
+              // H-09: a printable holds no bracket blanks — the model's content is
+              // sanitized before it is rendered, so the stored artifact is clean
+              // even when the model ignored the print mandate in the prompt.
+              if (printWanted) content = stripBracketBlanksDeep(content);
               // The saved brand kit (CR-45) is applied to documents only. A kit
               // that cannot be read must never fail the render: an un-branded
               // document is the fallback, so the lookup's failure is silence.
@@ -4366,7 +4379,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // with no rendered document. It is a better outcome than the questionnaire it
       // replaces, and the turn is never silent about it.
       reply = await chatCompletionFull(
-        [...messages, { role: "assistant", content: reply.content }, { role: "user", content: DO_IT_NOW }],
+        [...messages, { role: "assistant", content: reply.content }, { role: "user", content: printWanted ? DO_IT_NOW_PRINT : DO_IT_NOW }],
         { model: routedModel, maxTokens: 4096 },
       );
     }
@@ -4790,6 +4803,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
     }
+  }
+  // H-09 (room 15720): a printable holds no bracket blanks — the same guarantee
+  // the render path enforces, on the reply text and the rendered document.
+  if (printWanted) {
+    const strippedReply = stripBracketBlanks(cleanReply);
+    if (strippedReply !== cleanReply) console.warn("[buzzy/print] removed bracket blanks from a printable reply");
+    cleanReply = strippedReply;
+    if (renderedDocText) renderedDocText = stripBracketBlanks(renderedDocText);
   }
   if (!turnMakesSomething) {
     // H-01 (room 15720): the invented list still goes, but a relative date the

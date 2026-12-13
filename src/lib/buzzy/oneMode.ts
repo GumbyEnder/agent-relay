@@ -631,6 +631,42 @@ const NO_QUESTIONS =
   "[Your business name] and keep going.";
 
 /**
+ * H-09 (room 15720): a deliverable the person said they will print is complete
+ * on paper — a bracket blank is a defect in the artifact itself. On a print
+ * turn the placeholder mandate is inverted: fill a sensible default where one
+ * exists, word a missing fact neutrally where none does (a plain title with
+ * no name), list every such choice under the assumptions heading, and never
+ * end with a question. Non-print go turns keep today's placeholder behavior.
+ *
+ * Room 15762: the intent is phrases about printing or posting the deliverable
+ * — a bare "print" matched "a 3D printing checklist" and "the print shop
+ * invoice", which are not print turns.
+ */
+/** Not a print turn, however the word "print" appears. */
+const NOT_PRINT_INTENT = /\b(?:3d|three[- ]d(?:imensional)?)\s+print|\bprint(?:er|ing)?\s+shop\b/i;
+/** Phrases that say the deliverable itself will be printed or posted. */
+const PRINT_INTENT =
+  /\b(?:print\s+(?:it|this|that|these|them|copies|a copy|out|the (?:checklist|list|document|doc|poster|flyer|flyers|sign|signs|card|cards|menu|schedule|calendar|form|sheet|pages?))|print(?:able)?\s+(?:version|copy|copies|checklist|list|document|doc|poster|flyer|flyers|sign|signs|card|cards|label|labels|menu|schedule|calendar|form|sheet|pages?)|i(?:'ll| will| can| want to| need to|'d like to| might)\s+print|i(?:'ll| will)\s+be\s+printing|to\s+print\b|for\s+printing|printable|hand\s+(?:it|them|this|these)\s+out|post\s+(?:it|this|that)\s+on\s+the\s+(?:door|wall|fridge|window)|pin\s+(?:it|this|that)\s+up|hang\s+(?:it|this|that)\s+up|tape\s+(?:it|this|that)\s+(?:to|on))\b/i;
+
+export function printIntent(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  if (NOT_PRINT_INTENT.test(m)) return false;
+  return PRINT_INTENT.test(m);
+}
+
+const NO_QUESTIONS_PRINT =
+  " Never ask them for a name, a price, an address or any other detail. This deliverable will be printed, so it must be " +
+    "complete on paper — no bracketed blanks anywhere in it: where a detail is missing, use a sensible default and list it " +
+    'under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it neutrally so nothing ' +
+    "reads as missing (a plain title with no name) and name that in the list.";
+
+/** The go turn's mandate, print-aware (H-09). */
+export function noQuestionsText(print = false): string {
+  return print ? NO_QUESTIONS_PRINT : NO_QUESTIONS;
+}
+
+/**
  * A reply that asks for details instead of doing the work: "please provide…", "I need a
  * few details", or a list of questions. On a turn that was told to go, the harness asks
  * the model once more to do the work with placeholders.
@@ -652,11 +688,29 @@ export const DO_IT_NOW =
   "(a name, a price, an address), put a clearly marked placeholder such as [Your business name] and keep going. " +
   'Then end with "What I assumed for you:" and the list of what you decided for them.';
 
+/** The same retry on a print turn (H-09): a printable holds no bracket blanks. */
+export const DO_IT_NOW_PRINT =
+  "They told you to go ahead, so do not ask them anything. Do the work now, in full. This deliverable will be printed, " +
+  "so it must be complete on paper — no bracketed blanks anywhere in it: where a detail is missing, use a sensible " +
+  'default and list it under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it ' +
+  "neutrally so nothing reads as missing (a plain title with no name) and name that in the list. Never end with a question.";
+
 /**
  * The go turn's note, repeated as the very last line of the instructions (a local
  * model left out the assumptions list when the note sat only in the middle of them).
  */
-export function goReminder(spoken = false): string {
+export function goReminder(spoken = false, print = false): string {
+  if (print) {
+    return (
+      "THIS TURN, ONCE MORE: do the work now, in full. No questions. This deliverable will be printed: it must be " +
+      "complete on paper — no bracketed blanks anywhere in it. Where a detail is missing, use a sensible default and " +
+      'list it under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it neutrally ' +
+      "so nothing reads as missing (a plain title with no name) and name that in the list. Never end with a question. " +
+      (spoken
+        ? "End with one short sentence naming the main thing you assumed for them."
+        : 'End with "What I assumed for you:" and a short list, one line each starting with "- ".')
+    );
+  }
   return (
     "THIS TURN, ONCE MORE: do the work now, in full. No questions: where a detail is missing, put a clearly marked " +
     "placeholder such as [Your business name] and keep going. " +
@@ -719,11 +773,14 @@ export function turnNote(
      * "What I assumed for you:" and two bullets. `false` leaves the rule out.
      */
     assumptions?: boolean;
+    /** H-09: the deliverable will be printed — no bracket blanks, defaults listed. */
+    print?: boolean;
   } = {},
 ): string {
   const assume =
     opts.assumptions === false ? "" : opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
   const money = budgetNote(opts);
+  const nq = noQuestionsText(opts.print === true);
   const qa = opts.interview
     ? "\n\nTHE REQUEST, in their words as typed" +
       (opts.interview.qa.length ? ", AND THEIR ANSWERS (a suggestion they accepted counts as theirs)" : "") +
@@ -734,14 +791,14 @@ export function turnNote(
     return (
       "\n\nTHIS TURN: they chose not to answer (more) questions — just go. Do what they asked earlier in this conversation now, " +
       "deciding every remaining detail yourself with the choices that best serve them. No questions, no plan to approve." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   if (how === "budget") {
     return (
       "\n\nTHIS TURN: do what they asked earlier in this conversation now (the request below), deciding every remaining " +
       "detail yourself with the choices that best serve them. No more questions, no plan to approve." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   if (how === "ticket") {
@@ -755,12 +812,12 @@ export function turnNote(
       "Done when: how they will know it worked\n" +
       "Then do the work toward that outcome straight away — no confirmation question. Aim at the why and the outcome, not " +
       "at their first idea of how: if a better way to reach it exists, take it and say why in one line." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   return (
     "\n\nTHIS TURN: do what they asked now — no questions, no plan to approve. Where something is unstated, choose what serves them best." +
-    NO_QUESTIONS + assume + money
+    nq + assume + money
   );
 }
 
