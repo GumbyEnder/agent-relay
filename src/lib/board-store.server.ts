@@ -295,11 +295,6 @@ async function loadBoard(sql: Sql, projectId?: string | null): Promise<BoardData
             and (
               ba.agent_id is not null
               or k.agent_id is not null
-              -- Legacy real agents with no board membership yet still surface
-              -- until they are keyed/registered onto a board.
-              or not exists (
-                select 1 from ar_board_agents any_ba where any_ba.agent_id = a.id
-              )
             )
           order by a.name asc
         `
