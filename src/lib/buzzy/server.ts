@@ -105,7 +105,7 @@ import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
-import { getSql } from "@/lib/db";
+import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, brandForRender, type RenderBrand } from "./profile";
 import { DbMemory } from "./memory";
 import {
@@ -691,6 +691,13 @@ export interface ChatResponse {
   done?: boolean;
   warning?: string;
   jobId?: string;
+  /**
+   * The session this turn ran in, reported only when the server minted it
+   * itself — a turn that arrived with neither sessionId nor jobId. A client
+   * that echoes it on the next turn continues that thread; a turn that arrived
+   * with its own session or job is byte-identical to today and sets nothing.
+   */
+  sessionId?: string;
   previousDraft?: string;
   review?: Array<{ label: string; verdict: "verified" | "stated" | "warning"; detail?: string }>;
   estimate?: { estimateLow: number; estimateHigh: number; civilian: string; free: boolean };
@@ -798,6 +805,33 @@ function confirmedCompanySection(
   );
 }
 
+/**
+ * Mint a fresh chat session server-side — the sessionless turn (room 15602).
+ *
+ * A turn posted with neither sessionId nor jobId used to fall into the
+ * job-scoped history branch, and a null job_id is shared by every loose Talk
+ * in the account: the last 40 messages of ALL of them came back as this
+ * turn's history, so a sessionless turn answered with pieces of another
+ * conversation (observed live). The web UI never hits this — talk.html mints
+ * a session before sending and stops when that fails — but the API had no
+ * such guard, so the turn itself now owns its session.
+ *
+ * The row is the same fresh INSERT as POST /api/buzzy/sessions
+ * (chat.nitro.ts): sess_ + 20 hex, default title, no job/company/agent.
+ * Minted directly here, never via that route — it resumes a thread touched
+ * in the last 12 hours unless `fresh: true`, and fresh is the whole point.
+ */
+export async function mintChatSession(sql: Sql, userId: string): Promise<string> {
+  const id = `sess_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+  // No catch on purpose: if the session cannot be created, the turn must not
+  // fall back into the null-job history this mint exists to escape.
+  await sql`
+    INSERT INTO buzzy_sessions (id, user_id, job_id, title, company_id, agent_id)
+    VALUES (${id}, ${userId}, null, 'New session', null, null)
+  `;
+  return id;
+}
+
 export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
@@ -830,6 +864,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   const sql = await getSql();
+
+  // ── Sessionless turn: neither id → this turn mints its own session ──
+  // Minted before memory and the history query below, so the whole turn is
+  // session-scoped: with neither id the history fallback would match
+  // `job_id IS NOT DISTINCT FROM null`, and a null job_id is shared by every
+  // loose Talk in the account — the contamination case (room 15602). Fresh,
+  // via mintChatSession, never POST /api/buzzy/sessions: its 12-hour resume
+  // rule would hand this turn a recent thread instead of a new one.
+  let mintedSessionId: string | null = null;
+  if (!sessionId && !jobId) {
+    mintedSessionId = await mintChatSession(sql, userId);
+  }
+  // sessionId is a const destructure at the top of this function, so the id
+  // the turn actually runs in travels in this local: every read and write
+  // below binds to it, and every return after the mint reports it.
+  const turnSessionId = sessionId ?? mintedSessionId;
+
   // A started job is 'Not started' until the person actually speaks; the first
   // turn that carries its id is when discovery begins. Without this, `status`
   // was written once at creation and never moved, so an abandoned start was
@@ -879,7 +930,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // What the bots said to each other this turn (agentTalk.ts), kept with the reply.
   const talks: AgentTalk[] = [];
 
-  const memory = new DbMemory(sql, userId, jobId || sessionId);
+  const memory = new DbMemory(sql, userId, jobId || turnSessionId);
 
   // ── Ensure Honcho peer ──────────────────────────────────────────────
   // Memory registration is bookkeeping, not part of the answer: a Honcho
@@ -890,10 +941,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // ── Load recent chat history ───────────────────────────────────────
   // Session-scoped when this chat has one. A null job_id is shared by every
   // loose Talk, so matching on job_id alone pulls another conversation in.
-  const rows = sessionId
+  const rows = turnSessionId
     ? await sql`
         SELECT role, content FROM buzzy_chat_messages
-        WHERE user_id = ${userId} AND session_id = ${sessionId}
+        WHERE user_id = ${userId} AND session_id = ${turnSessionId}
         ORDER BY created_at DESC LIMIT 40
       `
     : await sql`
@@ -934,7 +985,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     } else if (cloudNo) replyText = "Okay. It stays on this computer only; nothing was pushed.";
     else if (asksToPushSomethingElse(message)) replyText = PUSH_ONE_THING;
     else {
-      const offer = await offerPush(sql, userId, { sessionId, everything: asksToPushEverything(message) });
+      const offer = await offerPush(sql, userId, { sessionId: turnSessionId, everything: asksToPushEverything(message) });
       replyText = offer.text;
       if (offer.options) cloudQuestion = { kind: "question", options: offer.options };
     }
@@ -942,9 +993,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // something new in the conversation to push (cloudSyncLocal.ts onlyHere).
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model)
-      VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message}, 'cloud-sync')
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message}, 'cloud-sync')
     `;
-    if (sessionId) await touchSession(sql, sessionId, userId);
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: this quick path makes no LLM call of its own, so the read-aloud is
@@ -963,13 +1014,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         (user_id, job_id, session_id, role, content,
          prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
       VALUES
-        (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText},
+        (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText},
          ${readUsage?.promptTokens ?? null}, ${readUsage?.completionTokens ?? null},
          ${readUsage?.totalTokens ?? null}, ${Date.now() - turnStart}, 'cloud-sync', ${readCost}, ${req.attemptId ?? null})
     `;
     return {
       ok: true,
       reply: replyText,
+      // The sessionless turn reports the session it minted (undefined when this
+      // turn arrived with one, so those responses stay byte-identical).
+      sessionId: mintedSessionId ?? undefined,
       context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
       ...(cloudQuestion ? { choice: cloudQuestion } : {}),
       timings: {
@@ -981,10 +1035,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // ── Session resume recap (mobile/async: the conversation follows the owner)
   let resumeRecap = "";
-  if (sessionId) {
+  if (turnSessionId) {
     const lastRows = await sql`
       SELECT created_at, content FROM buzzy_chat_messages
-      WHERE user_id = ${userId} AND session_id = ${sessionId}
+      WHERE user_id = ${userId} AND session_id = ${turnSessionId}
       ORDER BY created_at DESC LIMIT 1
     `;
     const last = lastRows[0];
@@ -1429,8 +1483,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // still holds from earlier in it (a send that failed before reaching here loses none).
   // Only the person's own pictures.
   // The ones just added are the newest; the ones held from before keep their order, older.
-  if (sessionId && (attachedPictureIds.length || chatPictureIds.length)) {
-    try { await keepConversationPictures(sql, userId, sessionId, attachedPictureIds, chatPictureIds); }
+  if (turnSessionId && (attachedPictureIds.length || chatPictureIds.length)) {
+    try { await keepConversationPictures(sql, userId, turnSessionId, attachedPictureIds, chatPictureIds); }
     catch (_) { /* an older schema: the pictures still count this turn */ }
   }
   // The account's own model rules apply to pictures too: local only, a chosen provider, or a
@@ -1554,7 +1608,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Clear or small: go. Significant and easy to misread: one quick choice. If they
   // take the questions: the fewest that change the result, each with a suggested
   // answer, then a ticket and the work. "Just go" or Do it ends the asking at once.
-  const conversationKey = jobId || sessionId;
+  const conversationKey = jobId || turnSessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
   const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
   // Work handed to agents (a coding project, research at scale) costs more than a
@@ -1694,9 +1748,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
-      VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
     `;
-    if (sessionId) await touchSession(sql, sessionId, userId);
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
@@ -1712,7 +1766,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         (user_id, job_id, session_id, role, content,
          prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
       VALUES
-        (${userId}, ${jobId}, ${sessionId}, 'assistant', ${replyText},
+        (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText},
          ${readUsage?.promptTokens ?? null}, ${readUsage?.completionTokens ?? null},
          ${readUsage?.totalTokens ?? null}, ${Date.now() - turnStart}, 'one-mode', ${readCost}, ${req.attemptId ?? null})
     `;
@@ -1725,6 +1779,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const quick: ChatResponse = {
       ok: true,
       reply: replyText,
+      sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
       // carries no buttons — the offer's two choices do not fit it, and the
@@ -1824,7 +1879,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // already saved on the job (room 13733). Read once, used by both the journey
   // rules and the system prompt below.
   const meetingPaper = meetingJob
-    ? await meetingPaperState(sql, userId, jobId || null, sessionId || null)
+    ? await meetingPaperState(sql, userId, jobId || null, turnSessionId || null)
     : null;
   const meetingNotesSection = meetingPaper ? meetingPromptBlock(meetingPaper) : "";
   const reminderRecipe = reminderJob ? getRecipe("overdue-reminder") : undefined;
@@ -2099,7 +2154,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // each: a file is stored by its pre-pass before that turn's message is saved, so the
   // asking message is the first one at or after it.
   let madeThings: MadeThing[] = [];
-  if (sessionId) {
+  if (turnSessionId) {
     try {
       const made = await sql<{ id: number; filename: string; content_type: string | null; created_at: string; brief: string | null }>`
         SELECT a.id, a.filename, a.content_type, a.created_at,
@@ -2108,7 +2163,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                    AND m.created_at >= a.created_at
                  ORDER BY m.created_at ASC LIMIT 1) AS brief
         FROM buzzy_assets a
-        WHERE a.user_id = ${userId} AND a.session_id = ${sessionId}
+        WHERE a.user_id = ${userId} AND a.session_id = ${turnSessionId}
         ORDER BY a.created_at DESC, a.id DESC
         LIMIT 12
       `;
@@ -2241,7 +2296,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // being minted. Fix the id once so the registration, the project row and the
   // studio link all point at the same project.
   let musicProjectId: string | null = null;
-  const musicProject = () => (musicProjectId ??= (jobId || sessionId || `job_music_${Date.now().toString(36)}`));
+  const musicProject = () => (musicProjectId ??= (jobId || turnSessionId || `job_music_${Date.now().toString(36)}`));
   // Why the last attempt to make audio failed, in the provider's or the plan's own
   // words. Used to answer honestly instead of denying the capability exists.
   let musicRefusal: { code: string; error: string } | null = null;
@@ -2321,7 +2376,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // change so /buzzy/studio?job=… opens on it instead of an empty page.
       try {
         await registerChatTrack(userId, musicProject(), {
-          brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
+          brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId: turnSessionId,
         });
       } catch (e) {
         console.error("music plan registration failed", (e as Error).message);
@@ -2526,9 +2581,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (animateAsk || continuingAsk) {
     // A new request starts its own batch; "keep going" carries on the conversation's last one, and
     // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
-    const previous = continuingAsk ? await lastBatch(sql, userId, sessionId ?? null) : null;
+    const previous = continuingAsk ? await lastBatch(sql, userId, turnSessionId ?? null) : null;
     const carriesOn = Boolean(previous?.everyPicture);
-    const batch = carriesOn ? previous!.batch : newBatch(sessionId ?? null, message);
+    const batch = carriesOn ? previous!.batch : newBatch(turnSessionId ?? null, message);
     const done = carriesOn ? await alreadyAnimated(sql, userId, batch) : new Set<number>();
     const newestStill = newestMade && /^image\//i.test(String(newestMade.contentType || "")) && !/^(?:anim|frames)-/i.test(newestMade.filename)
       ? newestMade.id : null;
@@ -2541,13 +2596,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     animationStageWanted = wantsStage(message) || (continuingAsk && wantsStage(lastAnimationAsk));
     if (pick.ids.length) {
       // Shown in the holder: the same motion as before, when there was one (no new look).
-      const reuse = stageOnlyAsk ? await keptPlans(sql, userId, sessionId ?? null, pick.ids) : undefined;
+      const reuse = stageOnlyAsk ? await keptPlans(sql, userId, turnSessionId ?? null, pick.ids) : undefined;
       const titleOf = (id: number) =>
         boardPictures.find((p) => p.id === id)?.title || madeThings.find((t) => t.id === id)?.filename || "your picture";
       req.onStage?.({ phase: "animate", label: pick.ids.length === 1 ? "Animating your picture" : `Animating ${pick.ids.length} pictures`, etaMs: 8_000 * pick.ids.length });
       animationRun = await runAnimations(sql, userId, pick.ids.map((id) => ({ id, title: titleOf(id) })), {
         message: continuingAsk && lastAnimationAsk ? lastAnimationAsk : message,
-        sessionId: sessionId ?? null,
+        sessionId: turnSessionId ?? null,
         canLook: !lookBlocked && animatorConfigured(),
         stageWanted: animationStageWanted,
         board: boardPictures,
@@ -2666,7 +2721,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           url: renderedImage.url, contentType: renderedImage.type,
         });
         try {
-          await sql`UPDATE buzzy_assets SET session_id = ${sessionId}
+          await sql`UPDATE buzzy_assets SET session_id = ${turnSessionId}
                     WHERE user_id = ${userId} AND id = ${stored.id}`;
         } catch (_) { /* the link is an improvement, not a gate */ }
         // No filename in the note: the model copies whatever identifier it is handed
@@ -2760,7 +2815,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       if (started && plan && started.ok) {
         model3dTask = { taskId: started.taskId };
         model3dFrom = fromWords;
-        rememberPrompt("3d:" + started.taskId, { userId, prompt: message, sessionId });
+        rememberPrompt("3d:" + started.taskId, { userId, prompt: message, sessionId: turnSessionId });
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "done", detail: from ? `From ${fromWords}` : `From words: ${plan.prompt.slice(0, 220)}` });
         req.onFlow?.({
           kind: "output", id: "out:3d:" + started.taskId, title: "3D model", parent: "skill:model3d",
@@ -2873,7 +2928,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
-        userId, jobId, sessionId, turnId: req.attemptId ?? null,
+        userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
         tool: call.tool, gate: "always", ms: call.ms, ok: call.ok,
         errorCode: call.errorCode ?? null, bytes: call.bytes ?? null, path: call.path ?? null,
       });
@@ -2986,7 +3041,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // must still leave the owner's words on the record (and in the transcript).
   await sql`
     INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
-    VALUES (${userId}, ${jobId}, ${sessionId}, 'user', ${message})
+    VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
   `;
 
   // ── Call LLM ───────────────────────────────────────────────────────
@@ -3311,6 +3366,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       return {
         ok: false,
         reply: "",
+        sessionId: mintedSessionId ?? undefined,
         error: decision.reason,
         code: decision.refusedReason ?? "model_refused",
       };
@@ -3468,7 +3524,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             content: `tool_refused (${tc.name}): ${refusal} Do not tell the owner BeeZilla cannot do it — state what is still missing in one sentence, then continue.`,
           });
           await recordToolCall(sql, {
-            userId, jobId, sessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "refused",
           });
           continue;
@@ -3479,7 +3535,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         } catch (perr) {
           followUpMessages.push({ role: "user", content: `Tool ${tc.name} arguments could not be read: ${perr instanceof Error ? perr.message : String(perr)}. Reply without the tool.` });
           await recordToolCall(sql, {
-            userId, jobId, sessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "bad_arguments",
           });
           continue;
@@ -3491,7 +3547,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               content: `tool_refused (${tc.name}): one turn may ask at most ${TALK_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`,
             });
             await recordToolCall(sql, {
-              userId, jobId, sessionId, turnId: req.attemptId ?? null,
+              userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
               tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
             });
             continue;
@@ -3507,7 +3563,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               content: `tool_refused (make_agent): one turn makes at most ${MAKE_AGENT_MAX_PER_TURN} agents and this one already has. Tell the person which you made, and that they can ask for more next.`,
             });
             await recordToolCall(sql, {
-              userId, jobId, sessionId, turnId: req.attemptId ?? null,
+              userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
               tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
             });
             continue;
@@ -3792,7 +3848,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 id: content.id,
                 kind: content.kind,
                 title: content.title,
-                boardIds: [sessionId, SCRATCH_BOARD],
+                boardIds: [turnSessionId, SCRATCH_BOARD],
                 view: req.boardView ?? null,
                 jobId,
               });
@@ -4224,7 +4280,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               });
               try {
                 await registerChatTrack(userId, musicProject(), {
-                  brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
+                  brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId: turnSessionId,
                 });
               } catch (e) {
                 console.error("music plan registration failed", (e as Error).message);
@@ -4555,7 +4611,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               if (req.agent) return { message: "make_agent is only for BeeZilla's own conversation.", errorCode: "refused" };
               const made = await makeAgent(sql, userId, {
                 name: content.name, job: content.job, subjects: content.subjects,
-                creature: content.creature, colour: content.colour, words: message, sessionId,
+                creature: content.creature, colour: content.colour, words: message, sessionId: turnSessionId,
               });
               if (!made.ok) return { message: `make_agent could not make it: ${made.message}`, errorCode: made.code };
               const text = madeMessage(made.agent);
@@ -4569,7 +4625,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               // own key when the turn runs on it. While it runs the page shows both bots' faces (onTalk).
               if (tc.name === "ask_bzilla") {
                 if (!req.agent) return { message: "ask_bzilla is only for an agent's own conversation.", errorCode: "refused" };
-                const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId, model: routedModel, onTalk });
+                const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId: turnSessionId, model: routedModel, onTalk });
                 if (!answer.ok) return { message: `ask_bzilla could not ask: ${answer.message}`, errorCode: answer.code };
                 if (answer.talk) talks.push(answer.talk);
                 const text = clampResult("ask_bzilla", answer.text);
@@ -4580,7 +4636,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               }
               const answer = await askAgent(sql, userId, {
                 agentRef: String(content.agent ?? ""), question: String(content.question ?? ""),
-                asker: req.agent ?? null, sessionId, model: routedModel, onTalk,
+                asker: req.agent ?? null, sessionId: turnSessionId, model: routedModel, onTalk,
               });
               if (!answer.ok) return { message: `ask_agent could not ask: ${answer.message}`, errorCode: answer.code };
               if (answer.talk) talks.push(answer.talk);
@@ -4604,7 +4660,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
             content: `Tool ${tc.name} failed: ${run.error}. Continue without it and say what is missing — never invent the result.`,
           });
           await recordToolCall(sql, {
-            userId, jobId, sessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
             ms: run.ms, ok: false, errorCode: "timeout",
           });
@@ -4653,7 +4709,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         // …but only a live-web result can back a live figure (room 14269).
         if (WEB_EVIDENCE_TOOLS.has(tc.name) || out.livePage) webEvidenceText.push(out.message);
         await recordToolCall(sql, {
-          userId, jobId, sessionId, turnId: req.attemptId ?? null,
+          userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
           tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
           ms: run.ms, ok: !out.errorCode, errorCode: out.errorCode ?? null,
           bytes: out.bytes ?? null, path: out.path ?? null,
@@ -4694,6 +4750,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         return {
           ok: false,
           reply: "",
+          sessionId: mintedSessionId ?? undefined,
           error: "I gathered the sources but couldn't put the answer together. Try again — nothing was saved.",
           code: "empty_reply",
           context: ctx,
@@ -4728,7 +4785,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       noteMainCall(reply);
     }
     const limitError = pendingToolError(reply.toolCalls, reply.content);
-    if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx };
+    if (limitError) return { ok: false, reply: "", error: limitError, code: "tool_limit", context: ctx, sessionId: mintedSessionId ?? undefined };
   } catch (err) {
     // "The model said nothing" is not a connection problem (#541). Saying so sends
     // people to check their network for a provider-side empty completion, so it gets
@@ -4739,6 +4796,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       return {
         ok: false,
         reply: "The model returned nothing that turn — say it once more, or pick a different model in Settings.",
+        sessionId: mintedSessionId ?? undefined,
         error: err.message,
         code: "empty_completion",
         context: ctx,
@@ -4749,6 +4807,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     return {
       ok: false,
       reply: "Sorry, I'm having trouble connecting right now. Please try again in a moment.",
+      sessionId: mintedSessionId ?? undefined,
       error: err instanceof Error ? err.message : "LLM request failed",
       code: "llm_error",
       context: ctx,
@@ -5384,7 +5443,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       (user_id, job_id, session_id, role, content,
        prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
     VALUES
-      (${userId}, ${jobId}, ${sessionId}, 'assistant', ${cleanReply},
+      (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${cleanReply},
        ${turnPromptTokens}, ${turnCompletionTokens},
        ${turnTotalTokens}, ${reply.latencyMs}, ${reply.model},
        ${turnCost}, ${req.attemptId ?? null})
@@ -5472,9 +5531,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // updated_at is what "most recent conversation" means; it was only written on
   // rename, so a busy chat could sort below a stale one. The summary keeps the
   // list readable — refreshed every few messages, never blocking this turn.
-  if (sessionId) {
-    await touchSession(sql, sessionId, userId);
-    void maybeSummarizeSession(sql, sessionId, userId);
+  if (turnSessionId) {
+    await touchSession(sql, turnSessionId, userId);
+    void maybeSummarizeSession(sql, turnSessionId, userId);
   }
 
   // ── Sync to Honcho (off the critical path) ─────────────────────────
@@ -5554,7 +5613,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // A rendered picture is work too: without a project the PNG is an orphan and the
   // project list cannot show what produced it.
   if (imageOnly && renderedImage) {
-    const artJobId = jobId || sessionId || `job_${Date.now()}`;
+    const artJobId = jobId || turnSessionId || `job_${Date.now()}`;
     const artTitle = message.slice(0, 80);
     try {
       const savedJob = await sql`
@@ -5570,7 +5629,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // url column silently updated nothing, so the project showed no deliverables.
       const assetId = Number((renderedImage.url.match(/\/(\d+)$/) || [])[1] || 0);
       if (assetId) {
-        await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${sessionId}
+        await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${turnSessionId}
                   WHERE user_id = ${userId} AND id = ${assetId}`;
       }
       // The card's "In your Library →" link is built from `chatState.jobId`, which
@@ -5582,7 +5641,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       for (const m of animationRun?.made ?? []) {
         for (const f of [m.gif, m.frames, m.staged]) {
           if (f && f.url !== renderedImage.url) {
-            await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${sessionId} WHERE user_id = ${userId} AND id = ${f.id}`;
+            await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${turnSessionId} WHERE user_id = ${userId} AND id = ${f.id}`;
           }
         }
       }
@@ -5603,7 +5662,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // asset 8303 sat with job_id NULL: the PNG was an orphan the Library could
   // never show under the job the card links to.
   if (audioOnly && renderedAudio) {
-    const audioJobId = musicProjectId || jobId || sessionId || `job_${Date.now()}`;
+    const audioJobId = musicProjectId || jobId || turnSessionId || `job_${Date.now()}`;
     const audioTitle = message.slice(0, 80);
     const audioStatus = renderedImage ? "Deliverable ready" : "Audio ready";
     const projectData: Record<string, unknown> = { audio: renderedAudio, slots: slotValues, approved: false };
@@ -5622,12 +5681,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       for (const deliverable of [renderedAudio, renderedImage].filter(Boolean) as Array<{ url?: string }>) {
         const assetId = Number(String(deliverable.url || "").split("/").pop());
         if (Number.isFinite(assetId) && assetId > 0) {
-          await sql`UPDATE buzzy_assets SET job_id = ${audioJobId}, session_id = ${sessionId}
+          await sql`UPDATE buzzy_assets SET job_id = ${audioJobId}, session_id = ${turnSessionId}
                     WHERE user_id = ${userId} AND id = ${assetId}`;
         }
       }
-      if (sessionId && !jobId) {
-        await sql`UPDATE buzzy_sessions SET job_id = ${audioJobId} WHERE id = ${sessionId} AND user_id = ${userId}`;
+      if (turnSessionId && !jobId) {
+        await sql`UPDATE buzzy_sessions SET job_id = ${audioJobId} WHERE id = ${turnSessionId} AND user_id = ${userId}`;
       }
       response.jobId = audioJobId;
     } catch (err) {
@@ -5825,11 +5884,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // Link the conversation to the work it produced. Without this, a file made
     // from a plain conversation was reachable from the Library but the chat had
     // no pointer back to its own work item.
-    if (sessionId && !jobId) {
+    if (turnSessionId && !jobId) {
       try {
         await sql`
           UPDATE buzzy_sessions SET job_id = ${recordId}
-          WHERE id = ${sessionId} AND user_id = ${userId}
+          WHERE id = ${turnSessionId} AND user_id = ${userId}
             AND (job_id IS NULL OR job_id IS DISTINCT FROM ${recordId})
         `;
       } catch (err) {
@@ -6056,5 +6115,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Every turn names the item it is about, so a client never has to remember it.
   if (codeProject) response.codeProject = codeProject;
   if (jobId && !response.jobId) response.jobId = jobId;
+  // The sessionless turn reports the session it minted so the caller can carry
+  // it; turns that arrived with their own session or job report nothing.
+  if (mintedSessionId) response.sessionId = mintedSessionId;
   return response;
 }
