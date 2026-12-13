@@ -56,6 +56,8 @@ import {
   interviewQuestion,
   asksInsteadOfDoing,
   DO_IT_NOW,
+  DO_IT_NOW_PRINT,
+  printIntent,
   goReminder,
   isAcceptReply,
   isAskReply,
@@ -777,8 +779,36 @@ check(/asksInsteadOfDoing\(reply\.content\)/.test(readFileSync(resolve(import.me
 check(goReminder().includes(ASSUMPTIONS_HEADING) && /No questions/.test(goReminder()) && !goReminder(true).includes(ASSUMPTIONS_HEADING), "the reminder after their message: the work, no questions, what was assumed");
 {
   const src = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/server.ts"), "utf8");
-  check(/String\(messages\[0\]!\.content\) \+ "\\n\\n" \+ goReminder\(surface === "voice"\)/.test(src), "the reminder ends the instructions on go turns");
+  check(/String\(messages\[0\]!\.content\) \+ "\\n\\n" \+ goReminder\(surface === "voice", printWanted\)/.test(src), "the reminder ends the instructions on go turns");
   check(!/afterNotes\.push\(goReminder/.test(src), "never as a system message after theirs (some providers refuse it)");
+}
+
+// H-09 (room 15720): a deliverable the person said they will print is complete on
+// paper — no bracket blanks, defaults under the assumptions heading, never a
+// question at the end. Non-print go turns keep today's placeholder behavior.
+{
+  check(printIntent("Make an opening checklist for a flower shop — they'll print it and post it on the door.") === true, "'they'll print it' is print intent");
+  check(printIntent("Make a checklist I can hand it out to the staff.") === true, "'hand it out' is print intent");
+  check(printIntent("Make an opening checklist for a flower shop.") === false, "no print words, no print turn");
+  // Room 15762: a bare "print" matched "a 3D printing checklist" and "the
+  // print shop invoice" — neither is about printing the deliverable.
+  check(printIntent("Make a 3D printing checklist") === false, "'3D printing' is not a print turn");
+  check(printIntent("Draft a note about the print shop invoice") === false, "'the print shop invoice' is not a print turn");
+  check(printIntent("I'll print it when it's done") === true, "'I'll print it' is print intent");
+  check(printIntent("Make a checklist to print for the staff") === true, "'to print' is print intent");
+  check(printIntent("Print the checklist so I can post it") === true, "'print the checklist' is print intent");
+  check(printIntent("I need a printable version") === true, "'printable version' is print intent");
+  const print = turnNote("fresh", { print: true });
+  check(/no bracketed blanks/.test(print) && !/\[Your business name\]/.test(print), "a print turn note carries no placeholder mandate");
+  check(/Never ask them for a name, a price, an address/.test(turnNote("fresh")), "a non-print turn note keeps today's placeholder mandate");
+  const reminder = goReminder(false, true);
+  check(/no bracketed blanks/.test(reminder) && reminder.includes(ASSUMPTIONS_HEADING) && /Never end with a question/.test(reminder), "the print reminder: complete on paper, the list, never a question");
+  check(!/\[Your business name\]/.test(goReminder(false, true)) && /\[Your business name\]/.test(goReminder(false, false)), "the placeholder mandate is print-gated, not the default");
+  check(/no bracketed blanks/.test(DO_IT_NOW_PRINT) && !/\[Your business name\]/.test(DO_IT_NOW_PRINT), "the print retry holds no placeholder mandate");
+  const src = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/server.ts"), "utf8");
+  check(/printWanted \? DO_IT_NOW_PRINT : DO_IT_NOW/.test(src), "the asks-instead-of-doing retry is print-aware");
+  check(/if \(printWanted\) content = stripBracketBlanksDeep\(content\)/.test(src), "a printable's render content is stripped before it is rendered");
+  check(/stripBracketBlanks\(cleanReply\)/.test(src), "a printable's reply is stripped of bracket blanks");
 }
 
 // What already exists is an option, never a gate (the note and the tool's own result).

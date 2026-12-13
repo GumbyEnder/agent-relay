@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep } from "../src/lib/buzzy/replyGuards";
 
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
@@ -1142,6 +1142,84 @@ expect(
   }),
   UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
 );
+
+// H-09 (room 15720): a printable holds no bracket blanks — the deterministic
+// backstop behind the print mandate.
+{
+  console.log("H-09: bracket blanks never survive a printable:");
+  expect("a name blank in a title is dropped with its separator", stripBracketBlanks("[Flower Shop Name] — Opening Checklist"), "Opening Checklist");
+  expect("a name blank after the separator is dropped too", stripBracketBlanks("Opening Checklist — [Flower Shop Name]"), "Opening Checklist");
+  expect("a heading name blank leaves the heading", stripBracketBlanks("# [Flower Shop Name] — Morning Routine"), "# Morning Routine");
+  expect("a field blank becomes 'your <label>'", stripBracketBlanks("Set the thermostat to [Temperature]."), "Set the thermostat to your temperature.");
+  expect("several blanks in one line are all handled", stripBracketBlanks("Pay in [Amount] via [Communication Method]."), "Pay in your amount via your communication method.");
+  expect("prose without blanks is untouched", stripBracketBlanks("Nothing to see here."), "Nothing to see here.");
+  expect("a bracket with punctuation is not a blank", stripBracketBlanks("See the note [added later!] below."), "See the note [added later!] below.");
+  const deep = stripBracketBlanksDeep({ title: "[Shop Name] Checklist", items: [{ t: "[Amount]" }, 3, null] });
+  expect("deep: every string in the tree is stripped", JSON.stringify(deep), JSON.stringify({ title: "Checklist", items: [{ t: "your amount" }, 3, null] }));
+
+  // Room 15762: legitimate brackets are never blanks.
+  console.log("H-09 (room 15762): legitimate brackets survive:");
+  expect("a markdown link is untouched", stripBracketBlanks("See [our website](https://example.com) for details."), "See [our website](https://example.com) for details.");
+  expect("a reference link is untouched", stripBracketBlanks("See the [style guide][1] first."), "See the [style guide][1] first.");
+  expect("a code index is untouched", stripBracketBlanks("Check items[index] before shipping."), "Check items[index] before shipping.");
+  expect("a fenced code block is untouched", stripBracketBlanks("Steps:\n```\nitems[index] = 0\n```\nDone."), "Steps:\n```\nitems[index] = 0\n```\nDone.");
+  expect("a checkbox marker is untouched", stripBracketBlanks("- [ ] call the supplier\n- [x] set the price"), "- [ ] call the supplier\n- [x] set the price");
+  expect("a button label is untouched", stripBracketBlanks("Press [Start] to begin."), "Press [Start] to begin.");
+  expect("a format tag is untouched", stripBracketBlanks("Attach the [PDF] version."), "Attach the [PDF] version.");
+  expect("a dropped name takes its possessive with it", stripBracketBlanks("Welcome to [Company Name]'s opening checklist"), "Welcome to opening checklist");
+  expect("the assumptions list may name the blank it filled", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name]");
+  expect("a blank after the assumptions heading is still stripped elsewhere", stripBracketBlanks("Set [Temperature] first.\n\nWhat I assumed for you:\n- [Flower Shop Name] is the title"), "Set your temperature first.\n\nWhat I assumed for you:\n- [Flower Shop Name] is the title");
+
+  // Room 15773 (re-review): the three escapes that let blanks through are
+  // closed — caps form slots, the assumptions exception's reach, and "enter".
+  console.log("H-09 (room 15773): caps slots, the list's end, and 'enter':");
+  expect("a caps name slot is a blank, not a label", stripBracketBlanks("Dear [NAME], here is the checklist."), "Dear, here is the checklist.");
+  expect("a caps date slot is a blank too", stripBracketBlanks("Write [DATE] at the top."), "Write at the top.");
+  expect("a caps time slot is a blank as well", stripBracketBlanks("The event starts at [TIME]."), "The event starts at.");
+  expect("[PDF] stays a format label", stripBracketBlanks("Attach the [PDF] version."), "Attach the [PDF] version.");
+  expect("'enter' is not a press verb: its blank is stripped", stripBracketBlanks("Please enter [Amount] to continue."), "Please enter your amount to continue.");
+  expect("'enter' no longer shields a blank after a real button", stripBracketBlanks("Press [Start] and enter [Your Name] to begin."), "Press [Start] and enter to begin.");
+  expect("the assumptions exception ends when the list ends", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name].\n\nSteps\n1. Set [Temperature]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name].\n\nSteps\n1. Set your temperature");
+  expect("a table after the assumptions list is stripped", stripBracketBlanks("What I assumed for you:\n- a placeholder stood in.\n\n| [Item] | [Cost] |\n| --- | --- |"), "What I assumed for you:\n- a placeholder stood in.\n\n| your item | your cost |\n| --- | --- |");
+  expect("the assumptions list itself keeps naming its blanks", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name].\n- the opening time is 9am"), "What I assumed for you:\n- the title leaves out [Flower Shop Name].\n- the opening time is 9am");
+
+  // Room 15783 (re-review round 2): the caps rule turned around — only KNOWN
+  // labels keep their bracket, every other short all-caps slot is a blank; the
+  // assumptions exception is the heading line, its items and their indented
+  // continuations, nothing else.
+  console.log("H-09 (room 15783): known labels keep, every other caps slot drops; the list is only the list:");
+  expect("[AGE] drops", stripBracketBlanks("Fill in [AGE] here."), "Fill in here.");
+  expect("[DOB] drops", stripBracketBlanks("Fill in [DOB] here."), "Fill in here.");
+  expect("[TEL] drops", stripBracketBlanks("Call [TEL] now."), "Call now.");
+  expect("[AMT] drops", stripBracketBlanks("Enter [AMT] here."), "Enter here.");
+  expect("[SSN] drops", stripBracketBlanks("Enter [SSN] here."), "Enter here.");
+  expect("[PIN] drops", stripBracketBlanks("Enter [PIN] to sign in."), "Enter to sign in.");
+  expect("[CSV] stays a format label", stripBracketBlanks("Export as [CSV]."), "Export as [CSV].");
+  expect("[OK] stays a button label", stripBracketBlanks("Click [OK] to save."), "Click [OK] to save.");
+  expect("[XLSX] stays a format label", stripBracketBlanks("Export as [XLSX]."), "Export as [XLSX].");
+  expect("[DOC] stays a format label", stripBracketBlanks("Export as [DOC]."), "Export as [DOC].");
+  expect("[URL] stays a field label", stripBracketBlanks("Paste the [URL] field."), "Paste the [URL] field.");
+  expect("a date-format slot drops like a caps slot", stripBracketBlanks("Add [MM/DD/YYYY]."), "Add.");
+  expect("a short date-format slot drops with its separator", stripBracketBlanks("Date: [MM/DD]"), "Date");
+
+  // Room 15816 (re-review round 3): date- and time-format slots are fill-in
+  // blanks on something the person will print — "your mm/dd/yyyy" still leaves
+  // the person a blank to fill by hand. They drop exactly like caps slots, a
+  // dangling connector before one goes with it, and [HH:MM] is seen at all.
+  console.log("H-09 (room 15816): date- and time-format slots drop, connectors and punctuation tidied:");
+  expect("a dangling 'as' before a dropped date slot goes with it", stripBracketBlanks("Sign and date it as [MM/DD/YYYY]."), "Sign and date it.");
+  expect("[DD/MM/YYYY] drops mid-sentence", stripBracketBlanks("Use [DD/MM/YYYY] instead."), "Use instead.");
+  expect("[YYYY-MM-DD] drops", stripBracketBlanks("Write [YYYY-MM-DD] on the line."), "Write on the line.");
+  expect("a lowercase [mm/dd/yyyy] drops", stripBracketBlanks("Enter [mm/dd/yyyy] here."), "Enter here.");
+  expect("[MM/DD/YY] drops", stripBracketBlanks("Add [MM/DD/YY] too."), "Add too.");
+  expect("[HH:MM] drops — its brackets kept it invisible before", stripBracketBlanks("Time: [HH:MM]"), "Time");
+  expect("a dangling 'at' before a dropped time slot goes with it", stripBracketBlanks("The event starts at [HH:MM]."), "The event starts.");
+  expect("a date slot after a kept format label still drops", stripBracketBlanks("Attach the [PDF] and date it as [MM/DD/YYYY]."), "Attach the [PDF] and date it.");
+  expect("prose right after the list ends the exception", stripBracketBlanks("What I assumed for you:\n- a [Flower Shop Name]\nNext, set [Temperature]"), "What I assumed for you:\n- a [Flower Shop Name]\nNext, set your temperature");
+  expect("a list written as prose is not the list", stripBracketBlanks("What I assumed for you:\nI used 9am for [Opening Time].\nThen set [Temperature]."), "What I assumed for you:\nI used 9am for your opening time.\nThen set your temperature.");
+  expect("prose on the heading line itself is allowed", stripBracketBlanks("What I assumed for you: I used 9am for [Opening Time]."), "What I assumed for you: I used 9am for [Opening Time].");
+  expect("an indented continuation of a list item is still the list", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet [Temperature]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet your temperature");
+}
 
 console.log("");
 if (failures > 0) {

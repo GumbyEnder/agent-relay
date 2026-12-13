@@ -1079,3 +1079,192 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   // for it names a page this turn never opened. Same read set, same pageKey.
   return stripUnreadInlineLinks(settled, opts);
 }
+// ── H-09: a printable holds no bracket blanks ─────────────────────────────
+
+/**
+ * H-09 (room 15720): a deliverable the person said they will print is complete
+ * on paper — a bracket blank ([Flower Shop Name], [Temperature], [Amount],
+ * [Communication Method]) is a defect in the artifact itself. The prompt
+ * already tells the model to fill a sensible default or to word a missing fact
+ * neutrally; this is the deterministic backstop that guarantees what is
+ * delivered holds no bracket blanks.
+ *
+ * Narrow on purpose (room 15762 — the first cut rewrote legitimate brackets):
+ *   - markdown links [text](url), reference links [text][id] and code
+ *     (word[index], fenced blocks, `inline spans`) are never blanks;
+ *   - a checkbox marker [ ]/[x] and a KNOWN short all-caps label ([PDF],
+ *     [CSV], [OK], [XLSX], [DOC], [URL]) are labels, not blanks, as is a
+ *     bracket right after a press/click/tap-style verb ("Press [Start]") —
+ *     room 15773: "enter" is not a press verb, so "Enter [Your Name] below"
+ *     strips; room 15783: a fixed slot list was a whitelist of everything
+ *     ([AGE], [DOB], [TEL], [AMT], [SSN], [PIN] all survived), so the rule
+ *     turned around — only known labels keep, every other short all-caps
+ *     slot drops like [NAME], and room 15816: date- and time-format slots
+ *     ([MM/DD/YYYY], [MM/DD], [DD/MM/YYYY], [YYYY-MM-DD], [mm/dd/yyyy],
+ *     [MM/DD/YY], [HH:MM]) dropped the same way too — "your mm/dd/yyyy" is
+ *     still a fill-in blank on something the person will print — with a
+ *     dangling connector before one ("Sign and date it as [MM/DD/YYYY].")
+ *     taken with it, and the punctuation beside one tidied ("Date: [MM/DD]"
+ *     leaves "Date");
+ *   - the assumptions LIST names the blank it filled — its bracket mentions
+ *     are kept, but the list is the heading line, its items and their
+ *     indented continuations, nothing else: the exception ends at the first
+ *     line that is none of those, and at the next heading (rooms 15773,
+ *     15783 — prose under the heading or after the list no longer shields);
+ *   - a name blank dropped before "'s" takes its possessive with it, so
+ *     "[Company Name]'s opening checklist" never leaves a dangling "'s".
+ * The two edits themselves are unchanged: a blank that names a NAME is dropped
+ * with the separator beside it; every other blank becomes "your <label>".
+ */
+const BRACKET_BLANK = /\[([A-Za-z][A-Za-z0-9 &'/.:-]{1,50})\](?:['’]s)?/g;
+/** Bracketed shapes that are NOT blanks and must survive untouched. */
+const NOT_A_BLANK = /(`[^`]*`|\[[^\]]*\]\([^)]*\)|\[[^\]]*\]\[[^\]]*\]|[\w$][\w$.]*\[[^\]]*\]|\[\s*[xX]?\s*\])/g;
+/** A bracket right after a press/click/tap-style verb is a control's label,
+ * not a blank. Room 15773: "enter" is NOT one — "Enter [Your Name] below" is
+ * an instruction about a blank, so only the verbs that physically press a
+ * control keep their bracket. */
+const BUTTON_BEFORE = /\b(?:press|click|tap|hit|select)\s*$/i;
+/** The assumptions list may name the blank it filled — never rewritten. */
+const ASSUMPTIONS_HEADING_LINE = /what i assumed for you/i;
+/** A list item continues the assumptions list (room 15773: the exception
+ * covers the list, and ends when the list does). */
+const LIST_ITEM_LINE = /^\s*(?:[-*+]|\d+\.)\s/;
+/**
+ * Room 15783: the only short all-caps brackets that survive are KNOWN labels
+ * — a fixed list of slots to drop was a whitelist of everything else ([AGE],
+ * [DOB], [TEL], [AMT], [SSN], [PIN] all survived it). Every other short
+ * all-caps slot is a template blank and drops exactly like [NAME], with the
+ * separator beside it. Longer caps blanks ([AMOUNT], [ADDRESS]) never matched
+ * the 1-4 caps rule at all and become "your <label>".
+ *
+ * Room 15816: a date- or time-FORMAT slot is a fill-in blank on something the
+ * person will print — "Sign and date it as your mm/dd/yyyy" still leaves the
+ * person a blank to fill by hand — so it drops exactly like a caps slot:
+ * [MM/DD/YYYY], [MM/DD], [DD/MM/YYYY], [YYYY-MM-DD], [mm/dd/yyyy],
+ * [MM/DD/YY] and [HH:MM] all go (a ":" joins the blank's label charset so
+ * [HH:MM] is even seen). A connector that dangles into a dropped format
+ * slot ("...as [MM/DD/YYYY].", "...at [HH:MM].") goes with it, and the
+ * separator beside it is tidied ("Date: [MM/DD]" leaves "Date").
+ */
+const CAPS_LABEL = new Set(["PDF", "CSV", "OK", "XLSX", "DOC", "URL"]);
+/** A date- or time-format slot: letter segments joined by / - or : ([MM/DD/YYYY], [HH:MM]). */
+const DATE_FORMAT_SLOT = /^(?:[A-Za-z]{1,4}[-/:])+[A-Za-z]{1,4}$/;
+
+const DROP = "\u0000drop\u0000";
+/** A dropped date- or time-format slot, kept distinct so only its drops take a dangling connector (room 15816). */
+const DATE_DROP = "\u0000date\u0000";
+/** The keeper token: built, not a literal — eslint owns regex literals' control chars. */
+const KEEP = "\u0000K";
+const KEEP_TOKEN = new RegExp(`${KEEP}(\\d+)${KEEP}`, "g");
+
+const DROP_SEP = new RegExp(`\\s*[\\u2014\\u2013|:\\-]\\s*${DROP}|${DROP}\\s*[\\u2014\\u2013|:\\-]\\s*`, "g");
+const DROP_ALONE = new RegExp(`${DROP}\\s+|\\s+${DROP}|${DROP}`, "g");
+/** A connector that dangles into a dropped format slot at a punctuation mark
+ * or the line's end ("Sign and date it as [MM/DD/YYYY]." must not leave
+ * "…it as."). Caps drops keep their pinned "starts at." shape (room 15773). */
+const DATE_CONNECTOR = new RegExp(`\\b(?:as|at|by|on|in|of|for|to|per)\\s+${DATE_DROP}(?=[.,;:!?)]|$)`, "g");
+const DATE_DROP_TOKEN = new RegExp(DATE_DROP, "g");
+
+function stripBlanksInLine(line: string): string {
+  if (!line.includes("[")) return line;
+  // First lift every legitimate bracketed shape out of the line, then repair
+  // the blanks that remain, then put the legitimate ones back.
+  const kept: string[] = [];
+  let s = line.replace(NOT_A_BLANK, (whole) => {
+    kept.push(whole);
+    return `${KEEP}${kept.length - 1}${KEEP}`;
+  });
+  s = s.replace(BRACKET_BLANK, (whole: string, label: string, offset: number) => {
+    const trimmed = label.trim();
+    // A short all-caps tag is a label ONLY when it is a known one ([PDF],
+    // [CSV], [OK], [XLSX], [DOC], [URL]) — room 15783 turned the old rule
+    // around: every other short all-caps slot is a form-field blank.
+    if (/^[A-Z0-9]{1,4}$/.test(trimmed) && CAPS_LABEL.has(trimmed)) return whole;
+    // A bracket the person presses ("Press [Start]") is a control, not a blank.
+    if (BUTTON_BEFORE.test(s.slice(Math.max(0, offset - 16), offset))) return whole;
+    // Room 15816: a date- or time-format slot is a fill-in blank — it drops
+    // like a caps slot; "your mm/dd/yyyy" would still be one.
+    if (DATE_FORMAT_SLOT.test(trimmed)) return DATE_DROP;
+    // Any other short all-caps slot ([NAME], [DATE], [AGE], [PIN]) is a
+    // template blank: it drops with the separator beside it, exactly like a
+    // name blank (rooms 15773, 15783).
+    if (/^[A-Z0-9]{1,4}$/.test(trimmed)) return DROP;
+    // A name blank is dropped — with a possessive "'s" it swallowed (room 15762).
+    if (/\bname\b/i.test(trimmed)) return DROP;
+    return whole.endsWith("'s") ? `your ${trimmed.toLowerCase()}'s` : `your ${trimmed.toLowerCase()}`;
+  });
+  // Room 15816: a dropped format slot takes a dangling connector with it, then
+  // gets the same separator/alone cleanup a caps drop gets.
+  s = s.replace(DATE_CONNECTOR, "").replace(DATE_DROP_TOKEN, DROP);
+  s = s.replace(DROP_SEP, "").replace(DROP_ALONE, "").replace(/ {2,}/g, " ").replace(/ +([.,;:!?)])/g, "$1");
+  return s.replace(KEEP_TOKEN, (_w, i: string) => kept[Number(i)] ?? "");
+}
+
+export function stripBracketBlanks(text: string): string {
+  const src = String(text || "");
+  if (!src.includes("[")) return src;
+  // Room 15773: the exception covers the assumptions LIST, not everything
+  // after its heading. Room 15783: the list is the heading line (prose on it
+  // is allowed), its items, and their indented continuations — the exception
+  // ends at the FIRST line that is none of those, so prose under the heading
+  // or after the list is stripped like any other section, and the list before
+  // it keeps naming its blanks.
+  let inAssumptions = false;
+  let blankBefore = false;
+  let lastWasItem = false;
+  let inCode = false;
+  return src
+    .split("\n")
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inCode = !inCode;
+        return line;
+      }
+      if (inCode) return line; // code is never a blank
+      if (ASSUMPTIONS_HEADING_LINE.test(line)) {
+        inAssumptions = true;
+        blankBefore = false;
+        lastWasItem = false;
+        return line; // prose on the heading line itself is allowed (15783)
+      }
+      if (inAssumptions) {
+        if (/^#{1,6}\s/.test(line)) {
+          inAssumptions = false; // a new section ends the list
+          blankBefore = false;
+        } else if (!line.trim()) {
+          blankBefore = true; // maybe the list is over — the next line decides
+          return line;
+        } else if (LIST_ITEM_LINE.test(line)) {
+          blankBefore = false;
+          lastWasItem = true;
+          return line; // the list may name the blank it filled
+        } else if (blankBefore) {
+          // A blank line followed by a non-list line: the list has ended, and
+          // this line (a plain section title, a Steps list, a table) is stripped.
+          inAssumptions = false;
+          blankBefore = false;
+        } else if (lastWasItem && /^\s+\S/.test(line)) {
+          return line; // an indented continuation of the list item above
+        } else {
+          // Room 15783: prose (under the heading or after the list) is not
+          // the list — the exception ends and this line is stripped.
+          inAssumptions = false;
+        }
+      }
+      return stripBlanksInLine(line);
+    })
+    .join("\n");
+}
+
+/** The same guarantee for a rendered document's content object (H-09): every
+ * string value in the tree loses its bracket blanks before it is rendered. */
+export function stripBracketBlanksDeep<T>(value: T): T {
+  if (typeof value === "string") return stripBracketBlanks(value) as unknown as T;
+  if (Array.isArray(value)) return value.map((v) => stripBracketBlanksDeep(v)) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = stripBracketBlanksDeep(v);
+    return out as unknown as T;
+  }
+  return value;
+}
