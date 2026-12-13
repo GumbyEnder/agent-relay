@@ -40,6 +40,13 @@ export interface PlanRules {
    * shared egress proxy with no daily ceiling. 0 = the plan includes none.
    */
   apiCallsPerDay: number;
+  /**
+   * Outbound emails BeeZilla may send on the person's behalf in a rolling 24 h.
+   * 0 = the plan includes none (only the account's own sign-in mail, which never
+   * goes through this gate). Counted from the ledger, never a counter column —
+   * a request that dies mid-flight would drift a counter, a SUM over an index cannot.
+   */
+  mailSendsPerDay: number;
   /** models this plan may name; null = the deployment's own default set */
   models: string[] | null;
 }
@@ -57,9 +64,12 @@ export const FREE_MODELS = (process.env.BZ_FREE_MODELS ?? "google/gemini-3.1-fla
 export const PLANS: Record<PlanName, PlanRules> = {
   // Music is the most expensive unit we buy, so it is a paid perk: a free account
   // gets chat on the cheap lane, not audio generation.
-  free: { inferencePerDay: 100, musicSecondsPerDay: 0, musicMaxSeconds: 60, imagesPerDay: 0, browserSecondsPerDay: 600, apiCallsPerDay: 20, models: FREE_MODELS },
-  starter: { inferencePerDay: 1000, musicSecondsPerDay: 900, musicMaxSeconds: 180, imagesPerDay: 60, browserSecondsPerDay: 3600, apiCallsPerDay: 300, models: null },
-  pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600, imagesPerDay: 400, browserSecondsPerDay: 14400, apiCallsPerDay: 1000, models: null },
+  // A free account sends no mail in BeeZilla's name. The abuse vector is not a
+  // big bill, it is our domain reputation: every account shares the same Resend/
+  // SMTP sender, so one runaway account degrades sign-up verification for all.
+  free: { inferencePerDay: 100, musicSecondsPerDay: 0, musicMaxSeconds: 60, imagesPerDay: 0, browserSecondsPerDay: 600, apiCallsPerDay: 20, mailSendsPerDay: 0, models: FREE_MODELS },
+  starter: { inferencePerDay: 1000, musicSecondsPerDay: 900, musicMaxSeconds: 180, imagesPerDay: 60, browserSecondsPerDay: 3600, apiCallsPerDay: 300, mailSendsPerDay: 20, models: null },
+  pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600, imagesPerDay: 400, browserSecondsPerDay: 14400, apiCallsPerDay: 1000, mailSendsPerDay: 100, models: null },
 };
 
 export const DEFAULT_PLAN: PlanName = ((): PlanName => {
@@ -165,7 +175,7 @@ export interface QuotaVerdict {
  */
 export async function checkQuota(opts: {
   userId: string;
-  scope: "inference" | "music" | "image" | "browser" | "api";
+  scope: "inference" | "music" | "image" | "browser" | "api" | "mail";
   /** music: requested seconds. inference: 1. browser: the seconds about to be used (default 1). api: calls about to be made (default 1) */
   units?: number;
   model?: string;
@@ -295,6 +305,34 @@ export async function checkQuota(opts: {
       };
     }
     return { ok: true, plan: ent.plan, used, limit: rules.apiCallsPerDay };
+  }
+
+  // Outbound mail: counted per send, on a rolling 24 h. The allowlist lives in
+  // mailGate.ts — this is only the plan ceiling, so a caller cannot pass a limit.
+  if (opts.scope === "mail") {
+    const want = Math.max(1, Math.round(opts.units ?? 1));
+    if (rules.mailSendsPerDay <= 0) {
+      return {
+        ok: false,
+        code: "plan_required",
+        plan: ent.plan,
+        limit: rules.mailSendsPerDay,
+        error: `the ${ent.plan} plan does not include sending mail from BeeZilla — that is part of the paid plans`,
+      };
+    }
+    const used = await usage("mail");
+    if (used === null) return unreadable("mail");
+    if (used + want > rules.mailSendsPerDay) {
+      return {
+        ok: false,
+        code: "quota_exhausted",
+        plan: ent.plan,
+        used,
+        limit: rules.mailSendsPerDay,
+        error: `${ent.plan} includes ${rules.mailSendsPerDay} sends a day — ${Math.max(0, rules.mailSendsPerDay - used)} left, back on a rolling 24 hours`,
+      };
+    }
+    return { ok: true, plan: ent.plan, used, limit: rules.mailSendsPerDay };
   }
 
   // Inference: count requests, and hold the caller to the plan's model list when the
