@@ -3116,13 +3116,20 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       role: "system",
       content:
         String(messages[0]!.content) +
-        "\n\nTHIS TURN COMPARES OPTIONS: compute EACH option's total with its own calculate call — one call per leg, " +
-        "in this same turn — and state each leg's total and any difference using only the calculator's results. " +
+        "\n\nTHIS TURN COMPARES OPTIONS: compute EACH option's total with its own calculate call — one call per leg — " +
+        "and emit ALL of those calculate calls together in THIS first response, before any result arrives. " +
+        "Then state each leg's total and any difference using only the calculator's results. " +
         "Never do a leg's arithmetic in prose, and never state a figure the calculator did not return.",
     };
   }
   // A board's work can reach more than one browser node (make the song, then post it).
-  const toolMax = browserTurn ? 6 : 3;
+  // Live regression after #732 (room 15908, sess_57d0e825): on a comparison ask the
+  // model made its leg calls one at a time — six calculate calls over three rounds —
+  // and the turn died on tool_limit with the seventh pending. The prompt above now
+  // asks for every leg call up front, but a model that still serialises needs rounds:
+  // a comparison turn gets the same headroom as a browser turn. ONLY such a turn —
+  // every other turn keeps the 3-round cap, so nothing else changes.
+  const toolMax = browserTurn || compareLegs ? 6 : 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
   // calendar-dates (stamped, room 15326): what the calendar turn staged — the
@@ -3297,6 +3304,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // TALK_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
     // loop allows three rounds, and one round may carry several calls.
     const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0 };
+    // H-10 regression cap (room 15908): see the increment in the calculate executor.
+    let calcCalls = 0;
     // One bot asking another, as it happens (agentTalk.ts): the page hears it (req.onTalk) and the
     // conversation's Idea Board gets a card that says who asked whom, with their faces, one card for
     // each exchange (asked twice, two cards). What was said is kept with the reply (`talks`).
@@ -3499,6 +3508,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (tc.name === "calculate") {
+              // H-10 regression cap (room 15908): a comparison turn now carries 6
+              // rounds, so a model that keeps slicing its arithmetic into ever
+              // smaller calls could loop. Eight calculator calls is every leg of
+              // any real comparison plus slack; past that the tool is withdrawn
+              // below and the model answers with the figures it already has.
+              calcCalls++;
               // BZ-F038: arithmetic runs HERE, deterministically — never in the
               // model. The result includes the shown working; errors are named.
               const calc = calculate(String(content.expression ?? ""));
@@ -4509,7 +4524,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
       carried = followUpMessages.slice(messages.length);
       lastFollowUpMessages = followUpMessages;
-      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs);
+      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8);
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
     }
     // ── Guard: a tool name is not an answer ────────────────────────────
