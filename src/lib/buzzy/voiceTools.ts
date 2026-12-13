@@ -589,7 +589,7 @@ export async function buildVoiceWebContext(
       `Name the URL of the page you read whenever a plan, price, limit or date comes from it — a blog or tracker in the leads is a lead, not a source: name another lead only for something the page did not cover. ` +
       `Never say you cannot search or browse — you just did. ` +
       `Spoken words can be misheard by speech recognition ("chet GPT" is ChatGPT, "what size of account" is which plan): answer what they most likely meant. ` +
-      `A fact is not a choice you made for them, so do not end with a sentence about what you assumed; ` +
+      `A fact is not a choice you made for them, so do not end with a sentence about what you assumed about these results — one exception: a relative date in their own words ("next wed") that you resolved to a calendar date is named in one line; ` +
       `if these results do not answer the question, say you could not confirm it rather than answering from memory.`,
     calls,
     ...(citedUrl ? { citedUrl } : {}),

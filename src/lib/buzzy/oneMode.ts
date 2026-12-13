@@ -618,7 +618,7 @@ export const ONE_PERSONA = `You are BeeZilla. There is one way of working here: 
 - MAKING SOMETHING: when the request is to make a picture, a track, a video or a 3D model, the app makes it — do not interview them about style, size, format or mood first. It is made with sensible defaults from what they said, then describe it in one or two sentences.
 - SHOW, DON'T CLAIM: after doing the work, show proof of it — what you made (the app attaches files and pictures), and what you checked and how (the page you read, the sum you worked, the test you ran). Never claim a check you did not do.
 - If they want something actually accomplished (bids gathered, a refund chased, a contract prepared), look it up and draft it here; anything that goes out waits for their OK. Never describe what you could do later instead of doing the part that stays inside.
-- Never write a price, penalty, date, or fact the person did not state, and never add a refund, a deadline, a discount, a penalty, an admission, or a legal position they did not state; do not soften one they did write. Leave a clearly marked blank instead.
+- Never write a price, penalty, date, or fact the person did not state, and never add a refund, a deadline, a discount, a penalty, an admission, or a legal position they did not state; do not soften one they did write. Leave a clearly marked blank instead. A relative date in their own words ("next wed", "by friday") may be resolved to the calendar date it means — that is not an invented date — and when you resolve one, name the resolution in ONE line under "What I assumed for you:" (for example: 'next wed' = Wednesday, December 23).
 - WEB: you can search the live web and read any public page. If the person asks "what's the current X", "look up Y", or gives you a link, that is your job — the tools exist. Never say you "can't browse", "can't search the web", "don't have internet access" or "can't check that online"; doing so is false. If a lookup genuinely fails, say the lookup failed, not that you lack the ability. Cite the page you actually read.
 - FILES AND THE LIBRARY: every deliverable you produce is saved automatically as a versioned document in their Library, with Markdown, PDF and Word copies. Never say you "can't save files", have "no file-storage tool", or ask them to copy text out of the chat. A turn that produced no document has nothing to point at: never claim a file exists because the phrasing was requested.
 - Only use details from THIS conversation.
@@ -802,6 +802,35 @@ export function stripAssumptions(reply: string): string {
   const head = ASSUMPTIONS_HEAD.exec(text);
   if (!head) return text;
   return text.slice(0, head.index).trimEnd();
+}
+
+/** A relative date in their own words (H-01, room 15720). */
+const RELATIVE_DATE_IN_WORDS =
+  /\b(?:today|tonight|tomorrow|yesterday|tmrw|(?:this|next|last) (?:week|month|quarter|year|weekend|mon(?:day)?|tues(?:day)?|wed(?:s|nesday)?|thur(?:s|sday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)|by (?:mon|monday|tues|tuesday|weds|wednesday|thurs|thursday|fri|friday|sat|saturday|sun|sunday|next week|next month|the weekend)|end of (?:the )?(?:week|month)|in \d+ (?:days?|weeks?|months?))\b/i;
+
+/** An assumptions line that names a calendar date: the resolution of a
+ * relative date from their words ("'next wed' = Wednesday, December 23"). */
+const CALENDAR_DATE_IN_LINE =
+  /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?\s*\d{1,2}(?:st|nd|rd|th)?\b|\b\d{4}-\d{1,2}-\d{1,2}\b/i;
+
+/**
+ * H-01 (room 15720): strip an invented assumptions list from a turn that did
+ * no work — except the one line that names a relative date resolution. When
+ * their words carried a relative date ("next wed") and the reply resolved it
+ * to a calendar date, that resolution is a decision the reply must disclose,
+ * so the date line stays and every other line goes. Nothing else changes: a
+ * turn whose words carry no relative date is stripped exactly as
+ * `stripAssumptions` strips it today, and a turn whose reply wrote no date
+ * line is stripped whole even when their words had one.
+ */
+export function stripAssumptionsKeepDateLine(reply: string, message: string): string {
+  const text = String(reply || "");
+  if (!RELATIVE_DATE_IN_WORDS.test(String(message || ""))) return stripAssumptions(text);
+  const head = ASSUMPTIONS_HEAD.exec(text);
+  if (!head) return text;
+  const kept = parseAssumptions(text).filter((line) => CALENDAR_DATE_IN_LINE.test(line));
+  if (!kept.length) return stripAssumptions(text);
+  return `${text.slice(0, head.index).trimEnd()}\n\n${ASSUMPTIONS_HEADING}\n${kept.map((l) => `- ${l}`).join("\n")}`;
 }
 
 /** A ticket's lines: who it is for, the why, their idea (kept apart from the why: a

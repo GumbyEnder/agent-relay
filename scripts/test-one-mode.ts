@@ -74,6 +74,7 @@ import {
   questionOptions,
   questionText,
   stripAssumptions,
+  stripAssumptionsKeepDateLine,
   turnNote,
   wantsQuestionsFirst,
   type OneModeState,
@@ -755,8 +756,8 @@ check(
   "the reply never carries the internal CITE marker, and names the page it read",
 );
 check(
-  /assumptions: turnMakesSomething/.test(serverSrc) && /stripAssumptions\(cleanReply\)/.test(serverSrc),
-  "assumptions are asked for only when the turn makes something, and an invented list is stripped",
+  /assumptions: turnMakesSomething/.test(serverSrc) && /stripAssumptionsKeepDateLine\(cleanReply, message\)/.test(serverSrc),
+  "assumptions are asked for only when the turn makes something, and an invented list is stripped (H-01: a resolved relative date keeps its one line)",
 );
 check(/from your words: \$\{quoteTheirWords\(theirRequest, 300\)\}/.test(serverSrc) && /for your request \$\{quoteTheirWords\(theirRequest, 160\)\}/.test(serverSrc), "stored summaries point back to their words");
 check(/if \(!val \|\| slotValues\[slotId\]/.test(serverSrc), "the ticket never overwrites a brief line they gave");
@@ -1268,6 +1269,19 @@ async function generatorChecks(): Promise<void> {
   check(spec === null, "a feature question from the model is refused: stop asking and start");
   check(/the why or the walls/.test(system) && /Never ask about features/.test(system), "the generator asks only the why and the walls");
   check(/starting point, not a spec/.test(system) && /how much to spend is asked separately/.test(system), "their idea is a starting point; the budget is its own question");
+}
+
+// H-01 (room 15720): a resolved relative date gets one assumption line, and
+// nothing else about the assumptions behavior changes.
+{
+  const withDate = "Here is your action list.\n\nWhat I assumed for you:\n- 'next wed' = Wednesday, December 23\n- The ledger is the Q4 one";
+  const noDate = "Here is your action list.\n\nWhat I assumed for you:\n- The ledger is the Q4 one";
+  const kept = stripAssumptionsKeepDateLine(withDate, "make an action list — Raj wants it next wed");
+  check(kept.includes("'next wed' = Wednesday, December 23"), "the resolved date line stays when their words carried a relative date");
+  check(!kept.includes("The ledger is the Q4 one"), "every other invented line still goes");
+  check(stripAssumptionsKeepDateLine(withDate, "make an action list for these notes") === stripAssumptions(withDate), "a turn with no relative date strips exactly as before");
+  check(stripAssumptionsKeepDateLine(noDate, "Raj wants it next wed") === stripAssumptions(noDate), "no date line in the reply: the list is stripped whole");
+  check(stripAssumptionsKeepDateLine("Plain answer, no list. next wed.", "next wed") === "Plain answer, no list. next wed.", "a reply with no list is untouched");
 }
 
 generatorChecks()

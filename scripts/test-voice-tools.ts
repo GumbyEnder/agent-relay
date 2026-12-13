@@ -488,6 +488,46 @@ console.log("the spoken pre-pass searches for it and says how to answer:");
   expect("…and the world verdict is what admitted it", asksTheLiveWorldThisTurn("how is bitcoin going today"), true);
 }
 
+// H-01 (room 15720, the Dec 12 evening run): a make-request over pasted
+// content is judged on its ask, not on the blob. The notes were pasted, the
+// ask was "make an action list with owner and due date", and the pre-pass
+// judged the whole paste: a link inside the notes armed it, and 5 of 5
+// replies ended "Source: https://autoaction.app/" — a page nobody needed.
+{
+  const { needsWebPrepass, askOverPastedContent } = (await import("../src/lib/buzzy/webPrepass")) as Record<string, any>;
+  const text = (message: string, extra: Record<string, unknown> = {}) =>
+    needsWebPrepass({ surface: "text", lockdown: false, orchestrating: false, message, wantsLibraryFile: false, earlierAsks: [], ...extra });
+
+  // The QA wording: messy sales-sync notes (a link, a name, a price word, a
+  // question mark — the four triggers that flipped the old detector) and a
+  // make-request ask.
+  const SALES_SYNC = `My notes from the sales sync:
+
+- Raj: chase the Chinon quote — he wants it next wed
+- Dana: the invoice from https://autoaction.app is still unpaid
+- Unassigned: onboard the new hire by Friday
+- Maria: what should we do about the Q4 numbers?
+
+Please make an action list with owner and due date.`;
+
+  console.log("H-01: a make-request over pasted content is judged on its ask:");
+  expect("the QA turn no longer searches", text(SALES_SYNC), false);
+  expect("the ask is what the lookup tests judge", askOverPastedContent(SALES_SYNC), "Please make an action list with owner and due date.");
+  expect(
+    "an unbulleted paste with a link inside it no longer searches",
+    text("Raj needs the quote chased\nDana owes the invoice from https://autoaction.app\nMaria is behind on the ledger\nThe new hire starts soon\nThe Chinon deal must close\n- Q4 is still open\nThe subscription renews next month\n\nPlease turn these into a to-do list."),
+    false,
+  );
+
+  console.log("H-01: a real lookup ask over pasted content keeps its pre-pass:");
+  expect("a lookup ask over the same notes", text(`${SALES_SYNC.replace("Please make an action list with owner and due date.", "Also look up today's gold price and make a note of it.")}`), true);
+  expect("a link the person wants read", text(`${SALES_SYNC.replace("Please make an action list with owner and due date.", "Read https://autoaction.app and summarize what it says, then make an action list from my notes.")}`), true);
+
+  console.log("H-01: what is not a paste keeps today's behavior:");
+  expect("a question over the same notes is still judged whole", text(`${SALES_SYNC.replace("Please make an action list with owner and due date.", "So what's the current price of the Chinon?")}`), true);
+  expect("a short message with a lookup in it still searches", text("Make me a packing list: - toothbrush - socks. Also, what's the current price of a Raspberry Pi?"), true);
+}
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
