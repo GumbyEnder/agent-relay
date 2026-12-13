@@ -1608,7 +1608,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Clear or small: go. Significant and easy to misread: one quick choice. If they
   // take the questions: the fewest that change the result, each with a suggested
   // answer, then a ticket and the work. "Just go" or Do it ends the asking at once.
-  const conversationKey = jobId || turnSessionId;
+  // The id the turn ARRIVED with — never the one it minted. One-mode's decision
+  // (ask first or just go, and the budget question for agent work) is only honest
+  // when a follow-up turn can land in the same thread: a turn that arrived with
+  // neither id has no thread to answer in (the CI probe #452, a scheduled run),
+  // so it keeps canFollowUp false and goes straight to the work — exactly what it
+  // did before the mint (room 15704). The mint scopes the turn's DATA (memory,
+  // history, rows, assets); it must not change what the turn DECIDES. A client
+  // that echoes the returned sessionId on its next turn arrives with a session
+  // and gets the offer like any other thread.
+  const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
   const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
   // Work handed to agents (a coding project, research at scale) costs more than a

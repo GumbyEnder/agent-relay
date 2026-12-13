@@ -149,5 +149,55 @@ check(
   "the POST handler's 12-hour resume rule is untouched (still opt-out only)",
 );
 
+// ── 5. the mint scopes data, not decisions (room 15704) ────────────────────
+// The held head fed the minted id into one-mode's conversationKey, so a
+// sessionless build request (the CI probe #452, a scheduled run) grew a thread
+// to answer in and stopped at "ask a few questions, or just go?" instead of
+// doing the work. canFollowUp and the one-mode conversation state must stay
+// exactly as they were for a turn that arrived with neither id.
+check(
+  body.includes("const conversationKey = jobId || sessionId;"),
+  "one-mode keys on the id the turn ARRIVED with — never the mint",
+);
+check(
+  (body.match(/canFollowUp: Boolean\(conversationKey\)/g) || []).length === 2,
+  "both one-mode canFollowUp sites read the arrived key",
+  String((body.match(/canFollowUp: Boolean\(conversationKey\)/g) || []).length),
+);
+const { assessRequest, askOrGo } = await import("../src/lib/buzzy/askOrGo");
+const { nextStep } = await import("../src/lib/buzzy/oneMode");
+// The probe's own build request, scored the way chatLoop scores it.
+const build = "Write a launch plan for my bakery's website";
+const buildAssessment = assessRequest(build, {
+  priorTurns: 0, knownFacts: 0, hasDraft: false, hasBoardBrief: false, makerLane: false,
+});
+const buildVerdict = askOrGo(buildAssessment);
+const sessionless = nextStep(null, {
+  message: build, fresh: buildVerdict, assessment: buildAssessment, canFollowUp: false,
+});
+check(
+  sessionless.step.kind === "go" && sessionless.state === null,
+  "a sessionless build request goes straight to the work (canFollowUp false)",
+  JSON.stringify(sessionless.step),
+);
+const threaded = nextStep(null, {
+  message: build, fresh: buildVerdict, assessment: buildAssessment, canFollowUp: true,
+});
+check(
+  threaded.step.kind === "offer",
+  "the same request with a thread to answer in still offers — the mint changed, the policy did not",
+  JSON.stringify(threaded.step),
+);
+// A scheduled run is a sessionless build request too: GET /api/buzzy/scheduled/run
+// must mint (no cross-talk into loose Talk history) and go straight to its
+// draft, so the route keeps passing neither id and inherits exactly the path
+// checked above.
+const scheduledAt = nitro.indexOf('"/api/buzzy/scheduled/run"');
+const scheduledBlock = nitro.slice(scheduledAt, scheduledAt + 2500);
+check(
+  scheduledAt > -1 && scheduledBlock.includes("jobId: null") && scheduledBlock.includes("sessionId: null"),
+  "the scheduled run still calls chatLoop with neither id — it mints and runs straight to the draft",
+);
+
 console.log(`\n${failed === 0 ? "ALL " + passed + " SESSIONLESS-TURN CHECKS PASSED" : failed + " CHECK(S) FAILED"}`);
 if (failed > 0) process.exit(1);
