@@ -15,6 +15,7 @@ import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
 import { RESEARCH_DISCOVERY } from "./researchBrief";
+import { DATA_SHEET_DISCOVERY } from "./dataSheet";
 
 export interface Starter {
   id: string;
@@ -56,6 +57,9 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   // CR-47 (#601): the meeting journey arrives through either door and persists
   // its answers under the same five ids.
   if (id === "meeting-capture") return MEETING_DISCOVERY;
+  // CR-46 (#600): the data-sheet journey arrives through either door and
+  // persists its answers under the same three ids.
+  if (id === "data-sheet") return DATA_SHEET_DISCOVERY;
   return [];
 }
 
@@ -198,6 +202,26 @@ export const STARTERS: Starter[] = [
     boundary:
       "Never invents a URL or a figure, never presents a snippet as evidence, and never sends the brief anywhere.",
     firstQuestion: "What should the brief be about, and who is going to check it?",
+  },
+  // CR-46 (#600): the same journey through the starter door.
+  {
+    id: "data-sheet",
+    name: "Spreadsheet and data",
+    outcome: "Ask questions about your own CSV or Excel file and get answers from its cells — plus an optional clean sheet built from the same rows.",
+    playbook: "data_sheet",
+    discovery: DATA_SHEET_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "Answers from the parsed cells, or from calculate when the table does not hold the figure",
+      "An optional .xlsx sheet built from the same rows",
+    ],
+    requiredChecks: [
+      "Every figure comes from a cell of the table read this turn, or from the calculator — never from memory",
+      "A figure the table does not hold is dropped before the owner sees it, not softened into a range",
+      "Row and column limits are reported from the parse, never estimated",
+      "Another account's file is refused, not read around",
+    ],
+    boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
+    firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
   },
 ];
 
