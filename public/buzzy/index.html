@@ -319,6 +319,17 @@
     }
     .docfolder .df-name { font-weight: 600; color: #fff; font-size: 0.92rem; }
     .docfolder .df-meta { font-size: 0.72rem; color: #777; margin-top: 0.3rem; }
+    .csv-card { display: grid; align-content: start; gap: .55rem; min-width: 0; overflow-wrap: anywhere; }
+    .csv-card button { justify-self: start; }
+    .csv-dialog { background: #141414; color: #fff; width: min(94vw, 68rem); max-height: 90vh; border: 1px solid #888; padding: 1rem; overflow-wrap: anywhere; }
+    .csv-dialog::backdrop { background: rgba(0,0,0,.7); }
+    .csv-dialog h2 { margin: .6rem 0; font-size: 1.15rem; }
+    .csv-scroll { overflow: auto; max-height: 55vh; margin: .35rem; }
+    .csv-dialog table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    .csv-dialog caption { text-align: start; padding-bottom: .55rem; }
+    .csv-dialog :is(td, th) { text-align: start; vertical-align: top; border: 1px solid #555; padding: .45rem; min-width: 7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .csv-dialog th { color: var(--bz-yellow); background: #242424; }
+    .csv-card button:focus-visible, .csv-dialog :focus-visible { outline: 3px solid var(--bz-yellow); outline-offset: 2px; }
     .doclist { margin-top: 1rem; }
     .docitem {
       display: flex;
@@ -624,6 +635,7 @@
 
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
+  <script src="/buzzy/library-csv.js"></script>
   <script>
     const QUESTIONS = [
       { id: "what_happened", prompt: "What happened out there — which parts of the fence got damaged?", def: "Storm damage, full fence line affected." },
@@ -1431,6 +1443,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                   (f.job_title ? "from " + escHtml(String(f.job_title)).slice(0, 60) + " · " : "") +
                   kb(Number(f.bytes) || 0) + " · " + new Date(f.created_at || f.createdAt || Date.now()).toLocaleDateString() + " · open</div>" +
               "</a>").join("");
+          if (window.BZLibraryCsv) window.BZLibraryCsv(holder, items);
         })
         .catch(() => { holder.innerHTML = ""; });
     }
