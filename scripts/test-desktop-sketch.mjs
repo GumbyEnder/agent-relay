@@ -354,3 +354,44 @@ for (const ids of ["missing", "duplicate"]) {
     await settle();
   });
 }
+
+test("hiding an unchanged reopened board never writes a stale snapshot", async () => {
+  const f = await openBoard();
+  f.document.hidden = true;
+  f.document.fire("visibilitychange");
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 0, "an unchanged board cannot overwrite another window's newer save");
+  assert.equal(f.flag(), "");
+});
+
+test("hiding saves a local edit, but repeated hides do not write the same version again", async () => {
+  const f = await openBoard();
+  drawLine(f);
+  f.document.hidden = true;
+  f.document.fire("visibilitychange");
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.saves[0].body.board.strokes.length, 2);
+  f.saves[0].respond();
+  await settle();
+  f.tick(1200);
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.flag(), "Saved to project");
+});
+
+test("failed background save stays dirty and retries on the next hide", async () => {
+  const f = await openBoard();
+  drawLine(f);
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 1);
+  f.saves[0].reject(new Error("synthetic write failure"));
+  await settle();
+  assert.match(f.flag(), /Not saved/);
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 2);
+  f.saves[1].respond();
+  await settle();
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 2);
+});
