@@ -4,6 +4,8 @@ const main = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8
 const settings = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
 
 async function regression(main, settings, assert) {
+  main = main.replace(/\r\n/g, "\n");
+  settings = settings.replace(/\r\n/g, "\n");
   const data = main.slice(main.indexOf("function checkDesktopUpdates()"), main.indexOf("\napp.whenReady()"));
   const start=settings.indexOf("(function initUpdates()");
   const ui=settings.slice(start,settings.indexOf('\n\n        $("open-logs")',start)).trim();
