@@ -248,6 +248,18 @@ const UNPUNCTUATED_WORK = [
   "remember my dog is Rex; go ahead and draft a card for her",
   "remember my dog is Rex & go ahead and draft a card for her",
   "remember my dog is Rex go ahead and draft a card for her",
+  // 16377: every go-ahead phrase of intent.ts's list, not just "go ahead",
+  // ends the clause at the unpunctuated joins — the remainder must still
+  // name work, or the ask is eaten as a gesture.
+  "remember my dog is Rex and finalize the invoice",
+  "remember my dog is Rex then finalize the invoice",
+  "remember my dog is Rex; finalize the invoice",
+  "remember my dog is Rex & finalize the invoice",
+  "remember my dog is Rex finalize the invoice",
+  "remember my dog is Rex and write it up as a letter",
+  "remember my dog is Rex and just write the notice",
+  "remember my dog is Rex and draft it as a memo document",
+  "remember my dog is Rex and whenever you're ready draft the contract",
 ];
 for (const msg of UNPUNCTUATED_WORK) {
   ok(`unpunctuated compound is a remember save: ${msg}`,
@@ -264,6 +276,12 @@ const UNPUNCTUATED_GESTURE = [
   "remember my dog is Rex then go ahead",
   "remember my dog is Rex; go ahead",
   "remember my dog is Rex go ahead",
+  // 16377: the same belt for the other phrases of the list — a bare
+  // unpunctuated join with no work after it stays a gesture.
+  "remember my dog is Rex and finalize",
+  "remember my dog is Rex then that's enough",
+  "remember my dog is Rex; whenever you're ready",
+  "remember my dog is Rex and write it up",
 ];
 for (const msg of UNPUNCTUATED_GESTURE) {
   ok(`unpunctuated bare gesture names no work: ${msg}`,

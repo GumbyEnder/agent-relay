@@ -1477,7 +1477,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // also ends the clause — the remainder names work there, the gate opens,
   // which is main's pre-#755 behaviour and the honest failure direction:
   // when in doubt, make the work; never eat the ask.
-  const REMEMBER_CLAUSE_RE = /^\s*remember\b[^,.!?]*?(?=\s*(?:[,;&]\s*|\b(?:and|then)\s+)?go ahead\b|[,.!?]|$)/i;
+  // 16377 (review of #755): the join ends the clause at EVERY go-ahead
+  // phrase of intent.ts's isGoAheadPhrase list, not just "go ahead" —
+  // "remember my dog is Rex and finalize the invoice" (same with "then
+  // finalize", "; finalize", "& finalize", no joiner, and the same shapes
+  // for "write it up", "just write", "draft it", "that's enough",
+  // "whenever you're ready") stripped to an empty remainder and the work
+  // ask was eaten. The phrase alternation mirrors intent.ts exactly, so a
+  // new phrase added there must be added here too.
+  const REMEMBER_CLAUSE_RE = /^\s*remember\b[^,.!?]*?(?=\s*(?:[,;&]\s*|\b(?:and|then)\s+)?(?:go ahead|write it up|just write|draft it|that'?s enough|finali[sz]e|whenever you'?re ready)\b|[,.!?]|$)/i;
   const REMAINDER_WORK_ASK =
     /\b(?:writ\w*|draft\w*|compos\w*|creat\w*|mak\w*|produc\w*|build\w*|generat\w*|design\w*|draw\w*|paint\w*|record\w*|finaliz\w*|finalis\w*|outlin\w*|sketch\w*|assembl\w*|prepar\w*|put together|put in writing)\b[^.\n]{0,60}\b(?:letters?|emails?|essays?|poems?|stories?|articles?|proposals?|plans?|summaries?|checklists?|scripts?|infographics?|one-pagers?|reminders?|notices?|songs?|tracks?|music|jingles?|scores?|beats?|soundtracks?|instrumentals?|cards?|invoices?|quotes?|documents?|docs?|files?|reports?|posters?|flyers?|banners?|menus?|resumes?|cvs?|bios?|profiles?|pages?|sites?|websites?|apps?|boards?|briefs?|notes?|messages?|lists?|contracts?|receipts?|announcements?|invitations?|invites?|captions?|descriptions?)\b/i;
   const goAheadGesture =
