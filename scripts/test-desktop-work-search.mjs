@@ -53,7 +53,7 @@ function setup(respond) {
   };
   const ctx = {
     window: { beezilla: {}, location: { hostname: "127.0.0.1" } },
-    document: { createElement: el, getElementById: (id) => id === "recentBelow" ? box : chatInput },
+    document: { body: box, createElement: el, getElementById: (id) => id === "recentBelow" ? box : chatInput },
     fetch: async (url, options) => {
       calls.push([url, options]);
       return respond(url);
@@ -147,4 +147,100 @@ test("no results, expired session and inaccessible documents are distinct", asyn
   assert.match(box.dialog.children[2].textContent, /no longer available/);
   await send("search my work for signedout");
   assert.equal(ctx.window.location.href, "/buzzy/landing");
+});
+
+test("desktop Open uses one exact Library title, not a body or partial hit, and checks the current version", async () => {
+  const match = { id: "doc_lease", title: "Lease & rent", currentVersion: 4 };
+  const { calls, box, voice, send } = setup(url => url.includes("/search?")
+    ? ok({ok:true, documents:[{...hit, snippet:"Lease & rent"}, match, {...hit, title:"Old lease & rent"}]})
+    : ok({document:{id:match.id, title:match.title, version:4, current_version:4, content:"<button>plain text</button>"}}));
+  voice.sending = true;
+  await send("Please open my document titled “lease & rent”.");
+  assert.deepEqual(calls.map(([url]) => url), [
+    "/api/buzzy/search?type=documents&q=lease%20%26%20rent",
+    "/api/buzzy/documents/doc_lease?version=4",
+  ]);
+  for (const [, options] of calls) {
+    assert.equal(options.method ?? "GET", "GET");
+    assert.equal(options.mode, "same-origin");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
+  }
+  assert.equal(box.dialog["aria-label"], "Lease & rent · Version 4");
+  assert.equal(box.dialog.children[2].textContent, "<button>plain text</button>");
+  assert.equal(voice.sending, false);
+});
+
+test("desktop Open by ID distinguishes a current version from an explicitly older version", async () => {
+  const { calls, box, send } = setup(url => ok({document:{
+    id:"doc_example", title:"Estimate", version:url.endsWith("=2") ? 2 : 5,
+    current_version:5, content:url.endsWith("=2") ? "older" : "current"
+  }}));
+  await send("open doc_example");
+  assert.equal(box.dialog.children[2].textContent, "current");
+  box.dialog.close();
+  await send("read document doc_example version 2");
+  assert.equal(box.dialog.children[2].textContent, "older");
+  assert.deepEqual(calls.map(([url]) => url), [
+    "/api/buzzy/documents/doc_example",
+    "/api/buzzy/documents/doc_example?version=2",
+  ]);
+  box.dialog.close();
+  await send("read doc_example version 99");
+  assert.match(box.dialog.children[2].textContent, /no longer available/);
+});
+
+test("duplicate, capped, partial or missing matches never fetch a document", async () => {
+  const row = {...hit, title:"Quote"};
+  for (const documents of [[row, {...row, id:"doc_43"}], [row, ...Array(24).fill(hit)], [{...hit,title:"Quote book"}], []]) {
+    const { calls, box, send } = setup(() => ok({ok:true, documents}));
+    await send("show me the document called Quote");
+    assert.equal(calls.length, 1);
+    assert.match(box.dialog.children[2].textContent, /Search my work/);
+  }
+});
+
+test("the owner and the exact title, ID and version must still match when a search resolves", async () => {
+  const row = {...hit, title:"Quote"};
+  const doc = { id:hit.id, title:row.title, version:3, current_version:3, content:"private body" };
+  for (const response of [
+    {ok:false,status:401}, {ok:false,status:404},
+    ok({document:{...doc, title:"Renamed"}}), ok({document:{...doc, id:"doc_43"}}),
+    ok({document:{...doc, version:2}}), ok({document:{...doc, current_version:4}})
+  ]) {
+    const {box, calls, send} = setup(url => url.includes("/search?") ? ok({ok:true, documents:[row]}) : response);
+    await send('open document "Quote"');
+    assert.equal(calls.length, 2);
+    assert.match(box.dialog.children[2].textContent, /Sign in|no longer available/);
+  }
+});
+
+test("closing during lookup cancels the follow-up read; malformed IDs and short titles stay local", async () => {
+  let finish;
+  const {box, calls, send} = setup(() => new Promise(r => { finish = r; }));
+  await send('open document "Quote"');
+  box.dialog.close();
+  finish(ok({ok:true, documents:[{...hit, title:"Quote"}]}));
+  await tick();
+  assert.equal(calls.length, 1);
+  for (const text of ["open doc_42?format=csv", "open doc_42/pack", "open doc_42 version 0", 'open document "x"']) {
+    await send(text);
+    assert.equal(calls.length, 1);
+    assert.match(box.dialog.children[2].textContent, /no readable version|Use a title/);
+    box.dialog.close();
+  }
+});
+
+test("ordinary chat, navigation and non-desktop pages do not activate document reads", () => {
+  const {ctx, calls} = setup(() => { throw new Error("unexpected read"); });
+  for (const text of ["Open the Library", "Open settings", "Write a document", "read this: letter", "Share doc_42", "open doc_42 and send it"]) {
+    assert.equal(ctx.localDocumentRequest(text), null);
+  }
+  ctx.window.location.hostname = "beezilla.net";
+  assert.equal(ctx.localDocumentRequest("open doc_42"), null);
+  ctx.window.location.hostname = "localhost";
+  delete ctx.window.beezilla;
+  assert.equal(ctx.localDocumentRequest('open document "Quote"'), null);
+  assert.deepEqual(calls, []);
 });

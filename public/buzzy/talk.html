@@ -4608,17 +4608,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     // Direct desktop recall: the signed-in local search already owns this query.
     // Never put the search or its results into a model turn or the chat transcript.
+    function onDesktopWorkPage() {
+      return !!window.beezilla && ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+    }
+
     function localWorkQuery(text) {
-      if (!window.beezilla || !["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname)) return null;
+      if (!onDesktopWorkPage()) return null;
       var m = /^(?:please\s+)?(?:search|look through)\s+(?:my|our)\s+(?:(?:saved|past)\s+)?work\s+for\s+(.+)$/i.exec(text);
       if (!m) return null;
       var q = m[1].trim();
       return q.replace(/^(?:"(.+)"|“(.+)”)$/, "$1$2");
     }
 
-    // Only an explicit click opens the exact document version returned by search.
-    // The existing GET checks the signed-in owner; render its body as plain text.
-    function openSearchDocument(hit, container) {
+    // Explicit desktop commands, not a model tool. Require a doc ID or an
+    // exact title, never infer a document from chat history or a partial hit.
+    function localDocumentRequest(text) {
+      if (!onDesktopWorkPage()) return null;
+      var m = /^(?:please\s+)?(?:open|read|show me)\s+(?:(?:my|the)\s+)?(.+)$/i.exec(text);
+      if (!m) return null;
+      var id = /^(?:document\s+)?(doc_\S*?)(?:\s+version\s+(\S+?))?[.?!]?$/i.exec(m[1]);
+      if (id) return { id: id[1], currentVersion: id[2] == null ? null : (/^\d+$/.test(id[2]) ? Number(id[2]) : 0) };
+      var title = /^(?:library\s+)?document\s+(?:(?:named|called|titled)\s+)?(?:"([^"]*)"|“([^”]*)”)[.?!]?$/i.exec(m[1]);
+      if (title) return { title: (title[1] || title[2] || "").trim() };
+      var spoken = /^(?:library\s+)?document\s+(?:named|called|titled)\s+(.+?)[.?!]?$/i.exec(m[1]);
+      return spoken ? { title: spoken[1].trim() } : null;
+    }
+
+    // A selected result or explicit local command reuses the signed-in
+    // Library reads. No export, chat turn, attachment or share is created.
+    async function openSearchDocument(hit, container, direct) {
       var dialog = document.createElement("dialog");
       dialog.setAttribute("aria-label", hit.title || "Document");
       dialog.style.cssText = "width:min(46rem,90vw);max-height:80vh;overflow:auto;background:#141414;color:#fff;border:1px solid #999;padding:1rem";
@@ -4636,21 +4654,71 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       container.appendChild(dialog);
       dialog.addEventListener("close", function () { dialog.remove(); }, { once: true });
       dialog.showModal();
-      var version = Number(hit.currentVersion);
-      if (!/^doc_[A-Za-z0-9_-]+$/.test(hit.id) || !Number.isSafeInteger(version) || version < 1) {
-        body.textContent = "This document has no readable version.";
-        return;
-      }
-      fetch("/api/buzzy/documents/" + encodeURIComponent(hit.id) + "?version=" + version, {
-        credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
-      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+      var options = { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" };
+      var byTitle = direct && hit.title != null;
+      var latest = direct && !byTitle && hit.currentVersion === null;
+      try {
+        if (byTitle) {
+          var title = hit.title;
+          if (title.length < 2 || title.length > 120) {
+            body.textContent = "Use a title of 2 to 120 characters or open the document by its ID.";
+            return;
+          }
+          var search = await fetch("/api/buzzy/search?type=documents&q=" + encodeURIComponent(title), options);
+          if (!search.ok) {
+            body.textContent = search.status === 401 ? "Sign in again to open this document." : "Could not search the Library. Try again.";
+            return;
+          }
+          var results = await search.json();
+          if (!dialog.open) return;
+          if (!results || results.ok !== true || !Array.isArray(results.documents)) {
+            body.textContent = "Could not search the Library. Try again.";
+            return;
+          }
+          var matches = results.documents.filter(function (entry) {
+            return typeof entry.title === "string" && entry.title.toLowerCase() === title.toLowerCase();
+          });
+          // Search caps document results at 25. A full page cannot prove
+          // uniqueness, even if only one of its titles matches exactly.
+          if (results.documents.length >= 25 || matches.length > 1) {
+            body.textContent = "I couldn’t pick just one document. Use Search my work to choose the right one.";
+            return;
+          }
+          if (!matches.length) {
+            body.textContent = "No document has that exact title. Try Search my work instead.";
+            return;
+          }
+          hit = matches[0];
+        }
+        var version = Number(hit.currentVersion);
+        if (typeof hit.id !== "string" || !/^doc_[A-Za-z0-9_-]+$/.test(hit.id) || (direct && hit.id.length > 200) ||
+            (!latest && (!Number.isSafeInteger(version) || version < 1))) {
+          body.textContent = "This document has no readable version.";
+          return;
+        }
+        var url = "/api/buzzy/documents/" + encodeURIComponent(hit.id) + (latest ? "" : "?version=" + version);
+        var response = await fetch(url, options);
+        if (response.status === 401) {
+          body.textContent = "Sign in again to open this document.";
+          return;
+        }
+        if (!response.ok && response.status !== 404) throw new Error("Library read failed");
+        var data = response.ok ? await response.json() : null;
+        if (!dialog.open) return;
         var doc = data && data.document;
-        if (!doc || doc.id !== hit.id || Number(doc.version) !== version || typeof doc.content !== "string") {
+        if (latest && doc) version = Number(doc.current_version);
+        if (!doc || doc.id !== hit.id || !Number.isSafeInteger(version) || version < 1 ||
+            Number(doc.version) !== version || typeof doc.content !== "string" ||
+            (byTitle && (doc.title !== hit.title || Number(doc.current_version) !== version))) {
           body.textContent = "This document is no longer available. Search again.";
           return;
         }
+        heading.textContent = (doc.title || hit.title || "Document") + " · Version " + version;
+        dialog.setAttribute("aria-label", heading.textContent);
         body.textContent = doc.content || "This document is empty.";
-      }).catch(function () { body.textContent = "Could not open this document. Try again."; });
+      } catch {
+        body.textContent = "Could not open this document. Try again.";
+      }
     }
 
     function workSearchBoxHtml() {
@@ -4842,6 +4910,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           '<h3 class="rw-head">Recent work</h3>' +
           workSearchBoxHtml() +
           '</div>';
+        if (onDesktopWorkPage()) {
+          html += '<p class="muted rw-lead">To open a saved document here, type its exact title in Talk, for example: Open my document “Pricing”.</p>';
+        }
         if (!shown.length) {
           html += '<p class="muted rw-lead">Nothing yet. Start above, or try one of these:</p>' +
             '<div class="rw-examples">' +
@@ -4942,10 +5013,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const text = input.value.trim();
       if (!text) return;
       var query = localWorkQuery(text);
-      if (query !== null) {
+      var request = localDocumentRequest(text);
+      if (query !== null || request) {
         input.value = "";
-        rwSearchQuery = query;
-        renderWorkSearch(query);
+        if (request) {
+          openSearchDocument(request, document.body, true);
+        } else {
+          rwSearchQuery = query;
+          renderWorkSearch(query);
+        }
         if (voice.sending) {
           voice.sending = false;
           voice.lastSpeechEnd = 0;
