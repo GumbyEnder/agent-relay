@@ -1607,8 +1607,16 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    await sql`DELETE FROM buzzy_scheduled_jobs WHERE id = ${path.slice("/api/buzzy/scheduled/".length)} AND user_id = ${user.id}`;
-    return { ok: true };
+    let id = "";
+    try { id = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length)); } catch { /* malformed ID */ }
+    if (!/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Choose a scheduled job to delete." };
+    }
+    const rows = await sql`
+      DELETE FROM buzzy_scheduled_jobs WHERE id = ${id} AND user_id = ${user.id} RETURNING id
+    `;
+    return { ok: true, removed: rows.length };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {

@@ -297,6 +297,7 @@
   // ── Delete: a question first, and it closes with X, Esc or an answer ────
   var answer = null;
   function askDelete(j) {
+    if (busy || answer) return Promise.resolve();
     return new Promise(function (resolve) {
       $("askTitle").textContent = "Delete “" + (j.name || "this job") + "”?";
       $("askText").textContent = "It stops for good, and its schedule is not kept. Pausing it instead keeps it here to turn back on.";
@@ -308,11 +309,19 @@
       if (!yes) return;
       busy = true;
       say("Deleting…");
-      call("DELETE", "/" + encodeURIComponent(j.id)).then(function (r) {
+      return call("DELETE", "/" + encodeURIComponent(j.id)).then(function (r) {
         busy = false;
-        if (!r.ok) { say(r.error || "That didn't delete. Nothing was lost — try again.", "bad"); return; }
+        if (!r.ok) { say(r.error || "That didn't delete. Try again.", "bad"); return; }
+        if (r.removed === 0) {
+          say("That job is no longer in your Planner.");
+          return load();
+        }
+        if (r.removed !== 1) {
+          say("BeeZilla couldn't confirm the deletion. Refresh your Planner before retrying.", "bad");
+          return;
+        }
         say("Deleted.", "good");
-        load();
+        return load();
       });
     });
   }

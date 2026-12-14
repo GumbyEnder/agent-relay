@@ -74,3 +74,52 @@ test('actual PATCH handler gates sign-in, validates input and reports missing jo
  assert.equal((await input({id:'owner'},'sch_owned',{enabled:false}))[1].job.enabled,false);
  assert.deepEqual(update,[['owner','sch_other',true],['owner','sch_owned',false]]);
 });
+
+test('actual DELETE handler checks sign-in, validates IDs, and reports how many this account deleted',async()=>{
+ const src=read('src/lib/buzzy/chat.nitro.ts');
+ const a=src.indexOf('  if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {');
+ const z=src.indexOf('  // Cron runner:',a);
+ assert.ok(a>=0&&z>a);
+ const run=vm.runInNewContext('(async({method,path,event,headersFromEvent,getSessionUserFromHeaders,setResponseStatus,getSql})=>{'+src.slice(a,z)+'})');
+ const store=new Map([['sch_mine','alice'],['sch_else','bob']]);
+ const sql=async(q,id,owner)=>{
+   assert.match(q.join('?'),/WHERE id = \? AND user_id = \? RETURNING id/);
+   return store.get(id)===owner&&store.delete(id)?[{id}]:[];
+ };
+ const call=async(user,id)=>{
+   const event={code:200};
+   const output=await run({method:'DELETE',path:'/api/buzzy/scheduled/'+id,event,
+     headersFromEvent:()=>({}),getSessionUserFromHeaders:async()=>user,setResponseStatus:(e,c)=>{e.code=c},getSql:async()=>sql});
+   return [event.code,output.removed];
+ };
+ assert.deepEqual(await call(null,'sch_mine'),[401,undefined]);
+ assert.deepEqual(await call({id:'alice'},'%2F'),[400,undefined]);
+ assert.deepEqual(await call({id:'alice'},'sch_else'),[200,0]);
+ assert.deepEqual(await call({id:'alice'},'sch_mine'),[200,1]);
+ assert.deepEqual(await call({id:'alice'},'sch_mine'),[200,0]);
+ assert.equal(store.get('sch_else'),'bob');
+});
+
+test('Planner only announces deletion when the server confirms one row',async()=>{
+ const a=html.indexOf('  var answer = null;'), z=html.indexOf('  $("askYes").addEventListener',a);
+ assert.ok(a>=0&&z>a);
+ for(const [response,expected,refresh] of [
+   [{ok:true,removed:1},'Deleted.',1],
+   [{ok:true,removed:0},'That job is no longer in your Planner.',1],
+   [{ok:true},"BeeZilla couldn't confirm the deletion. Refresh your Planner before retrying.",0],
+   [{ok:false,error:'Try again later.'},'Try again later.',0]
+ ]){
+   const seen=[], invokes=[], node={classList:{add(){},remove(){}},focus(){}};
+   let loads=0;
+   const ctx=vm.createContext({busy:false,$:()=>node,say:message=>seen.push(message),load:()=>{loads++;},
+     call:async(...args)=>{invokes.push(args);return response;}});
+   vm.runInContext(html.slice(a,z),ctx);
+   const first=ctx.askDelete({id:'sch_mine'});
+   await ctx.askDelete({id:'sch_other'});
+   ctx.answer(true);
+   await first;
+   assert.equal(seen.at(-1),expected);
+   assert.equal(loads,refresh);
+   assert.deepEqual(invokes,[['DELETE','/sch_mine']]);
+ }
+});
