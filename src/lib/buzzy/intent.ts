@@ -20,6 +20,20 @@ function libraryIntentText(message: string): string {
     .replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
 }
 
+// A standalone recall question supplies no new decision. Keep this narrower
+// than excludesLibraryWork: an explicit answer ("who my accountant is Ty?")
+// or a separate request can still contain a real decision.
+export function isDecisionRecallOnly(message: string): boolean {
+  const text = message.trim().replace(/[^\S\n]+/g, " ")
+    .replace(/[?.!]+$/, "").trimEnd()
+    .replace(/,? (?:please|pls|again)$/i, "");
+  const question = /^(?:please )?(?:(?:do|can|could) you )?remember (?:what|who|which) (.+)$/i.exec(text)?.[1];
+  if (!question || /[,;:.!?=\n—–]|\b(?:and|but|then)\b/i.test(question)) return false;
+  // Indirect ("what my dog's name is") or inverted ("what time is my meeting").
+  return /^(?:my|our) [\p{L}'’ -]+ is$/iu.test(question) ||
+    /^(?:[\p{L}-]+ )?is (?:my|our) [\p{L}-]+$/iu.test(question);
+}
+
 // A fact can be followed by an independent request for writing (#753).
 // Require a new, directed clause, not a verb inside the fact or an execute
 // cue like "I told you". A reminder here is written copy, never a schedule.

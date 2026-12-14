@@ -55,7 +55,7 @@ import { buildVoiceWebContext, needsWebLookup } from "./voiceTools";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { artConfigured, generateImage, imageModel, storeImage } from "./art";
 import { checkQuota, recordUsage } from "./entitlements";
-import { excludesLibraryWork, isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
+import { excludesLibraryWork, isDecisionRecallOnly, isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 
@@ -470,7 +470,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // TEXT turns await it (the brief must be right in the same render), but on
   // a fast model rather than the reply model.
   const extractStarted = Date.now();
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues);
+  // Do not let either model turn a recall-only question into a decision.
+  // Leave the normal reply, history and reads of existing facts intact.
+  const recallOnly = isDecisionRecallOnly(message);
+  const extractPromise: Promise<Record<string, string>> = recallOnly
+    ? Promise.resolve({})
+    : extractDecisions(message, resolvedModel, slotValues);
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     for (const [slotId, val] of Object.entries(found)) {
@@ -1123,7 +1128,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // ── Persist any inline markers the reply emitted (empty-current returns
   //    only markers this turn, not the whole slot set) ──────────────────
-  const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
+  const markersFromReply: Record<string, string> = recallOnly ? {} : extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount
     // they did not state is not a brief line.

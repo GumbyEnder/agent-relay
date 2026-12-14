@@ -10,12 +10,13 @@ import { Script, createContext } from "node:vm";
 
 const source = file => readFileSync(new URL("../src/lib/buzzy/" + file, import.meta.url), "utf8");
 const server = source("server.ts");
-const loop = new Script(strip([
+const memory = strip(source("memory.ts"), { mode: "transform" }).replace(/^export /gm, "");
+const loop = new Script(memory + "\n" + strip([
   source("intent.ts"), source("sanitizer.ts"), server.slice(server.indexOf("const PERSONA = ")),
 ].join("\n")).replace(/^export /gm, ""));
 
 async function run(message, { mode = "chat", prior = false, named = false, full = false,
-  voice = false, strayTool = false, answer = "Here is what I recall." } = {}) {
+  voice = false, strayTool = false, decision = null, answer = "Here is what I recall." } = {}) {
   const activity = { jobs: 0, links: 0, docs: 0, estimate: 0, chat: 0, media: 0, tools: 0, forced: 0, reads: 0 };
   const sql = async (strings, ...values) => {
     const q = strings.join("?");
@@ -28,22 +29,34 @@ async function run(message, { mode = "chat", prior = false, named = false, full 
     if (q.includes("UPDATE buzzy_sessions SET job_id")) activity.links++;
     return [];
   };
+  // Real DbMemory, but intercept queries in memory. No database or provider.
+  const facts = new Map(decision?.existing ? [["who_involved", "Original"]] : []);
+  activity.writes = [];
+  activity.extracts = 0;
+  sql.query = async (q, args) => {
+    if (q.includes("SELECT key, value FROM buzzy_user_memory")) {
+      return Array.from(facts, ([key, value]) => ({ key, value }));
+    }
+    assert.match(q, /INSERT INTO buzzy_user_memory/);
+    activity.writes.push([args[2], args[3]]);
+    facts.set(args[2], args[3]);
+  };
   const reply = () => ({ content: answer, model: "fixture", finishReason: "stop", toolCalls: strayTool
     ? [{ name: "render_document", arguments: "{}" }] : [] });
   const c = createContext({
     process: { env: {} }, setTimeout() {}, getSql: async () => sql,
-    DbMemory: class { async get_facts() { return []; } },
     ensurePeer: async () => {}, honchoAvailable: () => false, touchSession: async () => {},
     maybeSummarizeSession: async () => {}, contextWindowFor: () => 8000, CONTEXT_COMPACT_AT: 0.7,
     compactHistory: messages => ({ messages }), estimateTokens: () => 0, contextState: () => ({}),
-    SLOT_IDS: [], STATEMENT_IDS: [], REQUIRED_SLOTS: full ? [] : ["missing"], DEEPENING_IDS: [],
+    SLOT_IDS: decision ? ["who_involved"] : [], STATEMENT_IDS: decision ? ["who_involved"] : [],
+    REQUIRED_SLOTS: full ? [] : ["missing"], DEEPENING_IDS: [],
     BUZZY_QUESTIONS: [], BUZZY_STATEMENTS: [], TYPE_DRAFT_HINTS: {}, EXPERT_SUGGESTIONS: {},
     classifyJobType: () => "general", shouldPlanFirst: () => false, playbookGuidance: () => "",
     buildVoiceWebContext: async () => ({ calls: [] }), needsWebLookup: () => false,
     musicConfigured: () => true, artConfigured: () => true,
     generateMusic: async () => { activity.media++; throw Error("No generation"); },
     checkQuota: async () => { activity.media++; throw Error("No art pre-pass"); },
-    chatCompletion: async () => "{}", readModelPrefs: async () => ({}),
+    chatCompletion: async () => { activity.extracts++; return JSON.stringify(decision?.json || {}); }, readModelPrefs: async () => ({}),
     selectModel: () => ({ model: "selected" }),
     offeredTools: () => [{ name: "render_document" }],
     chatCompletionFull: async (_, opts) => {
@@ -210,6 +223,60 @@ test("an independent written request alongside a fact makes one unapproved draft
       assert.equal(activity.docs, 1);
       assert.equal(activity.media, 0);
       assert.equal(activity.approved, false);
+    }
+  }
+});
+
+test("recall alone cannot fill, replace or broadcast decisions, even with a fabricated model marker", async () => {
+  for (const message of [
+    "remember which one is my favorite?", "remember what time is my meeting?",
+    "remember what color is my car?", "remember who is my accountant?",
+    "remember what my dog's name is, pls?", "remember what my dog's name is again?",
+    "Remember what my dog’s name is", "Do you remember what time is my meeting?",
+  ]) {
+    for (const voice of [false, true]) {
+      for (const { existing, json, marker } of [
+        { json: { who_involved: "Fiction" } }, { marker: true }, { marker: true, existing: true },
+      ]) {
+        const result = await run(message, {
+          voice, mode: existing ? "work" : "chat", prior: existing, named: true,
+          decision: { existing, json }, answer: "Here is what I recall." + (marker ? " [who_involved: Fiction]" : ""),
+        });
+        noLibrary(result);
+        assert.deepEqual(result.activity.writes, []);
+        assert.equal(result.activity.extracts, 0);
+        assert.equal(result.response.reply, "Here is what I recall.");
+        assert.equal(result.response.slots?.who_involved, undefined);
+        assert.equal(result.activity.reads, voice ? 1 : 0);
+      }
+    }
+  }
+});
+
+test("an explicit answer or decision still reaches the existing decision path", async () => {
+  for (const [message, value] of [
+    ["remember which coffee I like, Lavazza?", "Lavazza"],
+    ["remember what my wife wants for her birthday = a red bike?", "a red bike"],
+    ["remember what my dog's name is Rex?", "Rex"],
+    ["remember who my accountant is Priya?", "Priya"],
+    ["remember that my answer is yes?", "yes"], ["remember my status is ok?", "ok"],
+    ["Remember who my accountant is Ty?", "Ty"], ["The client is Ty.", "Ty"],
+    ["Remember who is my accountant? It's Ty.", "Ty"],
+    ["Remember my accountant is Ty, go ahead and draft a card for him", "Ty"],
+  ]) {
+    // These fixtures model both channels of extraction, not a new memory feature.
+    for (const marker of [false, true]) {
+      const { activity, response } = await run(message, {
+        decision: { json: marker ? {} : { who_involved: value } },
+        answer: "Here is the answer." + (marker ? "[who_involved: " + value + "]" : ""),
+      });
+      assert.equal(response.ok, true);
+      assert.deepEqual(activity.writes, [["who_involved", value]]);
+      assert.equal(activity.chat, 2);
+      if (message.includes("draft a card")) {
+        assert.equal(activity.docs, 1);
+        assert.equal(activity.approved, false);
+      }
     }
   }
 });
