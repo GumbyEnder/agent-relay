@@ -1347,6 +1347,48 @@ expect(
   );
   expect("ordinary prose is untouched", draftsFolderProse("The invoice totals $1,200."), "The invoice totals $1,200.");
 
+  // Issue 747 review §1: a sentence naming BOTH places is rewritten once.
+  console.log("W2 (issue 747): a sentence naming both places is rewritten once:");
+  expect(
+    "the drafts folder OF the email client does not become 'your Library of your Library'",
+    draftsFolderProse("You can find it in the drafts folder of your email client."),
+    "You can find it in your Library.",
+  );
+  expect(
+    "…nor does the possessive form",
+    draftsFolderProse("It is sitting in your email client's drafts folder."),
+    "It is sitting in your Library.",
+  );
+  expect(
+    "…nor a sentence that names the Draft status and the folder in one breath",
+    draftsFolderProse("I've set the status to Draft in the drafts folder of your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "…and the place is never named twice anywhere in the reply",
+    /your Library of your Library|your Library in your Library/.test(
+      draftsFolderProse(
+        "You can find it in the drafts folder of your email client.\n\nIt is sitting in your email client's drafts folder.",
+      ),
+    ),
+    false,
+  );
+
+  // Issue 747 review §2: the reply's own layout survives a rewrite.
+  console.log("W2 (issue 747): a rewrite keeps the reply's line breaks and paragraph breaks:");
+  const DRAFT_LETTER =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your drafts folder.";
+  expect(
+    "a draft letter keeps every paragraph break around the repaired sentence",
+    draftsFolderProse(DRAFT_LETTER),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your Library.",
+  );
+  expect(
+    "…and with nothing to repair the reply is returned byte for byte",
+    draftsFolderProse("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready."),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready.",
+  );
+
   console.log("W3: a document route is a labelled link, not a path in the sentence:");
   const ICS = "/api/buzzy/documents/doc_123_calendar?format=ics";
   expect(
@@ -1357,7 +1399,18 @@ expect(
   expect(
     "a single-event path keeps its event number",
     labelledDocumentLinks(`Event two: ${ICS}&event=2`),
-    "Event two: [Event 2. .ics](/api/buzzy/documents/doc_123_calendar?format=ics&event=2)",
+    "Event two: [Event 2 (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics&event=2)",
+  );
+  // Issue 747 review §3: the route was left as written when the model wrapped it.
+  expect(
+    "a path in a code span becomes the same labelled link",
+    labelledDocumentLinks(`Here is your calendar: \`${ICS}\``),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a path in quotes is the same route",
+    labelledDocumentLinks(`Here is your calendar: "${ICS}"`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
   );
   expect(
     "a link that is already labelled is left alone",
@@ -1379,6 +1432,37 @@ expect(
   );
   expect("an artifact with no name changes nothing", narratedFilenameMatchesArtifact("Saved as a.docx.", null), "Saved as a.docx.");
   expect("the right name is left alone", narratedFilenameMatchesArtifact("Saved as Brief.md.", "Brief.md"), "Saved as Brief.md.");
+
+  // Issue 747 review §3 and §2: the wrappers prose puts around a name, and the reply's
+  // own layout when a name is corrected.
+  console.log("W4 (issue 747): a wrapped name is corrected inside its wrapper, and the layout survives:");
+  expect(
+    "a name in quotes is corrected, and stays quoted",
+    narratedFilenameMatchesArtifact('Saved as "holiday-closure-notice.docx".', "Holiday Closure Notice.md"),
+    'Saved as "Holiday Closure Notice.md".',
+  );
+  expect(
+    "a name in bold is corrected, and stays bold",
+    narratedFilenameMatchesArtifact("Saved as **holiday-closure-notice.docx**.", "Holiday Closure Notice.md"),
+    "Saved as **Holiday Closure Notice.md**.",
+  );
+  expect(
+    "a name in a code span is corrected, and stays code",
+    narratedFilenameMatchesArtifact("Saved as `holiday-closure-notice.docx`.", "Holiday Closure Notice.md"),
+    "Saved as `Holiday Closure Notice.md`.",
+  );
+  const LETTER_MISNAMED =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as holiday-closure-notice.docx.";
+  expect(
+    "a draft letter keeps its paragraph breaks when the saved name is corrected",
+    narratedFilenameMatchesArtifact(LETTER_MISNAMED, "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "…and with nothing to correct the reply is returned byte for byte",
+    narratedFilenameMatchesArtifact("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.", "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.",
+  );
 
   console.log("W3: the chat renders a labelled document link as a download chip:");
   const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
