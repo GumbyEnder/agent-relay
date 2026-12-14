@@ -613,7 +613,7 @@ export function doorFieldQuestion(o: { recipient: string | null; missing: Array<
   // — the question says "their email address" (room 15762).
   if (o.missing.includes("address")) asks.push(o.recipient ? `what's ${o.recipient}'s email address` : "what's their email address");
   if (o.missing.includes("content"))
-    asks.push(o.aboutNumbers ? "which numbers it should include" : "exactly what it should include");
+    asks.push(o.aboutNumbers ? "which numbers should it include" : "exactly what it should include");
   const question = asks.length === 2 ? `${asks[0]}, and ${asks[1]}` : asks[0] ?? "";
   return `Nothing is sent until you approve it — one thing first: ${question}?`;
 }
