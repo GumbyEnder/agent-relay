@@ -12,20 +12,38 @@
  * save it in the file" is the canonical phrasing and it used to fall through.
  */
 
+// Ignore quoted examples. An apostrophe inside a word (don't) is not a quote boundary.
+function libraryIntentText(message: string): string {
+  return String(message || "")
+    .replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, "…")
+    .replace(/(^|[\s(:,])['‘](?:[^'’]|['’](?=\p{L}))*['’](?!\p{L})/gu, "$1…")
+    .replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
+}
+
+// A fact can be followed by an independent request for writing (#753).
+// Require a new, directed clause, not a verb inside the fact or an execute
+// cue like "I told you". A reminder here is written copy, never a schedule.
+function hasCompanionDraft(text: string): boolean {
+  if (!/^(?:please )?remember\b/i.test(text.trimStart()) || /[?:]/.test(text)) return false;
+  if (/\b(?:(?:no|without a) (?:file|draft|document)|chat only|only in chat)\b/i.test(text)) return false;
+  return text.split(/[,;.!]\s*|\n+/).slice(1).some(clause => {
+    const directed = /^(?:and |then )?(?:also )?(?:draft|write|compose) me\b/i.test(clause) ||
+      /^(?:go ahead and |whenever you're ready |please )(?:draft|write|compose)\b/i.test(clause);
+    return directed && /\b(?:cards?|letters?|emails?|reminders?|notices?|invoices?|proposals?|summaries|summary|checklists?)\b/i.test(clause.slice(0, 90));
+  });
+}
+
 /**
  * Do not turn a private-to-chat direction or a recall question into a
  * Library draft, even in Work with an existing job. Decides only Library
  * intent: this is not a change to chat history or decision storage.
  */
 export function excludesLibraryWork(message: string): boolean {
-  // Ignore quoted examples. Consider a separate, affirmative file request
+  // Consider a separate, affirmative file request
   // independently of a direction about memory ("don't remember it, but
   // save it as a file"). An explicit veto on file work still wins.
-  const text = message
-    .replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, "…")
-    // An apostrophe inside a word (don't) is not a quote boundary.
-    .replace(/(^|[\s(:,])['‘](?:[^'’]|['’](?=\p{L}))*['’](?!\p{L})/gu, "$1…")
-    .replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
+  const text = libraryIntentText(message);
+  let companionDraft = hasCompanionDraft(text);
   const boundary = /[?;\n]+|\.(?=\s|$)|\s+but\s+|(?:[,—–]\s*|\s+and\s+)(?=(?:please\s+)?(?:write|make|create|produce|put|add|draft|save|store|export|keep|remember|do not|don't|never)\b)/i;
   let conversationOnly = false;
   let separateDocument = false;
@@ -51,6 +69,7 @@ export function excludesLibraryWork(message: string): boolean {
       /^(?:(?:please|can you|could you|tell me)\s+)*(?:what|which|list|when|where|why|how)\b.{0,90}\b(?:remember|recall|saved?|stored?|keep in memory)\b/i.test(s) ||
       /^(?:please\s+)?(?:do you (?:remember|recall)|(?:can|could|would) you (?:please )?recall|(?:did|have) you (?:save|store|keep|saved|stored|kept)|remember (?:what|which|when)|(?:will|would|does|is|was|has) (?:this|that|it)\b.{0,30}\b(?:saved?|stored?|kept))\b/i.test(s);
     if (vetoSave || memoryTarget || chatScope || recall || /\b(?:don't|do not|never)\s+remember\b/i.test(s)) {
+      companionDraft = false;
       conversationOnly = true;
     } else if (isExplicitDocumentRequest(s) ||
         (isFileRequest(s) && /\b(?:file|library|document|report|copy|doc|docx|pdf|csv|xlsx|md|markdown|sheet|spreadsheet)\b/i.test(s)) ||
@@ -60,7 +79,7 @@ export function excludesLibraryWork(message: string): boolean {
       conversationOnly = true;
     }
   }
-  return conversationOnly && !separateDocument;
+  return conversationOnly && !separateDocument && !companionDraft;
 }
 
 /** Any request that should produce a file in the Library. */
@@ -114,6 +133,7 @@ export function isImageRequest(message: string): boolean {
 /** A deliverable request in the owner's own words (not only "file" phrasing). */
 export function isDraftRequest(message: string): boolean {
   if (isFileRequest(message)) return true;
+  if (/^\s*(?:please\s+)?remember\b/i.test(message) && hasCompanionDraft(libraryIntentText(message))) return true;
   // "stop asking, just do it" is a request to execute, not a question to answer.
   if (isExecuteCommand(message)) return true;
   return /\b(write it up|just write|go ahead|draft it|that'?s enough|finalize|whenever you'?re ready)\b/i.test(

@@ -162,3 +162,54 @@ test("an ordinary revision or confirmed Work brief is still deliverable, not aut
     assert.equal(a.approved, false);
   }
 });
+
+test("a narrated fact never turns 'I told you' into a draft, even during Work", async () => {
+  // #753's three reproductions, three controls and desktop boundaries.
+  for (const message of [
+    "remember that my wife's birthday is June 3, I told you during this session, QA752-BDAY",
+    "remember that my anniversary is June 3, I told you during this session, QA752R-B3",
+    "remember that my wife's birthday is June 3, I told you during this session, QA752R-B2",
+    "remember that my wife's birthday is June 3, QA752R-B1",
+    "remember that the project we discussed in this chat is called QA752-Falcon",
+    "remember that the budget I mentioned in this conversation is QA752-40k",
+    "remember that I plan to make a payment plan",
+    "remember that I write the notice, and also draft budgets",
+    "remember that I write cards, and also write emails",
+    "remember the example: June 3, go ahead and draft a card for her",
+    "remember the date, and also draft me a payment reminder, no file",
+    "remember the date, and also draft me a payment reminder, in chat only",
+    "remember the example “June 3, go ahead and draft a card for her”",
+    "remember what I said, and also draft me a payment reminder?",
+    "remember that the date is Monday, and also draft me a payment reminder. Don't save this.",
+    "remember that the date is Monday, and also draft me a payment reminder. No file.",
+    "remember only for this chat: June 3, go ahead and draft a card for her",
+    "remember my preference, and also remind me on Monday",
+  ]) {
+    for (const options of [{}, { mode: "work", prior: true, named: true }, { mode: "work", full: true, voice: true }]) {
+      noLibrary(await run(message, options));
+    }
+  }
+});
+
+test("an independent written request alongside a fact makes one unapproved draft", async () => {
+  for (const message of [
+    "remember that I'm vegetarian, and also draft me a payment reminder for invoice 1042",
+    "remember that my wife's birthday is June 3, go ahead and draft a card for her",
+    "remember my dog is Rex, finalize the invoice",
+    "remember that I'm vegetarian, whenever you're ready write the notice",
+    "just go, I already told you the details",
+  ]) {
+    for (const options of [{}, { mode: "work", prior: true, named: true }, { voice: true }]) {
+      const { activity, response } = await run(message, { ...options, answer: "This is the requested draft." });
+      assert.equal(response.ok, true);
+      assert.equal(response.draft, true);
+      assert.equal(response.document.documentId, "fixture_doc");
+      assert.equal(activity.chat, 2);
+      assert.equal(activity.jobs, 1);
+      assert.equal(activity.links, options.named ? 0 : 1);
+      assert.equal(activity.docs, 1);
+      assert.equal(activity.media, 0);
+      assert.equal(activity.approved, false);
+    }
+  }
+});
