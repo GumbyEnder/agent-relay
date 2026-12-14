@@ -176,6 +176,22 @@ const RULES: Rule[] = [
     make: (m) => ({ do: "board", value: "note", text: clean(m[1]), say: m[1] ? `Add a note: ${quote(m[1])}` : "Add a note" }),
   },
   {
+    // "add a card for the budget risk" (#594): a card IS a note on the board, so the note
+    // rule takes "card" as its other name, and "for" as the words to write ("for the budget
+    // risk" → "budget risk"; the article the person said around "for" is not part of it).
+    // Nothing wider opens: same verbs, same board, still a `note` step — no new tool, no
+    // arbitrary board edit, and a question ("what is a card?") has no verb to start on.
+    re: new RegExp(
+      `^(?:add|make|create|put|write|leave|stick|jot(?: down)?|drop|post)(?: me| down| up)?(?: a| an| another| one more)?(?: new)? card` +
+      `(?: (?:on|to|onto) ${BOARD})?(?:(?:,|:| -)?\\s*(?:(that says|saying|which says|with the words?|to say|that reads|reading|about|for|with|:)\\s*)?(.+))?$`,
+    ),
+    make: (m) => {
+      let text = m[2] ? clean(m[2]) : undefined;
+      if (text && (m[1] || "").toLowerCase() === "for") text = text.replace(/^(?:the|a|an)\s+/, "");
+      return { do: "board", value: "note", text, say: text ? `Add a note: ${quote(text)}` : "Add a note" };
+    },
+  },
+  {
     re: new RegExp(`^(?:add|make|create|put)(?: a| an| another| one more)?(?: new)? (?:step|skill)(?: (?:on|to) ${BOARD})?(?:(?:,|:)?\\s*(?:called|named|titled|:)\\s*(.+)|\\s+(?:to|that|for) (?!my |the |a |an |our |your |his |her |their )(.+))?$`),
     make: (m) => {
       const t = m[1] || m[2];

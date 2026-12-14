@@ -57,6 +57,11 @@ const commands: [string, string][] = [
   ["add a note saying call the printer", "board:note,text=call the printer"],
   ["Hey BeeZilla, put a sticky note on the board that says buy eggs and milk", "board:note,text=buy eggs and milk"],
   ["add a note", "board:note"],
+  // #594: a card is a note on the board — the owner-approved decision option (b), nothing wider.
+  ["add a card", "board:note"],
+  ["add a card for the budget risk", "board:note,text=budget risk"],
+  ["add a card for the budget risk and connect it to the review step", "board:note,text=budget risk + board:connect,t=it,to=the review step"],
+  ["Add a card saying Call the printer", "board:note,text=Call the printer"],
   ["add a step called write the caption", "board:step,title=Write the caption"],
   ["add a step to write the caption", "board:step,title=Write the caption"],
   ["add an agent.md", "board:agent"],
@@ -174,6 +179,8 @@ const chat = [
   "make a step-by-step plan for my launch",
   "how do I connect two cards?",
   "what's on the board?",
+  // #594: a question about a card is a question, not a board write.
+  "what is a card?",
   "I'm lost on how to price my services",
   "zoom out of the problem a bit and tell me the big picture",
   "make me a song about rain",
@@ -191,6 +198,38 @@ const chat = [
   "combine the notes into one",
 ];
 for (const message of chat) check(planAppActions(message, null, { startingBoards: titles }) === null, `chat stays chat: ${JSON.stringify(message)} (got ${brief(planAppActions(message, null, { startingBoards: titles }))})`);
+
+// ── #594: a card is a note on the board (owner decision, option (b)) ─────────────
+// The ticket's own two sentences work, a plain note still works, and nothing wider opens:
+// no new verb, no new tool, no model-written board edit. Everything the closed list
+// already did (rename/write/edit/disconnect) is untouched.
+console.log("#594 — “add a card” is “add a note”, and nothing wider");
+type Bit = { do: string; value?: string; text?: string; target?: string; to?: string; ask?: boolean };
+const bits = (p: AppAction[] | null): Bit[] => (p ?? []) as Bit[];
+const cardOne = bits(planAppActions("add a card for the budget risk", null, { startingBoards: titles }));
+check(bits(planAppActions("add a card for the budget risk", null, { startingBoards: titles })).length === 1, `the ticket's sentence plans one step (got ${brief(planAppActions("add a card for the budget risk"))})`);
+check(cardOne[0]?.do === "board" && cardOne[0]?.value === "note" && cardOne[0]?.text === "budget risk", `…a note carrying “budget risk” (got ${brief(planAppActions("add a card for the budget risk"))})`);
+const cardTwo = bits(planAppActions("add a card for the budget risk and connect it to the review step", null, { startingBoards: titles }));
+check(cardTwo.length === 2, `the full sentence plans BOTH steps (got ${brief(planAppActions("add a card for the budget risk and connect it to the review step"))})`);
+check(cardTwo[0]?.value === "note" && cardTwo[0]?.text === "budget risk", "…the card first");
+check(cardTwo[1]?.value === "connect" && cardTwo[1]?.to === "the review step", "…then the line into the review step");
+check(planAppActions("add a card for the budget risk") !== null && planAppActions("add a card for the budget risk and connect it to the review step") !== null, "the card is always added: never null");
+for (const step of [...cardOne, ...cardTwo]) check(step.do === "board" && ["note", "connect"].includes(step.value || ""), `only the closed list's own verbs (got ${step.value})`);
+check(!planAppActions("add a card for the budget risk")?.some((s) => s.ask), "adding a card needs no Allow");
+check(brief(planAppActions("add a note saying hello")) === "board:note,text=hello", "a plain note is unchanged");
+// A question about a card is a question, and the three ordinary sentences stay chat.
+for (const q of ["delete my account", "show me pictures of my cafe", "what is a card?"]) {
+  check(planAppActions(q, null, { startingBoards: titles }) === null, `still chat, never a board write: ${JSON.stringify(q)} (got ${brief(planAppActions(q, null, { startingBoards: titles }))})`);
+}
+// The four verbs that already worked keep working, and the card noun reaches none of them.
+for (const [words, want] of [
+  ["rename the step to draw the banner", "board:rename,t=the step,title=Draw the banner"],
+  ["change the note to say call on monday", "board:write,t=the note,text=call on monday"],
+  ["edit the poster step", "board:edit,t=the poster step"],
+  ["disconnect the photo from the poster step", "board:disconnect,t=the photo,to=the poster step"],
+] as [string, string][]) check(brief(planAppActions(words)) === want, `untouched: ${words} → ${want} (got ${brief(planAppActions(words))})`);
+// No new tool: the model still cannot write a board card itself.
+check(!offeredTools({ draftGate: false } as never).some((t) => (t as { function?: { name?: string } }).function?.name === "add_idea_board_card"), "add_idea_board_card is still not offered (#594 opens no new tool)");
 
 console.log("Yes to BeeZilla's own offers, and sounding lost");
 check(brief1(acceptedOffer("yes please", LOST_OFFER, titles)) === "board:fit", "yes to the zoom-out offer zooms out");
