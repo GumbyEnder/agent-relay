@@ -9,8 +9,9 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "../src/lib/buzzy/replyGuards";
 import { asksForComparison } from "../src/lib/buzzy/calc";
+import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
  * fixture is the only way to pin "the reply names a page" against "the reply's number
@@ -1314,6 +1315,86 @@ expect(
   expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
   expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
   expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
+}
+
+// W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an
+// artifact is checked against the artifact. Each arm is RED on the pre-W main.
+{
+  console.log("W1: the door question's numbers branch is grammatical:");
+  expect(
+    "a numbers door asks 'which numbers should it include'",
+    doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true }),
+    "Nothing is sent until you approve it — one thing first: which numbers should it include?",
+  );
+  expect("the old 'it should include' shape is gone", /it should include/.test(doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true })), false);
+  expect("the plain content branch keeps its own words", doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: false }).includes("exactly what it should include"), true);
+
+  console.log("W2: a draft is in the chat and the Library — never a drafts folder, never a Draft status:");
+  expect(
+    "the QA sentence loses the drafts folder",
+    draftsFolderProse("Your email to your accountant is ready in your drafts folder."),
+    "Your email to your accountant is ready in your Library.",
+  );
+  expect(
+    "the Draft-status sentence loses the email client",
+    draftsFolderProse("I've set the status to Draft in your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "a sentence the person typed is never rewritten",
+    draftsFolderProse('You asked me to leave it in your drafts folder.', "leave it in your drafts folder"),
+    'You asked me to leave it in your drafts folder.',
+  );
+  expect("ordinary prose is untouched", draftsFolderProse("The invoice totals $1,200."), "The invoice totals $1,200.");
+
+  console.log("W3: a document route is a labelled link, not a path in the sentence:");
+  const ICS = "/api/buzzy/documents/doc_123_calendar?format=ics";
+  expect(
+    "a bare calendar path becomes a labelled link",
+    labelledDocumentLinks(`Here is your calendar: ${ICS}`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a single-event path keeps its event number",
+    labelledDocumentLinks(`Event two: ${ICS}&event=2`),
+    "Event two: [Event 2. .ics](/api/buzzy/documents/doc_123_calendar?format=ics&event=2)",
+  );
+  expect(
+    "a link that is already labelled is left alone",
+    labelledDocumentLinks(`[Download the calendar (.ics)](${ICS})`),
+    `[Download the calendar (.ics)](${ICS})`,
+  );
+  expect("a reply with no document route is untouched", labelledDocumentLinks("Your calendar is below."), "Your calendar is below.");
+
+  console.log("W4: the saved name in the reply is the artifact's own:");
+  expect(
+    "a .docx narrated over a .md artifact is corrected",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md"),
+    "Saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "a name the person typed is never replaced",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md", "call the file holiday-closure-notice.docx please"),
+    "Saved as holiday-closure-notice.docx.",
+  );
+  expect("an artifact with no name changes nothing", narratedFilenameMatchesArtifact("Saved as a.docx.", null), "Saved as a.docx.");
+  expect("the right name is left alone", narratedFilenameMatchesArtifact("Saved as Brief.md.", "Brief.md"), "Saved as Brief.md.");
+
+  console.log("W3: the chat renders a labelled document link as a download chip:");
+  const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
+  expect("talk.html defines the chip renderer", /function documentLinkChips\(/.test(talkSrc), true);
+  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(shown\.replace/.test(talkSrc), true);
+  const chipFn = (talkSrc.match(/function documentLinkChips\([\s\S]{0,700}/) ?? [""])[0];
+  expect("a same-origin document route is chipped", /\/api\\\/buzzy\\\/documents/.test(chipFn), true);
+  expect("an .ics chip downloads", /download/.test(chipFn), true);
+
+  // The other half of W3: the tool message itself no longer asks for a bare path,
+  // and the date-discipline sentence survives the edit word for word.
+  const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  expect("the calendar tool message no longer prints a bare route", /Downloadable \.ics: \$\{baseUrl\}/.test(serverSrc), false);
+  expect("it hands back the labelled link the chip renderer consumes", /\[Download the calendar \(\.ics\)\]\(\$\{baseUrl\}\)/.test(serverSrc), true);
+  expect("the single-event links are labelled", /\[Event \$\{i \+ 1\}: \$\{ev\.date\}/.test(serverSrc), true);
+  expect("the date-discipline sentence is verbatim", serverSrc.includes("Never add, move or infer a date"), true);
 }
 
 console.log("");

@@ -1514,3 +1514,136 @@ export function fixWeekdayDateMismatches(text: string, todayYear: number): strin
     return whole.slice(whole.indexOf(month));
   });
 }
+
+// ── W2/W3/W4: prose about an artifact is checked against the artifact ─────
+//
+// Queue item 6 from room 15953 (brief 15988). Three defects, all surface prose,
+// one root: the model narrated a place, a link or a file NAME it never chose, and
+// nothing compared the sentence with the thing the server actually made.
+//
+//   W2 (issue 719): "ready in your drafts folder" / "set the status to Draft in
+//      your email client". BeeZilla has no email client and no drafts folder — the
+//      draft is the chat bubble plus a Library document. The persona line says so;
+//      this is the deterministic half, because a prompt line is a hope.
+//   W3 (calendar replies printed a raw /api/buzzy/documents/…?format=ics path):
+//      the tool message now hands back labelled links, and this rewrites any bare
+//      same-origin document URL that still reaches the reply into a labelled
+//      markdown link — the chip renderer (talk.html, documentLinkChips) keeps the
+//      .ics download working signed in, because the href is the same-origin route.
+//   W4 (issue 731, run 3): the reply said "saved as holiday-closure-notice.docx"
+//      over an artifact named "Holiday Closure Notice.md". The saved name is known
+//      server-side, so the reply is corrected to it.
+//
+// The rule that bounds all three: text the PERSON typed is never rewritten. A
+// sentence that is quoted from their own message is left exactly as written, and a
+// filename they wrote is never replaced.
+
+/** A sentence, kept with its own terminator so a rewrite can be local. */
+function sentencesOf(text: string): string[] {
+  return String(text || "").split(/(?<=[.!?…])\s+/);
+}
+
+/** The comparison key for quoted text: no quotes, no runs of whitespace, lower case. */
+function quoteKey(text: string | null | undefined): string {
+  return String(text || "").replace(/[\u201c\u201d\u2018\u2019"']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A sentence that is (part of) the owner's own words — never ours to rewrite. */
+function quotedFromOwner(sentence: string, ownerText: string | null | undefined): boolean {
+  const owner = quoteKey(ownerText);
+  const core = quoteKey(sentence).replace(/[.!?…]+$/, "");
+  if (!owner || core.length < 8) return false;
+  // Either direction: the reply may quote the whole sentence, or only the part of it
+  // the person actually wrote ("leave it in your drafts folder").
+  return owner.includes(core) || core.includes(owner) || (/^["\u201c]/.test(String(sentence).trim()) && owner.includes(core.slice(0, 40)));
+}
+
+/**
+ * W2 — a draft lives in this chat and in the Library. It does not live in a drafts
+ * folder, and there is no Draft status to set in an email client.
+ *
+ * Rewrites are narrow and per-sentence: only the three shapes QA produced, and a
+ * sentence quoted from the person is skipped untouched.
+ */
+const NO_DRAFTS_FOLDER: Array<[RegExp, string]> = [
+  // "I've set the status to Draft in your email client." → "I've saved it to your Library."
+  [/\b(?:set|change|mark|switch)\s+(?:its\s+|the\s+|your\s+)?status\s+to\s+["\u201c]?draft["\u201d]?(?:\s+in\s+(?:your|the)\s+email\s+client)?/gi, "saved it to your Library"],
+  // "It is ready in your drafts folder." / "…to the drafts folder"
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\b/gi, "in your Library"],
+  // "open your email client" / "check your email client"
+  [/\b(?:open|check|go\s+to)\s+(?:your|the)\s+email\s+client\b/gi, "open it from your Library"],
+  // anything left naming the client itself
+  [/\b(?:your|the)\s+email\s+client\b/gi, "your Library"],
+];
+
+export function draftsFolderProse(text: string, ownerText?: string | null): string {
+  const body = String(text || "");
+  if (!body || !/drafts?\s+folder|email\s+client|status\s+to\s+["\u201c]?draft/i.test(body)) return body;
+  return sentencesOf(body)
+    .map((sentence) => {
+      if (quotedFromOwner(sentence, ownerText)) return sentence;
+      let out = sentence;
+      for (const [pattern, replacement] of NO_DRAFTS_FOLDER) out = out.replace(pattern, replacement);
+      if (out !== sentence) console.warn("[buzzy/drafts] repaired a drafts-folder sentence: no email client, no Draft status");
+      return out;
+    })
+    .join(" ");
+}
+
+/** A bare same-origin document route, as prose prints it (or as an absolute URL). */
+const BARE_DOCUMENT_URL = /(?<![\w/"'`\]=(])(?:(https?:\/\/[^\s<>"')\]]+)?(\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s<>"')\]]*)?))/g;
+
+/**
+ * W3 — a document link is a label and a link, never a path in a sentence. The tool
+ * message no longer asks for a raw path, so this is the backstop for the model that
+ * prints one anyway: it becomes a labelled markdown link, which the chat's chip
+ * renderer turns into a download chip (a same-origin href keeps the signed-in
+ * session, which is what makes a calendar .ics actually download).
+ */
+export function labelledDocumentLinks(text: string): string {
+  const body = String(text || "");
+  if (!body.includes("/api/buzzy/documents/")) return body;
+  return body.replace(BARE_DOCUMENT_URL, (whole, origin: string | undefined, path: string) => {
+    const href = origin ? `${origin}${path}` : path;
+    const event = path.match(/[?&]event=(\d+)/);
+    const ics = /[?&]format=ics\b/.test(path);
+    const label = event && ics ? `Event ${event[1]}. .ics` : ics ? "Download the calendar (.ics)" : "Download the file";
+    console.warn(`[buzzy/links] a bare document path became a labelled link: ${label}`);
+    return `[${label}](${href})`;
+  });
+}
+
+/** A filename as prose writes it: one token, one of the extensions the app makes. */
+const NARRATED_FILENAME = /^[^\s`"'*<>]+?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov)$/i;
+/** "saved as X", "stored it as X", "named X", "exported to X". */
+// The name is taken as "…<dot><a known extension>", so the sentence's own full stop
+// stays outside the capture: "saved as holiday-closure-notice.docx." is a .docx.
+const SAVED_AS =
+  /\b(saved|saves|saving|stored|storing|exported|exporting|written|writing|created|creating|named|naming|downloaded|downloading)(\s+it)?(\s+(?:as|to))([\s:]+)(`?)([^\s`"'*<>]*?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov))(?![A-Za-z0-9])(`?)/gi;
+
+function sameFilename(a: string, b: string): boolean {
+  const norm = (v: string) => v.trim().replace(/^[`"'*]+|[`"'*]+$/g, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * W4 — the server chose the saved name, so the reply may not narrate a different
+ * one. Only a filename that differs from the artifact's is rewritten, and a name
+ * the person wrote (in this turn's message) is left exactly as they typed it.
+ */
+export function narratedFilenameMatchesArtifact(text: string, artifactFilename: string | null | undefined, ownerText?: string | null): string {
+  const body = String(text || "");
+  const real = String(artifactFilename || "").trim();
+  if (!body || !real) return body;
+  return sentencesOf(body)
+    .map((sentence) => {
+      if (quotedFromOwner(sentence, ownerText)) return sentence;
+      return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string, name: string, t2: string) => {
+        if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
+        if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
+        console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
+        return `${verb}${it ?? ""}${prep}${space}${t1}${real}${t2}`;
+      });
+    })
+    .join(" ");
+}
