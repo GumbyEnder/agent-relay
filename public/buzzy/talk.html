@@ -8444,7 +8444,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           document.getElementById("chatError").textContent = data.error || "Something went wrong.";
           chatState.messages.push({
             role: "assistant",
-            content: "Sorry about that — I couldn't process your message. Please try again.",
+            // H-10 follow-up (room 16051 §2, ruled in 16054 §4): the tool_limit
+            // sentence is written for the person ("I reached the tool limit
+            // before finishing…"), so it is the one failure that earns the
+            // bubble. Every other ok:false keeps the generic sentence — internal
+            // error text belongs on the chatError line, never in the conversation.
+            content:
+              data.code === "tool_limit" && data.error
+                ? data.error
+                : "Sorry about that — I couldn't process your message. Please try again.",
           });
           renderChatMessages();
           return;
