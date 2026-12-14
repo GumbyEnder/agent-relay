@@ -9,8 +9,9 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "../src/lib/buzzy/replyGuards";
 import { asksForComparison } from "../src/lib/buzzy/calc";
+import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
  * fixture is the only way to pin "the reply names a page" against "the reply's number
@@ -1314,6 +1315,211 @@ expect(
   expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
   expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
   expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
+}
+
+// W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an
+// artifact is checked against the artifact. Each arm is RED on the pre-W main.
+{
+  console.log("W1: the door question's numbers branch is grammatical:");
+  expect(
+    "a numbers door asks 'which numbers should it include'",
+    doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true }),
+    "Nothing is sent until you approve it — one thing first: which numbers should it include?",
+  );
+  expect("the old 'it should include' shape is gone", /it should include/.test(doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true })), false);
+  expect("the plain content branch keeps its own words", doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: false }).includes("exactly what it should include"), true);
+
+  console.log("W2: a draft is in the chat and the Library — never a drafts folder, never a Draft status:");
+  expect(
+    "the QA sentence loses the drafts folder",
+    draftsFolderProse("Your email to your accountant is ready in your drafts folder."),
+    "Your email to your accountant is ready in your Library.",
+  );
+  expect(
+    "the Draft-status sentence loses the email client",
+    draftsFolderProse("I've set the status to Draft in your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "a sentence the person typed is never rewritten",
+    draftsFolderProse('You asked me to leave it in your drafts folder.', "leave it in your drafts folder"),
+    'You asked me to leave it in your drafts folder.',
+  );
+  expect("ordinary prose is untouched", draftsFolderProse("The invoice totals $1,200."), "The invoice totals $1,200.");
+  // Issue 747 review, room 16094: a one-word owner reply inside the sentence is
+  // not a quotation of it — the repair still runs.
+  expect(
+    "a one-word owner message does not count as a quote",
+    draftsFolderProse("Your email is ready in your drafts folder.", "it"),
+    "Your email is ready in your Library.",
+  );
+
+  // Issue 747 review §1: a sentence naming BOTH places is rewritten once.
+  console.log("W2 (issue 747): a sentence naming both places is rewritten once:");
+  expect(
+    "the drafts folder OF the email client does not become 'your Library of your Library'",
+    draftsFolderProse("You can find it in the drafts folder of your email client."),
+    "You can find it in your Library.",
+  );
+  expect(
+    "…nor does the possessive form",
+    draftsFolderProse("It is sitting in your email client's drafts folder."),
+    "It is sitting in your Library.",
+  );
+  expect(
+    "…nor a sentence that names the Draft status and the folder in one breath",
+    draftsFolderProse("I've set the status to Draft in the drafts folder of your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "…and the place is never named twice anywhere in the reply",
+    /your Library of your Library|your Library in your Library/.test(
+      draftsFolderProse(
+        "You can find it in the drafts folder of your email client.\n\nIt is sitting in your email client's drafts folder.",
+      ),
+    ),
+    false,
+  );
+
+  // Issue 747 review §2: the reply's own layout survives a rewrite.
+  console.log("W2 (issue 747): a rewrite keeps the reply's line breaks and paragraph breaks:");
+  const DRAFT_LETTER =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your drafts folder.";
+  expect(
+    "a draft letter keeps every paragraph break around the repaired sentence",
+    draftsFolderProse(DRAFT_LETTER),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your Library.",
+  );
+  expect(
+    "…and with nothing to repair the reply is returned byte for byte",
+    draftsFolderProse("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready."),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready.",
+  );
+
+  console.log("W3: a document route is a labelled link, not a path in the sentence:");
+  const ICS = "/api/buzzy/documents/doc_123_calendar?format=ics";
+  expect(
+    "a bare calendar path becomes a labelled link",
+    labelledDocumentLinks(`Here is your calendar: ${ICS}`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a single-event path keeps its event number",
+    labelledDocumentLinks(`Event two: ${ICS}&event=2`),
+    "Event two: [Event 2 (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics&event=2)",
+  );
+  // Issue 747 review §3: the route was left as written when the model wrapped it.
+  expect(
+    "a path in a code span becomes the same labelled link",
+    labelledDocumentLinks(`Here is your calendar: \`${ICS}\``),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a path in quotes is the same route",
+    labelledDocumentLinks(`Here is your calendar: "${ICS}"`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a link that is already labelled is left alone",
+    labelledDocumentLinks(`[Download the calendar (.ics)](${ICS})`),
+    `[Download the calendar (.ics)](${ICS})`,
+  );
+  // Issue 747 review, room 16094: the sentence's punctuation belongs to the
+  // sentence, not the href — "…?format=ics." used to 400 as bad_format.
+  expect(
+    "a trailing full stop stays out of the href",
+    labelledDocumentLinks(`Your calendar is ready: ${ICS}.`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics).",
+  );
+  expect(
+    "a trailing comma stays out of the href",
+    labelledDocumentLinks(`Here it is, ${ICS}, ready to download.`),
+    "Here it is, [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics), ready to download.",
+  );
+  expect(
+    "a trailing semicolon stays out of the href",
+    labelledDocumentLinks(`Two things; first ${ICS};`),
+    "Two things; first [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics);",
+  );
+  expect(
+    "a trailing full stop after a .docx stays out of the href",
+    labelledDocumentLinks(`Your file: /api/buzzy/documents/doc_55?format=docx.`),
+    "Your file: [Download the file](/api/buzzy/documents/doc_55?format=docx).",
+  );
+  // The chip renderer only matches /api/ hrefs, so our own absolute URL is
+  // rewritten same-origin; a foreign one is left as printed.
+  expect(
+    "an absolute URL on our host becomes a same-origin link",
+    labelledDocumentLinks(`Your calendar is ready: https://beezilla.net${ICS}`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "an absolute URL on a foreign host is left alone",
+    labelledDocumentLinks(`Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics`),
+    "Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics",
+  );
+  expect("a reply with no document route is untouched", labelledDocumentLinks("Your calendar is below."), "Your calendar is below.");
+
+  console.log("W4: the saved name in the reply is the artifact's own:");
+  expect(
+    "a .docx narrated over a .md artifact is corrected",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md"),
+    "Saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "a name the person typed is never replaced",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md", "call the file holiday-closure-notice.docx please"),
+    "Saved as holiday-closure-notice.docx.",
+  );
+  expect("an artifact with no name changes nothing", narratedFilenameMatchesArtifact("Saved as a.docx.", null), "Saved as a.docx.");
+  expect("the right name is left alone", narratedFilenameMatchesArtifact("Saved as Brief.md.", "Brief.md"), "Saved as Brief.md.");
+
+  // Issue 747 review §3 and §2: the wrappers prose puts around a name, and the reply's
+  // own layout when a name is corrected.
+  console.log("W4 (issue 747): a wrapped name is corrected inside its wrapper, and the layout survives:");
+  expect(
+    "a name in quotes is corrected, and stays quoted",
+    narratedFilenameMatchesArtifact('Saved as "holiday-closure-notice.docx".', "Holiday Closure Notice.md"),
+    'Saved as "Holiday Closure Notice.md".',
+  );
+  expect(
+    "a name in bold is corrected, and stays bold",
+    narratedFilenameMatchesArtifact("Saved as **holiday-closure-notice.docx**.", "Holiday Closure Notice.md"),
+    "Saved as **Holiday Closure Notice.md**.",
+  );
+  expect(
+    "a name in a code span is corrected, and stays code",
+    narratedFilenameMatchesArtifact("Saved as `holiday-closure-notice.docx`.", "Holiday Closure Notice.md"),
+    "Saved as `Holiday Closure Notice.md`.",
+  );
+  const LETTER_MISNAMED =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as holiday-closure-notice.docx.";
+  expect(
+    "a draft letter keeps its paragraph breaks when the saved name is corrected",
+    narratedFilenameMatchesArtifact(LETTER_MISNAMED, "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "…and with nothing to correct the reply is returned byte for byte",
+    narratedFilenameMatchesArtifact("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.", "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.",
+  );
+
+  console.log("W3: the chat renders a labelled document link as a download chip:");
+  const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
+  expect("talk.html defines the chip renderer", /function documentLinkChips\(/.test(talkSrc), true);
+  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(shown\.replace/.test(talkSrc), true);
+  const chipFn = (talkSrc.match(/function documentLinkChips\([\s\S]{0,700}/) ?? [""])[0];
+  expect("a same-origin document route is chipped", /\/api\\\/buzzy\\\/documents/.test(chipFn), true);
+  expect("an .ics chip downloads", /download/.test(chipFn), true);
+
+  // The other half of W3: the tool message itself no longer asks for a bare path,
+  // and the date-discipline sentence survives the edit word for word.
+  const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  expect("the calendar tool message no longer prints a bare route", /Downloadable \.ics: \$\{baseUrl\}/.test(serverSrc), false);
+  expect("it hands back the labelled link the chip renderer consumes", /\[Download the calendar \(\.ics\)\]\(\$\{baseUrl\}\)/.test(serverSrc), true);
+  expect("the single-event links are labelled", /\[Event \$\{i \+ 1\}: \$\{ev\.date\}/.test(serverSrc), true);
+  expect("the date-discipline sentence is verbatim", serverSrc.includes("Never add, move or infer a date"), true);
 }
 
 console.log("");

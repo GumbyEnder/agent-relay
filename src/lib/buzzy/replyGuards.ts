@@ -1514,3 +1514,247 @@ export function fixWeekdayDateMismatches(text: string, todayYear: number): strin
     return whole.slice(whole.indexOf(month));
   });
 }
+
+// ── W2/W3/W4: prose about an artifact is checked against the artifact ─────
+//
+// Queue item 6 from room 15953 (brief 15988). Three defects, all surface prose,
+// one root: the model narrated a place, a link or a file NAME it never chose, and
+// nothing compared the sentence with the thing the server actually made.
+//
+//   W2 (issue 719): "ready in your drafts folder" / "set the status to Draft in
+//      your email client". BeeZilla has no email client and no drafts folder — the
+//      draft is the chat bubble plus a Library document. The persona line says so;
+//      this is the deterministic half, because a prompt line is a hope.
+//   W3 (calendar replies printed a raw /api/buzzy/documents/…?format=ics path):
+//      the tool message now hands back labelled links, and this rewrites any bare
+//      same-origin document URL that still reaches the reply into a labelled
+//      markdown link — the chip renderer (talk.html, documentLinkChips) keeps the
+//      .ics download working signed in, because the href is the same-origin route.
+//   W4 (issue 731, run 3): the reply said "saved as holiday-closure-notice.docx"
+//      over an artifact named "Holiday Closure Notice.md". The saved name is known
+//      server-side, so the reply is corrected to it.
+//
+// The rule that bounds all three: text the PERSON typed is never rewritten. A
+// sentence that is quoted from their own message is left exactly as written, and a
+// filename they wrote is never replaced.
+
+/**
+ * The reply split into [sentence, separator, sentence, …] — the separator is the
+ * whitespace the model wrote, kept so a rewrite can never reflow the reply.
+ *
+ * Issue 747 review: the first cut split the WHOLE reply on whitespace and joined it
+ * back with a single space, so the moment one sentence needed a repair a draft letter
+ * in the bubble lost every paragraph break ("Here is your draft.\n\nDear Acme," came
+ * back as "Here is your draft. Dear Acme,"). A guard repairs a sentence; the layout is
+ * the model's and the person's, not the guard's.
+ */
+function sentencesOf(text: string): string[] {
+  return String(text || "").split(/(?<=[.!?…])(\s+)/);
+}
+
+/**
+ * Apply a per-sentence rewrite, keeping every separator verbatim. Odd entries of
+ * `sentencesOf` are the separators and are never shown to the rewrite. A rewrite that
+ * changes nothing hands back the original body byte for byte.
+ */
+function rewriteSentences(text: string, rewrite: (sentence: string) => string): string {
+  const body = String(text || "");
+  const pieces = sentencesOf(body);
+  let changed = false;
+  const out = pieces.map((piece, i) => {
+    if (i % 2 === 1 || !piece) return piece; // the whitespace between two sentences
+    const next = rewrite(piece);
+    if (next !== piece) changed = true;
+    return next;
+  });
+  return changed ? out.join("") : body;
+}
+
+/** The comparison key for quoted text: no quotes, no runs of whitespace, lower case. */
+function quoteKey(text: string | null | undefined): string {
+  return String(text || "").replace(/[\u201c\u201d\u2018\u2019"']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A sentence that is (part of) the owner's own words — never ours to rewrite. */
+function quotedFromOwner(sentence: string, ownerText: string | null | undefined): boolean {
+  const owner = quoteKey(ownerText);
+  const core = quoteKey(sentence).replace(/[.!?…]+$/, "");
+  // Issue 747 review, room 16094: a one-word owner reply ("it", "draft", "ready")
+  // is not a quotation — found inside the sentence it skipped repairs that had
+  // nothing to do with it. Only a substantial owner message can be a quote.
+  if (!owner || owner.length < 8 || core.length < 8) return false;
+  // Either direction: the reply may quote the whole sentence, or only the part of it
+  // the person actually wrote ("leave it in your drafts folder").
+  return owner.includes(core) || core.includes(owner) || (/^["\u201c]/.test(String(sentence).trim()) && owner.includes(core.slice(0, 40)));
+}
+
+/**
+ * W2 — a draft lives in this chat and in the Library. It does not live in a drafts
+ * folder, and there is no Draft status to set in an email client.
+ *
+ * Rewrites are narrow and per-sentence: only the shapes QA produced, and a sentence
+ * quoted from the person is skipped untouched.
+ *
+ * Issue 747 review, two shapes the first cut got wrong:
+ *   1. a sentence naming BOTH places — "You can find it in the drafts folder of your
+ *      email client" — was rewritten twice and read "in your Library of your Library".
+ *      The compound place is now matched first and rewritten once, and a place two
+ *      rewrites both produced is written once (REPEATED_PLACE, for the shapes the
+ *      compound patterns do not enumerate);
+ *   2. the whole reply was split and re-joined with single spaces, so a draft letter
+ *      lost its paragraph breaks. The rewrite now sees one sentence and the reply's
+ *      own whitespace is put back verbatim.
+ */
+const NO_DRAFTS_FOLDER: Array<[RegExp, string]> = [
+  // "in the drafts folder of your email client" is ONE place: one rewrite, once.
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\s+(?:of|in|on)\s+(?:your|the)\s+email\s+client\b/gi, "in your Library"],
+  [/\b(?:in|to|into)\s+(?:your|the)\s+email\s+client(?:'s)?\s+drafts?\s+folder\b/gi, "in your Library"],
+  // "I've set the status to Draft in your email client." → "I've saved it to your Library."
+  [/\b(?:set|change|mark|switch)\s+(?:its\s+|the\s+|your\s+)?status\s+to\s+["\u201c]?draft["\u201d]?(?:\s+in\s+(?:your|the)\s+email\s+client)?/gi, "saved it to your Library"],
+  // "It is ready in your drafts folder." / "…to the drafts folder"
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\b/gi, "in your Library"],
+  // "open your email client" / "check your email client"
+  [/\b(?:open|check|go\s+to)\s+(?:your|the)\s+email\s+client\b/gi, "open it from your Library"],
+  // anything left naming the client itself
+  [/\b(?:your|the)\s+email\s+client\b/gi, "your Library"],
+];
+
+/**
+ * The place two rewrites both produced is one place (issue 747 review): "in your
+ * Library of your Library", "saved it to your Library in your Library". Only an
+ * adjacent repeat joined by a preposition or a comma collapses, so a reply that says
+ * "your Library … your Library" about two different things is left alone.
+ */
+const REPEATED_PLACE = /\b(your\s+Library)\b(?:\s*,?\s*(?:of|in|on|to|and|from|inside|or)\s+\1\b)+/gi;
+
+export function draftsFolderProse(text: string, ownerText?: string | null): string {
+  const body = String(text || "");
+  if (!body || !/drafts?\s+folder|email\s+client|status\s+to\s+["\u201c]?draft/i.test(body)) return body;
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    let out = sentence;
+    for (const [pattern, replacement] of NO_DRAFTS_FOLDER) out = out.replace(pattern, replacement);
+    out = out.replace(REPEATED_PLACE, "$1");
+    if (out !== sentence) console.warn("[buzzy/drafts] repaired a drafts-folder sentence: no email client, no Draft status");
+    return out;
+  });
+}
+
+/** A bare same-origin document route, as prose prints it (or as an absolute URL). */
+const BARE_DOCUMENT_URL = /(?<![\w/"'`\]=(])(?:(https?:\/\/[^\s<>"')\]]+)?(\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s<>"')\]]*)?))/g;
+/**
+ * The same route inside an inline-code span or a pair of quotes (issue 747 review):
+ * `` `/api/buzzy/documents/…?format=ics` `` was left as written, so the bubble still
+ * showed a path instead of a chip. Code formatting does not make a route a citation —
+ * it is the same artifact, so the wrapper goes with the path it held.
+ */
+const WRAPPED_DOCUMENT_URL = /[`"']((?:https?:\/\/[^\s`"'<>]+)?\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s`"'<>]*)?)[`"']/g;
+
+/**
+ * The label a document route deserves. Issue 747 review: the single-event label read
+ * "Event 2. .ics" — the item's number and its format, in that order, with one full
+ * stop per idea ("Event 2 (.ics)").
+ */
+function documentLabel(path: string): string {
+  const event = path.match(/[?&]event=(\d+)/);
+  const ics = /[?&]format=ics\b/.test(path);
+  if (event && ics) return `Event ${event[1]} (.ics)`;
+  return ics ? "Download the calendar (.ics)" : "Download the file";
+}
+
+/**
+ * Sentence punctuation that can trail a printed route (issue 747 review, room
+ * 16094): the query capture takes any non-space run, so the sentence's own full
+ * stop, comma or semicolon ended up inside the href (…?format=ics.) and the
+ * route rejected the format. The tail is stripped from the href and put back
+ * after the closing paren.
+ */
+const SENTENCE_TAIL = /[.,;:!?]+$/;
+/** The hosts this app is served from — an absolute URL on one of them is ours. */
+const OUR_HOST = /(?:^|\.)(?:beezilla\.net|devboards\.ai)(?::\d+)?$/i;
+
+function splitSentenceTail(url: string): [string, string] {
+  const tail = url.match(SENTENCE_TAIL)?.[0] ?? "";
+  return [tail ? url.slice(0, -tail.length) : url, tail];
+}
+
+/**
+ * The href a chip can actually use. The chat's chip renderer only matches
+ * hrefs that start with /api/ and the bubble linkifies nothing, so an absolute
+ * href would show literal markdown nobody can click. An absolute URL on our
+ * own host is rewritten to its same-origin path (that keeps the signed-in
+ * session); a URL on a foreign host is left as written rather than made worse.
+ */
+function chipHref(url: string): string | null {
+  const m = url.match(/^(https?:\/\/)([^/]+)(\/api\/buzzy\/documents\/.*)$/);
+  if (!m) return url; // already a same-origin path
+  return OUR_HOST.test(m[2]) ? m[3] : null;
+}
+
+/**
+ * W3 — a document link is a label and a link, never a path in a sentence. The tool
+ * message no longer asks for a raw path, so this is the backstop for the model that
+ * prints one anyway: it becomes a labelled markdown link, which the chat's chip
+ * renderer turns into a download chip (a same-origin href keeps the signed-in
+ * session, which is what makes a calendar .ics actually download).
+ */
+export function labelledDocumentLinks(text: string): string {
+  const body = String(text || "");
+  if (!body.includes("/api/buzzy/documents/")) return body;
+  const chip = (url: string): string => {
+    const [clean, tail] = splitSentenceTail(url);
+    const href = chipHref(clean);
+    if (href === null) return url; // a foreign absolute URL stays as printed
+    const label = documentLabel(href);
+    console.warn(`[buzzy/links] a document path became a labelled link: ${label}`);
+    return `[${label}](${href})${tail}`;
+  };
+  let out = body.replace(WRAPPED_DOCUMENT_URL, (whole, url: string) => {
+    const link = chip(url);
+    return link === url ? whole : link;
+  });
+  out = out.replace(BARE_DOCUMENT_URL, (_whole, origin: string | undefined, path: string) => chip(origin ? `${origin}${path}` : path));
+  return out;
+}
+
+/** A filename as prose writes it: one token, one of the extensions the app makes. */
+const NARRATED_FILENAME = /^[^\s`"'*<>]+?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov)$/i;
+/**
+ * "saved as X", "stored it as X", "named X", "exported to X" — with the wrappers prose
+ * puts around a filename. Issue 747 review: a name in quotes, in a code span or in
+ * bold was left as written because the wrapper sat between the verb and the name; the
+ * wrapper is captured here and put back around whatever the name becomes.
+ */
+// The name is taken as "…<dot><a known extension>", so the sentence's own full stop
+// stays outside the capture: "saved as holiday-closure-notice.docx." is a .docx.
+const SAVED_AS =
+  /\b(saved|saves|saving|stored|storing|exported|exporting|written|writing|created|creating|named|naming|downloaded|downloading)(\s+it)?(\s+(?:as|to))([\s:]+)([`"'\u201c\u2018]|\*\*)?([^\s`"'*<>\u201c\u201d\u2018\u2019]*?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov))(?![A-Za-z0-9])([`"'\u201d\u2019]|\*\*)?/gi;
+
+function sameFilename(a: string, b: string): boolean {
+  const norm = (v: string) => v.trim().replace(/^[`"'*]+|[`"'*]+$/g, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * W4 — the server chose the saved name, so the reply may not narrate a different
+ * one. Only a filename that differs from the artifact's is rewritten, and a name
+ * the person wrote (in this turn's message) is left exactly as they typed it.
+ *
+ * Issue 747 review: the reply's layout is not the rewrite's to change — the sentence
+ * walk keeps the whitespace between sentences, so a draft letter in the bubble keeps
+ * its paragraph breaks when a name is corrected.
+ */
+export function narratedFilenameMatchesArtifact(text: string, artifactFilename: string | null | undefined, ownerText?: string | null): string {
+  const body = String(text || "");
+  const real = String(artifactFilename || "").trim();
+  if (!body || !real) return body;
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string | undefined, name: string, t2: string | undefined) => {
+      if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
+      if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
+      console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
+      return `${verb}${it ?? ""}${prep}${space}${t1 ?? ""}${real}${t2 ?? ""}`;
+    });
+  });
+}

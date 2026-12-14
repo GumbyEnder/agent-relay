@@ -1330,7 +1330,7 @@ async function generatorChecks(): Promise<void> {
   const qa = doorFields("Email my accountant about the Q4 numbers");
   check(qa?.recipient === "your accountant" && qa?.missing.length === 2 && qa?.aboutNumbers === true, "the QA door is missing the address and the numbers");
   check(
-    doorFieldQuestion(qa!) === "Nothing is sent until you approve it — one thing first: what's your accountant's email address, and which numbers it should include?",
+    doorFieldQuestion(qa!) === "Nothing is sent until you approve it — one thing first: what's your accountant's email address, and which numbers should it include?",
     "the stop is one question naming both fields, with the reminder",
   );
   check((doorFieldQuestion(qa!).match(/\?/g) ?? []).length === 1, "it asks exactly one question");
