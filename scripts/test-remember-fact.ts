@@ -280,6 +280,36 @@ for (const message of recallQuestions) {
     eq(`recall question keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
   }
 }
+
+// 16193 HOLD: more recall phrasings stay not_a_save — the interrogative
+// before the trigger, or a bare clause after "remember" with no value.
+const recallQuestions2 = [
+  "Which things did I ask you to remember?",
+  "List what you remember about me?",
+  "Remember what I asked you to keep?",
+];
+for (const message of recallQuestions2) {
+  const got = extractRememberedFact(message);
+  ok(`recall question is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+}
+
+// 16193 HOLD: a save that happens to end in "?" still saves, even when its
+// fact contains what/which/list. The recall guard must not swallow it.
+const savesEndingInQuestionMark = [
+  "remember that the list of suppliers is Acme and Bolt?",
+  "remember that my shopping list is milk, eggs?",
+  "remember that what I want for dinner is pasta?",
+  "remember which brand of coffee I like is Lavazza?",
+];
+for (const message of savesEndingInQuestionMark) {
+  const got = extractRememberedFact(message);
+  ok(`save ending in ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+// Same saves without the "?" still save.
+for (const message of savesEndingInQuestionMark.map((m) => m.replace(/\?$/, ""))) {
+  const got = extractRememberedFact(message);
+  ok(`same save without ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
 // A save that happens to end in "?" carries no what/which/list and still saves.
 const questionSave = extractRememberedFact("remember that my hourly rate is $85?");
 ok("a save ending in '?' still saves", questionSave !== null && questionSave.ok === true && questionSave.value === "my hourly rate is $85", JSON.stringify(questionSave));

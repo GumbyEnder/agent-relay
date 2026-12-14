@@ -255,9 +255,17 @@ function findTrigger(text: string): { index: number; end: number } | null {
 // An interrogative recall ask — "What code words have I asked you to
 // remember?" The distance cap keeps it near the trigger, so a "what" that
 // belongs to another part of a long message does not turn a save into a
-// question.
+// question. Interrogative BEFORE the trigger only (16193): the old
+// "remember … what" arm swallowed real saves whose fact contains one of
+// those words and ends in "?" ("remember that the list of suppliers is
+// Acme and Bolt?").
 const QUESTION_RECALL_RE =
-  /\b(?:what|which|list)\b[\s\S]{0,80}\bremember\b|\bremember\b[\s\S]{0,80}\b(?:what|which|list)\b/i;
+  /\b(?:what|which|list)\b[\s\S]{0,80}\bremember\b/i;
+// "Remember what I asked you to keep?" — the interrogative opens the clause
+// right after the trigger AND carries no value assignment (no is/are/colon),
+// so it is a question, not a save. "remember which brand of coffee I like is
+// Lavazza?" has a value after the interrogative and saves.
+const QUESTION_AFTER_TRIGGER_RE = /\bremember\b([\s\S]{0,120})/i;
 
 function cleanValue(text: string): string {
   return text
@@ -298,6 +306,18 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   // those words and still saves below.
   if (text.includes("?") && QUESTION_RECALL_RE.test(text)) {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
+  }
+  // The after-trigger arm of 16193: only a bare interrogative clause with no
+  // value in it is a recall ask; one that asserts a value stays a save.
+  if (text.includes("?")) {
+    const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
+    if (
+      clause &&
+      /^\s*(?:what|which)\b/i.test(clause[1]) &&
+      !/\b(?:is|are|was)\b|:/i.test(clause[1])
+    ) {
+      return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
+    }
   }
 
   const trigger = findTrigger(text);
