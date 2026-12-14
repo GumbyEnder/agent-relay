@@ -313,7 +313,7 @@
     }
     linkButton.addEventListener("click", function () { setLinkMode(!linkMode); });
     function cancelLink(ev) {
-      if (!linkMode || ev.key !== "Escape" || ev.isComposing) return;
+      if (!linkMode || ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented) return;
       ev.preventDefault();
       setLinkMode(false);
       linkButton.focus();
@@ -321,6 +321,11 @@
     }
     linkButton.addEventListener("keydown", cancelLink);
     canvas.addEventListener("keydown", cancelLink);
+    // Tab can move from the last step into its editor with Link still on.
+    // Keep native picker and Saved versions dialog Escape handling separate.
+    document.getElementById("inspectorBody").addEventListener("keydown", function (ev) {
+      if (ev.target.tagName !== "SELECT") cancelLink(ev);
+    });
     canvas.addEventListener("click", function (ev) {
       var node = ev.target.closest ? ev.target.closest(".node") : null;
       var target = node && byId(node.getAttribute("data-key"));
