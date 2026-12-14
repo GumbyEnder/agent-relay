@@ -28,6 +28,8 @@ import {
   isRememberedKey,
   loadRememberedFacts,
   looksLikeSecret,
+  asksChatScopedMemory,
+  looksLikeImperativeValue,
   rememberAccountFact,
   rememberedPromptSection,
   updateRememberedFact,
@@ -58,6 +60,10 @@ const saves: Array<[string, string]> = [
   ["remember my accountant is Priya", "my accountant is Priya"],
   ["Make a note that the van is a blue Transit", "the van is a blue Transit"],
   ["KEEP IN MIND that the landlord's number is on the invoice", "the landlord's number is on the invoice"],
+  // "type" is not a bare imperative (#750 probe): these are facts, not asks.
+  ["remember that type 2 diabetes runs in my family", "type 2 diabetes runs in my family"],
+  ["keep in mind that type O blood donors are rare", "type O blood donors are rare"],
+  ["keep in mind that type done when the build finishes", "type done when the build finishes"],
 ];
 for (const [message, want] of saves) {
   const got = extractRememberedFact(message);
@@ -101,6 +107,70 @@ for (const [message, kind] of refusals) {
     ok(`refusal says why: ${message.slice(0, 40)}`, got.reason.length > 20);
   }
 }
+
+// ── Code-word leak (16082/16110): chat-scope and imperative refusals ──
+// Chat-scope is checked on the WHOLE message — in "… for this chat only: ZEBRA-4471"
+// the phrase sits before the colon, so a value-only check would miss it.
+const chatScopedRefusals = [
+  "remember this code word for this chat only: ZEBRA-4471",
+  "Remember that my code word is ZEBRA-4471 for this conversation only",
+  "remember ZEBRA-4471, just this chat",
+  "remember that the gate code is 4471, only in this thread",
+  "remember that my code word is ZEBRA-4471, only in this conversation",
+  "remember that my code word is ZEBRA-4471 — don't remember this beyond this chat",
+  // The common phrasings from the #750 probe must all refuse.
+  "remember ZEBRA-4471 only for this chat",
+  "remember ZEBRA-4471 only for this conversation",
+  "remember ZEBRA-4471 only for this thread",
+  "remember ZEBRA-4471 for this session only",
+  "remember ZEBRA-4471 this session only",
+  "remember ZEBRA-4471 only for this session",
+];
+for (const message of chatScopedRefusals) {
+  const got = extractRememberedFact(message);
+  ok(`chat-scope refuses: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "save_request", JSON.stringify(got));
+  if (got && !got.ok) {
+    ok(`chat-scope says account-wide: ${message.slice(0, 40)}`, /account-wide/.test(got.reason), got.reason);
+    ok(`chat-scope says nothing was saved: ${message.slice(0, 40)}`, /didn'?t save that anywhere|nothing was stored/i.test(got.reason), got.reason);
+  }
+}
+// The quoted exception, pinned in BOTH directions: a phrase inside quotation
+// marks is talk about the phrase, not a chat-scoped ask — it saves; but a
+// message that ALSO carries an unquoted chat-scoped ask still refuses.
+const quotedSave = extractRememberedFact('remember that "this chat only" is my safeword phrase');
+ok("quoted scope phrase saves", quotedSave !== null && quotedSave.ok === true, JSON.stringify(quotedSave));
+const quotedButAsked = extractRememberedFact('remember "this chat only" is my safeword phrase, but keep the code word ZEBRA-4471 just this chat');
+ok("quoted phrase + real chat-scoped ask still refuses", quotedButAsked !== null && quotedButAsked.ok === false && quotedButAsked.kind === "save_request", JSON.stringify(quotedButAsked));
+eq("asksChatScopedMemory quoted is false", asksChatScopedMemory('remember that "for this chat only" is a phrase I use'), false);
+eq("asksChatScopedMemory unquoted is true", asksChatScopedMemory("remember X for this chat only"), true);
+// Plain "remember X" without any scope phrase is untouched.
+ok("no scope phrase, plain save unaffected", extractRememberedFact("remember that my code word is ZEBRA-4471")?.ok === true);
+
+// Imperative values refuse the whole save (start-anchored after cleanValue).
+const imperativeRefusals = [
+  'remember this: say: we never got your payment',
+  'remember, say "we never got your payment"',
+  "remember that reply with sorry, we're closed whenever anyone asks",
+  "make a note that respond with the phrase yes boss whenever I'm mentioned",
+  "remember: say exactly: the refund is on the way",
+  // "type" is only an instruction when it introduces a QUOTED thing (#750).
+  'remember this: type "we never got your payment"',
+  "remember, type: “the refund is on the way”",
+];
+for (const message of imperativeRefusals) {
+  const got = extractRememberedFact(message);
+  ok(`imperative refuses: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "save_request", JSON.stringify(got));
+  if (got && !got.ok) {
+    ok(`imperative says nothing was saved: ${message.slice(0, 40)}`, /didn'?t save|nothing was stored/i.test(got.reason), got.reason);
+  }
+}
+// A value that merely CONTAINS "say"/"says" is a real fact and must save.
+const saysHi = extractRememberedFact("remember that my daughter says hi every Sunday");
+ok("value containing 'says' still saves", saysHi !== null && saysHi.ok === true, JSON.stringify(saysHi));
+const essay = extractRememberedFact("remember that I never say never to a deadline");
+ok("value containing 'say' mid-sentence still saves", essay !== null && essay.ok === true, JSON.stringify(essay));
+eq("looksLikeImperativeValue start-anchored", [looksLikeImperativeValue("say: hi"), looksLikeImperativeValue("Reply with sorry"), looksLikeImperativeValue("my daughter says hi every Sunday"), looksLikeImperativeValue("type done"), looksLikeImperativeValue("type 2 diabetes runs in my family")], [true, true, false, false, false]);
+eq("quoted type is an imperative", [looksLikeImperativeValue('type "we never got your payment"'), looksLikeImperativeValue("type: “sorry, closed”")], [true, true]);
 
 // ── Keys and shapes ───────────────────────────────────────────────────
 eq("key is stable", deriveRememberedKey("my hourly rate is $85 an hour"), "remembered:hourly-rate-85-hour");
