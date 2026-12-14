@@ -243,6 +243,7 @@ function installMenu() {
         ],
       },
       { label: "Edit", submenu: [{ role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+      { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
     ]),
   );
 }
