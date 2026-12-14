@@ -235,7 +235,7 @@
     b.addEventListener("click", function () { if (!busy) onClick(b); });
     return b;
   }
-  function row(j, index, total) {
+  function row(j, index, total, repeatedName) {
     var li = document.createElement("li");
     // Everything a person can see is a thing they can put on the Idea Board
     // (docs/BEEZILLA-SCREEN-RULES.md): the row carries its card and drags it.
@@ -282,8 +282,8 @@
     detail.className = "job-instructions";
     var summary = document.createElement("summary");
     summary.textContent = "What this job does";
-    summary.setAttribute("aria-label", summary.textContent + ": " + name.textContent +
-      " (job " + (index + 1) + " of " + total + ")");
+    var position = " (job " + (index + 1) + " of " + total + ")";
+    summary.setAttribute("aria-label", summary.textContent + ": " + name.textContent + position);
     var instructions = document.createElement("p");
     instructions.tabIndex = 0;
     instructions.dir = "auto";
@@ -302,8 +302,10 @@
     });
     toggle.setAttribute("aria-pressed", j.enabled ? "true" : "false");
     acts.appendChild(toggle);
-    var deleteButton = makeButton("Delete", "danger", function () { askDelete(j, deleteButton); });
-    deleteButton.setAttribute("aria-label", "Delete " + (j.name || "scheduled job"));
+    // Match the job's disclosure without reading private instructions into the dialog.
+    var context = repeatedName ? position : "";
+    var deleteButton = makeButton("Delete", "danger", function () { askDelete(j, deleteButton, context); });
+    deleteButton.setAttribute("aria-label", "Delete " + (j.name || "scheduled job") + context);
     acts.appendChild(deleteButton);
     li.appendChild(acts);
     return li;
@@ -316,7 +318,15 @@
     var list = $("jobs");
     list.classList.toggle("hidden", rows.length === 0);
     list.textContent = "";
-    rows.forEach(function (j, index) { list.appendChild(row(j, index, rows.length)); });
+    var counts = new Map();
+    function labelKey(j) { return String(j.name || "Untitled job").trim().replace(/\s+/g, " ").toLowerCase(); }
+    rows.forEach(function (j) {
+      var key = labelKey(j);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    rows.forEach(function (j, index) {
+      list.appendChild(row(j, index, rows.length, counts.get(labelKey(j)) > 1));
+    });
   }
 
   function load() {
@@ -358,10 +368,10 @@
 
   // ── Delete: a question first, and it closes with X, Esc or an answer ────
   var answer = null;
-  function askDelete(j, trigger) {
+  function askDelete(j, trigger, context) {
     if (busy || answer) return Promise.resolve();
     return new Promise(function (resolve) {
-      $("askTitle").textContent = "Delete “" + (j.name || "this job") + "”?";
+      $("askTitle").textContent = "Delete “" + (j.name || "this job") + "”" + (context || "") + "?";
       $("askText").textContent = "It stops for good, and its schedule is not kept. Pausing it instead keeps it here to turn back on.";
       $("askYes").textContent = "Delete it";
       $("ask").classList.remove("hidden");
