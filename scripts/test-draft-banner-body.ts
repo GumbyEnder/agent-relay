@@ -66,11 +66,12 @@ function main() {
   const serverSrc = src("src/lib/buzzy/server.ts");
 
   // ── 1. the server puts the made document's text on the response ─────────
-  // (16177: both gates also carry !refusedSaveTurn — a refused save turn
-  // opens no review panel and carries no draft text.)
+  // (16177: both gates also carry !saveTurnNoDelivery — a refused save turn
+  // or, since room 16257, a memory-only successful save opens no review panel
+  // and carries no draft text.)
   check("ChatResponse carries draftText", /draftText\?: string;/.test(serverSrc), "the interface field is missing");
-  check("draftText is set only on a draft turn that rendered a document", /if \(!calTurnNoDraft && !refusedSaveTurn && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSrc), "the wiring changed");
-  check("draftText is set under the same gate as response.draft", /if \(!calTurnNoDraft && !refusedSaveTurn\) response\.draft = true;[\s\S]{0,700}?if \(!calTurnNoDraft && !refusedSaveTurn && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSrc), "draftText is not beside response.draft");
+  check("draftText is set only on a draft turn that rendered a document", /if \(!calTurnNoDraft && !saveTurnNoDelivery && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSrc), "the wiring changed");
+  check("draftText is set under the same gate as response.draft", /if \(!calTurnNoDraft && !saveTurnNoDelivery\) response\.draft = true;[\s\S]{0,700}?if \(!calTurnNoDraft && !saveTurnNoDelivery && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSrc), "draftText is not beside response.draft");
 
   // ── 2. the client wiring (source-level: the done-frame handler) ──────────
   check("the banner body takes draftText first, the reply as the unchanged fallback", /openDraftReview\(data\.draftText \|\| data\.reply \|\| ""\)/.test(talkSrc), "the openDraftReview call changed");
