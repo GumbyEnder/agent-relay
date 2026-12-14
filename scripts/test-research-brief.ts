@@ -21,6 +21,7 @@ import { RECIPES, validateRecipe } from "../src/lib/buzzy/recipes";
 import { STARTERS } from "../src/lib/buzzy/starters";
 import { TYPE_PLAYBOOKS } from "../src/lib/buzzy/playbooks";
 import { RESEARCH_DISCOVERY, researchShapeCheck } from "../src/lib/buzzy/researchBrief";
+import { discoveryFor } from "../src/lib/buzzy/starters";
 import { stripUnreadCitations } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
@@ -49,6 +50,14 @@ const ids = RESEARCH_DISCOVERY.map((q) => q.id);
 check("discovery asks four things", ids.length === 4, ids.join(","));
 check("…with unique ids", new Set(ids).size === ids.length, ids.join(","));
 check("…and the recipe persists them under those ids", (recipe?.discoveryIds ?? []).join(",") === ids.join(","), (recipe?.discoveryIds ?? []).join(","));
+// The lookup both doors share. It had no research-brief case at all, so the
+// journey asked nothing while its recipe declared four ids (#598, shipped #697).
+const viaLookup = discoveryFor("research-brief").map((q) => q.id);
+check("…and discoveryFor() returns them for this id", viaLookup.join(",") === ids.join(","), viaLookup.join(","));
+const starterPrompts = (starter?.discovery ?? []).join("|");
+const recipePrompts = RESEARCH_DISCOVERY.map((q) => q.prompt).join("|");
+check("…and the starter asks the same questions in the same order", starterPrompts === recipePrompts, starterPrompts.slice(0, 80));
+check("…and an unconfigured id still returns nothing", discoveryFor("not-a-journey").length === 0);
 
 // 3 — the playbook resolves, and its check runs ----------------------------
 const playbook = TYPE_PLAYBOOKS.research;

@@ -60,6 +60,12 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   // CR-46 (#600): the data-sheet journey arrives through either door and
   // persists its answers under the same three ids.
   if (id === "data-sheet") return DATA_SHEET_DISCOVERY;
+  // CR-44 (#598): research-brief shipped in #697 and registered its discovery
+  // questions on BOTH the recipe and the starter, but this lookup never learned
+  // the id — so the journey started with no questions through either door while
+  // its own recipe declared four. Found by the #203 starter test, which asserts
+  // the three views of the ids agree.
+  if (id === "research-brief") return RESEARCH_DISCOVERY;
   return [];
 }
 
