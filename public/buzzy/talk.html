@@ -3570,13 +3570,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (data) {
           voice.sending = false;
           if (!data || !data.ok) {
-            micLog("transcribe refused: " + JSON.stringify(data || {}).slice(0, 200));
+            // Provider errors may echo private speech. Keep them on the voice stage only.
+            micLog("transcribe refused");
             stageNote((data && data.error) || "Couldn't transcribe that — try again.");
             rearmListening();
             return;
           }
           var text = String(data.text || "").trim();
-          micLog("transcribe ok ms=" + data.ms + " model=" + data.model + ' text="' + text.slice(0, 80) + '"');
+          var elapsed = Number.isFinite(data.ms) && data.ms >= 0 ? " ms=" + Math.round(data.ms) : "";
+          micLog("transcribe ok: " + (text ? "speech detected" : "no words detected") + elapsed);
           if (!text) {
             stageNote("Didn't catch that — try again.");
             rearmListening();
@@ -4358,7 +4360,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       setPhase(chatState.jobContext ? "Chat — " + chatState.jobContext.title : "Talk to BeeZilla");
     }
 
+    // A slow response from an earlier selection or the initial page load
+    // must not replace the chat (including its Decisions) now in front of us.
+    var latestTranscriptRead = null;
+    function trackTranscriptRead(selected) {
+      const read = { selected, company: activeCompanyId() };
+      latestTranscriptRead = read;
+      const messages = chatState.messages;
+      const count = messages.length;
+      return function stillWanted() {
+        return latestTranscriptRead === read && messages === chatState.messages &&
+          (!selected || read.company === activeCompanyId()) &&
+          !messages.slice(count).some(function (message) { return message.role === "user"; });
+      };
+    }
+
     async function restoreTranscript() {
+      const stillWanted = trackTranscriptRead(false);
       try {
         const q = chatState.jobId
         ? "?jobId=" + encodeURIComponent(chatState.jobId)
@@ -4373,6 +4391,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
         if (!r.ok) throw new Error("no transcript");
         const data = await r.json();
+        if (!stillWanted()) return;
         const msgs = (data.messages || []).map((m) => ({ role: m.role, content: m.content }));
         if (msgs.length >= 2) {
           chatState.messages = msgs;
@@ -4387,6 +4406,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
       } catch (_) { /* signed out, empty, or unreachable — fall through */ }
+      if (!stillWanted()) return;
       setChatMascot("17-attentive");
       // Job context opener — the Chat button on a Jobs card carries the
       // project here; greet with context instead of the generic welcome.
@@ -5415,6 +5435,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       loadSessions();
     }
     function closeSessionsDrawer() {
+      // Dismiss a pending selection, not an unrelated page-load restore.
+      if (latestTranscriptRead?.selected) latestTranscriptRead = null;
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
       drawer.classList.remove("open");
@@ -5474,13 +5496,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
     }
     async function openSession(s) {
+      const stillWanted = trackTranscriptRead(true);
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
         });
         if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (!stillWanted()) return;
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
         const data = await r.json();
+        if (!stillWanted()) return;
         const msgs = (data.messages || []).map(function (m) {
           return { role: m.role, content: m.content };
         });
@@ -5498,7 +5523,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         renderSlotChecklist();
         closeSessionsDrawer();
       } catch (e) {
-        sessionsError("Couldn't open that session. Try again in a moment.");
+        if (stillWanted()) sessionsError("Couldn't open that session. Try again in a moment.");
       }
     }
     function renameSession(s, card) {
@@ -5543,6 +5568,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     // Start a truly new chat: create a real session, then reset local state.
     function startNewChat() {
+      latestTranscriptRead = null;
       var coId = window.BZCompanies && BZCompanies.activeId && BZCompanies.activeId();
       return fetch(SESSIONS_BASE, {
         method: "POST",
@@ -5615,6 +5641,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       if (line) line.textContent = co && co.oneLiner ? co.oneLiner : "";
       var id = co ? co.id : null;
+      if (latestTranscriptRead?.selected && latestTranscriptRead.company !== id) latestTranscriptRead = null;
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
         chatState.boundCompanyId = id;
         chatState.sessionId = null;

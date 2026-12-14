@@ -242,8 +242,10 @@
         <p class="current" id="mic-result">Not tested yet.</p>
         <div class="row">
           <button id="mic-copy" class="secondary">Copy diagnostics</button>
-          <span class="status" id="mic-copy-status"></span>
+          <span class="status" id="mic-copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="hint">The microphone report includes test results, not the words you spoke.</p>
+        <pre id="mic-diagnostics" hidden tabindex="0" aria-label="Microphone diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
       </section>
 
       <!-- ── troubleshooting ───────────────────────────────────────── -->
@@ -613,11 +615,10 @@
 
       // ── microphone diagnostics ──────────────────────────────────────
       // Four layers produce the same symptom — silence: permission, device, input
-      // level, transcriber. Each is inspected and named here, and every step goes
-      // into main.log, so "it didn't hear me" is answerable from disk instead of
-      // from memory.
+      // level, transcriber. Keep the transcript and raw errors in the live result
+      // only. The log and copied report use fixed outcomes, never provider text.
       const micLog = (msg) => { try { void appBridge?.log?.(`mic: ${msg}`); } catch (_) {} };
-      let micStream = null, micPeak = -100, micInfo = {}, lastMicResult = "not run";
+      let micStream = null, micPeak = -100, micInfo = {}, lastMicOutcome = "not run";
       let micFrames = 0, micCtxState = "(none)";
 
       const pct = (db) => Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)));
@@ -639,8 +640,8 @@
             inputs.map((d, i) => `<option value="${d.deviceId}">${d.label || `Microphone ${i + 1}`}</option>`).join("");
           if (chosen) sel.value = chosen;
           micLog(`devices=${inputs.length} [${inputs.map((d) => d.label || "(unlabelled)").join(" | ")}]`);
-        } catch (err) {
-          micLog(`enumerateDevices failed ${err?.name}: ${err?.message}`);
+        } catch {
+          micLog("enumerateDevices failed");
         }
       }
 
@@ -667,8 +668,8 @@
             requestAnimationFrame(tick);
           };
           tick();
-        } catch (err) {
-          micLog(`meter failed ${err?.message}`);
+        } catch {
+          micLog("meter failed");
         }
       }
 
@@ -700,7 +701,7 @@
             : name === "NotFoundError" ? " — no input device is present"
             : name === "NotReadableError" ? " — another app is holding the device"
             : "";
-          micLog(`getUserMedia failed ${name}: ${err?.message}`);
+          micLog("getUserMedia failed");
           say($("mic-status"), `${name}${hint}`, "err");
           return null;
         }
@@ -746,14 +747,14 @@
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data?.ok) {
-              lastMicResult = `${res.status} ${data?.error || "transcription failed"}`;
-              micLog(`transcribe ${res.status} ${JSON.stringify(data).slice(0, 200)}`);
-              $("mic-result").textContent = `Failed: ${lastMicResult}`;
+              lastMicOutcome = "transcription failed" + (Number.isInteger(res.status) ? " (HTTP " + res.status + ")" : "");
+              micLog(lastMicOutcome);
+              $("mic-result").textContent = `Failed: ${res.status} ${data?.error || "transcription failed"}`;
               say(status, "The transcriber refused that clip.", "err");
               return;
             }
-            lastMicResult = data.text || "(empty transcript)";
-            micLog(`transcribe ok ms=${data.ms} model=${data.model} text="${(data.text || "").slice(0, 120)}"`);
+            lastMicOutcome = data.text ? "speech detected" : "no words detected";
+            micLog("transcribe ok: " + lastMicOutcome);
             const facts = `peak ${micPeak.toFixed(0)} dBFS · frames ${micFrames} · ctx ${micCtxState} · track ${micInfo.readyState || "?"}`;
             $("mic-result").textContent = data.text
               ? `Heard: “${data.text}”  ·  ${data.ms} ms  ·  ${data.model}  ·  ${facts}`
@@ -766,9 +767,9 @@
                 }`;
             say(status, data.text ? "Transcribed." : "No words in that clip.", data.text ? "ok" : "err");
           } catch (err) {
-            lastMicResult = `${err?.name || "error"}: ${err?.message || ""}`;
-            micLog(`test threw ${lastMicResult}`);
-            say(status, lastMicResult, "err");
+            lastMicOutcome = "test failed";
+            micLog(lastMicOutcome);
+            say(status, `${err?.name || "error"}: ${err?.message || ""}`, "err");
           }
         });
       });
@@ -781,17 +782,21 @@
           `device: ${micInfo.label || "(none)"} rate=${micInfo.settings.sampleRate || "?"} ch=${micInfo.settings.channelCount || "?"}`,
           `peak: ${micPeak.toFixed(0)} dBFS · frames ${micFrames} · ctx ${micCtxState}`,
           `track: readyState=${micInfo.readyState || "?"} muted=${micInfo.muted ?? "?"}`,
-          `last result: ${lastMicResult}`,
+          `last result: ${lastMicOutcome}`,
           `log: ${$("logs-path").textContent || "(unknown)"}`,
         ].join("\n");
+        const fallback = $("mic-diagnostics");
         try {
           await navigator.clipboard.writeText(block);
-          say($("mic-copy-status"), "Copied.", "ok");
+          fallback.hidden = true;
+          fallback.textContent = "";
+          say($("mic-copy-status"), "Copied diagnostics without the transcript.", "ok");
+          micLog(`diagnostics copied peak=${micPeak.toFixed(0)}`);
         } catch (_) {
-          $("mic-result").textContent = block;
-          say($("mic-copy-status"), "Copy blocked — the block is shown above.", "err");
+          fallback.textContent = block;
+          fallback.hidden = false;
+          say($("mic-copy-status"), "Copy blocked. The diagnostics are shown below.", "err");
         }
-        micLog(`diagnostics copied peak=${micPeak.toFixed(0)}`);
       });
 
       if (appBridge) {

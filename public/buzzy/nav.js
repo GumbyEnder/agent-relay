@@ -1676,7 +1676,12 @@
       if (e.target && e.target.closest && e.target.closest("a[href]")) close(false);
     });
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && isOpen()) close(true);
+      if (e.key !== "Escape" || !isOpen() || e.defaultPrevented) return;
+      // The non-modal dock stays open when you tab back into a page field.
+      // Closing it must not pull the cursor out of that field.
+      var at = document.activeElement;
+      e.preventDefault();
+      close(!at || at === document.body || panel.contains(at));
     });
     document.addEventListener("click", function (e) {
       if (isOpen() && !dock.contains(e.target)) close(false);
