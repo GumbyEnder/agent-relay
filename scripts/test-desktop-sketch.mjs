@@ -23,7 +23,7 @@ async function openBoard({ images = [] } = {}) {
   ids.board.setPointerCapture = () => {};
   const document = {
     ...events(), getElementById: id => ids[id], querySelectorAll: s => s === "[data-tool]" ? [line] : [],
-    createElement: () => ({ ...events(), style: {}, setAttribute() {}, appendChild() {} }),
+    createElement: () => ({ ...events(), style: {}, setAttribute() {}, appendChild(child) { this.lastChild = child; } }),
   };
   ids.layers.appendChild = child => { ids.layers.lastChild = child; };
   const window = events();
@@ -248,3 +248,27 @@ test("autosave during a long stroke cannot confirm the stroke that was not in it
   await settle();
   assert.equal(f.flag(), "Saved to project");
 });
+
+for (const ids of ["missing", "duplicate"]) {
+  test(`reopened images with ${ids} IDs move and resize independently without changing the saved format`, async () => {
+    const first = { x: 5, y: 20, w: 40, h: 40, url: "/fixture/1" };
+    const second = { x: 210, y: 140, w: 110, h: 50, url: "/fixture/1" };
+    const images = [first, second].map(im => ids === "duplicate" ? { ...im, id: "same" } : { ...im });
+    const f = await openBoard({ images });
+    function dragLast(resize, dx, dy) {
+      const layer = f.ids.layers.lastChild;
+      layer.fire("pointerdown", { stopPropagation() {}, target: resize ? layer.lastChild : layer, clientX: 0, clientY: 0 });
+      f.window.fire("pointermove", { clientX: dx, clientY: dy });
+      f.window.fire("pointerup");
+    }
+    dragLast(false, 35, 10);
+    dragLast(true, 20, 15);
+    f.save();
+    const { board } = f.saves[0].body;
+    assert.equal(board.version, 1);
+    assert.deepEqual(board.images, [first, { ...second, x: 245, y: 150, w: 130, h: 65 }]);
+    assert.equal(board.strokes[0].id, "road");
+    f.saves[0].respond();
+    await settle();
+  });
+}

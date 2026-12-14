@@ -824,7 +824,10 @@
           if (d && d.board) {
             editVersion++;
             strokes = d.board.strokes || [];
-            images = d.board.images || [];
+            // Version 1 omits image IDs. Give each placement its own drag target, even for repeated URLs.
+            images = (d.board.images || []).map(function (im, index) {
+              return { ...im, id: "restored_" + index };
+            });
           }
           if (d && d.images && d.images.length) {
             var last = d.images[d.images.length - 1];
