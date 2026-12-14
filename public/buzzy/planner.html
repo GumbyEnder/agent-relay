@@ -46,6 +46,10 @@
     .fact { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.15rem 0.8rem; font-size: 0.9rem; }
     .fact dt { color: var(--bz-muted); }
     .fact dd { margin: 0; color: #D6D6D6; overflow-wrap: anywhere; }
+    .job-instructions { min-width: 0; }
+    .job-instructions summary { padding: .5rem 0; cursor: pointer; color: var(--bz-yellow); font-weight: 650; }
+    .job-instructions p { margin: .25rem 0 .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .job-instructions :focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 3px; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
     button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.88rem; padding: 0.45rem 0.95rem; border-radius: 0; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
     button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
@@ -231,7 +235,7 @@
     b.addEventListener("click", function () { if (!busy) onClick(b); });
     return b;
   }
-  function row(j) {
+  function row(j, index, total) {
     var li = document.createElement("li");
     // Everything a person can see is a thing they can put on the Idea Board
     // (docs/BEEZILLA-SCREEN-RULES.md): the row carries its card and drags it.
@@ -272,6 +276,25 @@
     fact("Last result", lastWords(j.last_result));
     li.appendChild(facts);
 
+    // Same-name jobs may do different things. Show the owner's own words
+    // on request only, never in a status announcement or the draggable card.
+    var detail = document.createElement("details");
+    detail.className = "job-instructions";
+    var summary = document.createElement("summary");
+    summary.textContent = "What this job does";
+    summary.setAttribute("aria-label", summary.textContent + ": " + name.textContent +
+      " (job " + (index + 1) + " of " + total + ")");
+    var instructions = document.createElement("p");
+    instructions.tabIndex = 0;
+    instructions.dir = "auto";
+    detail.addEventListener("toggle", function () {
+      var saved = typeof j.prompt === "string" ? j.prompt.trim() : "";
+      instructions.textContent = detail.open ? (saved || "No instructions were saved for this job.") : "";
+    });
+    detail.appendChild(summary);
+    detail.appendChild(instructions);
+    li.appendChild(detail);
+
     var acts = document.createElement("div");
     acts.className = "acts";
     var toggle = makeButton(j.enabled ? "Pause" : "Turn back on", "alt", function () {
@@ -293,7 +316,7 @@
     var list = $("jobs");
     list.classList.toggle("hidden", rows.length === 0);
     list.textContent = "";
-    rows.forEach(function (j) { list.appendChild(row(j)); });
+    rows.forEach(function (j, index) { list.appendChild(row(j, index, rows.length)); });
   }
 
   function load() {

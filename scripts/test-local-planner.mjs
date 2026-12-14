@@ -151,3 +151,74 @@ test('the deletion dialog focuses Keep it, keeps Tab inside, and restores focus 
  ctx.answer(true);await confirmed;
  assert.equal(document.activeElement.id,'plannerTitle');
 });
+
+// Run Planner's actual entry point. The detail uses only the row returned
+// by the existing GET; the fixture must never request or run a job.
+async function readPlanner(rows) {
+ const html=read('public/buzzy/planner.html');
+ const calls=[];
+ class El {
+  constructor(tag) {
+   this.tag=tag; this.children=[]; this.attrs={}; this.events={}; this.value="";
+   this.classList={add(){},remove(){},toggle(){}};
+  }
+  addEventListener(type,fn){this.events[type]=fn;}
+  setAttribute(key,value){this.attrs[key]=value;}
+  getAttribute(key){return this.attrs[key];}
+  set textContent(value){this.value=value;this.children=[];}
+  get textContent(){return this.value+this.children.map(c=>c.textContent).join(" ");}
+  set innerHTML(_){assert.fail("Job instructions must stay plain text.");}
+  appendChild(el){this.children.push(el);}
+ }
+ const ids=Object.fromEntries([...html.matchAll(/\bid="([\w-]+)"/g)].map(m=>[m[1],new El("div")]));
+ const document={getElementById:id=>ids[id],createElement:tag=>new El(tag),addEventListener(){}};
+ const fetch=async (path,options)=>{
+  calls.push([options.method,path]);
+  return {status:200,json:async()=>({ok:true,scheduled:rows})};
+ };
+ const src=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+ vm.runInNewContext(src,{document,fetch});
+ await new Promise(resolve=>setImmediate(resolve));
+ return {rows:ids.jobs.children,calls};
+}
+
+test("same-name jobs have distinct keyboard disclosures, with instructions hidden until opened",async()=>{
+ const common={name:"Weekly notes",enabled:true,cadence:"weekly",last_result:"draft created: sched_111"};
+ const first="Summarize invoices.\n<img src='private' onerror='throw 1'>";
+ const second="Summarize meeting notes.";
+ const f=await readPlanner([{...common,id:"sch_a",prompt:first},{...common,id:"sch_b",prompt:second}]);
+ const [a,b]=f.rows.map(row=>row.children.find(c=>c.tag==="details"));
+ assert.ok(a&&b);
+ assert.equal(a.children[0].tag,"summary");
+ assert.equal(a.children[0].textContent,"What this job does");
+ assert.equal(a.children[0].getAttribute("aria-label"),"What this job does: Weekly notes (job 1 of 2)");
+ assert.equal(b.children[0].getAttribute("aria-label"),"What this job does: Weekly notes (job 2 of 2)");
+ assert.equal(a.children[1].tabIndex,0);
+ assert.equal(a.children[1].textContent,"");
+ assert.equal(b.children[1].textContent,"");
+ a.open=true; a.events.toggle();
+ assert.equal(a.children[1].textContent,first);
+ assert.equal(a.children[1].children.length,0);
+ assert.equal(b.children[1].textContent,"");
+ assert.doesNotMatch(f.rows[0].getAttribute("data-bz-card"),/invoices|private|sched_111/);
+ a.open=false; a.events.toggle();
+ assert.equal(a.children[1].textContent,"");
+ b.open=true; b.events.toggle();
+ assert.equal(b.children[1].textContent,second);
+ assert.deepEqual(f.calls,[["GET","/api/buzzy/scheduled"]]);
+});
+
+test("paused, long and missing job instructions never turn into raw errors or actions",async()=>{
+ const saved="A".repeat(1996)+" end";
+ const f=await readPlanner([saved,null,"  ",{private:"hidden"}].map((prompt,i)=>({
+  name:"Notes",id:"sch_"+i,enabled:false,cadence:"daily",last_result:"run threw: private error",prompt
+ })));
+ for(const [index,row] of f.rows.entries()){
+  const detail=row.children.find(c=>c.tag==="details");
+  detail.open=true; detail.events.toggle();
+  assert.equal(detail.children[1].textContent,index===0?saved:"No instructions were saved for this job.");
+  assert.doesNotMatch(row.textContent,/private error|hidden/);
+  assert.match(row.textContent,/Last run didn't finish/);
+ }
+ assert.deepEqual(f.calls,[["GET","/api/buzzy/scheduled"]]);
+});
