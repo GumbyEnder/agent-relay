@@ -59,6 +59,8 @@ test("recorder fixes only the prefixed product and explicit .net address", async
     ["Bee-Zilla .net", "beezilla.net"],
     ["Be Zilla dot net", "beezilla.net"],
     ["Beezill dot net", "beezilla.net"],
+    ["Open Bezella dot net, then say Bezella.", "Open beezilla.net, then say BeeZilla."],
+    ["Tell Bee-Zilla:\nBezilla dot net.", "Tell BeeZilla:\nbeezilla.net."],
   ]) {
     assert.equal((await f.run(input)).text, want, input);
     assert.equal((await f.run(want)).text, want, "second pass: " + want);

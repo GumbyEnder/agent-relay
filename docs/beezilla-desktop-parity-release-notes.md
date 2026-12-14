@@ -5,6 +5,7 @@ Review only. Nothing in this candidate has been deployed or published. It is bas
 ## Changes in the candidate
 
 - Connect now opens BeeZilla instead of Dev Boards. The desktop can pair with a browser session using a short device code. Password sign-in is still available. First-time email-only sign-in needs the separate hosted change below. Pairing is for the current app session.
+- The desktop microphone recognizer corrects known versions of the name to BeeZilla and the spoken website to `beezilla.net`. It does not change typed text.
 - Settings shows when there are unsaved edits and when saving finishes. Connecting an account saves that connection directly without discarding other sections' drafts. Saving or restarting does not relabel the active provider. Buttons use the hosted sharp-corner design, with visible keyboard focus. Closing the Settings panel does not steal focus from a field. Microphone diagnostics no longer save or copy speech text.
 - Planner can list, pause, resume, and delete local scheduled jobs. Open “What this job does” to distinguish jobs that share a name. Resuming skips missed runs. A separate date preview counts weekdays, not holidays, without saving or scheduling anything.
 - Sketch can go full screen. Escape leaves full screen. Typing shortcuts stay in the focused prompt. Save confirms only when the app acknowledges the current board.
