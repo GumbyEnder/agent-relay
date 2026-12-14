@@ -99,7 +99,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
 import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
@@ -3852,11 +3852,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               const shown = calEvents.slice(0, 20);
               const lines = [
                 `calendar_dates succeeded: ${calEvents.length} stated date${calEvents.length === 1 ? "" : "s"} staged as a calendar file (${ics.length} bytes).`,
-                `Downloadable .ics: ${baseUrl}`,
+                // W3 (brief 15988): the model was told to print a bare route, and it did —
+                // "/api/buzzy/documents/doc_…_calendar?format=ics" reached the bubble as
+                // prose. A labelled markdown link is what the chat turns into a download
+                // chip (talk.html documentLinkChips), and the href is same-origin, so the
+                // signed-in session is what makes the file actually download.
+                `Download link — labelled, never a bare path: [Download the calendar (.ics)](${baseUrl})`,
               ];
               if (shown.length) {
-                lines.push("Single-event .ics links (same-origin), print each verbatim:");
-                shown.forEach((ev, i) => lines.push(`${i + 1}. ${ev.date} — ${ev.title} — ${baseUrl}&event=${i + 1}`));
+                lines.push("Single-event links are labelled the same way (same file, same-origin):");
+                shown.forEach((ev, i) => lines.push(`${i + 1}. [Event ${i + 1}: ${ev.date} — ${ev.title}](${baseUrl}&event=${i + 1})`));
                 if (calEvents.length > shown.length) lines.push(`…and ${calEvents.length - shown.length} more in the file.`);
               }
               if (calNeeds.length) {
@@ -3865,7 +3870,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   lines.push(`- ${n.line.slice(0, 160)} (${n.why === "money-or-health" ? "money or health" : n.why === "no-year-stated" ? "no year stated" : "a relative time"})`);
                 }
               }
-              lines.push("Reply to the owner now with this dated list — what, when, and why it is on there — and every link VERBATIM. Never add, move or infer a date, never build a Google/Outlook compose link, never offer to connect a calendar. Do not call a tool again.");
+              lines.push("Reply to the owner now with this dated list — what, when, and why it is on there — and give each link exactly as labelled above, a label and a link and never a bare path. Never add, move or infer a date, never build a Google/Outlook compose link, never offer to connect a calendar. Do not call a tool again.");
               const msg = lines.join("\n");
               return { message: msg, bytes: ics.length, path: "calendar" };
             }
@@ -5299,6 +5304,30 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // (room 13696 — a read_table answer ended with docs.python.org, a page nothing
   // opened), THEN the page that was actually read is named if the reply omits it.
   // Doing it the other way round would leave both lines in the bubble.
+  // W3 (brief 15988): a document route is a link, not a sentence. The calendar tool
+  // message now hands back labelled links; this catches the turn that prints a bare
+  // /api/buzzy/documents/… path anyway. Same-origin href, so the download chip it
+  // becomes keeps the signed-in session that makes an .ics actually download.
+  {
+    const linked = labelledDocumentLinks(cleanReply);
+    if (linked !== cleanReply) cleanReply = linked;
+  }
+  // W2 (issue 719): a draft is the chat bubble plus a Library document — there is no
+  // drafts folder and no Draft status in an email client. The persona says so; this is
+  // the deterministic half. Sentences quoted from the person are left as they wrote them.
+  {
+    const repaired = draftsFolderProse(cleanReply, message);
+    if (repaired !== cleanReply) cleanReply = repaired;
+  }
+  // W4 (issue 731): the reply may not narrate a saved filename the server did not
+  // choose. Prose about an artifact is checked against the artifact itself.
+  // (The cast defeats the narrowing trap: renderedDocument is assigned inside the
+  // tool loop, so TS believes it is still null here.)
+  const replyArtifact = renderedDocument as { filename: string } | null;
+  if (replyArtifact?.filename) {
+    const corrected = narratedFilenameMatchesArtifact(cleanReply, replyArtifact.filename, message);
+    if (corrected !== cleanReply) cleanReply = corrected;
+  }
   if (surface === "text") {
     cleanReply = stripUnreadCitations(cleanReply, [
       webCitation,
