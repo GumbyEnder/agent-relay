@@ -278,6 +278,18 @@ export async function getPglite(): Promise<import("@electric-sql/pglite").PGlite
 }
 
 /**
+ * Opt-in atomic writes for the embedded store only. Every statement in work
+ * uses the transaction's connection, never a second call to getSql().
+ */
+export async function withPgliteTransaction<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+  const pg = await getPglite();
+  return pg.transaction((tx) => work(toSql(async <Row>(text: string, params: unknown[]) => {
+    const result = await tx.query<Row>(text, params);
+    return result.rows;
+  })));
+}
+
+/**
  * Finish DB bootstrap before the server handles traffic.
  *
  * - **PGLite** (preview / no `DATABASE_URL`): open the in-memory DB and apply

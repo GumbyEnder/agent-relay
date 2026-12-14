@@ -35,7 +35,10 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
 import { honchoAvailable } from "./honcho";
-import { validateGraph, saveGraph, listGraphs, loadGraph } from "./graphs";
+import {
+  validateGraph, saveGraph, listGraphs, loadGraph, supportsGraphRevisions,
+  listGraphRevisions, loadGraphRevision, GraphNotFoundError,
+} from "./graphs";
 import { generateMusic, storeAudio, musicConfigured } from "./music";
 import { createModelTask, readModelTask, storeModel, threeDConfigured } from "./models3d";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
@@ -923,6 +926,36 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  // Desktop snapshots are data only: no restore, run or approval side effect.
+  const revisionRoute = supportsGraphRevisions() && path.match(/^\/api\/buzzy\/graphs\/([A-Za-z0-9_-]+)\/revisions(?:\/([^/]+))?$/);
+  if (revisionRoute) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    if (method !== "GET") {
+      setResponseStatus(event, 405);
+      return { ok: false, error: "Use GET.", code: "method_not_allowed" };
+    }
+    const graphId = revisionRoute[1]!;
+    const raw = revisionRoute[2];
+    if (raw === undefined) {
+      return { ok: true, revisions: await listGraphRevisions(user.id, graphId) };
+    }
+    const revision = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isInteger(revision) || revision < 1 || revision > 2147483647) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: "Bad revision.", code: "bad_revision" };
+    }
+    const found = await loadGraphRevision(user.id, graphId, revision);
+    if (!found) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such revision on this account.", code: "not_found" };
+    }
+    return { ok: true, ...found };
+  }
+
   // ── /api/buzzy/graphs — author, list and read orchestration graphs ────
   // 6d's whiteboard writes through here; a run (6e) freezes what it reads.
   if (path === "/api/buzzy/graphs" || /^\/api\/buzzy\/graphs\/[A-Za-z0-9_-]+$/.test(path)) {
@@ -961,8 +994,14 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: checked.error, code: checked.code };
       }
-      const saved = await saveGraph(user.id, checked.graph);
-      return { ok: true, id: saved.id, version: saved.version };
+      try {
+        const saved = await saveGraph(user.id, checked.graph);
+        return { ok: true, id: saved.id, version: saved.version };
+      } catch (err) {
+        if (!(err instanceof GraphNotFoundError)) throw err;
+        setResponseStatus(event, 404);
+        return { ok: false, error: err.message, code: "not_found" };
+      }
     }
 
     setResponseStatus(event, 405);
