@@ -23,7 +23,7 @@ async function openBoard({ images = [], job = "fixture", readBoard } = {}) {
   ids.board.setPointerCapture = () => {};
   const document = {
     ...events(), getElementById: id => ids[id], querySelectorAll: s => s === "[data-tool]" ? [line] : [],
-    createElement: () => ({ ...events(), style: {}, setAttribute() {}, appendChild() {} }),
+    createElement: () => ({ ...events(), style: {}, setAttribute() {}, appendChild(child) { this.lastChild = child; } }),
   };
   ids.layers.appendChild = child => { ids.layers.lastChild = child; };
   const window = events();
