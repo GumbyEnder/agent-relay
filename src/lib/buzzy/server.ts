@@ -55,7 +55,7 @@ import { buildVoiceWebContext, needsWebLookup } from "./voiceTools";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { artConfigured, generateImage, imageModel, storeImage } from "./art";
 import { checkQuota, recordUsage } from "./entitlements";
-import { isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
+import { excludesLibraryWork, isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 
@@ -456,8 +456,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the word "library" or an explicit format, so the single most common request
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
-  const wantsLibraryFile = isFileRequest(message);
-  const requestedDraft = isDraftRequest(message);
+  const noLibraryWork = excludesLibraryWork(message);
+  const wantsLibraryFile = !noLibraryWork && isFileRequest(message);
+  const requestedDraft = !noLibraryWork && isDraftRequest(message);
 
   // ── Extract this turn's newly-revealed decisions (fills the box) ────
   // Structural, separate from the reply turn: a dedicated JSON extraction
@@ -527,7 +528,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     ? `\n\nThey asked for the deliverable now. Produce it — fold in everything captured so far and mark anything still unknown rather than inventing it.${knownCompany}${typeHint}`
     : `\n\nCONVERSATION MODE — this is ordinary chat, not a scope interview. Answer their message directly. Do not ask about the challenge, difficulties, who is involved, or the end goal. If they want something actually done, help as far as chat allows and mention that the Work tab can set it up as a work effort.${knownCompany}`;
 
-  const guidance = mode === "work" ? (hasExistingDraft
+  const guidance = noLibraryWork
+    ? "\n\nAnswer in chat only. Do not create, revise or claim to have saved a Library file. Do not promise that chat or memory storage is disabled."
+    : mode === "work" ? (hasExistingDraft
     ? `\n\nThe owner is revising the existing draft. Revise it per their request — keep the captured decisions, note anything still unknown rather than inventing it, and do not re-ask the earlier questions.${knownCompany}${typeHint}`
     : requestedDraft
     ? `\n\nThe owner has asked for the deliverable now. Generate the full draft — fold in everything captured so far and note anything still unknown rather than inventing it.${knownCompany}${typeHint}`
@@ -588,7 +591,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Chat mode offers no tools at all, so a typed "make me a lullaby" had nothing to
   // call and the model denied the capability instead. The harness performs the work,
   // then the model narrates a result that exists.
-  if (isMusicRequest(message) && musicConfigured()) {
+  if (!noLibraryWork && isMusicRequest(message) && musicConfigured()) {
     const brief = message.slice(0, 2000);
     const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
     const implied = said ? (said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])) : 20;
@@ -615,7 +618,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // ── Art pre-pass ──────────────────────────────────────────────────
   // "draw me a duck" is a request for a file. Chat mode offers no tools, so
   // without this the model answers with an apology about not being able to draw.
-  if (!renderedImage && isImageRequest(message) && artConfigured()) {
+  if (!noLibraryWork && !renderedImage && isImageRequest(message) && artConfigured()) {
     const prompt = message.slice(0, 1000);
     const verdict = await checkQuota({ userId, scope: "image", units: 1 });
     if (!verdict.ok) {
@@ -693,7 +696,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the render_document tool and may run a bounded loop (max 3 iterations).
   // Read-only tool execution only — render-to-memory is autonomous per the
   // side-effect classification; the artifact itself stays approval-gated.
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft;
+  const draftGateOpen = !noLibraryWork && (wereAllFilled || requestedDraft || hasExistingDraft);
   // The registry is the single source of truth for what may be called. No
   // hand-assembled arrays here: adding a tool must not require editing this
   // function, and a gated tool must never leak into the offered set.
@@ -702,7 +705,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // always-on tool list forced every chat turn onto the buffered path (a
   // non-empty tool list is what disables streaming), which is the 12s answer.
   // Web lookups are already handled by the deterministic research pre-pass.
-  const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  const explicitDocumentRequest = !noLibraryWork && isExplicitDocumentRequest(message);
   const toolTurnNeeded = explicitDocumentRequest || (mode === "work" && draftGateOpen);
   // Ordinary voice never had tools. A previous draft in Chat must not grant
   // them just because we now write the answer before speaking it.
@@ -806,6 +809,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       llmMs = Date.now() - llmStarted;
     }
 
+    // A provider may still return an unoffered tool. Never run it on a
+    // chat-only or recall turn, even for a previously opened work item.
+    if (noLibraryWork && reply.toolCalls.length) return incompleteAnswer;
     // Bounded model-paced loop: execute render_document calls and feed the
     // result back until the model returns a final answer or we hit the cap.
     for (let iteration = 0; iteration < toolMax && reply.toolCalls.length > 0; iteration++) {
@@ -1076,7 +1082,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       .join(" ")
       .trim();
     if (!guardedReply) {
-      guardedReply = "That's saved in your Library as a versioned document — you can open it as Markdown, PDF or Word.";
+      guardedReply = noLibraryWork
+        ? "No Library file was created or updated for this message."
+        : "That's saved in your Library as a versioned document — you can open it as Markdown, PDF or Word.";
     }
   }
   if (capabilityLieStripped) {
@@ -1279,7 +1287,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // "did this turn produce one" instead, or every reply in a draft-bearing
   // conversation becomes a new version of one document (and a chat answer to
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
-  const deliversThisTurn = producesDeliverable({
+  const deliversThisTurn = !noLibraryWork && producesDeliverable({
     renderedDocText,
     requestedDraft,
     mode,

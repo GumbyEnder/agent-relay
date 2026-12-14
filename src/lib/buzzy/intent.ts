@@ -12,6 +12,53 @@
  * save it in the file" is the canonical phrasing and it used to fall through.
  */
 
+/**
+ * Do not turn a private-to-chat direction or a recall question into a
+ * Library draft, even in Work with an existing job. Decides only Library
+ * intent: this is not a change to chat history or decision storage.
+ */
+export function excludesLibraryWork(message: string): boolean {
+  // Ignore quoted examples. Consider a separate, affirmative file request
+  // independently of a direction about memory ("don't remember it, but
+  // save it as a file"). An explicit veto on file work still wins.
+  const text = message.replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, "…").replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
+  const boundary = /[?;\n]+|\.(?=\s|$)|\s+but\s+|(?:,\s*|\s+and\s+)(?=(?:please\s+)?(?:write|make|create|draft|save|store|export|keep|remember|do not|don't|never)\b)/i;
+  let conversationOnly = false;
+  let separateDocument = false;
+  for (const part of text.split(boundary)) {
+    const s = part.trim();
+    if (!s) continue;
+    const memoryTarget = /\b(?:to|in|into)\s+(?:(?:my|your|our|long[- ]term|permanent)\s+){0,2}memory\b/i.test(s);
+    const vetoSave =
+      /\b(?:do not|don'?t|never|must not|should not|shouldn't|not to|no need to|please not|can you not|could you not)\s+(?:ever\s+)?(?:save|store|persist|export|keep(?=\s+(?:this|that|it|a copy)\b))\b/i.test(s) ||
+      /\b(?:do not|don't)\s+want\s+(?:you to save|(?:this|that|it)\s+(?:to be\s+)?saved)\b/i.test(s) ||
+      /\b(?:without|avoid|mind not)\s+(?:saving|storing|keeping|exporting)\b/i.test(s);
+    const vetoFile =
+      /\bno\s+(?:new\s+)?(?:file|document|draft|library copy)\b(?=\s*(?:please|needed|[,.!]|$))/i.test(s) ||
+      /\b(?:do not|don'?t|never)\s+(?:create|make|write|update|overwrite|change|add|put|turn)\b[^.;]{0,48}\b(?:file|document|draft|library|pdf|docx?)\b/i.test(s);
+    if (vetoFile || (vetoSave && !memoryTarget)) return true;
+
+    const chatScope =
+      /\b(?:only|just)\s+(?:(?:for|in|during)\s+)?this\s+(?:chat|conversation|thread|session)\b/i.test(s) ||
+      /\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\s+only\b/i.test(s) ||
+      /\b(?:remember|save|keep|store)\b[^:]{0,80}\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\s*(?::|[!.]?$)/i.test(s) ||
+      /\b(?:save|store|keep)\s+(?:this|it|that)\s+(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)(?!['\w])/i.test(s);
+    const recall =
+      /^(?:(?:please|can you|could you|tell me)\s+)*(?:what|which|list|when|where|why|how)\b.{0,90}\b(?:remember|recall|saved?|stored?|keep in memory)\b/i.test(s) ||
+      /^(?:please\s+)?(?:do you (?:remember|recall)|(?:can|could|would) you (?:please )?recall|(?:did|have) you (?:save|store|keep|saved|stored|kept)|remember (?:what|which|when)|(?:will|would|does|is|was|has) (?:this|that|it)\b.{0,30}\b(?:saved?|stored?|kept))\b/i.test(s);
+    if (vetoSave || memoryTarget || chatScope || recall || /\b(?:don't|do not|never)\s+remember\b/i.test(s)) {
+      conversationOnly = true;
+    } else if (isExplicitDocumentRequest(s) ||
+        (isFileRequest(s) && /\b(?:file|library|document|report|copy|doc|docx|pdf|csv|xlsx|md|markdown|sheet|spreadsheet)\b/i.test(s)) ||
+        /\b(?:write it up|draft it|finalize)\b/i.test(s)) {
+      separateDocument = true;
+    } else if (/^(?:(?:please|can you|could you)\s+)*(?:remember|recall)\b/i.test(s)) {
+      conversationOnly = true;
+    }
+  }
+  return conversationOnly && !separateDocument;
+}
+
 /** Any request that should produce a file in the Library. */
 export function isFileRequest(message: string): boolean {
   const m = String(message || "");
