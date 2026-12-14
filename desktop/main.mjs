@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT, runtimeLib } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
-import { connectAccount } from "./connect.mjs";
+import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -368,7 +368,55 @@ function settingsWindowFor(url) {
  */
 let accountBusy = null;
 
+const browserSession = browserSignIn();
+
+function signedInViaBrowser() {
+  try { return JSON.parse(readFileSync(identityFile(), "utf8")).signIn === "browser"; }
+  catch { return false; }
+}
+
+async function connectInBrowser() {
+  let notice;
+  return browserSession.connect({
+    version: app.getVersion(),
+    show: async code => {
+      notice = new BrowserWindow({
+        width: 480, height: 500, title: "Connect BeeZilla", autoHideMenuBar: true,
+        webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+      });
+      // This local window only displays the validated public comparison code.
+      const html = `<!doctype html><html lang="en"><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <title>Connect BeeZilla</title><body style="background:#151515;color:white;font:20px/1.4 system-ui;padding:14px">
+        <h1 style="font-size:26px">Check your browser</h1>
+        <p>Choose “Email me a sign-in link”. Open the email, then check that BeeZilla desktop shows this code:</p>
+        <p style="font-size:32px;margin:0;color:#ffdb64"><strong>${code}</strong></p>
+        <p>Approve only if the codes match. Leave this window open, or close it to cancel.</p><p>The browser connection lasts until you quit BeeZilla or sign out.</p></body></html>`;
+      await notice.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+    },
+    open: url => shell.openExternal(url),
+    isOpen: () => Boolean(notice && !notice.isDestroyed()),
+    close: () => { if (notice && !notice.isDestroyed()) notice.destroy(); },
+  });
+}
+
 async function mintManagedCredential({ interactive }) {
+  // Email links open in the system browser. Only a signed-in person there
+  // can approve the code displayed on this computer. The existing embedded
+  // password path and explicitly configured development hosts stay separate.
+  if (cloudBaseUrl() === DEFAULT_CLOUD_URL && !process.env.BZ_CONNECT_TEST) {
+    if (!interactive) {
+      if (browserSession.active || signedInViaBrowser()) return browserSession.refresh();
+    } else {
+      const { response } = await dialog.showMessageBox({
+        title: "Connect BeeZilla", message: "How would you like to sign in?",
+        detail: "Use an email link in your browser or enter your password in the app. If you use a link, you may need to reconnect after quitting BeeZilla.",
+        buttons: ["Email link in browser", "Use password", "Cancel"], defaultId: 0, cancelId: 2,
+      });
+      if (response === 0) return connectInBrowser();
+      if (response !== 1) return { ok: false, cancelled: true, error: "Sign-in cancelled." };
+    }
+  }
   const win = new BrowserWindow({
     width: 520,
     height: 760,
@@ -381,7 +429,7 @@ async function mintManagedCredential({ interactive }) {
 
   // A hidden window still needs a load to finish before executeJavaScript runs; the
   // outcome is the same either way, so the flow does not branch on visibility.
-  return connectAccount({
+  const result = await connectAccount({
     // undefined lets connectAccount resolve the baked default; an env value overrides.
     baseUrl: process.env.BZ_CLOUD_URL || undefined,
     open: (url) => win.loadURL(url),
@@ -394,6 +442,8 @@ async function mintManagedCredential({ interactive }) {
     signInDeadlineMs: interactive ? Number(process.env.BZ_CONNECT_DEADLINE_MS ?? 180_000) : 0,
     pollMs: interactive ? 2_000 : 0,
   });
+  if (result.ok && browserSession.active) await browserSession.disconnect();
+  return result;
 }
 
 /**
@@ -414,6 +464,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
   try {
     const outcome = await mintManagedCredential({ interactive });
 
+    if (outcome.cancelled) return { ok: false, cancelled: true, error: outcome.error };
     if (!outcome.ok) {
       console.warn(
         `[desktop] ${interactive ? "connect" : "refresh"}: ${outcome.error}${outcome.needsSignIn ? " (needs sign-in)" : ""}`,
@@ -440,7 +491,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
 
     // Who signed in — saved before the credential so the restart that follows picks
     // the name up in the same pass.
-    if (outcome.account) saveIdentity(outcome.account);
+    if (outcome.account) saveIdentity(browserSession.active ? { ...outcome.account, signIn: "browser" } : outcome.account);
 
     const saved = await settingsHandlers.saveInference({
       provider: "beezilla",
@@ -510,6 +561,8 @@ async function refreshManagedAccount({ interactive = false } = {}) {
  * the adopted name/email. The app stays usable: nothing configured, BYOK available.
  */
 async function signOutManagedAccount() {
+  const disconnected = await browserSession.disconnect();
+  if (!disconnected) console.warn("[desktop] Offline: revoke BeeZilla desktop on the connected devices page.");
   const identityDeleted = (() => {
     try {
       rmSync(identityFile(), { force: true });
@@ -1000,7 +1053,7 @@ app.on("before-quit", async (event) => {
   quitting = true;
   event.preventDefault();
   try {
-    await supervisor.stop();
+    await Promise.all([supervisor.stop(), browserSession.disconnect()]);
   } finally {
     app.exit(0);
   }

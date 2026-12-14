@@ -8,25 +8,15 @@
  *
  * Two rules shape it:
  *
- *  1. The token is fetched INSIDE the cloud page, so the session cookie is never
- *     copied into our process. We ask the page for the result, not the cookie.
- *  2. Electron-free on purpose. `run()` takes the three things it needs — open a
+ *  1. The embedded password flow fetches inside the cloud page. For an email
+ *     link the external browser approves a device instead. Neither copies cookies.
+ *  2. Electron-free on purpose. `connectAccount()` takes the things it needs — open a
  *     URL, evaluate JS in it, close it — so the whole contract is testable without a
  *     display, and main.mjs stays a thin shell over it.
  */
 
-/**
- * Where the Connect window lands. It must be a page the DEPLOYMENT actually
- * serves: `${cloud}/connect` 404s on demo, beezilla-production and
- * app.devboards.ai, so the window rendered a blank 404 shell and then polled it
- * for 180 s — the "empty box" a user sees instead of a sign-in form.
- *
- * /login is same-origin and is the real sign-in UI on every deployment, which is
- * all the mint script needs (it fetches with credentials, so the cookie this page
- * sets is the one that mints). `scripts/test-desktop-connect.mjs --live` now proves
- * this path answers 200 instead of trusting a fake that served it.
- */
-export const CONNECT_PATH = "/login";
+// The consumer host serves /buzzy/login and both same-origin capability mints.
+export const CONNECT_PATH = "/buzzy/login";
 
 /** What we ask the cloud page to do. Kept as one string so it is auditable. */
 export const MINT_SCRIPT = `(async () => {
@@ -96,25 +86,8 @@ export const SEARCH_MINT_SCRIPT = `(async () => {
   }
 })()`;
 
-/**
- * Where a shipped app looks for BeeZilla by default.
- *
- * It has to be a deployment that can mint AND spend a token, and that a real
- * account exists on:
- *
- *  - the demo host (beezilla-demo-production-c069) minted 401 for everyone and
- *    answered 503 `not_configured` for a signed-in owner — no signing key — and it
- *    has no /api/inference gateway at all (404). That is the "could not connect —
- *    not configured" popup a user hit.
- *  - beezilla-production is a stale build: /api/inference-token is 404 there.
- *  - app.devboards.ai has the mint, the gateway, and real accounts, which is where
- *    the owner actually signs in.
- *
- * A branded BeeZilla host is a one-line change here once one exists and is
- * configured (beezilla.ai still has no DNS record). BZ_CLOUD_URL overrides for
- * staging and tests.
- */
-export const DEFAULT_CLOUD_URL = "https://app.devboards.ai";
+// Keep the explicit BZ_CLOUD_URL override for embedded staging/test installs.
+export const DEFAULT_CLOUD_URL = "https://beezilla.net";
 
 /**
  * Network failures read very differently from credential failures, and the user-facing
@@ -301,4 +274,131 @@ export async function connectAccount(deps) {
     }
   }
   return { ...outcome, search };
+}
+
+// The email link opens in the person's ordinary browser, which does not
+// share Electron's cookies. Use BeeZilla's existing, user-approved device
+// grant. Only the display code leaves this process. The grant stays in RAM
+// for short-lived capability refreshes and is revoked on sign-out or quit.
+export function browserSignIn({
+  request = globalThis.fetch,
+  sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+  now = Date.now,
+} = {}) {
+  let grant = null;
+  let generation = 0;
+  const cancelled = { ok: false, cancelled: true, error: "Sign-in cancelled." };
+  const again = { ok: false, needsSignIn: true, error: "Open Connect to sign in to BeeZilla again." };
+  const unavailable = { ok: false, error: "Could not reach BeeZilla. Check your connection and try again." };
+
+  // No server-supplied link, redirected request or renderer-chosen host.
+  async function post(route, body, authorization) {
+    const response = await request(DEFAULT_CLOUD_URL + "/api/device/" + route, {
+      method: "POST", redirect: "error", credentials: "omit",
+      headers: {
+        "content-type": "application/json",
+        ...(authorization ? { authorization: "Bearer " + authorization } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(route === "disconnect" ? 2500 : 12000),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+
+  async function revoke(value) {
+    if (!value) return true;
+    try {
+      const { status } = await post("disconnect", {}, value);
+      return status === 200 || status === 401;
+    } catch { return false; }
+  }
+
+  async function mint(value) {
+    const { status, data } = await post("mint", { scopes: ["inference", "search"] }, value);
+    if (status === 401) return again;
+    if (status !== 200 || data?.ok !== true || !data.account?.email || !data.inference?.ok) {
+      return { ok: false, error: "BeeZilla could not connect this account to inference. Try again." };
+    }
+    const result = interpretMintResult({ status, body: data.inference });
+    if (!result.ok) return { ok: false, error: "BeeZilla did not finish signing in. Try again." };
+    return {
+      ...result,
+      account: { name: data.account.name || "", email: data.account.email },
+      search: data.search?.ok ? interpretSearchMintResult({ status, body: data.search })
+        : { ok: false, notDeployed: true },
+    };
+  }
+
+  return {
+    get active() { return Boolean(grant); },
+    async disconnect() {
+      generation++;
+      const old = grant;
+      grant = null;
+      return revoke(old);
+    },
+    async refresh() {
+      if (!grant) return again;
+      const current = grant;
+      try {
+        const result = await mint(current);
+        if (current !== grant) return cancelled;
+        if (result.needsSignIn) grant = null;
+        return result;
+      } catch { return unavailable; }
+    },
+    async connect({ version, show, open, isOpen, close }) {
+      const attempt = ++generation;
+      const stopped = () => attempt !== generation || !isOpen();
+      let pending;
+      try {
+        const started = now();
+        const { status, data } = await post("code", {
+          client_name: "BeeZilla desktop", client_host: "Local computer", client_version: version,
+        });
+        if (attempt !== generation) return cancelled;
+        if (status === 429) return { ok: false, error: "Too many connection requests. Wait a moment and try again." };
+        if (status !== 200 || !/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(data?.user_code)
+            || typeof data.device_code !== "string" || !data.device_code
+            || !Number.isFinite(data.expires_in) || !Number.isFinite(data.interval)) {
+          return { ok: false, error: "Browser sign-in is unavailable. Try again or use your password." };
+        }
+        const deadline = started + Math.min(600, data.expires_in) * 1000;
+        let delay = Math.max(5, data.interval) * 1000;
+        await show(data.user_code);
+        if (stopped()) return cancelled;
+        const login = new URL(CONNECT_PATH, DEFAULT_CLOUD_URL);
+        login.searchParams.set("next", "/buzzy/device?code=" + data.user_code);
+        await open(login.href);
+        while (now() + delay < deadline) {
+          await sleep(delay);
+          if (stopped()) return cancelled;
+          if (now() >= deadline) break;
+          const poll = await post("token", { device_code: data.device_code });
+          if (poll.status === 400 && poll.data?.error === "authorization_pending") continue;
+          if (poll.status === 400 && poll.data?.error === "slow_down") { delay += 5000; continue; }
+          if (poll.status === 400 && poll.data?.error === "access_denied") {
+            return { ok: false, error: "You declined the connection in your browser." };
+          }
+          if (poll.status !== 200 || typeof poll.data?.credential !== "string" || !poll.data.credential) break;
+          pending = poll.data.credential;
+          if (stopped()) return cancelled;
+          const result = await mint(pending);
+          if (stopped()) return cancelled;
+          if (!result.ok) return result;
+          const old = grant;
+          grant = pending;
+          pending = null;
+          if (old) await revoke(old);
+          return attempt === generation ? result : cancelled;
+        }
+        return { ok: false, error: "This connection code expired. Open Connect to get a new one." };
+      } catch {
+        return attempt === generation ? unavailable : cancelled;
+      } finally {
+        close();
+        if (pending) await revoke(pending);
+      }
+    },
+  };
 }

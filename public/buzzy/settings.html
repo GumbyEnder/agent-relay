@@ -59,18 +59,36 @@
       .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
       details { margin-top: 12px; }
       summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-      .row { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
-      button {
+      .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+      .row .status { min-width: 0; overflow-wrap: anywhere; }
+
+      /* Match the labelled controls in shapes.css and nav.js. This standalone
+         desktop window must also work offline, without the website's scripts. */
+      main button {
+        --bz-tip: .7em;
+        --bz-control-padding: .6em;
         font: inherit;
-        padding: 9px 16px;
-        border-radius: 8px;
-        border: 1px solid transparent;
-        background: var(--accent);
-        color: #fff;
+        font-weight: 600;
+        max-width: 100%;
+        min-height: 44px;
+        overflow-wrap: anywhere;
+        padding: 9px calc(var(--bz-tip) + var(--bz-control-padding));
+        border-radius: 0;
+        border: 0;
+        clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%);
+        background: var(--bz-accent, #ffc107);
+        color: var(--bz-accent-ink, #141414);
         cursor: pointer;
       }
-      button.secondary { background: #fff; border-color: var(--line); color: var(--ink); }
-      button:disabled { opacity: 0.55; cursor: default; }
+      main button.secondary { background: #1b1b1b; color: #e8e8e8; }
+      main button:enabled:hover { text-decoration: underline; }
+      /* An outside focus ring is cut off by the pointed ends. */
+      main button:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; text-decoration: underline; }
+      main button:disabled { opacity: .65; cursor: default; }
+      @media (forced-colors: active) {
+        main button { clip-path: none; border: 1px solid ButtonText; }
+        main button:disabled { opacity: 1; }
+      }
       .status { margin-top: 14px; font-size: 13px; min-height: 18px; }
       .status.ok { color: var(--accent); }
       .status.warn { color: var(--warn); }
@@ -98,7 +116,8 @@
     </style>
     <main>
       <h1>Settings</h1>
-      <p class="sub">Choose how BeeZilla thinks and searches. Everything stays on this machine.</p>
+      <p class="sub">Save each section once. Connecting your account saves it automatically. There is no final Save button.</p>
+      <p id="save-summary" role="status" aria-live="polite" aria-atomic="true"></p>
 
       <div class="nobridge" id="nobridge">
         This page manages app credentials, so it only works inside the BeeZilla window.
@@ -119,7 +138,7 @@
         </label>
         <div id="managed-fields">
           <button id="connect-account" class="secondary">Connect BeeZilla account…</button>
-          <p class="hint" id="connect-hint">A short-lived token is issued to this computer; your password never reaches the app.</p>
+          <p class="hint" id="connect-hint" role="status" aria-live="polite">Connecting saves this choice. Your password never reaches the app.</p>
         </div>
         <label class="opt">
           <input type="radio" name="provider" value="byok" id="provider-byok" />
@@ -152,9 +171,9 @@
         </div>
 
         <div class="row">
-          <button id="save-inference">Save intelligence</button>
+          <button id="save-inference" hidden>Save intelligence</button>
           <button id="clear-inference" class="secondary">Remove key</button>
-          <span class="status" id="inference-status"></span>
+          <span class="status" id="inference-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="inference-current"></p>
       </section>
@@ -170,7 +189,7 @@
         <div class="row">
           <button id="save-search">Save search</button>
           <button id="clear-search" class="secondary">Remove key</button>
-          <span class="status" id="search-status"></span>
+          <span class="status" id="search-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="search-current"></p>
       </section>
@@ -193,7 +212,7 @@
         <div class="row">
           <button id="save-music">Save music key</button>
           <button id="clear-music" class="secondary">Remove key</button>
-          <span class="status" id="music-status"></span>
+          <span class="status" id="music-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="music-current"></p>
       </section>
@@ -257,7 +276,7 @@
       </section>
 
       <p class="sub" style="margin-top: 26px">
-        Changes restart BeeZilla's local engine automatically — the button tells you when it is ready.
+        After you save, check the message in that section to see whether BeeZilla is ready.
       </p>
     </main>
 
@@ -284,7 +303,7 @@
         return "Nothing configured yet. Paste your key above and choose Save intelligence.";
       }
 
-      function renderStatus(state) {
+      function renderStatus(state, syncFields) {
         lastState = state ?? lastState;
         const inf = state?.inference;
         $("inference-current").innerHTML = inf
@@ -292,16 +311,14 @@
             (inf.expired ? ' · <span style="color:#a4262c">session expired — press “Connect BeeZilla account…” to renew</span>' : "") +
             (inf.encrypted === false ? " · stored unencrypted" : "")
           : selectionNote(state);
-        // Nothing to remove when nothing is configured.
-        $("clear-inference").disabled = !inf;
-        if (inf) {
-          const radio = document.querySelector(`input[name="provider"][value="${inf.provider}"]`);
-          if (radio) {
-            radio.checked = true;
-            paintProvider();
-          }
-          if (inf.provider === "byok" && inf.baseUrl) $("baseUrl").value = inf.baseUrl;
-          if (inf.provider === "byok" && inf.model) $("model").value = inf.model;
+        // A response for Search or Music must not roll back an Intelligence draft.
+        if (syncFields) {
+          const radio = inf && $(inf.provider === "beezilla" ? "provider-beezilla" : "provider-byok");
+          if (radio) radio.checked = true;
+          if (inf?.provider === "byok") saved.add("inference");
+          $("baseUrl").value = inf?.provider === "byok" ? inf.baseUrl || "" : "";
+          $("model").value = inf?.provider === "byok" ? inf.model || "" : "";
+          paintProvider();
         }
         const search = state?.search;
         // Three different situations, three different sentences. "Off" would send a
@@ -323,12 +340,6 @@
         $("music-current").innerHTML = music
           ? `Now: <strong>${music.provider}</strong> · your own key · from ${music.source}`
           : "Now: off — press <strong>&#9835; Music</strong> and BeeZilla will ask for an ElevenLabs key.";
-      }
-
-      async function refresh() {
-        const res = await bridge.get();
-        if (res.ok) renderStatus(res.data);
-        return res;
       }
 
       // Grey out, don't hide. A key field that vanishes when you pick "BeeZilla
@@ -357,13 +368,74 @@
         $("inference-current").innerHTML = selectionNote(lastState);
       }
 
+      // These bridge calls each store a single credential and restart one engine.
+      // Keep drafts in their original inputs only, never in local/session storage.
+      const sections = {
+        inference: { name: "Intelligence", key: "key", method: "saveInference" },
+        search: { name: "Web search", key: "search-key", method: "saveSearch" },
+        music: { name: "Music", key: "music-key", method: "saveMusic" },
+      };
+      const revisions = { inference: 0, search: 0, music: 0 };
+      const saved = new Set();
+      let busy = false;
+      let readVersion = 0;
+
+      function hasDraft(kind) {
+        if ($(sections[kind].key).value.trim()) return true;
+        if (kind !== "inference") return false;
+        const own = lastState?.inference?.provider === "byok" ? lastState.inference : null;
+        return $("model").value.trim() !== (own?.model || "") ||
+          $("baseUrl").value.trim() !== (own?.baseUrl || "");
+      }
+
+      function syncActions() {
+        if (!bridge) return;
+        const managed = $("provider-beezilla").checked;
+        $("save-inference").hidden = managed; // Connecting already saves the account.
+        $("connect-account").disabled = busy;
+        const pending = [];
+        for (const [kind, section] of Object.entries(sections)) {
+          const draft = hasDraft(kind);
+          if (draft) pending.push(kind === "inference" && managed ? "My own key" : section.name);
+          // A new own-key form can also explain an empty submission. Once saved,
+          // the same button cannot submit again until there is another edit.
+          $("save-" + kind).disabled = busy || (!draft && (kind !== "inference" || saved.has(kind)));
+          $("clear-" + kind).disabled = busy || (!lastState?.[kind] && !(kind === "search" && lastState?.searchNeedsReconnect));
+        }
+        const summary = pending.length
+          ? "Unsaved changes: " + pending.join(", ") + "."
+          : "No unsaved changes.";
+        const output = $("save-summary");
+        if (output.textContent !== summary) output.textContent = summary;
+      }
+
+      function edited(kind) {
+        revisions[kind]++;
+        const pending = hasDraft(kind);
+        const status = $(kind + "-status");
+        const note = pending ? "Not saved yet." : "";
+        if (status.textContent !== note) say(status, note, pending ? "warn" : "");
+        syncActions();
+      }
+
+      for (const [kind, section] of Object.entries(sections)) {
+        $(section.key).addEventListener("input", () => edited(kind));
+      }
+      for (const field of ["model", "baseUrl"]) {
+        $(field).addEventListener("input", () => edited("inference"));
+      }
       document.querySelectorAll('input[name="provider"]').forEach((radio) => {
         radio.addEventListener("change", () => {
           paintProvider();
           renderSelectionNote();
+          edited("inference");
+          if ($("provider-beezilla").checked && hasDraft("inference")) {
+            say($("inference-status"), "Your own key has not been saved. Choose My own key to continue editing.", "warn");
+          }
         });
       });
       paintProvider();
+      syncActions();
 
       async function withBusy(button, label, fn) {
         const original = button.textContent;
@@ -377,95 +449,99 @@
         }
       }
 
-      // "Connect BeeZilla account": the token is minted inside our own sign-in
-      // window and stored here — the app never sees the password or the cookie.
-      $("connect-account").addEventListener("click", async () => {
-        await withBusy($("connect-account"), "Waiting for sign-in…", async () => {
-          const res = await window.beezilla.settings.connect();
-          if (!res?.ok || res.data?.ok === false) {
-            $("connect-hint").textContent = res?.error || res?.data?.error || "Could not connect.";
+      // Serialize saves, removals and Connect. An engine restart in one section
+      // must never race another, overwrite another section, or eat a newer edit.
+      async function commitSection(kind, action, button, invoke) {
+        if (!bridge || busy || button.disabled) return;
+        busy = true;
+        readVersion++;
+        const { key } = sections[kind];
+        const version = revisions[kind];
+        const keepDraft = action !== "save" && hasDraft(kind);
+        const status = action === "connect" ? $("connect-hint") : $(kind + "-status");
+        const label = action === "connect" ? "Waiting for sign-in…" : action === "clear" ? "Removing…" : "Saving…";
+        syncActions();
+        say(status, label, "");
+        try {
+          const result = await withBusy(button, label, invoke);
+          const data = result?.data;
+          const confirmed = action === "connect" ? data?.ok :
+            action === "clear" ? data?.cleared === kind && data.status : data?.saved && data.status;
+          if (!result?.ok || !confirmed) {
+            const failure = action === "connect" ? "Could not connect." :
+              action === "clear" ? "Could not remove the key." : "Not saved. Check your entry and try again.";
+            say(status, action === "connect" ? result?.error || data?.error || failure : failure, "err");
             return;
           }
-          $("connect-hint").textContent = "Connected. BeeZilla started.";
-          await refresh();
-        });
-      });
 
-      $("save-inference").addEventListener("click", async () => {
-        const provider = document.querySelector('input[name="provider"]:checked')?.value ?? "byok";
-        const status = $("inference-status");
-        if (provider === "beezilla") {
-          say(status, "Managed inference needs a BeeZilla account session, which this build cannot mint yet. Add your own key for now.", "warn");
-          return;
+          const changed = revisions[kind] !== version;
+          if (action === "save" && !changed) {
+            $(key).value = "";
+            saved.add(kind);
+          }
+          if (action === "clear") saved.delete(kind);
+          if (action === "connect") {
+            // Connect already stored the credential. Do not ask for Save again.
+            const current = await bridge.get();
+            if (!current?.ok || !current.data) {
+              say(status, "Connected. Reopen Settings to check the saved account.", "warn");
+              return;
+            }
+            renderStatus(current.data, !keepDraft && revisions[kind] === version);
+          } else {
+            renderStatus(data.status, kind === "inference" ? !changed && !keepDraft : !lastState && revisions.inference === 0);
+          }
+
+          const done = action === "connect" ? "Connected and saved." :
+            action === "clear" ? "Key removed." : "Saved.";
+          const ready = data.started || data.restarted;
+          const next = ready ? " BeeZilla is ready." : " Restart BeeZilla to apply this change.";
+          const more = hasDraft(kind) ? " You still have unsaved edits." : " No further save is needed here.";
+          say(status, done + next + more, ready && !hasDraft(kind) ? "ok" : "warn");
+        } catch {
+          say(status, "Could not confirm the change. Check Settings before trying again.", "err");
+        } finally {
+          busy = false;
+          syncActions();
         }
-        const key = $("key").value.trim();
-        if (!key) return say(status, "Paste your key first.", "err");
-        await withBusy($("save-inference"), "Saving…", async () => {
-          const res = await bridge.saveInference({
-            provider: "byok",
-            key,
-            baseUrl: $("baseUrl").value.trim(),
-            model: $("model").value.trim(),
-          });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
+      }
+
+      $("connect-account").addEventListener("click", () =>
+        commitSection("inference", "connect", $("connect-account"), () => bridge.connect()));
+
+      for (const [kind, section] of Object.entries(sections)) {
+        const button = $("save-" + kind);
+        button.addEventListener("click", () => {
+          if (!bridge || busy || button.disabled || button.hidden) return;
+          const key = $(section.key).value.trim();
+          if (!key) {
+            say($(kind + "-status"), "Paste your key to save these changes.", "err");
+            $(section.key).focus();
+            return;
+          }
+          const payload = kind === "inference"
+            ? { provider: "byok", key, baseUrl: $("baseUrl").value.trim(), model: $("model").value.trim() }
+            : { key };
+          return commitSection(kind, "save", button, () => bridge[section.method](payload));
         });
-      });
-
-      $("save-search").addEventListener("click", async () => {
-        const status = $("search-status");
-        const key = $("search-key").value.trim();
-        if (!key) return say(status, "Paste a Brave key first.", "err");
-        await withBusy($("save-search"), "Saving…", async () => {
-          const res = await bridge.saveSearch({ key });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("search-key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
-        });
-      });
-
-      $("clear-inference").addEventListener("click", async () => {
-        const res = await bridge.clear("inference");
-        if (!res.ok) return say($("inference-status"), res.error || "Could not remove.", "err");
-        say($("inference-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
-
-      $("clear-search").addEventListener("click", async () => {
-        const res = await bridge.clear("search");
-        if (!res.ok) return say($("search-status"), res.error || "Could not remove.", "err");
-        say($("search-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
-
-      $("save-music").addEventListener("click", async () => {
-        const status = $("music-status");
-        const key = $("music-key").value.trim();
-        if (!key) return say(status, "Paste your ElevenLabs key first (it starts with sk_).", "err");
-        await withBusy($("save-music"), "Saving…", async () => {
-          const res = await bridge.saveMusic({ key });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("music-key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
-        });
-      });
-
-      $("clear-music").addEventListener("click", async () => {
-        const res = await bridge.clear("music");
-        if (!res.ok) return say($("music-status"), res.error || "Could not remove.", "err");
-        say($("music-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
+        const remove = $("clear-" + kind);
+        remove.addEventListener("click", () => commitSection(kind, "clear", remove, () => bridge.clear(kind)));
+      }
 
       if (!bridge) {
         $("nobridge").style.display = "block";
         document.querySelectorAll("button").forEach((b) => (b.disabled = true));
       } else {
-        refresh().catch(() => say($("inference-status"), "Could not read current settings.", "err"));
+        // A slow initial read cannot undo a selection, draft, or completed save.
+        const version = readVersion;
+        bridge.get().then((res) => {
+          if (version !== readVersion) return;
+          if (!res?.ok || !res.data) throw new Error();
+          renderStatus(res.data, revisions.inference === 0);
+          syncActions();
+        }).catch(() => {
+          if (version === readVersion) say($("inference-status"), "Could not read current settings.", "err");
+        });
       }
 
       // Diagnostics — desktop only. `window.beezilla.app` exists only under the

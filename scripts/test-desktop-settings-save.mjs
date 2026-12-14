@@ -1,0 +1,190 @@
+// Run: node --test scripts/test-desktop-settings-save.mjs
+// Real Settings renderer, in-memory DOM and local bridge. No keys, disk writes,
+// network, Electron or actual engine restarts are required for these regressions.
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const html = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
+const code = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const tick = () => new Promise((done) => setImmediate(done));
+const own = { provider: "byok", key: "masked", model: "original", baseUrl: "" };
+const account = { provider: "beezilla", key: "masked" };
+const ok = (data) => ({ ok: true, data });
+const saved = (status, restarted = true) => ok({ saved: {}, status, restarted, started: false });
+
+async function page(state = {}, overrides = {}) {
+  const nodes = {};
+  const $ = (id) => nodes[id];
+  const radios = () => [$("provider-beezilla"), $("provider-byok")];
+  for (const [, tag, before, id, after] of html.matchAll(/<(\w+)\b([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
+    const attrs = before + after;
+    const listeners = {};
+    nodes[id] = {
+      tag, style: {}, classList: { toggle() {} }, textContent: "", innerHTML: "",
+      hidden: /\bhidden\b/.test(attrs), disabled: /\bdisabled\b/.test(attrs),
+      value: attrs.match(/value="([^"]*)"/)?.[1] || "",
+      _checked: /\bchecked\b/.test(attrs),
+      get checked() { return this._checked; },
+      set checked(value) {
+        if (value) for (const r of radios()) r._checked = false;
+        this._checked = value;
+      },
+      querySelectorAll: () => [$("key"), $("model"), $("baseUrl")],
+      addEventListener(type, cb) { listeners[type] = cb; },
+      fire(type) { return listeners[type]?.(); },
+      click() { if (!this.disabled) return this.fire("click"); },
+      setAttribute() {}, removeAttribute() {}, focus() {},
+    };
+  }
+  const document = {
+    getElementById: $,
+    querySelectorAll: (q) => q === "button" ? Object.values(nodes).filter(n => n.tag === "button") : radios(),
+    querySelector: (q) => radios().find(r => q.endsWith(":checked") ? r.checked : q.includes(r.value)),
+  };
+  const settings = overrides === null ? undefined : { get: async () => ok(state), ...overrides };
+  runInNewContext(code, { window: { beezilla: { settings } }, document, navigator: {} });
+  await tick();
+  const edit = (id, text) => { $(id).value = text; $(id).fire("input"); };
+  const choose = (provider) => { const r = $("provider-" + provider); r.checked = true; r.fire("change"); };
+  return { $, edit, choose };
+}
+
+test("managed inference only needs Connect; no second Save, even after connecting", async () => {
+  let calls = 0;
+  const state = {};
+  const { $ } = await page(state, {
+    connect: async () => { calls++; state.inference = account; return ok({ ok: true, started: true }); },
+  });
+  assert.equal($("save-inference").hidden, true);
+  await $("connect-account").click();
+  assert.equal(calls, 1);
+  assert.equal($("save-inference").hidden, true);
+  assert.match($("connect-hint").textContent, /connected and saved/i);
+  assert.match($("save-summary").textContent, /no unsaved changes/i);
+});
+
+test("desktop first-run probe can still paste directly; user sees a final, non-repeatable save", async () => {
+  let calls = 0;
+  const { $, choose, edit } = await page({}, {
+    saveInference: async () => { calls++; return saved({ inference: own }); },
+  });
+  assert.equal($("save-inference").disabled, false);
+  choose("byok");
+  assert.match($("inference-current").innerHTML, /paste your key/i);
+  assert.equal($("clear-inference").disabled, true);
+  $("key").value = "fixture-only";
+  await $("save-inference").click();
+  assert.equal($("key").value, "");
+  assert.match($("inference-current").innerHTML, /your own key/i);
+  assert.match($("inference-status").textContent, /saved.*no further save/i);
+  assert.equal($("save-inference").disabled, true);
+  await $("save-inference").click();
+  assert.equal(calls, 1);
+  edit("key", "another-fixture");
+  assert.equal($("save-inference").disabled, false);
+  assert.match($("save-summary").textContent, /Intelligence/);
+});
+
+test("saving search does not reset a different provider, model, URL or key draft", async () => {
+  const { $, choose, edit } = await page({ inference: account }, {
+    saveSearch: async () => saved({ inference: account, search: { provider: "Brave" } }),
+  });
+  choose("byok");
+  edit("key", "draft"); edit("model", "modified"); edit("baseUrl", "https://example.invalid");
+  edit("search-key", "search-fixture");
+  await $("save-search").click();
+  assert.equal($("provider-byok").checked, true);
+  assert.equal($("model").value, "modified");
+  assert.equal($("baseUrl").value, "https://example.invalid");
+  assert.equal($("key").value, "draft");
+  assert.equal($("search-key").value, "");
+  assert.match($("save-summary").textContent, /Unsaved changes: Intelligence\./);
+});
+
+test("one write at a time, even across sections; late completion leaves newer edits alone", async () => {
+  let resolve, calls = 0;
+  const pending = new Promise((done) => { resolve = done; });
+  const { $, edit } = await page({ inference: own }, {
+    saveInference: () => { calls++; return pending; },
+    saveMusic: async () => { calls++; return saved({}); },
+    clear: async () => { calls++; return ok({ cleared: "inference", status: {} }); },
+  });
+  edit("key", "first"); edit("music-key", "also-dirty");
+  const wait = $("save-inference").click();
+  $("save-inference").fire("click"); $("save-music").click(); $("clear-inference").click();
+  edit("key", "second"); edit("model", "changed while saving");
+  resolve(saved({ inference: own })); await wait;
+  assert.equal(calls, 1);
+  assert.equal($("key").value, "second");
+  assert.equal($("model").value, "changed while saving");
+  assert.equal($("save-inference").disabled, false);
+  assert.match($("inference-status").textContent, /unsaved edits/i);
+  assert.match($("save-summary").textContent, /Intelligence, Music/);
+});
+
+test("save and restart are different outcomes; no duplicate save if restart fails", async () => {
+  const { $, edit } = await page({}, { saveMusic: async () => saved({ music: { provider: "test" } }, false) });
+  edit("music-key", "fixture");
+  await $("save-music").click();
+  assert.match($("music-status").textContent, /Saved.*Restart BeeZilla/);
+  assert.doesNotMatch($("music-status").textContent, /restarted|is ready/);
+  assert.equal($("save-music").disabled, true);
+});
+
+test("rejected and thrown writes keep drafts retryable, without echoing secrets", async () => {
+  for (const saveSearch of [async () => ({ ok: false, error: "example-secret" }), async () => { throw Error("example-secret"); }]) {
+    const { $, edit } = await page({}, { saveSearch });
+    edit("search-key", "example-secret");
+    await $("save-search").click();
+    assert.equal($("search-key").value, "example-secret");
+    assert.equal($("save-search").disabled, false);
+    assert.match($("search-status").textContent, /not saved|could not confirm/i);
+    assert.doesNotMatch($("search-status").textContent, /example-secret/);
+  }
+});
+
+test("a stale startup response cannot overwrite a completed save", async () => {
+  let finish;
+  const { $, edit, choose } = await page({}, {
+    get: () => new Promise((done) => { finish = done; }),
+    saveInference: async () => saved({ inference: own }),
+  });
+  choose("byok"); edit("key", "fixture"); await $("save-inference").click();
+  finish(ok({ inference: account })); await tick();
+  assert.equal($("provider-byok").checked, true);
+  assert.match($("inference-current").innerHTML, /your own key/);
+});
+
+test("the browser without a desktop bridge cannot save; status text is announced", async () => {
+  const { $, choose } = await page({}, null);
+  choose("byok");
+  assert.equal($("nobridge").style.display, "block");
+  assert.equal($("save-inference").disabled, true);
+  for (const id of ["save-summary", "connect-hint", "inference-status", "search-status", "music-status"]) {
+    assert.match(html, new RegExp('id="' + id + '"[^>]*role="status"'));
+  }
+});
+
+test("an unchanged stored key is not a fresh save; removal preserves another draft", async () => {
+  const { $, edit } = await page({ inference: own }, {
+    clear: async (kind) => ok({ cleared: kind, restarted: true, status: {} }),
+  });
+  assert.equal($("save-inference").disabled, true);
+  edit("music-key", "pending");
+  await $("clear-inference").click();
+  assert.equal($("model").value, "");
+  assert.equal($("music-key").value, "pending");
+  assert.equal($("clear-inference").disabled, true);
+  assert.match($("save-summary").textContent, /Unsaved changes: Music\./);
+});
+
+test("a malformed bridge reply cannot discard a draft or announce success", async () => {
+  const { $, edit } = await page({}, { saveSearch: async () => ok({}) });
+  edit("search-key", "pending");
+  await $("save-search").click();
+  assert.equal($("search-key").value, "pending");
+  assert.equal($("save-search").disabled, false);
+  assert.match($("search-status").textContent, /Not saved/);
+});
