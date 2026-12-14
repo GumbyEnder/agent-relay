@@ -198,6 +198,7 @@ import {
 } from "./scheduleJob";
 import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
+import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
@@ -217,15 +218,13 @@ import { browserConfigured } from "./remoteBrowser";
 
 // ── Helper: str ────────────────────────────────────────────────────────
 
-/** A dollar amount in the extract that the owner did not type is not a fact. */
-function mentionsInventedAmount(value: string, source: string): boolean {
-  const amounts = value.match(/\$\s?\d[\d,]*(?:\.\d+)?/g) || [];
-  const digits = source.replace(/\D/g, "");
-  return amounts.some((amount) => {
-    const n = amount.replace(/\D/g, "");
-    return n.length > 0 && !digits.includes(n);
-  });
-}
+// C-04 live-QA follow-up (defect 3, room 16005/16043): the invented-amount
+// guard moved to src/lib/buzzy/amounts.ts and compares money VALUES (cents),
+// never digit substrings — the old body here reduced "$80.00" to "8000" and
+// asked whether the owner's "80" contained it, so a draft restating the
+// owner's own number read as invented while the banner's money check credited
+// it. Every call site below keeps the same name; the shared module is what
+// the warning/money-check agreement test imports.
 
 // ── Helper: a discovery value is the owner's words only when the words carry it ──
 // BRIEF 2 (room 15403/15407/15412). Discovery values reach the job two doors:
@@ -688,6 +687,14 @@ export interface ChatResponse {
   reply: string;
   slots?: Record<string, string>;
   draft?: boolean;
+  /**
+   * C-04 live-QA follow-up (defect 2, room 16005/16043): the text of the
+   * DOCUMENT this turn made — the review banner's editable body and the
+   * payload Approve sends. Set only on a draft turn that rendered a document;
+   * when it is absent the reply IS the draft and the client keeps reading
+   * data.reply, exactly as before.
+   */
+  draftText?: string;
   done?: boolean;
   warning?: string;
   jobId?: string;
@@ -1843,15 +1850,29 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // render_document, the reply IS the draft — persisted to the job, response.draft
   // set, the banner opens with something to approve. The offer ladder and the
   // question turns never reach this line (they return above, before the go block).
+  // C-04 live-QA follow-up (defect 1, room 16005/16043, buzzygrok's ruling):
+  // the rule arms only the DELIVERING turn. The history scan used to include
+  // every earlier owner turn, so once the ask was in history, ANY later go
+  // turn re-armed requestedDraft — "what is a fence quote?" in a chat that
+  // already held the delivered reminder replaced the saved draft and the
+  // Library doc with its own answer. Once this chat holds a delivered draft,
+  // only the CURRENT turn's words arm the rule: a second genuine written ask
+  // ("now write a late notice for the same invoice") still opens the gate, an
+  // ordinary question does not. With no draft on file, the conversation's
+  // words still decide — the original C-04 repro: ask one turn, "just go for
+  // it" the next.
+  const writtenAsk = hasExistingDraft
+    ? conversationAsksForWrittenMessage(message)
+    : conversationAsksForWrittenMessage(
+        [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join("\n"),
+      );
   if (
     step.kind === "go" &&
     !requestedDraft &&
     !wants3d &&
     !wantsVideo &&
     !scheduleJobAsk &&
-    conversationAsksForWrittenMessage(
-      [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join("\n"),
-    )
+    writtenAsk
   ) {
     requestedDraft = true;
   }
@@ -5747,6 +5768,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // A calendar turn delivers its .ics card, not a draft: no panel. (room
     // 15403: talk.html opens the review on data.draft alone.)
     if (!calTurnNoDraft) response.draft = true;
+    // C-04 live-QA follow-up (defect 2): when the turn MADE a document, the
+    // review banner's editable body is that document's text — what Approve
+    // approves — not the reply, which on a rendered-document turn is only the
+    // lead-in sentence. Approve PATCHes the banner body, so approving the
+    // lead-in replaced the letter with its own announcement. The reply-as-draft
+    // path (no rendered document: the reply IS the draft) leaves this unset
+    // and the client keeps reading data.reply, exactly as before.
+    if (!calTurnNoDraft && renderedDocText) response.draftText = renderedDocText;
     // response.done is left alone: no client reads it for the panel — the
     // browser's only other `done` reads are the 3D/video pollers (talk.html
     // followQuietly) and the stream reader itself — so it stays true on every
@@ -5809,7 +5838,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks, ...quoteChecks];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
-    if (mentionsInventedAmount(cleanReply, ownerText)) {
+    // C-04 follow-up (defects 2+3): the warning must judge the SAME body the
+    // banner shows and Approve sends — the rendered document when the turn made
+    // one, the reply only when the reply IS the draft. The client money check
+    // reads the banner body, so a warning that judged anything else disagreed
+    // with the check on the same draft.
+    if (mentionsInventedAmount(renderedDocText ?? cleanReply, ownerText)) {
       response.warning = "This draft includes a dollar amount you didn't mention — check it before approving.";
     }
     // Persist the draft as a durable job so it surfaces in Work/Library and

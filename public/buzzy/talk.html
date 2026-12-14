@@ -841,6 +841,11 @@
     .draft-ready-banner.hidden { display: none; }
     .draft-warning { color: #f0c36a; font-size: 0.85rem; font-weight: 600; background: rgba(240,195,106,0.08); border: 1px solid #B8860B; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.35rem 0; }
     .draft-warning.hidden { display: none; }
+    /* C-04 follow-up (defect 2): the reply as prose above the editable body
+       when the body is the made document's text. Muted, not hidden, is the
+       default state, so a lead-in never appears for the reply-as-draft path. */
+    .draft-lead-in { color: #7a6a4f; font-size: 0.9rem; margin: 0.35rem 0; white-space: pre-wrap; }
+    .draft-lead-in.hidden { display: none; }
     .row-tools { margin-top: 0.45rem; }
     .row-tools button { font-size: 0.85rem; }
     /* The money list is not display:flex. A later flex rule would beat .hidden. */
@@ -1952,6 +1957,10 @@
             <p>A draft is ready for you to review.</p>
             <p class="muted">Nothing leaves the company until you approve this exact version. Download stays on this page.</p>
             <p id="draftWarning" class="draft-warning hidden" role="alert"></p>
+            <!-- C-04 follow-up (defect 2): when the turn made a document, the
+                 editable body below is that document's text and the reply is
+                 prose above it — the lead-in, never the approved payload. -->
+            <p id="draftLeadIn" class="draft-lead-in hidden"></p>
             <textarea id="draftBody" rows="8" aria-label="Draft"></textarea>
             <div id="moneyCheck" class="money-check hidden" aria-label="Before you approve"></div>
             <div id="promiseCheck" class="promise-check hidden" aria-label="Words that would commit the company"></div>
@@ -7119,6 +7128,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.approvedText = null;
       chatState.outwardConfirmed = false;
       setDraftWarning("");
+      setDraftLeadIn("");
       var body = draftBodyEl();
       if (body) body.value = "";
       var note = document.getElementById("draftSendNote");
@@ -7151,6 +7161,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
       var csvBtn = document.getElementById("downloadCsvBtn");
       if (csvBtn) csvBtn.classList.toggle("hidden", !mdTableToCsv(chatState.draftText || ""));
+    }
+
+    function setDraftLeadIn(text) {
+      var el = document.getElementById("draftLeadIn");
+      if (!el) return;
+      var t = typeof text === "string" ? text.trim() : "";
+      if (t) {
+        el.textContent = t;
+        el.classList.remove("hidden");
+      } else {
+        el.textContent = "";
+        el.classList.add("hidden");
+      }
     }
 
     function setDraftWarning(text) {
@@ -8470,9 +8493,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Check for draft readiness. The reply is the draft the owner reviews.
         // Send on that step does not deliver it.
+        // C-04 follow-up (defect 2): when the turn MADE a document, the
+        // banner's editable body — the thing Approve sends — is that
+        // document's text (data.draftText), and the reply is only the lead-in
+        // sentence, shown as prose above the body. When the turn made none,
+        // data.draftText is absent and the reply-as-draft path is unchanged:
+        // the reply IS the body, and the lead-in stays hidden.
         if (data.draft) {
           setChatMascot("12-content");
-          openDraftReview(data.reply || "");
+          openDraftReview(data.draftText || data.reply || "");
+          setDraftLeadIn(data.draftText ? (data.reply || "") : "");
           setDraftWarning(data.warning);
           if (data.jobId) { chatState.jobId = data.jobId; bzJobUrl(); }
           if (data.previousDraft) {
