@@ -29,6 +29,7 @@ import {
 } from "./quoteComparison";
 import { RESEARCH_DISCOVERY, RESEARCH_RULE, researchShapeCheck } from "./researchBrief";
 import { DATA_SHEET_DISCOVERY, DATA_SHEET_RULE } from "./dataSheet";
+import { COMPLAINT_DISCOVERY, COMPLAINT_RULE, complaintChecks } from "./complaintResolution";
 import {
   MEETING_DISCOVERY,
   attendanceSourcedCheck,
@@ -265,6 +266,22 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
     ],
     artifactHint: ".pptx via render_presentation — respect the stated slide count (hard cap 30).",
     checks: [],
+  },
+  // #203 (BZ-J05): the complaint's own playbook. `letter`'s single check was a
+  // word count; a complaint reply is judged on whether an offer reads as a
+  // decision, whether an amount was authorised, whether a date is in the record,
+  // and whether the draft claims it was sent. The four checks are executable and
+  // warn — they never block the owner's approval.
+  complaint_resolution: {
+    name: "a customer complaint reply",
+    extraQuestions: COMPLAINT_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
+    artifactHint: `.docx reply with three labelled sections: Facts (what the record and your account show, each with the date the record gives), Options (each remedy you could choose, labelled as a suggestion and noting what it needs — your authority, an amount you stated, or someone else's approval), and Next step. ${COMPLAINT_RULE} No send, no submission, no credit note issued: sending and granting anything are separate decisions the owner makes.`,
+    checks: [
+      { id: "facts_labelled", label: "Facts and suggestions labelled", run: (draft: string) => complaintChecks(draft)[0] },
+      { id: "refund_authority", label: "Amounts trace to your authority", run: (draft: string, owner: string) => complaintChecks(draft, owner)[1] },
+      { id: "dates_sourced", label: "Dates traced", run: (draft: string, owner: string) => complaintChecks(draft, owner)[2] },
+      { id: "no_send_or_admission", label: "Not sent, nothing admitted", run: (draft: string) => complaintChecks(draft)[3] },
+    ],
   },
 };
 

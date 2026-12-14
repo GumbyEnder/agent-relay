@@ -1114,6 +1114,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // data-sheet journey turn — an unrelated turn that happened to read a table
   // must not have its figures rewritten.
   let dataSheetJob = false;
+  // #203 (BZ-J05): the complaint journey's own interview, so a started complaint
+  // asks its five questions in order instead of stalling after the first one.
+  let complaintJob = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -1154,6 +1157,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     // recipe and no interview block ever armed for the journey.
     researchJob = journey === "research-brief";
     dataSheetJob = journey === "data-sheet";
+    complaintJob = journey === "complaint-resolution";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -2194,7 +2198,18 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         : "") +
       ` While the discovery questions are unanswered, ask them — do not write the brief and do not produce a document on this turn. Never invent a URL, never present a search snippet as evidence, and never state a source or a figure that was not read this turn. Once the answers are in: search, read every page you cite, then write the brief with a source list where every entry was read in this turn.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview;
+  // #203 (BZ-J05): the complaint's own five questions, in order. Its checks are
+  // executable (complaintResolution.ts); this block is the interview that fills
+  // them. The remedy question never becomes a permission: an offer stays a
+  // labelled option until the owner approves it.
+  const complaintInterview = complaintJob && !hasExistingDraft
+    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. Anything the owner has not supplied is an open question, not a guess.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
