@@ -494,10 +494,15 @@
           }
           const paint = (state) => {
             // One function owns the sentence (public/buzzy/update-line.js):
-            // installed, plus whatever the updater in main.mjs already answered.
+            // installed, plus whatever the updater in main.mjs already
+            // answered — checkedAt is the "a check finished, nothing newer"
+            // stamp; without it a checked, up-to-date install read
+            // "update check unavailable" (16345 review of #756).
             ver.textContent = window.BeeZillaUpdateLine.updateLine({
               installedVersion: state.version ?? null,
               availableVersion: state.available ?? null,
+              downloaded: state.downloaded ?? null,
+              checkedAt: state.checkedAt ?? null,
               error: state.error ?? null,
             });
             const ready = !!state.downloaded;
