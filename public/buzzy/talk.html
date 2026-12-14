@@ -843,8 +843,24 @@
       display: block; color: #EDEDED; font-weight: 600; font-size: 0.88rem;
       padding-right: 2.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .rw-item.rw-recent { display: flex; align-items: center; padding: 0; cursor: default; }
+    .rw-recent .rw-open {
+      flex: 1; min-width: 0; text-align: left; font: inherit;
+      background: transparent; border: 0; padding: 0.5rem 0.7rem;
+    }
+    .rw-recent .rw-title, .rw-recent .rw-sub { padding-right: 0; }
+    .rw-recent button:focus-visible, .rw-edit button:focus-visible {
+      outline: 2px solid #FFC107; outline-offset: 1px;
+    }
+    .rw-recent .rw-tools button:hover { background: #141414; }
+    .rw-edit {
+      width: min(26rem, 90vw); background: #141414; color: #fff;
+      border: 1px solid #999; padding: 1rem;
+    }
+    .rw-edit input { display: block; margin: 0.5rem 0 1rem; }
+    .rw-edit::backdrop { background: rgba(0,0,0,0.65); }
     .rw-tools {
-      position: absolute; top: 0.35rem; right: 0.45rem; display: inline-flex; gap: 0.25rem;
+      display: inline-flex; gap: 0.25rem; padding-right: 0.45rem;
       opacity: 0; transition: opacity 0.12s;
     }
     .rw-item:hover .rw-tools, .rw-item:focus-within .rw-tools { opacity: 1; }
@@ -4637,10 +4653,27 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     var rwShowAll = false;
 
-    function renameJob(it, done) {
+    async function renameJob(it, done) {
       var current = (it.job && it.job.title) || "";
-      var next = prompt("Rename this job:", current);
-      if (!next || next.trim() === current) { done(null); return; }
+      // Electron has no window.prompt. Native dialog restores focus to Rename.
+      var dialog = document.createElement("dialog");
+      dialog.className = "rw-edit";
+      dialog.setAttribute("aria-label", "Rename this job");
+      dialog.innerHTML = '<form method="dialog">' +
+        '<label>Job title<input type="text" maxlength="200" autocomplete="off" autofocus></label>' +
+        '<button type="submit" value="save">Save</button> ' +
+        '<button type="button" class="secondary">Cancel</button></form>';
+      var input = dialog.querySelector("input");
+      input.value = current;
+      dialog.querySelector(".secondary").onclick = function () { dialog.close(); };
+      document.body.appendChild(dialog);
+      var closed = new Promise(function (resolve) { dialog.addEventListener("close", resolve, { once: true }); });
+      dialog.showModal();
+      input.select();
+      await closed;
+      var next = input.value;
+      dialog.remove();
+      if (dialog.returnValue !== "save" || !next.trim() || next.trim() === current) { done(null); return; }
       var title = next.trim();
       fetch("/api/buzzy/jobs/" + encodeURIComponent(it.job.id), {
         method: "PATCH",
@@ -4662,7 +4695,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function deleteJob(it, done) {
-      if (!confirm("Delete this job? This can't be undone.")) { done(); return; }
+      if (!confirm("Delete this job? This can't be undone.")) return;
       fetch("/api/buzzy/jobs/" + encodeURIComponent(it.job.id), {
         method: "DELETE",
         credentials: "same-origin",
@@ -5037,10 +5070,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '</div>';
         } else {
           shown.forEach(function (it, idx) {
-            html += '<div class="rw-item' + (it.needsInput ? " needs-input" : "") + '" data-idx="' + idx + '" role="button" tabindex="0" title="' + esc(it.tooltip || it.title) + '">' +
+            // Open, Rename and Delete are siblings. An outer keydown handler
+            // used to cancel both action buttons and navigate to the job instead.
+            html += '<div class="rw-item rw-recent' + (it.needsInput ? " needs-input" : "") + '" data-idx="' + idx + '">' +
+              '<button type="button" class="rw-open" title="' + esc(it.tooltip || it.title) + '">' +
               '<span class="rw-title">' + esc(it.title) + '</span>' +
-              '<span class="rw-sub">' + esc(it.sub) + '</span>' +
-              (it.kind === "job" ? '<span class="rw-tools"><button type="button" class="rw-rename" title="Rename">✎</button><button type="button" class="rw-delete" title="Delete">🗑</button></span>' : '') +
+              '<span class="rw-sub">' + esc(it.sub) + '</span></button>' +
+              (it.kind === "job" ? '<span class="rw-tools">' +
+                '<button type="button" class="rw-rename" title="Rename" aria-label="Rename ' + esc(it.title) + '">✎</button>' +
+                '<button type="button" class="rw-delete" title="Delete" aria-label="Delete ' + esc(it.title) + '">🗑</button></span>' : '') +
               '</div>';
           });
         }
@@ -5053,15 +5091,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         html += '</div>';
         container.innerHTML = html;
-        container.querySelectorAll(".rw-item").forEach(function (el) {
+        container.querySelectorAll(".rw-open").forEach(function (el) {
           el.addEventListener("click", function () {
-            var it = shown[Number(el.getAttribute("data-idx"))];
+            var it = shown[Number(el.closest(".rw-item").getAttribute("data-idx"))];
             if (!it) return;
             if (it.kind === "session") { openSession(it.session); }
             else { window.location.href = "/buzzy/talk.html?job=" + encodeURIComponent(it.job.id); }
-          });
-          el.addEventListener("keydown", function (e) {
-            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
           });
         });
         container.querySelectorAll(".rw-rename").forEach(function (el) {
@@ -5071,8 +5106,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (!it) return;
             renameJob(it, function (title) {
               if (title) {
-                var t = el.closest(".rw-item").querySelector(".rw-title");
-                if (t) t.textContent = title;
+                var row = el.closest(".rw-item");
+                if (!row) return;
+                row.querySelector(".rw-title").textContent = title;
+                if (!it.tooltip) row.querySelector(".rw-open").title = title;
+                el.setAttribute("aria-label", "Rename " + title);
+                row.querySelector(".rw-delete").setAttribute("aria-label", "Delete " + title);
               }
             });
           });
