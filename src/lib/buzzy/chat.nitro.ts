@@ -58,7 +58,7 @@ import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
-import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
+import { dueScheduledJobs, markScheduledRun, saveScheduledDraft, setLocalScheduledEnabled } from "./scheduled";
 import { setDocumentAcceptance, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
@@ -1577,6 +1577,28 @@ export default defineEventHandler(async (event) => {
       ORDER BY created_at DESC LIMIT 50
     `;
     return { ok: true, scheduled: rows };
+  }
+  if (method === "PATCH" && path.startsWith("/api/buzzy/scheduled/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const body = await event.req.json().catch(() => null);
+    const rawId = path.slice("/api/buzzy/scheduled/".length);
+    let id = "";
+    try { id = decodeURIComponent(rawId); } catch { /* malformed ID */ }
+    if (!body || typeof body.enabled !== "boolean" || !/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Choose a scheduled job and whether it should be on." };
+    }
+    const sql = await getSql();
+    const job = await setLocalScheduledEnabled(sql, user.id, id, body.enabled);
+    if (!job) {
+      setResponseStatus(event, 404);
+      return { ok: false, code: "not_found", error: "That scheduled job wasn't found." };
+    }
+    return { ok: true, job };
   }
   if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));

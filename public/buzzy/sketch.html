@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bz-fullscreen="sketch">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BeeZilla — Sketch</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<!-- Restore this board’s focus mode before the first paint. -->
+<script src="/buzzy/fullscreen.js"></script>
 <style>
   :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:#ffd40d;
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
@@ -25,6 +27,13 @@
   button.on { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); font-weight:600; }
   button.primary { background:var(--bz-yellow); color:#111; font-weight:600; border-color:var(--bz-yellow); }
   button:disabled { opacity:0.5; cursor:default; }
+  #fsBtn { border-radius:0; }
+  #fsBtn:focus-visible { outline:2px solid var(--bz-yellow); outline-offset:3px; }
+  @media (max-width:900px) {
+    html.bz-focus #stage { min-height:46svh; }
+    html.bz-focus footer:has(#create) { flex-wrap:wrap; }
+    html.bz-focus #prompt { min-width:0; }
+  }
   #stage { position:relative; flex:1; overflow:hidden; background:#141414; }
   #board { position:absolute; inset:0; touch-action:none; }
   #layers { position:absolute; inset:0; pointer-events:none; }
@@ -79,6 +88,9 @@
     <span id="savedFlag" style="font-size:.76rem;align-self:center"></span>
     <button id="shot" title="Download a PNG of the board">Export PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
+    <button id="fsBtn" type="button" data-bz-fullscreen-toggle
+            data-label-enter="Full screen" data-label-exit="Exit full screen"
+            aria-pressed="false" title="Full screen — hide the menus. Press Esc or this button to return.">Full screen</button>
   </div>
 </header>
 

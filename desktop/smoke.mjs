@@ -143,6 +143,7 @@ try {
     ["studio", "Music studio"],
     ["capabilities", "What BeeZilla can do"],
     ["download", "Download"],
+    ["planner", "Planner"],
     ["wallet", "Honey"],
     ["publish", "Publish"],
   ];
@@ -175,6 +176,7 @@ try {
     const page = await get(href);
     if (page.status !== 200) fail(`#bzNav link ${id} → ${href} answered ${page.status}`);
     if (!page.body.includes('id="bzNav"')) fail(`${href} rendered without the nav`);
+    if (id === "planner" && !page.body.includes('data-bz-active="planner"')) fail("Planner route served the wrong page");
   }
   console.log(`PASS  every #bzNav link answers 200 and carries the nav`);
   ok++;
