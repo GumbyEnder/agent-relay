@@ -4,6 +4,12 @@ Review only. Nothing in this candidate has been deployed or published. It is bas
 
 ## Changes in the candidate
 
+- Sketch does not automatically save an untouched or already confirmed board when you leave. An actual unsaved edit can still be saved or retried. This does not merge simultaneous edits from two windows.
+- Recent work follows the selected workspace. Late replies from an earlier workspace cannot replace the current list. Account-wide search remains separate.
+- If transcription stalls, Talk shows that the microphone is paused, stops waiting after 60 seconds, and keeps a typed draft. Restart dictation yourself if you want to retry; stopping the wait cannot recall audio already sent.
+- Planner verifies the job's current status after pause or resume, removes stale rows on sign-out, and offers a read-only reload when it cannot confirm the change. It does not silently repeat an action.
+- Settings reports the final local engine restart after Connect, rather than an earlier result. This does not change sign-in or credential storage.
+
 - Moving a Windows desktop app folder no longer makes the local database run already-recorded migrations again. Existing migration records and timestamps are kept. This prevents an extra empty ‘Past chat’ caused by some earlier replays, but does not remove any existing chat or message.
 - Recent work has separate Open, Rename, and Delete buttons. Enter and Space activate the focused button. Rename uses an editor with Cancel and returns focus to that row; changing the title updates the button labels. Deletion still requires confirmation.
 
@@ -32,6 +38,7 @@ Review only. Nothing in this candidate has been deployed or published. It is bas
 
 ## Verification and remaining checks
 
+- [Windows packaged smoke](https://github.com/LockedWater305/agent-relay/actions/runs/49372814898/job/151949935148) confirmed that hiding a clean or already-saved Sketch board makes no automatic write and that an edited test board still saves. [Chrome with synthetic workspaces](https://github.com/LockedWater305/agent-relay/actions/runs/49372528171) confirmed Recent work switching and delayed replies. The Planner, voice and Connect regressions passed with simulated jobs, transcription and engine state; no real providers or schedules.
 - [Windows runtime migration checks](https://github.com/LockedWater305/agent-relay/actions/runs/49368675602) preserved existing records, draft ownership, and authored revisions with the app in the same or a different folder. A [previously moved test profile](https://github.com/LockedWater305/agent-relay/actions/runs/49369265413/job/151937331401) kept both its original message and an existing empty chat. The newest [packaged smoke](https://github.com/LockedWater305/agent-relay/actions/runs/49369245992/job/151937266473) also confirmed Recent work rename and Sketch saving. Synthetic data only; not a signed installer upgrade or release.
 - The [latest Windows smoke](https://github.com/LockedWater305/agent-relay/actions/runs/49366274511/job/151926669821) confirmed slow and failed Sketch loads made no writes, while a normally loaded synthetic board saved and reopened with its drawing and two distinct pictures intact. It also confirmed History focus and passed the credential handoff fixtures. A [separate three-launch test](https://github.com/LockedWater305/agent-relay/actions/runs/49365154264/job/151922689899) confirmed saved and replaced settings and that removal stayed in effect after relaunch. This was the unpacked app on a disposable profile, without a real account, provider, update feed, or installer.
 - The [combined Windows smoke test](https://github.com/LockedWater305/agent-relay/actions/runs/49357260867/job/151894374435) confirmed update status, provider selection feedback, Library copy success and denial with a simulated clipboard, and Escape canceling a connection without adding an edge. The app ran from an unsigned directory with updates off and a disposable profile. No real clipboard contents, update feed, account, or installer was used.
