@@ -3358,6 +3358,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function stopListening() {
+      // A cancelled recording must not send a late result, even after a restart.
+      if (voice.recorderTurn && voice.recorderTurn.transcribing) voice.sending = false;
+      voice.recorderTurn = null;
       if (recState) cancelRecording();
       if (!voice.rec) return;
       try { voice.rec.stop(); } catch (_) {}
@@ -3441,7 +3444,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var SPEECH_RMS = 0.008;
 
     function startRecording() {
-      if (recState || voice.sending) return;
+      if (recState || voice.sending || voice.recorderTurn) return;
       var md = navigator.mediaDevices;
       if (!md || !md.getUserMedia) {
         stageNote("This browser can't record audio — typed chat works here.");
@@ -3450,13 +3453,32 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         paintVoice();
         return;
       }
+      // One owner from permission request through transcript. A new chat or a
+      // different company must never receive the old conversation's words.
+      var box = document.getElementById("chatInput");
+      var messages = chatState.messages, session = chatState.sessionId;
+      var company = activeCompanyId(), job = chatState.jobId, mode = chatState.mode;
+      var turn = voice.recorderTurn = {
+        review: !!box.value,
+        current: function () {
+          return voice.mic && !chatState._signedOut && !box.disabled &&
+            box === document.getElementById("chatInput") && chatState.messages === messages &&
+            chatState.sessionId === session && activeCompanyId() === company &&
+            chatState.jobId === job && chatState.mode === mode;
+        },
+      };
       micLog("getUserMedia request");
       md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
         .then(function (stream) {
+          if (voice.recorderTurn !== turn) {
+            stream.getTracks().forEach(function (t) { t.stop(); });
+            return;
+          }
           var tr = stream.getAudioTracks()[0];
           var st = (tr && tr.getSettings && tr.getSettings()) || {};
           micLog('stream ok label="' + ((tr && tr.label) || "") + '" rate=' + (st.sampleRate || "?") + " ch=" + (st.channelCount || "?"));
           if (!voice.mic) {
+            voice.recorderTurn = null;
             stream.getTracks().forEach(function (t) { t.stop(); });
             return;
           }
@@ -3476,7 +3498,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var quietSince = 0;
           var startedAt = Date.now();
           proc.onaudioprocess = function (ev) {
-            if (!recState) return;
+            if (!recState || voice.recorderTurn !== turn) return;
             var input = ev.inputBuffer.getChannelData(0);
             var copy = new Float32Array(input.length);
             copy.set(input);
@@ -3503,7 +3525,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false, peak: 0, frames: 0 };
           setTimeout(function () {
-            if (!recState) return;
+            if (!recState || voice.recorderTurn !== turn) return;
             micLog("after 700ms: frames=" + (recState.frames || 0) + " state=" + ctx.state + " track=" + (stream.getAudioTracks()[0] || {}).readyState);
             if (!recState.frames) {
               stageNote("The microphone opened but is not delivering audio (Windows: Settings → Privacy → Microphone → let desktop apps use it).");
@@ -3515,6 +3537,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           paintVoice();
         })
         .catch(function (e) {
+          if (voice.recorderTurn !== turn) return;
+          voice.recorderTurn = null;
           var name = (e && e.name) || "";
           micLog("getUserMedia failed " + name + ": " + ((e && e.message) || ""));
           if (name === "NotAllowedError" || name === "SecurityError") {
@@ -3536,6 +3560,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       try { r.proc.disconnect(); r.src.disconnect(); } catch (_) {}
       try { r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (_) {}
       try { r.ctx.close(); } catch (_) {}
+      var turn = voice.recorderTurn;
+      voice.recorderTurn = null;
+      if (!turn || !turn.current()) { rearmListening(); return; }
       // Nothing was said: re-arm instead of uploading a silent clip and paying
       // the model to tell us it heard nothing.
       if (!r.speechSeen) {
@@ -3555,7 +3582,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var flat = new Float32Array(total);
       var off = 0;
       for (var k = 0; k < r.chunks.length; k++) { flat.set(r.chunks[k], off); off += r.chunks[k].length; }
-      sendForTranscription(encodeWav(downsampleTo16k(flat, r.rate)));
+      sendForTranscription(encodeWav(downsampleTo16k(flat, r.rate)), turn);
     }
 
     function cancelRecording() {
@@ -3567,7 +3594,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       try { r.ctx.close(); } catch (_) {}
     }
 
-    function sendForTranscription(wav) {
+    function sendForTranscription(wav, turn) {
+      voice.recorderTurn = turn;
+      turn.transcribing = true;
+      function settle() {
+        if (voice.recorderTurn !== turn) return false;
+        voice.recorderTurn = null;
+        voice.sending = false;
+        if (turn.current()) return true;
+        paintVoice();
+        rearmListening();
+        return false;
+      }
       voice.sending = true;
       setAvatarState("thinking");
       paintVoice();
@@ -3578,7 +3616,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })
         .then(function (res) { return res.json(); })
         .then(function (data) {
-          voice.sending = false;
+          if (!settle()) return;
           if (!data || !data.ok) {
             // Provider errors may echo private speech. Keep them on the voice stage only.
             micLog("transcribe refused");
@@ -3596,7 +3634,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           }
           voice.note = "";
           var input = document.getElementById("chatInput");
-          if (input) input.value = text;
+          if (turn.review || input.value) {
+            // Mixed typing and speech belong in one editable, unsent draft.
+            input.value += (input.value && !/\s$/.test(input.value) ? " " : "") + text;
+            voice.mic = false;
+            saveListenPref(false);
+            stageNote("Listening paused. Your words are in the draft. Review it, then press Send.");
+            return;
+          }
+          input.value = text;
           voice.lastSpeechEnd = performance.now();
           voice.sending = true;
           setAvatarState("thinking");
@@ -3604,7 +3650,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           sendChatMessage();
         })
         .catch(function () {
-          voice.sending = false;
+          if (!settle()) return;
           stageNote("Couldn't reach the transcriber — check the connection.");
           rearmListening();
         });
@@ -5069,6 +5115,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
       if (!text) return;
+      // Explicit Send wins over a recording or transcript still in progress.
+      if (voice.recorderTurn) { stopListening(); rearmListening(); }
       var query = localWorkQuery(text);
       var request = localDocumentRequest(text);
       if (query !== null || request) {
@@ -5454,6 +5502,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         toggle.setAttribute("aria-expanded", "false");
       }
     };
+    document.getElementById("chatInput").addEventListener("input", () => {
+      if (voice.recorderTurn) voice.recorderTurn.review = true;
+    });
     document.getElementById("chatInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();

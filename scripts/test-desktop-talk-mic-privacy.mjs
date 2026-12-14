@@ -33,7 +33,7 @@ async function check(data, desktop = true) {
   };
   runInNewContext(code, context);
   const placeholder = {};
-  context.sendForTranscription(placeholder);
+  context.sendForTranscription(placeholder, { current: () => true });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, [{ url: "/api/buzzy/transcribe", method: "POST", body: placeholder }]);
   assert.equal((desktop ? browser : app).length, 0);

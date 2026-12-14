@@ -28,7 +28,7 @@ const long = "The transfer at Amsterdam takes twenty minutes. Do not leave the s
   "\n\nShould I include the last train to Utrecht?";
 const marker = n => Buffer.from([n, 0]).toString("base64"); // test token only
 
-function fixture({ answer = long, draft = false, image, native = false, surface = "voice", change = () => ({}) } = {}) {
+function fixture({ answer = long, draft = false, image, surface = "voice", change = () => ({}) } = {}) {
   const requested = [], metrics = [], text = [], frames = [], order = [], sent = [];
   const controller = new AbortController();
   let pending = false;
@@ -47,14 +47,14 @@ function fixture({ answer = long, draft = false, image, native = false, surface 
     if (fail) throw new Error("synthetic failure");
     return { audioBytes: 2, transcript: part, text: "PRIVATE_FIXTURE:raw", finishReason: "stop", ...patch };
   }
-  const run = new Function("readAloud", "voiceCompletion", "req", "surface", "spokeThisTurn", "answer", "draft", "renderedImage",
+  const run = new Function("readAloud", "voiceCompletion", "req", "surface", "answer", "draft", "renderedImage",
     strip(stripSlots) +
     "return (async()=>{ const voiceAvailable=()=>true, turnStart=Date.now(), artRefusal=null; " +
     "const renderedDocText='PRIVATE_FIXTURE:doc', previousDraft='PRIVATE_FIXTURE:old', slots={id:'PRIVATE_FIXTURE:slot'}; " +
     "const cleanReply = stripSlotMarkers(answer + ' [owner: PRIVATE_FIXTURE]'); " +
     "const response = {ok:true,reply:cleanReply,draft,previousDraft,slots,timings:{},document:{title:renderedDocText}}; " +
     strip(imageGuard + finalRead) + "return response; })()");
-  const settle = speech => run(readAloud, complete, { speech, voiceName: "test-voice" }, surface, native, answer, draft, image);
+  const settle = speech => run(readAloud, complete, { speech, voiceName: "test-voice" }, surface, answer, draft, image);
   const turn = () => settle({
     signal: controller.signal,
     onText(t) { text.push(t); order.push("text"); },
@@ -93,19 +93,17 @@ for (const draft of [false, true]) {
   });
 }
 
-test("read the final media correction, not a superseded denial; no duplicate native or typed audio", async () => {
+test("read the final media correction, not a superseded denial; no typed audio", async () => {
   const f = fixture({ answer: "I can't draw pictures.", image: { bytes: 2048, url: "PRIVATE_FIXTURE:link" } });
   const r = await f.turn();
   assert.match(r.reply, /picture is attached/);
   assert.equal(f.requested.join(""), r.reply);
   assert.doesNotMatch(f.sent.join(""), /PRIVATE_FIXTURE/);
   assert.ok(server.lastIndexOf("response.reply =") < server.indexOf(finalRead));
-  for (const opts of [{ native: true }, { surface: "text" }]) {
-    const other = fixture(opts);
-    assert.equal((await other.turn()).reply, long);
-    assert.deepEqual(other.order, []);
-    assert.deepEqual(other.requested, []);
-  }
+  const typed = fixture({ surface: "text" });
+  assert.equal((await typed.turn()).reply, long);
+  assert.deepEqual(typed.order, []);
+  assert.deepEqual(typed.requested, []);
 });
 
 test("silence, tiny frames, early finish and failure preserve the reply without replaying the prefix", async () => {
@@ -271,4 +269,151 @@ test("a silent stream times out, clears its timer and never retries the task", a
   assert.equal(client.requests(), 1);
   assert.equal(client.timers.size, 0);
   assert.match(client.node("chatError").textContent, /took too long/);
+});
+
+// Exercise the actual answer branch, not just the final reader. A stale draft
+// in a chat used to select direct audio (a single capped answer); it must not
+// grant the text model a render tool. All I/O below is in-memory.
+const llm = source("src/lib/buzzy/llm.ts");
+const loopCode = strip([
+  source("src/lib/buzzy/intent.ts"),
+  source("src/lib/buzzy/sanitizer.ts"),
+  between(llm, "export async function chatCompletionStream(", "async function postCompletionFull("),
+  transport.slice(transport.indexOf("export async function voiceCompletion(")),
+  server.slice(server.indexOf("const PERSONA = ")),
+].join("\n")).replace(/^export /gm, "");
+
+function desktopTurn({ body = long + " [owner: PRIVATE_FIXTURE]", finish = "stop", refuse = false,
+  prior = true, failPart = 0 } = {}) {
+  const calls = [], writes = [], buffered = [], reads = [], metrics = [];
+  const sql = async (strings, ...values) => {
+    const query = strings.join("?");
+    if (query.includes("AS draft") && prior) return [{ draft: "PRIVATE_FIXTURE:old" }];
+    if (query.includes("INSERT INTO buzzy_chat_messages")) writes.push(values[3]);
+    return [];
+  };
+  // Fake both wire shapes, including a direct-audio provider that hits its
+  // cap without finishing the transcript. Never send a request off this VM.
+  async function fetch(_, options) {
+    const request = JSON.parse(options.body);
+    calls.push(request);
+    const n = reads.length + 1;
+    let delta = { content: body }, reason = finish;
+    if (request.audio) {
+      const direct = request.max_tokens === 400;
+      const phrase = direct ? "The transfer at Amsterdam" : request.messages[1].content;
+      reads.push(phrase);
+      delta = { audio: { data: marker(n), transcript: phrase } };
+      reason = direct || n === failPart ? "length" : "stop";
+    }
+    return new Response([{ delta }, { finish_reason: reason }].map(choice =>
+      "data: " + JSON.stringify({ choices: [choice] }) + "\n\n").join(""));
+  }
+  const c = {
+    fetch, TextDecoder, process: { env: {} }, setTimeout() {}, readAloud, voiceAvailable: () => true,
+    BASE_URL: "https://example.invalid", API_KEY: "fake", VOICE_MODEL: "reader", VOICE_FORMAT: "pcm16", VOICE_NAME: "fixture",
+    getSql: async () => sql, DbMemory: class { async get_facts() { return []; } },
+    ensurePeer: async () => {}, honchoAvailable: () => false, contextWindowFor: () => 8000, CONTEXT_COMPACT_AT: 0.7,
+    compactHistory: messages => ({ messages }), estimateTokens: () => 0, contextState: () => ({}),
+    SLOT_IDS: [], STATEMENT_IDS: [], REQUIRED_SLOTS: ["missing"], DEEPENING_IDS: [],
+    BUZZY_QUESTIONS: [], BUZZY_STATEMENTS: [], TYPE_DRAFT_HINTS: {}, EXPERT_SUGGESTIONS: {},
+    classifyJobType: () => "general", shouldPlanFirst: () => false, playbookGuidance: () => "",
+    buildVoiceWebContext: async () => ({ calls: [] }), needsWebLookup: () => false, musicConfigured: () => false,
+    chatCompletion: async () => "{}", // separate slot extractor
+    readModelPrefs: async () => ({}), selectModel: () => ({ model: "selected", refused: refuse, reason: "fixture" }),
+    offeredTools: () => [{ name: "render_document" }],
+    chatCompletionFull: async (_, opts) => {
+      buffered.push(opts);
+      return { content: "Here is the draft.", toolCalls: [], model: "selected", finishReason: "stop" };
+    },
+    buildJobEstimate: async () => ({}), reviewDraft: () => [], playbookChecks: () => [], materializeDraft: async () => null,
+  };
+  runInNewContext(loopCode, c);
+  const run = opts => c.chatLoop({ userId: "owner", jobId: "job", message: "Please explain.", surface: "voice", ...opts });
+  const respond = new Function("runTurn", "recordVoiceMetrics",
+    "const voice=true, sql=null, userId=1, jobId=2, sessionId=3, mode='chat';" +
+    strip("function handle() {" + route + "}") + "\nreturn handle();");
+  const response = () => respond(run, (_, row) => metrics.push(row));
+  return { calls, reads, writes, buffered, metrics, response, run };
+}
+
+test("ordinary Send: one selected answer, no tools, the last question in chat and audio", async () => {
+  for (const prior of [true, false]) {
+    const f = desktopTurn({ prior });
+    const client = ui(f.response);
+    await client.send();
+    assert.equal(client.requests(), 1);
+    assert.equal(client.node("chatError").textContent, "");
+    assert.equal(client.state.messages.at(-1).content, long);
+    assert.deepEqual(client.seen, [long]);
+    assert.deepEqual(f.writes, ["Please explain.", long]);
+    assert.equal(f.calls[0].model, "selected");
+    assert.ok(!f.calls[0].audio && !f.calls[0].tools && !f.calls[0].tool_choice);
+    assert.equal(f.buffered.length, 0);
+    assert.equal(f.calls.length, f.reads.length + 1);
+    assert.equal(f.reads.join(""), long);
+    assert.match(f.reads.at(-1), /last train to Utrecht\?$/);
+    assert.doesNotMatch(JSON.stringify(f.calls.slice(1)), /PRIVATE_FIXTURE|Please explain/);
+    assert.deepEqual(client.played, f.reads.map((_, i) => marker(i + 1)));
+    assert.equal(client.node("voiceReadoutNotice").textContent, "");
+    assert.equal(f.metrics[0].spoken, true);
+  }
+});
+
+test("no second answer, tool or partial read on an incomplete text response", async () => {
+  for (const patch of [{ finish: "length" }, { finish: null }, { finish: "tool_calls" },
+    { body: "" }, { body: "[owner: hidden]" }, { body: "render_document: fake" }]) {
+    const f = desktopTurn(patch);
+    const r = await f.run({ speech: { onAudio: () => assert.fail("unexpected audio") } });
+    assert.equal(r.code, "incomplete_reply");
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.buffered.length, 0);
+    assert.deepEqual(f.writes, ["Please explain."]);
+    assert.deepEqual(f.reads, []);
+  }
+});
+
+test("a failed read keeps the final answer and announces the gap without replay", async () => {
+  const f = desktopTurn({ failPart: 2 });
+  const client = ui(f.response);
+  await client.send();
+  assert.equal(client.requests(), 1);
+  assert.equal(client.state.messages.at(-1).content, long);
+  assert.deepEqual(f.writes, ["Please explain.", long]);
+  assert.deepEqual(client.played, [marker(1), marker(2)]);
+  assert.match(client.node("voiceReadoutNotice").textContent, /full reply is in the chat/);
+  assert.equal(f.metrics[0].spoken, false);
+});
+
+test("model refusals, ordinary typed turns and existing action gates stay separate", async () => {
+  const denied = desktopTurn({ refuse: true });
+  assert.equal((await denied.run({ speech: {} })).ok, false);
+  assert.equal(denied.calls.length, 0);
+  const typed = desktopTurn({ prior: false, body: "Typed." });
+  const text = [];
+  assert.equal((await typed.run({ surface: "text", onText: s => text.push(s) })).reply, "Typed.");
+  assert.deepEqual(text, ["Typed."]);
+  assert.deepEqual(typed.reads, []);
+  for (const opts of [{ mode: "work" }, { message: "Make the Word document." }]) {
+    const f = desktopTurn();
+    const result = await f.run({ ...opts, speech: { onAudio() {} } });
+    assert.equal(result.ok, true);
+    assert.equal(f.buffered.length, 1);
+    assert.equal(f.buffered[0].tools[0].name, "render_document");
+    assert.equal(f.reads.join(""), result.reply);
+  }
+});
+
+test("ending playback suppresses later audio but leaves this turn's written reply intact", async () => {
+  const f = desktopTurn();
+  let n = 0;
+  const client = ui(f.response, (ctx, frame) => {
+    if (frame.startsWith("event: audio") && ++n === 2) ctx.stopSpeaking();
+  });
+  await client.send();
+  assert.equal(client.requests(), 1);
+  assert.deepEqual(client.played, [marker(1)]);
+  assert.equal(client.node("voiceReadoutNotice").textContent, "");
+  assert.equal(client.state.messages.at(-1).content, long);
+  assert.deepEqual(f.writes, ["Please explain.", long]);
 });

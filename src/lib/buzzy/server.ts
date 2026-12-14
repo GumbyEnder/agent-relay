@@ -44,7 +44,7 @@ import { getSql } from "@/lib/db";
 import { DbMemory } from "./memory";
 import { materializeDraft, documentIdForJob } from "./documents";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
-import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { voiceCompletion, voiceAvailable, type VoiceHandlers } from "./voice";
 import { readAloud } from "./voiceReadout";
 import { offeredTools, refusalFor, policyFor, withToolBudget, clampResult } from "./toolRegistry";
 import { generateMusic, musicConfigured, storeAudio } from "./music";
@@ -239,7 +239,7 @@ export interface ChatRequest {
   /** UI mode. "work" steers the conversation toward a work effort (scope
    *  interview + decisions). "chat" (default) is ordinary conversation. */
   mode?: "chat" | "work";
-  /** "voice" turns stream text + audio so speech starts on the first chunk. */
+  /** "voice" turns stream the settled answer followed by its audio. */
   surface?: "text" | "voice";
   /** Streaming sinks. Present only on the voice lane. */
   speech?: VoiceHandlers;
@@ -260,7 +260,7 @@ export interface TurnTimings {
   ttfaMs: number | null;
   model: string;
   surface: "text" | "voice";
-  /** Which lane actually produced the reply: "audio" streams speech, "text" does not. */
+  /** Which lane generated the answer, independent of its subsequent readout. */
   lane: "audio" | "text";
 }
 
@@ -465,7 +465,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // markers. New extracts are persisted so later turns see them as answered.
   //
   // VOICE turns start it and do NOT wait: the owner is listening, so the
-  // reply model runs first and the extract is merged once the audio is out.
+  // reply model runs first and the extract is merged once the answer is ready.
   // TEXT turns await it (the brief must be right in the same render), but on
   // a fast model rather than the reply model.
   const extractStarted = Date.now();
@@ -649,8 +649,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   // Research pre-pass. Two reasons, one mechanism:
-  //   * the spoken lane runs an audio model with NO tools, so a spoken lookup
-  //     had nothing to call and the avatar claimed it couldn't browse;
+  //   * ordinary spoken turns have no tools, so a lookup needs this pre-pass;
   //   * the text lane HAS tools but will answer from memory when it can — it
   //     wrote "78 cents" into a saved document the day USPS's page said 82.
   // So when the request is a lookup, the harness does it and hands the model
@@ -703,24 +702,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // always-on tool list forced every chat turn onto the buffered path (a
   // non-empty tool list is what disables streaming), which is the 12s answer.
   // Web lookups are already handled by the deterministic research pre-pass.
-  const loopTools = (draftGateOpen || isExplicitDocumentRequest(message))
+  const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  const toolTurnNeeded = explicitDocumentRequest || (mode === "work" && draftGateOpen);
+  // Ordinary voice never had tools. A previous draft in Chat must not grant
+  // them just because we now write the answer before speaking it.
+  const textFirstVoice = surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
+  const loopTools = !textFirstVoice && (draftGateOpen || explicitDocumentRequest)
     ? (offeredTools(toolCtx) as unknown[])
     : [];
   // glm-class models treat an optional tool as optional and answer in prose.
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
-  const explicitDocumentRequest = isExplicitDocumentRequest(message);
   const toolChoice = draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
     : undefined;
   const toolMax = 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
-  // True when this turn's reply was spoken by the audio model. False on a
-  // tool/draft turn, which is why the owner used to hear the browser's robot
-  // voice instead of BeeZilla's.
-  let spokeThisTurn = false;
-  let lane: "audio" | "text" = "text";
+  const incompleteAnswer: ChatResponse = {
+    ok: false, reply: "", code: "incomplete_reply", context: ctx,
+    error: "I couldn't finish that answer. Try asking for it in smaller parts.",
+  };
   // The words the renderer was given. Persisting these (not the chat reply) is what
   // makes the Library, export and share surfaces show the document the owner asked
   // for; the reply is a confirmation, not a deliverable.
@@ -776,46 +778,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     const routedModel = decision.model || undefined;
     turnModel = routedModel || "";
-    // The voice lane speaks: text AND audio stream from one call, so the
-    // avatar talks on the first audio chunk instead of after the whole reply.
-    // Deliverable turns stay on the text lane — a draft is announced, not
-    // read aloud, and only the text lane can carry the render tools.
-    // When does a spoken turn actually NEED the tool-bearing text lane? Only
-    // when it must produce a file, or when a Work-mode brief is driving the
-    // turn. A stale brief in a chat-mode conversation must not push every reply
-    // onto the slow lane — that is what made a two-second answer take 21 seconds.
-    const toolTurnNeeded = explicitDocumentRequest || (mode === "work" && draftGateOpen);
-    const useVoiceLane =
-      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
-    if (surface === "voice" && !useVoiceLane) {
-      // Say WHY the audio lane was skipped — otherwise a slow text turn looks
-      // like a slow voice model.
-      console.log(
-        `[buzzy/voice] audio lane skipped: mode=${mode} gate=${draftGateOpen} requestedDraft=${requestedDraft} ` +
-          `allFilled=${wereAllFilled} existing=${hasExistingDraft} docRequest=${explicitDocumentRequest} ` +
-          `speechSink=${!!req.speech} available=${voiceAvailable()}`,
-      );
-    }
     const llmStarted = Date.now();
-    if (useVoiceLane) {
-      const spoken = await voiceCompletion(
-        messages,
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
-        req.speech,
-      );
+    if (textFirstVoice) {
+      // One answer with the selected text model. The audio model's 400-token
+      // ceiling used to cut off the chat itself. Keep raw deltas private:
+      // only the final, guarded reply goes to the UI and the reader below.
+      reply = await chatCompletionStream(messages, { model: routedModel, maxTokens: 4096 }, () => {});
       llmMs = Date.now() - llmStarted;
-      ttftMs = spoken.ttftMs;
-      ttfaMs = spoken.ttfaMs;
-      turnModel = spoken.model;
-      reply = {
-        content: spoken.text,
-        toolCalls: [],
-        usage: null,
-        latencyMs: spoken.totalMs,
-        model: spoken.model,
-        finishReason: spoken.finishReason,
-      };
+      if (reply.finishReason !== "stop" || !reply.content.trim() || reply.toolCalls.length) return incompleteAnswer;
     } else if (typeof req.onText === "function" && !(loopTools && loopTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
@@ -1031,6 +1001,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|calculate|render_document|render_sheet|render_presentation)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
+      if (textFirstVoice) return incompleteAnswer; // Never rerun a spoken request to repair a tool echo.
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
       reply = await chatCompletionFull(
         [
@@ -1070,12 +1041,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     };
   }
 
-  // Deferred merge: the owner already heard (or read) the answer — fold in the
-  // slot extraction that ran alongside it instead of gating the turn on it.
+  // Merge the parallel extraction without blocking on a slow extractor.
   if (surface === "voice" || !Object.keys(newlyExtracted).length) {
-    // Never hold the response for this. The words are already on screen / in the
-    // owner's ears; waiting here only delays the `done` event (measured: a 2.3s
-    // streamed turn reported 9.2s because extraction was still awaited).
+    // Keep the existing short wait before the final answer is settled.
     const late = await Promise.race([
       extractPromise.catch(() => null),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
@@ -1117,6 +1085,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     console.warn("[buzzy] stripped false file-storage refusal from reply");
   }
   const cleanReply = guardedReply;
+  if (textFirstVoice && !cleanReply.trim()) return incompleteAnswer;
 
   if (leaksJargon(sanitizedReply)) {
     // Simple jargon replacement as a fallback
@@ -1216,7 +1185,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ttfaMs,
       model: turnModel || reply.model,
       surface,
-      lane,
+      lane: "text",
     },
   };
   // ── Audio claims are checked against audio that exists ─────────────
@@ -1455,8 +1424,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // Read only the final answer: picture and audio guards above can replace
   // cleanReply. Never add a save claim, document, prior draft or slot values.
-  // Realtime generation already streamed once and must not be replayed.
-  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && response.reply.trim()) {
+  if (surface === "voice" && req.speech && voiceAvailable() && response.reply.trim()) {
     req.speech.onText?.(response.reply);
     const complete = await readAloud(req.speech, response.reply, voiceCompletion, req.voiceName);
     if (!complete && !req.speech.signal?.aborted) response.voiceIncomplete = true;
