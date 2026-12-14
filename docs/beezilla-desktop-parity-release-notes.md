@@ -9,4 +9,7 @@ Not yet released. The current Windows download is 0.3.7.
 - Sketch has a full-screen toggle; Escape leaves full screen.
 - Search my work in Talk now includes documents. You can open the matching version without sending it to the chat model.
 
+- Open a local Library document by exact title, ID, or version without sending its contents to the model.
+- Tab to a Library folder and press Enter or Space to open it. Back returns focus to that folder.
+
 Before publishing: deploy and verify the [hosted email sign-in companion](https://github.com/LockedWater305/agent-relay/commit/de2edc7cd686d25e02c8ad04b4e81cd510b282e9) before releasing the matching desktop flow. Verify a clean Windows installation and an upgrade from 0.3.7, and use the approved publisher trust configuration. Orchestrate is not part of this candidate.
