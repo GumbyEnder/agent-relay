@@ -1538,9 +1538,36 @@ export function fixWeekdayDateMismatches(text: string, todayYear: number): strin
 // sentence that is quoted from their own message is left exactly as written, and a
 // filename they wrote is never replaced.
 
-/** A sentence, kept with its own terminator so a rewrite can be local. */
+/**
+ * The reply split into [sentence, separator, sentence, …] — the separator is the
+ * whitespace the model wrote, kept so a rewrite can never reflow the reply.
+ *
+ * Issue 747 review: the first cut split the WHOLE reply on whitespace and joined it
+ * back with a single space, so the moment one sentence needed a repair a draft letter
+ * in the bubble lost every paragraph break ("Here is your draft.\n\nDear Acme," came
+ * back as "Here is your draft. Dear Acme,"). A guard repairs a sentence; the layout is
+ * the model's and the person's, not the guard's.
+ */
 function sentencesOf(text: string): string[] {
-  return String(text || "").split(/(?<=[.!?…])\s+/);
+  return String(text || "").split(/(?<=[.!?…])(\s+)/);
+}
+
+/**
+ * Apply a per-sentence rewrite, keeping every separator verbatim. Odd entries of
+ * `sentencesOf` are the separators and are never shown to the rewrite. A rewrite that
+ * changes nothing hands back the original body byte for byte.
+ */
+function rewriteSentences(text: string, rewrite: (sentence: string) => string): string {
+  const body = String(text || "");
+  const pieces = sentencesOf(body);
+  let changed = false;
+  const out = pieces.map((piece, i) => {
+    if (i % 2 === 1 || !piece) return piece; // the whitespace between two sentences
+    const next = rewrite(piece);
+    if (next !== piece) changed = true;
+    return next;
+  });
+  return changed ? out.join("") : body;
 }
 
 /** The comparison key for quoted text: no quotes, no runs of whitespace, lower case. */
@@ -1562,10 +1589,23 @@ function quotedFromOwner(sentence: string, ownerText: string | null | undefined)
  * W2 — a draft lives in this chat and in the Library. It does not live in a drafts
  * folder, and there is no Draft status to set in an email client.
  *
- * Rewrites are narrow and per-sentence: only the three shapes QA produced, and a
- * sentence quoted from the person is skipped untouched.
+ * Rewrites are narrow and per-sentence: only the shapes QA produced, and a sentence
+ * quoted from the person is skipped untouched.
+ *
+ * Issue 747 review, two shapes the first cut got wrong:
+ *   1. a sentence naming BOTH places — "You can find it in the drafts folder of your
+ *      email client" — was rewritten twice and read "in your Library of your Library".
+ *      The compound place is now matched first and rewritten once, and a place two
+ *      rewrites both produced is written once (REPEATED_PLACE, for the shapes the
+ *      compound patterns do not enumerate);
+ *   2. the whole reply was split and re-joined with single spaces, so a draft letter
+ *      lost its paragraph breaks. The rewrite now sees one sentence and the reply's
+ *      own whitespace is put back verbatim.
  */
 const NO_DRAFTS_FOLDER: Array<[RegExp, string]> = [
+  // "in the drafts folder of your email client" is ONE place: one rewrite, once.
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\s+(?:of|in|on)\s+(?:your|the)\s+email\s+client\b/gi, "in your Library"],
+  [/\b(?:in|to|into)\s+(?:your|the)\s+email\s+client(?:'s)?\s+drafts?\s+folder\b/gi, "in your Library"],
   // "I've set the status to Draft in your email client." → "I've saved it to your Library."
   [/\b(?:set|change|mark|switch)\s+(?:its\s+|the\s+|your\s+)?status\s+to\s+["\u201c]?draft["\u201d]?(?:\s+in\s+(?:your|the)\s+email\s+client)?/gi, "saved it to your Library"],
   // "It is ready in your drafts folder." / "…to the drafts folder"
@@ -1576,22 +1616,48 @@ const NO_DRAFTS_FOLDER: Array<[RegExp, string]> = [
   [/\b(?:your|the)\s+email\s+client\b/gi, "your Library"],
 ];
 
+/**
+ * The place two rewrites both produced is one place (issue 747 review): "in your
+ * Library of your Library", "saved it to your Library in your Library". Only an
+ * adjacent repeat joined by a preposition or a comma collapses, so a reply that says
+ * "your Library … your Library" about two different things is left alone.
+ */
+const REPEATED_PLACE = /\b(your\s+Library)\b(?:\s*,?\s*(?:of|in|on|to|and|from|inside|or)\s+\1\b)+/gi;
+
 export function draftsFolderProse(text: string, ownerText?: string | null): string {
   const body = String(text || "");
   if (!body || !/drafts?\s+folder|email\s+client|status\s+to\s+["\u201c]?draft/i.test(body)) return body;
-  return sentencesOf(body)
-    .map((sentence) => {
-      if (quotedFromOwner(sentence, ownerText)) return sentence;
-      let out = sentence;
-      for (const [pattern, replacement] of NO_DRAFTS_FOLDER) out = out.replace(pattern, replacement);
-      if (out !== sentence) console.warn("[buzzy/drafts] repaired a drafts-folder sentence: no email client, no Draft status");
-      return out;
-    })
-    .join(" ");
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    let out = sentence;
+    for (const [pattern, replacement] of NO_DRAFTS_FOLDER) out = out.replace(pattern, replacement);
+    out = out.replace(REPEATED_PLACE, "$1");
+    if (out !== sentence) console.warn("[buzzy/drafts] repaired a drafts-folder sentence: no email client, no Draft status");
+    return out;
+  });
 }
 
 /** A bare same-origin document route, as prose prints it (or as an absolute URL). */
 const BARE_DOCUMENT_URL = /(?<![\w/"'`\]=(])(?:(https?:\/\/[^\s<>"')\]]+)?(\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s<>"')\]]*)?))/g;
+/**
+ * The same route inside an inline-code span or a pair of quotes (issue 747 review):
+ * `` `/api/buzzy/documents/…?format=ics` `` was left as written, so the bubble still
+ * showed a path instead of a chip. Code formatting does not make a route a citation —
+ * it is the same artifact, so the wrapper goes with the path it held.
+ */
+const WRAPPED_DOCUMENT_URL = /[`"']((?:https?:\/\/[^\s`"'<>]+)?\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s`"'<>]*)?)[`"']/g;
+
+/**
+ * The label a document route deserves. Issue 747 review: the single-event label read
+ * "Event 2. .ics" — the item's number and its format, in that order, with one full
+ * stop per idea ("Event 2 (.ics)").
+ */
+function documentLabel(path: string): string {
+  const event = path.match(/[?&]event=(\d+)/);
+  const ics = /[?&]format=ics\b/.test(path);
+  if (event && ics) return `Event ${event[1]} (.ics)`;
+  return ics ? "Download the calendar (.ics)" : "Download the file";
+}
 
 /**
  * W3 — a document link is a label and a link, never a path in a sentence. The tool
@@ -1603,23 +1669,31 @@ const BARE_DOCUMENT_URL = /(?<![\w/"'`\]=(])(?:(https?:\/\/[^\s<>"')\]]+)?(\/api
 export function labelledDocumentLinks(text: string): string {
   const body = String(text || "");
   if (!body.includes("/api/buzzy/documents/")) return body;
-  return body.replace(BARE_DOCUMENT_URL, (whole, origin: string | undefined, path: string) => {
+  let out = body.replace(WRAPPED_DOCUMENT_URL, (whole, path: string) => {
+    console.warn(`[buzzy/links] a wrapped document path became a labelled link: ${documentLabel(path)}`);
+    return `[${documentLabel(path)}](${path})`;
+  });
+  out = out.replace(BARE_DOCUMENT_URL, (whole, origin: string | undefined, path: string) => {
     const href = origin ? `${origin}${path}` : path;
-    const event = path.match(/[?&]event=(\d+)/);
-    const ics = /[?&]format=ics\b/.test(path);
-    const label = event && ics ? `Event ${event[1]}. .ics` : ics ? "Download the calendar (.ics)" : "Download the file";
+    const label = documentLabel(path);
     console.warn(`[buzzy/links] a bare document path became a labelled link: ${label}`);
     return `[${label}](${href})`;
   });
+  return out;
 }
 
 /** A filename as prose writes it: one token, one of the extensions the app makes. */
 const NARRATED_FILENAME = /^[^\s`"'*<>]+?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov)$/i;
-/** "saved as X", "stored it as X", "named X", "exported to X". */
+/**
+ * "saved as X", "stored it as X", "named X", "exported to X" — with the wrappers prose
+ * puts around a filename. Issue 747 review: a name in quotes, in a code span or in
+ * bold was left as written because the wrapper sat between the verb and the name; the
+ * wrapper is captured here and put back around whatever the name becomes.
+ */
 // The name is taken as "…<dot><a known extension>", so the sentence's own full stop
 // stays outside the capture: "saved as holiday-closure-notice.docx." is a .docx.
 const SAVED_AS =
-  /\b(saved|saves|saving|stored|storing|exported|exporting|written|writing|created|creating|named|naming|downloaded|downloading)(\s+it)?(\s+(?:as|to))([\s:]+)(`?)([^\s`"'*<>]*?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov))(?![A-Za-z0-9])(`?)/gi;
+  /\b(saved|saves|saving|stored|storing|exported|exporting|written|writing|created|creating|named|naming|downloaded|downloading)(\s+it)?(\s+(?:as|to))([\s:]+)([`"'\u201c\u2018]|\*\*)?([^\s`"'*<>\u201c\u201d\u2018\u2019]*?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov))(?![A-Za-z0-9])([`"'\u201d\u2019]|\*\*)?/gi;
 
 function sameFilename(a: string, b: string): boolean {
   const norm = (v: string) => v.trim().replace(/^[`"'*]+|[`"'*]+$/g, "").toLowerCase();
@@ -1630,20 +1704,22 @@ function sameFilename(a: string, b: string): boolean {
  * W4 — the server chose the saved name, so the reply may not narrate a different
  * one. Only a filename that differs from the artifact's is rewritten, and a name
  * the person wrote (in this turn's message) is left exactly as they typed it.
+ *
+ * Issue 747 review: the reply's layout is not the rewrite's to change — the sentence
+ * walk keeps the whitespace between sentences, so a draft letter in the bubble keeps
+ * its paragraph breaks when a name is corrected.
  */
 export function narratedFilenameMatchesArtifact(text: string, artifactFilename: string | null | undefined, ownerText?: string | null): string {
   const body = String(text || "");
   const real = String(artifactFilename || "").trim();
   if (!body || !real) return body;
-  return sentencesOf(body)
-    .map((sentence) => {
-      if (quotedFromOwner(sentence, ownerText)) return sentence;
-      return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string, name: string, t2: string) => {
-        if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
-        if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
-        console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
-        return `${verb}${it ?? ""}${prep}${space}${t1}${real}${t2}`;
-      });
-    })
-    .join(" ");
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string | undefined, name: string, t2: string | undefined) => {
+      if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
+      if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
+      console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
+      return `${verb}${it ?? ""}${prep}${space}${t1 ?? ""}${real}${t2 ?? ""}`;
+    });
+  });
 }
