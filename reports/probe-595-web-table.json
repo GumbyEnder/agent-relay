@@ -1,19 +1,19 @@
 {
   "gate": "GumbyEnder/agent-relay#595 — a table handed over in Talk, answered from a real cell",
-  "generated": "2026-12-14T22:27:38.194Z",
+  "generated": "2026-12-14T23:11:33.105Z",
   "verdict": "PASS",
-  "origin": "http://127.0.0.1:46617",
+  "origin": "http://127.0.0.1:33837",
   "build": {
     "entry": ".output/server/index.mjs",
     "builtAt": "2026-12-14T22:11:19.414Z"
   },
   "database": {
     "source": "PGlite (embedded, in-memory; DATABASE_URL unset)",
-    "dataDir": "bz-probe-595-PoisOR (throwaway, removed after the run)"
+    "dataDir": "bz-probe-595-rBiDjL (throwaway, removed after the run)"
   },
   "model": {
     "source": "scripts/stand-in-model.mjs",
-    "baseUrl": "http://127.0.0.1:45813/v1",
+    "baseUrl": "http://127.0.0.1:45875/v1",
     "model": "stand-in",
     "standIn": true,
     "note": "no BZ_CHAT_KEY in the environment, so a scripted stand-in wrote the words: this proves the READ PATH and the REPLY PLUMBING, not the quality of an answer"
@@ -49,12 +49,12 @@
     "figure": "4271",
     "neighbour": "4217",
     "askFile": "What were the units for the zorblax line in zorblax-units.csv?",
-    "webUrl": "http://127.0.0.1:40149/line-readings.html",
-    "webServedAt": "http://127.0.0.1:40149/line-readings.html",
+    "webUrl": "http://127.0.0.1:46611/line-readings.html",
+    "webServedAt": "http://127.0.0.1:46611/line-readings.html",
     "webMode": "page served by this probe on 127.0.0.1 — the reader refuses private addresses",
     "webCell": "8,150",
     "webNeighbour": "8,151",
-    "askWeb": "Read the table at http://127.0.0.1:40149/line-readings.html and tell me the fluxcore rating for the zorblax line."
+    "askWeb": "Read the table at http://127.0.0.1:46611/line-readings.html and tell me the fluxcore rating for the zorblax line."
   },
   "setup": [
     {
@@ -72,7 +72,7 @@
       "name": "the CSV is uploaded to the signed-in account",
       "status": "PASS",
       "assertion": "the file is stored as zorblax-units.csv (asset 1, 73 bytes) and is in the account's files",
-      "ms": 965,
+      "ms": 912,
       "evidence": {
         "status": 200,
         "id": 1,
@@ -89,7 +89,7 @@
       "width": 1280,
       "height": 800,
       "status": "PASS",
-      "ms": 1195,
+      "ms": 1132,
       "assertion": "the reply in Talk carries 4271, the zorblax units cell of zorblax-units.csv, and not the neighbouring 4217, and the read_table result carrying that row reached the model",
       "replyExcerpt": "zorblax: units is 4271 — read from the cells of zorblax-units.csv.",
       "checks": {
@@ -109,7 +109,7 @@
       "height": 800,
       "mode": "refusal",
       "status": "PASS",
-      "ms": 1141,
+      "ms": 1127,
       "assertion": "refusal path (not the cell): the URL ask was offered read_table and the reader refused the probe's loopback page in its own words about private addresses, and the reply invented no figure (neither 8,150 nor 8,151) — pass --public-url with a public copy of the fixture for the value assertion",
       "replyExcerpt": "I could not read that table. BeeZilla only reads public pages, not private addresses",
       "checks": {
@@ -128,7 +128,7 @@
       "width": 360,
       "height": 780,
       "status": "PASS",
-      "ms": 1095,
+      "ms": 1104,
       "assertion": "the reply in Talk carries 4271, the zorblax units cell of zorblax-units.csv, and not the neighbouring 4217, and the read_table result carrying that row reached the model",
       "replyExcerpt": "zorblax: units is 4271 — read from the cells of zorblax-units.csv.",
       "checks": {
@@ -148,7 +148,7 @@
       "height": 780,
       "mode": "refusal",
       "status": "PASS",
-      "ms": 1069,
+      "ms": 1088,
       "assertion": "refusal path (not the cell): the URL ask was offered read_table and the reader refused the probe's loopback page in its own words about private addresses, and the reply invented no figure (neither 8,150 nor 8,151) — pass --public-url with a public copy of the fixture for the value assertion",
       "replyExcerpt": "I could not read that table. BeeZilla only reads public pages, not private addresses",
       "checks": {
@@ -167,7 +167,7 @@
       "width": 390,
       "height": 844,
       "status": "PASS",
-      "ms": 1092,
+      "ms": 1108,
       "assertion": "the reply in Talk carries 4271, the zorblax units cell of zorblax-units.csv, and not the neighbouring 4217, and the read_table result carrying that row reached the model",
       "replyExcerpt": "zorblax: units is 4271 — read from the cells of zorblax-units.csv.",
       "checks": {
@@ -187,7 +187,7 @@
       "height": 844,
       "mode": "refusal",
       "status": "PASS",
-      "ms": 1016,
+      "ms": 1038,
       "assertion": "refusal path (not the cell): the URL ask was offered read_table and the reader refused the probe's loopback page in its own words about private addresses, and the reply invented no figure (neither 8,150 nor 8,151) — pass --public-url with a public copy of the fixture for the value assertion",
       "replyExcerpt": "I could not read that table. BeeZilla only reads public pages, not private addresses",
       "checks": {
@@ -206,7 +206,7 @@
       "width": 430,
       "height": 932,
       "status": "PASS",
-      "ms": 1056,
+      "ms": 1128,
       "assertion": "the reply in Talk carries 4271, the zorblax units cell of zorblax-units.csv, and not the neighbouring 4217, and the read_table result carrying that row reached the model",
       "replyExcerpt": "zorblax: units is 4271 — read from the cells of zorblax-units.csv.",
       "checks": {
@@ -226,7 +226,7 @@
       "height": 932,
       "mode": "refusal",
       "status": "PASS",
-      "ms": 1052,
+      "ms": 1059,
       "assertion": "refusal path (not the cell): the URL ask was offered read_table and the reader refused the probe's loopback page in its own words about private addresses, and the reply invented no figure (neither 8,150 nor 8,151) — pass --public-url with a public copy of the fixture for the value assertion",
       "replyExcerpt": "I could not read that table. BeeZilla only reads public pages, not private addresses",
       "checks": {
@@ -244,11 +244,11 @@
     "rows": 8,
     "passed": 8,
     "failed": 0,
-    "ms": 8716
+    "ms": 8784
   },
-  "wallMs": 16190,
+  "wallMs": 15368,
   "harnessError": null,
-  "serverLogTail": "➜ Listening on: http://127.0.0.1:46617/\n2026-12-14T22:27:23.758Z WARN [Better Auth]: Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.\n[mail:dev] To: ***@test.local\nSubject: Your Dev Boards sign-in link\nLink: http://127.0.0.1:46617/api/auth/magic-link/verify?token=***&callbackURL=%2F\nHi there,\nClick this link to sign in to Dev Boards:\nhttp://127.0.0.1:46617/api/auth/magic-link/verify?token=***&callbackURL=%2F\nThis link expires in 15 minutes and can be used once.\nIf you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
+  "serverLogTail": "➜ Listening on: http://127.0.0.1:33837/\n2026-12-14T23:11:19.479Z WARN [Better Auth]: Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.\n[mail:dev] To: ***@test.local\nSubject: Your Dev Boards sign-in link\nLink: http://127.0.0.1:33837/api/auth/magic-link/verify?token=***&callbackURL=%2F\nHi there,\nClick this link to sign in to Dev Boards:\nhttp://127.0.0.1:33837/api/auth/magic-link/verify?token=***&callbackURL=%2F\nThis link expires in 15 minutes and can be used once.\nIf you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/one-mode] go (fresh) — go: 0.041 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
   "pageErrors": [],
   "notProven": [
     "The words: no BZ_CHAT_KEY was in the environment, so scripts/stand-in-model.mjs wrote the replies. Its table branch calls read_table when the turn offers it and answers only from the returned cells, so what is proven is that the cell reached the model and the conversation carried the answer back — NOT that a real model would phrase or choose as well.",

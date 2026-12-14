@@ -106,7 +106,7 @@ function answerFromTable(payload, question) {
   return `${row[0]}: ${headers[col] || `column ${col + 1}`} is ${value} — read from the cells of ${source}.`;
 }
 
-function replyTo(messages, tools) {
+function replyTo(messages, tools, toolChoice) {
   const list = messages || [];
   const lastUser = [...list].reverse().find((m) => m?.role === "user");
   const ask = contentOf(lastUser).trim().slice(0, 300);
@@ -124,12 +124,30 @@ function replyTo(messages, tools) {
     if (payload) return { content: answerFromTable(payload, contentOf(question)) };
   }
   // Offered read_table on a turn about a table: call it, the way tool_choice tells a real model to.
+  //
+  // The guard is the server's own decision, twice over. `tool_choice` is what the server sends
+  // when the person's words asked to read a table (server.ts forces `read_table` on exactly
+  // those turns); a turn can still CARRY read_table for another reason — it is registrable on
+  // any turn, so a code or document ask widens the surface and read_table comes along — and on
+  // such a turn there is no forced choice. The ref is the second half: without a file name or a
+  // URL there is nothing to read, so the honest reply asks which table. Without both halves
+  // probe-brain.mjs's "Why does my TypeScript build fail?" became "read_table: the table".
+  const forcedTable =
+    (toolChoice && typeof toolChoice === "object" && toolChoice.function?.name === "read_table") ||
+    toolChoice === "read_table";
   const allText = list.map(contentOf).join("\n");
-  if (names.includes("read_table") && !tableMsgs.length) {
-    const url = ask.match(/https?:\/\/\S+/)?.[0];
-    const named = ask.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0] || allText.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0];
-    const ref = (url || named || "").replace(/[.,;:)\]]+$/, "");
-    return { toolCalls: [{ name: "read_table", args: { ref: ref || "the table" } }] };
+  const url = ask.match(/https?:\/\/\S+/)?.[0];
+  const named =
+    ask.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0] || allText.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0];
+  const tableWords = /\b(?:csv|xlsx?|xls|spreadsheet|sheet|table|columns?|rows?|cells?)\b/i.test(ask);
+  const ref = (url || named || "").replace(/[.,;:)\]]+$/, "");
+  // Forced by the server, or plainly a table ask that names a spreadsheet. A URL on its own is
+  // NOT enough: other probes put links in their turns (citations, research) and read_table rides
+  // along on those surfaces — reading them as a table would answer the wrong question.
+  const tableAsk = forcedTable || (!!named && tableWords);
+  if (names.includes("read_table") && !tableMsgs.length && tableAsk) {
+    if (!ref) return { content: "Which file should I read? Give me its name and I will read its cells." };
+    return { toolCalls: [{ name: "read_table", args: { ref } }] };
   }
   const afterTool = list.some((m) => m?.role === "user" && AFTER_TOOL.test(contentOf(m).trim()));
   if (afterTool) return { content: `Fake model reply: ${ask || "done"}` };
@@ -196,7 +214,7 @@ const server = createServer((req, res) => {
     let body = {};
     try { body = JSON.parse(raw); } catch { body = {}; }
     if (body.messages) remember(body.messages, body.tools);
-    const reply = replyTo(body.messages, body.tools);
+    const reply = replyTo(body.messages, body.tools, body.tool_choice);
     const text = reply.content || "";
     console.log(`[stand-in] ${body.stream ? "stream" : "buffered"} ${body.model || "?"} -> ${reply.toolCalls ? "tool:" + reply.toolCalls[0].name : text.slice(0, 70)}`);
     if (body.stream && !reply.toolCalls) return stream(res, text);
