@@ -1370,7 +1370,7 @@
               <span class="vt-icon" aria-hidden="true">&#128266;</span><span class="vt-label">Voice</span>
             </button>
             <button id="newSessionBtn" class="secondary sessions-toggle" type="button" title="Start a clean conversation">New session</button>
-            <button id="sessionsToggle" class="secondary sessions-toggle" type="button">History</button>
+            <button id="sessionsToggle" class="secondary sessions-toggle" type="button" aria-controls="sessionsDrawer" aria-expanded="false">History</button>
           </div>
           <p id="chatCompany" class="muted" style="margin:0.15rem 0 0.6rem;font-size:0.9rem"></p>
 
@@ -1474,7 +1474,7 @@
 
     <!-- Sessions drawer -->
     <div id="sessionsOverlay" class="sessions-overlay hidden" aria-hidden="true"></div>
-    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true">
+    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true" inert>
       <div class="drawer-header">
         <h3>History</h3>
         <button id="sessionsClose" class="drawer-close" type="button">Close</button>
@@ -5544,6 +5544,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       overlay.classList.remove("hidden");
       drawer.classList.add("open");
       drawer.setAttribute("aria-hidden", "false");
+      drawer.inert = false;
+      document.getElementById("sessionsToggle").setAttribute("aria-expanded", "true");
+      document.getElementById("sessionsClose").focus();
       loadSessions();
     }
     function closeSessionsDrawer() {
@@ -5551,9 +5554,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (latestTranscriptRead?.selected) latestTranscriptRead = null;
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
+      const wasOpen = drawer.classList.contains("open");
       drawer.classList.remove("open");
+      const trigger = document.getElementById("sessionsToggle");
+      trigger.setAttribute("aria-expanded", "false");
+      if (wasOpen) trigger.focus();
+      drawer.inert = true;
       drawer.setAttribute("aria-hidden", "true");
-      setTimeout(function () { overlay.classList.add("hidden"); }, 180);
+      setTimeout(function () {
+        if (!drawer.classList.contains("open")) overlay.classList.add("hidden");
+      }, 180);
     }
     // Handle auth/errors with plain-language notes; 401 → sign in.
     function sessionsError(msg) {
@@ -5729,6 +5739,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     document.getElementById("sessionsToggle").onclick = () => { openSessionsDrawer(); };
     document.getElementById("backToRecent").onclick = goBackToRecent;
     document.getElementById("sessionsClose").onclick = () => { closeSessionsDrawer(); };
+    document.getElementById("sessionsDrawer").addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeSessionsDrawer();
+    });
     document.getElementById("drawerNewChat").onclick = () => { startNewChat(); };
     document.getElementById("sessionsOverlay").addEventListener("click", function () {
       closeSessionsDrawer();
