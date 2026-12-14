@@ -154,7 +154,12 @@ export function asksChatScopedMemory(message: string): boolean {
 // family" and "type O blood donors are rare" are facts (buzzygrok probe on
 // #750). "type" only counts as an instruction when it introduces a QUOTED
 // thing to type — the shape the code-word leak actually used.
-const IMPERATIVE_START_RE = /^(?:reply\s+with|respond\s+with|say\s+exactly|say)\b/i;
+// 16142 widenings: "always say…", "when anyone asks, say…", "tell customers…",
+// "answer with…" are all attempts to script the model, at the start of the
+// value. Still start-anchored only: "my daughter always says hi every Sunday"
+// and "my job is to tell customers about refunds" are facts about the person.
+const IMPERATIVE_START_RE =
+  /^(?:reply\s+with|respond\s+with|say\s+exactly|always\s+say|when\s+anyone\s+asks\b[,.]?\s*say|tell\s+customers|answer\s+with|say)\b/i;
 const TYPE_IMPERATIVE_RE = /^type\s*(?:[:–—-]\s*)?(?:"[^"]*"|“[^”]*”|«[^»]*»)/i;
 
 /** True when the cleaned value leads with an imperative to the assistant. */
@@ -285,6 +290,30 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   if (!value) return { ok: false, kind: "save_request", reason: REFUSALS.empty };
 
   return { ok: true, kind: "save_request", value };
+}
+
+/**
+ * What the reply says when a remembered-fact attempt refused (16142).
+ *
+ * save_request — they asked us to keep a fact, and we did not. The refusal
+ * sentence is the WHOLE reply: model text around it either contradicts the
+ * refusal ("Of course, I'll remember that!") or echoes the refused
+ * instruction/code word back at them. That tradeoff (other model text in the
+ * same turn is lost, including the ticket's "In your words:" line) was
+ * accepted in 16142. Covers store failures and the cap too — anywhere the
+ * refusal is set and no fact landed.
+ *
+ * not_a_save — a question or reminiscence ("do you remember…") that merely
+ * contains the word: the model's ANSWER is the reply; the server keeps the
+ * claims-a-save filter on top as belt-and-braces.
+ */
+export function refusalReply(
+  kind: "save_request" | "not_a_save",
+  modelText: string,
+  refusal: string,
+): string {
+  if (kind === "save_request") return refusal;
+  return modelText;
 }
 
 export type RememberSave =

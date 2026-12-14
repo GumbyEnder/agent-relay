@@ -111,6 +111,7 @@ import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
   loadRememberedFacts,
+  refusalReply,
   rememberAccountFact,
   rememberedPromptSection,
   REMEMBERED_PROMPT_ROWS,
@@ -5419,19 +5420,35 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       cleanReply = guarded.text;
     }
   }
+  // ── A refused save_request is answered with the refusal only (16142) ──
+  // Same shape as the Library delivery check above. A save that did not happen
+  // must not be narrated as one; and when the person asked us to keep a fact,
+  // the refusal IS the reply — model text around it either contradicts it or
+  // echoes the refused instruction/code word. question/reminisce turns
+  // (not_a_save) keep the model's answer; the claims-a-save filter below stays
+  // on those as belt-and-braces. This also covers a store failure or a full
+  // cap (rememberRefusal set, rememberedThisTurn null) — see refusalReply.
+  // It runs BEFORE the ticket line so a refused instruction is never echoed
+  // back in "In your words:", and BEFORE the pending-question line so that
+  // line survives under the refusal (it is ours, not model narration).
+  let refusedSaveRequest = false;
+  if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
+    const settled = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
+    if (settled !== cleanReply) refusedSaveRequest = true;
+    cleanReply = settled;
+  }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this
   // reply with its buttons (a pending answer never stalls unrelated work).
   const theirRequest = step.kind === "go" && step.interview ? step.interview.request : message;
-  if (goHow === "ticket") cleanReply = withTheirWords(cleanReply, theirRequest);
+  if (goHow === "ticket" && !refusedSaveRequest) cleanReply = withTheirWords(cleanReply, theirRequest);
   const carried = carry && oneState ? pendingPrompt(oneState) : null;
   if (carried) cleanReply = `${cleanReply}\n\n${carried.line}`;
 
-  // ── "Remembered" must be true when the reply says it ────────────────
-  // Same shape as the Library delivery check above. A save that did not happen
-  // must not be narrated as one; and when the person asked us to keep a fact,
-  // a refusal is said out loud rather than left to the model's goodwill.
-  if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
+  // not_a_save belt-and-braces: the model answered a question about memory;
+  // if it nonetheless claims a save happened, strip the claim and say the truth.
+  // response.choice below is untouched — a pending question stays open.
+  if (rememberAttempt && !rememberedThisTurn && rememberRefusal && !refusedSaveRequest) {
     const CLAIMS_MEMORY =
       /\b(i(?:'|’)?ve\s+(?:saved|noted|stored|remembered|written|made a note)|i\s+have\s+(?:saved|noted|stored|remembered|written|made a note)|i(?:'|’)?ll\s+remember|i\s+will\s+remember|i(?:'|’)?ll\s+keep\s+(?:that|it)\s+in\s+mind|(?:saved|noted|stored)\s+(?:that|it|this)|it(?:'|’)?s\s+(?:saved|noted|stored|remembered)|[.!]\s*noted\s*[.!]?$|^noted\s*[.!]?$)/i;
     const sentences = cleanReply.split(/(?<=[.!?])\s+/);
@@ -5440,8 +5457,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       console.warn("[buzzy] reply claimed a memory save that did not happen");
       const kept = sentences.filter((s) => !CLAIMS_MEMORY.test(s.trim())).join(" ").trim();
       cleanReply = (kept ? kept + " " : "") + rememberRefusal;
-    } else if (rememberAttempt.kind === "save_request") {
-      cleanReply = cleanReply.trim() ? `${cleanReply.trim()} ${rememberRefusal}` : rememberRefusal;
     }
   }
 
