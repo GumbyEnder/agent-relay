@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RuntimeSupervisor } from "./supervisor.mjs";
-import { ROOT, runtimeLib } from "./paths.mjs";
+import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
@@ -43,6 +43,8 @@ installLogging({
 
 const supervisor = new RuntimeSupervisor({
   root: ROOT,
+  // Read the current stores on each start, never from a previous engine's mirror.
+  runtimeEnv: () => settingsHandlers.runtimeEnv(),
   onLog: (line) => console.log(line),
 });
 
@@ -101,80 +103,6 @@ function saveIdentity(account) {
 }
 
 /**
- * Decrypt the stored inference key into the environment the runtime inherits.
- * safeStorage only works after `app.whenReady()`, so this cannot run at module
- * load — and it must run again after the user saves a key, before the restart.
- *
- * Async only because the inference library is loaded from the runtime tree at
- * call time (see paths.mjs); a missing file becomes a sentence, not a crash.
- */
-async function applyStoredInferenceToEnv() {
-  try {
-    const { loadInference, isExpired } = await runtimeLib("scripts/lib/inference.mjs");
-    const inf = loadInference(supervisor.dataDir, {
-      decrypt: (buf) => safeStorage.decryptString(Buffer.from(buf)),
-    });
-    if (inf && inf.provider === "beezilla" && isExpired(inf)) {
-      // Expiry is a session problem: refuse by name instead of spending a request
-      // that comes back 401 and reads as "your key is wrong".
-      delete process.env.BZ_CHAT_KEY;
-      delete process.env.BZ_CHAT_BASE_URL;
-      delete process.env.BZ_CHAT_MODEL;
-      delete process.env.BZ_MUSIC_VIA_GATEWAY;
-      process.env.BZ_MANAGED_EXPIRED = "1";
-      console.warn("[desktop] BeeZilla token expired — Settings will ask you to reconnect");
-      return;
-    }
-    delete process.env.BZ_MANAGED_EXPIRED;
-    if (inf?.key) {
-      process.env.BZ_CHAT_KEY = inf.key;
-      if (inf.baseUrl) process.env.BZ_CHAT_BASE_URL = inf.baseUrl;
-      if (inf.model) process.env.BZ_CHAT_MODEL = inf.model;
-      // Managed music rides the same short-lived gateway token as chat: the app holds
-      // no music key at all, and quota/plan are enforced on our side. BYOK installs
-      // (provider "byok") keep using their own ElevenLabs key from Settings.
-      if (inf.provider === "beezilla" && inf.baseUrl) process.env.BZ_MUSIC_VIA_GATEWAY = inf.baseUrl;
-      else delete process.env.BZ_MUSIC_VIA_GATEWAY;
-      console.log(`[desktop] inference: ${inf.provider} (stored${inf.encrypted ? ", encrypted" : ""})`);
-      return;
-    }
-  } catch (err) {
-    // A store we cannot decrypt must not take the app down — chat refuses by name.
-    console.warn("[desktop] could not read the stored inference key:", err instanceof Error ? err.message : err);
-  }
-  delete process.env.BZ_CHAT_KEY;
-  delete process.env.BZ_CHAT_BASE_URL;
-  delete process.env.BZ_CHAT_MODEL;
-  delete process.env.BZ_MUSIC_VIA_GATEWAY;
-}
-
-/**
- * ElevenLabs key → BZ_ELEVEN_KEY before the runtime is spawned.
- *
- * The local runtime reads credentials from the environment at module load, and a
- * desktop install has no environment of its own — so this is the only path by
- * which the Music button can ever be configured (it answered `not_configured` on
- * every install until this existed). Same rule as inference: a store we cannot
- * read must not take the app down, it must refuse by name.
- */
-async function applyStoredMusicToEnv() {
-  try {
-    const { resolveMusicKey } = await runtimeLib("scripts/lib/music-keys.mjs");
-    const found = resolveMusicKey(supervisor.dataDir, {
-      decrypt: (buf) => safeStorage.decryptString(Buffer.from(buf)),
-    });
-    if (found?.key) {
-      process.env.BZ_ELEVEN_KEY = found.key;
-      console.log(`[desktop] music: ${found.provider} (${found.source}${found.encrypted ? ", encrypted" : ""})`);
-      return;
-    }
-  } catch (err) {
-    console.warn("[desktop] could not read the stored music key:", err instanceof Error ? err.message : err);
-  }
-  delete process.env.BZ_ELEVEN_KEY;
-}
-
-/**
  * Settings IPC. `safeStorage` is only usable after `app.whenReady()`, so the
  * handlers are built there — but they are plain functions, so the contract can be
  * tested without a display (see scripts/test-desktop-settings.mjs).
@@ -193,12 +121,7 @@ function registerSettingsIpc() {
         encrypt: (s) => safeStorage.encryptString(s),
         decrypt: (b) => safeStorage.decryptString(Buffer.from(b)),
       },
-      beforeRestart: async () => {
-        // Identity first: the runtime reads BZ_LOCAL_OWNER_* at spawn.
-        applyIdentityToEnv();
-        await applyStoredInferenceToEnv();
-        await applyStoredMusicToEnv();
-      },
+      beforeRestart: applyIdentityToEnv,
     });
 
     const wrap = (fn) => async (_event, payload) => {
@@ -809,7 +732,8 @@ async function createWindow() {
 
   // First run with nothing configured: chat can only refuse, so open the thing
   // that makes it usable instead of handing a new user a dead window.
-  if (!quiet && !process.env.BZ_CHAT_KEY) {
+  const inference = settingsHandlers.status().inference;
+  if (!quiet && (!inference || (inference.provider === "beezilla" && inference.expired))) {
     console.log("[desktop] onboarding: no inference configured — opening Settings");
     void openSettings();
   }
@@ -1023,15 +947,14 @@ app.whenReady().then(async () => {
 
   try {
     applyIdentityToEnv();
-    await applyStoredInferenceToEnv();
-    await applyStoredMusicToEnv();
     settingsHandlers = await registerSettingsIpc();
     // A stored managed token lapses 15 minutes after it was minted, so a launch the
     // next morning always starts expired. Try to mint a fresh one with the cloud
     // session Electron still holds BEFORE the window opens: the ordinary case then
     // never shows the owner an expiry at all. A silent attempt (hidden window, one
     // try, no polling) — if the session is gone, the page offers sign-in instead.
-    if (process.env.BZ_MANAGED_EXPIRED === "1") {
+    const initial = settingsHandlers.status().inference;
+    if (initial?.provider === "beezilla" && initial.expired) {
       logLine("[desktop] managed token expired — attempting a silent re-mint before the window opens");
       const refreshed = await refreshManagedAccount({ interactive: false });
       if (refreshed.ok) logLine(`[desktop] silent re-mint ok (expires ${refreshed.expiresAt ?? "unknown"})`);
