@@ -366,6 +366,45 @@ for (const message of recallQuestions5) {
   }
 }
 
+// 16257 brief 2 (the six pre-existing recall phrasings from 16246/16248):
+// a ONE-word gap between the interrogative and the copula is still the
+// inverted question form ("which ONE is…", "what TIME is…", "what COLOR
+// is…"), who/whose join what/which, "pls" is a politeness tag, and a
+// comma-less tag directly after the copula at clause end is not a value.
+const recallQuestions6 = [
+  "remember which one is my favorite?",
+  "remember what time is my meeting?",
+  "remember what color is my car?",
+  "remember who is my accountant?",
+  "remember what my dog's name is, pls?",
+  "remember what my dog's name is again?",
+];
+for (const message of recallQuestions6) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with gap word/who/pls is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with gap word/who/pls keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+// 16257 brief 2 controls: a POSSESSIVE word between the interrogative and the
+// copula keeps the clause a save — the words after that copula are the value.
+// "who my accountant is Priya" saves the same way (who/whose added to the
+// interrogative list must not over-reach), and a save whose value is a tag
+// word ("yes", "ok") still saves: the comma-less strip only fires on words
+// that are never a value.
+const gapSaves = [
+  "remember which coffee I like, Lavazza?",
+  "remember what my wife wants for her birthday = a red bike?",
+  "remember what my dog's name is Rex?",
+  "remember who my accountant is Priya?",
+  "remember that my answer is yes?",
+  "remember my status is ok?",
+];
+for (const message of gapSaves) {
+  const got = extractRememberedFact(message);
+  ok(`possessive-gap / tag-value save still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+
 // 16193 HOLD: a save that happens to end in "?" still saves, even when its
 // fact contains what/which/list. The recall guard must not swallow it.
 const savesEndingInQuestionMark = [

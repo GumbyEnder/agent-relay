@@ -310,31 +310,60 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
   }
   // The after-trigger arm of 16193, corrected in 16199 then 16209: a
-  // what/which clause is a recall ask unless a VALUE follows. Three shapes
-  // stay questions (16209 items 1 and 2):
+  // what/which clause is a recall ask unless a VALUE follows. Four shapes
+  // stay questions (16209 items 1 and 2 + the 16257 brief 2 widening):
   //  - an inverted copula right after the interrogative ("what IS my dog's
   //    name?") — the words after it are the thing asked about, not a value;
+  //    since the 16257 brief, ONE short non-possessive word may sit between
+  //    the interrogative and the copula ("which ONE is…", "what TIME is…",
+  //    "what COLOR is…") and who/whose join what/which ("remember who is my
+  //    accountant?"). A possessive word between keeps the clause a save
+  //    ("what my dog's name is Rex", "who my accountant is Priya") — the
+  //    words after that copula are the value.
   //  - nothing after the copula or separator — the clause ends at the "?"
   //    ("Remember what my dog's name is?");
-  //  - a comma + trailing politeness tag ("..., please?", "..., again?")
-  //    is not a value. A real value still saves: after the copula
-  //    ("... is Lavazza?"), after a colon/equals ("... = a red bike?") or
-  //    a comma with content ("..., Lavazza?").
+  //  - a comma + trailing politeness tag ("..., please?", "..., again?",
+  //    "..., pls?") is not a value;
+  //  - a comma-LESS tag directly after the copula at clause end ("... is
+  //    again?") is not a value either — but only words that are never a
+  //    value: ok/okay/yes/no/yeah/right stay values ("remember that my
+  //    answer is yes?", "remember my status is ok?" still save).
+  //  A real value still saves: after the copula ("... is Lavazza?"), after a
+  //  colon/equals ("... = a red bike?") or a comma with content ("...,
+  //  Lavazza?").
   const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
-  if (clause && /^\s*(?:what|which)\b/i.test(clause[1])) {
+  if (clause && /^\s*(?:what|which|who|whose)\b/i.test(clause[1])) {
     const body = clause[1].replace(/\s*\?\s*$/, "");
-    // A trailing politeness tag after a comma is not a value (16209 item 1).
+    // A trailing politeness tag after a comma is not a value (16209 item 1);
+    // "pls"/"plz" join the list (16246 follow-up: "... is, pls?" read "pls"
+    // as the value).
     const withoutTag = body.replace(
-      /\s*,\s*(?:please|again|exactly|ok(?:ay)?|thanks?|thank you|will you|would you|right|huh|yeah|yes|no)\b[\s.!?]*$/i,
+      /\s*,\s*(?:please|again|exactly|ok(?:ay)?|thanks?|thank you|pls|plz|ty|will you|would you|right|huh|yeah|yes|no)\b[\s.!?]*$/i,
       "",
     );
-    // 16209 item 2: copula DIRECTLY after what/which is the inverted
+    // 16257 brief 2: the comma-less tag applies only when the single word
+    // after the copula is itself a tag that is never a value — "again",
+    // "please", "thanks", not "ok"/"yes" ("... is again?" is a question,
+    // "... is ok?" is a save whose value happens to be a tag word).
+    const withoutBareTag = withoutTag.replace(
+      /(\b(?:is|are|was)\s+)(?:again|please|pls|plz|exactly|thanks?|thank you|will you|would you|huh)\b[\s.!?]*$/i,
+      "$1",
+    );
+    // 16209 item 2: copula DIRECTLY after the interrogative is the inverted
     // question form. A value there follows the copula later in the clause
-    // ("what I want for dinner is pasta"), not immediately after it.
-    const inverted = /^\s*(?:what|which)\s+(?:is|are|was)\b/i.test(withoutTag);
+    // ("what I want for dinner is pasta"), not immediately after it. Since
+    // the 16257 brief 2, one short NON-POSSESSIVE word may sit between
+    // ("which one is…", "what time is…"); a possessive ("what my dog's name
+    // is Rex", "who my accountant is Priya") keeps the clause a save.
+    const invertedGap = /^\s*(?:what|which|who|whose)\s+(?:([a-z']+)\s+)?(?:is|are|was)\b/i.exec(withoutBareTag);
+    const gapWord = invertedGap?.[1]?.toLowerCase();
+    const possessiveGap = gapWord
+      ? /^(?:my|our|your|his|her|their|its)$/.test(gapWord) || /['’]s$/.test(gapWord)
+      : false;
+    const inverted = Boolean(invertedGap) && !possessiveGap;
     const hasValue =
-      /[:=,]\s*\S[\s\S]*$/.test(withoutTag) ||
-      (!inverted && /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(withoutTag));
+      /[:=,]\s*\S[\s\S]*$/.test(withoutBareTag) ||
+      (!inverted && /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(withoutBareTag));
     if (!hasValue) {
       return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
     }
