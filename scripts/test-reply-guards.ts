@@ -1346,6 +1346,13 @@ expect(
     'You asked me to leave it in your drafts folder.',
   );
   expect("ordinary prose is untouched", draftsFolderProse("The invoice totals $1,200."), "The invoice totals $1,200.");
+  // Issue 747 review, room 16094: a one-word owner reply inside the sentence is
+  // not a quotation of it — the repair still runs.
+  expect(
+    "a one-word owner message does not count as a quote",
+    draftsFolderProse("Your email is ready in your drafts folder.", "it"),
+    "Your email is ready in your Library.",
+  );
 
   // Issue 747 review §1: a sentence naming BOTH places is rewritten once.
   console.log("W2 (issue 747): a sentence naming both places is rewritten once:");
@@ -1416,6 +1423,40 @@ expect(
     "a link that is already labelled is left alone",
     labelledDocumentLinks(`[Download the calendar (.ics)](${ICS})`),
     `[Download the calendar (.ics)](${ICS})`,
+  );
+  // Issue 747 review, room 16094: the sentence's punctuation belongs to the
+  // sentence, not the href — "…?format=ics." used to 400 as bad_format.
+  expect(
+    "a trailing full stop stays out of the href",
+    labelledDocumentLinks(`Your calendar is ready: ${ICS}.`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics).",
+  );
+  expect(
+    "a trailing comma stays out of the href",
+    labelledDocumentLinks(`Here it is, ${ICS}, ready to download.`),
+    "Here it is, [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics), ready to download.",
+  );
+  expect(
+    "a trailing semicolon stays out of the href",
+    labelledDocumentLinks(`Two things; first ${ICS};`),
+    "Two things; first [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics);",
+  );
+  expect(
+    "a trailing full stop after a .docx stays out of the href",
+    labelledDocumentLinks(`Your file: /api/buzzy/documents/doc_55?format=docx.`),
+    "Your file: [Download the file](/api/buzzy/documents/doc_55?format=docx).",
+  );
+  // The chip renderer only matches /api/ hrefs, so our own absolute URL is
+  // rewritten same-origin; a foreign one is left as printed.
+  expect(
+    "an absolute URL on our host becomes a same-origin link",
+    labelledDocumentLinks(`Your calendar is ready: https://beezilla.net${ICS}`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "an absolute URL on a foreign host is left alone",
+    labelledDocumentLinks(`Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics`),
+    "Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics",
   );
   expect("a reply with no document route is untouched", labelledDocumentLinks("Your calendar is below."), "Your calendar is below.");
 

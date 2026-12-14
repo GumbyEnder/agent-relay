@@ -1579,7 +1579,10 @@ function quoteKey(text: string | null | undefined): string {
 function quotedFromOwner(sentence: string, ownerText: string | null | undefined): boolean {
   const owner = quoteKey(ownerText);
   const core = quoteKey(sentence).replace(/[.!?…]+$/, "");
-  if (!owner || core.length < 8) return false;
+  // Issue 747 review, room 16094: a one-word owner reply ("it", "draft", "ready")
+  // is not a quotation — found inside the sentence it skipped repairs that had
+  // nothing to do with it. Only a substantial owner message can be a quote.
+  if (!owner || owner.length < 8 || core.length < 8) return false;
   // Either direction: the reply may quote the whole sentence, or only the part of it
   // the person actually wrote ("leave it in your drafts folder").
   return owner.includes(core) || core.includes(owner) || (/^["\u201c]/.test(String(sentence).trim()) && owner.includes(core.slice(0, 40)));
@@ -1660,6 +1663,35 @@ function documentLabel(path: string): string {
 }
 
 /**
+ * Sentence punctuation that can trail a printed route (issue 747 review, room
+ * 16094): the query capture takes any non-space run, so the sentence's own full
+ * stop, comma or semicolon ended up inside the href (…?format=ics.) and the
+ * route rejected the format. The tail is stripped from the href and put back
+ * after the closing paren.
+ */
+const SENTENCE_TAIL = /[.,;:!?]+$/;
+/** The hosts this app is served from — an absolute URL on one of them is ours. */
+const OUR_HOST = /(?:^|\.)(?:beezilla\.net|devboards\.ai)(?::\d+)?$/i;
+
+function splitSentenceTail(url: string): [string, string] {
+  const tail = url.match(SENTENCE_TAIL)?.[0] ?? "";
+  return [tail ? url.slice(0, -tail.length) : url, tail];
+}
+
+/**
+ * The href a chip can actually use. The chat's chip renderer only matches
+ * hrefs that start with /api/ and the bubble linkifies nothing, so an absolute
+ * href would show literal markdown nobody can click. An absolute URL on our
+ * own host is rewritten to its same-origin path (that keeps the signed-in
+ * session); a URL on a foreign host is left as written rather than made worse.
+ */
+function chipHref(url: string): string | null {
+  const m = url.match(/^(https?:\/\/)([^/]+)(\/api\/buzzy\/documents\/.*)$/);
+  if (!m) return url; // already a same-origin path
+  return OUR_HOST.test(m[2]) ? m[3] : null;
+}
+
+/**
  * W3 — a document link is a label and a link, never a path in a sentence. The tool
  * message no longer asks for a raw path, so this is the backstop for the model that
  * prints one anyway: it becomes a labelled markdown link, which the chat's chip
@@ -1669,16 +1701,19 @@ function documentLabel(path: string): string {
 export function labelledDocumentLinks(text: string): string {
   const body = String(text || "");
   if (!body.includes("/api/buzzy/documents/")) return body;
-  let out = body.replace(WRAPPED_DOCUMENT_URL, (whole, path: string) => {
-    console.warn(`[buzzy/links] a wrapped document path became a labelled link: ${documentLabel(path)}`);
-    return `[${documentLabel(path)}](${path})`;
+  const chip = (url: string): string => {
+    const [clean, tail] = splitSentenceTail(url);
+    const href = chipHref(clean);
+    if (href === null) return url; // a foreign absolute URL stays as printed
+    const label = documentLabel(href);
+    console.warn(`[buzzy/links] a document path became a labelled link: ${label}`);
+    return `[${label}](${href})${tail}`;
+  };
+  let out = body.replace(WRAPPED_DOCUMENT_URL, (whole, url: string) => {
+    const link = chip(url);
+    return link === url ? whole : link;
   });
-  out = out.replace(BARE_DOCUMENT_URL, (whole, origin: string | undefined, path: string) => {
-    const href = origin ? `${origin}${path}` : path;
-    const label = documentLabel(path);
-    console.warn(`[buzzy/links] a bare document path became a labelled link: ${label}`);
-    return `[${label}](${href})`;
-  });
+  out = out.replace(BARE_DOCUMENT_URL, (_whole, origin: string | undefined, path: string) => chip(origin ? `${origin}${path}` : path));
   return out;
 }
 
