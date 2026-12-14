@@ -42,11 +42,95 @@ const contentOf = (m) => (typeof m?.content === "string" ? m.content
 // same words get the call back — the probe's last check is that the new agent reaches the strip.
 const AFTER_TOOL = /^(ask_bzilla answered|ask_agent answered|make_agent made |tool_refused \()/;
 
+// ── Table reads (#595) ────────────────────────────────────────────────────────
+// The server offers read_table only on a turn whose words ask to read a table, and it
+// FORCES that call (tool_choice). A stand-in that answers the words instead would leave
+// the tool unrun and the reply would be prose with no cell in it — the probe would then be
+// measuring nothing. So this stand-in obeys the same contract a real model does:
+//   - offered read_table and asked about a table  -> call it, with the ref the ask names
+//     (a URL, else a .csv/.xlsx name in the ask, else the name the conversation shows);
+//   - handed a read_table result                  -> answer ONLY from the cells in it, and
+//   - handed a refusal                            -> repeat the refusal, never a figure.
+// It never invents a number: if the read path breaks, the reply says so and the probe's
+// value assertion fails, which is the point.
+const TABLE_RESULT = /^read_table result \(/;
+const TABLE_REFUSED = /^read_table refused \(([a-z_]+)\):\s*([\s\S]*?)(?:\.\s+Say |$)/;
+const isTableMessage = (m) =>
+  m?.role === "user" && (TABLE_RESULT.test(contentOf(m).trim()) || TABLE_REFUSED.test(contentOf(m).trim()));
+
+/** The JSON object the server appended to a read_table result, brace-matched. */
+function tablePayload(text) {
+  const at = text.indexOf("): ");
+  if (at < 0) return null;
+  const start = text.indexOf("{", at);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try { return JSON.parse(text.slice(start, i + 1)); } catch { return null; }
+      }
+    }
+  }
+  return null;
+}
+
+/** Answer a question from the cells in a read_table payload — nothing else. */
+function answerFromTable(payload, question) {
+  const headers = (payload?.headers || []).map((h) => String(h));
+  const rows = (payload?.rows || []).map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : []));
+  const source = payload?.source?.filename || "the table";
+  const words = String(question).toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g) || [];
+  // The row the question is about: the one whose first cell it names.
+  const row = rows.find((r) => words.includes(String(r[0] || "").toLowerCase()));
+  if (!row) {
+    return `I read ${source}, but none of its rows is named in the question (rows: ${rows.map((r) => r[0]).join(", ")}).`;
+  }
+  // The column it asks about: the header the question names; else the first numeric cell after the label.
+  let col = headers.findIndex((h) => words.some((w) => h.toLowerCase().includes(w) || w.includes(h.toLowerCase())));
+  if (col < 0) col = row.findIndex((c, i) => i > 0 && /^-?[\d.,]+$/.test(String(c).trim()));
+  if (col < 0) col = 1;
+  const value = row[col] ?? "";
+  return `${row[0]}: ${headers[col] || `column ${col + 1}`} is ${value} — read from the cells of ${source}.`;
+}
+
 function replyTo(messages, tools) {
   const list = messages || [];
   const lastUser = [...list].reverse().find((m) => m?.role === "user");
   const ask = contentOf(lastUser).trim().slice(0, 300);
   const names = (tools || []).map((t) => String(t?.function?.name || ""));
+  // A table result already landed this turn: answer from its cells, or repeat its refusal.
+  const tableMsgs = [...list].reverse().filter(isTableMessage);
+  if (tableMsgs.length) {
+    const newest = contentOf(tableMsgs[0]).trim();
+    const refusal = newest.match(TABLE_REFUSED);
+    // Say WHY in the reader's own words (the code alone tells a person nothing), and never
+    // a figure: a refused read is answered with the refusal.
+    if (refusal) return { content: `I could not read that table. ${refusal[2].trim()}` };
+    const question = [...list].reverse().find((m) => m?.role === "user" && !isTableMessage(m));
+    const payload = tablePayload(newest);
+    if (payload) return { content: answerFromTable(payload, contentOf(question)) };
+  }
+  // Offered read_table on a turn about a table: call it, the way tool_choice tells a real model to.
+  const allText = list.map(contentOf).join("\n");
+  if (names.includes("read_table") && !tableMsgs.length) {
+    const url = ask.match(/https?:\/\/\S+/)?.[0];
+    const named = ask.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0] || allText.match(/\S+\.(?:csv|xlsx?|xls)\b/i)?.[0];
+    const ref = (url || named || "").replace(/[.,;:)\]]+$/, "");
+    return { toolCalls: [{ name: "read_table", args: { ref: ref || "the table" } }] };
+  }
   const afterTool = list.some((m) => m?.role === "user" && AFTER_TOOL.test(contentOf(m).trim()));
   if (afterTool) return { content: `Fake model reply: ${ask || "done"}` };
   // The nested completion inside a delegation is one party asking the other: answer it in words.
@@ -79,11 +163,14 @@ function replyTo(messages, tools) {
 // that cannot see the prompt only looks like it checks that. Bounded so a long
 // probe cannot grow this without limit.
 const seen = [];
-function remember(messages) {
+function remember(messages, tools) {
   const list = messages || [];
   const system = list.filter((m) => m?.role === "system").map(contentOf).join("\n");
   const user = contentOf([...list].reverse().find((m) => m?.role === "user")).trim();
-  seen.push({ at: Date.now(), system, user: user.slice(0, 300) });
+  // The tool names the turn was offered: a probe that asserts "the table was read" needs
+  // to see that read_table was on the table, not guess it from the wording.
+  const toolNames = (tools || []).map((t) => String(t?.function?.name || ""));
+  seen.push({ at: Date.now(), system, user: user.slice(0, 300), tools: toolNames });
   if (seen.length > 50) seen.splice(0, seen.length - 50);
 }
 
@@ -108,7 +195,7 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     let body = {};
     try { body = JSON.parse(raw); } catch { body = {}; }
-    if (body.messages) remember(body.messages);
+    if (body.messages) remember(body.messages, body.tools);
     const reply = replyTo(body.messages, body.tools);
     const text = reply.content || "";
     console.log(`[stand-in] ${body.stream ? "stream" : "buffered"} ${body.model || "?"} -> ${reply.toolCalls ? "tool:" + reply.toolCalls[0].name : text.slice(0, 70)}`);
