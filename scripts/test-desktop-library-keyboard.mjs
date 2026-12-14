@@ -24,12 +24,22 @@ function library() {
       this.markup = markup;
       this.focused = null;
       this.ids = new Map([...markup.matchAll(/\bid='([^']+)'/g)].map(([, id]) => [id, el(id)]));
+      const actions = (attr) => [...markup.matchAll(new RegExp(attr + "='([^']*)'", "g"))].map(([, name]) => ({
+        ...el(name), getAttribute: (key) => key === attr ? name : null,
+      }));
+      this.open = actions("data-open");
+      this.names = actions("data-doc");
       this.folders = [...markup.matchAll(/<(\w+)[^>]*data-folder='([^']*)'[^>]*>/g)].map(([tag, , encoded]) => {
         const id = encoded.replaceAll("&#39;", "'").replaceAll("&amp;", "&");
         return { ...el(id), tag, getAttribute: (key) => key === "data-folder" ? id : null };
       });
     },
-    querySelectorAll(selector) { return selector === ".docfolder[data-folder]" ? this.folders : []; },
+    querySelectorAll(selector) {
+      if (selector === ".docfolder[data-folder]") return this.folders;
+      if (selector === "[data-open]") return this.open;
+      if (selector === ".di-name") return this.names;
+      return [];
+    },
   };
   // Run the real /buzzy/library scripts with isolated in-memory data and no account menu.
   const source = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
@@ -46,7 +56,7 @@ function library() {
     fetch: async () => ({ ok: false }), // Offline: no network, no server files.
     location, URLSearchParams, window: { location, BZCompanies: companies }, BZCompanies: companies,
   });
-  return { app, docs };
+  return { app, docs, companies };
 }
 
 test("the desktop Library route identifies itself and exposes native keyboard controls", () => {
@@ -78,5 +88,56 @@ test("a folder that disappeared while open does not strand focus", () => {
   app.folders[0].onclick();
   delete docs.first;
   app.ids.get("docsBackFolders").onclick();
+  assert.equal(app.focused?.id, "docsBackJobs");
+});
+
+function versions() {
+  const { app, docs } = library();
+  docs.first = [
+    { name: "notes-v10.md", md: "Newer draft", createdAt: 2 },
+    { name: "notes-v1.md", md: "Original draft", createdAt: 1 },
+  ];
+  app.folders[0].onclick();
+  return { app, docs };
+}
+
+test("opening an older version focuses its heading and Back finds that version after a reorder", () => {
+  const { app, docs } = versions();
+  app.open[1].focus();
+  app.open[1].onclick();
+  assert.match(app.markup, /Original draft/);
+  assert.equal(app.focused?.id, "docsDocumentTitle");
+  assert.match(app.markup, /<h1[^>]*tabindex='-1'[^>]*>notes-v1\.md<\/h1>/);
+  docs.first.reverse();
+  app.ids.get("docsBackList").onclick();
+  assert.equal(app.focused, app.open[0]);
+  assert.equal(app.focused.id, "notes-v1.md");
+});
+
+test("the filename shortcut shares the focus path; a removed version returns to the folder heading", () => {
+  const { app, docs } = versions();
+  app.names[0].onclick();
+  assert.match(app.markup, /Newer draft/);
+  assert.equal(app.focused?.id, "docsDocumentTitle");
+  docs.first.shift();
+  app.ids.get("docsBackList").onclick();
+  assert.equal(app.focused?.id, "docsFolderTitle");
+});
+
+test("if the selected document vanished before opening, focus stays in the folder", () => {
+  const { app, docs } = versions();
+  docs.first.pop();
+  app.open[1].onclick();
+  assert.equal(app.focused?.id, "docsFolderTitle");
+  assert.doesNotMatch(app.markup, /Original draft/);
+});
+
+test("Back never restores focus to a previous company's document after a scope change", () => {
+  const { app, companies } = library();
+  app.folders[0].onclick();
+  app.open[0].onclick();
+  companies.activeId = () => "b";
+  app.ids.get("docsBackList").onclick();
+  assert.deepEqual(app.folders.map((folder) => folder.id), ["other"]);
   assert.equal(app.focused?.id, "docsBackJobs");
 });

@@ -312,7 +312,11 @@
     .docfolder:hover { border-color: var(--bz-yellow-dim, #6a5a10); background: rgba(255,193,7,0.04); }
     button.docfolder { font: inherit; text-align: start; min-width: 0; overflow-wrap: anywhere; }
     button.docfolder > span { display: block; }
-    .docfolder:focus-visible, #docsFolderTitle:focus-visible { outline: 3px solid var(--bz-yellow); outline-offset: 3px; }
+    .docfolder:focus-visible, #docsFolderTitle:focus-visible,
+    #docsDocumentTitle:focus-visible, .docitem [data-open]:focus-visible {
+      outline: 3px solid var(--bz-yellow);
+      outline-offset: 3px;
+    }
     .docfolder .df-name { font-weight: 600; color: #fff; font-size: 0.92rem; }
     .docfolder .df-meta { font-size: 0.72rem; color: #777; margin-top: 0.3rem; }
     .doclist { margin-top: 1rem; }
@@ -1254,6 +1258,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         else if (!openJob && co) { docsOpenFolder = null; docsOpenDoc = null; }
       }
 
+      // Move focus for document navigation only, not on every background refresh.
+      function showDocument(name) {
+        const previous = docsOpenDoc;
+        docsOpenDoc = name;
+        goDocs();
+        // The list is rebuilt newest-first. Return to the same version, not the same row.
+        const target = name === null
+          ? Array.from(app.querySelectorAll("[data-open]")).find((el) => el.getAttribute("data-open") === previous)
+          : document.getElementById("docsDocumentTitle");
+        (target || document.getElementById("docsFolderTitle") || document.getElementById("docsBackJobs"))?.focus();
+      }
+
       if (docsOpenFolder && docsOpenDoc) {
         // ── Viewer ──
         const docs = all[docsOpenFolder] || [];
@@ -1262,11 +1278,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!doc) { docsOpenDoc = null; return goDocs(); }
         app.innerHTML =
           "<div class='docs-back'><button id='docsBackList' class='secondary'>← " + escHtml(job ? jobTitle(job) : docsOpenFolder) + "</button></div>" +
-          "<h1>" + escHtml(doc.name) + "</h1>" +
+          "<h1 id='docsDocumentTitle' tabindex='-1'>" + escHtml(doc.name) + "</h1>" +
           "<p class='muted'>Updated " + new Date(doc.updatedAt || doc.createdAt).toLocaleString() + "</p>" +
           "<div class='row'><button id='docDl'>Download .md</button><button id='docDlWord' class='secondary'>Download Word</button><button id='docDlPdf' class='secondary'>Download PDF</button><button id='docCopy' class='secondary'>Copy text</button></div>" +
           "<div class='docviewer'>" + escHtml(doc.md) + "</div>";
-        document.getElementById("docsBackList").onclick = () => { docsOpenDoc = null; goDocs(); };
+        document.getElementById("docsBackList").onclick = () => showDocument(null);
         document.getElementById("docDl").onclick = () => downloadText(doc.name, doc.md, "text/markdown");
         document.getElementById("docDlPdf").onclick = () => {
           if (window.beezillaSowPdf) {
@@ -1317,8 +1333,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             .find((el) => el.getAttribute("data-folder") === previous);
           (card || document.getElementById("docsBackJobs"))?.focus();
         };
-        app.querySelectorAll("[data-open]").forEach((el) => { el.onclick = () => { docsOpenDoc = el.getAttribute("data-open"); goDocs(); }; });
-        app.querySelectorAll(".di-name").forEach((el) => { el.onclick = () => { docsOpenDoc = el.getAttribute("data-doc"); goDocs(); }; });
+        app.querySelectorAll("[data-open]").forEach((el) => { el.onclick = () => showDocument(el.getAttribute("data-open")); });
+        app.querySelectorAll(".di-name").forEach((el) => { el.onclick = () => showDocument(el.getAttribute("data-doc")); });
         app.querySelectorAll("[data-dl]").forEach((el) => {
           el.onclick = () => {
             const doc = (all[docsOpenFolder] || []).find((d) => d.name === el.getAttribute("data-dl"));
