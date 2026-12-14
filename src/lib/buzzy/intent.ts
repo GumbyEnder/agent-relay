@@ -21,8 +21,12 @@ export function excludesLibraryWork(message: string): boolean {
   // Ignore quoted examples. Consider a separate, affirmative file request
   // independently of a direction about memory ("don't remember it, but
   // save it as a file"). An explicit veto on file work still wins.
-  const text = message.replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, "…").replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
-  const boundary = /[?;\n]+|\.(?=\s|$)|\s+but\s+|(?:,\s*|\s+and\s+)(?=(?:please\s+)?(?:write|make|create|draft|save|store|export|keep|remember|do not|don't|never)\b)/i;
+  const text = message
+    .replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, "…")
+    // An apostrophe inside a word (don't) is not a quote boundary.
+    .replace(/(^|[\s(:,])['‘](?:[^'’]|['’](?=\p{L}))*['’](?!\p{L})/gu, "$1…")
+    .replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
+  const boundary = /[?;\n]+|\.(?=\s|$)|\s+but\s+|(?:[,—–]\s*|\s+and\s+)(?=(?:please\s+)?(?:write|make|create|produce|put|add|draft|save|store|export|keep|remember|do not|don't|never)\b)/i;
   let conversationOnly = false;
   let separateDocument = false;
   for (const part of text.split(boundary)) {
@@ -34,7 +38,7 @@ export function excludesLibraryWork(message: string): boolean {
       /\b(?:do not|don't)\s+want\s+(?:you to save|(?:this|that|it)\s+(?:to be\s+)?saved)\b/i.test(s) ||
       /\b(?:without|avoid|mind not)\s+(?:saving|storing|keeping|exporting)\b/i.test(s);
     const vetoFile =
-      /\bno\s+(?:new\s+)?(?:file|document|draft|library copy)\b(?=\s*(?:please|needed|[,.!]|$))/i.test(s) ||
+      /^(?:please[ ,]+)?no\s+(?:new\s+)?(?:file|document|draft|library copy)\b(?=\s*(?:please|needed|[,.!]|$))/i.test(s) ||
       /\b(?:do not|don'?t|never)\s+(?:create|make|write|update|overwrite|change|add|put|turn)\b[^.;]{0,48}\b(?:file|document|draft|library|pdf|docx?)\b/i.test(s);
     if (vetoFile || (vetoSave && !memoryTarget)) return true;
 

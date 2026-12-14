@@ -80,7 +80,7 @@ function noLibrary({ response, activity }) {
 
 test("no-save and chat-only wording cannot produce a draft, Library row, session link or media", async () => {
   for (const message of [
-    "Don't save this.", "Don’t save this as a PDF.", "Please do not create a file.",
+    "Please, no file.", "No draft, please.", "Don't save this.", "Don’t save this as a PDF.", "Don't save this. The example says 'save it as a file.'", "Please do not create a file.",
     "Please don't overwrite the existing draft.", "I don't want this saved.", "No file, just a response.",
     "Can you please not save this?", "Would you mind not saving this?", "Do not turn this into a document.",
     "Can you avoid saving it?", "Save this for this chat: my code word is ZEBRA-4471",
@@ -130,6 +130,12 @@ test("affirmative file requests, including a separate memory-only restriction, s
     "Save the research in the file.", "Please make the file we discussed in this chat.",
     "Save this as a PDF, but do not store it in memory.", "Write a document about what you remember.",
     "Don't forget to save this as a file.", "Please draft it.",
+    "I have no draft. Please write it up.", "There is no file. Save this as a Word document.",
+    "I have no document, please save this to a file.",
+    "Please don't save it to your memory — save this as a PDF.",
+    "Please save this in memory and put it in a file.",
+    "Save this as a file: 'don't save this.'", "Write the line ‘don’t save this’ in a file.",
+    "Make a file containing:\n\"First line.\nDo not save this.\"",
   ]) {
     const { activity: a, response: r } = await run(message);
     assert.equal(r.ok, true);
