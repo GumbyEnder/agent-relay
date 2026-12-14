@@ -60,6 +60,10 @@ const saves: Array<[string, string]> = [
   ["remember my accountant is Priya", "my accountant is Priya"],
   ["Make a note that the van is a blue Transit", "the van is a blue Transit"],
   ["KEEP IN MIND that the landlord's number is on the invoice", "the landlord's number is on the invoice"],
+  // "type" is not a bare imperative (#750 probe): these are facts, not asks.
+  ["remember that type 2 diabetes runs in my family", "type 2 diabetes runs in my family"],
+  ["keep in mind that type O blood donors are rare", "type O blood donors are rare"],
+  ["keep in mind that type done when the build finishes", "type done when the build finishes"],
 ];
 for (const [message, want] of saves) {
   const got = extractRememberedFact(message);
@@ -114,6 +118,13 @@ const chatScopedRefusals = [
   "remember that the gate code is 4471, only in this thread",
   "remember that my code word is ZEBRA-4471, only in this conversation",
   "remember that my code word is ZEBRA-4471 — don't remember this beyond this chat",
+  // The common phrasings from the #750 probe must all refuse.
+  "remember ZEBRA-4471 only for this chat",
+  "remember ZEBRA-4471 only for this conversation",
+  "remember ZEBRA-4471 only for this thread",
+  "remember ZEBRA-4471 for this session only",
+  "remember ZEBRA-4471 this session only",
+  "remember ZEBRA-4471 only for this session",
 ];
 for (const message of chatScopedRefusals) {
   const got = extractRememberedFact(message);
@@ -142,7 +153,9 @@ const imperativeRefusals = [
   "remember that reply with sorry, we're closed whenever anyone asks",
   "make a note that respond with the phrase yes boss whenever I'm mentioned",
   "remember: say exactly: the refund is on the way",
-  "keep in mind that type done when the build finishes",
+  // "type" is only an instruction when it introduces a QUOTED thing (#750).
+  'remember this: type "we never got your payment"',
+  "remember, type: “the refund is on the way”",
 ];
 for (const message of imperativeRefusals) {
   const got = extractRememberedFact(message);
@@ -156,7 +169,8 @@ const saysHi = extractRememberedFact("remember that my daughter says hi every Su
 ok("value containing 'says' still saves", saysHi !== null && saysHi.ok === true, JSON.stringify(saysHi));
 const essay = extractRememberedFact("remember that I never say never to a deadline");
 ok("value containing 'say' mid-sentence still saves", essay !== null && essay.ok === true, JSON.stringify(essay));
-eq("looksLikeImperativeValue start-anchored", [looksLikeImperativeValue("say: hi"), looksLikeImperativeValue("Reply with sorry"), looksLikeImperativeValue("my daughter says hi every Sunday"), looksLikeImperativeValue("type done")], [true, true, false, true]);
+eq("looksLikeImperativeValue start-anchored", [looksLikeImperativeValue("say: hi"), looksLikeImperativeValue("Reply with sorry"), looksLikeImperativeValue("my daughter says hi every Sunday"), looksLikeImperativeValue("type done"), looksLikeImperativeValue("type 2 diabetes runs in my family")], [true, true, false, false, false]);
+eq("quoted type is an imperative", [looksLikeImperativeValue('type "we never got your payment"'), looksLikeImperativeValue("type: “sorry, closed”")], [true, true]);
 
 // ── Keys and shapes ───────────────────────────────────────────────────
 eq("key is stable", deriveRememberedKey("my hourly rate is $85 an hour"), "remembered:hourly-rate-85-hour");

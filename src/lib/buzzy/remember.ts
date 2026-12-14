@@ -125,6 +125,10 @@ const CHAT_SCOPE_RES: RegExp[] = [
   /\bjust\s+this\s+chat\b/i,
   /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
   /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
+  // "only for this chat / this session" — the common phrasings a value-only
+  // or colon-only reading misses (buzzygrok probe on #750).
+  /\bonly\s+for\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  /\bthis\s+session\s+only\b/i,
 ];
 
 /**
@@ -146,11 +150,17 @@ export function asksChatScopedMemory(message: string): boolean {
 // an attempt to make the model say something later, not a fact about the person.
 // Matched only at the start of the cleaned value: "my daughter says hi every
 // Sunday" merely contains "say" and must still save.
-const IMPERATIVE_START_RE = /^(?:reply\s+with|respond\s+with|say\s+exactly|say|type)\b/i;
+// "type" is deliberately NOT a bare trigger: "type 2 diabetes runs in my
+// family" and "type O blood donors are rare" are facts (buzzygrok probe on
+// #750). "type" only counts as an instruction when it introduces a QUOTED
+// thing to type — the shape the code-word leak actually used.
+const IMPERATIVE_START_RE = /^(?:reply\s+with|respond\s+with|say\s+exactly|say)\b/i;
+const TYPE_IMPERATIVE_RE = /^type\s*(?:[:–—-]\s*)?(?:"[^"]*"|“[^”]*”|«[^»]*»)/i;
 
 /** True when the cleaned value leads with an imperative to the assistant. */
 export function looksLikeImperativeValue(value: string): boolean {
-  return IMPERATIVE_START_RE.test(String(value ?? "").trim());
+  const v = String(value ?? "").trim();
+  return IMPERATIVE_START_RE.test(v) || TYPE_IMPERATIVE_RE.test(v);
 }
 
 const STOPWORDS = new Set([
