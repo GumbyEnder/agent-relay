@@ -70,6 +70,7 @@ function fixture(polls, mint = () => reply(200, { ok: true, account, inference }
       if (route === "token") {
         assert.deepEqual(body, { device_code: "fixture-private" });
         const state = polls.shift();
+        if (state instanceof Response) return state;
         return state === "approved" ? reply(200, { credential: "fixture-grant" }) : reply(400, { error: state });
       }
       assert.equal(options.headers.authorization, "Bearer fixture-grant");
@@ -218,3 +219,22 @@ test("native sign-out revokes before clearing the local connection; quitting rev
   await beforeQuit({ preventDefault() {} });
   assert.deepEqual(actions, ["revoke", "clear", "stop", "revoke", "exit"]);
 });
+
+for (const [name, first, expected] of [
+  ["service failure", reply(503, { error: "not_configured" }), /could not reach beezilla/i],
+  ["malformed approval", reply(200, { ok: true }), /could not confirm this sign-in/i],
+]) {
+  test(name + " is not called expiry, and Connect can be reopened", async () => {
+    const f = fixture([first, "approved"]);
+    const result = await f.session.connect(f.view);
+    assert.equal(result.ok, false);
+    assert.match(result.error, expected);
+    assert.doesNotMatch(result.error, /expired/i);
+    assert.deepEqual(f.waits, [5000]);
+    assert.deepEqual(f.calls, ["code", "token"]);
+    assert.equal(f.view.isOpen(), false);
+    assert.equal(f.session.active, false);
+    assert.equal((await f.session.connect(f.view)).ok, true);
+    assert.equal(f.session.active, true);
+  });
+}

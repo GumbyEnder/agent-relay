@@ -380,7 +380,11 @@ export function browserSignIn({
           if (poll.status === 400 && poll.data?.error === "access_denied") {
             return { ok: false, error: "You declined the connection in your browser." };
           }
-          if (poll.status !== 200 || typeof poll.data?.credential !== "string" || !poll.data.credential) break;
+          if (poll.status === 400 && poll.data?.error === "expired_token") break;
+          if (poll.status >= 500) return unavailable;
+          if (poll.status !== 200 || typeof poll.data?.credential !== "string" || !poll.data.credential) {
+            return { ok: false, error: "BeeZilla could not confirm this sign-in. Open Connect to try again." };
+          }
           pending = poll.data.credential;
           if (stopped()) return cancelled;
           const result = await mint(pending);
