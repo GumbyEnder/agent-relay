@@ -47,7 +47,7 @@ test("loading, empty and limited lists use one polite status without moving focu
   for (const [data, expected] of [
     [{ items: [], files: 0 }, /No files from your sessions/],
     [{ items: [file], files: 1 }, /1 file listed/],
-    [{ items: [file], files: 203 }, /Showing 1 of 203 files/],
+    [{ items: [file], files: 203 }, /Loaded 1 of 203 files/],
   ]) {
     const f = setup(), view = f.render();
     assert.equal(view.status?.ariaLive, "polite");

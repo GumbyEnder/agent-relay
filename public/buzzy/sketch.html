@@ -483,10 +483,16 @@
       }
     });
 
+    function paintTool(button) {
+      var active = button.getAttribute("data-tool") === tool;
+      button.classList.toggle("on", active);
+      button.ariaPressed = active ? "true" : "false";
+    }
     document.querySelectorAll("[data-tool]").forEach(function (btn) {
+      paintTool(btn);
       btn.addEventListener("click", function () {
         tool = btn.getAttribute("data-tool");
-        document.querySelectorAll("[data-tool]").forEach(function (b) { b.classList.toggle("on", b === btn); });
+        document.querySelectorAll("[data-tool]").forEach(paintTool);
       });
     });
     document.getElementById("color").addEventListener("input", function (e) { color = e.target.value; });

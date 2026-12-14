@@ -296,6 +296,10 @@
     .docs-section { margin-top: 2rem; }
     .docs-section h2 { font-size: 1.2rem; color: #fff; margin: 0 0 0.3rem; }
     #serverFilesHeading { margin-top: 1.5rem; }
+    #docsSearch { flex: 1 1 12rem; min-width: 0; }
+    #docsSearch:focus-visible, #docsSearchClear:focus-visible { outline: 3px solid var(--bz-yellow); outline-offset: 2px; }
+    /* Inline block links and the grid wrapper around CSV actions override native hidden. */
+    .docs-folders > [hidden] { display: none !important; }
     .docs-folders {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -1135,6 +1139,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * finished job's documents are openable and downloadable from the hub. */
 
     const DOCS_KEY = "bz_docs_v1";
+    let docsQuery = "", docsQueryScope; // in memory only; never part of the saved job
     let docsOpenFolder = null; // jobId currently browsed, null = folder grid
     let docsOpenDoc = null;    // doc name currently viewed, null = file list
     // A chat file card links back with ?job=<id>. Open that folder on arrival —
@@ -1343,7 +1348,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           goDocs();
           // Find the newly rendered card by ID, not by position: the list may have changed.
           const card = Array.from(app.querySelectorAll(".docfolder[data-folder]"))
-            .find((el) => el.getAttribute("data-folder") === previous);
+            .find((el) => !el.hidden && el.getAttribute("data-folder") === previous);
           (card || document.getElementById("docsBackJobs"))?.focus();
         };
         app.querySelectorAll("[data-open]").forEach((el) => { el.onclick = () => showDocument(el.getAttribute("data-open")); });
@@ -1358,6 +1363,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
 
       // ── Folder grid — this company's library only ──
+      const previousSearch = document.getElementById("docsSearch");
+      const restoreSearch = previousSearch && previousSearch === document.activeElement;
+      const scope = workspaceCompanyId();
+      if (scope !== docsQueryScope) { docsQuery = ""; docsQueryScope = scope; }
+      const folderName = f => String(f.job ? jobTitle(f.job) : f.id);
       const folders = Object.keys(all)
         .map((id) => ({ id: id, docs: all[id], job: catalog.jobs.find((x) => x.id === id) }))
         .filter((f) => {
@@ -1379,27 +1389,68 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : "Every job keeps its own folder. Documents are markdown — open them here, download, or print to PDF.") + "</p>" +
         (parked ? "<p class='muted'>" + parked + (parked === 1 ? " folder isn't" : " folders aren't") + " in a company, so " + (parked === 1 ? "it isn't" : "they aren't") + " in this library.</p>" : "") +
         "<div class='docs-back'><button id='docsBackJobs' class='secondary'>← Back to Jobs</button></div>" +
+        "<label for='docsSearch'>Search loaded folders and session files by name</label>" +
+        "<div class='row'><input id='docsSearch' type='search' autocomplete='off' spellcheck='false' autocorrect='off' autocapitalize='off'>" +
+        "<button type='button' id='docsSearchClear' class='secondary' hidden>Clear search</button></div>" +
+        "<output id='docsSearchResult' aria-live='polite' aria-atomic='true'></output>" +
         "<div class='docs-folders'>" +
         (folders.length
           ? folders.map((f) =>
               "<button type='button' class='docfolder' data-folder='" + escHtml(f.id).replace(/'/g, "&#39;") + "'>" +
-                "<span class='df-name'><span aria-hidden='true'>📁 </span>" + escHtml(f.job ? jobTitle(f.job) : f.id) + "</span>" +
+                "<span class='df-name'><span aria-hidden='true'>📁 </span>" + escHtml(folderName(f)) + "</span>" +
                 "<span class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
                   (f.job && jobComplete(f.job) ? " · approved draft" : "") +
                   " · latest " + new Date(f.docs[0].updatedAt || f.docs[0].createdAt).toLocaleDateString() + "</span>" +
               "</button>").join("")
           : "<p class='muted docs-local-empty'>No local document folders yet.</p>") +
         "</div>";
-      app.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
+      const input = document.getElementById("docsSearch");
+      const clear = document.getElementById("docsSearchClear");
+      const result = document.getElementById("docsSearchResult");
+      const rows = [];
+      app.querySelectorAll(".docfolder[data-folder]").forEach((el, i) => {
+        rows.push({ el, name: folderName(folders[i]).toLowerCase() });
         el.onclick = () => {
           docsOpenFolder = el.getAttribute("data-folder");
           goDocs();
           document.getElementById("docsFolderTitle")?.focus();
         };
       });
-      // Server-side deliverables (audio, images, rendered docs) belong here too:
-      // this page is the Library, and a track made in chat is a deliverable.
-      renderServerFiles(app);
+      // Only toggle existing cards. Keep the caret, handlers, preview dialogs
+      // and the independent session load/error status intact while filtering.
+      function filterNames() {
+        const query = input.value.trim().toLowerCase();
+        clear.hidden = !input.value;
+        let count = 0;
+        for (const { el, name } of rows) {
+          el.hidden = !name.includes(query);
+          if (!el.hidden) count++;
+        }
+        result.textContent = !query ? "" : !count ? "No matches in loaded names."
+          : count + (count === 1 ? " match" : " matches") + " in loaded names.";
+      }
+      input.value = docsQuery;
+      input.oninput = () => { docsQuery = input.value; filterNames(); };
+      function clearSearch() { input.value = docsQuery = ""; filterNames(); input.focus(); }
+      clear.onclick = clearSearch;
+      input.onkeydown = e => {
+        if (e.key !== "Escape" || e.isComposing || !input.value) return;
+        e.preventDefault();
+        clearSearch();
+      };
+      filterNames();
+      if (restoreSearch) {
+        input.focus();
+        input.setSelectionRange(previousSearch.selectionStart, previousSearch.selectionEnd);
+      }
+      renderServerFiles(app).then(loaded => {
+        if (!loaded?.holder.isConnected) return;
+        // Each CSV is now one card containing both its link and preview button.
+        loaded.items.forEach((file, i) => rows.push({
+          el: loaded.holder.children[i], name: String(file.filename || ("asset " + file.id)).toLowerCase(),
+        }));
+        filterNames();
+      });
       const bj = document.getElementById("docsBackJobs");
       if (bj) bj.onclick = () => { docsOpenFolder = null; docsOpenDoc = null; state.screen = "jobs"; render(); };
     }
@@ -1427,7 +1478,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       holder.id = "serverFiles";
       app.appendChild(holder);
 
-      fetch("/api/buzzy/assets", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+      return fetch("/api/buzzy/assets", { headers: { Accept: "application/json" }, credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
         .then((data) => {
           // An older request must not change the new Library after a refresh.
@@ -1454,9 +1505,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               "</a>").join("");
           app.querySelector(".docs-local-empty")?.remove();
           status.textContent = Number.isSafeInteger(data.files) && data.files > items.length
-            ? "Showing " + items.length + " of " + data.files + " files."
+            ? "Loaded " + items.length + " of " + data.files + " files."
             : items.length + (items.length === 1 ? " file listed." : " files listed.");
           if (window.BZLibraryCsv) window.BZLibraryCsv(holder, items);
+          return { holder, items };
         })
         .catch((code) => {
           if (!holder.isConnected) return;
