@@ -1627,7 +1627,8 @@ export default defineEventHandler(async (event) => {
     const rawId = path.slice("/api/buzzy/scheduled/".length);
     let id = "";
     try { id = decodeURIComponent(rawId); } catch { /* malformed ID */ }
-    if (!body || typeof body.enabled !== "boolean" || !/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
+    if (!body || typeof body !== "object" || !("enabled" in body) ||
+        typeof body.enabled !== "boolean" || !/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
       setResponseStatus(event, 400);
       return { ok: false, code: "bad_request", error: "Choose a scheduled job and whether it should be on." };
     }
