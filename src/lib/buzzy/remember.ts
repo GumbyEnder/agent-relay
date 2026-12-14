@@ -124,11 +124,16 @@ const CHAT_SCOPE_RES: RegExp[] = [
   /\bjust\s+this\s+chat\b/i,
   /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
   /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
-  // 16136/16146 widenings: the PLAIN "(just|only) for/in/during this chat"
-  // family — #750's "only for" check missed the bare "for this chat",
-  // "during this chat", "just for this conversation" leak phrasings — plus
-  // "forget it after this chat" and "for now, don't keep it".
-  /\b(?:just\s+|only\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  // 16136/16146 widenings became the 16172 item 2 OVER-REFUSALS: with
+  // (just|only) optional, ordinary facts that merely reference this chat
+  // ("the project we discussed in this chat is called Falcon") refused as
+  // chat-scoped. 16177: the scoping word is required again in this family,
+  // and the BARE leak shapes ("remember ZEBRA-4471 for this chat") are
+  // caught POSITIONALLY in asksChatScopedMemory — trailing the value or
+  // sitting between the trigger and it — so a reference inside the fact
+  // keeps saving. "forget it after this chat" and "for now, don't keep it"
+  // stay.
+  /\b(?:just|only)\s+(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
   /\bafter\s+this\s+(?:chat|conversation|thread|session)\b/i,
   /\bfor\s+now\b[^.!?\n]{0,40}\bdon(?:'|’)?t\s+keep\b/i,
 ];
@@ -141,10 +146,34 @@ const CHAT_SCOPE_RES: RegExp[] = [
  * that also carries an unquoted chat-scoped ask (the second direction) still
  * refuses. Only straight/curly double quotes and guillemets delimit: single
  * quotes are apostrophes far too often ("my dog's name…").
+ *
+ * A BARE scope phrase — no just/only — is ordinary speech inside a fact
+ * ("the project we discussed in this chat is called Falcon", 16172 item 2),
+ * so it refuses only in the two LEAK positions, both positional (16177 2b):
+ *   - trailing the message: "remember ZEBRA-4471 for this chat";
+ *   - between the trigger and the value: right after "remember (that)" /
+ *     "save this" ("remember for this chat: ZEBRA-4471"), or anywhere before
+ *     the colon that introduces the value ("remember my code word for this
+ *     chat: ZEBRA-4471").
  */
+const BARE_SCOPE_RE = /\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i;
+const TRAILING_BARE_SCOPE_RE =
+  /\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b[\s,.!?–—-]*$/i;
+const RIGHT_AFTER_TRIGGER_RE =
+  /^\s*(?:that\s+|this\s+|the\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i;
+
 export function asksChatScopedMemory(message: string): boolean {
   const unquoted = String(message ?? "").replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, " ");
-  return CHAT_SCOPE_RES.some((re) => re.test(unquoted));
+  if (CHAT_SCOPE_RES.some((re) => re.test(unquoted))) return true;
+  if (TRAILING_BARE_SCOPE_RE.test(unquoted.trimEnd())) return true;
+  const trigger = findTrigger(unquoted);
+  if (trigger) {
+    const after = unquoted.slice(trigger.end);
+    if (RIGHT_AFTER_TRIGGER_RE.test(after)) return true;
+    const colon = after.search(/[:–—]/);
+    if (colon >= 0 && BARE_SCOPE_RE.test(after.slice(0, colon))) return true;
+  }
+  return false;
 }
 
 // ── Imperative values (16082/16110) ──────────────────────────────────
@@ -223,6 +252,13 @@ function findTrigger(text: string): { index: number; end: number } | null {
   return best;
 }
 
+// An interrogative recall ask — "What code words have I asked you to
+// remember?" The distance cap keeps it near the trigger, so a "what" that
+// belongs to another part of a long message does not turn a save into a
+// question.
+const QUESTION_RECALL_RE =
+  /\b(?:what|which|list)\b[\s\S]{0,80}\bremember\b|\bremember\b[\s\S]{0,80}\b(?:what|which|list)\b/i;
+
 function cleanValue(text: string): string {
   return text
     .replace(/^[\s:,.!?–—-]+/, "")
@@ -250,6 +286,18 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   }
   if (/\bremember\s+(?:that\s+|the\s+)?(?:time|when)\b/i.test(text)) {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.reminisce };
+  }
+  // 16172 item 1 / 16177: an interrogative recall ask ("What code words have
+  // I asked you to remember?") is a question, not a save. The guards above
+  // miss it — no "do you remember" — so the trigger fired on the bare
+  // "remember" with nothing after it, the <3-word check made it an empty
+  // refused save_request, and #751's refusal-only settlement replaced the
+  // model's list with "I didn't save anything there". Rule: a question mark
+  // plus what/which/list within 80 chars of "remember". A save that merely
+  // ends in "?" ("remember that my hourly rate is $85?") carries none of
+  // those words and still saves below.
+  if (text.includes("?") && QUESTION_RECALL_RE.test(text)) {
+    return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
   }
 
   const trigger = findTrigger(text);
