@@ -282,3 +282,42 @@ test("a stale startup read cannot replace a newer confirmed account or its readi
   assert.doesNotMatch($("connect-hint").textContent, /restart BeeZilla/i);
   assert.equal($("inference-status").textContent, "");
 });
+
+test("Connect reports the last engine start, not just the first saved credential", async () => {
+  const main = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
+  const refresh = main.match(/async function refreshManagedAccount\([\s\S]*?\n\}/)[0];
+  const up = { started: true, restarted: false };
+  const back = { started: false, restarted: true };
+  const down = { restarted: false, reason: "private diagnostic" };
+  for (const [first, second, final] of [
+    [up, down, down], [down, back, back], [up, back, back], [down, down, down],
+    [up, null, up], [down, null, down],
+  ]) {
+    const calls = [];
+    const logs = [];
+    const connect = runInNewContext("(" + refresh + ")", {
+      accountBusy: null,
+      logLine: message => logs.push(message),
+      mintManagedCredential: async () => ({ ok: true, search: { ok: !!second } }),
+      settingsHandlers: {
+        async saveInference() { calls.push("inference"); return { saved: {}, ...first }; },
+        async saveManagedSearch() { calls.push("search"); return { saved: {}, ...second }; },
+      },
+    });
+    let reply;
+    const { $ } = await page({}, {
+      get: async () => ok({ inference: account }),
+      connect: async () => ok(reply = await connect({ interactive: true })),
+    });
+    await $("connect-account").click();
+    const hint = $("connect-hint").textContent;
+    assert.deepEqual(calls, second ? ["inference", "search"] : ["inference"]);
+    assert.match(hint, /Connected and saved/);
+    assert.match(hint, final === down ? /Restart BeeZilla/ : /BeeZilla is ready/);
+    assert.doesNotMatch(hint, final === down ? /is ready/ : /Restart BeeZilla/);
+    assert.equal(reply.started, !!final.started);
+    assert.equal(reply.restarted, final.restarted);
+    assert.match(logs.at(-1), final === down ? /runtime not ready/ : /runtime (re)?started/);
+    assert.doesNotMatch(JSON.stringify([reply, logs]), /private diagnostic/);
+  }
+});

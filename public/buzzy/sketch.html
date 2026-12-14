@@ -167,13 +167,18 @@
         document.getElementById(id).disabled = !ready;
       });
     }
-    var saveTimer = null, saving = false, saveAgain = false;
+    var saveTimer = null, saving = false, saveAgain = false, writingVersion = null;
     function autoSave() {
       if (!jobId) return;
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(function () { flushSave(); }, 1200);
+      saveTimer = setTimeout(flushChangedBoard, 1200);
     }
-    var editVersion = 0;
+    var editVersion = 0, acknowledgedVersion = 0;
+    function flushChangedBoard() {
+      // Hiding a view that has not edited its loaded board must not overwrite
+      // work another window has saved. An in-flight save already uses keepalive.
+      if (editVersion !== acknowledgedVersion && editVersion !== writingVersion) flushSave();
+    }
     function showSaveState(message, color, temporary) {
       var el = document.getElementById("savedFlag");
       clearTimeout(el._t);
@@ -194,6 +199,7 @@
       if (saving) { saveAgain = true; return; }
       saving = true;
       var sentVersion = editVersion;
+      writingVersion = sentVersion;
       showSaveState("Saving board…", "var(--bz-text)");
       try {
         var response = await fetch("/api/buzzy/art", {
@@ -204,6 +210,7 @@
         if (!response.ok) throw new Error("Save failed");
         var result = await response.json();
         if (!result || result.ok !== true || result.saved !== true) throw new Error("Save not confirmed");
+        acknowledgedVersion = sentVersion;
         if (saveAgain) return;
         if (sentVersion !== editVersion || draft) showSaveState("Unsaved changes", "var(--bz-yellow)");
         else showSaveState("Saved to project", "var(--bz-good)", true);
@@ -211,11 +218,12 @@
         if (!saveAgain) showSaveState("Not saved. Choose Save to try again.", "var(--bz-bad)");
       } finally {
         saving = false;
+        writingVersion = null;
         if (saveAgain) { saveAgain = false; flushSave(); }
       }
     }
-    window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
-    document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
+    window.addEventListener("pagehide", flushChangedBoard);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) flushChangedBoard(); });
     function applySnapshot(json) {
       var d = JSON.parse(json);
       boardChanged();
@@ -862,6 +870,7 @@
           }
           resize();
           renderImages();
+          acknowledgedVersion = editVersion;
           enableBoard(true);
           showSaveState("", "var(--bz-text)");
         })

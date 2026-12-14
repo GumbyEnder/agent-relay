@@ -141,6 +141,7 @@
       </div>
       <ul class="jobs hidden" id="jobs" aria-label="Scheduled jobs"></ul>
       <div class="note" id="note" role="status"></div>
+      <button type="button" class="btn alt hidden" id="retryJobs">Reload jobs</button>
     </div>
 
     <div class="card hidden" id="signedOut"><div class="acts" style="justify-content:space-between;align-items:center"><span>Sign in to see your Planner.</span><a class="btn" href="/buzzy/landing">Sign in</a></div></div>
@@ -162,6 +163,9 @@
   var WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   var $ = function (id) { return document.getElementById(id); };
   var busy = false;
+  // Soft navigation replaces this card. Never write a late reply into its replacement.
+  var card = $("jobsCard");
+  function current() { return $("jobsCard") === card; }
 
   function call(method, path, body) {
     return fetch(API + path, {
@@ -173,6 +177,7 @@
     }).catch(function () { return { ok: false, error: "BeeZilla couldn't be reached. Try again." }; });
   }
   function say(text, kind) {
+    if (!current()) return;
     var el = $("note");
     el.textContent = text || "";
     el.className = "note" + (kind ? " " + kind : "");
@@ -329,40 +334,66 @@
     });
   }
 
-  function load() {
+  function clearRows() {
+    $("jobs").textContent = "";
+    $("jobs").classList.add("hidden");
+    $("empty").classList.add("hidden");
+    $("retryJobs").classList.add("hidden");
+  }
+
+  function signedOut() {
+    busy = false;
+    clearRows();
+    $("loading").classList.add("hidden");
+    card.classList.add("hidden");
+    $("signedOut").classList.remove("hidden");
+  }
+
+  function load(change) {
+    if (!current()) return;
+    busy = true;
+    clearRows();
     $("loading").classList.remove("hidden");
     return call("GET", "").then(function (d) {
-      if (d.httpStatus === 401) {
+      if (!current()) return;
+      busy = false;
+      if (d.httpStatus === 401) return signedOut();
+      if (d.httpStatus !== 200 || d.ok !== true || !Array.isArray(d.scheduled) ||
+          !d.scheduled.every(function (j) { return j && typeof j.id === "string" && typeof j.enabled === "boolean"; })) {
         $("loading").classList.add("hidden");
-        $("jobsCard").classList.add("hidden");
-        $("signedOut").classList.remove("hidden");
+        say("BeeZilla couldn't check your current jobs. Reload jobs to check their status.", "bad");
+        $("retryJobs").classList.remove("hidden");
         return;
       }
-      if (!d.ok) {
-        $("loading").classList.add("hidden");
-        say(d.error || "The Planner couldn't be loaded. Try again in a moment.", "bad");
-        return;
+      show(d.scheduled);
+      if (!change) return;
+      var latest = d.scheduled.find(function (j) { return j.id === change.id; });
+      if (!latest) {
+        say("That job isn't in the current list.");
+      } else if (!change.confirmed || latest.enabled !== change.enabled) {
+        say("BeeZilla couldn't confirm the change. Check the current status above.", "bad");
+      } else {
+        say(change.enabled ? "It's back on. It needs the local scheduler running at the next scheduled time." : "Paused. It is still here whenever you want it back.", "good");
       }
-      show(Array.isArray(d.scheduled) ? d.scheduled : []);
     });
   }
+  $("retryJobs").addEventListener("click", function () {
+    if (busy) return;
+    say("");
+    load();
+  });
 
   function setEnabled(j, enabled, button) {
     busy = true;
     button.disabled = true;
     say(enabled ? "Turning it back on…" : "Pausing it…");
     call("PATCH", "/" + encodeURIComponent(j.id), { enabled: enabled }).then(function (r) {
-      busy = false;
-      if (!r.ok) {
-        button.disabled = false;
-        say(r.error || "That didn't change. Nothing was lost — try again.", "bad");
-        return;
-      }
-      // A resumed job is next run by its own schedule; the old wording promised a
-      // check that no longer exists (room 14107 §1 nit b — scheduled.ts recomputes
-      // the next run from now on enable).
-      say(enabled ? "It's back on — it runs at its next scheduled time." : "Paused. It is still here whenever you want it back.", "good");
-      load();
+      if (!current()) return;
+      if (r.httpStatus === 401) return signedOut();
+      // A lost reply may still mean the write went through. Re-read, never replay.
+      var confirmed = r.httpStatus === 200 && r.ok === true && r.job &&
+        r.job.id === j.id && r.job.enabled === enabled;
+      return load({ id: j.id, enabled: enabled, confirmed: confirmed });
     });
   }
 
