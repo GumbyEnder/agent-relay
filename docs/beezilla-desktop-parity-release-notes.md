@@ -1,15 +1,18 @@
 # BeeZilla desktop: draft release notes
 
-Not yet released. The current Windows download is 0.3.7.
+Review only. Nothing in this candidate has been deployed or published. It is based on the Windows 0.3.7 prerelease.
 
-- Connect opens BeeZilla, not Dev Boards. The browser can use an email link, and the app confirms a short device code. Password sign-in is still available. Browser pairing is for the current app session and may need to be repeated after quitting.
-- Settings shows which edits still need saving. Connecting an account saves it directly; changing a key no longer wipes unsaved edits in another section.
-- Local Settings buttons use the hosted sharp-corner design and show keyboard focus.
-- Planner lets you see, pause, resume, and delete scheduled jobs on this device. Running those jobs requires a local scheduler. Each result is still a draft for approval.
-- Sketch has a full-screen toggle; Escape leaves full screen.
-- Search my work in Talk now includes documents. You can open the matching version without sending it to the chat model.
+## Changes in the candidate
 
-- Open a local Library document by exact title, ID, or version without sending its contents to the model.
-- Tab to a Library folder and press Enter or Space to open it. Back returns focus to that folder.
+- Connect now opens BeeZilla instead of Dev Boards. The desktop can pair with a browser session using a short device code. Password sign-in is still available. First-time email-only sign-in needs the separate hosted change below. Pairing is for the current app session.
+- Settings shows when there are unsaved edits and when saving finishes. Connecting an account saves that connection directly without discarding other sections' drafts. Buttons use the hosted sharp-corner design, with visible keyboard focus.
+- Planner can list, pause, resume, and delete local scheduled jobs. Resuming skips missed runs. A separate date preview counts weekdays, not holidays, without saving or scheduling anything.
+- Sketch can go full screen. Escape leaves full screen.
+- Talk can find saved local documents and open the exact match without sending the document to the model. Library folders and exact document versions support keyboard navigation. Back returns focus to the item you opened.
+- Orchestrate keeps recent local draft revisions. The read-only history viewer previews a revision's nodes and links. It cannot restore or run a revision. This is not the full hosted workflow editor.
 
-Before publishing: deploy and verify the [hosted email sign-in companion](https://github.com/LockedWater305/agent-relay/commit/de2edc7cd686d25e02c8ad04b4e81cd510b282e9) before releasing the matching desktop flow. Verify a clean Windows installation and an upgrade from 0.3.7, and use the approved publisher trust configuration. Orchestrate is not part of this candidate.
+## Verification and remaining checks
+
+- The functional candidate passed a nonpublishing Linux package build and smoke tests. The history viewer was tested separately with simulated keyboard and interface checks.
+- Windows sign-in, installation, upgrade from 0.3.7, and screen-reader checks still need a native Windows machine. A future release also needs the approved publisher trust configuration.
+- The [one-file hosted sign-in companion](https://github.com/LockedWater305/agent-relay/commit/1b02e48433f0fdf34c1cdc15be57be9b883c47e4) is separate. It is for review only, is not in the desktop package, and has not been deployed or validated with real email sign-in.
