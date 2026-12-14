@@ -9,7 +9,7 @@ const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf
 const html = read("public/buzzy/index.html");
 const route = read("src/lib/buzzy/pages.nitro.ts");
 
-function library() {
+function library(navigator = {}) {
   const jobs = [
     { id: "first", title: "First", companyId: "a" },
     { id: "other", title: "Elsewhere", companyId: "b" },
@@ -45,6 +45,7 @@ function library() {
   const source = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
   const location = { pathname: "/buzzy/library", search: "" };
   runInNewContext(source, {
+    navigator, setTimeout() {},
     document: {
       getElementById: (id) => id === "app" ? app : app.ids?.get(id),
       querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}),
@@ -91,8 +92,8 @@ test("a folder that disappeared while open does not strand focus", () => {
   assert.equal(app.focused?.id, "docsBackJobs");
 });
 
-function versions() {
-  const { app, docs } = library();
+function versions(navigator) {
+  const { app, docs } = library(navigator);
   docs.first = [
     { name: "notes-v10.md", md: "Newer draft", createdAt: 2 },
     { name: "notes-v1.md", md: "Original draft", createdAt: 1 },
@@ -140,4 +141,69 @@ test("Back never restores focus to a previous company's document after a scope c
   app.ids.get("docsBackList").onclick();
   assert.deepEqual(app.folders.map((folder) => folder.id), ["other"]);
   assert.equal(app.focused?.id, "docsBackJobs");
+});
+
+function copyView(clipboard) {
+  const { app } = versions({ clipboard });
+  app.open[1].onclick();
+  const button = app.ids.get("docCopy");
+  button.focus();
+  return {
+    app, button, press: () => button.onclick({ target: button }),
+    status: () => app.ids.get("docCopyStatus")?.textContent || "",
+  };
+}
+
+test("Copy text waits for a confirmed write and announces the result without moving focus", async () => {
+  const writes = [];
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const view = copyView({ writeText(text) { writes.push(text); return pending; } });
+  const operation = view.press();
+  assert.equal(view.status(), "Copying…");
+  assert.match(view.app.markup, /<output id='docCopyStatus' aria-live='polite' aria-atomic='true'>/);
+  assert.equal(view.button.ariaDisabled, "true");
+  view.press();
+  assert.deepEqual(writes, ["Original draft"]);
+  assert.equal(view.app.focused, view.button);
+  finish();
+  await operation;
+  assert.equal(view.status(), "Text copied.");
+  assert.equal(view.button.ariaDisabled, "false");
+  assert.equal(view.app.focused, view.button);
+});
+
+test("missing clipboard and synchronous denial never claim success or expose error text", async () => {
+  for (const clipboard of [undefined, {}, { writeText() { throw Error("private error"); } }]) {
+    const view = copyView(clipboard);
+    await view.press();
+    assert.match(view.status(), /Could not copy.*Download \.md/);
+    assert.doesNotMatch(view.status(), /private error|Original draft|copied/i);
+    assert.equal(view.button.ariaDisabled, "false");
+    assert.equal(view.app.focused, view.button);
+  }
+});
+
+test("a rejected clipboard write leaves Copy text ready for a successful retry", async () => {
+  let attempts = 0;
+  const view = copyView({ async writeText() { if (++attempts === 1) throw Error("private error"); } });
+  await view.press();
+  assert.match(view.status(), /Could not copy/);
+  assert.doesNotMatch(view.status(), /private error/);
+  await view.press();
+  assert.equal(attempts, 2);
+  assert.equal(view.status(), "Text copied.");
+});
+
+test("a late clipboard response cannot change the next document or steal its focus", async () => {
+  let finish;
+  const view = copyView({ writeText: () => new Promise(resolve => { finish = resolve; }) });
+  const operation = view.press();
+  view.app.ids.get("docsBackList").onclick();
+  view.app.open[0].onclick();
+  assert.match(view.app.markup, /Newer draft/);
+  finish();
+  await operation;
+  assert.equal(view.app.focused, view.app.ids.get("docsDocumentTitle"));
+  assert.equal(view.status(), "");
 });
