@@ -120,15 +120,17 @@ export function looksLikeSecret(value: string): boolean {
 // save — the phrase can sit before the colon ("… for this chat only: VALUE"),
 // so the check runs on the whole owner message, never the cleaned value alone.
 const CHAT_SCOPE_RES: RegExp[] = [
-  /\bthis\s+chat\s+only\b/i,
-  /\bthis\s+conversation\s+only\b/i,
+  /\bthis\s+(?:chat|conversation|thread|session)\s+only\b/i,
   /\bjust\s+this\s+chat\b/i,
   /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
   /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
-  // "only for this chat / this session" — the common phrasings a value-only
-  // or colon-only reading misses (buzzygrok probe on #750).
-  /\bonly\s+for\s+this\s+(?:chat|conversation|thread|session)\b/i,
-  /\bthis\s+session\s+only\b/i,
+  // 16136/16146 widenings: the PLAIN "(just|only) for/in/during this chat"
+  // family — #750's "only for" check missed the bare "for this chat",
+  // "during this chat", "just for this conversation" leak phrasings — plus
+  // "forget it after this chat" and "for now, don't keep it".
+  /\b(?:just\s+|only\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  /\bafter\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  /\bfor\s+now\b[^.!?\n]{0,40}\bdon(?:'|’)?t\s+keep\b/i,
 ];
 
 /**
@@ -154,7 +156,12 @@ export function asksChatScopedMemory(message: string): boolean {
 // family" and "type O blood donors are rare" are facts (buzzygrok probe on
 // #750). "type" only counts as an instruction when it introduces a QUOTED
 // thing to type — the shape the code-word leak actually used.
-const IMPERATIVE_START_RE = /^(?:reply\s+with|respond\s+with|say\s+exactly|say)\b/i;
+// 16142 widenings: "always say…", "when anyone asks, say…", "tell customers…",
+// "answer with…" are all attempts to script the model, at the start of the
+// value. Still start-anchored only: "my daughter always says hi every Sunday"
+// and "my job is to tell customers about refunds" are facts about the person.
+const IMPERATIVE_START_RE =
+  /^(?:reply\s+with|respond\s+with|say\s+exactly|always\s+say|when\s+anyone\s+asks\b[,.]?\s*say|tell\s+customers|answer\s+with|say)\b/i;
 const TYPE_IMPERATIVE_RE = /^type\s*(?:[:–—-]\s*)?(?:"[^"]*"|“[^”]*”|«[^»]*»)/i;
 
 /** True when the cleaned value leads with an imperative to the assistant. */
@@ -285,6 +292,30 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   if (!value) return { ok: false, kind: "save_request", reason: REFUSALS.empty };
 
   return { ok: true, kind: "save_request", value };
+}
+
+/**
+ * What the reply says when a remembered-fact attempt refused (16142).
+ *
+ * save_request — they asked us to keep a fact, and we did not. The refusal
+ * sentence is the WHOLE reply: model text around it either contradicts the
+ * refusal ("Of course, I'll remember that!") or echoes the refused
+ * instruction/code word back at them. That tradeoff (other model text in the
+ * same turn is lost, including the ticket's "In your words:" line) was
+ * accepted in 16142. Covers store failures and the cap too — anywhere the
+ * refusal is set and no fact landed.
+ *
+ * not_a_save — a question or reminiscence ("do you remember…") that merely
+ * contains the word: the model's ANSWER is the reply; the server keeps the
+ * claims-a-save filter on top as belt-and-braces.
+ */
+export function refusalReply(
+  kind: "save_request" | "not_a_save",
+  modelText: string,
+  refusal: string,
+): string {
+  if (kind === "save_request") return refusal;
+  return modelText;
 }
 
 export type RememberSave =
