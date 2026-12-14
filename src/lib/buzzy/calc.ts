@@ -319,6 +319,20 @@ export function asksForComparison(message: string): boolean {
   return /\b(?:vs\.?|versus|compare|comparison|which is (?:cheaper|better|best|faster|smarter)|cheaper\b|the difference between|cost difference)\b/i.test(m);
 }
 
+/**
+ * H-10 follow-up (room 16051 §2, ruling 16054 §1): how many numeric amounts the
+ * message itself carries. A comparison whose legs are already IN the person's
+ * words — two or more amounts — has nothing to gain from the web, and the web
+ * round it may spend is what pushed a real turn (sess_58033d4e) to tool_limit.
+ * The same number shape asksForArithmetic counts, so "figures" mean the same
+ * thing on both sides of that decision.
+ */
+export function numericAmountsIn(message: string): number {
+  const m = String(message || "");
+  const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
+  return numbers.length;
+}
+
 /** JSON schema for the calculate tool. */
 export const CALCULATE_TOOL = {
   type: "function",

@@ -93,7 +93,7 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, echoRetryMessages, pendingToolError } from "./chatToolFollowup";
+import { followUpTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
@@ -3314,6 +3314,32 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         "Never do a leg's arithmetic in prose, and never state a figure the calculator did not return.",
     };
   }
+  // H-10 follow-up (room 16051 §2, ruled in 16054): the failed comparison turn
+  // spent round 1 of its 6 on web_search + read_web_page, the leg arithmetic
+  // then serialised one call per round, and the turn died on tool_limit with a
+  // calculate call pending — while every figure was already in the person's
+  // message. On EXACTLY those turns — a comparison (compareLegs) whose message
+  // itself carries the figures (two or more numeric amounts), asks nothing
+  // about the live world (asksTheLiveWorldThisTurn) and names no URL — the
+  // list the loop hands the model from round 1 on is the web-withdrawn one
+  // (followUpTools derives from it too, so no later round offers them). A
+  // comparison that asks the live world ("compare BTC now against gold") or
+  // names a URL keeps its full surface, and every other turn's tool list is
+  // unchanged. The round cap (toolMax) and the 8-call calculator cap stay
+  // exactly as they were.
+  const selfContained = selfContainedComparison(compareLegs, message);
+  const turnTools = selfContained
+    ? (withdrawWebTools(loopTools as Array<{ function?: { name?: string } }>) as unknown[])
+    : loopTools;
+  if (selfContained) {
+    messages[0] = {
+      role: "system",
+      content:
+        String(messages[0]!.content) +
+        "\n\nEVERY FIGURE THIS COMPARISON NEEDS IS IN THE PERSON'S MESSAGE. Do not search or open the web this turn — " +
+        "your first response is the calculate calls.",
+    };
+  }
   // A board's work can reach more than one browser node (make the song, then post it).
   // Live regression after #732 (room 15908, sess_57d0e825): on a comparison ask the
   // model made its leg calls one at a time — six calculate calls over three rounds —
@@ -3456,7 +3482,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (typeof req.onText === "function" && !(loopTools && loopTools.length)) {
+    } else if (typeof req.onText === "function" && !(turnTools && turnTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole
@@ -3486,7 +3512,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       });
       if (bufferedStage) req.onStage?.(bufferedStage);
       try {
-        reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined });
+        reply = await chatCompletionFull(messages, { model: routedModel, tools: turnTools, toolChoice, maxTokens: turnTools ? 4096 : undefined });
       } catch (err) {
         // A model that refuses a tool list must not cost the person their agents. When the only
         // tools on this turn were the asking ones (an ordinary chat turn used to carry none), a request
@@ -4751,8 +4777,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
       carried = followUpMessages.slice(messages.length);
       lastFollowUpMessages = followUpMessages;
-      const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8);
-      reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
+      const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8);
+      reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
       // lands on the turn as it happens.
