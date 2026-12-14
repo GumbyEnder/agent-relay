@@ -1299,6 +1299,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           "<h1 id='docsDocumentTitle' tabindex='-1'>" + escHtml(doc.name) + "</h1>" +
           "<p class='muted'>Updated " + new Date(doc.updatedAt || doc.createdAt).toLocaleString() + "</p>" +
           "<div class='row'><button id='docDl'>Download .md</button><button id='docDlWord' class='secondary'>Download Word</button><button id='docDlPdf' class='secondary'>Download PDF</button><button id='docCopy' class='secondary'>Copy text</button></div>" +
+          "<output id='docCopyStatus' aria-live='polite' aria-atomic='true'></output>" +
           "<div class='docviewer'>" + escHtml(doc.md) + "</div>";
         document.getElementById("docsBackList").onclick = () => showDocument(null);
         document.getElementById("docDl").onclick = () => downloadText(doc.name, doc.md, "text/markdown");
@@ -1315,10 +1316,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           }
         };
         document.getElementById("docDlWord").onclick = () => downloadWord(doc.name, doc.md);
-        document.getElementById("docCopy").onclick = (e) => {
-          navigator.clipboard && navigator.clipboard.writeText(doc.md);
-          e.target.textContent = "Copied";
-          setTimeout(() => { e.target.textContent = "Copy text"; }, 1200);
+        // Keep the button focusable and use this viewer's status, even if the
+        // owner switches documents before the clipboard promise settles.
+        const copy = document.getElementById("docCopy");
+        const copyStatus = document.getElementById("docCopyStatus");
+        copy.onclick = async () => {
+          if (copy.ariaDisabled === "true") return;
+          copy.ariaDisabled = "true";
+          copyStatus.textContent = "Copying…";
+          try {
+            await navigator.clipboard.writeText(doc.md);
+            copyStatus.textContent = "Text copied.";
+          } catch {
+            copyStatus.textContent = "Could not copy the text. Try again or choose Download .md.";
+          } finally {
+            copy.ariaDisabled = "false";
+          }
         };
         return;
       }
