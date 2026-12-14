@@ -1157,20 +1157,25 @@ export default defineEventHandler(async (event) => {
     // so the client runs one post-processing path for both.
     if (voice) {
       const encoder = new TextEncoder();
+      const readout = new AbortController();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
+          let audioSent = false;
           const send = (event: string, data: unknown) => {
             if (closed) return;
             try {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+              if (event === "audio") audioSent = true;
             } catch {
               closed = true;
+              readout.abort();
             }
           };
           try {
             const result = await runTurn({
               speech: {
+                signal: readout.signal,
                 onText: (t) => send("text", { t }),
                 onAudio: (b64, format) => send("audio", { b64, format }),
               },
@@ -1191,7 +1196,7 @@ export default defineEventHandler(async (event) => {
                 llmMs: result.timings.llmMs,
                 honchoMs: result.timings.honchoMs,
                 replyChars: result.reply?.length ?? 0,
-                spoken: true,
+                spoken: audioSent && !readout.signal.aborted && !result.voiceIncomplete,
               });
             }
           } catch (err) {
@@ -1206,6 +1211,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         },
+        cancel() { readout.abort(); },
       });
       return new Response(stream, {
         status: 200,

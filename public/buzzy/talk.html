@@ -1238,6 +1238,7 @@
   0%, 100% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.35); }
   50% { box-shadow: 0 0 0 6px rgba(255, 193, 7, 0); }
 }
+#voiceReadoutNotice:not(:empty) { margin-top: 0.5rem; font-size: 1rem; line-height: 1.5; }
 .voice-status {
   margin: 0.4rem 0 0;
   font-size: 0.76rem;
@@ -1390,6 +1391,7 @@
               <button id="chatSend" disabled>Send</button>
             </div>
             <p id="voiceStatus" class="voice-status hidden" role="status"></p>
+            <div id="voiceReadoutNotice" role="status" aria-live="polite" aria-atomic="true"></div>
             <div id="ctxMeter" class="ctx-meter hidden" aria-live="polite">
               <div class="ctx-bar"><span id="ctxFill"></span></div>
               <span id="ctxText" class="ctx-text">Context 0%</span>
@@ -3018,6 +3020,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // runtime answers {ok:true,text,model:"openai/gpt-audio-mini"} in ~1.9 s.
       asr: window.beezilla ? "recorder" : "sr",
       // Playback + lip-sync
+      playbackEpoch: 0,
       ctx: null, gain: null, analyser: null, nextTime: 0, active: 0, raf: 0,
       // Timings
       lastSpeechEnd: 0, metrics: [],
@@ -3140,7 +3143,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       for (var i = 0; i < samples; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
       var src = ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(voice.gain);
+      var output = voice.gain;
+      src.connect(output);
       var startAt = Math.max(ctx.currentTime + 0.05, voice.nextTime);
       src.start(startAt);
       voice.nextTime = startAt + buf.duration;
@@ -3152,9 +3156,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       startLevelLoop();
       src.onended = function () {
+        if (output !== voice.gain) return; // disconnected audio cannot end a later reply
         voice.active = Math.max(0, voice.active - 1);
         if (!voice.active && !voice.sending) finishSpeaking();
       };
+      return true;
     }
 
     function finishSpeaking() {
@@ -3217,6 +3223,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function stopSpeaking() {
+      // Also suppress later chunks from the same reply, without losing its text.
+      voice.playbackEpoch++;
+      var notice = document.getElementById("voiceReadoutNotice");
+      if (notice) notice.textContent = "";
       // Cut real audio (not just the browser's speech queue).
       voice.active = 0;
       voice.nextTime = 0;
@@ -3785,13 +3795,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      *   done  → the same ChatResponse the text lane returns
      *   error → surfaces the failure instead of hanging on a dead stream
      */
-    function streamVoiceTurn(sendBody, metrics, sendStarted) {
+    function streamVoiceTurn(sendBody, metrics, sendStarted, epoch) {
       var liveBubble = null;
       var liveText = "";
+      var conversation = chatState.messages;
+      var notice = document.getElementById("voiceReadoutNotice");
+      var playbackBlocked = false;
+      function current() { return conversation === chatState.messages; }
+      function audible() { return current() && epoch === voice.playbackEpoch && (voice.mic || voice.replies); }
+      // Keep the two-minute silence limit, not a two-minute limit on a
+      // healthy stream. A hard deadline still bounds a never-ending reply.
+      var clock = new AbortController();
+      var deadline = performance.now() + 12 * 60 * 1000;
+      var activeAt = performance.now();
+      var timer;
+      function watch() {
+        var remaining = Math.min(deadline, activeAt + 120000) - performance.now();
+        if (remaining <= 0) clock.abort(new DOMException("Voice turn timed out", "TimeoutError"));
+        else timer = setTimeout(watch, remaining);
+      }
+      watch();
       return fetch(CHAT_BASE, {
         method: "POST",
         credentials: "same-origin",
-        signal: AbortSignal.timeout(120000),
+        signal: clock.signal,
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify(Object.assign({}, sendBody, { voice: true })),
       }).then(function (res) {
@@ -3814,7 +3841,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (!dataLines.length) return;
           var payload;
           try { payload = JSON.parse(dataLines.join("\n")); } catch (_) { return; }
+          if (ev === "text" || ev === "audio") activeAt = performance.now();
           if (ev === "text") {
+            if (!current()) return;
             if (metrics.ttftMs == null) metrics.ttftMs = Math.round(performance.now() - sendStarted);
             liveText += payload.t || "";
             if (!liveBubble) {
@@ -3825,11 +3854,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "audio") {
+            if (!audible()) return;
+            if (!playPcm(payload.b64)) { playbackBlocked = true; return; }
             if (metrics.ttfaMs == null) {
               metrics.ttfaMs = Math.round(performance.now() - sendStarted);
               metrics.spoken = true;
             }
-            playPcm(payload.b64);
           } else if (ev === "done") {
             finalData = payload;
           } else if (ev === "error") {
@@ -3840,8 +3870,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         function pump() {
           return reader.read().then(function (r) {
             if (r.done) {
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
               if (!finalData) throw new Error("The voice turn ended without a reply.");
+              if (notice && audible() && finalData.ok && (finalData.voiceIncomplete || playbackBlocked)) {
+                notice.textContent = "Voice could not finish reading. The full reply is in the chat.";
+              }
               return finalData;
             }
             buf += dec.decode(r.value, { stream: true });
@@ -3855,6 +3887,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           });
         }
         return pump();
+      }).finally(function () {
+        clearTimeout(timer);
+        if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
 
@@ -4090,6 +4125,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function resetDraftGate() {
+      var readout = document.getElementById("voiceReadoutNotice");
+      if (readout) readout.textContent = "";
       chatState.draftReady = false;
       chatState.draftText = "";
       chatState.draftVersion = 1;
@@ -5128,6 +5165,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // so the avatar starts talking on the first audio chunk instead of
         // after the whole reply is buffered.
         const useVoiceLane = (voice.mic || voice.replies) && typeof ReadableStream !== "undefined";
+        const originMessages = chatState.messages;
+        const playbackEpoch = voice.playbackEpoch;
+        const readoutNotice = document.getElementById("voiceReadoutNotice");
+        if (readoutNotice) readoutNotice.textContent = "";
+        if (useVoiceLane) voice.sending = true;
         const sendStarted = performance.now();
         const metrics = {
           at: new Date().toLocaleTimeString(),
@@ -5147,7 +5189,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         const sendTurn = async function () {
           if (useVoiceLane) {
-            return streamVoiceTurn(sendBody, metrics, sendStarted);
+            return streamVoiceTurn(sendBody, metrics, sendStarted, playbackEpoch);
           }
           if (typeof ReadableStream !== "undefined") {
             const out = await streamTextTurn(sendBody, metrics, sendStarted);
@@ -5166,6 +5208,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         };
 
         let data = await sendTurn();
+        if (useVoiceLane && originMessages !== chatState.messages) return;
 
         // A managed token is good for 15 minutes. The desktop shell can mint a new
         // one from the cloud session it already holds, so an expiry mid-session is
@@ -5179,12 +5222,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (window.beezilla.app && window.beezilla.app.log) {
               window.beezilla.app.log("managed token re-minted after expiry (expires " + (mintedData.expiresAt || "unknown") + ")");
             }
+            if (useVoiceLane && originMessages !== chatState.messages) return;
             data = await sendTurn();
           } else if (mintedData && mintedData.needsSignIn) {
             await window.beezilla.account.signin();
           }
         }
 
+        if (useVoiceLane && originMessages !== chatState.messages) return;
         if (!data.ok) {
           setChatMascot("18-unimpressed");
           // FIX #5: show error and disable input if signed out
@@ -5268,7 +5313,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // fallback speaker, and only if no audio came back at all.
         // One voice only. Audio played -> done. No audio -> say so, never swap
         // the browser's speech engine in mid-conversation.
-        if (!metrics.spoken && (voice.mic || voice.replies)) maybeSpeak(data);
+        if (!metrics.spoken && !data.voiceIncomplete && playbackEpoch === voice.playbackEpoch && (voice.mic || voice.replies)) maybeSpeak(data);
 
       } catch (err) {
         setChatMascot("18-unimpressed");
@@ -5279,10 +5324,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         document.getElementById("chatError").classList.remove("hidden");
       } finally {
         voice.sending = false;
-        // A spoken turn ended without a reply: go back to listening.
-        if (voice.mic && !voice.speaking) setTimeout(function () {
+        // The last buffer may already have drained while waiting for done.
+        if (voice.speaking && !voice.active) finishSpeaking();
+        else if (voice.mic && !voice.speaking) setTimeout(function () {
           if (voice.mic && !voice.speaking && !voice.sending && !voice.rec) startListening();
         }, 600);
+        if (!voice.speaking) paintVoice();
         // Only re-enable if not signed out
         if (chatState._signedOut) {
           input.disabled = true;

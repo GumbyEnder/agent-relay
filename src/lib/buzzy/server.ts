@@ -45,6 +45,7 @@ import { DbMemory } from "./memory";
 import { materializeDraft, documentIdForJob } from "./documents";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { readAloud } from "./voiceReadout";
 import { offeredTools, refusalFor, policyFor, withToolBudget, clampResult } from "./toolRegistry";
 import { generateMusic, musicConfigured, storeAudio } from "./music";
 import { webSearch } from "./search";
@@ -264,6 +265,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** The visible reply is intact but its audio readback could not be confirmed complete. */
+  voiceIncomplete?: boolean;
   ok: boolean;
   reply: string;
   slots?: Record<string, string>;
@@ -1115,39 +1118,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   const cleanReply = guardedReply;
 
-  // ── Same voice, always ──────────────────────────────────────────────
-  // Turns that need tools or produce a deliverable run on the text lane, which
-  // has no audio. The client used to fall back to the browser's speech engine,
-  // so the owner heard a different (robotic) voice mid-conversation. Read the
-  // settled reply through the audio model instead, so the voice never changes.
-  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
-    try {
-      const spokenText = draftGateOpen
-        ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
-        : cleanReply.slice(0, 900);
-      await voiceCompletion(
-        [
-          {
-            role: "system",
-            content:
-              "You are a reader, not an assistant. Say the last assistant message aloud, word for word, " +
-              "in your normal speaking voice. Never answer it, never add or remove words.",
-          },
-          { role: "assistant", content: spokenText },
-          { role: "user", content: "Now say that message aloud, exactly as written." },
-        ],
-        { maxTokens: 320 },
-        // AUDIO ONLY: this readout must not emit text deltas, or the spoken
-        // words leak into the visible transcript before the real reply lands.
-        { onAudio: req.speech.onAudio },
-      );
-      spokeThisTurn = true;
-    } catch (err) {
-      // The client still has its own fallback; never fail the turn over audio.
-      console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    }
-  }
-
   if (leaksJargon(sanitizedReply)) {
     // Simple jargon replacement as a fallback
     const fixed = sanitizedReply
@@ -1481,6 +1451,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
       };
     }
+  }
+
+  // Read only the final answer: picture and audio guards above can replace
+  // cleanReply. Never add a save claim, document, prior draft or slot values.
+  // Realtime generation already streamed once and must not be replayed.
+  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && response.reply.trim()) {
+    req.speech.onText?.(response.reply);
+    const complete = await readAloud(req.speech, response.reply, voiceCompletion, req.voiceName);
+    if (!complete && !req.speech.signal?.aborted) response.voiceIncomplete = true;
+    if (response.timings) response.timings.totalMs = Date.now() - turnStart;
   }
 
   return response;
