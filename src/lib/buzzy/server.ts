@@ -101,6 +101,7 @@ import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } fr
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
 import { markJobStarted } from "./jobLifecycle";
+import { resolveJobTitle } from "./jobTitle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -6051,16 +6052,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // whatever this turn's message happened to say ("Make the actual Word
     // document of the AC letter now, as a downloadable file."). The owner can
     // still rename it with PATCH /api/buzzy/jobs/:id.
-    const baseTitle =
-      renderedDocTitle && renderedDocTitle.trim()
-        ? renderedDocTitle
-        : previousTitle
-          ? previousTitle
-          : slotValues.end_goal && slotValues.end_goal !== "skipped"
-            ? slotValues.end_goal
-            : slotValues.challenge && slotValues.challenge !== "skipped"
-              ? slotValues.challenge
-              : message;
+    //
+    // The opening goal comes before the slots. `end_goal` and `challenge` are
+    // rewritten by every later turn, so a work item created on the draft turn was
+    // named after the last interview answer — measured 2026-12-14 on 42d46876,
+    // walking the five-step journey, the item was called "What would make you
+    // incredibly satisfied" while the person had opened with their goal. The
+    // conversation's first substantive owner turn is what the job is for;
+    // jobTitle.ts states the whole order and the single-message case it leaves
+    // exactly as it was.
+    const baseTitle = resolveJobTitle({
+      renderedDocTitle,
+      previousTitle,
+      history,
+      message,
+      endGoal: slotValues.end_goal,
+      challenge: slotValues.challenge,
+    });
     // Review (room 15364), now room 15403: the SAME hoisted calTurnNoDraft that
     // kept the panel shut above drives the job-save rule here — a calendar turn
     // merges an empty patch (the || below changes nothing) and rides the
