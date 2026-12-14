@@ -45,6 +45,14 @@
     .hint { font-size:0.75rem; color:#7A7A7A; }
     .ok { color:#67D99B; } .bad { color:#FF8A80; }
     .row { display:flex; gap:0.4rem; }
+    .history-trigger, #workflowHistory :is(button,select) { font-size:1rem; border:1px solid var(--bz-silver); border-radius:0; }
+    .history-trigger { width:100%; margin:0.25rem 0 1rem; padding-inline:0.3rem; }
+    .history-trigger:focus-visible, #workflowHistory :focus-visible { outline:3px solid var(--bz-yellow); outline-offset:3px; }
+    #workflowHistory { width:min(36rem,92vw); max-height:90vh; overflow:auto; overflow-wrap:anywhere; background:var(--bz-panel); color:#fff; border:1px solid var(--bz-silver); padding:1.25rem; }
+    #workflowHistory::backdrop { background:rgba(0,0,0,0.75); }
+    #workflowHistory h2 { margin-top:0; font-size:1.25rem; }
+    #workflowHistory label { font:inherit; color:inherit; text-transform:none; letter-spacing:normal; }
+    #historyStatus { color:var(--bz-yellow); }
   </style>
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -127,6 +135,18 @@
         <div id="inspectorBody"><span class="hint">Select a node.</span></div>
       </div>
     </div>
+
+    <dialog id="workflowHistory" aria-labelledby="historyTitle" aria-describedby="historyHelp">
+      <h2 id="historyTitle">Saved versions</h2>
+      <p id="historyHelp">Read only. Your open draft stays unchanged.</p>
+      <button id="historyClose" type="button">Close</button>
+      <p id="historyStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div id="historyChoices" hidden>
+        <label for="historySelect">Saved version</label>
+        <select id="historySelect"></select>
+      </div>
+      <section id="historyPreview" aria-label="Version preview" tabindex="0" hidden></section>
+    </dialog>
   </main>
 
   <script>
@@ -467,5 +487,6 @@
     draw();
   })();
   </script>
+  <script src="/buzzy/graph-history.js"></script>
 </body>
 </html>
