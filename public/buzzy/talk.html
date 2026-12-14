@@ -5015,18 +5015,32 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
     }
 
+    // Recent work follows the selected company. Explicit searches are account-wide.
+    var latestRecentRead = null;
+    if (window.BZCompanies) BZCompanies.onChange(function () {
+      if (!latestRecentRead || rwSearchQuery) return;
+      if (latestRecentRead.waiting || latestRecentRead.company !== activeCompanyId()) showRecentWork();
+    });
+
     function showRecentWork() {
       var co = activeCompanyId();
       if (rwSearchQuery) { renderWorkSearch(rwSearchQuery); return; }
       var container = document.getElementById("recentBelow");
       if (!container) return;
       container.innerHTML = '<p class="muted" style="padding:0.5rem 0">Loading your recent work…</p>';
+      // Talk starts before the company tabs restore their selection. Avoid
+      // requesting an unfiltered list until we know there is no company.
+      var read = { company: co, waiting: window.BZCompanies && !BZCompanies.ready() };
+      latestRecentRead = read;
+      if (read.waiting) return;
       var jobsP = fetch("/api/buzzy/jobs" + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       var sessP = fetch(SESSIONS_BASE + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       Promise.all([jobsP, sessP]).then(function (res) {
-        if (rwSearchQuery) return; // a search started while the recent list loaded
+        // Compare the read itself: a quick A → B → A can finish out of order.
+        if (rwSearchQuery || latestRecentRead !== read) return;
+        if (co !== activeCompanyId()) { showRecentWork(); return; }
         var jobs = (res[0] && res[0].jobs) || [];
         var sessions = (res[1] && res[1].sessions) || [];
         var items = [];
