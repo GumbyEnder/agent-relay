@@ -309,19 +309,32 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   if (text.includes("?") && QUESTION_RECALL_RE.test(text)) {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
   }
-  // The after-trigger arm of 16193, corrected in 16199: a what/which clause
-  // is a recall ask when NOTHING follows the copula or separator — the clause
-  // ends at the "?" or at the end ("Remember what my dog's name is?"). 16193
-  // tested for the copula itself, so a recall question ending in "is" fell
-  // through and stored its own text as a fact. A value after the copula or
-  // after a colon/comma/equals separator ("... is Lavazza?", "..., Lavazza?")
-  // is an assertion and saves below.
+  // The after-trigger arm of 16193, corrected in 16199 then 16209: a
+  // what/which clause is a recall ask unless a VALUE follows. Three shapes
+  // stay questions (16209 items 1 and 2):
+  //  - an inverted copula right after the interrogative ("what IS my dog's
+  //    name?") — the words after it are the thing asked about, not a value;
+  //  - nothing after the copula or separator — the clause ends at the "?"
+  //    ("Remember what my dog's name is?");
+  //  - a comma + trailing politeness tag ("..., please?", "..., again?")
+  //    is not a value. A real value still saves: after the copula
+  //    ("... is Lavazza?"), after a colon/equals ("... = a red bike?") or
+  //    a comma with content ("..., Lavazza?").
   const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
   if (clause && /^\s*(?:what|which)\b/i.test(clause[1])) {
     const body = clause[1].replace(/\s*\?\s*$/, "");
+    // A trailing politeness tag after a comma is not a value (16209 item 1).
+    const withoutTag = body.replace(
+      /\s*,\s*(?:please|again|exactly|ok(?:ay)?|thanks?|thank you|will you|would you|right|huh|yeah|yes|no)\b[\s.!?]*$/i,
+      "",
+    );
+    // 16209 item 2: copula DIRECTLY after what/which is the inverted
+    // question form. A value there follows the copula later in the clause
+    // ("what I want for dinner is pasta"), not immediately after it.
+    const inverted = /^\s*(?:what|which)\s+(?:is|are|was)\b/i.test(withoutTag);
     const hasValue =
-      /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(body) ||
-      /[:=,]\s*\S[\s\S]*$/.test(body);
+      /[:=,]\s*\S[\s\S]*$/.test(withoutTag) ||
+      (!inverted && /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(withoutTag));
     if (!hasValue) {
       return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
     }

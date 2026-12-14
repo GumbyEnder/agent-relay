@@ -330,6 +330,42 @@ for (const message of separatorSaves.map((m) => m.replace(/\?$/, ""))) {
   ok(`separator save without ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
 }
 
+// 16209 item 1: a comma + trailing politeness tag is not a value, so these
+// recall questions stay not_a_save (three regressed at 8b4eeb12 when every
+// comma became a separator). "remember which coffee I like, Lavazza?" keeps
+// saving — Lavazza is content, not a tag (pinned in separatorSaves above).
+const recallQuestions4 = [
+  "Remember what I asked you to keep, please?",
+  "remember what I said, exactly?",
+  "Remember what we agreed on yesterday, ok?",
+  "Remember what my dog's name is, again?",
+];
+for (const message of recallQuestions4) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with trailing tag is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with trailing tag keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16209 item 2: when is/are/was comes DIRECTLY after what/which the clause is
+// the inverted question form — the words after the copula are the thing asked
+// about, not a value.
+const recallQuestions5 = [
+  "remember what is my dog's name?",
+  "remember, what is my dog's name?",
+  "remember what are my code words?",
+  "Remember what was the launch date?",
+  "remember which is my favorite?",
+];
+for (const message of recallQuestions5) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with inverted copula is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with inverted copula keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
 // 16193 HOLD: a save that happens to end in "?" still saves, even when its
 // fact contains what/which/list. The recall guard must not swallow it.
 const savesEndingInQuestionMark = [
