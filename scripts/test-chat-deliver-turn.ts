@@ -78,11 +78,32 @@ function main() {
   // ── 1c. door a: the server wiring ─────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
   const wiring = (serverSrc.match(/if \(\s*step\.kind === "go"[\s\S]{0,900}?\)\s*\{[\s\S]{0,200}requestedDraft = true;/) ?? [""])[0];
-  check("the go turn consults the conversation's words", /conversationAsksForWrittenMessage\(/.test(wiring), wiring.slice(0, 160));
-  check("the corpus is OWNER turns only", /history\.filter\(\(h\) => h\.role === "user"\)/.test(wiring), wiring.slice(0, 200));
+  // C-04 follow-up: the corpus moved into the writtenAsk gate just above the
+  // if-block, so the owner-turns assertion reads the gate, not the if-block.
+  const gateBlock = (serverSrc.match(/const writtenAsk =[\s\S]{0,900}?requestedDraft = true;/) ?? [""])[0];
+  check("the go turn consults the conversation's words (via the gate)", /conversationAsksForWrittenMessage\(|writtenAsk/.test(wiring), wiring.slice(0, 160));
+  check("the corpus is OWNER turns only", /history\.filter\(\(h\) => h\.role === "user"\)/.test(gateBlock), gateBlock.slice(0, 300));
   check("an already-requested turn is untouched", /!requestedDraft/.test(wiring), wiring.slice(0, 200));
   check("a schedule ask keeps its own door (no double gate)", /!scheduleJobAsk/.test(wiring), wiring.slice(0, 200));
   check("the conversation rule is NOT producesDeliverable or a size change", /goMakesSomething = step\.kind === "go" && assessment\.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;/.test(serverSrc), "goMakesSomething changed");
+
+  // ── 1d. C-04 follow-up (defect 1, room 16043): the rule arms only the
+  //        DELIVERING turn — an ordinary question in a chat that already
+  //        holds a delivered draft must not re-arm the gate from history. ──
+  // The gate, exactly as wired in server.ts: with a draft on file only the
+  // CURRENT turn's words arm the rule; with none, the conversation's words
+  // (this turn + earlier owner turns) still decide.
+  const armsOn = (turnMessage: string, draftOnFile: boolean, earlierOwnerTurns: string[]) =>
+    draftOnFile
+      ? conversationAsks(turnMessage)
+      : conversationAsks([turnMessage, ...earlierOwnerTurns].join("\n"));
+  check("the wiring narrows on hasExistingDraft", /const writtenAsk = hasExistingDraft\s*\?\s*conversationAsksForWrittenMessage\(message\)/.test(serverSrc), "the hasExistingDraft narrowing is missing");
+  check("the wiring keeps the owner-turns history scan for a chat with no draft on file", /: conversationAsksForWrittenMessage\(\s*\[message, \.\.\.history\.filter\(\(h\) => h\.role === "user"\)\.map\(\(h\) => h\.content\)\]\.join\("\\n"\),\s*\)/.test(serverSrc), "the history scan is gone");
+  check("the go rule consumes the gate (not a second scan of its own)", /!scheduleJobAsk &&\s*writtenAsk\s*\)/.test(serverSrc), "the go rule does not read writtenAsk");
+  check("ordinary question after a delivered draft does not arm (the repro)", !armsOn("what is a fence quote?", true, [REPRO]), "armed");
+  check("the second genuine written ask after a delivered draft still arms", armsOn("now write a late notice for the same invoice", true, [REPRO]), "not armed");
+  check("no draft on file: the ask in history still arms (the C-04 repro)", armsOn("Just go for it", false, [REPRO]), "not armed");
+  check("no draft on file: no written ask anywhere does not arm", !armsOn("Just go for it", false, ["where is my order"]), "armed");
 
   // ── 2. door b: routing ─────────────────────────────────────────────────
   check("the repro (need to send) is not a schedule ask", !schedule.asksToManageSchedule(REPRO), "returned true");
