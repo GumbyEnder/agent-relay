@@ -235,6 +235,45 @@ ok("a making verb buried in the fact leaks no work into the remainder",
   !REMAINDER_WORK_ASK?.test("remember that I plan to make a payment plan".replace(REMEMBER_CLAUSE_RE!, "")),
   "the fact clause leaked into the remainder test");
 
+// ── 16345 (review of #755): unpunctuated compounds keep the work ask ────
+// The clause strip ended only at , . ! ?, so a compound joined without
+// punctuation ("…Rex and go ahead and draft a card for her") kept the whole
+// message inside the clause, the remainder tested empty, and the real work
+// ask was eaten as a gesture. The strip must end at the go-ahead joins
+// (and/then/;/&/and no joiner) — the phrase itself stays in the remainder,
+// so the making verb after it still names work.
+const UNPUNCTUATED_WORK = [
+  "remember my dog is Rex and go ahead and draft a card for her",
+  "remember my dog is Rex then go ahead and draft a card for her",
+  "remember my dog is Rex; go ahead and draft a card for her",
+  "remember my dog is Rex & go ahead and draft a card for her",
+  "remember my dog is Rex go ahead and draft a card for her",
+];
+for (const msg of UNPUNCTUATED_WORK) {
+  ok(`unpunctuated compound is a remember save: ${msg}`,
+    Boolean(extractRememberedFact(msg)?.ok), "not a save attempt");
+  ok(`unpunctuated compound fires the isDraftRequest arm: ${msg}`,
+    isDraftRequest(msg) && !isExecuteCommand(msg), "the gate arm missed the compound");
+  ok(`the go-ahead join ends the clause, the remainder names work: ${msg}`,
+    REMAINDER_WORK_ASK?.test(msg.replace(REMEMBER_CLAUSE_RE!, "")), "the work ask was eaten by the clause strip");
+}
+// The belt to the same fix: a bare go-ahead joined without punctuation and
+// with NO work after it stays a gesture — memory-only, no Library draft.
+const UNPUNCTUATED_GESTURE = [
+  "remember my dog is Rex and go ahead",
+  "remember my dog is Rex then go ahead",
+  "remember my dog is Rex; go ahead",
+  "remember my dog is Rex go ahead",
+];
+for (const msg of UNPUNCTUATED_GESTURE) {
+  ok(`unpunctuated bare gesture names no work: ${msg}`,
+    !REMAINDER_WORK_ASK?.test(msg.replace(REMEMBER_CLAUSE_RE!, "")), "the remainder test fired on a gesture");
+  const step = nextStep(null, stepInput(msg)).step;
+  const how = howOf(step as { kind: string; how?: string });
+  ok(`unpunctuated bare gesture stays memory-only on a fresh chat: ${msg}`,
+    how === null || how === "fresh", `step was ${step.kind}${how ? `/${how}` : ""}`);
+}
+
 // ── 16326 extra pins ──────────────────────────────────────────────────────
 // (1) a PLAIN remember save opens no Library work on a fresh chat AND with
 // a draft job in progress: the arm needs isDraftRequest evidence, a plain

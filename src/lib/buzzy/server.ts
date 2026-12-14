@@ -1465,7 +1465,19 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // predicate's business: that turn's go step comes back non-fresh, and the
   // go-exclusion on the clear and the belt below is what keeps its delivery
   // alive — never this arm.
-  const REMEMBER_CLAUSE_RE = /^\s*remember\b[^,.!?]*/i;
+  // 16345 (review of #755): the clause strip must ALSO end at a go-ahead
+  // join, not only at punctuation. "remember my dog is Rex and go ahead and
+  // draft a card for her" (same with "then go ahead", "; go ahead",
+  // "& go ahead", and no joiner at all) has no , . ! ? anywhere, so the
+  // greedy clause ran to the end of the message, the remainder tested
+  // empty, and the real work ask was eaten as a gesture. The lookahead is
+  // zero-width: the "go ahead" itself stays in the remainder, so the making
+  // verb after it still names work. A go-ahead buried INSIDE a remembered
+  // fact ("remember that I said go ahead and make the payment plan") now
+  // also ends the clause — the remainder names work there, the gate opens,
+  // which is main's pre-#755 behaviour and the honest failure direction:
+  // when in doubt, make the work; never eat the ask.
+  const REMEMBER_CLAUSE_RE = /^\s*remember\b[^,.!?]*?(?=\s*(?:[,;&]\s*|\b(?:and|then)\s+)?go ahead\b|[,.!?]|$)/i;
   const REMAINDER_WORK_ASK =
     /\b(?:writ\w*|draft\w*|compos\w*|creat\w*|mak\w*|produc\w*|build\w*|generat\w*|design\w*|draw\w*|paint\w*|record\w*|finaliz\w*|finalis\w*|outlin\w*|sketch\w*|assembl\w*|prepar\w*|put together|put in writing)\b[^.\n]{0,60}\b(?:letters?|emails?|essays?|poems?|stories?|articles?|proposals?|plans?|summaries?|checklists?|scripts?|infographics?|one-pagers?|reminders?|notices?|songs?|tracks?|music|jingles?|scores?|beats?|soundtracks?|instrumentals?|cards?|invoices?|quotes?|documents?|docs?|files?|reports?|posters?|flyers?|banners?|menus?|resumes?|cvs?|bios?|profiles?|pages?|sites?|websites?|apps?|boards?|briefs?|notes?|messages?|lists?|contracts?|receipts?|announcements?|invitations?|invites?|captions?|descriptions?)\b/i;
   const goAheadGesture =
