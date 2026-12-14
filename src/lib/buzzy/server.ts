@@ -1414,6 +1414,51 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const rememberedSection = rememberedPromptSection(
     await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS),
   );
+  // ── Brief 1 (room 16257, condition 2): the independent-deliverable arms ──
+  // A turn that asks to remember a fact can ALSO ask for a deliverable
+  // ("remember that I'm vegetarian, and also draft me a payment reminder for
+  // invoice 1042"). That message matches NEITHER isFileRequest NOR
+  // isExplicitDocumentRequest — it matches the draft-noun arm of
+  // isDraftRequest (intent.ts) — so the exception below is wider than the
+  // file/explicit pair: the draft-noun arm, the song arm, "draft it"/"write it
+  // up", a file/explicit-document ask, and a pressed button (req.execute)
+  // all count as an independent deliverable ask — and so does ANY message
+  // where isDraftRequest itself fires (room 16272: "go ahead and draft a
+  // card for her", "finalize the invoice", "whenever you're ready write
+  // the notice" open the gate via isDraftRequest arms the copies above do
+  // not cover) — EXCEPT when the reason it fires is an execute command:
+  // isExecuteCommand(message) true means the match may be the "i told you"
+  // narration inside a fact ("I told you during this session"), the very
+  // false positive this fix exists to kill. isExecuteCommand itself stays
+  // untouched (it is the mid-interview go-ahead and load-bearing
+  // elsewhere). These mirror the arms of
+  // isDraftRequest on purpose; if an arm changes there, it changes here too —
+  // with ONE deliberate widening: the draft-noun arm in isDraftRequest is
+  // anchored to a sentence start ((?:^|[.!?]\s*)), so the compound control
+  // "remember that I'm vegetarian, and also draft me a payment reminder" does
+  // NOT match it (probe-verified: isDraftRequest === false on that message)
+  // even though it is a real deliverable ask. The copy below also allows the
+  // verb at a comma-clause start (", and also draft…"), so the compound
+  // control keeps the gate open; a verb buried mid-clause ("remember that I
+  // plan to make a payment plan") still does not count.
+  const DRAFT_NOUN_ASK =
+    /(?:^|[.!?]\s*|,\s*(?:and|also|but|then|plus|while)\s+(?:also\s+)?)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|reminders?|notices?)\b/i;
+  const SONG_ASK = /\b(?:make|create|generate|produce|compose|write|build)\b[^.\n]{0,40}\b(?:song|track|music|jingle|score|beat|soundtrack|instrumental)\b/i;
+  const DRAFT_IT_ASK = /\b(?:write it up|draft it)\b/i;
+  const independentDeliverableAsk =
+    wantsLibraryFile ||
+    req.execute === true ||
+    isExplicitDocumentRequest(message) ||
+    DRAFT_NOUN_ASK.test(message) ||
+    SONG_ASK.test(message) ||
+    DRAFT_IT_ASK.test(message) ||
+    // room 16272: isDraftRequest arms not covered by the copies above are
+    // still real deliverable asks — unless isExecuteCommand is the match.
+    (isDraftRequest(message) && !isExecuteCommand(message));
+  // Brief 1 (room 16249/16257): a turn whose only ask was a remember save
+  // (attempted, whether it saved or was refused) and that carries no
+  // independent deliverable ask is a memory-only turn.
+  const memoryOnlySaveAsk = Boolean(rememberAttempt) && !independentDeliverableAsk;
 
   // ── Build system prompt ────────────────────────────────────────────
   const factsText = await memory.get_facts();
@@ -1877,6 +1922,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   ) {
     requestedDraft = true;
   }
+  // ── Brief 1 (room 16257, condition 1): the memory-only clear ─────────
+  // This sits deliberately AFTER every assignment above. "I told you during
+  // this session" is an execute command, so the step can be "go" — the goHow
+  // line above re-arms requestedDraft on every non-fresh go, and the C-04
+  // written ask above can re-arm it again — so a clear placed at the remember
+  // pre-pass alone is overwritten before the turn is half over. The live bug
+  // (room 16249: jobs job_mxnhy01e / job_mxni647j / job_mxni6ozg): a plain
+  // memory save was acknowledged with a full Library draft, a job row, a
+  // doc_ banner and a ?job redirect, because the acknowledgement became the
+  // draft. On a memory-only ask, close the draft gate here; the end-of-turn
+  // guard (saveTurnNoDelivery below) is the belt to this brace.
+  if (memoryOnlySaveAsk) requestedDraft = false;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
@@ -5867,6 +5924,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     !renderedInfographic &&
     !renderedAudio &&
     !renderedImage;
+  // ── Brief 1 (room 16257, condition 3): extend the same protection to a
+  // SUCCESSFUL memory-only save. rememberedThisTurn with no rendered
+  // artifact and no independent deliverable ask is exactly the shape above:
+  // the acknowledgement must not persist a job row, a Library doc, a banner
+  // or a session link, and a caller-named existing job (recordId = jobId) is
+  // never touched — the whole persist block below stays off, same rule as
+  // 16177 item (a). The clear at the go block should already have closed
+  // requestedDraft; this is the belt to that brace, so a future phrase
+  // collision that re-arms the gate on a save turn is still caught at the
+  // door. A compound turn (remember + a real deliverable ask) keeps
+  // requestedDraft and never reaches this guard.
+  const memorySaveTurn =
+    Boolean(rememberedThisTurn) &&
+    !independentDeliverableAsk &&
+    renderedDocText === null &&
+    renderedDocument === null &&
+    !renderedInfographic &&
+    !renderedAudio &&
+    !renderedImage;
+  const saveTurnNoDelivery = refusedSaveTurn || memorySaveTurn;
   // Draft only on a turn that actually delivers: see deliversThisTurn above
   // (a confirming turn on a full brief, an explicit ask, a render, a revision).
   // An audio-only turn delivers media, so it skips the draft/approval path
@@ -5874,7 +5951,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (deliversThisTurn && !audioOnly) {
     // A calendar turn delivers its .ics card, not a draft: no panel. (room
     // 15403: talk.html opens the review on data.draft alone.)
-    if (!calTurnNoDraft && !refusedSaveTurn) response.draft = true;
+    if (!calTurnNoDraft && !saveTurnNoDelivery) response.draft = true;
     // C-04 live-QA follow-up (defect 2): when the turn MADE a document, the
     // review banner's editable body is that document's text — what Approve
     // approves — not the reply, which on a rendered-document turn is only the
@@ -5882,7 +5959,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // lead-in replaced the letter with its own announcement. The reply-as-draft
     // path (no rendered document: the reply IS the draft) leaves this unset
     // and the client keeps reading data.reply, exactly as before.
-    if (!calTurnNoDraft && !refusedSaveTurn && renderedDocText) response.draftText = renderedDocText;
+    if (!calTurnNoDraft && !saveTurnNoDelivery && renderedDocText) response.draftText = renderedDocText;
     // response.done is left alone: no client reads it for the panel — the
     // browser's only other `done` reads are the 3D/video pollers (talk.html
     // followQuietly) and the stream reader itself — so it stays true on every
@@ -6006,12 +6083,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const jobData = calTurnNoDraft
       ? {}
       : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
-    // 16177 item 3: the whole persist is OFF a refused save turn — see
-    // refusedSaveTurn above. A fresh chat writes no job (and response.jobId
+    // 16177 item 3: the whole persist is OFF a refused save turn — and, since
+    // room 16257, off a memory-only successful save too — see
+    // saveTurnNoDelivery above. A fresh chat writes no job (and response.jobId
     // stays unset, so it can never point at a job that was not written); a
     // turn continuing an existing job does not touch that row either — no
     // title rewrite, no draft overwrite, no status demotion.
-    if (!refusedSaveTurn) {
+    if (!saveTurnNoDelivery) {
       const savedJob = await sql`
         INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
         VALUES (
@@ -6066,7 +6144,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // silently revoking the approval the calendar turn was asked to build on.
     const calRefusedTurn = calTurnNoDraft && !calStaged;
     let materializedId: string | null = null;
-    if (!calRefusedTurn && !refusedSaveTurn) {
+    if (!calRefusedTurn && !saveTurnNoDelivery) {
       try {
         // The rendered document when there is one; the reply only when the turn
         // produced no artifact at all. An infographic stores its SPEC as the
@@ -6114,7 +6192,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // TS narrows the outer variable to null here (it is assigned inside the
     // tool loop), so take it through an explicitly typed local.
     const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
-    if ((renderedDoc || materializedId) && !refusedSaveTurn) {
+    if ((renderedDoc || materializedId) && !saveTurnNoDelivery) {
       const docId = materializedId ?? documentIdForJob(recordId);
       if (renderedInfo) {
         // The chat card opens the artifact PAGE, not a file: the page is where the

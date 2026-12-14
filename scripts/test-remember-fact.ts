@@ -454,15 +454,17 @@ ok("server defines refusedSaveTurn from the refused save_request",
 ok("refusedSaveTurn requires a turn with no artifact",
   /refusedSaveTurn =\s*\n\s+refusedSaveRequest &&\s*\n\s+renderedDocText === null &&\s*\n\s+renderedDocument === null &&/.test(serverSource), "artifact condition missing");
 ok("draft banner skips a refused turn",
-  /if \(!calTurnNoDraft && !refusedSaveTurn\) response\.draft = true;/.test(serverSource), "draft gate missing");
+  /if \(!calTurnNoDraft && !saveTurnNoDelivery\) response\.draft = true;/.test(serverSource), "draft gate missing");
 ok("draftText skips a refused turn",
-  /if \(!calTurnNoDraft && !refusedSaveTurn && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSource), "draftText gate missing");
+  /if \(!calTurnNoDraft && !saveTurnNoDelivery && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSource), "draftText gate missing");
 ok("job persist is gated off a refused turn",
-  /if \(!refusedSaveTurn\) \{\s*\n\s+const savedJob = await sql`/.test(serverSource), "job gate missing");
+  /if \(!saveTurnNoDelivery\) \{\s*\n\s+const savedJob = await sql`/.test(serverSource), "job gate missing");
 ok("materialize is gated off a refused turn",
-  /if \(!calRefusedTurn && !refusedSaveTurn\) \{/.test(serverSource), "materialize gate missing");
+  /if \(!calRefusedTurn && !saveTurnNoDelivery\) \{/.test(serverSource), "materialize gate missing");
 ok("document card is gated off a refused turn",
-  /if \(\(renderedDoc \|\| materializedId\) && !refusedSaveTurn\) \{/.test(serverSource), "document card gate missing");
+  /if \(\(renderedDoc \|\| materializedId\) && !saveTurnNoDelivery\) \{/.test(serverSource), "document card gate missing");
+ok("saveTurnNoDelivery covers refusals and memory-only successful saves",
+  /const saveTurnNoDelivery = refusedSaveTurn \|\| memorySaveTurn;/.test(serverSource), "combined guard missing");
 ok("a memory-only save keeps its acknowledgement (vegetarian)",
   /const memoryOnlySave =\s*\n\s+Boolean\(rememberedThisTurn\) && !deliversThisTurn && !renderedAudio && !renderedImage;/.test(serverSource) &&
   /if \(!memoryOnlySave \|\| libraryShelfClaim\) \{/.test(serverSource), "vegetarian guard missing");
