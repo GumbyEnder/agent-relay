@@ -269,9 +269,16 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
+    // The real controls move with their listeners and privacy state intact.
+    // Keep the same tab order: message, paper, privacy, board actions.
+    var extras = composer.querySelector(".talk-extras");
+    if (tools && extras) tools.insertBefore(extras, tools.firstChild);
   }
   function unmountBoard() {
     if (!board) return;
+    var extras = board.root.querySelector(".wb-tools > .talk-extras");
+    var bar = composer.querySelector(".talk-bar");
+    if (bar && extras) bar.insertBefore(extras, bar.querySelector(".talk-drop-hint"));
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }

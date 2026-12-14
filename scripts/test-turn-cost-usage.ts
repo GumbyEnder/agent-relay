@@ -225,12 +225,12 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
     "both named side calls (extractDecisions, interviewQuestion) land on the ledger");
   check(/unreportedCalls: 1,/.test(pin),
     "the voice lane counts as an unreported call — capture-first keeps a voice row NULL by the rule, not by accident");
-  check(count(/turnUnreportedCalls \+= 1;/g) >= 2,
-    "a read-aloud that ran and reported nothing, and a rejected tool request, are counted unreported");
-  check(/readAloud\(\s*speech: VoiceHandlers,\s*text: string,\s*\): Promise<\{ spoken: boolean; usage: CompletionUsage \| null; model: string \}>/.test(pin),
-    "§3: readAloud returns the audio call's usage alongside the boolean");
-  check(/return \{ spoken: true, usage: spoken\.usage, model: spoken\.model \};/.test(pin),
-    "the read-aloud's usage comes off the voice result — wired for the day the capture proves usage frames");
+  check(count(/turnUnreportedCalls \+= 1;/g) >= 1 && /turnUnreportedCalls \+= read\.unreportedCalls;/.test(pin),
+    "a rejected request and every silent read-aloud request are counted unreported");
+  check(/turnMainLedger\.push\(\.\.\.read\.usageLedger\);/.test(pin),
+    "§3: every reported read-aloud chunk carries its own usage and model onto the main ledger");
+  check(count(/await priceReadout\(read\)/g) === 2 && /if \(read\.unreportedCalls \|\| !read\.usageLedger\.length\) return null;/.test(pin),
+    "both quick paths price all read-aloud chunks, or stay NULL if any failed to report usage");
   const quickInserts = count(/prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id\)/g);
   check(quickInserts === 3,
     `§3: the cloud-sync and one-mode quick paths write the token/cost columns too (found ${quickInserts} full INSERTs incl. the main row)`);
