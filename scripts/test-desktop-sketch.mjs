@@ -10,7 +10,7 @@ const pages = readFileSync(new URL("../src/lib/buzzy/pages.nitro.ts", import.met
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function openBoard({ images = [] } = {}) {
+async function openBoard({ images = [], job = "fixture", readBoard } = {}) {
   const events = () => ({
     listeners: {},
     addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
@@ -35,7 +35,7 @@ async function openBoard({ images = [] } = {}) {
   const mark = { id: "road", tool: "line", x1: 10, x2: 100, y1: 20, y2: 20 };
   const reads = [], saves = [], timers = new Map();
   runInNewContext(script, {
-    window, document, URLSearchParams, location: { search: "?job=fixture" },
+    window, document, URLSearchParams, location: { search: "?job=" + encodeURIComponent(job) },
     setTimeout(fn, delay) { timers.set(fn, delay); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     async fetch(path, options) {
       if (options.method === "POST") {
@@ -46,18 +46,21 @@ async function openBoard({ images = [] } = {}) {
       }
       reads.push(path);
       assert.equal(options.method || "GET", "GET");
-      return { ok: true, json: () => path.endsWith("/fixture") ? { project: { title: "Map" } }
+      if (readBoard && path.startsWith("/api/buzzy/art?")) return readBoard();
+      return { ok: true, json: () => path.startsWith("/api/buzzy/projects/") ? { project: { title: "Map" } }
         : { board: { strokes: [mark], images }, images: [{ url: "/fixture/1" }] } };
     },
   });
   await settle();
-  assert.deepEqual(reads, ["/api/buzzy/projects/fixture", "/api/buzzy/art?job=fixture"]);
+  assert.deepEqual(reads, ["/api/buzzy/projects/" + encodeURIComponent(job), "/api/buzzy/art?job=" + encodeURIComponent(job)]);
   assert.equal(ids.pTitle.textContent, "Map");
-  assert.equal(strokes, 1);
-  ids.board.fire("pointerdown", { clientX: 50, clientY: 20 });
-  assert.equal(strokes, 2, "line plus selection highlight");
+  if (!readBoard) {
+    assert.equal(strokes, 1);
+    ids.board.fire("pointerdown", { clientX: 50, clientY: 20 });
+    assert.equal(strokes, 2, "line plus selection highlight");
+  }
   return {
-    ids, timers, saves, window, line, strokes: () => strokes,
+    ids, timers, saves, window, document, line, strokes: () => strokes,
     save() { ids.save.fire("click"); },
     flag() { return ids.savedFlag.textContent; },
     tick(delay) {
@@ -72,6 +75,85 @@ async function openBoard({ images = [] } = {}) {
     },
   };
 }
+
+const reply = data => ({ ok: true, json: async () => data });
+function drawLine(f) {
+  f.line.fire("click");
+  f.ids.board.fire("pointerdown", { clientX: 5, clientY: 6 });
+  f.ids.board.fire("pointermove", { clientX: 90, clientY: 70 });
+  f.ids.board.fire("pointerup");
+}
+function tryBeforeReady(f) {
+  f.window.fire("pagehide");
+  assert.equal(f.saves.length, 0, "pagehide must not replace a project with an uninitialized board");
+  f.document.hidden = true;
+  f.document.fire("visibilitychange");
+  f.save();
+  drawLine(f);
+  f.tick(1200);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.strokes(), 0);
+  assert.equal(f.ids.save.disabled, true);
+  assert.equal(f.ids.create.disabled, true);
+}
+
+test("a pending read blocks blank saves; once restored, the next edit keeps existing marks and images", async () => {
+  let finish;
+  const f = await openBoard({ readBoard: () => new Promise(resolve => { finish = resolve; }) });
+  tryBeforeReady(f);
+  assert.match(f.flag(), /Loading/);
+  f.document.hidden = false;
+  const stroke = { id: "road", tool: "line", x1: 10, x2: 100, y1: 20, y2: 20 };
+  const image = { x: 5, y: 7, w: 120, h: 80, url: "/fixture/1" };
+  finish(reply({ ok: true, board: { version: 1, strokes: [stroke], images: [image] }, images: [] }));
+  await settle();
+  assert.equal(f.saves.length, 0, "no delayed blank request");
+  assert.equal(f.strokes(), 1);
+  assert.equal(f.ids.save.disabled, false);
+  assert.equal(f.ids.create.disabled, false);
+  assert.equal(f.flag(), "");
+  drawLine(f);
+  f.tick(1200);
+  assert.equal(f.saves.length, 1);
+  const { board } = f.saves[0].body;
+  assert.equal(board.strokes.length, 2);
+  assert.deepEqual(board.strokes[0], stroke);
+  assert.equal(board.strokes[1].x2, 90);
+  assert.deepEqual(board.images, [image]);
+  f.saves[0].respond();
+  await settle();
+  assert.equal(f.flag(), "Saved to project");
+});
+
+test("failed or unrecognized reads stay protected even if writes would work again", async () => {
+  for (const readBoard of [
+    () => { throw Error("private details"); },
+    () => ({ ok: false, status: 500, json: async () => ({ board: null }) }),
+    () => ({ ok: true, json: async () => { throw Error("invalid JSON"); } }),
+    () => reply(null), () => reply({ ok: false, board: null }), () => reply({ ok: true }),
+    () => reply({ ok: true, board: {} }), () => reply({ board: { strokes: {}, images: [] } }),
+  ]) {
+    const f = await openBoard({ readBoard });
+    tryBeforeReady(f);
+    assert.match(f.flag(), /could not load.*reopen/i);
+    assert.doesNotMatch(f.flag(), /saved|private details|invalid JSON/i);
+  }
+});
+
+test("a failed project cannot overwrite a separate, successfully opened empty project", async () => {
+  const old = await openBoard({ job: "previous", readBoard: () => reply({ ok: false }) });
+  const next = await openBoard({ job: "new project", readBoard: () => reply({ ok: true, board: null, images: [] }) });
+  drawLine(next);
+  old.window.fire("pagehide");
+  next.window.fire("pagehide");
+  assert.equal(old.saves.length, 0);
+  assert.equal(next.saves.length, 1);
+  assert.equal(next.saves[0].body.jobId, "new project");
+  assert.equal(next.saves[0].body.board.strokes.length, 1);
+  next.saves[0].respond();
+  await settle();
+  assert.equal(next.flag(), "Saved to project");
+});
 
 for (const id of ["prompt", "regionPrompt"]) {
   test(id + ": text editing leaves the selected mark and undo history alone", async () => {

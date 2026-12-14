@@ -157,6 +157,16 @@
     // The board IS the input of this project, so it is written back without being
     // asked. Relying on the Save button meant a session of work could live only in
     // the tab — /buzzy/sketch?job=… then opened an empty project.
+    // A newly created board starts empty. An existing project's blank canvas is
+    // only a placeholder until its read succeeds, never something to save.
+    var boardReady = !jobId;
+    function enableBoard(ready) {
+      boardReady = ready;
+      canvas.style.cursor = ready ? "" : "wait";
+      ["save", "clear", "undo", "redo", "create", "regionApply", "shot", "svg"].forEach(function (id) {
+        document.getElementById(id).disabled = !ready;
+      });
+    }
     var saveTimer = null, saving = false, saveAgain = false;
     function autoSave() {
       if (!jobId) return;
@@ -180,7 +190,7 @@
       showSaveState("Unsaved changes", "var(--bz-yellow)");
     }
     async function flushSave() {
-      if (!jobId) return;
+      if (!jobId || !boardReady) return;
       if (saving) { saveAgain = true; return; }
       saving = true;
       var sentVersion = editVersion;
@@ -359,6 +369,7 @@
 
     var selectedStroke = null;
     canvas.addEventListener("pointerdown", function (e) {
+      if (!boardReady) return;
       if (tool === "select") {
         var hit = hitTest(pt(e));
         selectedStroke = hit ? hit.id : null;
@@ -466,6 +477,7 @@
     stage.addEventListener("drop", function (e) {
       e.preventDefault();
       stage.classList.remove("drop");
+      if (!boardReady) return;
       var at = pt(e);
       for (const f of e.dataTransfer.files) {
         if (!f.type.startsWith("image/")) continue;
@@ -474,6 +486,7 @@
       }
     });
     window.addEventListener("paste", function (e) {
+      if (!boardReady) return;
       var items = (e.clipboardData && e.clipboardData.items) || [];
       for (const it of items) {
         if (it.type.indexOf("image") === 0) {
@@ -501,7 +514,7 @@
     window.addEventListener("keydown", function (e) {
       // Editing a prompt must never delete a selected mark or consume the field's own undo.
       var target = e.target;
-      if (e.defaultPrevented || e.isComposing || (target &&
+      if (!boardReady || e.defaultPrevented || e.isComposing || (target &&
           (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         if (tool === "select" && selectedStroke) {
@@ -807,6 +820,8 @@
     // ── load the saved board ──────────────────────────────────────────
     function load() {
       if (!jobId) { resize(); return; }
+      enableBoard(false);
+      showSaveState("Loading board…", "var(--bz-text)");
       // The board belongs to a project; show the project's name, not "New board".
       fetch("/api/buzzy/projects/" + encodeURIComponent(jobId), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -819,9 +834,17 @@
         })
         .catch(function () {});
       fetch("/api/buzzy/art?job=" + encodeURIComponent(jobId), { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) throw new Error("Board read failed");
+          return r.json();
+        })
         .then(function (d) {
-          if (d && d.board) {
+          // Only an explicit null means the project has no saved drawing yet.
+          if (!d || d.ok === false || (d.board !== null &&
+              (!d.board || !Array.isArray(d.board.strokes) || !Array.isArray(d.board.images)))) {
+            throw new Error("Unrecognized board");
+          }
+          if (d.board) {
             editVersion++;
             strokes = d.board.strokes || [];
             images = d.board.images || [];
@@ -836,8 +859,13 @@
           }
           resize();
           renderImages();
+          enableBoard(true);
+          showSaveState("", "var(--bz-text)");
         })
-        .catch(function () { resize(); });
+        .catch(function () {
+          canvas.style.cursor = "not-allowed";
+          showSaveState("Could not load this board. Reopen the project to try again.", "var(--bz-bad)");
+        });
     }
 
     // A board with no project: make one, so the first Create has somewhere to land.
