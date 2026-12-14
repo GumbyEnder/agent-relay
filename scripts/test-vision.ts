@@ -629,7 +629,7 @@ ok("the turn looks at the pictures early, and writes what they show before the b
   truthy(/lookPrefs\.provider\.trim\(\)\.toLowerCase\(\) !== CATALOG_DEFAULT_PROVIDER\.toLowerCase\(\)/.test(server), "a provider name in any case");
   truthy(/picturesSeenBlock\(seenPictures, \{ failed: looked\?\.failed, late: looked\?\.late, blocked: lookBlock \}\)/.test(server), "the real reason is said");
   truthy(/estimateTokens\(messages\.map/.test(server), "the context meter counts what is sent, pictures included");
-  truthy(/keepConversationPictures\(sql, userId, sessionId, attachedPictureIds, chatPictureIds\)/.test(server), "an added picture stays with its conversation");
+  truthy(/keepConversationPictures\(sql, userId, turnSessionId, attachedPictureIds, chatPictureIds\)/.test(server), "an added picture stays with its conversation");
   truthy(/content: \(focusNote \? `\$\{message\}\\n\\n\$\{focusNote\}` : message\) \+ \(picturesText \? `\\n\\n\$\{picturesText\}` : ""\)/.test(server), "what the pictures show goes with the message, not the instructions");
   truthy(/budgetMs: lookBudgetMs\(\{ voice: surface === "voice" \}\),\s*waitFor: \(p\) => waitsForLook\(userId, p, \{ aboutAPicture: picturesMatter \}\)/.test(server), "the turn waits for what waitsForLook names: a picture it is about, or one on the board");
   truthy(/title: stillLooking \? "Still looking at your pictures" : "Looked at your pictures"/.test(server), "a slow look is shown as still looking on the board, not as broken");
