@@ -209,8 +209,8 @@ exists, and leave "Trade for Honey" alone until someone decides a second currenc
 ## 8. No code was written
 
 **The ticket forbids implementation until the decision is made** ("Do not implement listing,
-charging, payout, or public publish until Shane decides"), so this branch contains two files
-under `docs/decisions/` (plus one index line in the README) and nothing else: no product code,
+charging, payout, or public publish until Shane decides"), so this branch contains two memos
+under `docs/decisions/` plus the `README.md` index beside them — three files, no product code,
 no route, no schema, no migration,
 no price. The coming-soon flow is untouched: the three choices, the examples question and the
 saved `share` / `examples` / `shareAt` fields behave exactly as they did on `42d4687`.
