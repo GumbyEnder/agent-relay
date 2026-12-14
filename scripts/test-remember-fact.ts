@@ -293,6 +293,43 @@ for (const message of recallQuestions2) {
   ok(`recall question is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
 }
 
+// 16199 HOLD: a recall question whose clause carries the copula but no value
+// after it ("Remember what my dog's name is?") stays not_a_save. 16193 tested
+// for the copula itself, so these fell through and stored the question text
+// as a fact. A comma right after the trigger opens the same interrogative
+// clause ("remember, what did I ask you to keep?").
+const recallQuestions3 = [
+  "Remember what my dog's name is?",
+  "remember what my favorite color is?",
+  "Remember what my wife's birthday is?",
+  "remember what my hourly rate is?",
+  "remember, what did I ask you to keep?",
+];
+for (const message of recallQuestions3) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with trailing copula is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with trailing copula keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16199: a value after a colon, comma or equals separator is an assertion too
+// and saves, exactly like the copula form ("... is Lavazza?").
+const separatorSaves = [
+  "remember which brand of coffee I like: Lavazza?",
+  "remember which coffee I like, Lavazza?",
+  "remember what my wife wants for her birthday = a red bike?",
+];
+for (const message of separatorSaves) {
+  const got = extractRememberedFact(message);
+  ok(`separator save still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+// Same separator saves without the "?" still save.
+for (const message of separatorSaves.map((m) => m.replace(/\?$/, ""))) {
+  const got = extractRememberedFact(message);
+  ok(`separator save without ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+
 // 16193 HOLD: a save that happens to end in "?" still saves, even when its
 // fact contains what/which/list. The recall guard must not swallow it.
 const savesEndingInQuestionMark = [

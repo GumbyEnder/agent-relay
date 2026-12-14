@@ -262,10 +262,12 @@ function findTrigger(text: string): { index: number; end: number } | null {
 const QUESTION_RECALL_RE =
   /\b(?:what|which|list)\b[\s\S]{0,80}\bremember\b/i;
 // "Remember what I asked you to keep?" — the interrogative opens the clause
-// right after the trigger AND carries no value assignment (no is/are/colon),
-// so it is a question, not a save. "remember which brand of coffee I like is
-// Lavazza?" has a value after the interrogative and saves.
-const QUESTION_AFTER_TRIGGER_RE = /\bremember\b([\s\S]{0,120})/i;
+// right after the trigger, and a comma or dash may sit between (16199). The
+// clause is a question when nothing follows the copula or a separator — it
+// ends at the "?" or at the end ("Remember what my dog's name is?") — and a
+// save when a value follows ("... is Lavazza?", "... : Lavazza?",
+// "... , Lavazza?", "... = a red bike?").
+const QUESTION_AFTER_TRIGGER_RE = /\bremember\b\s*[,–—-]?\s*([\s\S]{0,120})/i;
 
 function cleanValue(text: string): string {
   return text
@@ -307,15 +309,20 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   if (text.includes("?") && QUESTION_RECALL_RE.test(text)) {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
   }
-  // The after-trigger arm of 16193: only a bare interrogative clause with no
-  // value in it is a recall ask; one that asserts a value stays a save.
-  if (text.includes("?")) {
-    const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
-    if (
-      clause &&
-      /^\s*(?:what|which)\b/i.test(clause[1]) &&
-      !/\b(?:is|are|was)\b|:/i.test(clause[1])
-    ) {
+  // The after-trigger arm of 16193, corrected in 16199: a what/which clause
+  // is a recall ask when NOTHING follows the copula or separator — the clause
+  // ends at the "?" or at the end ("Remember what my dog's name is?"). 16193
+  // tested for the copula itself, so a recall question ending in "is" fell
+  // through and stored its own text as a fact. A value after the copula or
+  // after a colon/comma/equals separator ("... is Lavazza?", "..., Lavazza?")
+  // is an assertion and saves below.
+  const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
+  if (clause && /^\s*(?:what|which)\b/i.test(clause[1])) {
+    const body = clause[1].replace(/\s*\?\s*$/, "");
+    const hasValue =
+      /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(body) ||
+      /[:=,]\s*\S[\s\S]*$/.test(body);
+    if (!hasValue) {
       return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
     }
   }
