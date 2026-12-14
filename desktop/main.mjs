@@ -221,8 +221,7 @@ function registerSettingsIpc() {
     // so the UI can say "updates are off on this build" instead of showing nothing).
     ipcMain.handle("beezilla:update:status", wrap(() => ({ version: app.getVersion(), ...updateState })));
     ipcMain.handle("beezilla:update:check", wrap(async () => {
-      if (!updaterRef) updaterRef = await installUpdater();
-      else await updaterRef.checkForUpdates().catch((err) => logLine(`[update] check failed: ${err?.message ?? err}`));
+      await checkDesktopUpdates();
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:download", wrap(async () => {
@@ -231,7 +230,7 @@ function registerSettingsIpc() {
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:install", wrap(async () => {
-      if (!updaterRef) return { ok: false, error: "updates are not available on this build" };
+      if (!updaterRef || !updateState.downloaded) return { ok: false, error: "No downloaded update is ready to install." };
       // Never restart mid-conversation without being asked: this handler only runs
       // when the owner presses the button.
       setImmediate(() => updaterRef.quitAndInstall(false, true));
@@ -273,6 +272,7 @@ function registerSettingsIpc() {
 // touch threw ReferenceError inside a promise — silently, because nothing logged.
 let updateState = { available: null, downloaded: null, downloading: null, error: null, checkedAt: null };
 let updaterRef = null;
+let updateCheckPromise = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -636,7 +636,7 @@ async function createWindow() {
   const rt = await supervisor.start();
   console.log(`[desktop] runtime ready on ${rt.host}:${rt.port}`);
   // One check per launch, after the window is usable, never blocking start-up.
-  setTimeout(() => { installUpdater().then((u) => { if (u) updaterRef = u; }); }, 4000);
+  setTimeout(() => { void checkDesktopUpdates(); }, 4000);
   const base = `http://${rt.host}:${rt.port}`;
   runtimeBase = base;
 
@@ -892,8 +892,7 @@ function installMediaPermissions() {
  * can be days behind the server it talks to and the owner has no way to know.
  *
  * Deliberately not silent: check on launch, download nothing until the owner says
- * so, and never restart under them mid-sentence. Prereleases are opt-in through
- * BZ_UPDATE_PRERELEASE (every build today is one).
+ * so, and never install on ordinary quit. The configured feed serves the desktop channel.
  */
 async function installUpdater() {
   // Every exit from here says why. Silent returns are how the updater would ship
@@ -940,7 +939,7 @@ async function installUpdater() {
     debug: () => {},
   };
   updater.autoDownload = false;
-  updater.autoInstallOnAppQuit = true;
+  updater.autoInstallOnAppQuit = false;
   // BZ-D1: the GitHub provider resolved the release through `releases/latest`,
   // which is the newest NON-prerelease in this repo — the web release v0.3.0 —
   // so it asked for releases/download/v0.3.0/latest.yml and 404'd, forever.
@@ -966,37 +965,56 @@ async function installUpdater() {
   } catch (err) {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
-  updater.on("update-available", (info) => {
-    updateState = { ...updateState, available: info?.version ?? null, error: null };
-    logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
-  });
-  updater.on("update-not-available", () => {
-    updateState = { ...updateState, available: null, checkedAt: Date.now() };
-    logLine(`[update] up to date (${app.getVersion()})`);
-  });
   updater.on("download-progress", (p) => {
     updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
   });
   updater.on("update-downloaded", (info) => {
-    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null };
+    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null, error: null };
     logLine(`[update] ${info?.version} downloaded — waiting for the owner`);
   });
   updater.on("error", (err) => {
-    updateState = { ...updateState, error: String(err?.message ?? err) };
+    updateState = { ...updateState, downloading: null };
     logLine(`[update] error: ${err?.message ?? err}`);
   });
-  try {
-    // Bound the whole check: a check that never answers must read as "no answer",
-    // not as "fine".
-    await Promise.race([
-      updater.checkForUpdates(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("no answer within 25 s")), 25_000)),
-    ]);
-    logLine(`[update] check finished (state ${JSON.stringify(updateState)})`);
-  } catch (err) {
-    logLine(`[update] check failed: ${err?.message ?? err}`);
-  }
   return updater;
+}
+
+function checkDesktopUpdates() {
+  if (updateCheckPromise) return updateCheckPromise;
+  updateState = { ...updateState, available: null, checkedAt: null, checking: true, error: null };
+  updateCheckPromise = runDesktopUpdateCheck().finally(() => {
+    updateState = { ...updateState, checking: false };
+    updateCheckPromise = null;
+  });
+  return updateCheckPromise;
+}
+
+async function runDesktopUpdateCheck() {
+  let timer;
+  try {
+    updaterRef ??= await installUpdater();
+    if (!updaterRef) {
+      updateState = { ...updateState, error: "Updates are unavailable in this build." };
+      return;
+    }
+    // Use the result from this check. Late events from a timed-out check
+    // must not replace the failure with an unrelated "up to date" state.
+    const result = await Promise.race([
+      updaterRef.checkForUpdates(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer within 25 s")), 25_000);
+      }),
+    ]);
+    const available = result?.isUpdateAvailable === true ? result?.updateInfo?.version : null;
+    if (result?.isUpdateAvailable !== false && !available) throw new Error("no usable update result");
+    updateState = { ...updateState, available, checkedAt: Date.now(), error: null };
+    logLine(available ? `[update] ${available} available` : "[update] up to date");
+  } catch (err) {
+    updateState = { ...updateState, available: null, checkedAt: null, error: "Could not check for updates. Try again." };
+    logLine(`[update] check failed: ${err?.message ?? err}`);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 app.whenReady().then(async () => {
