@@ -173,7 +173,11 @@
       resize: vertical;
       min-height: 3.1rem;
     }
-    .composer-card #chatInput:focus { outline: none; box-shadow: none; }
+    .composer-card #chatInput:focus-visible {
+      outline: 3px solid var(--bz-yellow);
+      outline-offset: 2px;
+      box-shadow: none;
+    }
     .composer-card .paper-attach { margin-top: 0.45rem; }
     /* The composer never moves. A conversation adds a transcript below it. */
 .chat-messages:empty { flex: 0 0 auto; max-height: none; padding: 0; }
@@ -3741,12 +3745,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var m = document.getElementById("micBtn");
       if (m) m.addEventListener("click", toggleMic);
       var end = document.getElementById("voiceStageEnd");
+      var micTitle = m && m.title;
       if (end) end.addEventListener("click", function () {
+        // End both halves of voice mode. An in-flight answer can still finish
+        // as text, but neither its audio nor the next reply should play.
+        var restoreFocus = document.activeElement === end;
         voice.mic = false;
+        voice.replies = false;
+        voice.sending = false;
+        voice.note = "";
+        if (m) m.title = micTitle;
         saveListenPref(false);
+        saveVoicePref(false);
         stopListening();
         stopSpeaking();
         paintVoice();
+        if (restoreFocus && t) t.focus();
       });
       paintVoice();
       // ── Listen mode survives leaving the page ──────────────────────────
