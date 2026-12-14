@@ -4606,6 +4606,53 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ── Work search across all of the user's companies ─────────────────
     var rwSearchQuery = "";
 
+    // Direct desktop recall: the signed-in local search already owns this query.
+    // Never put the search or its results into a model turn or the chat transcript.
+    function localWorkQuery(text) {
+      if (!window.beezilla || !["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname)) return null;
+      var m = /^(?:please\s+)?(?:search|look through)\s+(?:my|our)\s+(?:(?:saved|past)\s+)?work\s+for\s+(.+)$/i.exec(text);
+      if (!m) return null;
+      var q = m[1].trim();
+      return q.replace(/^(?:"(.+)"|“(.+)”)$/, "$1$2");
+    }
+
+    // Only an explicit click opens the exact document version returned by search.
+    // The existing GET checks the signed-in owner; render its body as plain text.
+    function openSearchDocument(hit, container) {
+      var dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-label", hit.title || "Document");
+      dialog.style.cssText = "width:min(46rem,90vw);max-height:80vh;overflow:auto;background:#141414;color:#fff;border:1px solid #999;padding:1rem";
+      var close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close document";
+      close.addEventListener("click", function () { dialog.close(); });
+      var heading = document.createElement("h3");
+      heading.textContent = hit.title || "Document";
+      var body = document.createElement("div");
+      body.setAttribute("aria-live", "polite");
+      body.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6";
+      body.textContent = "Opening document…";
+      dialog.append(close, heading, body);
+      container.appendChild(dialog);
+      dialog.addEventListener("close", function () { dialog.remove(); }, { once: true });
+      dialog.showModal();
+      var version = Number(hit.currentVersion);
+      if (!/^doc_[A-Za-z0-9_-]+$/.test(hit.id) || !Number.isSafeInteger(version) || version < 1) {
+        body.textContent = "This document has no readable version.";
+        return;
+      }
+      fetch("/api/buzzy/documents/" + encodeURIComponent(hit.id) + "?version=" + version, {
+        credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+        var doc = data && data.document;
+        if (!doc || doc.id !== hit.id || Number(doc.version) !== version || typeof doc.content !== "string") {
+          body.textContent = "This document is no longer available. Search again.";
+          return;
+        }
+        body.textContent = doc.content || "This document is empty.";
+      }).catch(function () { body.textContent = "Could not open this document. Try again."; });
+    }
+
     function workSearchBoxHtml() {
       return '<div class="rw-search"><input id="rwSearch" type="search" ' +
         'placeholder="Search all work across your companies…" autocomplete="off" ' +
@@ -4620,14 +4667,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var q = el.value.trim();
         clearTimeout(t);
         t = setTimeout(function () {
+          if (!container.contains(el)) return;
           rwSearchQuery = q;
-          if (q.length >= 2) { renderWorkSearch(q); }
+          if (q) { renderWorkSearch(q); }
           else if (!q) { rwSearchQuery = ""; showRecentWork(); }
         }, 300);
       });
       // Esc clears the search and returns to recent work.
       el.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { el.value = ""; rwSearchQuery = ""; showRecentWork(); }
+        if (e.key === "Escape") { clearTimeout(t); el.value = ""; rwSearchQuery = ""; showRecentWork(); }
       });
     }
 
@@ -4638,24 +4686,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         '<h3 class="rw-head">Search</h3>' +
         workSearchBoxHtml() +
         '</div>' +
-        '<p class="muted rw-lead" id="rwSearchStatus">Searching…</p>' +
+        '<p class="muted rw-lead" id="rwSearchStatus" role="status">Searching…</p>' +
         '<div id="rwSearchResults"></div>' +
         '</div>';
       bindWorkSearchBox(container);
       var input = container.querySelector("#rwSearch");
       if (input) { input.focus(); }
-      fetch("/api/buzzy/search?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+      var searchStatus = container.querySelector("#rwSearchStatus");
+      if (q.length < 2 || q.length > 120) {
+        searchStatus.textContent = "Search for 2 to 120 characters.";
+        return;
+      }
+      fetch("/api/buzzy/search?q=" + encodeURIComponent(q), { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" })
         .then(function (r) {
           if (r.status === 401) { window.location.href = "/buzzy/landing"; return null; }
           return r.ok ? r.json() : null;
         })
         .then(function (d) {
           var status = container.querySelector("#rwSearchStatus");
-          if (!status) return; // re-rendered by a newer query
-          if (!d || d.ok === false) { status.textContent = "Couldn't search right now. Try again in a moment."; return; }
+          if (!status || status !== searchStatus) return; // re-rendered by a newer query
+          if (!d || d.ok !== true) { status.textContent = "Couldn't search right now. Try again in a moment."; return; }
           var jobs = d.jobs || [];
           var sessions = d.sessions || [];
-          var total = jobs.length + sessions.length;
+          var documents = d.documents || [];
+          var total = jobs.length + sessions.length + documents.length;
           if (!total) { status.textContent = 'No work matches "' + q + '".'; return; }
           status.textContent = total + " result" + (total === 1 ? "" : "s") + ' for "' + q + '"';
           var items = [];
@@ -4673,7 +4727,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 (s.updatedAt ? " · updated " + timeAgo(s.updatedAt) : "") + (s.snippet ? " · " + s.snippet : ""),
             });
           });
-          var groups = {}, order = [];
+          documents.forEach(function (doc) {
+            items.push({
+              kind: "document", document: doc, title: doc.title || "Untitled document", company: "Library documents",
+              sub: "Document · version " + doc.currentVersion + (doc.snippet ? " · " + doc.snippet : ""),
+            });
+          });
+          var groups = Object.create(null), order = [];
           items.forEach(function (it) {
             if (!groups[it.company]) { groups[it.company] = []; order.push(it.company); }
             groups[it.company].push(it);
@@ -4697,7 +4757,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               var it = items[Number(el.getAttribute("data-idx"))];
               if (!it) return;
               if (it.kind === "session") { openSession(it.session); }
-              else { window.location.href = "/buzzy/talk.html?job=" + encodeURIComponent(it.job.id); }
+              else if (it.kind === "document") { openSearchDocument(it.document, container); }
+              else { window.location.href = "/buzzy/talk?job=" + encodeURIComponent(it.job.id); }
             });
             el.addEventListener("keydown", function (e) {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
@@ -4706,13 +4767,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         })
         .catch(function () {
           var s = container.querySelector("#rwSearchStatus");
-          if (s) s.textContent = "Couldn't search right now. Try again in a moment.";
+          if (s && s === searchStatus) s.textContent = "Couldn't search right now. Try again in a moment.";
         });
     }
 
     function showRecentWork() {
       var co = activeCompanyId();
-      if (rwSearchQuery && rwSearchQuery.length >= 2) { renderWorkSearch(rwSearchQuery); return; }
+      if (rwSearchQuery) { renderWorkSearch(rwSearchQuery); return; }
       var container = document.getElementById("recentBelow");
       if (!container) return;
       container.innerHTML = '<p class="muted" style="padding:0.5rem 0">Loading your recent work…</p>';
@@ -4721,6 +4782,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var sessP = fetch(SESSIONS_BASE + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       Promise.all([jobsP, sessP]).then(function (res) {
+        if (rwSearchQuery) return; // a search started while the recent list loaded
         var jobs = (res[0] && res[0].jobs) || [];
         var sessions = (res[1] && res[1].sessions) || [];
         var items = [];
@@ -4879,6 +4941,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
       if (!text) return;
+      var query = localWorkQuery(text);
+      if (query !== null) {
+        input.value = "";
+        rwSearchQuery = query;
+        renderWorkSearch(query);
+        if (voice.sending) {
+          voice.sending = false;
+          voice.lastSpeechEnd = 0;
+          voice.userSpeechMs = 0;
+          setAvatarState("idle");
+          paintVoice();
+          rearmListening();
+        }
+        return;
+      }
       var pastedPaper = readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";

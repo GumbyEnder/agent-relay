@@ -7,5 +7,6 @@ Not yet released. The current Windows download is 0.3.7.
 - Local Settings buttons use the hosted sharp-corner design and show keyboard focus.
 - Planner lets you see, pause, resume, and delete scheduled jobs on this device. Running those jobs requires a local scheduler. Each result is still a draft for approval.
 - Sketch has a full-screen toggle; Escape leaves full screen.
+- Search my work in Talk now includes documents. You can open the matching version without sending it to the chat model.
 
 Before publishing: deploy and verify the [hosted email sign-in companion](https://github.com/LockedWater305/agent-relay/commit/de2edc7cd686d25e02c8ad04b4e81cd510b282e9) before releasing the matching desktop flow. Verify a clean Windows installation and an upgrade from 0.3.7, and use the approved publisher trust configuration. Orchestrate is not part of this candidate.
