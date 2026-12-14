@@ -1,0 +1,153 @@
+// node scripts/test-board-composer-layout.mjs
+// Render the shared Talk bar on an Orchestrate URL. No live site, accounts,
+// audio, uploads or model calls: all resources are local or intercepted.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const source = name => readFileSync(new URL("../public/buzzy/" + name, import.meta.url), "utf8");
+const html = source("talk.html");
+function section(start, end) {
+  const a = html.indexOf(start), b = html.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, start);
+  return html.slice(a, b);
+}
+const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is one line") + "</div>";
+const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
+const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
+const controls = ["#paperToggle", "#privacyBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
+const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [320, false], [320, true]];
+const origin = "http://127.0.0.1";
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
+async function run(base) {
+  const read = name => base && ["oneboard.css", "voice-stage.js"].includes(name)
+    ? execFileSync("git", ["show", base + ":public/buzzy/" + name], { encoding: "utf8" }) : source(name);
+  const page = await browser.newPage({ reducedMotion: "reduce", serviceWorkers: "block" });
+  page.setDefaultTimeout(4000);
+  const errors = [], external = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("**/*", route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) { external.push(url.origin); return route.abort(); }
+    if (url.pathname === "/buzzy/orchestrate" && req.isNavigationRequest()) {
+      return route.fulfill({ contentType: "text/html", body:
+        '<!doctype html><html class="bz-has-head"><head><meta charset="utf-8">' +
+        section("<style>", "</style>") + "</style></head><body>" + header + "</body></html>" });
+    }
+    return route.fulfill({ status: 404, body: "" });
+  });
+  await page.goto(origin + "/buzzy/orchestrate");
+  for (const name of [...sheetNames, "agents.css", "shapes.css"]) {
+    await page.addStyleTag({ content: read(name) });
+  }
+  await page.evaluate(() => {
+    // No API calls leave this page. Only mock the initial, private-by-default read.
+    window.calls = [];
+    window.fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      window.calls.push(method + " " + url);
+      return url === "/api/buzzy/privacy" && method === "GET"
+        ? Response.json({ ok: true, mode: "advocate" }) : new Response("{}", { status: 404 });
+    };
+    document.getElementById("chatInput").disabled = false;
+    document.getElementById("chatSend").disabled = false;
+    window.freshClicks = 0;
+    document.getElementById("newSessionBtn").addEventListener("click", () => window.freshClicks++);
+    window.originalPrivacy = document.getElementById("privacyBtn");
+  });
+  await page.addScriptTag({ content: fit });
+  for (const name of ["privacy.js", "whiteboard.js", "voice-stage.js", "shapes.js"]) {
+    await page.addScriptTag({ content: read(name) });
+  }
+  const input = page.locator("#chatInput");
+  assert.deepEqual(errors, []);
+  await page.locator(".ob-see-board").click();
+  assert.deepEqual(errors, []);
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const measurements = [];
+  for (const [width, agents] of cases) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(on => document.documentElement.classList.toggle("bz-has-agents", on), agents);
+    // On the old layout the box can collapse to zero pixels. Measure that
+    // failure even when browser-visible input would be impossible.
+    if (base) await input.evaluate(el => { el.value = "A message"; });
+    else await input.fill("A message");
+    await settle();
+    const metrics = await page.evaluate(selectors => {
+      const rect = s => document.querySelector(s).getBoundingClientRect();
+      const head = rect(".wb-head"), message = rect("#chatInput"), bar = rect("#talkBar");
+      const buttons = selectors.map(rect);
+      const visible = buttons.every((r, i) => {
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.width > 0 && r.height > 0 && r.left >= head.left && r.right <= head.right &&
+          document.querySelector(selectors[i]).contains(hit);
+      });
+      const overlap = buttons.some((a, i) => buttons.slice(i + 1).some(b =>
+        Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)));
+      return {
+        input: Math.round(message.width), header: Math.round(head.width), visible, overlap,
+        ...(overlap ? { bounds: buttons.map(r => [r.x, r.y, r.width, r.height].map(Math.round)) } : {}),
+        below: buttons.every(r => r.top >= bar.bottom - 1),
+        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 40,
+        spills: document.querySelector(".wb-head").scrollWidth > head.width + 1,
+      };
+    }, controls);
+    measurements.push(metrics.input);
+    console.log(base ? "Before" : "After", width, agents ? "agents" : "", JSON.stringify(metrics));
+    if (base) continue;
+    assert.ok(metrics.input >= metrics.header * 0.4 && metrics.input >= 100, "room for text at " + width);
+    assert.ok(metrics.visible && metrics.below && metrics.fold && !metrics.overlap && !metrics.spills, "controls at " + width);
+    await input.fill("Long message\n".repeat(10));
+    await settle();
+    assert.ok(await page.evaluate(() => document.querySelector(".wb-tools").getBoundingClientRect().top >=
+      document.querySelector("#talkBar").getBoundingClientRect().bottom - 1));
+    await input.fill("A message");
+    await settle();
+    await input.focus();
+    for (const selector of ["#chatSend", ...controls]) {
+      await page.keyboard.press("Tab");
+      assert.ok(await page.locator(selector).evaluate(el => document.activeElement === el), "Tab to " + selector);
+    }
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await page.locator(".wb-sell-btn").evaluate(el => document.activeElement === el));
+    await page.locator("#privacyBtn").click();
+    await page.locator('#privacyPop [data-mode="open"]').click();
+    assert.ok(await page.locator("#privacyConfirm").isVisible());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.bzPrivacy()), "advocate");
+    assert.ok(await page.locator("#privacyBtn").evaluate(el => document.activeElement === el));
+    assert.equal(await input.inputValue(), "A message");
+  }
+  if (!base) {
+    await page.locator(".wb-new").click();
+    assert.equal(await page.evaluate(() => window.freshClicks), 1);
+    await page.locator(".wb-sell-btn").click();
+    assert.ok(await page.locator(".wb-sellpanel").isVisible());
+    const fold = page.locator(".wb-fold");
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#obStart #privacyBtn").count(), 1);
+    assert.equal(await input.inputValue(), "A message");
+    await page.locator(".ob-see-board").click();
+    assert.equal(await page.locator("#obBoard #privacyBtn").count(), 1);
+    assert.ok(await page.evaluate(() => document.getElementById("privacyBtn") === window.originalPrivacy));
+    assert.ok(await page.evaluate(() => !window.calls.includes("POST /api/buzzy/privacy")));
+  }
+  assert.deepEqual(external, []);
+  assert.deepEqual(errors, []);
+  await page.close();
+  return measurements;
+}
+
+try {
+  const base = process.env.COMPARE_TO;
+  if (base) assert.match(base, /^[a-f0-9]{40}$/);
+  const before = base && await run(base);
+  const after = await run();
+  if (before) assert.ok(after[0] > before[0], "desktop composer grew");
+} finally {
+  await browser.close();
+}

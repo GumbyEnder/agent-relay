@@ -132,6 +132,7 @@ import {
 } from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { readAloud, type Readout } from "./voiceReadout";
 import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
 import {
@@ -308,42 +309,17 @@ function str(v: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Say a settled text aloud in BeeZilla's own voice (the audio model as a reader).
- * AUDIO ONLY: the readout must not emit text deltas, or the spoken words leak into
- * the visible transcript before the real reply lands. `spoken` is true when it
- * was said; the client keeps its own fallback, so a failure never fails the turn.
- *
- * T-16: the readout is a real audio-model call and burns real tokens, so the
- * usage rides back with the boolean (15665 §3). Capture-first: voice.ts sends
- * no include_usage yet, so usage is null today and the turn's row correctly
- * stays unpriced — the plumbing exists so the day a captured stream proves
- * usage frames, the read-aloud lands on the row with no further edits here.
- */
-async function readAloud(
-  speech: VoiceHandlers,
-  text: string,
-): Promise<{ spoken: boolean; usage: CompletionUsage | null; model: string }> {
-  try {
-    const spoken = await voiceCompletion(
-      [
-        {
-          role: "system",
-          content:
-            "You are a reader, not an assistant. Say the last assistant message aloud, word for word, " +
-            "in your normal speaking voice. Never answer it, never add or remove words.",
-        },
-        { role: "assistant", content: text },
-        { role: "user", content: "Now say that message aloud, exactly as written." },
-      ],
-      { maxTokens: 320 },
-      { onAudio: speech.onAudio },
-    );
-    return { spoken: true, usage: spoken.usage, model: spoken.model };
-  } catch (err) {
-    console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    return { spoken: false, usage: null, model: VOICE_MODEL };
+// Quick turns have only the reader to price. As on the main path, any
+// unreported or unpriced call makes the whole turn's cost unknown, not zero.
+async function priceReadout(read: Readout): Promise<number | null> {
+  if (read.unreportedCalls || !read.usageLedger.length) return null;
+  let total = 0;
+  for (const { model, usage } of read.usageLedger) {
+    const cost = await costOf(model, usage.promptTokens, usage.completionTokens).catch(() => null);
+    if (cost === null) return null;
+    total += cost;
   }
+  return total;
 }
 
 // ── Helper: extract slot updates from LLM reply ────────────────────────
@@ -692,6 +668,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** The settled text is intact but its audio readback could not be confirmed complete. */
+  voiceIncomplete?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -1041,11 +1019,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     // row when it ran and reported. Capture-first: the read-aloud reports
     // nothing today, so the columns stay NULL, never 0-from-missing. The text
     // is already on screen (onText above) before the audio call starts.
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -1059,6 +1035,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     return {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       // The sessionless turn reports the session it minted (undefined when this
       // turn arrived with one, so those responses stay byte-identical).
       sessionId: mintedSessionId ?? undefined,
@@ -1903,11 +1880,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
     // only usage source; NULL while the voice lane is capture-first (15620 §3).
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -1927,6 +1902,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     const quick: ChatResponse = {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
@@ -3560,6 +3536,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // tool/draft turn, which is why the owner used to hear the browser's robot
   // voice instead of BeeZilla's.
   let spokeThisTurn = false;
+  let voiceIncomplete = false;
   let lane: "audio" | "text" = "text";
   // The words the renderer was given. Persisting these (not the chat reply) is what
   // makes the Library, export and share surfaces show the document the owner asked
@@ -5715,17 +5692,13 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // so the owner heard a different (robotic) voice mid-conversation. Read the
   // settled reply through the audio model instead, so the voice never changes.
   if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
-    const spokenText = deliversThisTurn
-      ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
-      : cleanReply.slice(0, 900);
-    // T-16: the read-aloud is a real audio-model call on the turn — its usage
-    // (or, capture-first, its silence) lands on the ledger like any other
-    // call (15665 §3). It only runs when the voice lane did not already speak
-    // (spokeThisTurn), so it is never double-counted.
-    const read = await readAloud(req.speech, spokenText);
-    if (read.spoken) spokeThisTurn = true;
-    if (read.usage) turnMainLedger.push({ model: read.model, usage: read.usage });
-    else turnUnreportedCalls += 1;
+    // Show the full, settled answer immediately. Never read a document,
+    // invent an approval prefix, or stream provider text over the real reply.
+    req.speech.onText?.(cleanReply);
+    const read = await readAloud(req.speech, cleanReply, voiceCompletion, req.voiceName);
+    voiceIncomplete = !read.spoken && !req.speech.signal?.aborted;
+    turnMainLedger.push(...read.usageLedger);
+    turnUnreportedCalls += read.unreportedCalls;
   }
 
   if (leaksJargon(sanitizedReply)) {
@@ -5928,6 +5901,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   const response: ChatResponse = {
     ok: true,
     reply: cleanReply,
+    ...(voiceIncomplete ? { voiceIncomplete: true } : {}),
     context: ctx,
     timings: {
       extractMs,

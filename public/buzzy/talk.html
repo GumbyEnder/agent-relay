@@ -3589,6 +3589,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    const VOICE_INCOMPLETE_NOTICE = "Voice may have missed part of this reply. The full text is on screen.";
+
     function announceChatReply(reply) {
       document.getElementById("chatAnnouncement").textContent = reply || "";
     }
@@ -3624,6 +3626,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
         const escaped = documentLinkChips(shown.replace(/</g, "&lt;").replace(/\n/g, "<br>"));
         var bubble = '<div class="' + cls + '">' + escaped + "</div>";
+        // Keep the warning with this reply through repaints, outside the reply itself.
+        if (m.role === "assistant" && m.voiceIncomplete) bubble = '<p role="note"><strong>' + VOICE_INCOMPLETE_NOTICE + "</strong></p>" + bubble;
         if (m.document && m.document.downloadUrl) {
           bubble += renderFileCard(m.document);
         }
@@ -4492,9 +4496,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return false;
       }
       if (ctx.state === "suspended") { try { ctx.resume(); } catch (_) {} }
-      var bytes = b64ToBytes(b64);
-      var samples = Math.floor(bytes.length / 2);
-      if (!samples) return false;
+      var bytes;
+      try { bytes = b64ToBytes(b64); } catch (_) { return false; }
+      if (!bytes.length || bytes.length % 2) return false;
+      var samples = bytes.length / 2;
       var view = new DataView(bytes.buffer);
       var buf = ctx.createBuffer(1, samples, 24000);
       var ch = buf.getChannelData(0);
@@ -4736,16 +4741,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (voice.mic) setTimeout(function () { if (voice.mic && !voice.speaking && !voice.rec) startListening(); }, 1200);
     }
 
-    // The product's own name is the one word both transcribers get wrong: the
-    // server regex covers "bee zilla"/"Bee-Zilla" but the browser recogniser
-    // returns "bezilla" (one e) and that used to reach the model verbatim.
-    // CR-54: the trailing "a" is not guaranteed either. Chrome's recogniser
-    // returns "Beezill" as often as "Bezilla" (the speaker clips the last
-    // syllable), and the regex demanded the "a", so the half-word reached the
-    // model and the reply called the product "Beezill". The final letter is
-    // optional here; the word boundaries keep "zillion" out.
+    // Mirror asr.ts for recognition without a usable clip, including CR-54's
+    // clipped "Beezill". Require the prefix and leave other domains alone.
     function brandName(t) {
-      return String(t || "").replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a?\b/gi, "BeeZilla");
+      return String(t || "").replace(
+        /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+        function (_, before, domain) { return before + (domain ? "beezilla.net" : "BeeZilla"); }
+      );
     }
 
     // BZ-22. The server route rewrites proper nouns post-hoc against a
@@ -4808,8 +4810,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
           heardSoFar += e.results[i][0].transcript;
         }
-        // The words show in the box as they are heard.
-        dictLive(myUtt, heardSoFar.trim());
+        // Pause can keep this guess without a final result. Correct only the
+        // recogniser's fragment, never the text already typed in the box.
+        dictLive(myUtt, brandName(heardSoFar.trim()));
         if (finalText.trim()) {
           voice.userSpeechMs = voice.firstInterimAt
             ? Math.round(performance.now() - voice.firstInterimAt)
@@ -6759,16 +6762,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      *   done  → the same ChatResponse the text lane returns
      *   error → surfaces the failure instead of hanging on a dead stream
      */
-    // A turn's clock: aborts after `ms`; `stretch()` (BeeZilla's browser is working) turns it into
-    // a limit on silence instead, refreshed by every event that arrives, never past 15 minutes.
+    // Two minutes for an ordinary reply. Browser/animation work can report progress
+    // by heartbeat. Once reading starts, only scheduled audio renews the wait.
     function longTurnClock(ms) {
-      var ctl = new AbortController(), started = Date.now(), long = false, timer = 0;
-      function arm(wait) { clearTimeout(timer); timer = setTimeout(function () { try { ctl.abort(new DOMException("The turn took too long.", "TimeoutError")); } catch (_) { ctl.abort(); } }, wait); }
+      var ctl = new AbortController(), started = performance.now(), mode = "initial", timer = 0;
+      function expire() {
+        try { ctl.abort(new DOMException("The turn took too long.", "TimeoutError")); } catch (_) { ctl.abort(); }
+      }
+      function arm(wait) {
+        clearTimeout(timer);
+        // Reuse the 15-minute upper bound, measured from the original send.
+        var remaining = 15 * 60000 - (performance.now() - started);
+        if (remaining <= 0) expire();
+        else timer = setTimeout(expire, Math.min(wait, remaining));
+      }
       arm(ms);
       return {
         signal: ctl.signal,
-        stretch: function () { long = true; arm(Math.min(150000, 15 * 60000 - (Date.now() - started))); },
-        heard: function () { if (long) arm(Math.min(150000, 15 * 60000 - (Date.now() - started))); },
+        stretch: function () { if (mode !== "audio") { mode = "tool"; arm(150000); } },
+        heard: function () { if (mode === "tool") arm(150000); },
+        audio: function () { mode = "audio"; arm(ms); },
         done: function () { clearTimeout(timer); }
       };
     }
@@ -6778,8 +6791,6 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // its words, sound and board steps then belong to the conversation it was sent
       // in (the server keeps them there), never to the one now on screen.
       var current = typeof isCurrent === "function" ? isCurrent : function () { return true; };
-      // Two minutes, as before — unless BeeZilla's browser is at work, when it is how long the
-      // turn may go quiet (the browser's steps arrive every few seconds), up to 15 minutes.
       var turnClock = longTurnClock(120000);
       var liveBubble = null;
       var liveText = "";
@@ -6848,7 +6859,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // Stamp "to talk" only for audio that was actually scheduled: an
             // audio frame on a turn the owner cut is not sound they heard, and
             // claiming it was is how a silent turn reported 1.45s.
-            if (current() && playPcm(payload.b64, myTurn)) {
+            if (!finalData && current() && myTurn === voice.turnSeq && payload && typeof payload.b64 === "string" &&
+                (payload.format == null || payload.format === "pcm16") && playPcm(payload.b64, myTurn)) {
+              turnClock.audio();
               if (metrics.ttfaMs == null) {
                 metrics.ttfaMs = Math.round(performance.now() - sendStarted);
                 metrics.spoken = true;
@@ -8500,9 +8513,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Add assistant reply. A turn that produced a file carries the file
         // descriptor with it so the chat renders the link inline.
+        const voiceIncomplete = useVoiceLane && data.voiceIncomplete === true && myTurn === voice.turnSeq && voice.cutTurn !== myTurn;
         const replyMsg = {
           role: "assistant",
           content: data.reply,
+          voiceIncomplete,
           document: data.document || null,
           // A track made this turn plays in the reply that announces it; a picture
           // made this turn shows in it the same way. `data.image` was sent by the
@@ -8523,7 +8538,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           planner: data.openPlanner === true,
         };
         chatState.messages.push(replyMsg);
-        announceChatReply(data.reply);
+        if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
+        else announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
 
         // Update slots if present
@@ -8600,7 +8616,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // fallback speaker, and only if no audio came back at all.
         // One voice only. Audio played -> done. No audio -> say so, never swap
         // the browser's speech engine in mid-conversation.
-        if (!metrics.spoken && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) maybeSpeak(data);
+        if (!voiceIncomplete && !metrics.spoken && myTurn === voice.turnSeq && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) maybeSpeak(data);
 
       } catch (err) {
         if (!turnIsCurrent()) return;
