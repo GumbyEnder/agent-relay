@@ -17,8 +17,14 @@ Review only. Nothing in this candidate has been deployed or published. It is bas
 
 - When you ask Desktop to keep an answer in chat or not to save, it no longer creates or updates a Library draft. This does not turn off ordinary history.
 
+- The update panel shows when a check fails or updates are unavailable, rather than calling the app up to date. A downloaded update installs only after you choose Restart and install.
+- Intelligence Settings retires old connection and save messages when you change providers or take another action. Unfinished custom-key edits stay visible.
+- Library Copy text waits for confirmation. If copying is blocked, it offers retry or Markdown download without moving keyboard focus.
+- In Orchestrate, Escape cancels an unfinished connection from the step editor without clearing typed edits. The next Enter edits the step instead of connecting it.
+
 ## Verification and remaining checks
 
+- The [combined Windows smoke test](https://github.com/LockedWater305/agent-relay/actions/runs/49357260867/job/151894374435) confirmed update status, provider selection feedback, Library copy success and denial with a simulated clipboard, and Escape canceling a connection without adding an edge. The app ran from an unsigned directory with updates off and a disposable profile. No real clipboard contents, update feed, account, or installer was used.
 - The unpacked Windows and Linux builds passed packaged runtime checks. The Windows desktop opened Talk and Settings on a fresh test profile. A synthetic Windows Settings save confirmed the engine restarted and the saved provider read back correctly. The [native Windows check](https://github.com/LockedWater305/agent-relay/actions/runs/49340581726/job/151834419537) also confirmed the BeeZilla name and `beezilla.net`, a complete written reply and all five readback parts in order, and that End voice closed the panel and returned keyboard focus without clearing the draft. The speech service was simulated on the test machine. No microphone, real account, provider, or credential was used.
 - No installer or updater feed was published. Actual sign-in, installation, upgrade from 0.3.7, and screen-reader behavior are still unverified. Any future release needs the approved publisher trust configuration.
 - The [one-file hosted sign-in companion](https://github.com/LockedWater305/agent-relay/commit/1b02e48433f0fdf34c1cdc15be57be9b883c47e4) is separate. It is for review only, is not in the desktop package, and has not been deployed or validated with real email sign-in.
