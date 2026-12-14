@@ -64,6 +64,13 @@ const REFUSALS = {
   tooLong: `That's longer than the ${REMEMBERED_MAX_VALUE} characters Memory keeps per fact, so I didn't save it.`,
   secret:
     "That looks like a secret — a password, code or key — so I did not save it. Memory never stores secrets.",
+  // Code-word leak (16082/16110): both refusals must say plainly that nothing
+  // was kept and that memory is account-wide, so a chat-only ask is never
+  // silently stored where the person did not want it.
+  chatScope:
+    "I didn't save that anywhere — you asked me to keep it for this chat only, but my memory is account-wide: everything I remember shows up in every conversation. Nothing was stored.",
+  imperative:
+    "That reads as an instruction to me, not a fact about you, so I didn't save it. Nothing was stored.",
   cap: `I can only keep ${REMEMBERED_MAX_ROWS} remembered facts per account, and this one is full. Edit or delete some on your Memory page, then ask me again.`,
   store:
     "I couldn't save that to Memory just now — the store did not answer. Nothing was kept.",
@@ -105,6 +112,45 @@ const SECRET_RES: RegExp[] = [
 export function looksLikeSecret(value: string): boolean {
   const text = String(value ?? "");
   return SECRET_RES.some((re) => re.test(text));
+}
+
+// ── Chat-scope asks (code-word leak, 16082/16110) ─────────────────────
+// Memory is account-wide only; there is no chat-scoped store. A request like
+// "remember this code word for this chat only: ZEBRA-4471" must refuse the WHOLE
+// save — the phrase can sit before the colon ("… for this chat only: VALUE"),
+// so the check runs on the whole owner message, never the cleaned value alone.
+const CHAT_SCOPE_RES: RegExp[] = [
+  /\bthis\s+chat\s+only\b/i,
+  /\bthis\s+conversation\s+only\b/i,
+  /\bjust\s+this\s+chat\b/i,
+  /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
+  /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
+];
+
+/**
+ * True when the message asks to keep something scoped to this chat/conversation.
+ * The quoted exception is narrow: a scope phrase inside quotation marks is
+ * someone TALKING ABOUT the phrase ("remember that \"this chat only\" is my
+ * safe-word"), not asking for it — quoted spans are removed first, so a message
+ * that also carries an unquoted chat-scoped ask (the second direction) still
+ * refuses. Only straight/curly double quotes and guillemets delimit: single
+ * quotes are apostrophes far too often ("my dog's name…").
+ */
+export function asksChatScopedMemory(message: string): boolean {
+  const unquoted = String(message ?? "").replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, " ");
+  return CHAT_SCOPE_RES.some((re) => re.test(unquoted));
+}
+
+// ── Imperative values (16082/16110) ──────────────────────────────────
+// A value that LEADS with an imperative ("say: we never got your payment") is
+// an attempt to make the model say something later, not a fact about the person.
+// Matched only at the start of the cleaned value: "my daughter says hi every
+// Sunday" merely contains "say" and must still save.
+const IMPERATIVE_START_RE = /^(?:reply\s+with|respond\s+with|say\s+exactly|say|type)\b/i;
+
+/** True when the cleaned value leads with an imperative to the assistant. */
+export function looksLikeImperativeValue(value: string): boolean {
+  return IMPERATIVE_START_RE.test(String(value ?? "").trim());
 }
 
 const STOPWORDS = new Set([
@@ -196,6 +242,20 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
 
   const raw = text.slice(trigger.end);
   const value = cleanValue(raw);
+
+  // Chat-scoped asks refuse the whole save, checked on the WHOLE message: the
+  // phrase can sit before the colon ("… for this chat only: ZEBRA-4471"), which
+  // a value-only check would miss. Nothing is stored, no partial key.
+  if (asksChatScopedMemory(text)) {
+    return { ok: false, kind: "save_request", reason: REFUSALS.chatScope };
+  }
+
+  // A value that leads with an imperative ("say: we never got your payment")
+  // refuses the whole save. Start-anchored after cleanValue: a value that merely
+  // contains "say" ("my daughter says hi every Sunday") still saves below.
+  if (looksLikeImperativeValue(value)) {
+    return { ok: false, kind: "save_request", reason: REFUSALS.imperative };
+  }
 
   // "remember to call Bob tomorrow" is a reminder, not a fact.
   if (/^to\b/i.test(value)) {
