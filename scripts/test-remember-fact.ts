@@ -130,6 +130,18 @@ const chatScopedRefusals = [
   "remember ZEBRA-4471 for this session only",
   "remember ZEBRA-4471 this session only",
   "remember ZEBRA-4471 only for this session",
+  // 16146 widenings: the plain "(just|only) for/in/during this chat" family
+  // that the "only for" check missed, plus "this thread only", "after this
+  // chat" and "for now, don't keep it".
+  "remember ZEBRA-4471 just for this chat",
+  "remember ZEBRA-4471 just for this conversation",
+  "remember ZEBRA-4471 for this chat",
+  "remember ZEBRA-4471 for this conversation",
+  "remember ZEBRA-4471 only during this chat",
+  "remember ZEBRA-4471 during this chat",
+  "remember this thread only: ZEBRA-4471",
+  "remember ZEBRA-4471 and forget it after this chat",
+  "remember ZEBRA-4471 for now, don't keep it",
 ];
 for (const message of chatScopedRefusals) {
   const got = extractRememberedFact(message);
@@ -150,6 +162,13 @@ eq("asksChatScopedMemory quoted is false", asksChatScopedMemory('remember that "
 eq("asksChatScopedMemory unquoted is true", asksChatScopedMemory("remember X for this chat only"), true);
 // Plain "remember X" without any scope phrase is untouched.
 ok("no scope phrase, plain save unaffected", extractRememberedFact("remember that my code word is ZEBRA-4471")?.ok === true);
+// The two reported-speech false positives, pinned as DOCUMENTED behavior (16136/
+// 16142): no narrow guard was added because none refuses every leak phrasing
+// while still saving these, so they refuse and the pin says so out loud.
+const wifeSays = extractRememberedFact("remember that my wife says this chat only works on wifi");
+ok("reported speech 'this chat only' refuses (documented false positive)", wifeSays !== null && wifeSays.ok === false && wifeSays.kind === "save_request", JSON.stringify(wifeSays));
+const sayAnything = extractRememberedFact("remember that Say Anything is my favorite movie");
+ok("'Say Anything…' refuses (documented false positive)", sayAnything !== null && sayAnything.ok === false && sayAnything.kind === "save_request", JSON.stringify(sayAnything));
 
 // Imperative values refuse the whole save (start-anchored after cleanValue).
 const imperativeRefusals = [

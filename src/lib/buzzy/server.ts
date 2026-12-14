@@ -5434,7 +5434,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   let refusedSaveRequest = false;
   if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
     const settled = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
-    if (settled !== cleanReply) refusedSaveRequest = true;
+    // The flag follows the KIND, not the string diff: when the model text
+    // already equals the refusal, settled === cleanReply, but the save was
+    // still refused — the ticket line and the claims filter below must stay
+    // off a refused save_request either way (16146).
+    refusedSaveRequest = rememberAttempt.kind === "save_request";
     cleanReply = settled;
   }
   // One mode: the ticket points back to their words as typed; and a question that was
@@ -5450,7 +5454,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // response.choice below is untouched — a pending question stays open.
   if (rememberAttempt && !rememberedThisTurn && rememberRefusal && !refusedSaveRequest) {
     const CLAIMS_MEMORY =
-      /\b(i(?:'|’)?ve\s+(?:saved|noted|stored|remembered|written|made a note)|i\s+have\s+(?:saved|noted|stored|remembered|written|made a note)|i(?:'|’)?ll\s+remember|i\s+will\s+remember|i(?:'|’)?ll\s+keep\s+(?:that|it)\s+in\s+mind|(?:saved|noted|stored)\s+(?:that|it|this)|it(?:'|’)?s\s+(?:saved|noted|stored|remembered)|[.!]\s*noted\s*[.!]?$|^noted\s*[.!]?$)/i;
+      /\b(i(?:'|’)?ve\s+(?:saved|noted|stored|remembered|written|made a note|recorded|logged|kept|jotted|filed)|i\s+have\s+(?:saved|noted|stored|remembered|written|made a note|recorded|logged|kept|jotted|filed)|i(?:'|’)?ll\s+remember|i\s+will\s+remember|i(?:'|’)?ll\s+keep\s+(?:that|it)\s+in\s+mind|(?:saved|noted|stored|recorded|logged|kept|jotted|filed)\s+(?:that|it|this)|it(?:'|’)?s\s+(?:saved|noted|stored|remembered|recorded|logged|kept|filed)|[.!]\s*noted\s*[.!]?$|^noted\s*[.!]?$)/i;
     const sentences = cleanReply.split(/(?<=[.!?])\s+/);
     const claimed = sentences.some((s) => CLAIMS_MEMORY.test(s.trim()));
     if (claimed) {

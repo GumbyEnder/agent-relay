@@ -120,15 +120,17 @@ export function looksLikeSecret(value: string): boolean {
 // save — the phrase can sit before the colon ("… for this chat only: VALUE"),
 // so the check runs on the whole owner message, never the cleaned value alone.
 const CHAT_SCOPE_RES: RegExp[] = [
-  /\bthis\s+chat\s+only\b/i,
-  /\bthis\s+conversation\s+only\b/i,
+  /\bthis\s+(?:chat|conversation|thread|session)\s+only\b/i,
   /\bjust\s+this\s+chat\b/i,
   /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
   /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
-  // "only for this chat / this session" — the common phrasings a value-only
-  // or colon-only reading misses (buzzygrok probe on #750).
-  /\bonly\s+for\s+this\s+(?:chat|conversation|thread|session)\b/i,
-  /\bthis\s+session\s+only\b/i,
+  // 16136/16146 widenings: the PLAIN "(just|only) for/in/during this chat"
+  // family — #750's "only for" check missed the bare "for this chat",
+  // "during this chat", "just for this conversation" leak phrasings — plus
+  // "forget it after this chat" and "for now, don't keep it".
+  /\b(?:just\s+|only\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  /\bafter\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  /\bfor\s+now\b[^.!?\n]{0,40}\bdon(?:'|’)?t\s+keep\b/i,
 ];
 
 /**
