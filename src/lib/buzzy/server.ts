@@ -5074,34 +5074,48 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     claimsDelivery(finalReply) &&
     deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
   ) {
-    // `!renderedImage` is the same fix one medium over, and it was measured live
-    // the hour this shipped: an image-only turn is not a `producesDeliverable`
-    // turn, so a true "a copy is saved in your Library" (the job and the asset
-    // row both exist) was rewritten to "I did not actually produce anything that
-    // turn" with the 1408×768 PNG attached to the same bubble. A rendered
-    // picture IS the delivery; the sentence must not be denied below the card.
-    // (A track made this turn IS a delivery: "I want a song about my dog" asks for
-    // music without asking for a document, and its true "I've created the song"
-    // was being replaced with "I did not actually produce anything".)
-    const wantsMusic = /\b(song|track|music|audio|jingle|score)\b/i.test(
-      [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" "),
-    );
-    const reason = wantsMusic && !musicConfigured()
-      ? " Music generation is not configured on this deployment, so no track was produced."
-      : "";
-    // Rewrite the claim, not the turn (#542). Replacing the whole reply deleted the
-    // answer the model had actually written — a person who supplied "£12,000, 12
-    // January, Priya" got a Library notice instead of an acknowledgement, twice, on
-    // two models. `withoutDeliveryClaims` drops only the claiming sentences (and the
-    // claiming clause when a fact shares the sentence); the canned line is the
-    // fallback for a reply that was nothing but the claim.
-    const kept = withoutDeliveryClaims(finalReply);
-    console.warn(
-      kept
-        ? "[buzzy] reply claimed a Library deliverable on a turn that produced none — stripped the claim, kept the answer"
-        : "[buzzy] reply claimed a Library deliverable on a turn that produced none — nothing usable survived",
-    );
-    finalReply = kept || deliveryDisclaimer(reason);
+    // 16177 minor ("vegetarian", 16172 QA): a memory save IS a save.
+    // "Remember that I'm vegetarian" answered "I've saved that" — true, the
+    // fact landed in Memory — and this guard read "saved" as a file claim,
+    // replacing the acknowledgement with the Library disclaimer. When a
+    // remembered fact landed this turn and the turn produced no document,
+    // audio or image, the save-verb claims are true: skip the rewrite. A
+    // LIBRARY-shelf claim ("it's in your Library") is still false on a
+    // memory-only turn — Memory is not the Library — so the guard still
+    // fires on that shape.
+    const memoryOnlySave =
+      Boolean(rememberedThisTurn) && !deliversThisTurn && !renderedAudio && !renderedImage;
+    const libraryShelfClaim = /\b(?:in|to)\s+(?:your|the)\s+library\b/i.test(finalReply);
+    if (!memoryOnlySave || libraryShelfClaim) {
+      // `!renderedImage` is the same fix one medium over, and it was measured live
+      // the hour this shipped: an image-only turn is not a `producesDeliverable`
+      // turn, so a true "a copy is saved in your Library" (the job and the asset
+      // row both exist) was rewritten to "I did not actually produce anything that
+      // turn" with the 1408×768 PNG attached to the same bubble. A rendered
+      // picture IS the delivery; the sentence must not be denied below the card.
+      // (A track made this turn IS a delivery: "I want a song about my dog" asks for
+      // music without asking for a document, and its true "I've created the song"
+      // was being replaced with "I did not actually produce anything".)
+      const wantsMusic = /\b(song|track|music|audio|jingle|score)\b/i.test(
+        [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" "),
+      );
+      const reason = wantsMusic && !musicConfigured()
+        ? " Music generation is not configured on this deployment, so no track was produced."
+        : "";
+      // Rewrite the claim, not the turn (#542). Replacing the whole reply deleted the
+      // answer the model had actually written — a person who supplied "£12,000, 12
+      // January, Priya" got a Library notice instead of an acknowledgement, twice, on
+      // two models. `withoutDeliveryClaims` drops only the claiming sentences (and the
+      // claiming clause when a fact shares the sentence); the canned line is the
+      // fallback for a reply that was nothing but the claim.
+      const kept = withoutDeliveryClaims(finalReply);
+      console.warn(
+        kept
+          ? "[buzzy] reply claimed a Library deliverable on a turn that produced none — stripped the claim, kept the answer"
+          : "[buzzy] reply claimed a Library deliverable on a turn that produced none — nothing usable survived",
+      );
+      finalReply = kept || deliveryDisclaimer(reason);
+    }
   }
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
@@ -5834,6 +5848,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     calendarDatesAsk &&
     (calStaged ||
       (renderedDocText === null && renderedDocument === null && !renderedInfographic && !renderedAudio && !renderedImage));
+  // 16172 item 3 / 16177: a refused save never becomes Library work. The QA
+  // turn ("… for this chat", refused) persisted the refusal as a job row
+  // (status "In progress", data.draft = the refusal) and materialized it as
+  // a document — a REFUSED turn left a Library draft whose whole content was
+  // "I didn't save anything there". Same skip as calRefusedTurn below, one
+  // level up: the draft banner, the job row, the session link and the
+  // materialized document all stay off a refused turn that produced no
+  // artifact. When the caller names an existing job (recordId = jobId) the
+  // row is not touched AT ALL — no title rewrite, no draft overwrite, no
+  // approval re-open — and response.jobId must never name an id this turn
+  // did not write, so it stays unset on a fresh chat (the echo near the end
+  // only fires for a caller-provided jobId, which already exists).
+  const refusedSaveTurn =
+    refusedSaveRequest &&
+    renderedDocText === null &&
+    renderedDocument === null &&
+    !renderedInfographic &&
+    !renderedAudio &&
+    !renderedImage;
   // Draft only on a turn that actually delivers: see deliversThisTurn above
   // (a confirming turn on a full brief, an explicit ask, a render, a revision).
   // An audio-only turn delivers media, so it skips the draft/approval path
@@ -5841,7 +5874,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (deliversThisTurn && !audioOnly) {
     // A calendar turn delivers its .ics card, not a draft: no panel. (room
     // 15403: talk.html opens the review on data.draft alone.)
-    if (!calTurnNoDraft) response.draft = true;
+    if (!calTurnNoDraft && !refusedSaveTurn) response.draft = true;
     // C-04 live-QA follow-up (defect 2): when the turn MADE a document, the
     // review banner's editable body is that document's text — what Approve
     // approves — not the reply, which on a rendered-document turn is only the
@@ -5849,7 +5882,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // lead-in replaced the letter with its own announcement. The reply-as-draft
     // path (no rendered document: the reply IS the draft) leaves this unset
     // and the client keeps reading data.reply, exactly as before.
-    if (!calTurnNoDraft && renderedDocText) response.draftText = renderedDocText;
+    if (!calTurnNoDraft && !refusedSaveTurn && renderedDocText) response.draftText = renderedDocText;
     // response.done is left alone: no client reads it for the panel — the
     // browser's only other `done` reads are the 3D/video pollers (talk.html
     // followQuietly) and the stream reader itself — so it stays true on every
@@ -5973,43 +6006,50 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const jobData = calTurnNoDraft
       ? {}
       : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
-    const savedJob = await sql`
-      INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (
-        ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
-        ${jobStatus}, null,
-        ${JSON.stringify(jobData)}::jsonb, now()
-      )
-      ON CONFLICT (id) DO UPDATE SET
-        title = EXCLUDED.title,
-        -- A follow-up turn that renders nothing must not demote a finished item. The
-        -- project page said "Deliverable ready, 1 deliverable" until the owner asked a
-        -- follow-up question, which rewrote status to "In progress" and cleared
-        -- data.artifact — the deliverable vanished from its own project.
-        status = CASE WHEN EXCLUDED.status = 'In progress'
-                      THEN COALESCE(NULLIF(buzzy_jobs.status, 'Empty'), 'In progress')
-                      ELSE EXCLUDED.status END,
-        data = COALESCE(buzzy_jobs.data, '{}'::jsonb) ||
-               (CASE WHEN EXCLUDED.data->>'artifact' IS NULL
-                     THEN EXCLUDED.data - 'artifact'
-                     ELSE EXCLUDED.data END),
-        updated_at = now()
-      WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
-    `;
-    if (!savedJob.length) throw new Error("Job not saved");
-    response.jobId = recordId;
-    // Link the conversation to the work it produced. Without this, a file made
-    // from a plain conversation was reachable from the Library but the chat had
-    // no pointer back to its own work item.
-    if (turnSessionId && !jobId) {
-      try {
-        await sql`
-          UPDATE buzzy_sessions SET job_id = ${recordId}
-          WHERE id = ${turnSessionId} AND user_id = ${userId}
-            AND (job_id IS NULL OR job_id IS DISTINCT FROM ${recordId})
-        `;
-      } catch (err) {
-        console.warn("[buzzy/jobs] session link failed:", err instanceof Error ? err.message : err);
+    // 16177 item 3: the whole persist is OFF a refused save turn — see
+    // refusedSaveTurn above. A fresh chat writes no job (and response.jobId
+    // stays unset, so it can never point at a job that was not written); a
+    // turn continuing an existing job does not touch that row either — no
+    // title rewrite, no draft overwrite, no status demotion.
+    if (!refusedSaveTurn) {
+      const savedJob = await sql`
+        INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+        VALUES (
+          ${recordId}, ${userId}, null, ${baseTitle.slice(0, 80)},
+          ${jobStatus}, null,
+          ${JSON.stringify(jobData)}::jsonb, now()
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          -- A follow-up turn that renders nothing must not demote a finished item. The
+          -- project page said "Deliverable ready, 1 deliverable" until the owner asked a
+          -- follow-up question, which rewrote status to "In progress" and cleared
+          -- data.artifact — the deliverable vanished from its own project.
+          status = CASE WHEN EXCLUDED.status = 'In progress'
+                        THEN COALESCE(NULLIF(buzzy_jobs.status, 'Empty'), 'In progress')
+                        ELSE EXCLUDED.status END,
+          data = COALESCE(buzzy_jobs.data, '{}'::jsonb) ||
+                 (CASE WHEN EXCLUDED.data->>'artifact' IS NULL
+                       THEN EXCLUDED.data - 'artifact'
+                       ELSE EXCLUDED.data END),
+          updated_at = now()
+        WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
+      `;
+      if (!savedJob.length) throw new Error("Job not saved");
+      response.jobId = recordId;
+      // Link the conversation to the work it produced. Without this, a file made
+      // from a plain conversation was reachable from the Library but the chat had
+      // no pointer back to its own work item.
+      if (turnSessionId && !jobId) {
+        try {
+          await sql`
+            UPDATE buzzy_sessions SET job_id = ${recordId}
+            WHERE id = ${turnSessionId} AND user_id = ${userId}
+              AND (job_id IS NULL OR job_id IS DISTINCT FROM ${recordId})
+          `;
+        } catch (err) {
+          console.warn("[buzzy/jobs] session link failed:", err instanceof Error ? err.message : err);
+        }
       }
     }
     // BZ-F015: materialize the actual produced text as a durable document
@@ -6026,7 +6066,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // silently revoking the approval the calendar turn was asked to build on.
     const calRefusedTurn = calTurnNoDraft && !calStaged;
     let materializedId: string | null = null;
-    if (!calRefusedTurn) {
+    if (!calRefusedTurn && !refusedSaveTurn) {
       try {
         // The rendered document when there is one; the reply only when the turn
         // produced no artifact at all. An infographic stores its SPEC as the
@@ -6074,7 +6114,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // TS narrows the outer variable to null here (it is assigned inside the
     // tool loop), so take it through an explicitly typed local.
     const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
-    if (renderedDoc || materializedId) {
+    if ((renderedDoc || materializedId) && !refusedSaveTurn) {
       const docId = materializedId ?? documentIdForJob(recordId);
       if (renderedInfo) {
         // The chat card opens the artifact PAGE, not a file: the page is where the

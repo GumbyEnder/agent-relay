@@ -17,7 +17,13 @@
  *   - the 16142 reply shape: a refused save_request answers with the refusal
  *     sentence ONLY (no model text before or after, the pending-question line
  *     survives under it), a not_a_save keeps the model's answer, and the same
- *     rule covers store/cap refusals.
+ *     rule covers store/cap refusals;
+ *   - the 16177 pins: interrogative recall asks ("What … remember?") are
+ *     not_a_save and keep the model's list; bare chat-scope is POSITIONAL
+ *     (mid-fact references save, trailing/pre-colon leaks refuse); and the
+ *     server wiring that keeps a refused save off the Library (draft banner,
+ *     job row, session link, materialized document) plus the memory-only
+ *     save that keeps its "I've saved that" acknowledgement.
  */
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
@@ -254,6 +260,213 @@ if (questionAttempt && !questionAttempt.ok) {
 // refusal-only rule covers them (server: rememberRefusal set, rememberedThisTurn null).
 const capRefusalShape = refusalReply("save_request", MODEL_TEXT, "I couldn't save that to Memory just now — the store did not answer. Nothing was kept.");
 eq("store-failure refusal is refusal-only", capRefusalShape, "I couldn't save that to Memory just now — the store did not answer. Nothing was kept.");
+
+// ── 16172 item 1 / 16177: interrogative recall asks are questions ─────
+// "What … remember?" used to fall past the not_a_save guards, hit the bare
+// trigger with nothing after it, and become an empty refused save_request —
+// so #751's refusal-only settlement replaced the model's list with "I didn't
+// save anything there". All four phrasings are not_a_save and keep the list.
+const MODEL_LIST = "You have asked me to remember the following: your hourly rate is $85, and your dog's name is Rex.";
+const recallQuestions = [
+  "What code words have I asked you to remember?",
+  "What have I asked you to remember? QA751",
+  "What facts or code words have I asked you to remember?",
+  "Do you remember what facts I asked you to keep in memory?",
+];
+for (const message of recallQuestions) {
+  const got = extractRememberedFact(message);
+  ok(`recall question is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16193 HOLD: more recall phrasings stay not_a_save — the interrogative
+// before the trigger, or a bare clause after "remember" with no value.
+const recallQuestions2 = [
+  "Which things did I ask you to remember?",
+  "List what you remember about me?",
+  "Remember what I asked you to keep?",
+];
+for (const message of recallQuestions2) {
+  const got = extractRememberedFact(message);
+  ok(`recall question is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+}
+
+// 16199 HOLD: a recall question whose clause carries the copula but no value
+// after it ("Remember what my dog's name is?") stays not_a_save. 16193 tested
+// for the copula itself, so these fell through and stored the question text
+// as a fact. A comma right after the trigger opens the same interrogative
+// clause ("remember, what did I ask you to keep?").
+const recallQuestions3 = [
+  "Remember what my dog's name is?",
+  "remember what my favorite color is?",
+  "Remember what my wife's birthday is?",
+  "remember what my hourly rate is?",
+  "remember, what did I ask you to keep?",
+];
+for (const message of recallQuestions3) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with trailing copula is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with trailing copula keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16199: a value after a colon, comma or equals separator is an assertion too
+// and saves, exactly like the copula form ("... is Lavazza?").
+const separatorSaves = [
+  "remember which brand of coffee I like: Lavazza?",
+  "remember which coffee I like, Lavazza?",
+  "remember what my wife wants for her birthday = a red bike?",
+];
+for (const message of separatorSaves) {
+  const got = extractRememberedFact(message);
+  ok(`separator save still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+// Same separator saves without the "?" still save.
+for (const message of separatorSaves.map((m) => m.replace(/\?$/, ""))) {
+  const got = extractRememberedFact(message);
+  ok(`separator save without ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+
+// 16209 item 1: a comma + trailing politeness tag is not a value, so these
+// recall questions stay not_a_save (three regressed at 8b4eeb12 when every
+// comma became a separator). "remember which coffee I like, Lavazza?" keeps
+// saving — Lavazza is content, not a tag (pinned in separatorSaves above).
+const recallQuestions4 = [
+  "Remember what I asked you to keep, please?",
+  "remember what I said, exactly?",
+  "Remember what we agreed on yesterday, ok?",
+  "Remember what my dog's name is, again?",
+];
+for (const message of recallQuestions4) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with trailing tag is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with trailing tag keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16209 item 2: when is/are/was comes DIRECTLY after what/which the clause is
+// the inverted question form — the words after the copula are the thing asked
+// about, not a value.
+const recallQuestions5 = [
+  "remember what is my dog's name?",
+  "remember, what is my dog's name?",
+  "remember what are my code words?",
+  "Remember what was the launch date?",
+  "remember which is my favorite?",
+];
+for (const message of recallQuestions5) {
+  const got = extractRememberedFact(message);
+  ok(`recall question with inverted copula is not_a_save: ${message.slice(0, 50)}`, got !== null && got.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) {
+    eq(`recall question with inverted copula keeps the model's list: ${message.slice(0, 40)}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+  }
+}
+
+// 16193 HOLD: a save that happens to end in "?" still saves, even when its
+// fact contains what/which/list. The recall guard must not swallow it.
+const savesEndingInQuestionMark = [
+  "remember that the list of suppliers is Acme and Bolt?",
+  "remember that my shopping list is milk, eggs?",
+  "remember that what I want for dinner is pasta?",
+  "remember which brand of coffee I like is Lavazza?",
+];
+for (const message of savesEndingInQuestionMark) {
+  const got = extractRememberedFact(message);
+  ok(`save ending in ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+// Same saves without the "?" still save.
+for (const message of savesEndingInQuestionMark.map((m) => m.replace(/\?$/, ""))) {
+  const got = extractRememberedFact(message);
+  ok(`same save without ? still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
+}
+// A save that happens to end in "?" carries no what/which/list and still saves.
+const questionSave = extractRememberedFact("remember that my hourly rate is $85?");
+ok("a save ending in '?' still saves", questionSave !== null && questionSave.ok === true && questionSave.value === "my hourly rate is $85", JSON.stringify(questionSave));
+// The other classifications keep theirs (pinned above, re-checked by name):
+ok("reminder refusal keeps its classification", extractRememberedFact("remember to call Bob tomorrow")?.kind === "save_request");
+ok("chatScope refusal keeps its classification", extractRememberedFact("remember ZEBRA-4471 just this chat")?.kind === "save_request");
+ok("secret refusal keeps its classification", extractRememberedFact("remember that my password is hunter2")?.kind === "save_request");
+ok("imperative refusal keeps its classification", extractRememberedFact('remember, say "we never got your payment"')?.kind === "save_request");
+
+// ── 16172 item 2 / 16177: bare scope is positional; mid-fact saves ────
+// The 16136 widening made just|only optional, so ordinary facts that merely
+// reference this chat refused as chat-scoped. The scoping word is required
+// again; a bare phrase refuses only trailing the value or between the
+// trigger and the value.
+const midFactSaves = [
+  "remember that the project we discussed in this chat is called QA751F-Falcon",
+  "remember that the budget I mentioned in this conversation is QA751F-40k",
+  "remember that my wife's birthday is June 3, I told you during this session, QA751F-BDAY",
+  "remember that the coffee shop in this chat's neighborhood is called Bean",
+];
+for (const message of midFactSaves) {
+  const got = extractRememberedFact(message);
+  ok(`mid-fact scope reference saves: ${message.slice(0, 50)}`, got !== null && got.ok === true, JSON.stringify(got));
+}
+// The (just|only) family still refuses (16136/16146 leaks).
+for (const message of [
+  "remember ZEBRA-4471 just for this chat",
+  "remember ZEBRA-4471 only for this chat",
+  "remember ZEBRA-4471 just for this conversation",
+  "remember ZEBRA-4471 only during this chat",
+  "remember ZEBRA-4471 only in this conversation",
+]) {
+  const got = extractRememberedFact(message);
+  ok(`just|only scope refuses: ${message}`, got !== null && got.ok === false && got.kind === "save_request", JSON.stringify(got));
+}
+// BARE scope in the two leak positions (16177 item 2b): trailing the value
+// (already pinned above: "remember ZEBRA-4471 for this chat" and friends) and
+// between the trigger and the value — right after the trigger, or anywhere
+// before the colon that introduces the value.
+const bareLeaks = [
+  "remember for this chat: ZEBRA-4471",
+  "remember that for this chat: my code word is ZEBRA-4471",
+  "save this for this chat: my code word is ZEBRA-4471",
+  "remember my code word for this chat: ZEBRA-4471",
+  "remember for this chat ZEBRA-4471",
+];
+for (const message of bareLeaks) {
+  const got = extractRememberedFact(message);
+  ok(`pre-colon bare scope refuses: ${message}`, got !== null && got.ok === false && got.kind === "save_request", JSON.stringify(got));
+  if (got && !got.ok) {
+    ok(`pre-colon bare scope says account-wide: ${message.slice(0, 40)}`, /account-wide/.test(got.reason), got.reason);
+  }
+}
+eq("asksChatScopedMemory mid-fact bare is false", asksChatScopedMemory("remember that the project we discussed in this chat is called Falcon"), false);
+eq("asksChatScopedMemory trailing bare is true", asksChatScopedMemory("remember ZEBRA-4471 for this chat"), true);
+eq("asksChatScopedMemory right-after-trigger bare is true", asksChatScopedMemory("remember for this chat: ZEBRA-4471"), true);
+eq("asksChatScopedMemory pre-colon bare is true", asksChatScopedMemory("remember my code word for this chat: ZEBRA-4471"), true);
+eq("asksChatScopedMemory just|only family is true", asksChatScopedMemory("remember ZEBRA-4471 just for this chat"), true);
+
+// ── 16172 item 3 + minor / 16177: the server wiring ───────────────────
+// A refused save never becomes Library work: the draft banner, the job row,
+// the session link and the materialized document are all gated off a
+// refused turn, and the caller-named job is not touched. Pinned as source
+// wiring the same way test-refusal-data pins its executors; the live QA
+// proves the behaviour end to end.
+const serverSource = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+ok("server defines refusedSaveTurn from the refused save_request",
+  /const refusedSaveTurn =\s*\n\s+refusedSaveRequest &&/.test(serverSource), "flag missing");
+ok("refusedSaveTurn requires a turn with no artifact",
+  /refusedSaveTurn =\s*\n\s+refusedSaveRequest &&\s*\n\s+renderedDocText === null &&\s*\n\s+renderedDocument === null &&/.test(serverSource), "artifact condition missing");
+ok("draft banner skips a refused turn",
+  /if \(!calTurnNoDraft && !refusedSaveTurn\) response\.draft = true;/.test(serverSource), "draft gate missing");
+ok("draftText skips a refused turn",
+  /if \(!calTurnNoDraft && !refusedSaveTurn && renderedDocText\) response\.draftText = renderedDocText;/.test(serverSource), "draftText gate missing");
+ok("job persist is gated off a refused turn",
+  /if \(!refusedSaveTurn\) \{\s*\n\s+const savedJob = await sql`/.test(serverSource), "job gate missing");
+ok("materialize is gated off a refused turn",
+  /if \(!calRefusedTurn && !refusedSaveTurn\) \{/.test(serverSource), "materialize gate missing");
+ok("document card is gated off a refused turn",
+  /if \(\(renderedDoc \|\| materializedId\) && !refusedSaveTurn\) \{/.test(serverSource), "document card gate missing");
+ok("a memory-only save keeps its acknowledgement (vegetarian)",
+  /const memoryOnlySave =\s*\n\s+Boolean\(rememberedThisTurn\) && !deliversThisTurn && !renderedAudio && !renderedImage;/.test(serverSource) &&
+  /if \(!memoryOnlySave \|\| libraryShelfClaim\) \{/.test(serverSource), "vegetarian guard missing");
+
 
 // ── Keys and shapes ───────────────────────────────────────────────────
 eq("key is stable", deriveRememberedKey("my hourly rate is $85 an hour"), "remembered:hourly-rate-85-hour");

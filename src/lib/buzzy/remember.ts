@@ -124,11 +124,16 @@ const CHAT_SCOPE_RES: RegExp[] = [
   /\bjust\s+this\s+chat\b/i,
   /\bonly\s+in\s+this\s+(?:chat|conversation|thread)\b/i,
   /\bbeyond\s+this\s+(?:chat|conversation|thread)\b/i,
-  // 16136/16146 widenings: the PLAIN "(just|only) for/in/during this chat"
-  // family — #750's "only for" check missed the bare "for this chat",
-  // "during this chat", "just for this conversation" leak phrasings — plus
-  // "forget it after this chat" and "for now, don't keep it".
-  /\b(?:just\s+|only\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
+  // 16136/16146 widenings became the 16172 item 2 OVER-REFUSALS: with
+  // (just|only) optional, ordinary facts that merely reference this chat
+  // ("the project we discussed in this chat is called Falcon") refused as
+  // chat-scoped. 16177: the scoping word is required again in this family,
+  // and the BARE leak shapes ("remember ZEBRA-4471 for this chat") are
+  // caught POSITIONALLY in asksChatScopedMemory — trailing the value or
+  // sitting between the trigger and it — so a reference inside the fact
+  // keeps saving. "forget it after this chat" and "for now, don't keep it"
+  // stay.
+  /\b(?:just|only)\s+(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i,
   /\bafter\s+this\s+(?:chat|conversation|thread|session)\b/i,
   /\bfor\s+now\b[^.!?\n]{0,40}\bdon(?:'|’)?t\s+keep\b/i,
 ];
@@ -141,10 +146,34 @@ const CHAT_SCOPE_RES: RegExp[] = [
  * that also carries an unquoted chat-scoped ask (the second direction) still
  * refuses. Only straight/curly double quotes and guillemets delimit: single
  * quotes are apostrophes far too often ("my dog's name…").
+ *
+ * A BARE scope phrase — no just/only — is ordinary speech inside a fact
+ * ("the project we discussed in this chat is called Falcon", 16172 item 2),
+ * so it refuses only in the two LEAK positions, both positional (16177 2b):
+ *   - trailing the message: "remember ZEBRA-4471 for this chat";
+ *   - between the trigger and the value: right after "remember (that)" /
+ *     "save this" ("remember for this chat: ZEBRA-4471"), or anywhere before
+ *     the colon that introduces the value ("remember my code word for this
+ *     chat: ZEBRA-4471").
  */
+const BARE_SCOPE_RE = /\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i;
+const TRAILING_BARE_SCOPE_RE =
+  /\b(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b[\s,.!?–—-]*$/i;
+const RIGHT_AFTER_TRIGGER_RE =
+  /^\s*(?:that\s+|this\s+|the\s+)?(?:for|in|during)\s+this\s+(?:chat|conversation|thread|session)\b/i;
+
 export function asksChatScopedMemory(message: string): boolean {
   const unquoted = String(message ?? "").replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, " ");
-  return CHAT_SCOPE_RES.some((re) => re.test(unquoted));
+  if (CHAT_SCOPE_RES.some((re) => re.test(unquoted))) return true;
+  if (TRAILING_BARE_SCOPE_RE.test(unquoted.trimEnd())) return true;
+  const trigger = findTrigger(unquoted);
+  if (trigger) {
+    const after = unquoted.slice(trigger.end);
+    if (RIGHT_AFTER_TRIGGER_RE.test(after)) return true;
+    const colon = after.search(/[:–—]/);
+    if (colon >= 0 && BARE_SCOPE_RE.test(after.slice(0, colon))) return true;
+  }
+  return false;
 }
 
 // ── Imperative values (16082/16110) ──────────────────────────────────
@@ -223,6 +252,23 @@ function findTrigger(text: string): { index: number; end: number } | null {
   return best;
 }
 
+// An interrogative recall ask — "What code words have I asked you to
+// remember?" The distance cap keeps it near the trigger, so a "what" that
+// belongs to another part of a long message does not turn a save into a
+// question. Interrogative BEFORE the trigger only (16193): the old
+// "remember … what" arm swallowed real saves whose fact contains one of
+// those words and ends in "?" ("remember that the list of suppliers is
+// Acme and Bolt?").
+const QUESTION_RECALL_RE =
+  /\b(?:what|which|list)\b[\s\S]{0,80}\bremember\b/i;
+// "Remember what I asked you to keep?" — the interrogative opens the clause
+// right after the trigger, and a comma or dash may sit between (16199). The
+// clause is a question when nothing follows the copula or a separator — it
+// ends at the "?" or at the end ("Remember what my dog's name is?") — and a
+// save when a value follows ("... is Lavazza?", "... : Lavazza?",
+// "... , Lavazza?", "... = a red bike?").
+const QUESTION_AFTER_TRIGGER_RE = /\bremember\b\s*[,–—-]?\s*([\s\S]{0,120})/i;
+
 function cleanValue(text: string): string {
   return text
     .replace(/^[\s:,.!?–—-]+/, "")
@@ -250,6 +296,48 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
   }
   if (/\bremember\s+(?:that\s+|the\s+)?(?:time|when)\b/i.test(text)) {
     return { ok: false, kind: "not_a_save", reason: REFUSALS.reminisce };
+  }
+  // 16172 item 1 / 16177: an interrogative recall ask ("What code words have
+  // I asked you to remember?") is a question, not a save. The guards above
+  // miss it — no "do you remember" — so the trigger fired on the bare
+  // "remember" with nothing after it, the <3-word check made it an empty
+  // refused save_request, and #751's refusal-only settlement replaced the
+  // model's list with "I didn't save anything there". Rule: a question mark
+  // plus what/which/list within 80 chars of "remember". A save that merely
+  // ends in "?" ("remember that my hourly rate is $85?") carries none of
+  // those words and still saves below.
+  if (text.includes("?") && QUESTION_RECALL_RE.test(text)) {
+    return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
+  }
+  // The after-trigger arm of 16193, corrected in 16199 then 16209: a
+  // what/which clause is a recall ask unless a VALUE follows. Three shapes
+  // stay questions (16209 items 1 and 2):
+  //  - an inverted copula right after the interrogative ("what IS my dog's
+  //    name?") — the words after it are the thing asked about, not a value;
+  //  - nothing after the copula or separator — the clause ends at the "?"
+  //    ("Remember what my dog's name is?");
+  //  - a comma + trailing politeness tag ("..., please?", "..., again?")
+  //    is not a value. A real value still saves: after the copula
+  //    ("... is Lavazza?"), after a colon/equals ("... = a red bike?") or
+  //    a comma with content ("..., Lavazza?").
+  const clause = QUESTION_AFTER_TRIGGER_RE.exec(text);
+  if (clause && /^\s*(?:what|which)\b/i.test(clause[1])) {
+    const body = clause[1].replace(/\s*\?\s*$/, "");
+    // A trailing politeness tag after a comma is not a value (16209 item 1).
+    const withoutTag = body.replace(
+      /\s*,\s*(?:please|again|exactly|ok(?:ay)?|thanks?|thank you|will you|would you|right|huh|yeah|yes|no)\b[\s.!?]*$/i,
+      "",
+    );
+    // 16209 item 2: copula DIRECTLY after what/which is the inverted
+    // question form. A value there follows the copula later in the clause
+    // ("what I want for dinner is pasta"), not immediately after it.
+    const inverted = /^\s*(?:what|which)\s+(?:is|are|was)\b/i.test(withoutTag);
+    const hasValue =
+      /[:=,]\s*\S[\s\S]*$/.test(withoutTag) ||
+      (!inverted && /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(withoutTag));
+    if (!hasValue) {
+      return { ok: false, kind: "not_a_save", reason: REFUSALS.question };
+    }
   }
 
   const trigger = findTrigger(text);
