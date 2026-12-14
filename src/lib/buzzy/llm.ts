@@ -155,6 +155,35 @@ export interface FullCompletion {
   latencyMs: number;
   model: string;
   finishReason: string | null;
+  /**
+   * T-16: every attempt this call burned that DID report usage, each with its
+   * OWN model — the ladder can move mid-call (a turn mixes models), and one
+   * model's prices must never price another's tokens (15620 §3). The answering
+   * attempt is the last entry when it reported.
+   */
+  usageLedger: CallUsage[];
+  /**
+   * T-16: attempts that ran but reported no usage. Unknown is not zero: the
+   * turn's cost_usd stays NULL rather than pricing a known undercount
+   * (15620 §3, NULL rule).
+   */
+  unreportedCalls: number;
+}
+
+/** T-16: one attempt's usage, with the model that burned it. */
+export interface CallUsage {
+  model: string;
+  usage: CompletionUsage;
+}
+
+/**
+ * T-16: what one logical gateway call burned, across every attempt its ladder
+ * made. `entries` prices each attempt with its own model; `unreported` counts
+ * the attempts that ran but sent no usage — those keep the row's cost NULL.
+ */
+export interface CallLedger {
+  entries: CallUsage[];
+  unreported: number;
 }
 
 // ── A system message after the person's ──────────────────────────────────────
@@ -301,9 +330,24 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
  */
 export class EmptyCompletionError extends Error {
   readonly code = "empty_completion";
-  constructor(message: string, readonly model: string, readonly finishReason: string | null, readonly reasoningOnly: boolean) {
+  /**
+   * The usage the failed attempt DID burn (T-16). postCompletionFull parses
+   * usage before it throws, so a "the model said nothing" attempt still cost
+   * tokens; without this field the retry loop dropped them on the floor and
+   * the turn's cost_usd undercounted every failure it recovered from.
+   * Null only when the attempt never got far enough to report usage.
+   */
+  readonly usage: CompletionUsage | null;
+  constructor(
+    message: string,
+    readonly model: string,
+    readonly finishReason: string | null,
+    readonly reasoningOnly: boolean,
+    usage: CompletionUsage | null = null,
+  ) {
     super(message);
     this.name = "EmptyCompletionError";
+    this.usage = usage;
   }
 }
 
@@ -334,6 +378,15 @@ export async function chatCompletionFull(
     maxTokens?: number;
     tools?: unknown[];
     toolChoice?: string | object;
+    /**
+     * T-16: fires exactly once per logical call, on success AND on failure,
+     * with every attempt the ladder burned (success path also carries the
+     * same ledger on the result as usageLedger/unreportedCalls). Side calls
+     * (extractDecisions, the interview question) have no other way to be
+     * counted — chatCompletion returns only the text, and a call whose race
+     * rejects or whose candidate loop moves on still spent the tokens.
+     */
+    onLedger?: (ledger: CallLedger) => void;
   },
 ): Promise<FullCompletion> {
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
@@ -366,6 +419,20 @@ export async function chatCompletionFull(
     // that survives a bad provider day (#541).
     const ladder = modelLadder(model);
     let lastError: unknown = null;
+    // T-16: attempts the ladder burns before one answers still spent tokens
+    // (the provider reports usage on the empty completion too). They are kept
+    // as SEPARATE {model, usage} entries — a dropped attempt may have run on
+    // a different ladder model than the winner, and pricing its tokens at the
+    // served model's price is the undercount-with-extra-steps this fixes
+    // (15665 §4: each call is priced with its own model). An attempt that ran
+    // but sent no usage is counted in `unreported` instead: unknown is not
+    // zero, so the row's cost stays NULL rather than guessing.
+    const droppedEntries: CallUsage[] = [];
+    let droppedUnreported = 0;
+    // A request that never produced a completion (4xx, refused late system,
+    // transport error) is rejected before the model runs — nothing to report,
+    // nothing to guess. Hand the side callers what DID burn, then fail.
+    const burnedSoFar = () => ({ entries: [...droppedEntries], unreported: droppedUnreported });
     for (let m = 0; m < ladder.length; m++) {
       const attemptModel = ladder[m]!;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -374,18 +441,40 @@ export async function chatCompletionFull(
           body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
         try {
-          return await postCompletionFull(body);
+          const full = await postCompletionFull(body);
+          // T-16: the call's ledger is the dropped attempts plus the winner,
+          // each with its own model. It rides on the result (the main path
+          // reads it there) and through onLedger (the side calls).
+          const ledger: CallLedger = {
+            entries: [...droppedEntries, ...(full.usage ? [{ model: full.model, usage: full.usage }] : [])],
+            unreported: droppedUnreported + (full.usage ? 0 : 1),
+          };
+          full.usageLedger = ledger.entries;
+          full.unreportedCalls = ledger.unreported;
+          opts?.onLedger?.(ledger);
+          return full;
         } catch (err) {
           lastError = err;
           if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
-            throw err; // auth/permission errors won't fix themselves — fail fast
+            // auth/permission errors won't fix themselves — fail fast
+            opts?.onLedger?.(burnedSoFar());
+            throw err;
           }
           // A refused late system message fails the same way every time: no second try.
-          if (refusesLateSystem(providerWords(err))) throw err;
+          if (refusesLateSystem(providerWords(err))) {
+            opts?.onLedger?.(burnedSoFar());
+            throw err;
+          }
           // Only "the model said nothing" moves to the next model. A transport error
           // is the same request on a different model, not a fix, and retrying it
           // against a second provider can double a charge for no benefit.
-          if (!isEmptyCompletion(err)) throw err;
+          if (!isEmptyCompletion(err)) {
+            opts?.onLedger?.(burnedSoFar());
+            throw err;
+          }
+          // The model DID run — its usage (or its silence) is real either way.
+          if (err.usage) droppedEntries.push({ model: err.model, usage: err.usage });
+          else droppedUnreported += 1;
         }
       }
       if (m + 1 < ladder.length) {
@@ -397,6 +486,12 @@ export async function chatCompletionFull(
       console.error(
         `[buzzy/llm] gave up after ${ladder.length} model(s) [${ladder.join(", ")}]: ${last.message}`,
       );
+      // T-16: the turn may still price what this call burned before it gave
+      // up (a side call's candidate loop moves on to the next model; those
+      // tokens were spent). Every attempt — including the last — already
+      // landed in droppedEntries when its catch ran, so the ledger is simply
+      // what was dropped.
+      opts?.onLedger?.({ entries: [...droppedEntries], unreported: droppedUnreported });
     }
     throw last;
   });
@@ -433,6 +528,10 @@ export async function chatCompletionStream(
         temperature: opts?.temperature ?? 0.7,
         max_tokens: opts?.maxTokens ?? 2048,
         stream: true,
+        // T-16: without this the gateway sends no usage frame at all, every
+        // streamed (typed) turn answered with usage: null and its row stayed
+        // unpriced — "Spent this month" froze (15665 §1).
+        stream_options: { include_usage: true },
       }),
     });
     if (!r.ok || !r.body) {
@@ -451,6 +550,11 @@ export async function chatCompletionStream(
   let finishReason: string | null = null;
   let completed = false;
   let servedModel = model;
+  // T-16: the usage frame arrives last, with choices:[] and a top-level
+  // usage{prompt_tokens,completion_tokens,total_tokens}. The skip below stays
+  // (there is no content to take from that frame) — this local is what turns
+  // a streamed row from permanent NULL into a priced one.
+  let streamUsage: CompletionUsage | null = null;
   // Whether any word reached the person. A retry is only safe while nothing did:
   // resending after a partial answer would say the first half twice (#541).
   let emitted = false;
@@ -470,6 +574,16 @@ export async function chatCompletionStream(
       try { parsed = JSON.parse(payload); } catch { continue; }
       if (parsed.error) throw new Error("LLM stream interrupted by provider error");
       if (parsed.model) servedModel = String(parsed.model);
+      // T-16: read the usage BEFORE the choices:[] skip drops the frame. An
+      // all-zero usage object is a real zero and flows through; a frame that
+      // never arrives leaves streamUsage null — unknown, not zero.
+      if (parsed.usage && typeof parsed.usage === "object") {
+        streamUsage = {
+          promptTokens: parsed.usage.prompt_tokens ?? 0,
+          completionTokens: parsed.usage.completion_tokens ?? 0,
+          totalTokens: parsed.usage.total_tokens ?? 0,
+        };
+      }
       const choice = parsed.choices?.[0];
       if (!choice) continue;
       const delta = choice.delta?.content;
@@ -489,17 +603,32 @@ export async function chatCompletionStream(
     const next = ladder[ladder.indexOf(model) + 1];
     if (next && !emitted) {
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
-      return chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+      const retry = await chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+      // T-16: this attempt ran and burned (or silently failed to report) its
+      // tokens before the retry. Its entry rides in front of the retry's own
+      // ledger, each priced with its OWN model — the dropped attempt did not
+      // run on the model that answered (15665 §4).
+      const prior: CallUsage[] = streamUsage ? [{ model: servedModel, usage: streamUsage }] : [];
+      return {
+        ...retry,
+        usageLedger: [...prior, ...retry.usageLedger],
+        unreportedCalls: retry.unreportedCalls + (streamUsage ? 0 : 1),
+      };
     }
     throw new EmptyCompletionError(
       `LLM streamed no content [model=${servedModel} finish=${finishReason ?? "none"}]`,
-      servedModel, finishReason, false,
+      servedModel, finishReason, false, streamUsage,
     );
   }
   return {
     content: content.trim(),
     toolCalls: [],
-    usage: null,
+    usage: streamUsage,
+    // T-16: the streamed call's ledger — an entry when the gateway reported
+    // usage, and unreportedCalls=1 when it did not (the row then stays NULL,
+    // never 0: unknown is not free).
+    usageLedger: streamUsage ? [{ model: servedModel, usage: streamUsage }] : [],
+    unreportedCalls: streamUsage ? 0 : 1,
     latencyMs: Date.now() - started,
     model: servedModel,
     finishReason,
@@ -577,15 +706,16 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
     if (msg?.reasoning?.trim()) {
       // No answer text this turn — the model spent the budget on thinking.
       // Throw so the retry loop recovers rather than ever returning
-      // chain-of-thought as the reply.
+      // chain-of-thought as the reply. T-16: the parse above already read
+      // usage, so carry it out on the error — the attempt is not free.
       throw new EmptyCompletionError(
         `LLM returned reasoning only (no content) [model=${servedModel} finish=${finish ?? "none"}]`,
-        servedModel, finish, true,
+        servedModel, finish, true, usage,
       );
     }
     throw new EmptyCompletionError(
       `LLM returned no content in first choice [model=${servedModel} finish=${finish ?? "none"}]`,
-      servedModel, finish, false,
+      servedModel, finish, false, usage,
     );
   }
 
@@ -593,6 +723,11 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
     content,
     toolCalls,
     usage,
+    // T-16: a single buffered attempt — its ledger is itself when it reported
+    // usage, or one unreported call when it did not (chatCompletionFull owns
+    // the ladder merge; postCompletionFull answers exactly one attempt).
+    usageLedger: usage ? [{ model: json.model ?? String(body.model ?? ""), usage }] : [],
+    unreportedCalls: usage ? 0 : 1,
     latencyMs: Date.now() - started,
     model: json.model ?? String(body.model ?? ""),
     finishReason: json.choices?.[0]?.finish_reason ?? null,
@@ -607,9 +742,27 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
  */
 export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
-  opts?: { model?: string; temperature?: number; maxTokens?: number },
+  opts?: {
+    model?: string;
+    temperature?: number;
+    maxTokens?: number;
+    /** T-16: the usage this call burned (with the model that burned it), so a
+     *  caller can add a side call to the turn's ledger — chatCompletion returns
+     *  only the text, and before this the extraction and question calls were
+     *  invisible to the row's cost. Called only when the provider sent usage. */
+    onUsage?: (usage: CompletionUsage, model: string) => void;
+    /**
+     * T-16: fires exactly once per logical call, success or failure, with
+     * every attempt the ladder burned (see chatCompletionFull). Side calls
+     * that completed WITHOUT usage land here with unreported >= 1 — their
+     * turn's cost_usd then stays NULL instead of being priced without them
+     * (15665 §5). Passed straight through to chatCompletionFull.
+     */
+    onLedger?: (ledger: CallLedger) => void;
+  },
 ): Promise<string> {
   const full = await chatCompletionFull(messages, opts);
+  if (full.usage) opts?.onUsage?.(full.usage, full.model);
   return full.content;
 }
 
