@@ -424,11 +424,14 @@ async function refreshManagedAccount({ interactive = false } = {}) {
       expiresAt: outcome.expiresAt,
     });
     logLine(
-      `[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla inference minted (expires ${outcome.expiresAt ?? "unknown"}), runtime ${saved.started ? "started" : "restarted"}`,
+      `[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla inference minted (expires ${outcome.expiresAt ?? "unknown"})`,
     );
 
     // Search is a second capability and is allowed to be missing: a 503 must never
     // undo a working inference credential.
+    // Each successful store attempts its own restart. Only the last attempt
+    // tells Settings whether BeeZilla is ready, even if the first one failed.
+    let runtime = saved;
     let searchSaved = null;
     if (outcome.search?.ok) {
       try {
@@ -437,6 +440,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
           gateway: outcome.search.endpoint,
           expiresAt: outcome.search.expiresAt,
         });
+        runtime = res;
         searchSaved = res.saved;
         logLine(`[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla search minted (expires ${outcome.search.expiresAt ?? "unknown"})`);
       } catch (err) {
@@ -448,11 +452,13 @@ async function refreshManagedAccount({ interactive = false } = {}) {
       console.warn(`[desktop] connect: search token unavailable — ${outcome.search.error}`);
     }
 
+    const state = runtime.started ? "started" : runtime.restarted ? "restarted" : "not ready";
+    logLine(`[desktop] ${interactive ? "connect" : "refresh"}: runtime ${state}`);
     return {
       ok: true,
       expiresAt: outcome.expiresAt ?? null,
-      restarted: saved.restarted ?? false,
-      started: saved.started ?? false,
+      restarted: runtime.restarted ?? false,
+      started: runtime.started ?? false,
       savedTo: saved.saved?.key,
       searchSaved,
       // Kept in the shape the connect E2E test parses: a connect that silently
