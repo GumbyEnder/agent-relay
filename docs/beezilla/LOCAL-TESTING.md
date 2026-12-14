@@ -117,6 +117,16 @@ test silently disappears. Taken as of 2026-11-24: `pretest:ci` and `posttest:ci`
 #397 as well as #363, and `posttest:buzzy-art` (#362) and `posttest:buzzy-jobs` (#372) are still
 open. A key on `main` or in an open PR is taken.
 
+**The business-journey gate is not in the chain, on purpose.** `npm run test:e2e-journey`
+(`scripts/e2e-business-journey.mjs`, #210) boots the production build, signs a throwaway account in
+through the magic link and drives Talk as a non-technical owner: goal in their own words, the
+interview, a draft, Approve, and the output's link. It writes
+`reports/e2e-business-journey.json` and `.md` and exits non-zero on a failed step. It stays out of
+`test:ci` because it needs `.output/server/index.mjs` (a full `NODE_ENV=production npm run build`)
+and an installed Playwright browser — `npm ci` downloads neither. Wire it as a lifecycle hook once
+a CI job installs the browser; until then it runs by hand against a build, which is how the
+evidence in #210 was produced.
+
 ## 9. Pushing to the fork
 
 `git push origin <branch>` is refused ("refusing to allow an OAuth App to create or update
