@@ -4,6 +4,8 @@ Review only. Nothing in this candidate has been deployed or published. It is bas
 
 ## Changes in the candidate
 
+- A memory-only request does not open Library work. An explicit draft request can accompany a memory request and stays unapproved for review. This does not send anything, schedule a reminder, or change chat history. [Offline regression and Windows package checks passed](https://github.com/LockedWater305/agent-relay/actions/runs/49384718212/job/151992535290).
+
 - Sketch does not automatically save an untouched or already confirmed board when you leave. An actual unsaved edit can still be saved or retried. This does not merge simultaneous edits from two windows.
 - Recent work follows the selected workspace. Late replies from an earlier workspace cannot replace the current list. Account-wide search remains separate.
 - If transcription stalls, Talk shows that the microphone is paused, stops waiting after 60 seconds, and keeps a typed draft. Restart dictation yourself if you want to retry; stopping the wait cannot recall audio already sent.
