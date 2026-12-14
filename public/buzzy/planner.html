@@ -88,7 +88,7 @@
   </header>
 
   <main>
-    <h1>Planner</h1>
+    <h1 id="plannerTitle" tabindex="-1">Planner</h1>
     <p class="lede">Manage the scheduled jobs on this device. A job needs a running local scheduler. Each run creates a draft for you to approve; nothing is sent for you.</p>
 
     <div class="card" id="jobsCard">
@@ -105,7 +105,7 @@
     <div class="card hidden" id="signedOut"><div class="acts" style="justify-content:space-between;align-items:center"><span>Sign in to see your Planner.</span><a class="btn" href="/buzzy/landing">Sign in</a></div></div>
   </main>
 
-  <div class="ask-back hidden" id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+  <div class="ask-back hidden" id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askText">
     <div class="ask">
       <button type="button" class="x" id="askX" aria-label="Close">&times;</button>
       <h2 id="askTitle"></h2>
@@ -242,7 +242,9 @@
     });
     toggle.setAttribute("aria-pressed", j.enabled ? "true" : "false");
     acts.appendChild(toggle);
-    acts.appendChild(makeButton("Delete", "danger", function () { askDelete(j); }));
+    var deleteButton = makeButton("Delete", "danger", function () { askDelete(j, deleteButton); });
+    deleteButton.setAttribute("aria-label", "Delete " + (j.name || "scheduled job"));
+    acts.appendChild(deleteButton);
     li.appendChild(acts);
     return li;
   }
@@ -296,15 +298,20 @@
 
   // ── Delete: a question first, and it closes with X, Esc or an answer ────
   var answer = null;
-  function askDelete(j) {
+  function askDelete(j, trigger) {
     if (busy || answer) return Promise.resolve();
     return new Promise(function (resolve) {
       $("askTitle").textContent = "Delete “" + (j.name || "this job") + "”?";
       $("askText").textContent = "It stops for good, and its schedule is not kept. Pausing it instead keeps it here to turn back on.";
       $("askYes").textContent = "Delete it";
       $("ask").classList.remove("hidden");
-      answer = function (v) { $("ask").classList.add("hidden"); answer = null; resolve(v); };
-      $("askYes").focus();
+      answer = function (v) {
+        $("ask").classList.add("hidden");
+        answer = null;
+        (v || !trigger || trigger.isConnected === false ? $("plannerTitle") : trigger).focus();
+        resolve(v);
+      };
+      $("askNo").focus();
     }).then(function (yes) {
       if (!yes) return;
       busy = true;
@@ -328,7 +335,21 @@
   $("askYes").addEventListener("click", function () { if (answer) answer(true); });
   $("askNo").addEventListener("click", function () { if (answer) answer(false); });
   $("askX").addEventListener("click", function () { if (answer) answer(false); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && answer) { e.preventDefault(); answer(false); } });
+  function deleteDialogKey(e) {
+    if (!answer) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      answer(false);
+    } else if (e.key === "Tab") {
+      var controls = [$("askX"), $("askYes"), $("askNo")];
+      var index = controls.indexOf(document.activeElement);
+      var next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) :
+        (index + (e.shiftKey ? controls.length - 1 : 1)) % controls.length;
+      e.preventDefault();
+      controls[next].focus();
+    }
+  }
+  document.addEventListener("keydown", deleteDialogKey);
 
   load();
 })();

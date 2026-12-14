@@ -123,3 +123,31 @@ test('Planner only announces deletion when the server confirms one row',async()=
    assert.deepEqual(invokes,[['DELETE','/sch_mine']]);
  }
 });
+
+test('the deletion dialog focuses Keep it, keeps Tab inside, and restores focus on Escape',async()=>{
+ const a=html.indexOf('  var answer = null;'), z=html.indexOf('  document.addEventListener("keydown", deleteDialogKey);',a);
+ assert.ok(a>=0&&z>a);
+ assert.match(html,/aria-labelledby="askTitle" aria-describedby="askText"/);
+ assert.match(html,/setAttribute\("aria-label", "Delete " \+/);
+ const document={activeElement:null}, nodes=new Map();
+ const $=id=>{
+   if(!nodes.has(id))nodes.set(id,{id,focus(){document.activeElement=this;},classList:{add(){},remove(){}},addEventListener(){}});
+   return nodes.get(id);
+ };
+ const ctx=vm.createContext({document,$,busy:false,say(){},load(){},call:async()=>({ok:true,removed:1})});
+ vm.runInContext(html.slice(a,z),ctx);
+ const opener=$("opener");
+ const first=ctx.askDelete({id:'sch_mine'},opener);
+ assert.equal(document.activeElement.id,'askNo');
+ const key=(key,shiftKey=false)=>{
+   let kept=false;ctx.deleteDialogKey({key,shiftKey,preventDefault(){kept=true;}});
+   assert.equal(kept,true);
+ };
+ key('Tab');assert.equal(document.activeElement.id,'askX');
+ key('Tab',true);assert.equal(document.activeElement.id,'askNo');
+ key('Escape');await first;
+ assert.equal(document.activeElement,opener);
+ const confirmed=ctx.askDelete({id:'sch_mine'},opener);
+ ctx.answer(true);await confirmed;
+ assert.equal(document.activeElement.id,'plannerTitle');
+});
