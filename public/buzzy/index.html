@@ -295,6 +295,7 @@
     /* ── Documents: mini-vault (folder per job, .md docs) ── */
     .docs-section { margin-top: 2rem; }
     .docs-section h2 { font-size: 1.2rem; color: #fff; margin: 0 0 0.3rem; }
+    #serverFilesHeading { margin-top: 1.5rem; }
     .docs-folders {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -1387,7 +1388,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                   (f.job && jobComplete(f.job) ? " · approved draft" : "") +
                   " · latest " + new Date(f.docs[0].updatedAt || f.docs[0].createdAt).toLocaleDateString() + "</span>" +
               "</button>").join("")
-          : "<p class='muted'>No documents yet. Documents appear here as your jobs produce drafts and deliverables.</p>") +
+          : "<p class='muted docs-local-empty'>No local document folders yet.</p>") +
         "</div>";
       app.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
         el.onclick = () => {
@@ -1411,31 +1412,39 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * documents yet". Files that live on the server are listed from the server.
      * Read-only and deliberately plain: name, size, date, link. */
     function renderServerFiles(app) {
+      const heading = document.createElement("h2");
+      heading.id = "serverFilesHeading";
+      heading.textContent = "Files from your sessions";
+      app.appendChild(heading);
+      // Keep one status node mounted. Announce the result, not every filename.
+      const status = document.createElement("output");
+      status.ariaLive = "polite";
+      status.ariaAtomic = "true";
+      status.textContent = "Looking for files from your sessions…";
+      app.appendChild(status);
       const holder = document.createElement("div");
       holder.className = "docs-folders";
       holder.id = "serverFiles";
-      holder.innerHTML = "<p class='muted'>Looking for files your sessions produced…</p>";
       app.appendChild(holder);
 
       fetch("/api/buzzy/assets", { headers: { Accept: "application/json" }, credentials: "same-origin" })
-        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
         .then((data) => {
-          const items = (data && data.items) || [];
+          // An older request must not change the new Library after a refresh.
+          if (!holder.isConnected) return;
+          if (!data || data.ok === false || !Array.isArray(data.items)) throw new Error("Invalid file list");
+          const items = data.items;
           if (!items.length) {
-            holder.innerHTML = "";
+            if (data.files > 0) throw new Error("Incomplete file list");
+            status.textContent = "No files from your sessions yet.";
             return;
           }
           const kb = (b) => (b > 1024 * 1024 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
           const icon = (t) => (/audio/.test(t) ? "🎵" : /image/.test(t) ? "🖼" : /pdf/.test(t) ? "📕" : "📄");
-          // "No documents yet" directly above four files reads as a bug. If the
-          // server has deliverables, the empty-documents sentence goes away.
-          const empty = app.querySelector(".docs-folders > p.muted");
-          if (empty && /No documents yet/i.test(empty.textContent)) empty.remove();
           holder.style.display = "grid";
           holder.style.gridTemplateColumns = "repeat(auto-fill, minmax(260px, 1fr))";
           holder.style.gap = "10px";
           holder.innerHTML =
-            "<h2 style='font-size:15px;margin:18px 0 8px;grid-column:1/-1'>Files from your sessions</h2>" +
             items.map((f) =>
               "<a class='docfolder' style='display:block;text-decoration:none' href='" + escHtml(f.url || ("/api/buzzy/assets/" + f.id)) + "' target='_blank' rel='noopener'>" +
                 "<div class='df-name'>" + icon(f.content_type || "") + " " + escHtml(f.filename || ("asset " + f.id)) + "</div>" +
@@ -1443,9 +1452,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                   (f.job_title ? "from " + escHtml(String(f.job_title)).slice(0, 60) + " · " : "") +
                   kb(Number(f.bytes) || 0) + " · " + new Date(f.created_at || f.createdAt || Date.now()).toLocaleDateString() + " · open</div>" +
               "</a>").join("");
+          app.querySelector(".docs-local-empty")?.remove();
+          status.textContent = Number.isSafeInteger(data.files) && data.files > items.length
+            ? "Showing " + items.length + " of " + data.files + " files."
+            : items.length + (items.length === 1 ? " file listed." : " files listed.");
           if (window.BZLibraryCsv) window.BZLibraryCsv(holder, items);
         })
-        .catch(() => { holder.innerHTML = ""; });
+        .catch((code) => {
+          if (!holder.isConnected) return;
+          status.textContent = code === 401
+            ? "Sign in to see files from your sessions."
+            : "Session files could not be loaded. Reload the Library to try again.";
+        });
     }
 
     function goPick() {

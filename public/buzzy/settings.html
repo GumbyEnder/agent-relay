@@ -54,7 +54,7 @@
         font: inherit;
         background: #fff;
       }
-      input:focus { outline: 2px solid #bcd8c9; outline-offset: 1px; }
+      input:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
       .field { margin-top: 10px; }
       .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
       details { margin-top: 12px; }
@@ -90,6 +90,7 @@
         main button:disabled { opacity: 1; }
       }
       .status { margin-top: 14px; font-size: 13px; min-height: 18px; }
+      #logs-path { overflow-wrap: anywhere; }
       .status.ok { color: var(--accent); }
       .status.warn { color: var(--warn); }
       .status.err { color: var(--err); }
@@ -109,8 +110,8 @@
   <body>
     <style>
       /* Disabled, not hidden: see the comment on #byok-fields. */
-      .locked { opacity: .45; }
-      .locked input, .locked button, .locked summary { pointer-events: none; }
+      /* Dim disabled controls without fading the explanation or field names. */
+      .locked input, .locked button, .locked summary { opacity: .45; pointer-events: none; }
       .mic-meter { height: 8px; background: #1c2128; border-radius: 4px; margin: 10px 0; overflow: hidden; }
       .mic-meter span { display: block; height: 100%; width: 0%; background: #3fb950; }
     </style>
