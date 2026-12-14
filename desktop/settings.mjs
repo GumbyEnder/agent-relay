@@ -44,7 +44,21 @@ const {
 export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, beforeRestart }) {
   const describe = () => {
     const dir = dataDir();
-    const inf = resolveInference(dir, cipher);
+    const active = resolveInference(dir, cipher);
+    // Electron mirrors its saved key into its own environment for the child.
+    // Keep the effective runtime settings, but report the saved provider and
+    // status when that environment key is just a copy of the saved one.
+    const stored = active?.source === "env" ? loadInference(dir, cipher) : null;
+    const inf = stored?.key && stored.key === active?.key
+      ? {
+          ...active,
+          provider: stored.provider,
+          source: "store",
+          encrypted: stored.encrypted,
+          expiresAt: stored.expiresAt ?? null,
+          expired: isExpired(stored),
+        }
+      : active;
     const search = resolveSearch(dir, cipher);
     const music = resolveMusicKey(dir, cipher);
     return {
