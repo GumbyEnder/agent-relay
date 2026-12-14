@@ -23,6 +23,7 @@ async function check(data, desktop = true) {
     window: desktop ? { beezilla: { app: { log: msg => app.push(msg) } } } : {},
     console: { log: msg => browser.push(msg) },
     document: { getElementById: id => nodes[id] }, performance: { now: () => 123 },
+    AbortController, setTimeout, clearTimeout,
     voice, setAvatarState() {}, paintVoice() {}, rearmListening() { rearmed++; },
     sendChatMessage() { sent.push(nodes.chatInput.value); },
     fetch: async (url, options) => {

@@ -3219,13 +3219,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         m.setAttribute("aria-pressed", voice.mic ? "true" : "false");
         m.textContent = voice.mic ? (voice.speaking ? "\uD83D\uDD0A" : "\uD83C\uDF99") : "\uD83C\uDFA4";
       }
+      var transcribing = voice.recorderTurn && voice.recorderTurn.transcribing;
       var s = document.getElementById("voiceStatus");
       if (s) {
         var msg = voice.speaking
           ? "Speaking — I'll listen again when I'm done."
-          : voice.mic
-            ? "Listening — speak, then pause."
-            : (voice.note || "");
+          : transcribing
+            ? "Transcribing — microphone paused."
+            : voice.mic
+              ? "Listening — speak, then pause."
+              : (voice.note || "");
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
       }
@@ -3235,7 +3238,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (stage) stage.classList.toggle("hidden", !live);
       var st = document.getElementById("voiceStageState");
       if (st) {
-        st.textContent = voice.speaking ? "Speaking" : voice.sending ? "Thinking" : voice.mic ? "Listening" : "Voice";
+        st.textContent = voice.speaking ? "Speaking" : transcribing ? "Transcribing" :
+          voice.sending ? "Thinking" : voice.mic ? "Listening" : "Voice";
       }
       if (!voice.speaking) {
         setAvatarState(voice.mic ? (voice.sending ? "thinking" : "listening") : "idle");
@@ -3379,8 +3383,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function stopListening() {
       // A cancelled recording must not send a late result, even after a restart.
-      if (voice.recorderTurn && voice.recorderTurn.transcribing) voice.sending = false;
+      var turn = voice.recorderTurn;
       voice.recorderTurn = null;
+      if (turn && turn.transcribing) {
+        voice.sending = false;
+        turn.cancelTranscription();
+        paintVoice();
+      }
       if (recState) cancelRecording();
       if (!voice.rec) return;
       try { voice.rec.stop(); } catch (_) {}
@@ -3617,8 +3626,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function sendForTranscription(wav, turn) {
       voice.recorderTurn = turn;
       turn.transcribing = true;
+      // Cover both the request and reading its body. A stalled clip must not
+      // keep Talk busy or reopen the mic without an explicit retry.
+      var controller = new AbortController();
+      var deadline = setTimeout(function () {
+        controller.abort();
+        if (!settle()) return;
+        voice.mic = false;
+        saveListenPref(false);
+        voice.note = "Transcription timed out. Tap the mic to try again or type your message.";
+        paintVoice();
+      }, 60000);
+      turn.cancelTranscription = function () {
+        clearTimeout(deadline);
+        controller.abort();
+      };
       function settle() {
         if (voice.recorderTurn !== turn) return false;
+        clearTimeout(deadline);
         voice.recorderTurn = null;
         voice.sending = false;
         if (turn.current()) return true;
@@ -3631,6 +3656,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       paintVoice();
       fetch("/api/buzzy/transcribe", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "audio/wav" },
         body: wav,
       })

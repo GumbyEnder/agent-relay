@@ -35,12 +35,25 @@ function setup(draft = "") {
     createScriptProcessor() { return this.createMediaStreamSource(); }
     close() {}
   }
+  const timers = new Set();
+  let now = 0;
+  function tick(ms) {
+    now += ms;
+    for (const timer of timers) if (timer.at <= now && timers.delete(timer)) timer.fn();
+  }
   const ctx = {
     voice, chatState: state, activeCompanyId: () => state.boundCompanyId,
     window: { AudioContext, beezilla: { app: { log: s => logs.push(s) } } },
     document: { getElementById: id => ({ chatInput: input, voiceStageEnd: end, voiceStatus: status })[id] },
     navigator: { mediaDevices: { getUserMedia: () => new Promise(r => opens.push(r)) } },
-    performance: { now: () => 1 }, setTimeout() {}, mountAvatars() {}, setAvatarState() {},
+    performance: { now: () => 1 }, mountAvatars() {}, setAvatarState() {},
+    AbortController,
+    setTimeout(fn, ms) {
+      const id = { fn, at: now + ms };
+      timers.add(id);
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
     saveListenPref() {}, saveVoicePref() {}, voicePref: () => true, listenPref: () => false,
     stopSpeaking() {}, downsampleTo16k() {}, encodeWav: () => ({}),
     // Stop at the actual send entry, via its local command path. Never call a model.
@@ -50,6 +63,8 @@ function setup(draft = "") {
       assert.equal(url, "/api/buzzy/transcribe");
       assert.equal(init.method, "POST");
       return new Promise((resolve, reject) => tasks.push({
+        signal: init.signal,
+        headers: json => resolve({ json }),
         done: text => resolve({ json: async () => ({ ok: true, text }) }), fail: () => reject(new Error("fixture")),
       }));
     },
@@ -69,7 +84,7 @@ function setup(draft = "") {
     ctx.recState.chunks.push(new Float32Array(4));
     ctx.finishRecording();
   }
-  return { input, ctx, logs, status, voice, state, tasks, sent, opens, allow, finish,
+  return { input, ctx, tick, logs, status, voice, state, tasks, sent, opens, allow, finish,
     end: () => end.dispatchEvent(new Event("click")),
     type(text) { input.value = text; input.dispatchEvent(new Event("input")); },
   };
@@ -118,6 +133,7 @@ test("End voice and mic-off prevent a late result from inserting or sending", as
     await f.allow();
     f.finish();
     if (action === "end") f.end(); else f.ctx.toggleMic();
+    assert.equal(f.tasks[0].signal.aborted, true);
     f.tasks[0].done("old result");
     await settle();
     assert.deepEqual(f.sent, []);
@@ -156,6 +172,7 @@ test("a manual send wins over a pending transcription", async () => {
   f.finish();
   f.type("send just this");
   await f.ctx.sendChatMessage();
+  assert.equal(f.tasks[0].signal.aborted, true);
   f.tasks[0].done("older");
   await settle();
   assert.deepEqual(f.sent, ["send just this"]);
@@ -194,4 +211,55 @@ test("re-arming cannot duplicate an open request or revive a cancelled stream", 
   const current = await f.allow(1);
   f.end();
   assert.equal(current.stopped, 1);
+});
+
+test("a stalled request stops waiting, keeps edits and lets the user send just the draft", async () => {
+  const f = setup();
+  const track = await f.allow();
+  f.finish();
+  f.type("typed while waiting");
+  assert.equal(track.stopped, 1);
+  f.tick(59999);
+  assert.match(f.status.textContent, /Transcribing/);
+  assert.equal(f.voice.sending, true);
+  f.tasks[0].signal.addEventListener("abort", f.tasks[0].fail, { once: true });
+  f.tick(1);
+  await settle(); // The aborted fetch rejects after the timeout handler.
+  assert.equal(f.tasks[0].signal.aborted, true);
+  assert.equal(f.voice.sending, false);
+  assert.equal(f.voice.mic, false);
+  assert.equal(f.voice.recorderTurn, null);
+  assert.match(f.status.textContent, /timed out.*mic.*type/);
+  f.tick(60000);
+  assert.equal(f.opens.length, 1);
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.input.value, "typed while waiting");
+  f.type("edited after timeout");
+  await f.ctx.sendChatMessage();
+  assert.deepEqual(f.sent, ["edited after timeout"]);
+});
+
+test("a stalled response body times out; only the next recording can extend the draft", async () => {
+  const f = setup("Keep this");
+  await f.allow();
+  f.finish();
+  let finishBody;
+  f.tasks[0].headers(() => new Promise(resolve => { finishBody = resolve; }));
+  await settle();
+  f.tick(60000);
+  assert.equal(f.voice.mic, false);
+  f.ctx.toggleMic();
+  await f.allow(1);
+  f.finish();
+  finishBody({ ok: true, text: "stale words" });
+  await settle();
+  assert.equal(f.voice.sending, true);
+  assert.equal(f.input.value, "Keep this");
+  f.tasks[1].done("new words");
+  await settle();
+  f.tick(60000);
+  assert.equal(f.tasks[1].signal.aborted, false);
+  assert.match(f.status.textContent, /Review/);
+  assert.equal(f.input.value, "Keep this new words");
+  assert.deepEqual(f.sent, []);
 });
