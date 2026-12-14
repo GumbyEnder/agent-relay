@@ -38,6 +38,9 @@ async function page(state = {}, overrides = {}) {
       setAttribute() {}, removeAttribute() {}, focus() {},
     };
   }
+  // Preserve the real initial prompt so restoring it is observable.
+  $("connect-hint").textContent = html.match(/id="connect-hint"[^>]*>([^<]+)</)[1];
+  $("connect-hint").className = "hint";
   const document = {
     getElementById: $,
     querySelectorAll: (q) => q === "button" ? Object.values(nodes).filter(n => n.tag === "button") : radios(),
@@ -187,4 +190,95 @@ test("a malformed bridge reply cannot discard a draft or announce success", asyn
   assert.equal($("search-key").value, "pending");
   assert.equal($("save-search").disabled, false);
   assert.match($("search-status").textContent, /Not saved/);
+});
+
+test("Connect, Remove key and reconnect replace opposing results without a page reload", async () => {
+  let current = {};
+  const { $ } = await page({}, {
+    get: async () => ok(current),
+    connect: async () => { current = { inference: account }; return ok({ ok: true, started: true }); },
+    clear: async kind => { current = {}; return ok({ cleared: kind, restarted: true, status: current }); },
+  });
+  const hint = $("connect-hint"), prompt = hint.textContent;
+  await $("connect-account").click();
+  assert.match(hint.textContent, /connected and saved/i);
+  await $("clear-inference").click();
+  assert.match($("inference-status").textContent, /key removed/i);
+  assert.match($("inference-current").innerHTML, /nothing configured/i);
+  assert.equal(hint.textContent, prompt);
+  assert.equal(hint.className, "hint");
+  await $("connect-account").click();
+  assert.equal($("inference-status").textContent, "");
+  assert.match(hint.textContent, /connected and saved/i);
+  assert.match($("inference-current").innerHTML, /BeeZilla inference/);
+});
+
+test("saving an own key retires the hidden Connect result; saving Music does not", async () => {
+  const { $, choose, edit } = await page({ inference: account }, {
+    connect: async () => ok({ ok: true, restarted: true }),
+    saveMusic: async () => saved({ inference: account, music: { provider: "fixture" } }),
+    saveInference: async () => saved({ inference: own }),
+  });
+  const hint = $("connect-hint"), prompt = hint.textContent;
+  await $("connect-account").click();
+  edit("music-key", "fixture"); await $("save-music").click();
+  assert.match(hint.textContent, /connected and saved/i);
+  choose("byok"); edit("key", "fixture"); await $("save-inference").click();
+  assert.match($("inference-status").textContent, /Saved.*No further save/);
+  choose("beezilla");
+  assert.equal(hint.textContent, prompt);
+  assert.match($("inference-current").innerHTML, /your own key/);
+});
+
+test("a slow Connect refresh keeps a newer draft visible without freezing a stale save instruction", async () => {
+  let finish, reads = 0;
+  const { $, choose, edit } = await page({}, {
+    get: () => ++reads === 1 ? Promise.resolve(ok({})) : new Promise(resolve => { finish = resolve; }),
+    connect: async () => ok({ ok: true, started: true }),
+  });
+  const waiting = $("connect-account").click();
+  await tick();
+  choose("byok"); edit("key", "new-draft"); choose("beezilla");
+  finish(ok({ inference: account })); await waiting;
+  assert.equal($("key").value, "new-draft");
+  assert.match($("inference-status").textContent, /not been saved.*My own key/i);
+  assert.match($("save-summary").textContent, /My own key/);
+  assert.match($("connect-hint").textContent, /Connected and saved/);
+  choose("byok"); edit("key", ""); choose("beezilla");
+  assert.match($("save-summary").textContent, /No unsaved changes/);
+  assert.doesNotMatch($("connect-hint").textContent, /still have unsaved/i);
+});
+
+test("a confirmed Connect followed by a failed status refresh cannot replay the old provider", async () => {
+  for (const [before, fail] of [
+    [{ inference: own }, async () => ({ ok: false })],
+    [{}, async () => { throw Error("fixture-only"); }],
+  ]) {
+    let reads = 0;
+    const { $, choose } = await page({}, {
+      get: () => ++reads === 1 ? Promise.resolve(ok(before)) : fail(),
+      connect: async () => ok({ ok: true, started: true }),
+    });
+    choose("beezilla"); await $("connect-account").click();
+    choose("byok"); choose("beezilla");
+    assert.match($("connect-hint").textContent, /connected.*reopen settings/i);
+    assert.doesNotMatch($("inference-current").innerHTML, /your own key|nothing configured/i);
+    assert.doesNotMatch($("connect-hint").textContent, /fixture-only/i);
+  }
+});
+
+test("a stale startup read cannot replace a newer confirmed account or its readiness", async () => {
+  let finish, reads = 0, attempts = 0;
+  const { $ } = await page({}, {
+    get: () => ++reads === 1 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(ok({ inference: account })),
+    connect: async () => ok({ ok: true, restarted: ++attempts === 2 }),
+  });
+  await $("connect-account").click();
+  assert.match($("connect-hint").textContent, /restart BeeZilla/i);
+  await $("connect-account").click();
+  finish(ok({ inference: own })); await tick();
+  assert.match($("inference-current").innerHTML, /BeeZilla inference/);
+  assert.match($("connect-hint").textContent, /BeeZilla is ready/);
+  assert.doesNotMatch($("connect-hint").textContent, /restart BeeZilla/i);
+  assert.equal($("inference-status").textContent, "");
 });

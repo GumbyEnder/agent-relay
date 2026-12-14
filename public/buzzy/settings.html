@@ -292,7 +292,9 @@
         el.className = `status ${kind || ""}`.trim();
       };
 
+      const connectPrompt = $("connect-hint").textContent;
       let lastState = null;
+      let providerUnverified = false;
 
       // The status line has to agree with the radio the user just picked.
       // "BeeZilla inference — nothing to configure" next to "no key, answers will
@@ -308,6 +310,7 @@
 
       function renderStatus(state, syncFields) {
         lastState = state ?? lastState;
+        providerUnverified = false;
         const inf = state?.inference;
         $("inference-current").innerHTML = inf
           ? `Now: <strong>${inf.provider === "beezilla" ? "BeeZilla inference" : "your own key"}</strong> · ${inf.key}` +
@@ -367,7 +370,7 @@
       // re-tick the radio from the saved state one line later — picking "My own key"
       // would flip straight back to "BeeZilla inference" and look like a broken click.
       function renderSelectionNote() {
-        if (lastState?.inference) return;
+        if (providerUnverified || lastState?.inference) return;
         $("inference-current").innerHTML = selectionNote(lastState);
       }
 
@@ -412,12 +415,18 @@
         if (output.textContent !== summary) output.textContent = summary;
       }
 
-      function edited(kind) {
-        revisions[kind]++;
+      function showDraft(kind) {
         const pending = hasDraft(kind);
         const status = $(kind + "-status");
-        const note = pending ? "Not saved yet." : "";
+        const note = !pending ? "" : kind === "inference" && $("provider-beezilla").checked
+          ? "Your own key has not been saved. Choose My own key to continue editing."
+          : "Not saved yet.";
         if (status.textContent !== note) say(status, note, pending ? "warn" : "");
+      }
+
+      function edited(kind) {
+        revisions[kind]++;
+        showDraft(kind);
         syncActions();
       }
 
@@ -432,9 +441,6 @@
           paintProvider();
           renderSelectionNote();
           edited("inference");
-          if ($("provider-beezilla").checked && hasDraft("inference")) {
-            say($("inference-status"), "Your own key has not been saved. Choose My own key to continue editing.", "warn");
-          }
         });
       });
       paintProvider();
@@ -463,6 +469,13 @@
         const keepDraft = action !== "save" && hasDraft(kind);
         const status = action === "connect" ? $("connect-hint") : $(kind + "-status");
         const label = action === "connect" ? "Waiting for sign-in…" : action === "clear" ? "Removing…" : "Saving…";
+        // One provider, two live regions. Retire the previous action's result,
+        // even if it is hidden, without losing a separate own-key draft.
+        if (action === "connect") showDraft(kind);
+        else if (kind === "inference" && $("connect-hint").textContent !== connectPrompt) {
+          $("connect-hint").className = "hint";
+          $("connect-hint").textContent = connectPrompt;
+        }
         syncActions();
         say(status, label, "");
         try {
@@ -485,12 +498,15 @@
           if (action === "clear") saved.delete(kind);
           if (action === "connect") {
             // Connect already stored the credential. Do not ask for Save again.
-            const current = await bridge.get();
+            providerUnverified = true;
+            $("inference-current").innerHTML = "";
+            const current = await bridge.get().catch(() => null);
             if (!current?.ok || !current.data) {
               say(status, "Connected. Reopen Settings to check the saved account.", "warn");
               return;
             }
             renderStatus(current.data, !keepDraft && revisions[kind] === version);
+            showDraft(kind);
           } else {
             renderStatus(data.status, kind === "inference" ? !changed && !keepDraft : !lastState && revisions.inference === 0);
           }
@@ -499,8 +515,11 @@
             action === "clear" ? "Key removed." : "Saved.";
           const ready = data.started || data.restarted;
           const next = ready ? " BeeZilla is ready." : " Restart BeeZilla to apply this change.";
-          const more = hasDraft(kind) ? " You still have unsaved edits." : " No further save is needed here.";
-          say(status, done + next + more, ready && !hasDraft(kind) ? "ok" : "warn");
+          // Connect's separate hint cannot track subsequent edits. The live
+          // draft notice above and the page summary already track those.
+          const pending = action !== "connect" && hasDraft(kind);
+          const more = action === "connect" ? "" : pending ? " You still have unsaved edits." : " No further save is needed here.";
+          say(status, done + next + more, ready && !pending ? "ok" : "warn");
         } catch {
           say(status, "Could not confirm the change. Check Settings before trying again.", "err");
         } finally {
