@@ -612,20 +612,19 @@
           const paint = (state) => {
             current = { ...current, ...state };
             state = current;
-            const installed = state.version ? `Installed ${state.version}` : "BeeZilla";
-            if (state.downloaded) {
-              ver.textContent = `${installed} · ${state.downloaded} ready to install`;
-              btnDownload.hidden = true;
-              btnInstall.hidden = false;
-            } else if (state.available) {
-              ver.textContent = `${installed} · ${state.available} available`;
-              btnDownload.hidden = false;
-              btnInstall.hidden = true;
-            } else {
-              ver.textContent = state.checkedAt && !state.error && !state.checking ? `${installed} · up to date` : installed;
-              btnDownload.hidden = true;
-              btnInstall.hidden = true;
-            }
+            const installed = state.version ? `BeeZilla ${state.version}` : "BeeZilla";
+            const ready = !!state.downloaded;
+            const canDownload = !!state.available && !ready;
+            let updateLine;
+            if (ready) updateLine = `${state.downloaded} ready to install`;
+            else if (state.checking) updateLine = "checking for updates…";
+            else if (canDownload) updateLine = `update available: ${state.available}`;
+            else if (state.error) updateLine = "update status unavailable";
+            else if (state.checkedAt) updateLine = "up to date";
+            else updateLine = "update not checked";
+            ver.textContent = `${installed} - ${updateLine}`;
+            btnDownload.hidden = !canDownload;
+            btnInstall.hidden = !ready;
             if (state.checking) say(status, "Checking for updates…", "");
             else if (state.downloading != null) say(status, `Downloading ${state.downloading}%…`, "");
             else if (state.error) say(status, state.error, "bad");
