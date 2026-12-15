@@ -58,3 +58,11 @@ export function sanitizeMemoryText(text: string): string {
   }
   return kept.join("\n");
 }
+
+// The desktop attaches its own audio player. Remove the model's duplicate
+// markup from settled replies that actually carry audio; leave code examples
+// and ordinary replies intact. This is display cleanup, not an HTML sanitizer.
+const AUDIO_MARKUP = /(\x60{3,}|~{3,})[\s\S]*?\1|(\x60+)[^\r\n]*?\2|<audio(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>(?:\s*<source(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>)*\s*<\/audio\s*>|<\/?audio(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+export function stripAttachedAudioMarkup(text: string): string {
+  return text.replace(AUDIO_MARKUP, (match, fence, inline) => fence || inline ? match : "").trim();
+}
