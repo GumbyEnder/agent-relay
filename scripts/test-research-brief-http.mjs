@@ -374,6 +374,62 @@ async function suite() {
     Boolean(doc && /^doc_/.test(doc.documentId || "") && /\/api\/buzzy\/documents\//.test(doc.downloadUrl || "")),
     JSON.stringify(doc));
   check("the draft turn is presented as a draft", turn.draft === true, JSON.stringify({ draft: turn.draft }));
+
+  // ── the STREAMED draft pass: the UI lane must persist the same draft ────
+  // #764 (room 16555): on one UI run "Draft the brief now." wrote brief text
+  // in chat but saved no draft and no document (the doc URL 404'd). The
+  // non-streamed pass above proves the buffered lane persists; this pass runs
+  // the same journey with stream:true — the Talk page's lane — and checks the
+  // SSE `done` payload, the job row, and that the delivered document URL
+  // actually resolves (the 404 the live UI hit).
+  r = await api(cookie, "POST", "/api/buzzy/recipes/research-brief/start", {});
+  const streamJobId = r.json?.job?.id;
+  check("stream pass: recipe start -> 201 with a work item", r.status === 201 && Boolean(streamJobId), r.text.slice(0, 200));
+  extractOverride = { ...ANSWERS };
+  r = await api(cookie, "POST", "/api/buzzy/chat", { jobId: streamJobId, message: ANSWER_MESSAGE, model: "stand-in" });
+  check("stream pass: the answers turn gets a reply", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  extractOverride = null;
+  replyOverride = BRIEF_REPLY;
+  seenPrompts.length = 0;
+  const sres = await fetch(BASE + "/api/buzzy/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify({ jobId: streamJobId, message: "Draft the brief now.", execute: true, model: "stand-in", stream: true }),
+  });
+  check("stream pass: the streamed draft turn opens an SSE stream",
+    sres.status === 200 && /text\/event-stream/.test(sres.headers.get("content-type") || ""),
+    sres.status + " " + (sres.headers.get("content-type") || ""));
+  let doneEvent = null;
+  let textChars = 0;
+  {
+    const raw = await sres.text();
+    for (const block of raw.split("\n\n")) {
+      const ev = /^event: (\S+)\ndata: ([\s\S]*)$/.exec(block.trim());
+      if (!ev) continue;
+      if (ev[1] === "done") { try { doneEvent = JSON.parse(ev[2]); } catch { doneEvent = null; } }
+      if (ev[1] === "text") { try { textChars += (JSON.parse(ev[2]).t || "").length; } catch { /* partial */ } }
+    }
+  }
+  check("stream pass: the done event carries the streamed turn's reply",
+    typeof doneEvent?.reply === "string" && doneEvent.reply.length > 0,
+    JSON.stringify({ replyLen: doneEvent?.reply?.length ?? 0, done: Boolean(doneEvent) }));
+  const sdoc = doneEvent?.document;
+  check("stream pass: the done event carries the document",
+    Boolean(sdoc && /^doc_/.test(sdoc.documentId || "") && /\/api\/buzzy\/documents\//.test(sdoc.downloadUrl || "")),
+    JSON.stringify(sdoc));
+  check("stream pass: the done event is presented as a draft", doneEvent?.draft === true,
+    JSON.stringify({ draft: doneEvent?.draft }));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + streamJobId);
+  const streamJob = r.json?.job ?? {};
+  check("stream pass: the draft persisted on the work item",
+    Boolean(((streamJob.data ?? {}).draft ?? "").trim?.()), JSON.stringify(streamJob.data?.draft?.slice?.(0, 120)));
+  if (sdoc?.downloadUrl) {
+    const docRes = await fetch(BASE + sdoc.downloadUrl, { headers: { origin: BASE, cookie } });
+    check("stream pass: the delivered document URL resolves (no 404)", docRes.status === 200,
+      docRes.status + " for " + sdoc.downloadUrl);
+  } else {
+    check("stream pass: the delivered document URL resolves (no 404)", false, "no document on the done event");
+  }
 }
 
 try {
