@@ -47,9 +47,10 @@
  *     docs/decisions/a-line-out-of-a-card-is-a-chat.md). It can still be made a step.
  *   - An area cordons off a piece of the board: select cards, Make an area. Drag its
  *     label to move everything inside; connect it to a step to bring all of it.
- *   - Sell this orchestration (coming soon), on an area or for the whole board: trade
- *     it for Honey Drops or Honey, or open-source it — and say whether what it made can
- *     be shown as examples in Inspiration and Recipes.
+ *   - Sell this orchestration (coming soon), on an area or for the whole board:
+ *     open-source it — and say whether what it made can be shown as examples in
+ *     Inspiration and Recipes. (The money trades were removed; a board that
+ *     saved one keeps it and is told the option is no longer offered.)
  *
  *   var board = BeeZillaWhiteboard.mount(el, { boardId, onFold });
  *   board.flow(step)        // a live step from the chat stream (see FlowStep in server.ts)
