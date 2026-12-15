@@ -38,7 +38,7 @@ import {
 } from "./info";
 import { calculate } from "./calc";
 import { compactHistory, normalizeToolResult, estimateTokens, contextWindowFor, contextState, CONTEXT_COMPACT_AT, type ContextState } from "./context";
-import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
+import { sanitizeMemoryText, leaksJargon, stripAttachedAudioMarkup } from "./sanitizer";
 import { BUZZY_QUESTIONS, BUZZY_STATEMENTS, SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql } from "@/lib/db";
 import { DbMemory } from "./memory";
@@ -1078,6 +1078,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const CAPABILITY_LIE =
     /\b(i can'?t (save|write|store|create) files?|no file[- ]?storage tool|cannot save (files|documents)|i don'?t have (access to )?(a )?file(system)?|no way to save)\b/i;
   let guardedReply = stripSlotMarkers(sanitizedReply);
+  if (renderedAudio) guardedReply = stripAttachedAudioMarkup(guardedReply) || "Your track is attached below.";
   let capabilityLieStripped = false;
   if (CAPABILITY_LIE.test(guardedReply)) {
     capabilityLieStripped = true;
