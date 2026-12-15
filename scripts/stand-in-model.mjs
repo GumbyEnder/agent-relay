@@ -40,7 +40,11 @@ const contentOf = (m) => (typeof m?.content === "string" ? m.content
 // ask, which the new-conversation and colonies probes assert on. make_agent is here for
 // probe-brain.mjs: BeeZilla is offered it only on a turn whose words ask for an agent, so the
 // same words get the call back — the probe's last check is that the new agent reaches the strip.
-const AFTER_TOOL = /^(ask_bzilla answered|ask_agent answered|make_agent made |tool_refused \()/;
+// CR-64 (#742) fences talk-tool results inside an untrusted block, so the
+// "ask_bzilla answered" sentence no longer starts the message — and the result
+// arrives as a role "tool" message, not a user one. Match on the text wherever
+// it sits; the fenced body carries the same words.
+const AFTER_TOOL = /(ask_bzilla answered|ask_agent answered|make_agent made |tool_refused \()/;
 
 // ── Table reads (#595) ────────────────────────────────────────────────────────
 // The server offers read_table only on a turn whose words ask to read a table, and it
@@ -251,7 +255,11 @@ function replyTo(messages, tools, toolChoice) {
     if (!ref) return { content: "Which file should I read? Give me its name and I will read its cells." };
     return { toolCalls: [{ name: "read_table", args: { ref } }] };
   }
-  const afterTool = list.some((m) => m?.role === "user" && AFTER_TOOL.test(contentOf(m).trim()));
+  const afterTool = list.some(
+    (m) =>
+      (m?.role === "user" || m?.role === "tool") &&
+      AFTER_TOOL.test(contentOf(m).trim()),
+  );
   if (afterTool) return { content: `Fake model reply: ${ask || "done"}` };
   // The nested completion inside a delegation is one party asking the other: answer it in words.
   if (/ asks you: /.test(ask)) return { content: `Fake model reply: ${ask.slice(0, 160)}` };
