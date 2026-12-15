@@ -1,6 +1,7 @@
 import { numericAmountsIn } from './calc';
 import { asksTheLiveWorldThisTurn } from './webPrepass';
 import { urlsIn } from './replyGuards';
+import { budgetPartialAnswer } from './budget';
 
 type Tool = { function?: { name?: string } };
 type Message = { role: string; content: string };
@@ -52,6 +53,15 @@ export function echoRetryMessages(messages: Message[], echo: string): Message[] 
   }];
 }
 
+/**
+ * The last-resort sentence for a turn whose tool call never got an answer.
+ *
+ * CR-66 (#744) replaced the old "tool limit" failure with a budget close-out
+ * (budget.ts): the loop asks the model ONCE for a partial answer that names what
+ * is missing, and only falls back to this sentence when even that comes back
+ * empty. It therefore never mentions a limit, cap or round number — the person
+ * reads about the work, not about a mechanism they cannot see.
+ */
 export function pendingToolError(calls: unknown[], content: string): string | null {
-  return calls.length && !content.trim() ? "I reached the tool limit before finishing. The next step did not run; please try again." : null;
+  return calls.length && !content.trim() ? budgetPartialAnswer() : null;
 }

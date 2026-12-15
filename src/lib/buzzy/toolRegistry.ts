@@ -856,3 +856,82 @@ export function refusalWithData(
     ` ${instruction}`
   );
 }
+
+// ── Running independent calls together (CR-66, #744) ──────────────────
+/**
+ * Tools whose calls must not overlap, whatever their declared side effects say.
+ *
+ * The list is deliberately blunt. Anything that writes, spends plan minutes,
+ * starts work, or answers as another bot keeps its own turn order: two writes
+ * racing can land in either order on the owner's board, and a bot asking another
+ * bot twice at once makes the conversation's own record depend on who replied
+ * first. `read-only` is the only class that gains from overlap.
+ */
+const ALWAYS_SERIAL = new Set([
+  "ask_bzilla",
+  "ask_agent",
+  "make_agent",
+  "use_browser",
+  "run_orchestration",
+  "start_code_project",
+  "generate_music",
+  "generate_video",
+  "schedule_job",
+  "calendar_dates",
+  "write_paper_cards",
+  "draw_board",
+  "render_document",
+  "render_presentation",
+  "render_sheet",
+  "render_infographic",
+  "save_draft",
+  "add_idea_board_card",
+]);
+
+/**
+ * May this call run at the same time as another call from the same assistant
+ * message? Only a read-only tool with no order of its own — and an unknown name
+ * is never safe, because nothing here can vouch for it.
+ */
+export function isParallelSafe(name: string): boolean {
+  if (ALWAYS_SERIAL.has(name)) return false;
+  return policyFor(name)?.sideEffects === "read-only";
+}
+
+/**
+ * How one assistant message's calls are run: consecutive independent calls are
+ * grouped (at most `limit` at a time), and a call with side effects or ordering
+ * gets a batch of its own so nothing overlaps it.
+ *
+ * Returns indices into the calls array, so the caller keeps the model's own
+ * order for the results it feeds back.
+ */
+export function toolCallBatches(names: readonly string[], limit: number): number[][] {
+  const cap = Math.max(1, Math.floor(limit) || 1);
+  const batches: number[][] = [];
+  let open: number[] | null = null;
+  names.forEach((name, index) => {
+    if (!isParallelSafe(name)) {
+      open = null;
+      batches.push([index]);
+      return;
+    }
+    if (!open || open.length >= cap) {
+      open = [];
+      batches.push(open);
+    }
+    open.push(index);
+  });
+  return batches;
+}
+
+/**
+ * Run one batch at once. Results come back tagged with their index, so the
+ * caller can restore the model's order however the finishes interleave.
+ */
+export async function runToolCallBatch<T>(
+  batch: readonly number[],
+  run: (index: number) => Promise<T>,
+): Promise<Array<{ index: number; value: T }>> {
+  return Promise.all(batch.map(async (index) => ({ index, value: await run(index) })));
+}
