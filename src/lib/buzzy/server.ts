@@ -4989,7 +4989,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
       carried = followUpMessages.slice(messages.length);
       lastFollowUpMessages = followUpMessages;
-      const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8);
+      const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8,
+        // CR-46 (#600): the data-sheet journey read the table this round — the total is
+        // not a cell, so the calculator stays; the sheet is built from the same rows, so
+        // the renderer does too. Every other turn keeps the narrowing above.
+        dataSheetJob && reply.toolCalls.some((tc) => tc.name === "read_table") ? ["calculate", "render_sheet"] : []);
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
