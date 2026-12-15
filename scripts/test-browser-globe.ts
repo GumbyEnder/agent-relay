@@ -382,7 +382,10 @@ section("One mode lets a browser job go");
   ok("on that turn: no document, no one-mode note, and a waiting question is left alone",
     // A schedule ask is answered by plan_dates alone, so it keeps the document gate shut too.
     /assessment\.size !== "small" && !orchestrating && !browserGo(?: && !scheduleAsk)?(?: && !scheduleJobAsk)?;/.test(src) &&
-      /const oneModeNote = orchestrating \|\| browserGo \? "" : turnNote\(/.test(src) &&
+      // #764: the interview gate is the third arm — while a journey's discovery
+      // is unanswered, the interview block is the only instruction, so the go
+      // note stays out (see server.ts interviewPending).
+      /const oneModeNote = orchestrating \| \| browserGo \| \| interviewPending \? "" : turnNote\(/.test(src) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(src));
   ok("the browser gate and one mode's documents-only gate are both on the turn",
     /const toolCtx = \{[^}]*\n\s+browser: browserTurn,\n/.test(src) && /const toolCtx = \{[^}]*\n\s+documentsOnly: goMakesSomething/.test(src) &&
