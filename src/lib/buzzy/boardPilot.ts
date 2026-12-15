@@ -35,7 +35,7 @@ export interface BoardStep {
   title?: string;
   /** move: left | right | up | down | next | under | above | leftof. */
   dir?: string;
-  /** sell: drops | honey | open. */
+  /** sell: open. (#604 removed the drops | honey money trades; boards saved before may still hold them.) */
   choice?: string;
   /** find: what to look for; start: what to start from; orchestrate: what the person said. */
   query?: string;
@@ -329,7 +329,9 @@ const RULES: Rule[] = [
     re: /^(?:sell|trade|open[- ]?source|share) (it|this|that|this area|the area|this orchestration|the orchestration|my orchestration|the whole board|the board|my board|this board|everything|.+? area)(?: (?:for|as) (honey drops|honey|free))?$/,
     make: (m) => {
       const verb = m[0].split(" ")[0]!;
-      const choice = /open/.test(verb) || m[2] === "free" ? "open" : m[2] === "honey drops" ? "drops" : m[2] === "honey" ? "honey" : undefined;
+      // #604: the money trades are gone — "for honey drops" / "for honey" still parse
+      // (so the ask is not an error) but no longer preselect a choice; only open source does.
+      const choice = /open/.test(verb) || m[2] === "free" ? "open" : undefined;
       const whole = /board|everything/.test(m[1]!);
       return { do: "board", value: "sell", target: whole ? undefined : m[1], choice, say: "Open Sell this orchestration (coming soon)" };
     },

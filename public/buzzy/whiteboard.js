@@ -6456,6 +6456,10 @@
       n.style.height = Math.max(140, Number(c.h) || 140) + "px";
     }
     var SHARE_LABEL = { drops: "Honey Drops", honey: "Honey", open: "Open source" };
+    // #604: the money trades (drops | honey) were removed from the store chooser. A
+    // board that already saved one keeps its value and must say the option is no
+    // longer offered — never a blank saved step, and never a promised payout.
+    var RETIRED_SHARE = { drops: true, honey: true };
     var PERSON_WITHHELD = "Left out when shared: whoever uses this fills in who they are.";
     function fillArea(n, c) {
       n.textContent = "";
@@ -6465,7 +6469,7 @@
       barEl.appendChild(el("span", "wb-area-name", c.title || "My orchestration"));
       var count = areaMembers(c, state.cards).length;
       barEl.appendChild(el("span", "wb-area-count", count === 1 ? "1 card" : count + " cards"));
-      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + " · coming soon"));
+      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + (RETIRED_SHARE[c.share] ? " · no longer offered" : " · coming soon")));
       var sb = el("button", "wb-area-sell");
       sb.type = "button";
       sb.appendChild(icon("sell"));
@@ -6567,8 +6571,9 @@
     var sellStep = "choose";
     var sellPick = null;
     var SHARE_OPTIONS = [
-      ["drops", "Trade for Honey Drops", "People pay a few Honey Drops each time they use it."],
-      ["honey", "Trade for Honey", "People pay once in Honey for their own copy to keep."],
+      // #604: "Trade for Honey Drops" and "Trade for Honey" were removed here — the
+      // store offers open-source listings only. RETIRED_SHARE above keeps already
+      // saved money choices visible and honest.
       ["open", "Open source it", "Free for everyone to use, learn from and build on."],
     ];
     function sellCards() {
@@ -6661,9 +6666,14 @@
       }
       // saved
       var opt = SHARE_OPTIONS.filter(function (o) { return o[0] === (area && area.share); })[0];
+      var retired = area && RETIRED_SHARE[area.share];
       sell.appendChild(el("p", "wb-sell-q", "Saved for when the store opens"));
       if (opt && area) {
         sell.appendChild(el("p", "wb-sell-pick", opt[1] + " · " + (area.examples === "yes" ? "examples shown" : "examples kept private")));
+      } else if (retired && area) {
+        // #604: a money trade saved before the removal is kept on the board, shown
+        // as no longer offered (not a blank step) — "Change" below picks again.
+        sell.appendChild(el("p", "wb-sell-pick", SHARE_LABEL[area.share] + " · saved before this option was removed — choose again"));
       }
       sell.appendChild(el("p", "wb-sell-note", "The Orchestration Store is coming soon. When it opens, this one is ready to list, and you'll find what other people built there too, ready to start from."));
       var row2 = el("div", "wb-sell-row");
