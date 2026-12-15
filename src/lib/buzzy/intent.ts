@@ -153,6 +153,10 @@ export function isImageRequest(message: string): boolean {
 /** A deliverable request in the owner's own words (not only "file" phrasing). */
 export function isDraftRequest(message: string): boolean {
   if (isFileRequest(message)) return true;
+  // A typed brief request should open the draft gate without a separate
+  // “make a file” instruction. Match a named artifact, not “make it brief”
+  // or a quoted example. The caller still applies the explicit file veto.
+  if (/^\s*(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:draft|write|compose|create|produce|prepare|make)\s+(?:(?:(?:a|an|the|this|my|our)\s+(?:(?:short|one-page|research|project|policy|design)\s+){0,2})|(?:research|project|policy|design)\s+)briefs?(?=\s*(?:[.!?,;:]|$)|\s+(?:now|please|on|about|for|from|using|with|based)\b)/i.test(libraryIntentText(message))) return true;
   if (/^\s*(?:please\s+)?remember\b/i.test(message) && hasCompanionDraft(libraryIntentText(message))) return true;
   // "stop asking, just do it" is a request to execute, not a question to answer.
   if (isExecuteCommand(message)) return true;

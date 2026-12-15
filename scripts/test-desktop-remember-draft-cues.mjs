@@ -43,3 +43,17 @@ test("recall and explicit file veto still work",()=>{
   assert.equal(isDecisionRecallOnly("Remember what my dog's name is?"),true);
   assert.equal(candidate("Remember my dog is Rex and go ahead and draft a card for her. Don't make a file",true),false);
 });
+
+for (const [message, expected] of [
+  ["Draft the brief now.", true],
+  ["Write a research brief on bus access.", true],
+  ["Could you please prepare a one-page design brief?", true],
+  ["Write research briefs for the workshop.", true],
+  ["What belongs in a research brief?", false],
+  ["Make it brief.", false],
+  ["Write a brief note.", false],
+  ["The example says “Draft the brief now.”", false],
+  ["Don't write a brief yet.", false],
+  ["Draft the brief now, but don't make a file.", false],
+  ["Remember I plan to write a research brief.", false],
+]) test("typed brief: " + message, () => assert.equal(candidate(message), expected));
