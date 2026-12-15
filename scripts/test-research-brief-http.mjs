@@ -318,6 +318,18 @@ async function suite() {
     JSON.stringify(PROMPTS.map((p) => openerPrompt.includes(p))));
   check("the opener's prompt says not to write the brief yet",
     /do not write the brief/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  // #764 (room 16555): the interview block competes with the default go's
+  // turnNote ("do what they asked now — no questions"), and live lost that
+  // fight 3 openers in 8 — a placeholder brief instead of the questions. The
+  // gate in server.ts (interviewPending) leaves the note out while discovery
+  // is unanswered, so its signatures must be ABSENT here. The stand-in always
+  // asks, so a check on the REPLY cannot catch this — only the prompt can.
+  check("the opener's prompt carries no go note (no \"do what they asked now\")",
+    !/do what they asked now/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  check("the opener's prompt carries no \"no questions\" instruction",
+    !/no questions, no plan to approve/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  check("the opener's prompt carries no go-turn assumptions rule",
+    !/end your reply with a short list under the heading/i.test(openerPrompt), openerPrompt.slice(0, 500));
   check("the opener's prompt carries no already-answered list",
     !/Already answered \(do not ask again\)/.test(openerPrompt), openerPrompt.slice(0, 500));
   check("the opener writes no document", opener.document === undefined || opener.document === null,

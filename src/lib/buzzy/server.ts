@@ -2036,7 +2036,25 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // A print turn makes its printable, whatever the size ladder said (H-09): the
   // defaults it chose for paper are exactly what the list is for.
   const turnMakesSomething = goHow !== "fresh" || requestedDraft || goMakesSomething || printWanted;
-  const oneModeNote = orchestrating || browserGo ? "" : turnNote(goHow, {
+  // #764 (room 16555): a vague opener on an interview journey lands on the
+  // DEFAULT go (how "fresh", the fallthrough in oneMode.ts), and its turnNote
+  // says "do what they asked now — no questions, no plan to approve" — the
+  // exact opposite of the interview block in the same prompt. On live that
+  // pulled a placeholder brief out of the model 3 openers in 8. While the
+  // journey's discovery questions are unanswered and no draft exists yet, the
+  // interview block is the ONLY instruction about what to do this turn, so
+  // the go note is left out entirely. A DELIBERATE go (how "skipped", "budget"
+  // or "ticket" — the person chose to skip the questions) keeps its note:
+  // that choice is theirs, and the interview blocks already stand down for an
+  // explicit skip. The five discovery journeys share this shape; meeting
+  // capture is excluded — its block is one ask for the notes, not a
+  // discovery list.
+  const interviewPending =
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob) &&
+    !hasExistingDraft &&
+    goHow === "fresh" &&
+    journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+  const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
     budget: step.kind === "go" ? step.budget : undefined,

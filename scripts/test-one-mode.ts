@@ -1256,7 +1256,10 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
     "the server tells one mode with the board's own flag, worked out once, before one mode decides",
   );
   check(
-    /const oneModeNote = orchestrating(?: \|\| browserGo)? \? "" : turnNote\(/.test(serverSrc) &&
+    // #764: the interview gate is the third arm — while a journey's discovery
+    // is unanswered, the interview block is the only instruction, so the go
+    // note stays out (see server.ts interviewPending).
+    /const oneModeNote = orchestrating \|\| browserGo \|\| interviewPending \? "" : turnNote\(/.test(serverSrc) &&
       // A schedule ask is answered by plan_dates alone, so it also keeps the document gate shut.
       /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?(?: && !scheduleAsk)?(?: && !scheduleJobAsk)?;/.test(serverSrc) &&
       /const playbookBlock = !orchestrating && \(requestedDraft \|\| hasExistingDraft\)/.test(serverSrc) &&
