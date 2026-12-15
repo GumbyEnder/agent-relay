@@ -260,6 +260,16 @@ const UNPUNCTUATED_WORK = [
   "remember my dog is Rex and just write the notice",
   "remember my dog is Rex and draft it as a memo document",
   "remember my dog is Rex and whenever you're ready draft the contract",
+  // 16396: the noun list spelled stories?/summaries? — the plural matched
+  // "stories"/"summaries" but the singular "story"/"summary" did not, so a
+  // remember save + go-ahead + singular noun ask was read as a gesture and
+  // the work was eaten. stor(?:y|ies) and summar(?:y|ies) pin both numbers.
+  "remember my dog is Rex and go ahead and write the story",
+  "remember my dog is Rex, go ahead and write the story",
+  "remember my dog is Rex and go ahead and write the summary",
+  "remember my dog is Rex, go ahead and write the summary",
+  "remember my dog is Rex and finalize the story",
+  "remember my dog is Rex and finalize the summary",
 ];
 for (const msg of UNPUNCTUATED_WORK) {
   ok(`unpunctuated compound is a remember save: ${msg}`,
