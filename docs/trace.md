@@ -101,9 +101,9 @@ the tool calls it explains. Account deletion already covers the table
 
 ## Migration
 
-`migrations/0090_buzzy_turns.sql`. The number repeats `0090_buzzy_scheduled_anchor.sql`
-because that file was already there when this landed; migrations are applied in filename order
-and tracked by name, so this one simply follows it. The migration also:
+`migrations/0094_buzzy_turns.sql` — cut after 0093_buzzy_session_pins_categories (the highest
+number on main when this branch was cut; migrations apply in filename order and are tracked by
+name). The migration also:
 
 * clears historical `buzzy_tool_calls.turn_id` values (client attempt ids with no turn row —
   a foreign key cannot be added over rows that point at nothing; `NULL` says "a call from a
