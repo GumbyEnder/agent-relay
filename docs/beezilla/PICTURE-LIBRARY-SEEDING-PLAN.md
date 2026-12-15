@@ -10,6 +10,11 @@ The kit host is not this repo, and its secrets are not in scope. Everything the
 kit knows that this repo does not is marked **read from the host** below, with
 the exact file or response it must be read from — no number here is invented.
 
+Both the seeding and the proof run happen **on the kit host**, by whoever holds
+the kit token — not through prod app secrets, not through any prod service, and
+not from the app deployment. Nothing in this plan asks the production app (or
+its stored configuration) to run anything.
+
 ## 1. What a seeded library must contain
 
 The reel job this repo sends is exactly four fields:
@@ -42,8 +47,8 @@ files exist in a directory.
 
 ## 2. How the library is verified as seeded
 
-Two probes. (a) is the one-time proof that the host is really seeded; (b) is the
-cheap read the guard needs on every request. They answer different questions and
+Two signals. (a) is the one-time proof that the host is really seeded; (b) is the
+record the guard reads on every request. They answer different questions and
 neither replaces the other.
 
 ### 2a. Authoritative proof — one real reel job (works today, no kit change)
@@ -53,8 +58,16 @@ three routes — `POST /jobs` (`src/lib/buzzy/video.ts:577`), `GET /jobs/<id>`
 (`src/lib/buzzy/video.ts:634`), `GET /jobs/<id>/files/<name>`
 (`src/lib/buzzy/video.ts:708`) — and the stand-in kit mirrors exactly those three
 (`scripts/standin-video-kit.mjs:6,61,69`). There is no health or library route to
-ask. Run it once, by whoever holds the token, on the kit host, and paste the
-responses below. It spends one queue slot.
+ask. Run it once, by whoever holds the kit token, in a shell **on the kit host**
+(or pointed straight at the kit host's own base URL), and paste the responses
+below. It spends one queue slot.
+
+**This proof is not run from prod.** Not through the app deployment, its
+services, or its stored configuration. `BZ_VIDEO_BASE` / `BZ_VIDEO_KIT_TOKEN`
+in the snippet name the **kit host's own** base URL and token, as the kit-token
+holder sets them in that shell — the same variable names the app uses are
+reused only so the command is copy-pasteable for whoever runs it on the host;
+the app deployment's values are never used and never read.
 
 ```sh
 KIT="${BZ_VIDEO_BASE:?set BZ_VIDEO_BASE}"; TOK="${BZ_VIDEO_KIT_TOKEN:?set BZ_VIDEO_KIT_TOKEN}"
@@ -100,45 +113,36 @@ first thing a person meets — which is the argument for the pre-flight guard in
 generates pictures instead of reading the library (it is the other allowed value,
 `src/lib/buzzy/video.ts:500-502`) and would report success over an empty library.
 
-### 2b. Steady-state probe — the one route the guard reads
+### 2b. Steady-state signal — the last reel outcome (no new kit route)
 
-There is no readiness route today (see the three-route evidence above), so **the
-guard cannot be written until the kit host grows one**. Proposed minimal
-contract, to be named and owned by the kit host:
+An earlier draft of this plan proposed a kit `/health` readiness route. That
+route does not exist, has no owner, and would be a new dependency on a host
+this repo does not control — so it is dropped. Nothing in this plan depends on
+a route nobody has agreed to build. The guard reads the one signal the repo
+already receives on every reel: the outcome.
 
-```sh
-curl -sS --max-time 5 -H "x-kit-token: $TOK" "$KIT/health" | tee /tmp/kit-health.json
-python3 - <<'PY'
-import json,sys
-p=(json.load(open("/tmp/kit-health.json")).get("pictures") or {})
-ok = p.get("ready") is True and isinstance(p.get("count"), int) and p["count"] > 0
-print("seeded" if ok else "NOT seeded", p)
-sys.exit(0 if ok else 1)
-PY
-```
+| Signal the guard reads | Where it already exists | Library read as |
+|---|---|---|
+| A reel job creation refused with `pictures_unavailable` (HTTP 400) | the create call's own response (`src/lib/buzzy/video.ts:577`) | NOT seeded |
+| A reel job that fails with `cause: "pictures_unavailable"` | the poll/result path (`src/lib/buzzy/video.ts:634`) | NOT seeded |
+| A reel job that reaches `done` with a video file | the same result path | seeded |
+| No reel outcome recorded yet (fresh boot, or the library has never been exercised) | — | NOT seeded (**fail closed**) |
 
-**SEEDED:**
+The recorded outcome is cached (60 s read window) so the recipe listing cannot
+flip mid-request, and the guard **fails closed**: no evidence ⇒ the recipe
+stays hidden, which is exactly today's behaviour while the id is held.
 
-```json
-{ "ok": true, "pictures": { "ready": true, "count": 24, "formats": ["png"] } }
-```
+**The honest limit of this signal:** the guard learns the library emptied only
+from the next reel that tries. That one attempt still fails the way §5's
+no-guard column describes; the guard then hides the recipe from that moment on.
+A `/health` route would close that gap — if the kit host ever grows one with a
+named owner, steps 1–2 of §3 can switch to it. Until then, no plan in this repo
+depends on it.
 
-**NOT SEEDED** — either an explicit answer, or no route at all:
-
-```json
-{ "ok": true, "pictures": { "ready": false, "count": 0 } }
-{ "error": "not_found" }          // 404: route absent — also NOT seeded
-```
-
-The count must be the **library scan's** count (the number that
-`pictures_unavailable` is decided on), not `ls | wc -l`: a directory of JPEGs
-prints 30 and counts 0 (`src/lib/buzzy/video.ts:273-277`). The number in the
-response is what gets recorded in §1 and reported to the owner as the seeded
-count.
-
-**Status of 2b: not yet available.** Until the kit host answers it, every guard
-read fails closed (§3) and the recipe stays held — which is exactly today's
-behaviour.
+**Status of 2b: available today.** The signal is written by the existing
+create/poll paths, not by anything new; before the first reel outcome exists on
+a boot, the guard reads nothing and fails closed (§3) — the recipe stays held,
+which is exactly today's behaviour.
 
 ## 3. What changes in this repo to offer the recipe safely
 
@@ -147,19 +151,20 @@ steps so that no commit ever offers a recipe that would fail.
 
 | # | Change | File + function |
 |---|---|---|
-| 1 | Add `picturesAvailable(): Promise<boolean>` — `GET {BASE}/health`, `x-kit-token` via the existing `headers()` (`src/lib/buzzy/video.ts:555-557`), 5 s timeout, result cached 60 s, **any** error/timeout/404/non-boolean ⇒ `false`. | `src/lib/buzzy/video.ts`, next to `videoConfigured()` (`:302-304`) |
+| 1 | Add `picturesAvailable(): boolean` — reads the **last recorded reel outcome** (a module-level record written by the existing paths: a create-time 400 `pictures_unavailable`, a failed job with `cause: "pictures_unavailable"`, a `done` reel), 60 s read cache, **no HTTP call, no new kit route**; unknown ⇒ `false`. | `src/lib/buzzy/video.ts`, next to `videoConfigured()` (`:302-304`) |
 | 2 | Add `videoRecipeUnavailable(id)` = `videoRecipeHeldBack(id) \|\| (id === "picture-reel" && !(await picturesAvailable()))`, and `offeredVideoRecipes()` = `VIDEO_RECIPES` minus the reel when pictures are absent. | `src/lib/buzzy/video.ts`, beside `videoRecipeHeldBack()` (`:292-294`) |
 | 3 | Replace the gate at `createVideoJob` with the async predicate; keep the same `code: "recipe_unavailable"` and the same sentence. | `src/lib/buzzy/video.ts:607-620` |
 | 4 | Chat pre-pass asks the same predicate before the model turn, so the sentence is unchanged and nothing is started. | `src/lib/buzzy/server.ts:2575-2590` |
 | 5 | `GET /api/buzzy/video` returns `recipes: await offeredVideoRecipes()` — the one listing a page reads. | `src/lib/buzzy/chat.nitro.ts:1188` |
 | 6 | `generate_video`'s `enum` is built from `VIDEO_RECIPES` at module load (`src/lib/buzzy/video.ts:738-755`), so it **cannot** be filtered per request. It gains `picture-reel` only in the commit that removes the id from `HELD_BACK_RECIPES`; the runtime gate stays the backstop for a model-originated call (`src/lib/buzzy/server.ts:4460-4468` → `createVideoJob`). | `src/lib/buzzy/video.ts:738-755` |
-| 7 | Delete `"picture-reel"` from `HELD_BACK_RECIPES` — **only after** §2a passes — so the hold becomes the guard's job, not a static list. | `src/lib/buzzy/video.ts:282` |
-| 8 | Update the tests that assert the static hold (`scripts/test-video-client.ts:161-166`) and add two cases: probe `false` ⇒ `recipe_unavailable`, probe `true` ⇒ body `kind: "reel"`, `pictures: "library"`. | `scripts/test-video-client.ts` |
+| 7 | Delete `"picture-reel"` from `HELD_BACK_RECIPES` — only after §2a passes **and only on the reviewer's own separate go-ahead, given after the library is proven seeded**. This step flips the recipe on, so it is its own landing: it does not ride in the same PR as steps 1–6 unless that go-ahead is already on the record. Until then the static list refuses first and the guard is the backstop. | `src/lib/buzzy/video.ts:282` |
+| 8 | Update the tests that assert the static hold (`scripts/test-video-client.ts:161-166`) and add cases: no recorded outcome ⇒ `recipe_unavailable`; last outcome `done` ⇒ body `kind: "reel"`, `pictures: "library"`. | `scripts/test-video-client.ts` |
 
 Order is load-bearing: steps 1–6 change nothing a person can see while the id is
 still held (the static list refuses first), so they can ship with the library
-still empty. Step 7 is the only behaviour change, and it is gated on a live kit
-answer.
+still empty. Step 7 is the only behaviour change, and it is gated twice: on a
+live §2a proof, **and on the reviewer's own separate go-ahead given after that
+proof is on the record** — the go-ahead is its own gate, never part of this PR.
 
 **Why hiding beats failing.** Once the id leaves the held list, the default
 `pictures: "library"` (`:499`) sends every reel at the library. With no library
@@ -170,8 +175,10 @@ the kit refuses — after the person was shown a ~7-minute ETA (`minutes: 7`,
 has the honest one-sentence answer they should have got instantly
 (`src/lib/buzzy/video.ts:616-619`). So the guard is not a new product rule — it
 is the existing refusal, decided before the HTTP call instead of after the
-render. And it fails **closed**: an unreachable kit hides the recipe for 60 s,
-which costs one cache window; a failed job costs the person their request.
+render. And it fails **closed**: with no recorded outcome the recipe is hidden
+from the start. The one case it cannot pre-empt is the first reel after the
+library empties (§2b's honest limit) — that costs one failed job, and the guard
+hides the recipe for everyone after.
 
 ## 4. What must NOT change
 
@@ -201,23 +208,22 @@ which costs one cache window; a failed job costs the person their request.
 
 | | Today (held, `video.ts:282`) | Library seeded, id removed, **no** guard (the "just delete the id" edit at `:279-280`) | Library seeded, guard in place | Library later empties, guard in place |
 |---|---|---|---|---|
-| Recipes listing (`GET /api/buzzy/video`) | 4 recipes | 5 recipes | 5 recipes | 4 recipes, within one 60 s cache window |
-| "make a picture reel of our shop" | "The picture reel is not switched on yet — the other four recipes are ready today." | job starts, 202 + ~7 min ETA | job starts, 202 + ~7 min ETA | same refusal sentence as today's column |
-| Time to the answer | instant | ~7 minutes, then a failure | ~7 minutes, then a **video** | instant |
-| What they get | one sentence, no job | a failed job and a kit sentence (`pictures_unavailable`), possibly reworded by `explain()` | `reel.mp4` + thumbnail + post text in their Library | one sentence, no job |
-| Charged | nothing | nothing (`charge: false`) | the kit marks done with `charge: true` | nothing |
-| Queue slot / day count | not used | slot used, not counted (`video.ts:1079`) | counted | not used |
-| `generate_video` enum | without `picture-reel` | with it | with it, refused at runtime if the probe is false | with it, refused at runtime |
+| Recipes listing (`GET /api/buzzy/video`) | 4 recipes | 5 recipes | 5 recipes | 5 recipes until the next reel outcome says otherwise, then 4 |
+| "make a picture reel of our shop" | "The picture reel is not switched on yet — the other four recipes are ready today." | job starts, 202 + ~7 min ETA | job starts, 202 + ~7 min ETA | first attempt after emptying: job starts, then fails; every request after: today's refusal sentence |
+| Time to the answer | instant | ~7 minutes, then a failure | ~7 minutes, then a **video** | one ~7-minute failure, then instant |
+| What they get | one sentence, no job | a failed job and a kit sentence (`pictures_unavailable`), possibly reworded by `explain()` | `reel.mp4` + thumbnail + post text in their Library | first: a failed job and a kit sentence; after: one sentence, no job |
+| Charged | nothing | nothing (`charge: false`) | the kit marks done with `charge: true` | nothing (`charge: false`) |
+| Queue slot / day count | not used | slot used, not counted (`video.ts:1079`) | counted | first: slot used, not counted; after: not used |
+| `generate_video` enum | without `picture-reel` | with it | with it, refused at runtime if the recorded outcome says not seeded | with it, refused at runtime |
 
 ## 6. The open question — not mine to answer
 
 **Who seeds the kit host, with which pictures, and when?** That includes: who
 converts or replaces the 13 MB JPEG-only set that was already tried, which images
-they have the rights to put in a reel a person can post publicly, who owns the
-`/health` readiness route and its token, and who signs off that the seeded count
-is the one that goes in §1. Engineering's part ends at "seed it, and answer this
-route truthfully"; the seeding itself is an owner/ops decision on a host this
-repo does not control.
+they have the rights to put in a reel a person can post publicly, and who signs
+off that the seeded count is the one that goes in §1. Engineering's part ends at
+"seed it, and let §2a's proof run on the host"; the seeding itself is an
+owner/ops decision on a host this repo does not control.
 
 ## Evidence index
 
