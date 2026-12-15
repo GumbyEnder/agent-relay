@@ -1108,6 +1108,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   let handoverJob = false;
   let quoteJob = false;
   let meetingJob = false;
+  let researchJob = false;
   // CR-46 review 15463 (hold 3): the figure guard is scoped to THIS journey. A
   // read_table payload only arms stripUnverifiedTableFigures when the turn is a
   // data-sheet journey turn — an unrelated turn that happened to read a table
@@ -1147,6 +1148,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     handoverJob = journey === "team-handover";
     quoteJob = journey === "quote-comparison";
     meetingJob = journey === "meeting-capture";
+    // #764 (room 16484): research-brief has discovery questions registered in
+    // starters.ts discoveryFor(), so the extraction already collects topic /
+    // audience / depth / form — but the flag below was never added, so no
+    // recipe and no interview block ever armed for the journey.
+    researchJob = journey === "research-brief";
     dataSheetJob = journey === "data-sheet";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
@@ -2064,7 +2070,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   const handoverRecipe = handoverJob ? getRecipe("team-handover") : undefined;
   const quoteRecipe = quoteJob ? getRecipe("quote-comparison") : undefined;
   const meetingRecipe = meetingJob ? getRecipe("meeting-capture") : undefined;
-  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe ?? meetingRecipe;
+  // #764 (room 16484): research-brief shipped with a full recipe (recipes.ts)
+  // and discovery ids (starters.ts), but was never added to this chain — so a
+  // research job's turn ran with no journey guidance at all and the model
+  // wrote a finished .docx on a vague opener, twice, with an assumed audience.
+  const researchRecipe = researchJob ? getRecipe("research-brief") : undefined;
+  const journeyRecipe = reminderRecipe ?? proposalRecipe ?? handoverRecipe ?? quoteRecipe ?? meetingRecipe ?? researchRecipe;
   const journeyGuidance = journeyRecipe
     ? {
         name: journeyRecipe.name,
@@ -2088,7 +2099,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
                 // was decided, or an action — and an action without its stated
                 // owner is an open question, never a done deal.
                 ? "Never state attendance, a decision, an action, an owner or a date that is not in the answers above. An action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar."
-                : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
+                : researchRecipe
+                  // #764: the research fence is the recipe's boundary as a
+                  // never-state — an invented URL or a snippet dressed as
+                  // evidence is this journey's invented-penalty trap.
+                  ? "Never state a URL, a source or a figure that was not read this turn, and never present a search snippet as evidence. Nothing is sent."
+                  : "Never state a price, a payment split, a technology, a department, a time of day, a year, an attachment, an approval or an acceptance that is not in the answers above.",
       }
     : undefined;
   const playbookBlock = !orchestrating && (requestedDraft || hasExistingDraft)
@@ -2144,7 +2160,21 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   const meetingInterview = meetingJob && !hasExistingDraft
     ? `\n\nThis work item is meeting capture: notes or a transcript become minutes, then confirmed actions become board cards. ${meetingPaper ? "The notes are already on this job — never ask for them again." : "If the notes or transcript are not on the job yet, ask for them in ONE ask — do not run a long interview."} Once the notes are on the job, the paper panel proposes the lines (attendees, decisions, actions, next agenda) and the owner confirms each. Produce the minutes from the confirmed lines and the notes only: attendees only when the notes state them, decisions only what the notes record, actions with the owner and date the notes state, and the next agenda when the notes state one. Never invent attendance, a decision, an action, an owner or a date; an action with no stated owner is an open question. Nothing is sent, emailed or added to a calendar.`
     : "";
-  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview;
+  // #764 (room 16484): the research-brief journey shipped with discovery
+  // questions (starters.ts discoveryFor) but no interview block, so a vague
+  // opener ("Hi, I'd like a research brief please.") produced a finished
+  // .docx with an assumed audience instead of the four questions — the
+  // reminder, proposal, handover and quote journeys all ask theirs. Same
+  // shape as theirs: the questions in order, the already-answered list, and
+  // the journey's own fence (an invented URL is this journey's failure mode).
+  const researchInterview = researchJob && !hasExistingDraft
+    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+      (Object.keys(jobDiscovery).length
+        ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
+        : "") +
+      ` While the discovery questions are unanswered, ask them — do not write the brief and do not produce a document on this turn. Never invent a URL, never present a search snippet as evidence, and never state a source or a figure that was not read this turn. Once the answers are in: search, read every page you cite, then write the brief with a source list where every entry was read in this turn.`
+    : "";
+  const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview;
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
