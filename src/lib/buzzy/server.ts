@@ -100,6 +100,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
+import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
@@ -5353,6 +5354,41 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         cleanReply = settled.text;
         console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
+    }
+  }
+  // ── CR-62 (#740): every date, figure and citation is checked against its source ──
+  // The guards below are a REPAIR layer: they fix known shapes (a weekday beside a
+  // date, a total near the calculator's result, an unearned citation line, a bracket
+  // blank). Repair is not verification — an invented date or figure with no shape to
+  // repair from has nothing to match against and used to pass untouched ("January 5th,
+  // 2027", #731). This pass CHECKS every date, money figure, number and citation in the
+  // reply against the turn's evidence — the person's own words, every tool result this
+  // turn, the pages actually read, and today — before any guard below runs, so the
+  // repair layer is repairing a checked text rather than an unchecked one.
+  //
+  // REPORT MODE IS THE DEFAULT (BZ_VERIFY_REPLY=report): it logs every unverified item
+  // and changes nothing. `enforce` makes the same decisions into text (ask for a date,
+  // mark a figure unconfirmed, strip an unearned link) and is flipped by config, not by
+  // code, so a week of real turns can measure the false-positive rate first (#740's own
+  // risk note: over-flagging makes replies feel evasive). `off` skips the pass.
+  {
+    const verifyMode = verifyReplyMode();
+    if (verifyMode !== "off") {
+      const verified = verifyReply(cleanReply, {
+        // The person's messages this session — their attachments arrive as text in the
+        // same message, so this is the "messages and attachments" half of the evidence.
+        ownerText: [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))],
+        // Every tool result this turn: the calculator's working, a read_table payload, a
+        // page body, the calendar tool's dated list. Collected as each result landed,
+        // because the tool messages are gone from the prompt by now.
+        toolResults: [...turnEvidenceText, ...calcResultTexts],
+        readPages,
+        calculator: calcResults,
+        // Today is evidence too: a reply that says "today" is not inventing a date.
+        today: new Date(),
+      }, verifyMode);
+      for (const line of verified.log) console.warn(line);
+      if (verifyMode === "enforce" && verified.text !== cleanReply) cleanReply = verified.text;
     }
   }
   // H-09 (room 15720): a printable holds no bracket blanks — the same guarantee

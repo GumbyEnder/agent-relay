@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "../src/lib/buzzy/replyGuards";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
+import { verifyReply, NO_DATE_LINE } from "../src/lib/buzzy/verifyReply";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
  * fixture is the only way to pin "the reply names a page" against "the reply's number
@@ -1520,6 +1521,68 @@ expect(
   expect("it hands back the labelled link the chip renderer consumes", /\[Download the calendar \(\.ics\)\]\(\$\{baseUrl\}\)/.test(serverSrc), true);
   expect("the single-event links are labelled", /\[Event \$\{i \+ 1\}: \$\{ev\.date\}/.test(serverSrc), true);
   expect("the date-discipline sentence is verbatim", serverSrc.includes("Never add, move or infer a date"), true);
+}
+
+// ── CR-62 (#740): verification runs BEFORE the repair layer ────────────────
+// The guards above fix known SHAPES. verifyReply decides whether a date, figure or
+// citation has a source at all, and the server runs it first so the repairs act on a
+// checked text. These cases hold the ORDER, which is the part a later refactor can
+// silently invert: a verified figure must survive both passes untouched, and a
+// misquoted total must still reach pinCalculatorFigures' repair (that is the "if it is
+// a computed figure, pin it to the tool result" half of #740).
+{
+  console.log("CR-62: verification runs first, and the repair layer still repairs:");
+  const CALC = { expression: "1875 + 230.25", value: 2105.25 };
+  const evidence = {
+    ownerText: ["Add 1,875 and 230.25."],
+    toolResults: ["calculate: 1875 + 230.25 = 2105.25"],
+    calculator: [CALC],
+    today: "2026-12-14",
+  };
+
+  const correct = "Your total comes to $2,105.25.";
+  const verifiedCorrect = verifyReply(correct, evidence, "enforce");
+  expect("a computed figure verifies", verifiedCorrect.unverified.length, 0);
+  expect("…and the pin layer leaves it exactly as written", pinCalculatorFigures(verifiedCorrect.text, [CALC]), correct);
+
+  // A total within the pin's own tolerance is the pin's case: the verifier must leave
+  // it alone so the pin can fix it. (A total far from every calculator result is not a
+  // near-miss at all — verifyReply marks that one 'unconfirmed' itself; see
+  // scripts/test-verify-reply.ts.)
+  const misquoted = "The total came to $2,100.";
+  const verifiedWrong = verifyReply(misquoted, evidence, "enforce");
+  expect("a misquoted total is not passed", verifiedWrong.unverified.length, 1);
+  expect("…and is left for the pin, not marked or deleted", verifiedWrong.text, misquoted);
+  expect(
+    "…which then pins it to the calculator's own result, in the same turn",
+    pinCalculatorFigures(verifiedWrong.text, [CALC]),
+    "The total came to $2,105.25.",
+  );
+
+  // The H-06 shape, after verification: a weekday that does not match its date is
+  // still dropped by the repair layer, in either verification mode.
+  const badWeekday = "Let's meet Tuesday, December 24th.";
+  const reportMode = verifyReply(badWeekday, { today: "2026-12-14" }, "report");
+  expect("report mode hands the reply to the repair layer unchanged", reportMode.text, badWeekday);
+  expect(
+    "…and the weekday guard still drops the impossible weekday",
+    fixWeekdayDateMismatches(reportMode.text, 2026),
+    "Let's meet December 24th.",
+  );
+
+  const invented = "I've put it on January 5th, 2027.";
+  const enforced = verifyReply(invented, { today: "2026-12-14" }, "enforce");
+  expect("enforce mode asks instead of asserting the date", enforced.text, NO_DATE_LINE);
+  expect(
+    "…and the repair layer finds nothing left to repair",
+    fixWeekdayDateMismatches(pinCalculatorFigures(enforced.text, [CALC]), 2026),
+    NO_DATE_LINE,
+  );
+
+  // Report mode is a measurement, not a no-op: the same turn logs what enforcement
+  // would have done, which is the number #740's false-positive rate is read from.
+  expect("report mode still logs the decision", reportMode.log.length >= 1, true);
+  expect("…naming the mode, so a replay can separate the two", reportMode.log[0]?.includes("report:"), true);
 }
 
 console.log("");
