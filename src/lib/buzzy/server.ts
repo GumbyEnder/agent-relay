@@ -1445,6 +1445,53 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     /(?:^|[.!?]\s*|,\s*(?:and|also|but|then|plus|while)\s+(?:also\s+)?)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|reminders?|notices?)\b/i;
   const SONG_ASK = /\b(?:make|create|generate|produce|compose|write|build)\b[^.\n]{0,40}\b(?:song|track|music|jingle|score|beat|soundtrack|instrumental)\b/i;
   const DRAFT_IT_ASK = /\b(?:write it up|draft it)\b/i;
+  // ── 16325 (accepted 16326): the phrase-only go-ahead ──────────────────
+  // isDraftRequest's last arm is the go-ahead phrases ("go ahead", "that's
+  // enough", "whenever you're ready", "just write", "write it up",
+  // "finalize"). On a turn that ALSO saves a fact they are gestures, not
+  // asks: a bare "remember my dog is Rex, go ahead" on a fresh chat saved
+  // and then filed the acknowledgement as a Library draft (16325 defect 2,
+  // jobs job_mxnpdke7 / job_mxnpffdw) — the phrase matched the arm below,
+  // independentDeliverableAsk went true, and the #753 clear had nothing
+  // left to clear. The phrase still counts as an ask when the remainder
+  // names work (making verb + artifact — "go ahead and draft a card for
+  // her", "finalize the invoice", "whenever you're ready write the notice";
+  // "card"/"invoice"/"quote" sit OUTSIDE DRAFT_NOUN_ASK's noun list, so
+  // this test is deliberately noun-list-broader than the copies above), or
+  // a draft is already on file and the go-ahead answers it. The leading
+  // remember clause is stripped before the test so a making verb buried
+  // inside the fact ("remember that I plan to make a payment plan") cannot
+  // hold the gate open. Pending INTERVIEW work (no draft yet) is not this
+  // predicate's business: that turn's go step comes back non-fresh, and the
+  // go-exclusion on the clear and the belt below is what keeps its delivery
+  // alive — never this arm.
+  // 16345 (review of #755): the clause strip must ALSO end at a go-ahead
+  // join, not only at punctuation. "remember my dog is Rex and go ahead and
+  // draft a card for her" (same with "then go ahead", "; go ahead",
+  // "& go ahead", and no joiner at all) has no , . ! ? anywhere, so the
+  // greedy clause ran to the end of the message, the remainder tested
+  // empty, and the real work ask was eaten as a gesture. The lookahead is
+  // zero-width: the "go ahead" itself stays in the remainder, so the making
+  // verb after it still names work. A go-ahead buried INSIDE a remembered
+  // fact ("remember that I said go ahead and make the payment plan") now
+  // also ends the clause — the remainder names work there, the gate opens,
+  // which is main's pre-#755 behaviour and the honest failure direction:
+  // when in doubt, make the work; never eat the ask.
+  // 16377 (review of #755): the join ends the clause at EVERY go-ahead
+  // phrase of intent.ts's isGoAheadPhrase list, not just "go ahead" —
+  // "remember my dog is Rex and finalize the invoice" (same with "then
+  // finalize", "; finalize", "& finalize", no joiner, and the same shapes
+  // for "write it up", "just write", "draft it", "that's enough",
+  // "whenever you're ready") stripped to an empty remainder and the work
+  // ask was eaten. The phrase alternation mirrors intent.ts exactly, so a
+  // new phrase added there must be added here too.
+  const REMEMBER_CLAUSE_RE = /^\s*remember\b[^,.!?]*?(?=\s*(?:[,;&]\s*|\b(?:and|then)\s+)?(?:go ahead|write it up|just write|draft it|that'?s enough|finali[sz]e|whenever you'?re ready)\b|[,.!?]|$)/i;
+  const REMAINDER_WORK_ASK =
+    /\b(?:writ\w*|draft\w*|compos\w*|creat\w*|mak\w*|produc\w*|build\w*|generat\w*|design\w*|draw\w*|paint\w*|record\w*|finaliz\w*|finalis\w*|outlin\w*|sketch\w*|assembl\w*|prepar\w*|put together|put in writing)\b[^.\n]{0,60}\b(?:letters?|emails?|essays?|poems?|stor(?:y|ies)|articles?|proposals?|plans?|summar(?:y|ies)|checklists?|scripts?|infographics?|one-pagers?|reminders?|notices?|songs?|tracks?|music|jingles?|scores?|beats?|soundtracks?|instrumentals?|cards?|invoices?|quotes?|documents?|docs?|files?|reports?|posters?|flyers?|banners?|menus?|resumes?|cvs?|bios?|profiles?|pages?|sites?|websites?|apps?|boards?|briefs?|notes?|messages?|lists?|contracts?|receipts?|announcements?|invitations?|invites?|captions?|descriptions?)\b/i;
+  const goAheadGesture =
+    Boolean(rememberAttempt) &&
+    !hasExistingDraft &&
+    !REMAINDER_WORK_ASK.test(message.replace(REMEMBER_CLAUSE_RE, ""));
   const independentDeliverableAsk =
     wantsLibraryFile ||
     req.execute === true ||
@@ -1453,8 +1500,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     SONG_ASK.test(message) ||
     DRAFT_IT_ASK.test(message) ||
     // room 16272: isDraftRequest arms not covered by the copies above are
-    // still real deliverable asks — unless isExecuteCommand is the match.
-    (isDraftRequest(message) && !isExecuteCommand(message));
+    // still real deliverable asks — unless isExecuteCommand is the match, or
+    // (16325) the only evidence is a phrase-only go-ahead gesture.
+    (isDraftRequest(message) && !isExecuteCommand(message) && !goAheadGesture);
   // Brief 1 (room 16249/16257): a turn whose only ask was a remember save
   // (attempted, whether it saved or was refused) and that carries no
   // independent deliverable ask is a memory-only turn.
@@ -1933,7 +1981,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // doc_ banner and a ?job redirect, because the acknowledgement became the
   // draft. On a memory-only ask, close the draft gate here; the end-of-turn
   // guard (saveTurnNoDelivery below) is the belt to this brace.
-  if (memoryOnlySaveAsk) requestedDraft = false;
+  // 16325 (condition accepted in 16326): the clear must NOT key on
+  // `goHow === "fresh"` alone. On a plain remember turn the step is not a
+  // go (goHow reads "fresh" there only because the ternary above defaults
+  // it), and if goHow ever arrived unset, `unset === "fresh"` would be
+  // false and every memory-only save would start opening Library work
+  // again. So the clear fires unless the turn is a genuinely NON-fresh go
+  // step — how skipped/ticket/budget, which only a pending one-mode
+  // interview/state can produce — because that go answers pending work:
+  // the save lands AND the delivery happens (16325 defect 1, job_mxnptkq1:
+  // "remember my budget is 40k. Just go for it" saved but delivered
+  // nothing when the unconditional clear dropped the re-armed gate).
+  if (memoryOnlySaveAsk && !(step.kind === "go" && goHow !== "fresh")) requestedDraft = false;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
@@ -5935,9 +5994,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // collision that re-arms the gate on a save turn is still caught at the
   // door. A compound turn (remember + a real deliverable ask) keeps
   // requestedDraft and never reaches this guard.
+  // 16325: a save that rides a NON-fresh go step (how skipped/ticket/budget
+  // — a pending one-mode interview being answered) is NOT memory-only: it
+  // delivers pending work (A1: "remember my budget is 40k. Just go for it"
+  // saved AND delivered), so the belt stands aside for exactly the turns
+  // the clear stands aside for — same predicate, so brace and belt can
+  // never disagree about what a memory-only turn is.
   const memorySaveTurn =
     Boolean(rememberedThisTurn) &&
     !independentDeliverableAsk &&
+    !(step.kind === "go" && goHow !== "fresh") &&
     renderedDocText === null &&
     renderedDocument === null &&
     !renderedInfographic &&
