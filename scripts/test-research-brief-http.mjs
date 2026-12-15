@@ -318,6 +318,18 @@ async function suite() {
     JSON.stringify(PROMPTS.map((p) => openerPrompt.includes(p))));
   check("the opener's prompt says not to write the brief yet",
     /do not write the brief/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  // #764 (room 16555): the interview block competes with the default go's
+  // turnNote ("do what they asked now — no questions"), and live lost that
+  // fight 3 openers in 8 — a placeholder brief instead of the questions. The
+  // gate in server.ts (interviewPending) leaves the note out while discovery
+  // is unanswered, so its signatures must be ABSENT here. The stand-in always
+  // asks, so a check on the REPLY cannot catch this — only the prompt can.
+  check("the opener's prompt carries no go note (no \"do what they asked now\")",
+    !/do what they asked now/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  check("the opener's prompt carries no \"no questions\" instruction",
+    !/no questions, no plan to approve/i.test(openerPrompt), openerPrompt.slice(0, 500));
+  check("the opener's prompt carries no go-turn assumptions rule",
+    !/end your reply with a short list under the heading/i.test(openerPrompt), openerPrompt.slice(0, 500));
   check("the opener's prompt carries no already-answered list",
     !/Already answered \(do not ask again\)/.test(openerPrompt), openerPrompt.slice(0, 500));
   check("the opener writes no document", opener.document === undefined || opener.document === null,
@@ -362,6 +374,124 @@ async function suite() {
     Boolean(doc && /^doc_/.test(doc.documentId || "") && /\/api\/buzzy\/documents\//.test(doc.downloadUrl || "")),
     JSON.stringify(doc));
   check("the draft turn is presented as a draft", turn.draft === true, JSON.stringify({ draft: turn.draft }));
+
+  // ── the STREAMED draft pass: the UI lane must persist the same draft ────
+  // #764 (room 16555): on one UI run "Draft the brief now." wrote brief text
+  // in chat but saved no draft and no document (the doc URL 404'd). The
+  // non-streamed pass above proves the buffered lane persists; this pass runs
+  // the same journey with stream:true — the Talk page's lane — and checks the
+  // SSE `done` payload, the job row, and that the delivered document URL
+  // actually resolves (the 404 the live UI hit).
+  r = await api(cookie, "POST", "/api/buzzy/recipes/research-brief/start", {});
+  const streamJobId = r.json?.job?.id;
+  check("stream pass: recipe start -> 201 with a work item", r.status === 201 && Boolean(streamJobId), r.text.slice(0, 200));
+  extractOverride = { ...ANSWERS };
+  r = await api(cookie, "POST", "/api/buzzy/chat", { jobId: streamJobId, message: ANSWER_MESSAGE, model: "stand-in" });
+  check("stream pass: the answers turn gets a reply", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  extractOverride = null;
+  replyOverride = BRIEF_REPLY;
+  seenPrompts.length = 0;
+  const sres = await fetch(BASE + "/api/buzzy/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify({ jobId: streamJobId, message: "Draft the brief now.", execute: true, model: "stand-in", stream: true }),
+  });
+  check("stream pass: the streamed draft turn opens an SSE stream",
+    sres.status === 200 && /text\/event-stream/.test(sres.headers.get("content-type") || ""),
+    sres.status + " " + (sres.headers.get("content-type") || ""));
+  let doneEvent = null;
+  let textChars = 0;
+  {
+    const raw = await sres.text();
+    for (const block of raw.split("\n\n")) {
+      const ev = /^event: (\S+)\ndata: ([\s\S]*)$/.exec(block.trim());
+      if (!ev) continue;
+      if (ev[1] === "done") { try { doneEvent = JSON.parse(ev[2]); } catch { doneEvent = null; } }
+      if (ev[1] === "text") { try { textChars += (JSON.parse(ev[2]).t || "").length; } catch { /* partial */ } }
+    }
+  }
+  check("stream pass: the done event carries the streamed turn's reply",
+    typeof doneEvent?.reply === "string" && doneEvent.reply.length > 0,
+    JSON.stringify({ replyLen: doneEvent?.reply?.length ?? 0, done: Boolean(doneEvent) }));
+  const sdoc = doneEvent?.document;
+  check("stream pass: the done event carries the document",
+    Boolean(sdoc && /^doc_/.test(sdoc.documentId || "") && /\/api\/buzzy\/documents\//.test(sdoc.downloadUrl || "")),
+    JSON.stringify(sdoc));
+  check("stream pass: the done event is presented as a draft", doneEvent?.draft === true,
+    JSON.stringify({ draft: doneEvent?.draft }));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + streamJobId);
+  const streamJob = r.json?.job ?? {};
+  check("stream pass: the draft persisted on the work item",
+    Boolean(((streamJob.data ?? {}).draft ?? "").trim?.()), JSON.stringify(streamJob.data?.draft?.slice?.(0, 120)));
+  if (sdoc?.downloadUrl) {
+    const docRes = await fetch(BASE + sdoc.downloadUrl, { headers: { origin: BASE, cookie } });
+    check("stream pass: the delivered document URL resolves (no 404)", docRes.status === 200,
+      docRes.status + " for " + sdoc.downloadUrl);
+  } else {
+    check("stream pass: the delivered document URL resolves (no 404)", false, "no document on the done event");
+  }
+
+  // ── the TYPED draft pass: the words alone must open the gate ────────────
+  // #764 (room 16555): the Talk page's typed lane only sets `execute` from
+  // the Do-it button, so a person who TYPES "Draft the brief now." sends no
+  // execute flag. The pin above proved the streamed lane with execute:true;
+  // this pass proves the words alone deliver: without the "brief" noun in
+  // isDraftRequest's list the gate stayed shut, the reply streamed as prose,
+  // and no draft, no document landed on the work item (live: doc 404).
+  // This pass is UI-shaped in full: a session, an attempt id, a timezone —
+  // everything the typed lane sends EXCEPT execute.
+  r = await api(cookie, "POST", "/api/buzzy/recipes/research-brief/start", {});
+  const typedJobId = r.json?.job?.id;
+  check("typed pass: recipe start -> 201 with a work item", r.status === 201 && Boolean(typedJobId), r.text.slice(0, 200));
+  r = await api(cookie, "POST", "/api/buzzy/sessions", { fresh: true });
+  const typedSessionId = r.json?.session?.id;
+  check("typed pass: a session is minted for the conversation", r.status === 201 && Boolean(typedSessionId), r.text.slice(0, 200));
+  extractOverride = { ...ANSWERS };
+  r = await api(cookie, "POST", "/api/buzzy/chat", { jobId: typedJobId, sessionId: typedSessionId, message: ANSWER_MESSAGE, model: "stand-in" });
+  check("typed pass: the answers turn gets a reply", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  extractOverride = null;
+  replyOverride = BRIEF_REPLY;
+  const tres = await fetch(BASE + "/api/buzzy/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify({
+      jobId: typedJobId,
+      sessionId: typedSessionId,
+      message: "Draft the brief now.",
+      model: "stand-in",
+      stream: true,
+      attemptId: "att_typed_probe_1",
+      timeZone: "America/New_York",
+    }),
+  });
+  check("typed pass: the execute-less draft turn opens an SSE stream",
+    tres.status === 200 && /text\/event-stream/.test(tres.headers.get("content-type") || ""),
+    tres.status + " " + (tres.headers.get("content-type") || ""));
+  const t = await (async () => {
+    const raw = await tres.text();
+    let done = null;
+    for (const block of raw.split("\n\n")) {
+      const ev = /^event: (\S+)\ndata: ([\s\S]*)$/.exec(block.trim());
+      if (ev && ev[1] === "done") { try { done = JSON.parse(ev[2]); } catch { done = null; } }
+    }
+    return { done };
+  })();
+  check("typed pass: the done event carries the document",
+    Boolean(t.done?.document && /^doc_/.test(t.done.document.documentId || "")),
+    JSON.stringify(t.done?.document ?? null));
+  check("typed pass: the done event is presented as a draft", t.done?.draft === true,
+    JSON.stringify({ draft: t.done?.draft }));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + typedJobId);
+  const typedJob = r.json?.job ?? {};
+  check("typed pass: the draft persisted on the work item (words alone, no execute)",
+    Boolean(((typedJob.data ?? {}).draft ?? "").trim?.()), JSON.stringify(typedJob.data?.draft?.slice?.(0, 120)));
+  if (t.done?.document?.downloadUrl) {
+    const docRes = await fetch(BASE + t.done.document.downloadUrl, { headers: { origin: BASE, cookie } });
+    check("typed pass: the delivered document URL resolves (no 404)", docRes.status === 200,
+      docRes.status + " for " + t.done.document.downloadUrl);
+  } else {
+    check("typed pass: the delivered document URL resolves (no 404)", false, "no document on the done event");
+  }
 }
 
 try {

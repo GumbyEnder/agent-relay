@@ -1477,8 +1477,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // verb at a comma-clause start (", and also draft…"), so the compound
   // control keeps the gate open; a verb buried mid-clause ("remember that I
   // plan to make a payment plan") still does not count.
+  // #764 (room 16555): "briefs?" mirrors the noun added to isDraftRequest —
+  // the two lists must move together (the comment above is the contract).
   const DRAFT_NOUN_ASK =
-    /(?:^|[.!?]\s*|,\s*(?:and|also|but|then|plus|while)\s+(?:also\s+)?)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|reminders?|notices?)\b/i;
+    /(?:^|[.!?]\s*|,\s*(?:and|also|but|then|plus|while)\s+(?:also\s+)?)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|briefs?|reminders?|notices?)\b/i;
   const SONG_ASK = /\b(?:make|create|generate|produce|compose|write|build)\b[^.\n]{0,40}\b(?:song|track|music|jingle|score|beat|soundtrack|instrumental)\b/i;
   const DRAFT_IT_ASK = /\b(?:write it up|draft it)\b/i;
   // ── 16325 (accepted 16326): the phrase-only go-ahead ──────────────────
@@ -2036,7 +2038,25 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // A print turn makes its printable, whatever the size ladder said (H-09): the
   // defaults it chose for paper are exactly what the list is for.
   const turnMakesSomething = goHow !== "fresh" || requestedDraft || goMakesSomething || printWanted;
-  const oneModeNote = orchestrating || browserGo ? "" : turnNote(goHow, {
+  // #764 (room 16555): a vague opener on an interview journey lands on the
+  // DEFAULT go (how "fresh", the fallthrough in oneMode.ts), and its turnNote
+  // says "do what they asked now — no questions, no plan to approve" — the
+  // exact opposite of the interview block in the same prompt. On live that
+  // pulled a placeholder brief out of the model 3 openers in 8. While the
+  // journey's discovery questions are unanswered and no draft exists yet, the
+  // interview block is the ONLY instruction about what to do this turn, so
+  // the go note is left out entirely. A DELIBERATE go (how "skipped", "budget"
+  // or "ticket" — the person chose to skip the questions) keeps its note:
+  // that choice is theirs, and the interview blocks already stand down for an
+  // explicit skip. The five discovery journeys share this shape; meeting
+  // capture is excluded — its block is one ask for the notes, not a
+  // discovery list.
+  const interviewPending =
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob) &&
+    !hasExistingDraft &&
+    goHow === "fresh" &&
+    journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+  const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
     budget: step.kind === "go" ? step.budget : undefined,

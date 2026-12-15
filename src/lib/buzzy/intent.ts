@@ -180,10 +180,18 @@ export function isDraftRequest(message: string): boolean {
   // "notice" — join the list. "Can you make a payment reminder for invoice
   // 1042?" is a document ask: without the noun, the gate stayed shut, the
   // model volunteered the whole reminder in prose, and nothing was persisted.
+  // #764 (room 16555): "brief" joins the list for the same reason. A TYPED
+  // "Draft the brief now." on the research-brief journey carries no execute
+  // flag (the Talk page only sets execute from the Do-it button), and without
+  // the noun isDraftRequest stayed false — requestedDraft never armed, the
+  // draft gate stayed shut, the reply streamed as prose and no draft, no
+  // document ever landed on the work item (live: doc 404 after the answers
+  // were saved). Every other journey's noun (letter, proposal, plan, summary)
+  // was already here; research-brief shipped after this list was written.
   // The schedule classifier keeps its own doors (door b in the same ruling):
   // a cadence anywhere makes "make a reminder every Monday" a schedule, not
   // a draft, and asksToManageSchedule decides that, not this list.
-  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|reminders?|notices?)\b/i.test(m)) return true;
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|briefs?|reminders?|notices?)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".
