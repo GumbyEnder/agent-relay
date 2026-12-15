@@ -456,7 +456,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the word "library" or an explicit format, so the single most common request
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
-  const noLibraryWork = excludesLibraryWork(message);
+  const noLibraryWork = excludesLibraryWork(message, hasExistingDraft);
   const wantsLibraryFile = !noLibraryWork && isFileRequest(message);
   const requestedDraft = !noLibraryWork && isDraftRequest(message);
 

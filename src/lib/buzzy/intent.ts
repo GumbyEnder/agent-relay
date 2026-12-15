@@ -40,9 +40,10 @@ export function isDecisionRecallOnly(message: string): boolean {
 function hasCompanionDraft(text: string): boolean {
   if (!/^(?:please )?remember\b/i.test(text.trimStart()) || /[?:]/.test(text)) return false;
   if (/\b(?:(?:no|without a) (?:file|draft|document)|chat only|only in chat)\b/i.test(text)) return false;
-  return text.split(/[,;.!]\s*|\n+/).slice(1).some(clause => {
+  return text.split(/[,;.!]\s*|\n+|\s+(?:and|then)\s+(?=go ahead\b|finali[sz]e\b)/i).slice(1).some(clause => {
     const directed = /^(?:and |then )?(?:also )?(?:draft|write|compose) me\b/i.test(clause) ||
-      /^(?:go ahead and |whenever you're ready |please )(?:draft|write|compose)\b/i.test(clause);
+      /^(?:go ahead and |whenever you're ready |please )(?:draft|write|compose)\b/i.test(clause) ||
+      /^(?:please\s+)?finali[sz]e\s+(?:the\s+|a\s+|an\s+|my\s+|this\s+|that\s+)?(?:cards?|letters?|emails?|notices?|invoices?|proposals?|documents?|drafts?|reports?)\b/i.test(clause);
     return directed && /\b(?:cards?|letters?|emails?|reminders?|notices?|invoices?|proposals?|summaries|summary|checklists?)\b/i.test(clause.slice(0, 90));
   });
 }
@@ -52,12 +53,17 @@ function hasCompanionDraft(text: string): boolean {
  * Library draft, even in Work with an existing job. Decides only Library
  * intent: this is not a change to chat history or decision storage.
  */
-export function excludesLibraryWork(message: string): boolean {
+export function excludesLibraryWork(message: string, hasExistingDraft = false): boolean {
   // Consider a separate, affirmative file request
   // independently of a direction about memory ("don't remember it, but
   // save it as a file"). An explicit veto on file work still wins.
   const text = libraryIntentText(message);
   let companionDraft = hasCompanionDraft(text);
+  const rememberLead = /^(?:please\s+)?remember\b/i.test(text.trimStart());
+  // Bare cues on a remember turn don't name work. An explicit follow-up cue
+  // can still continue a draft already on file for this conversation.
+  const continuesExisting = rememberLead && hasExistingDraft &&
+    /[,;.!]\s*(?:please\s+)?(?:write it up|draft it|finalize)\s*[.!]?$/i.test(text);
   const boundary = /[?;\n]+|\.(?=\s|$)|\s+but\s+|(?:[,—–]\s*|\s+and\s+)(?=(?:please\s+)?(?:write|make|create|produce|put|add|draft|save|store|export|keep|remember|do not|don't|never)\b)/i;
   let conversationOnly = false;
   let separateDocument = false;
@@ -87,7 +93,7 @@ export function excludesLibraryWork(message: string): boolean {
       conversationOnly = true;
     } else if (isExplicitDocumentRequest(s) ||
         (isFileRequest(s) && /\b(?:file|library|document|report|copy|doc|docx|pdf|csv|xlsx|md|markdown|sheet|spreadsheet)\b/i.test(s)) ||
-        /\b(?:write it up|draft it|finalize)\b/i.test(s)) {
+        ((!rememberLead || continuesExisting) && /\b(?:write it up|draft it|finalize)\b/i.test(s))) {
       separateDocument = true;
     } else if (/^(?:(?:please|can you|could you)\s+)*(?:remember|recall)\b/i.test(s)) {
       conversationOnly = true;
