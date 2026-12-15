@@ -430,6 +430,68 @@ async function suite() {
   } else {
     check("stream pass: the delivered document URL resolves (no 404)", false, "no document on the done event");
   }
+
+  // ── the TYPED draft pass: the words alone must open the gate ────────────
+  // #764 (room 16555): the Talk page's typed lane only sets `execute` from
+  // the Do-it button, so a person who TYPES "Draft the brief now." sends no
+  // execute flag. The pin above proved the streamed lane with execute:true;
+  // this pass proves the words alone deliver: without the "brief" noun in
+  // isDraftRequest's list the gate stayed shut, the reply streamed as prose,
+  // and no draft, no document landed on the work item (live: doc 404).
+  // This pass is UI-shaped in full: a session, an attempt id, a timezone —
+  // everything the typed lane sends EXCEPT execute.
+  r = await api(cookie, "POST", "/api/buzzy/recipes/research-brief/start", {});
+  const typedJobId = r.json?.job?.id;
+  check("typed pass: recipe start -> 201 with a work item", r.status === 201 && Boolean(typedJobId), r.text.slice(0, 200));
+  r = await api(cookie, "POST", "/api/buzzy/sessions", { fresh: true });
+  const typedSessionId = r.json?.session?.id;
+  check("typed pass: a session is minted for the conversation", r.status === 201 && Boolean(typedSessionId), r.text.slice(0, 200));
+  extractOverride = { ...ANSWERS };
+  r = await api(cookie, "POST", "/api/buzzy/chat", { jobId: typedJobId, sessionId: typedSessionId, message: ANSWER_MESSAGE, model: "stand-in" });
+  check("typed pass: the answers turn gets a reply", r.status === 200 && r.json?.ok === true, r.text.slice(0, 200));
+  extractOverride = null;
+  replyOverride = BRIEF_REPLY;
+  const tres = await fetch(BASE + "/api/buzzy/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: BASE, cookie },
+    body: JSON.stringify({
+      jobId: typedJobId,
+      sessionId: typedSessionId,
+      message: "Draft the brief now.",
+      model: "stand-in",
+      stream: true,
+      attemptId: "att_typed_probe_1",
+      timeZone: "America/New_York",
+    }),
+  });
+  check("typed pass: the execute-less draft turn opens an SSE stream",
+    tres.status === 200 && /text\/event-stream/.test(tres.headers.get("content-type") || ""),
+    tres.status + " " + (tres.headers.get("content-type") || ""));
+  const t = await (async () => {
+    const raw = await tres.text();
+    let done = null;
+    for (const block of raw.split("\n\n")) {
+      const ev = /^event: (\S+)\ndata: ([\s\S]*)$/.exec(block.trim());
+      if (ev && ev[1] === "done") { try { done = JSON.parse(ev[2]); } catch { done = null; } }
+    }
+    return { done };
+  })();
+  check("typed pass: the done event carries the document",
+    Boolean(t.done?.document && /^doc_/.test(t.done.document.documentId || "")),
+    JSON.stringify(t.done?.document ?? null));
+  check("typed pass: the done event is presented as a draft", t.done?.draft === true,
+    JSON.stringify({ draft: t.done?.draft }));
+  r = await api(cookie, "GET", "/api/buzzy/jobs/" + typedJobId);
+  const typedJob = r.json?.job ?? {};
+  check("typed pass: the draft persisted on the work item (words alone, no execute)",
+    Boolean(((typedJob.data ?? {}).draft ?? "").trim?.()), JSON.stringify(typedJob.data?.draft?.slice?.(0, 120)));
+  if (t.done?.document?.downloadUrl) {
+    const docRes = await fetch(BASE + t.done.document.downloadUrl, { headers: { origin: BASE, cookie } });
+    check("typed pass: the delivered document URL resolves (no 404)", docRes.status === 200,
+      docRes.status + " for " + t.done.document.downloadUrl);
+  } else {
+    check("typed pass: the delivered document URL resolves (no 404)", false, "no document on the done event");
+  }
 }
 
 try {
