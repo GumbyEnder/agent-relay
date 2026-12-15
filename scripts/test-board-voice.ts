@@ -88,7 +88,7 @@ const commands: [string, string][] = [
   ["put the note and the photo in an area", "board:area,t=the note and the photo"],
   ["sell this orchestration", "board:sell,t=this orchestration"],
   ["open source it", "board:sell,t=it,choice=open"],
-  ["trade the whole board for honey drops", "board:sell,choice=drops"],
+  ["trade the whole board for honey drops", "board:sell"],
   ["save this as a recipe called poster kit", "board:recipe,t=this,title=Poster kit"],
   ["save the whole board as a recipe", "board:recipe,t=everything"],
   ["show the board's history", "board:history"],
