@@ -109,6 +109,19 @@ jobs:
           NODE_ENV: production
         run: npm run test:quote-comparison-http
 
+      # #764 (room 16484): research-brief shipped with discovery ids but no
+      # interview block and no recipe in the journeyRecipe chain, so a vague
+      # opener wrote a finished .docx with an assumed audience instead of
+      # asking its four questions. Same shape as the journeys above: boots the
+      # built server against a stand-in and walks start → vague opener (the
+      # questions reach the model, no document) → answers persist → draft turn
+      # delivers. Wired here for the same reason as the others: a probe that is
+      # a file and nothing else never fails CI.
+      - name: Probe — research-brief asks its discovery questions (#764)
+        env:
+          NODE_ENV: production
+        run: npm run test:research-brief-http
+
       # The ticket: "Schedule a weekly job every Friday at 9am" created a weekly job
       # seven days after the ask (Saturday 19:11 HKT) and the reply never mentioned
       # losing Friday 9am. The stand-in model calls `schedule_job` with a cadence and
