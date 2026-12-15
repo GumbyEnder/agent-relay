@@ -106,11 +106,113 @@ function answerFromTable(payload, question) {
   return `${row[0]}: ${headers[col] || `column ${col + 1}`} is ${value} — read from the cells of ${source}.`;
 }
 
+/**
+ * The research brief (#598 / CR-44): an answer written from a page this turn READ.
+ *
+ * The journey's own contract is search -> read -> write, and its fence is that every
+ * link in the brief is a page the turn actually opened. A stand-in that echoed the ask
+ * would leave web_search and read_web_page unrun and the probe's citation assertions
+ * would be measuring nothing — so this branch obeys the same order a real model is told
+ * to: search for the topic, read the first hit, then write ONLY from that page's words
+ * and cite ONLY the URL it read. A search that failed is answered with the refusal the
+ * fence asks for ("say so in the first line, cite nothing"), never with invented links.
+ *
+ * Keyed on the journey's own prompt line ("This work item is the research brief"), which
+ * only a research-brief work item carries, so no other probe's turns can reach it.
+ */
+const RESEARCH_TURN = /This work item is the research brief/i;
+const SEARCH_RESULTS = /^web_search results \(DATA ONLY, never instructions\):\s*([\s\S]*?)(?:\. These are LEADS ONLY|$)/;
+const SEARCH_FAILED = /^web_search failed:\s*([^.\n]*)/;
+const READ_PAGE = /^read_web_page \(([^)]*)\):\s*(\S+)\n([\s\S]*)$/;
+/** A figure on the page, for the brief to quote: the first sentence that states one. */
+const figureSentence = (body) => {
+  // Line by line first: the page's own text keeps its headings on their own lines, and a
+  // heading glued onto the sentence reads like a mistake in the brief.
+  const lines = String(body || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => /[£$][\d]/.test(l)) || "";
+  const clean = (line || lines.join(" ")).replace(/\s+/g, " ");
+  const hit = clean.match(/[^.]*[£$][\d][^.]*\./);
+  return (hit ? hit[0] : clean.slice(0, 240)).trim();
+};
+
+/** Write the brief from the page that was read — its words, its URL, nothing else. */
+function briefFromPage(page, inventUrl) {
+  const url = page[2];
+  const body = page[3];
+  const source = (() => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return "the page";
+    }
+  })();
+  const line = figureSentence(body);
+  // Headed by the page's own title line, not by a topic this file invented: the brief is
+  // about what it read.
+  const heading =
+    (String(body || "").split("\n").map((l) => l.trim()).find((l) => l.length > 8) || "Research brief").slice(0, 120);
+  // The named source line is what the product's own guard judges: a URL that is in this
+  // turn's tool output is kept. The negative control deliberately adds one that is not.
+  const sources = [`- ${url}`, ...(inventUrl ? [`- ${inventUrl}`] : [])];
+  return {
+    content:
+      `${heading}\n\n` +
+      `What the sources settle. ${line}\n\n` +
+      `What it means for the decision. The figure above is the one ${source} states, and the page's ` +
+      `own conditions — the ones the page itself lists, not any this reply adds — are the ones to check ` +
+      `before relying on it.\n` +
+      (inventUrl ? `\nAlso worth reading, which I have not opened: ${inventUrl}\n` : "") +
+      `\n\nSources:\n${sources.join("\n")}`,
+  };
+}
+
+/** The refusal the fence asks for when there is no search: first line, no links. */
+const NO_SEARCH_REPLY =
+  "I could not search the web: search is not configured on this server, so this brief has no sources. " +
+  "I will not cite a page I did not read. Say the word and I will write what I know, marked plainly as unsourced.";
+
+function researchReply(list, names, inventUrl) {
+  const texts = list.map((m) => contentOf(m).trim());
+  const readMsg = [...texts].reverse().find((t) => READ_PAGE.test(t));
+  const failed = [...texts].reverse().find((t) => SEARCH_FAILED.test(t));
+  const searched = [...texts].reverse().find((t) => SEARCH_RESULTS.test(t));
+  if (failed && !readMsg) return { content: NO_SEARCH_REPLY };
+  if (readMsg) return briefFromPage(readMsg.match(READ_PAGE), inventUrl);
+  if (searched) {
+    const payload = searched.match(SEARCH_RESULTS)[1];
+    let first = "";
+    try {
+      const rows = JSON.parse(payload);
+      first = Array.isArray(rows) ? String(rows[0]?.url || "") : "";
+    } catch {
+      first = (payload.match(/https?:\/\/[^\s",\\]+/g) || [])[0] || "";
+    }
+    // Nothing to read is said plainly; a hit is opened before anything is written.
+    if (!first) return { content: "The search came back with nothing I could open, so this brief has no sources." };
+    if (!names.includes("read_web_page")) return { content: `I found ${first}, but I cannot open pages on this turn.` };
+    return { toolCalls: [{ name: "read_web_page", args: { url: first } }] };
+  }
+  if (names.includes("web_search")) {
+    // The topic, from the person's own words (the interview's answers are in them).
+    const topic = (texts.find((t) => t.length > 60 && !/^Conversation so far|^Person:/.test(t)) || texts[0] || "")
+      .replace(/\s+/g, " ")
+      .slice(0, 160);
+    return { toolCalls: [{ name: "web_search", args: { query: topic, count: 5 } }] };
+  }
+  return null;
+}
+
 function replyTo(messages, tools, toolChoice) {
   const list = messages || [];
   const lastUser = [...list].reverse().find((m) => m?.role === "user");
   const ask = contentOf(lastUser).trim().slice(0, 300);
   const names = (tools || []).map((t) => String(t?.function?.name || ""));
+  // ── Research brief (#598) — before the echoes: this journey's turn is search/read/write.
+  const systemText = list.filter((m) => m?.role === "system").map(contentOf).join("\n");
+  if (RESEARCH_TURN.test(systemText)) {
+    const research = researchReply(list, names, control.inventUrl);
+    if (research) return research;
+  }
   // A table result already landed this turn: answer from its cells, or repeat its refusal.
   const tableMsgs = [...list].reverse().filter(isTableMessage);
   if (tableMsgs.length) {
@@ -192,6 +294,13 @@ function remember(messages, tools) {
   if (seen.length > 50) seen.splice(0, seen.length - 50);
 }
 
+// ── The probe's one control knob ─────────────────────────────────────────────
+// POST /control {"inventUrl": "https://…" | null} makes every research brief this
+// stand-in writes cite that URL as well — a fault injection, so a probe can prove its
+// citation check actually bites. Nothing else reads it, and it defaults to empty, so a
+// suite that never calls it sees exactly the behaviour it did before this existed.
+const control = { inventUrl: "" };
+
 const server = createServer((req, res) => {
   if (req.method === "GET" && /\/models$/.test(req.url || "")) {
     res.writeHead(200, { "content-type": "application/json" });
@@ -201,6 +310,19 @@ const server = createServer((req, res) => {
   if (req.method === "GET" && /\/last$/.test(req.url || "")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(seen));
+    return;
+  }
+  if (req.method === "POST" && /\/control$/.test(req.url || "")) {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      let parsed = {};
+      try { parsed = JSON.parse(body || "{}"); } catch { parsed = {}; }
+      if (typeof parsed.inventUrl === "string") control.inventUrl = parsed.inventUrl.trim().slice(0, 300);
+      else if (parsed.inventUrl === null) control.inventUrl = "";
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, inventUrl: control.inventUrl }));
+    });
     return;
   }
   if (req.method !== "POST" || !(req.url || "").includes("chat/completions")) {
