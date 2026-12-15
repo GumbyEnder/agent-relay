@@ -65,3 +65,21 @@ export async function saveScheduledDraft(
   `;
   return draftId;
 }
+
+// The desktop Planner uses the existing recurrence schema. A resume never runs
+// a missed job immediately and never moves an already-future date.
+export async function setLocalScheduledEnabled(sql: any, userId: string, jobId: string, enabled: boolean) {
+  const rows = await sql`
+    UPDATE buzzy_scheduled_jobs
+    SET next_run_at = CASE
+          WHEN ${enabled} AND NOT enabled AND next_run_at <= now() THEN now() +
+            CASE cadence WHEN 'daily' THEN interval '1 day'
+                         WHEN 'monthly' THEN interval '30 days'
+                         ELSE interval '7 days' END
+          ELSE next_run_at END,
+        enabled = ${enabled}, updated_at = now()
+    WHERE id = ${jobId} AND user_id = ${userId}
+    RETURNING id, name, enabled, next_run_at
+  `;
+  return rows[0] ?? null;
+}

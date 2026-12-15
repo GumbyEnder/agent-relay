@@ -42,11 +42,64 @@ const {
  * @param {{ dataDir: () => string, supervisor?: any, cipher?: {encrypt?:Function, decrypt?:Function} }} deps
  */
 export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, beforeRestart }) {
-  const describe = () => {
+  const providers = () => {
     const dir = dataDir();
-    const inf = resolveInference(dir, cipher);
-    const search = resolveSearch(dir, cipher);
+    const active = resolveInference(dir, cipher);
+    // An inherited key can match the store. Preserve its saved identity and
+    // expiry, but never pair a different external key with a stored endpoint.
+    const stored = active?.source === "env" || active?.provider === "beezilla" ? loadInference(dir, cipher) : null;
+    const inf = stored?.key && stored.key === active?.key
+      ? {
+          ...active,
+          provider: stored.provider,
+          source: "store",
+          encrypted: stored.encrypted,
+          expiresAt: stored.expiresAt ?? null,
+          expired: isExpired(stored),
+        }
+      : active;
+    if (inf?.source === "env") {
+      inf.baseUrl = (process.env.BZ_CHAT_BASE_URL || "").trim();
+      inf.model = (process.env.BZ_CHAT_MODEL || "").trim();
+    }
+    // Managed tokens stay bound to the gateway they were issued for.
+    if (inf?.provider === "beezilla") inf.baseUrl = stored?.baseUrl || "";
+    const token = (process.env.BZ_SEARCH_TOKEN || "").trim();
+    const gateway = (process.env.BZ_SEARCH_GATEWAY_URL || "").trim();
+    const search = token && gateway && !process.env.BZ_BRAVE_KEY?.trim()
+      ? { provider: "beezilla", source: "env", token, gateway }
+      : resolveSearch(dir, cipher);
     const music = resolveMusicKey(dir, cipher);
+    return { inf, search, music, searchNeedsReconnect: !search && Boolean(loadManagedSearch(dir, cipher)) };
+  };
+
+  // Only the child receives this short-lived overlay. Mutating process.env
+  // would make yesterday's saved key look like an explicit user override on
+  // the next restart. Never send this object across the renderer bridge.
+  const runtimeEnv = () => {
+    const { inf, search, music, searchNeedsReconnect } = providers();
+    const env = {};
+    if (inf?.provider === "beezilla" && inf.expired) {
+      env.BZ_CHAT_KEY = "";
+      env.BZ_MANAGED_EXPIRED = "1";
+    } else if (inf?.key) {
+      env.BZ_CHAT_KEY = inf.key;
+      if (inf.baseUrl) env.BZ_CHAT_BASE_URL = inf.baseUrl;
+      if (inf.model) env.BZ_CHAT_MODEL = inf.model;
+      if (inf.provider === "beezilla" && inf.baseUrl) env.BZ_MUSIC_VIA_GATEWAY = inf.baseUrl;
+      else if (inf.provider === "byok" && process.env.BZ_MUSIC_VIA_GATEWAY) env.BZ_MUSIC_VIA_GATEWAY = "";
+    }
+    if (music?.key) env.BZ_ELEVEN_KEY = music.key;
+    if (search?.provider === "brave") env.BZ_BRAVE_KEY = search.key;
+    else if (search?.provider === "beezilla") {
+      env.BZ_SEARCH_TOKEN = search.token;
+      env.BZ_SEARCH_GATEWAY_URL = search.gateway;
+    } else if (searchNeedsReconnect) env.BZ_SEARCH_EXPIRED = "1";
+    return env;
+  };
+
+  const describe = () => {
+    const { inf, search, music, searchNeedsReconnect } = providers();
     return {
       inference: inf
         ? {
@@ -71,7 +124,7 @@ export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, befor
         : null,
       // Present only when we HAVE a BeeZilla search credential and it lapsed: the
       // difference between "off" and "reconnect", which the UI must not blur.
-      searchNeedsReconnect: !search && Boolean(loadManagedSearch(dir, cipher)),
+      searchNeedsReconnect,
       // Music is a separate account (ElevenLabs) with its own plan, so the app must
       // be able to say "no key" and "key present, plan refuses" as different things.
       music: music ? { provider: music.provider, source: music.source, key: redactKey(music.key) } : null,
@@ -81,8 +134,7 @@ export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, befor
   const restart = async () => {
     if (!supervisor) return { restarted: false, reason: "no supervisor" };
     try {
-      // The runtime inherits credentials from the parent environment, so the new
-      // key must be decrypted into process.env BEFORE the child is spawned.
+      // Refresh the owner identity before the next child starts.
       if (beforeRestart) await beforeRestart();
       // Always start afterwards, even if nothing was running: a user who saves a
       // key on a stopped (or crashed) runtime must end up with a working app, not
@@ -98,6 +150,7 @@ export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, befor
 
   return {
     status: () => describe(),
+    runtimeEnv,
 
     /** @param {{provider?: "beezilla"|"byok", key: string, baseUrl?: string, model?: string, expiresAt?: string}} cfg */
     async saveInference(cfg) {

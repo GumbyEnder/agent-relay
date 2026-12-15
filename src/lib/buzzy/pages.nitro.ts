@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
   // to serve it.
 // "settings" is desktop-only: the Electron shell lowers the Settings window
 // through this route so it stops depending on a static .html fallback.
-const PAGES = new Set(["index", "talk", "memory", "remember", "experts", "library", "profile", "landing", "recipes", "wallet", "upload", "graph", "settings", "capabilities", "sketch", "studio", "download"]);
+const PAGES = new Set(["index", "talk", "memory", "remember", "experts", "library", "profile", "landing", "recipes", "wallet", "upload", "graph", "settings", "capabilities", "sketch", "studio", "download", "planner"]);
 
 const html = (body: string, status = 200) =>
   new Response(body, {
@@ -137,6 +137,7 @@ export default defineEventHandler(async (event) => {
     '<a href="/buzzy/studio" data-nav="studio">Music studio</a>',
     '<a href="/buzzy/capabilities" data-nav="capabilities">What BeeZilla can do</a>',
     '<a href="/buzzy/download" data-nav="download">Download</a>',
+    '<a href="/buzzy/planner" data-nav="planner">Planner</a>',
     '<a href="/buzzy/wallet" data-nav="wallet">Honey</a>',
     '<a href="/buzzy/upload" data-nav="publish">Publish</a>',
     // Blank on purpose: the row cannot know who is signed in, and the word "Sign in"

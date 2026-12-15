@@ -173,7 +173,11 @@
       resize: vertical;
       min-height: 3.1rem;
     }
-    .composer-card #chatInput:focus { outline: none; box-shadow: none; }
+    .composer-card #chatInput:focus-visible {
+      outline: 3px solid var(--bz-yellow);
+      outline-offset: 2px;
+      box-shadow: none;
+    }
     .composer-card .paper-attach { margin-top: 0.45rem; }
     /* The composer never moves. A conversation adds a transcript below it. */
 .chat-messages:empty { flex: 0 0 auto; max-height: none; padding: 0; }
@@ -839,8 +843,24 @@
       display: block; color: #EDEDED; font-weight: 600; font-size: 0.88rem;
       padding-right: 2.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .rw-item.rw-recent { display: flex; align-items: center; padding: 0; cursor: default; }
+    .rw-recent .rw-open {
+      flex: 1; min-width: 0; text-align: left; font: inherit;
+      background: transparent; border: 0; padding: 0.5rem 0.7rem;
+    }
+    .rw-recent .rw-title, .rw-recent .rw-sub { padding-right: 0; }
+    .rw-recent button:focus-visible, .rw-edit button:focus-visible {
+      outline: 2px solid #FFC107; outline-offset: 1px;
+    }
+    .rw-recent .rw-tools button:hover { background: #141414; }
+    .rw-edit {
+      width: min(26rem, 90vw); background: #141414; color: #fff;
+      border: 1px solid #999; padding: 1rem;
+    }
+    .rw-edit input { display: block; margin: 0.5rem 0 1rem; }
+    .rw-edit::backdrop { background: rgba(0,0,0,0.65); }
     .rw-tools {
-      position: absolute; top: 0.35rem; right: 0.45rem; display: inline-flex; gap: 0.25rem;
+      display: inline-flex; gap: 0.25rem; padding-right: 0.45rem;
       opacity: 0; transition: opacity 0.12s;
     }
     .rw-item:hover .rw-tools, .rw-item:focus-within .rw-tools { opacity: 1; }
@@ -1238,6 +1258,7 @@
   0%, 100% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.35); }
   50% { box-shadow: 0 0 0 6px rgba(255, 193, 7, 0); }
 }
+#voiceReadoutNotice:not(:empty) { margin-top: 0.5rem; font-size: 1rem; line-height: 1.5; }
 .voice-status {
   margin: 0.4rem 0 0;
   font-size: 0.76rem;
@@ -1365,7 +1386,7 @@
               <span class="vt-icon" aria-hidden="true">&#128266;</span><span class="vt-label">Voice</span>
             </button>
             <button id="newSessionBtn" class="secondary sessions-toggle" type="button" title="Start a clean conversation">New session</button>
-            <button id="sessionsToggle" class="secondary sessions-toggle" type="button">History</button>
+            <button id="sessionsToggle" class="secondary sessions-toggle" type="button" aria-controls="sessionsDrawer" aria-expanded="false">History</button>
           </div>
           <p id="chatCompany" class="muted" style="margin:0.15rem 0 0.6rem;font-size:0.9rem"></p>
 
@@ -1390,6 +1411,7 @@
               <button id="chatSend" disabled>Send</button>
             </div>
             <p id="voiceStatus" class="voice-status hidden" role="status"></p>
+            <div id="voiceReadoutNotice" role="status" aria-live="polite" aria-atomic="true"></div>
             <div id="ctxMeter" class="ctx-meter hidden" aria-live="polite">
               <div class="ctx-bar"><span id="ctxFill"></span></div>
               <span id="ctxText" class="ctx-text">Context 0%</span>
@@ -1468,7 +1490,7 @@
 
     <!-- Sessions drawer -->
     <div id="sessionsOverlay" class="sessions-overlay hidden" aria-hidden="true"></div>
-    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true">
+    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true" inert>
       <div class="drawer-header">
         <h3>History</h3>
         <button id="sessionsClose" class="drawer-close" type="button">Close</button>
@@ -3018,6 +3040,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // runtime answers {ok:true,text,model:"openai/gpt-audio-mini"} in ~1.9 s.
       asr: window.beezilla ? "recorder" : "sr",
       // Playback + lip-sync
+      playbackEpoch: 0,
       ctx: null, gain: null, analyser: null, nextTime: 0, active: 0, raf: 0,
       // Timings
       lastSpeechEnd: 0, metrics: [],
@@ -3140,7 +3163,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       for (var i = 0; i < samples; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
       var src = ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(voice.gain);
+      var output = voice.gain;
+      src.connect(output);
       var startAt = Math.max(ctx.currentTime + 0.05, voice.nextTime);
       src.start(startAt);
       voice.nextTime = startAt + buf.duration;
@@ -3152,9 +3176,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       startLevelLoop();
       src.onended = function () {
+        if (output !== voice.gain) return; // disconnected audio cannot end a later reply
         voice.active = Math.max(0, voice.active - 1);
         if (!voice.active && !voice.sending) finishSpeaking();
       };
+      return true;
     }
 
     function finishSpeaking() {
@@ -3193,13 +3219,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         m.setAttribute("aria-pressed", voice.mic ? "true" : "false");
         m.textContent = voice.mic ? (voice.speaking ? "\uD83D\uDD0A" : "\uD83C\uDF99") : "\uD83C\uDFA4";
       }
+      var transcribing = voice.recorderTurn && voice.recorderTurn.transcribing;
       var s = document.getElementById("voiceStatus");
       if (s) {
         var msg = voice.speaking
           ? "Speaking — I'll listen again when I'm done."
-          : voice.mic
-            ? "Listening — speak, then pause."
-            : (voice.note || "");
+          : transcribing
+            ? "Transcribing — microphone paused."
+            : voice.mic
+              ? "Listening — speak, then pause."
+              : (voice.note || "");
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
       }
@@ -3209,7 +3238,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (stage) stage.classList.toggle("hidden", !live);
       var st = document.getElementById("voiceStageState");
       if (st) {
-        st.textContent = voice.speaking ? "Speaking" : voice.sending ? "Thinking" : voice.mic ? "Listening" : "Voice";
+        st.textContent = voice.speaking ? "Speaking" : transcribing ? "Transcribing" :
+          voice.sending ? "Thinking" : voice.mic ? "Listening" : "Voice";
       }
       if (!voice.speaking) {
         setAvatarState(voice.mic ? (voice.sending ? "thinking" : "listening") : "idle");
@@ -3217,6 +3247,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function stopSpeaking() {
+      // Also suppress later chunks from the same reply, without losing its text.
+      voice.playbackEpoch++;
+      var notice = document.getElementById("voiceReadoutNotice");
+      if (notice) notice.textContent = "";
       // Cut real audio (not just the browser's speech queue).
       voice.active = 0;
       voice.nextTime = 0;
@@ -3348,6 +3382,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function stopListening() {
+      // A cancelled recording must not send a late result, even after a restart.
+      var turn = voice.recorderTurn;
+      voice.recorderTurn = null;
+      if (turn && turn.transcribing) {
+        voice.sending = false;
+        turn.cancelTranscription();
+        paintVoice();
+      }
       if (recState) cancelRecording();
       if (!voice.rec) return;
       try { voice.rec.stop(); } catch (_) {}
@@ -3431,7 +3473,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var SPEECH_RMS = 0.008;
 
     function startRecording() {
-      if (recState || voice.sending) return;
+      if (recState || voice.sending || voice.recorderTurn) return;
       var md = navigator.mediaDevices;
       if (!md || !md.getUserMedia) {
         stageNote("This browser can't record audio — typed chat works here.");
@@ -3440,13 +3482,32 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         paintVoice();
         return;
       }
+      // One owner from permission request through transcript. A new chat or a
+      // different company must never receive the old conversation's words.
+      var box = document.getElementById("chatInput");
+      var messages = chatState.messages, session = chatState.sessionId;
+      var company = activeCompanyId(), job = chatState.jobId, mode = chatState.mode;
+      var turn = voice.recorderTurn = {
+        review: !!box.value,
+        current: function () {
+          return voice.mic && !chatState._signedOut && !box.disabled &&
+            box === document.getElementById("chatInput") && chatState.messages === messages &&
+            chatState.sessionId === session && activeCompanyId() === company &&
+            chatState.jobId === job && chatState.mode === mode;
+        },
+      };
       micLog("getUserMedia request");
       md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
         .then(function (stream) {
+          if (voice.recorderTurn !== turn) {
+            stream.getTracks().forEach(function (t) { t.stop(); });
+            return;
+          }
           var tr = stream.getAudioTracks()[0];
           var st = (tr && tr.getSettings && tr.getSettings()) || {};
           micLog('stream ok label="' + ((tr && tr.label) || "") + '" rate=' + (st.sampleRate || "?") + " ch=" + (st.channelCount || "?"));
           if (!voice.mic) {
+            voice.recorderTurn = null;
             stream.getTracks().forEach(function (t) { t.stop(); });
             return;
           }
@@ -3466,7 +3527,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var quietSince = 0;
           var startedAt = Date.now();
           proc.onaudioprocess = function (ev) {
-            if (!recState) return;
+            if (!recState || voice.recorderTurn !== turn) return;
             var input = ev.inputBuffer.getChannelData(0);
             var copy = new Float32Array(input.length);
             copy.set(input);
@@ -3493,7 +3554,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false, peak: 0, frames: 0 };
           setTimeout(function () {
-            if (!recState) return;
+            if (!recState || voice.recorderTurn !== turn) return;
             micLog("after 700ms: frames=" + (recState.frames || 0) + " state=" + ctx.state + " track=" + (stream.getAudioTracks()[0] || {}).readyState);
             if (!recState.frames) {
               stageNote("The microphone opened but is not delivering audio (Windows: Settings → Privacy → Microphone → let desktop apps use it).");
@@ -3505,6 +3566,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           paintVoice();
         })
         .catch(function (e) {
+          if (voice.recorderTurn !== turn) return;
+          voice.recorderTurn = null;
           var name = (e && e.name) || "";
           micLog("getUserMedia failed " + name + ": " + ((e && e.message) || ""));
           if (name === "NotAllowedError" || name === "SecurityError") {
@@ -3526,6 +3589,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       try { r.proc.disconnect(); r.src.disconnect(); } catch (_) {}
       try { r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (_) {}
       try { r.ctx.close(); } catch (_) {}
+      var turn = voice.recorderTurn;
+      voice.recorderTurn = null;
+      if (!turn || !turn.current()) { rearmListening(); return; }
       // Nothing was said: re-arm instead of uploading a silent clip and paying
       // the model to tell us it heard nothing.
       if (!r.speechSeen) {
@@ -3545,7 +3611,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var flat = new Float32Array(total);
       var off = 0;
       for (var k = 0; k < r.chunks.length; k++) { flat.set(r.chunks[k], off); off += r.chunks[k].length; }
-      sendForTranscription(encodeWav(downsampleTo16k(flat, r.rate)));
+      sendForTranscription(encodeWav(downsampleTo16k(flat, r.rate)), turn);
     }
 
     function cancelRecording() {
@@ -3557,26 +3623,56 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       try { r.ctx.close(); } catch (_) {}
     }
 
-    function sendForTranscription(wav) {
+    function sendForTranscription(wav, turn) {
+      voice.recorderTurn = turn;
+      turn.transcribing = true;
+      // Cover both the request and reading its body. A stalled clip must not
+      // keep Talk busy or reopen the mic without an explicit retry.
+      var controller = new AbortController();
+      var deadline = setTimeout(function () {
+        controller.abort();
+        if (!settle()) return;
+        voice.mic = false;
+        saveListenPref(false);
+        voice.note = "Transcription timed out. Tap the mic to try again or type your message.";
+        paintVoice();
+      }, 60000);
+      turn.cancelTranscription = function () {
+        clearTimeout(deadline);
+        controller.abort();
+      };
+      function settle() {
+        if (voice.recorderTurn !== turn) return false;
+        clearTimeout(deadline);
+        voice.recorderTurn = null;
+        voice.sending = false;
+        if (turn.current()) return true;
+        paintVoice();
+        rearmListening();
+        return false;
+      }
       voice.sending = true;
       setAvatarState("thinking");
       paintVoice();
       fetch("/api/buzzy/transcribe", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "audio/wav" },
         body: wav,
       })
         .then(function (res) { return res.json(); })
         .then(function (data) {
-          voice.sending = false;
+          if (!settle()) return;
           if (!data || !data.ok) {
-            micLog("transcribe refused: " + JSON.stringify(data || {}).slice(0, 200));
+            // Provider errors may echo private speech. Keep them on the voice stage only.
+            micLog("transcribe refused");
             stageNote((data && data.error) || "Couldn't transcribe that — try again.");
             rearmListening();
             return;
           }
           var text = String(data.text || "").trim();
-          micLog("transcribe ok ms=" + data.ms + " model=" + data.model + ' text="' + text.slice(0, 80) + '"');
+          var elapsed = Number.isFinite(data.ms) && data.ms >= 0 ? " ms=" + Math.round(data.ms) : "";
+          micLog("transcribe ok: " + (text ? "speech detected" : "no words detected") + elapsed);
           if (!text) {
             stageNote("Didn't catch that — try again.");
             rearmListening();
@@ -3584,7 +3680,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           }
           voice.note = "";
           var input = document.getElementById("chatInput");
-          if (input) input.value = text;
+          if (turn.review || input.value) {
+            // Mixed typing and speech belong in one editable, unsent draft.
+            input.value += (input.value && !/\s$/.test(input.value) ? " " : "") + text;
+            voice.mic = false;
+            saveListenPref(false);
+            stageNote("Listening paused. Your words are in the draft. Review it, then press Send.");
+            return;
+          }
+          input.value = text;
           voice.lastSpeechEnd = performance.now();
           voice.sending = true;
           setAvatarState("thinking");
@@ -3592,7 +3696,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           sendChatMessage();
         })
         .catch(function () {
-          voice.sending = false;
+          if (!settle()) return;
           stageNote("Couldn't reach the transcriber — check the connection.");
           rearmListening();
         });
@@ -3683,12 +3787,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var m = document.getElementById("micBtn");
       if (m) m.addEventListener("click", toggleMic);
       var end = document.getElementById("voiceStageEnd");
+      var micTitle = m && m.title;
       if (end) end.addEventListener("click", function () {
+        // End both halves of voice mode. An in-flight answer can still finish
+        // as text, but neither its audio nor the next reply should play.
+        var restoreFocus = document.activeElement === end;
         voice.mic = false;
+        voice.replies = false;
+        voice.sending = false;
+        voice.note = "";
+        if (m) m.title = micTitle;
         saveListenPref(false);
+        saveVoicePref(false);
         stopListening();
         stopSpeaking();
         paintVoice();
+        if (restoreFocus && t) t.focus();
       });
       paintVoice();
       // ── Listen mode survives leaving the page ──────────────────────────
@@ -3783,13 +3897,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      *   done  → the same ChatResponse the text lane returns
      *   error → surfaces the failure instead of hanging on a dead stream
      */
-    function streamVoiceTurn(sendBody, metrics, sendStarted) {
+    function streamVoiceTurn(sendBody, metrics, sendStarted, epoch) {
       var liveBubble = null;
       var liveText = "";
+      var conversation = chatState.messages;
+      var notice = document.getElementById("voiceReadoutNotice");
+      var playbackBlocked = false;
+      function current() { return conversation === chatState.messages; }
+      function audible() { return current() && epoch === voice.playbackEpoch && (voice.mic || voice.replies); }
+      // Keep the two-minute silence limit, not a two-minute limit on a
+      // healthy stream. A hard deadline still bounds a never-ending reply.
+      var clock = new AbortController();
+      var deadline = performance.now() + 12 * 60 * 1000;
+      var activeAt = performance.now();
+      var timer;
+      function watch() {
+        var remaining = Math.min(deadline, activeAt + 120000) - performance.now();
+        if (remaining <= 0) clock.abort(new DOMException("Voice turn timed out", "TimeoutError"));
+        else timer = setTimeout(watch, remaining);
+      }
+      watch();
       return fetch(CHAT_BASE, {
         method: "POST",
         credentials: "same-origin",
-        signal: AbortSignal.timeout(120000),
+        signal: clock.signal,
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify(Object.assign({}, sendBody, { voice: true })),
       }).then(function (res) {
@@ -3812,7 +3943,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (!dataLines.length) return;
           var payload;
           try { payload = JSON.parse(dataLines.join("\n")); } catch (_) { return; }
+          if (ev === "text" || ev === "audio") activeAt = performance.now();
           if (ev === "text") {
+            if (!current()) return;
             if (metrics.ttftMs == null) metrics.ttftMs = Math.round(performance.now() - sendStarted);
             liveText += payload.t || "";
             if (!liveBubble) {
@@ -3823,11 +3956,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "audio") {
+            if (!audible()) return;
+            if (!playPcm(payload.b64)) { playbackBlocked = true; return; }
             if (metrics.ttfaMs == null) {
               metrics.ttfaMs = Math.round(performance.now() - sendStarted);
               metrics.spoken = true;
             }
-            playPcm(payload.b64);
           } else if (ev === "done") {
             finalData = payload;
           } else if (ev === "error") {
@@ -3838,8 +3972,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         function pump() {
           return reader.read().then(function (r) {
             if (r.done) {
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
               if (!finalData) throw new Error("The voice turn ended without a reply.");
+              if (notice && audible() && finalData.ok && (finalData.voiceIncomplete || playbackBlocked)) {
+                notice.textContent = "Voice could not finish reading. The full reply is in the chat.";
+              }
               return finalData;
             }
             buf += dec.decode(r.value, { stream: true });
@@ -3853,6 +3989,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           });
         }
         return pump();
+      }).finally(function () {
+        clearTimeout(timer);
+        if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
 
@@ -4088,6 +4227,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function resetDraftGate() {
+      var readout = document.getElementById("voiceReadoutNotice");
+      if (readout) readout.textContent = "";
       chatState.draftReady = false;
       chatState.draftText = "";
       chatState.draftVersion = 1;
@@ -4358,7 +4499,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       setPhase(chatState.jobContext ? "Chat — " + chatState.jobContext.title : "Talk to BeeZilla");
     }
 
+    // A slow response from an earlier selection or the initial page load
+    // must not replace the chat (including its Decisions) now in front of us.
+    var latestTranscriptRead = null;
+    function trackTranscriptRead(selected) {
+      const read = { selected, company: activeCompanyId() };
+      latestTranscriptRead = read;
+      const messages = chatState.messages;
+      const count = messages.length;
+      return function stillWanted() {
+        return latestTranscriptRead === read && messages === chatState.messages &&
+          (!selected || read.company === activeCompanyId()) &&
+          !messages.slice(count).some(function (message) { return message.role === "user"; });
+      };
+    }
+
     async function restoreTranscript() {
+      const stillWanted = trackTranscriptRead(false);
       try {
         const q = chatState.jobId
         ? "?jobId=" + encodeURIComponent(chatState.jobId)
@@ -4373,6 +4530,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
         if (!r.ok) throw new Error("no transcript");
         const data = await r.json();
+        if (!stillWanted()) return;
         const msgs = (data.messages || []).map((m) => ({ role: m.role, content: m.content }));
         if (msgs.length >= 2) {
           chatState.messages = msgs;
@@ -4387,6 +4545,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
       } catch (_) { /* signed out, empty, or unreachable — fall through */ }
+      if (!stillWanted()) return;
       setChatMascot("17-attentive");
       // Job context opener — the Chat button on a Jobs card carries the
       // project here; greet with context instead of the generic welcome.
@@ -4520,10 +4679,27 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     var rwShowAll = false;
 
-    function renameJob(it, done) {
+    async function renameJob(it, done) {
       var current = (it.job && it.job.title) || "";
-      var next = prompt("Rename this job:", current);
-      if (!next || next.trim() === current) { done(null); return; }
+      // Electron has no window.prompt. Native dialog restores focus to Rename.
+      var dialog = document.createElement("dialog");
+      dialog.className = "rw-edit";
+      dialog.setAttribute("aria-label", "Rename this job");
+      dialog.innerHTML = '<form method="dialog">' +
+        '<label>Job title<input type="text" maxlength="200" autocomplete="off" autofocus></label>' +
+        '<button type="submit" value="save">Save</button> ' +
+        '<button type="button" class="secondary">Cancel</button></form>';
+      var input = dialog.querySelector("input");
+      input.value = current;
+      dialog.querySelector(".secondary").onclick = function () { dialog.close(); };
+      document.body.appendChild(dialog);
+      var closed = new Promise(function (resolve) { dialog.addEventListener("close", resolve, { once: true }); });
+      dialog.showModal();
+      input.select();
+      await closed;
+      var next = input.value;
+      dialog.remove();
+      if (dialog.returnValue !== "save" || !next.trim() || next.trim() === current) { done(null); return; }
       var title = next.trim();
       fetch("/api/buzzy/jobs/" + encodeURIComponent(it.job.id), {
         method: "PATCH",
@@ -4545,7 +4721,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function deleteJob(it, done) {
-      if (!confirm("Delete this job? This can't be undone.")) { done(); return; }
+      if (!confirm("Delete this job? This can't be undone.")) return;
       fetch("/api/buzzy/jobs/" + encodeURIComponent(it.job.id), {
         method: "DELETE",
         credentials: "same-origin",
@@ -4606,6 +4782,121 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ── Work search across all of the user's companies ─────────────────
     var rwSearchQuery = "";
 
+    // Direct desktop recall: the signed-in local search already owns this query.
+    // Never put the search or its results into a model turn or the chat transcript.
+    function onDesktopWorkPage() {
+      return !!window.beezilla && ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+    }
+
+    function localWorkQuery(text) {
+      if (!onDesktopWorkPage()) return null;
+      var m = /^(?:please\s+)?(?:search|look through)\s+(?:my|our)\s+(?:(?:saved|past)\s+)?work\s+for\s+(.+)$/i.exec(text);
+      if (!m) return null;
+      var q = m[1].trim();
+      return q.replace(/^(?:"(.+)"|“(.+)”)$/, "$1$2");
+    }
+
+    // Explicit desktop commands, not a model tool. Require a doc ID or an
+    // exact title, never infer a document from chat history or a partial hit.
+    function localDocumentRequest(text) {
+      if (!onDesktopWorkPage()) return null;
+      var m = /^(?:please\s+)?(?:open|read|show me)\s+(?:(?:my|the)\s+)?(.+)$/i.exec(text);
+      if (!m) return null;
+      var id = /^(?:document\s+)?(doc_\S*?)(?:\s+version\s+(\S+?))?[.?!]?$/i.exec(m[1]);
+      if (id) return { id: id[1], currentVersion: id[2] == null ? null : (/^\d+$/.test(id[2]) ? Number(id[2]) : 0) };
+      var title = /^(?:library\s+)?document\s+(?:(?:named|called|titled)\s+)?(?:"([^"]*)"|“([^”]*)”)[.?!]?$/i.exec(m[1]);
+      if (title) return { title: (title[1] || title[2] || "").trim() };
+      var spoken = /^(?:library\s+)?document\s+(?:named|called|titled)\s+(.+?)[.?!]?$/i.exec(m[1]);
+      return spoken ? { title: spoken[1].trim() } : null;
+    }
+
+    // A selected result or explicit local command reuses the signed-in
+    // Library reads. No export, chat turn, attachment or share is created.
+    async function openSearchDocument(hit, container, direct) {
+      var dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-label", hit.title || "Document");
+      dialog.style.cssText = "width:min(46rem,90vw);max-height:80vh;overflow:auto;background:#141414;color:#fff;border:1px solid #999;padding:1rem";
+      var close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close document";
+      close.addEventListener("click", function () { dialog.close(); });
+      var heading = document.createElement("h3");
+      heading.textContent = hit.title || "Document";
+      var body = document.createElement("div");
+      body.setAttribute("aria-live", "polite");
+      body.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6";
+      body.textContent = "Opening document…";
+      dialog.append(close, heading, body);
+      container.appendChild(dialog);
+      dialog.addEventListener("close", function () { dialog.remove(); }, { once: true });
+      dialog.showModal();
+      var options = { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" };
+      var byTitle = direct && hit.title != null;
+      var latest = direct && !byTitle && hit.currentVersion === null;
+      try {
+        if (byTitle) {
+          var title = hit.title;
+          if (title.length < 2 || title.length > 120) {
+            body.textContent = "Use a title of 2 to 120 characters or open the document by its ID.";
+            return;
+          }
+          var search = await fetch("/api/buzzy/search?type=documents&q=" + encodeURIComponent(title), options);
+          if (!search.ok) {
+            body.textContent = search.status === 401 ? "Sign in again to open this document." : "Could not search the Library. Try again.";
+            return;
+          }
+          var results = await search.json();
+          if (!dialog.open) return;
+          if (!results || results.ok !== true || !Array.isArray(results.documents)) {
+            body.textContent = "Could not search the Library. Try again.";
+            return;
+          }
+          var matches = results.documents.filter(function (entry) {
+            return typeof entry.title === "string" && entry.title.toLowerCase() === title.toLowerCase();
+          });
+          // Search caps document results at 25. A full page cannot prove
+          // uniqueness, even if only one of its titles matches exactly.
+          if (results.documents.length >= 25 || matches.length > 1) {
+            body.textContent = "I couldn’t pick just one document. Use Search my work to choose the right one.";
+            return;
+          }
+          if (!matches.length) {
+            body.textContent = "No document has that exact title. Try Search my work instead.";
+            return;
+          }
+          hit = matches[0];
+        }
+        var version = Number(hit.currentVersion);
+        if (typeof hit.id !== "string" || !/^doc_[A-Za-z0-9_-]+$/.test(hit.id) || (direct && hit.id.length > 200) ||
+            (!latest && (!Number.isSafeInteger(version) || version < 1))) {
+          body.textContent = "This document has no readable version.";
+          return;
+        }
+        var url = "/api/buzzy/documents/" + encodeURIComponent(hit.id) + (latest ? "" : "?version=" + version);
+        var response = await fetch(url, options);
+        if (response.status === 401) {
+          body.textContent = "Sign in again to open this document.";
+          return;
+        }
+        if (!response.ok && response.status !== 404) throw new Error("Library read failed");
+        var data = response.ok ? await response.json() : null;
+        if (!dialog.open) return;
+        var doc = data && data.document;
+        if (latest && doc) version = Number(doc.current_version);
+        if (!doc || doc.id !== hit.id || !Number.isSafeInteger(version) || version < 1 ||
+            Number(doc.version) !== version || typeof doc.content !== "string" ||
+            (byTitle && (doc.title !== hit.title || Number(doc.current_version) !== version))) {
+          body.textContent = "This document is no longer available. Search again.";
+          return;
+        }
+        heading.textContent = (doc.title || hit.title || "Document") + " · Version " + version;
+        dialog.setAttribute("aria-label", heading.textContent);
+        body.textContent = doc.content || "This document is empty.";
+      } catch {
+        body.textContent = "Could not open this document. Try again.";
+      }
+    }
+
     function workSearchBoxHtml() {
       return '<div class="rw-search"><input id="rwSearch" type="search" ' +
         'placeholder="Search all work across your companies…" autocomplete="off" ' +
@@ -4620,14 +4911,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var q = el.value.trim();
         clearTimeout(t);
         t = setTimeout(function () {
+          if (!container.contains(el)) return;
           rwSearchQuery = q;
-          if (q.length >= 2) { renderWorkSearch(q); }
+          if (q) { renderWorkSearch(q); }
           else if (!q) { rwSearchQuery = ""; showRecentWork(); }
         }, 300);
       });
       // Esc clears the search and returns to recent work.
       el.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { el.value = ""; rwSearchQuery = ""; showRecentWork(); }
+        if (e.key === "Escape") { clearTimeout(t); el.value = ""; rwSearchQuery = ""; showRecentWork(); }
       });
     }
 
@@ -4638,24 +4930,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         '<h3 class="rw-head">Search</h3>' +
         workSearchBoxHtml() +
         '</div>' +
-        '<p class="muted rw-lead" id="rwSearchStatus">Searching…</p>' +
+        '<p class="muted rw-lead" id="rwSearchStatus" role="status">Searching…</p>' +
         '<div id="rwSearchResults"></div>' +
         '</div>';
       bindWorkSearchBox(container);
       var input = container.querySelector("#rwSearch");
       if (input) { input.focus(); }
-      fetch("/api/buzzy/search?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+      var searchStatus = container.querySelector("#rwSearchStatus");
+      if (q.length < 2 || q.length > 120) {
+        searchStatus.textContent = "Search for 2 to 120 characters.";
+        return;
+      }
+      fetch("/api/buzzy/search?q=" + encodeURIComponent(q), { credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" })
         .then(function (r) {
           if (r.status === 401) { window.location.href = "/buzzy/landing"; return null; }
           return r.ok ? r.json() : null;
         })
         .then(function (d) {
           var status = container.querySelector("#rwSearchStatus");
-          if (!status) return; // re-rendered by a newer query
-          if (!d || d.ok === false) { status.textContent = "Couldn't search right now. Try again in a moment."; return; }
+          if (!status || status !== searchStatus) return; // re-rendered by a newer query
+          if (!d || d.ok !== true) { status.textContent = "Couldn't search right now. Try again in a moment."; return; }
           var jobs = d.jobs || [];
           var sessions = d.sessions || [];
-          var total = jobs.length + sessions.length;
+          var documents = d.documents || [];
+          var total = jobs.length + sessions.length + documents.length;
           if (!total) { status.textContent = 'No work matches "' + q + '".'; return; }
           status.textContent = total + " result" + (total === 1 ? "" : "s") + ' for "' + q + '"';
           var items = [];
@@ -4673,7 +4971,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 (s.updatedAt ? " · updated " + timeAgo(s.updatedAt) : "") + (s.snippet ? " · " + s.snippet : ""),
             });
           });
-          var groups = {}, order = [];
+          documents.forEach(function (doc) {
+            items.push({
+              kind: "document", document: doc, title: doc.title || "Untitled document", company: "Library documents",
+              sub: "Document · version " + doc.currentVersion + (doc.snippet ? " · " + doc.snippet : ""),
+            });
+          });
+          var groups = Object.create(null), order = [];
           items.forEach(function (it) {
             if (!groups[it.company]) { groups[it.company] = []; order.push(it.company); }
             groups[it.company].push(it);
@@ -4697,7 +5001,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               var it = items[Number(el.getAttribute("data-idx"))];
               if (!it) return;
               if (it.kind === "session") { openSession(it.session); }
-              else { window.location.href = "/buzzy/talk.html?job=" + encodeURIComponent(it.job.id); }
+              else if (it.kind === "document") { openSearchDocument(it.document, container); }
+              else { window.location.href = "/buzzy/talk?job=" + encodeURIComponent(it.job.id); }
             });
             el.addEventListener("keydown", function (e) {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
@@ -4706,21 +5011,36 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         })
         .catch(function () {
           var s = container.querySelector("#rwSearchStatus");
-          if (s) s.textContent = "Couldn't search right now. Try again in a moment.";
+          if (s && s === searchStatus) s.textContent = "Couldn't search right now. Try again in a moment.";
         });
     }
 
+    // Recent work follows the selected company. Explicit searches are account-wide.
+    var latestRecentRead = null;
+    if (window.BZCompanies) BZCompanies.onChange(function () {
+      if (!latestRecentRead || rwSearchQuery) return;
+      if (latestRecentRead.waiting || latestRecentRead.company !== activeCompanyId()) showRecentWork();
+    });
+
     function showRecentWork() {
       var co = activeCompanyId();
-      if (rwSearchQuery && rwSearchQuery.length >= 2) { renderWorkSearch(rwSearchQuery); return; }
+      if (rwSearchQuery) { renderWorkSearch(rwSearchQuery); return; }
       var container = document.getElementById("recentBelow");
       if (!container) return;
       container.innerHTML = '<p class="muted" style="padding:0.5rem 0">Loading your recent work…</p>';
+      // Talk starts before the company tabs restore their selection. Avoid
+      // requesting an unfiltered list until we know there is no company.
+      var read = { company: co, waiting: window.BZCompanies && !BZCompanies.ready() };
+      latestRecentRead = read;
+      if (read.waiting) return;
       var jobsP = fetch("/api/buzzy/jobs" + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       var sessP = fetch(SESSIONS_BASE + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       Promise.all([jobsP, sessP]).then(function (res) {
+        // Compare the read itself: a quick A → B → A can finish out of order.
+        if (rwSearchQuery || latestRecentRead !== read) return;
+        if (co !== activeCompanyId()) { showRecentWork(); return; }
         var jobs = (res[0] && res[0].jobs) || [];
         var sessions = (res[1] && res[1].sessions) || [];
         var items = [];
@@ -4780,6 +5100,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           '<h3 class="rw-head">Recent work</h3>' +
           workSearchBoxHtml() +
           '</div>';
+        if (onDesktopWorkPage()) {
+          html += '<p class="muted rw-lead">To open a saved document here, type its exact title in Talk, for example: Open my document “Pricing”.</p>';
+        }
         if (!shown.length) {
           html += '<p class="muted rw-lead">Nothing yet. Start above, or try one of these:</p>' +
             '<div class="rw-examples">' +
@@ -4787,10 +5110,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '</div>';
         } else {
           shown.forEach(function (it, idx) {
-            html += '<div class="rw-item' + (it.needsInput ? " needs-input" : "") + '" data-idx="' + idx + '" role="button" tabindex="0" title="' + esc(it.tooltip || it.title) + '">' +
+            // Open, Rename and Delete are siblings. An outer keydown handler
+            // used to cancel both action buttons and navigate to the job instead.
+            html += '<div class="rw-item rw-recent' + (it.needsInput ? " needs-input" : "") + '" data-idx="' + idx + '">' +
+              '<button type="button" class="rw-open" title="' + esc(it.tooltip || it.title) + '">' +
               '<span class="rw-title">' + esc(it.title) + '</span>' +
-              '<span class="rw-sub">' + esc(it.sub) + '</span>' +
-              (it.kind === "job" ? '<span class="rw-tools"><button type="button" class="rw-rename" title="Rename">✎</button><button type="button" class="rw-delete" title="Delete">🗑</button></span>' : '') +
+              '<span class="rw-sub">' + esc(it.sub) + '</span></button>' +
+              (it.kind === "job" ? '<span class="rw-tools">' +
+                '<button type="button" class="rw-rename" title="Rename" aria-label="Rename ' + esc(it.title) + '">✎</button>' +
+                '<button type="button" class="rw-delete" title="Delete" aria-label="Delete ' + esc(it.title) + '">🗑</button></span>' : '') +
               '</div>';
           });
         }
@@ -4803,15 +5131,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         html += '</div>';
         container.innerHTML = html;
-        container.querySelectorAll(".rw-item").forEach(function (el) {
+        container.querySelectorAll(".rw-open").forEach(function (el) {
           el.addEventListener("click", function () {
-            var it = shown[Number(el.getAttribute("data-idx"))];
+            var it = shown[Number(el.closest(".rw-item").getAttribute("data-idx"))];
             if (!it) return;
             if (it.kind === "session") { openSession(it.session); }
             else { window.location.href = "/buzzy/talk.html?job=" + encodeURIComponent(it.job.id); }
-          });
-          el.addEventListener("keydown", function (e) {
-            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
           });
         });
         container.querySelectorAll(".rw-rename").forEach(function (el) {
@@ -4821,8 +5146,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (!it) return;
             renameJob(it, function (title) {
               if (title) {
-                var t = el.closest(".rw-item").querySelector(".rw-title");
-                if (t) t.textContent = title;
+                var row = el.closest(".rw-item");
+                if (!row) return;
+                row.querySelector(".rw-title").textContent = title;
+                if (!it.tooltip) row.querySelector(".rw-open").title = title;
+                el.setAttribute("aria-label", "Rename " + title);
+                row.querySelector(".rw-delete").setAttribute("aria-label", "Delete " + title);
               }
             });
           });
@@ -4879,6 +5208,28 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
       if (!text) return;
+      // Explicit Send wins over a recording or transcript still in progress.
+      if (voice.recorderTurn) { stopListening(); rearmListening(); }
+      var query = localWorkQuery(text);
+      var request = localDocumentRequest(text);
+      if (query !== null || request) {
+        input.value = "";
+        if (request) {
+          openSearchDocument(request, document.body, true);
+        } else {
+          rwSearchQuery = query;
+          renderWorkSearch(query);
+        }
+        if (voice.sending) {
+          voice.sending = false;
+          voice.lastSpeechEnd = 0;
+          voice.userSpeechMs = 0;
+          setAvatarState("idle");
+          paintVoice();
+          rearmListening();
+        }
+        return;
+      }
       var pastedPaper = readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";
@@ -4955,6 +5306,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // so the avatar starts talking on the first audio chunk instead of
         // after the whole reply is buffered.
         const useVoiceLane = (voice.mic || voice.replies) && typeof ReadableStream !== "undefined";
+        const originMessages = chatState.messages;
+        const playbackEpoch = voice.playbackEpoch;
+        const readoutNotice = document.getElementById("voiceReadoutNotice");
+        if (readoutNotice) readoutNotice.textContent = "";
+        if (useVoiceLane) voice.sending = true;
         const sendStarted = performance.now();
         const metrics = {
           at: new Date().toLocaleTimeString(),
@@ -4974,7 +5330,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         const sendTurn = async function () {
           if (useVoiceLane) {
-            return streamVoiceTurn(sendBody, metrics, sendStarted);
+            return streamVoiceTurn(sendBody, metrics, sendStarted, playbackEpoch);
           }
           if (typeof ReadableStream !== "undefined") {
             const out = await streamTextTurn(sendBody, metrics, sendStarted);
@@ -4993,6 +5349,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         };
 
         let data = await sendTurn();
+        if (useVoiceLane && originMessages !== chatState.messages) return;
 
         // A managed token is good for 15 minutes. The desktop shell can mint a new
         // one from the cloud session it already holds, so an expiry mid-session is
@@ -5006,12 +5363,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (window.beezilla.app && window.beezilla.app.log) {
               window.beezilla.app.log("managed token re-minted after expiry (expires " + (mintedData.expiresAt || "unknown") + ")");
             }
+            if (useVoiceLane && originMessages !== chatState.messages) return;
             data = await sendTurn();
           } else if (mintedData && mintedData.needsSignIn) {
             await window.beezilla.account.signin();
           }
         }
 
+        if (useVoiceLane && originMessages !== chatState.messages) return;
         if (!data.ok) {
           setChatMascot("18-unimpressed");
           // FIX #5: show error and disable input if signed out
@@ -5095,7 +5454,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // fallback speaker, and only if no audio came back at all.
         // One voice only. Audio played -> done. No audio -> say so, never swap
         // the browser's speech engine in mid-conversation.
-        if (!metrics.spoken && (voice.mic || voice.replies)) maybeSpeak(data);
+        if (!metrics.spoken && !data.voiceIncomplete && playbackEpoch === voice.playbackEpoch && (voice.mic || voice.replies)) maybeSpeak(data);
 
       } catch (err) {
         setChatMascot("18-unimpressed");
@@ -5106,10 +5465,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         document.getElementById("chatError").classList.remove("hidden");
       } finally {
         voice.sending = false;
-        // A spoken turn ended without a reply: go back to listening.
-        if (voice.mic && !voice.speaking) setTimeout(function () {
+        // The last buffer may already have drained while waiting for done.
+        if (voice.speaking && !voice.active) finishSpeaking();
+        else if (voice.mic && !voice.speaking) setTimeout(function () {
           if (voice.mic && !voice.speaking && !voice.sending && !voice.rec) startListening();
         }, 600);
+        if (!voice.speaking) paintVoice();
         // Only re-enable if not signed out
         if (chatState._signedOut) {
           input.disabled = true;
@@ -5234,6 +5595,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         toggle.setAttribute("aria-expanded", "false");
       }
     };
+    document.getElementById("chatInput").addEventListener("input", () => {
+      if (voice.recorderTurn) voice.recorderTurn.review = true;
+    });
     document.getElementById("chatInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -5259,14 +5623,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       overlay.classList.remove("hidden");
       drawer.classList.add("open");
       drawer.setAttribute("aria-hidden", "false");
+      drawer.inert = false;
+      document.getElementById("sessionsToggle").setAttribute("aria-expanded", "true");
+      document.getElementById("sessionsClose").focus();
       loadSessions();
     }
     function closeSessionsDrawer() {
+      // Dismiss a pending selection, not an unrelated page-load restore.
+      if (latestTranscriptRead?.selected) latestTranscriptRead = null;
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
+      const wasOpen = drawer.classList.contains("open");
       drawer.classList.remove("open");
+      const trigger = document.getElementById("sessionsToggle");
+      trigger.setAttribute("aria-expanded", "false");
+      if (wasOpen) trigger.focus();
+      drawer.inert = true;
       drawer.setAttribute("aria-hidden", "true");
-      setTimeout(function () { overlay.classList.add("hidden"); }, 180);
+      setTimeout(function () {
+        if (!drawer.classList.contains("open")) overlay.classList.add("hidden");
+      }, 180);
     }
     // Handle auth/errors with plain-language notes; 401 → sign in.
     function sessionsError(msg) {
@@ -5321,13 +5697,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
     }
     async function openSession(s) {
+      const stillWanted = trackTranscriptRead(true);
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
         });
         if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (!stillWanted()) return;
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
         const data = await r.json();
+        if (!stillWanted()) return;
         const msgs = (data.messages || []).map(function (m) {
           return { role: m.role, content: m.content };
         });
@@ -5345,7 +5724,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         renderSlotChecklist();
         closeSessionsDrawer();
       } catch (e) {
-        sessionsError("Couldn't open that session. Try again in a moment.");
+        if (stillWanted()) sessionsError("Couldn't open that session. Try again in a moment.");
       }
     }
     function renameSession(s, card) {
@@ -5390,6 +5769,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     // Start a truly new chat: create a real session, then reset local state.
     function startNewChat() {
+      latestTranscriptRead = null;
       var coId = window.BZCompanies && BZCompanies.activeId && BZCompanies.activeId();
       return fetch(SESSIONS_BASE, {
         method: "POST",
@@ -5438,6 +5818,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     document.getElementById("sessionsToggle").onclick = () => { openSessionsDrawer(); };
     document.getElementById("backToRecent").onclick = goBackToRecent;
     document.getElementById("sessionsClose").onclick = () => { closeSessionsDrawer(); };
+    document.getElementById("sessionsDrawer").addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeSessionsDrawer();
+    });
     document.getElementById("drawerNewChat").onclick = () => { startNewChat(); };
     document.getElementById("sessionsOverlay").addEventListener("click", function () {
       closeSessionsDrawer();
@@ -5462,6 +5848,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       if (line) line.textContent = co && co.oneLiner ? co.oneLiner : "";
       var id = co ? co.id : null;
+      if (latestTranscriptRead?.selected && latestTranscriptRead.company !== id) latestTranscriptRead = null;
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
         chatState.boundCompanyId = id;
         chatState.sessionId = null;
