@@ -40,7 +40,11 @@ function windowFromQuery(qs: string): UsageWindow {
     return Number.isNaN(t.getTime()) ? null : t.toISOString();
   };
   const num = (k: string) => {
-    const v = Number(q.get(k) ?? "");
+    // Missing must stay undefined, not become 0: Number("") is 0, and a 0 limit
+    // would clamp to a one-row page instead of the 200-row default (#778).
+    const raw = q.get(k);
+    if (raw === null || raw.trim() === "") return undefined;
+    const v = Number(raw);
     return Number.isFinite(v) && v >= 0 ? Math.trunc(v) : undefined;
   };
   return { from: date("from"), to: date("to"), limit: num("limit"), offset: num("offset") };
