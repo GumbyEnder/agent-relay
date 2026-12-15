@@ -158,6 +158,19 @@ import { asksForPaperMoney, readPaperMoney } from "./paperMoney";
 import { webSearch } from "./search";
 import { readWebPage } from "./webpage";
 import { recordToolCall } from "./toolTelemetry";
+import {
+  startTurnTrace,
+  recordTurnStart,
+  recordTurnEnd,
+  noteOfferedTools,
+  noteToolCall,
+  noteGuard,
+  noteGuardIfChanged,
+  notePromptVersion,
+  noteSettle,
+  noteOutcome,
+  type TurnTrace,
+} from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { needsWebPrepass, asksTheLiveWorldThisTurn } from "./webPrepass";
 import { touchSession, maybeSummarizeSession } from "./sessions";
@@ -851,12 +864,24 @@ export async function mintChatSession(sql: Sql, userId: string): Promise<string>
 }
 
 /**
- * One chat turn, counted (CR-67).
+/**
+ * One chat turn, counted (CR-67) and traced (CR-63, #741).
  *
- * The ledger context is opened here, around the whole turn, so every model call it
+ * CR-67: the ledger context is opened here, around the whole turn, so every model call it
  * makes — the answer, each ladder retry, the slot extraction, the follow-up rounds,
  * the read-aloud — writes against this person and this turn without any of those call
  * sites knowing about the ledger. The turn's cost row then carries the same turn_id.
+ *
+ * CR-63: the ledger is opened OUTSIDE the trace wrapper, so the trace's own writes are
+ * counted too. The turn body is below as chatLoopTurn. It is wrapped rather than
+ * instrumented at each of its dozen exits: a wrapper sees ONE place where the turn ended,
+ * including the exits that throw, which is what "one row per turn" means. The trace row's
+ * skeleton is written before the model is called (buzzy_tool_calls.turn_id is a foreign
+ * key to it, so a call recorded mid-turn must join to a row that already exists) and
+ * completed at the end.
+ *
+ * Both trace writes are best-effort: a trace that cannot be written is a warning, never a
+ * failed turn — the same rule buzzy_tool_calls has always followed.
  */
 export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   return withUsageTurn(
@@ -866,11 +891,47 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       sessionId: req.sessionId,
       jobId: req.jobId,
     },
-    () => chatLoopTurn(req),
+    async () => {
+      const trace = startTurnTrace({
+        userId: req.userId,
+        jobId: req.jobId ?? null,
+        sessionId: req.sessionId ?? null,
+        surface: req.surface,
+        attemptId: req.attemptId,
+      });
+      try {
+        await recordTurnStart(await getSql(), trace);
+      } catch (err) {
+        console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
+      }
+      try {
+        const res = await chatLoopTurn(req, trace);
+        // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
+        // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
+        // the answered turn — so the row always says how it really ended.
+        noteOutcome(trace, {
+          ok: res.ok,
+          code: res.code ?? null,
+          totalMs: res.timings?.totalMs ?? null,
+          model: res.timings?.model ?? null,
+        });
+        if (res.sessionId) trace.sessionId = res.sessionId;
+        if (res.timings?.lane) trace.lane = res.timings.lane;
+        await recordTurnEnd(await getSql(), trace).catch(() => {});
+        return res;
+      } catch (err) {
+        // The turn died where nothing caught it: still leave a row that says so, then rethrow.
+        trace.endedAt = Date.now();
+        trace.ok = false;
+        trace.errorCode = "exception";
+        await recordTurnEnd(await getSql(), trace).catch(() => {});
+        throw err;
+      }
+    },
   );
 }
 
-async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
+async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // Turn clock: every stage below is timed so a slow turn names its own cause.
@@ -3165,10 +3226,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
-        userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+        userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
         tool: call.tool, gate: "always", ms: call.ms, ok: call.ok,
         errorCode: call.errorCode ?? null, bytes: call.bytes ?? null, path: call.path ?? null,
       });
+      // The pre-pass runs before the loop, so it is round 0 of this turn.
+      noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
@@ -3263,6 +3326,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
+  // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
+  // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
+  // notes appended above). Never the text itself: the hash answers "did the prompt change
+  // between these two turns?" without storing a word the model was told.
+  notePromptVersion(trace, [String(messages[0]?.content ?? ""), afterNotes.join("\n\n")]);
 
   // ── Context accounting ─────────────────────────────────────────────
   // Measured on exactly what we send: the messages as they go out (instructions, history,
@@ -3417,6 +3485,35 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
   const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  // CR-63 (#741): why this turn had a tool surface at all. The list is read off the same
+  // booleans the surface is built from — not a second decision, only a record of this one —
+  // so an audit can answer "why was this tool in front of the model?" from the row alone.
+  noteOfferedTools(
+    trace,
+    loopTools as Array<{ function?: { name?: string }; name?: string }>,
+    wantsToolSurface
+      ? [
+          draftGateOpen && "draft_gate",
+          explicitDocumentRequest && "document_request",
+          codeRequest && "code",
+          browserTurn && "browser",
+          diagramIntent && "diagram",
+          paperWriteAsk && "paper_write",
+          paperChangesAsk && "paper_changes",
+          paperDatesAsk && "paper_dates",
+          paperMoneyAsk && "paper_money",
+          paperPartiesAsk && "paper_parties",
+          openItemAsk && "open_item",
+          searchWorkAsk && "search_work",
+          readTableAsk && "read_table",
+          arithmeticTool && "arithmetic",
+          scheduleAsk && "schedule_ask",
+          scheduleJobAsk && "schedule_job",
+          runFlowAsk && "run_flow",
+          calendarDatesAsk && "calendar_dates",
+        ].filter((r): r is string => typeof r === "string")
+      : ["hive"],
+  );
   const toolChoice =
     // A message that only asks WHEN forces its one read-only tool: an optional tool is
     // optional, and the #475 QA sentence is what prose costs (a chat turn with no dates).
@@ -3787,9 +3884,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
             content: `tool_refused (${tc.name}): ${refusal} Do not tell the owner BeeZilla cannot do it — state what is still missing in one sentence, then continue.`,
           });
           await recordToolCall(sql, {
-            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "refused",
           });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "refused", gate: policyFor(tc.name)?.gate ?? null });
           continue;
         }
         let content: Record<string, unknown> = {};
@@ -3798,9 +3896,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         } catch (perr) {
           followUpMessages.push({ role: "user", content: `Tool ${tc.name} arguments could not be read: ${perr instanceof Error ? perr.message : String(perr)}. Reply without the tool.` });
           await recordToolCall(sql, {
-            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "bad_arguments",
           });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "bad_arguments", gate: policyFor(tc.name)?.gate ?? null });
           continue;
         }
         if (tc.name === "ask_bzilla" || tc.name === "ask_agent") {
@@ -3810,9 +3909,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
               content: `tool_refused (${tc.name}): one turn may ask at most ${TALK_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`,
             });
             await recordToolCall(sql, {
-              userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+              userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
               tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
             });
+            noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
             continue;
           }
           asked.total++;
@@ -3826,9 +3926,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
               content: `tool_refused (make_agent): one turn makes at most ${MAKE_AGENT_MAX_PER_TURN} agents and this one already has. Tell the person which you made, and that they can ask for more next.`,
             });
             await recordToolCall(sql, {
-              userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+              userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
               tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
             });
+            noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
             continue;
           }
           asked.make_agent!++;
@@ -4928,10 +5029,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
             content: `Tool ${tc.name} failed: ${run.error}. Continue without it and say what is missing — never invent the result.`,
           });
           await recordToolCall(sql, {
-            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+            userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
             tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
             ms: run.ms, ok: false, errorCode: "timeout",
           });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "timeout", ms: run.ms ?? null, gate: policyFor(tc.name)?.gate ?? null });
           continue;
         }
         const out = run.value as {
@@ -4977,11 +5079,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         // …but only a live-web result can back a live figure (room 14269).
         if (WEB_EVIDENCE_TOOLS.has(tc.name) || out.livePage) webEvidenceText.push(out.message);
         await recordToolCall(sql, {
-          userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
           tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
           ms: run.ms, ok: !out.errorCode, errorCode: out.errorCode ?? null,
           bytes: out.bytes ?? null, path: out.path ?? null,
         });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: !out.errorCode, code: out.errorCode ?? null, ms: run.ms ?? null, gate: policyFor(tc.name)?.gate ?? null });
       }
       // A board's work can reach one browser node after another (make the song, then post it): on a
       // browser turn BeeZilla's browser stays on hand after a result, up to toolMax rounds — and only
@@ -5006,6 +5109,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
+      noteGuard(trace, "tool_echo_retry");
       reply = await chatCompletionFull(
         echoRetryMessages(lastFollowUpMessages, reply.content),
         { model: routedModel, maxTokens: 1200 },
@@ -5148,6 +5252,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     // Observable, not silent: a model claiming it cannot save files is a
     // prompt/tool-wiring regression that should surface in the logs.
     console.warn("[buzzy] stripped false file-storage refusal from reply");
+    noteGuard(trace, "capability_lie");
   }
   // ── A claim of delivery must match a delivery ──────────────────────
   // The prompt used to tell the model to say "it's in the Library", and the
@@ -5364,7 +5469,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
+  const beforeCitations = cleanReply;
   cleanReply = stripCitationMarkers(cleanReply);
+  // CR-63 (#741): a guard is recorded only when it actually rewrote something — "fired" means
+  // the reply changed, not that the rule was consulted (every reply passes this one).
+  noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
   // A bracketed placeholder names the missing fact, never an example of it — the
   // same rule the starter prompt states, enforced here because the model wrote
   // the example anyway on the #199 proposal (#566 QA). Prose outside brackets
@@ -5544,6 +5653,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   if (printWanted) {
     const strippedReply = stripBracketBlanks(cleanReply);
     if (strippedReply !== cleanReply) console.warn("[buzzy/print] removed bracket blanks from a printable reply");
+    noteGuardIfChanged(trace, "bracket_blanks", cleanReply, strippedReply);
     cleanReply = strippedReply;
     if (renderedDocText) renderedDocText = stripBracketBlanks(renderedDocText);
   }
@@ -5554,6 +5664,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // results. Anything ambiguous is left alone.
   if (calcResults.length) {
     const pinned = pinCalculatorFigures(cleanReply, calcResults);
+    noteGuardIfChanged(trace, "calculator_figures", cleanReply, pinned);
     if (pinned !== cleanReply) cleanReply = pinned;
   }
   // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
@@ -5563,6 +5674,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // reply and every rendered document, both surfaces.
   {
     const fixed = fixWeekdayDateMismatches(cleanReply, new Date().getFullYear());
+    noteGuardIfChanged(trace, "weekday_dates", cleanReply, fixed);
     if (fixed !== cleanReply) cleanReply = fixed;
     if (renderedDocText) {
       const fixedDoc = fixWeekdayDateMismatches(renderedDocText, new Date().getFullYear());
@@ -5625,6 +5737,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     // CR-41 fifth pass (room 14060, case G): no page read and no search returned
     // sources, so any sentence quoting a live market/world figure "as of today/now"
     // is the model answering from memory. Say so instead of quoting it.
+    const beforeLiveFigures = cleanReply;
     cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
       searchedThisTurn: searchedWithSources,
       // CR-41 pass 9 (room 14310): the pages this turn READ, body included — never the
@@ -5639,6 +5752,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // person pasted themselves, which is their material.
       ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
     });
+    noteGuardIfChanged(trace, "unverified_live_figures", beforeLiveFigures, cleanReply);
   }
   // ── CR-46 (#600): a data-sheet answer quotes the table or the calculator ──
   // Arming, revised by review 15463:
@@ -5800,6 +5914,21 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // CR-67: the id the usage ledger wrote its rows under, so the turn's cost row and its
   // model calls join. Taken from the turn's own context, never re-minted here.
   const turnId = currentUsageTurn()?.turnId ?? null;
+  // CR-63 (#741): the turn's ledger lands on its trace row — every model it actually called
+  // (the ladder's failed attempts and the side calls included), what that cost, and how the
+  // answering call stopped. NULL keeps its meaning: unknown is not zero (15620 §3), so a
+  // voice turn, or a model with no published price, writes NULL instead of a fake figure.
+  noteSettle(trace, {
+    sessionId: turnSessionId,
+    lane,
+    models: [...pricedEntries.map((e) => e.model), turnModel, reply.model],
+    tokensIn: turnPromptTokens,
+    tokensOut: turnCompletionTokens,
+    tokensTotal: turnTotalTokens,
+    costUsd: turnCost,
+    finishReason: reply.finishReason ?? null,
+    stages: { extractMs, artMs, llmMs, honchoMs, ttftMs, ttfaMs },
+  });
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,
