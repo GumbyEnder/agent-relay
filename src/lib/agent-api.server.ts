@@ -1183,6 +1183,22 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         await getSql(),
         machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
       );
+      // First-run: onboarding has not provisioned a board for this operator yet.
+      // Same rule as GET /projects — never seed a board for an admin, they open
+      // other people's boards — but ask here too, so the flag heals itself on the
+      // next poll instead of waiting for the shell to mount and fetch /projects.
+      // The probe is one indexed row; it must never be listProjects(), which
+      // upserts every seed board under the store lock.
+      let firstRun = false;
+      if (ctx.authRequired && ctx.user) {
+        try {
+          if (ctx.role !== "admin") await ensureWelcomeBoard(ctx.user.id);
+          firstRun = !(await boardOps.userOwnsAnyBoard(ctx.user.id));
+        } catch (e) {
+          // A probe that fails must not take sign-in down with it.
+          console.error("[first-run] probe failed:", (e as Error).message);
+        }
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
@@ -1202,6 +1218,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 
