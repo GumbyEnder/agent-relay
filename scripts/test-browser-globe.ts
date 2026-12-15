@@ -385,7 +385,10 @@ section("One mode lets a browser job go");
       // #764: the interview gate is the third arm — while a journey's discovery
       // is unanswered, the interview block is the only instruction, so the go
       // note stays out (see server.ts interviewPending).
-      /const oneModeNote = orchestrating \| \| browserGo \| \| interviewPending \? "" : turnNote\(/.test(src) &&
+      // CR-61 lesson: this pin is the same three-arm shape test-one-mode.ts:1262
+      // pins — \|\| is "||" in the source; the first attempt here used "\| \|"
+      // (pipe SPACE pipe), which never matches and fails the suite on a green tree.
+      /const oneModeNote = orchestrating \|\| browserGo \|\| interviewPending \? "" : turnNote\(/.test(src) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(src));
   ok("the browser gate and one mode's documents-only gate are both on the turn",
     /const toolCtx = \{[^}]*\n\s+browser: browserTurn,\n/.test(src) && /const toolCtx = \{[^}]*\n\s+documentsOnly: goMakesSomething/.test(src) &&
