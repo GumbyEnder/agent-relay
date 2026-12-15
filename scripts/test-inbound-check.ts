@@ -597,8 +597,17 @@ async function main() {
   check("…and never with anything the model wrote",
     !/content\.paper|content\.id|String\(content\./.test(branch), branch.slice(0, 220));
   check("an explicit ask forces the call, on a paper turn only",
-    /const paperWriteAsk = asksForPaperCards\(message\)/.test(serverSrc22) &&
-      /paperOnJob && paperWriteAsk[\s\S]{0,200}write_paper_cards/.test(serverSrc22),
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperCards(message) feeds it, and the
+    // write_paper_cards rule fires only when paperOnJob && paperWrite.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const srv = src("src/lib/buzzy/server.ts");
+      const rule = (sel.match(/tool: "write_paper_cards"[\s\S]{0,200}/) ?? [""])[0];
+      return /paperWrite: asksForPaperCards\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperWrite/.test(rule) &&
+        /paperOnJob/.test(srv);
+    })(),
     "");
   // The echo guard names every tool; the two paper tools must both be in it. Asserted
   // by name rather than by adjacency, so an added tool cannot turn this red.
