@@ -139,12 +139,18 @@ async function main() {
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts imports the module", /import \{ asksToSearchWork, searchMyWork \} from "\.\/searchWork"/.test(serverSrc));
-  check("the ask is computed once", /const searchWorkAsk = asksToSearchWork\(message\)/.test(serverSrc));
-  check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*searchWorkAsk/.test(serverSrc));
+  // CR-61 moved the ask into toolSelect.ts: searchWork feeds the asks object,
+  // and the search_my_work rule fires when the ask is set and open_item is not
+  // (the old searchWorkAsk && !openItemAsk precedence, kept).
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  const srvSrc2 = src("src/lib/buzzy/server.ts");
+  const searchRule = (selSrc.match(/tool: "search_my_work"[\s\S]{0,200}/) ?? [""])[0];
+  check("server.ts imports the module", /searchMyWork\(/.test(srvSrc2));
+  check("the ask is computed once", /searchWork: asksToSearchWork\(message\)/.test(selSrc));
+  check("the ask is a way onto the tool surface", /surfaceOpen/.test(selSrc) && /searchWork/.test(selSrc));
   check(
     "the read is forced on that turn",
-    /searchWorkAsk && !openItemAsk[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "search_my_work" \} \}/.test(serverSrc),
+    /when: \(a, f\) => a\.searchWork && !a\.openItem && notBeatenBy\(a, f\)/.test(searchRule),
   );
   const branch = (serverSrc.match(/tc\.name === "search_my_work"[\s\S]{0,1600}/) ?? [""])[0];
   check("the executor runs searchMyWork", /if \(tc\.name === "search_my_work"\)/.test(serverSrc) && /searchMyWork\(sql, userId, \{/.test(branch));

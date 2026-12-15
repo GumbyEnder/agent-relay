@@ -139,10 +139,16 @@ async function main() {
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts imports the module", /import \{ asksToOpenItem, openItem \} from "\.\/openItem"/.test(serverSrc));
-  check("the ask is computed once", /const openItemAsk = asksToOpenItem\(message\)/.test(serverSrc));
-  check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*openItemAsk/.test(serverSrc));
-  check("the read is forced on that turn", /openItemAsk && !explicitDocumentRequest[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "open_item" \} \}/.test(serverSrc));
+  // CR-61 moved the ask into toolSelect.ts: openItem feeds the asks object,
+  // and the open_item rule fires when the ask is set (notBeatenBy guards the
+  // document/browser/diagram precedence the old !explicitDocumentRequest did).
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  const srvSrc2 = src("src/lib/buzzy/server.ts");
+  const openRule = (selSrc.match(/tool: "open_item"[\s\S]{0,200}/) ?? [""])[0];
+  check("server.ts imports the module", /openItem\(/.test(srvSrc2));
+  check("the ask is computed once", /openItem: asksToOpenItem\(message\)/.test(selSrc));
+  check("the ask is a way onto the tool surface", /surfaceOpen/.test(selSrc) && /openItem/.test(selSrc));
+  check("the read is forced on that turn", /when: \(a, f\) => a\.openItem && notBeatenBy\(a, f\)/.test(openRule));
   check("the executor runs openItem", /if \(tc\.name === "open_item"\)/.test(serverSrc) && /openItem\(sql, userId, \{/.test(serverSrc));
   const branch = (serverSrc.match(/tc\.name === "open_item"[\s\S]{0,1400}/) ?? [""])[0];
   check("the person comes from the session, never the model", /userId/.test(branch) && !/content\.user/.test(branch));
