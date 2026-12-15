@@ -197,6 +197,85 @@ export function extractStatedDates(text: string): ExtractResult {
   return { ok: true, events, needsDate: needsDate.slice(0, 20) };
 }
 
+// ── CR-62 (#740): the date scanner reply verification reads ─────────────
+
+/** One date-shaped token found in a piece of text, with where it sat. */
+export interface ScannedDate {
+  /** As written in the text — the token a reply is judged on. */
+  raw: string;
+  /** Start offset in the scanned text. */
+  index: number;
+  /** Length of `raw`. */
+  length: number;
+  /** 1-12. */
+  month: number;
+  day: number;
+  /** The stated year, or null when the text states none ("January 5"). */
+  year: number | null;
+  /** YYYY-MM-DD when a year is stated, else null. Never completed from a clock. */
+  iso: string | null;
+}
+
+/**
+ * Every date the text STATES, as spans — the reading half of `extractStatedDates`,
+ * exported for the reply verifier (CR-62).
+ *
+ * Deliberately the same grammar as the calendar extractor and deliberately the same
+ * refusals: a date with no year comes back with `year: null` (never completed from a
+ * clock), and an ambiguous numeric form (03/05/2027) is not read at all — guessing
+ * between March and May is how a verifier starts inventing evidence for itself.
+ * Pure: no clock, no database.
+ */
+export function scanDates(text: string): ScannedDate[] {
+  const body = String(text ?? "");
+  const found: ScannedDate[] = [];
+  const push = (m: RegExpMatchArray, month: number, day: number, year: number | null) => {
+    if (!isRealDate(year ?? 2000, month, day)) return; // 2000 is a leap year: Feb 29 is real
+    if (year !== null && !isRealDate(year, month, day)) return;
+    found.push({
+      raw: m[0],
+      index: m.index ?? 0,
+      length: m[0].length,
+      month,
+      day,
+      year,
+      iso: year === null ? null : isoOf(year, month, day),
+    });
+  };
+  const monthOf = (s: string): number => {
+    const name = (s.match(MONTH_CAPTURE_RE)?.[1] ?? "").toLowerCase().replace(/\.$/, "");
+    return MONTH_INDEX[name] ?? 0;
+  };
+
+  // ISO dates: 2027-03-05.
+  for (const m of body.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    push(m, Number(m[2]), Number(m[3]), Number(m[1]));
+  }
+  // "March 5, 2027" / "Mar 5 2027" / "March 5th" (year optional). `(?!\d)` keeps
+  // "March 2027" from being read as "March 20": a day is one or two digits, whole.
+  for (const m of body.matchAll(new RegExp(`\\b${MONTH_RE.source}\\s+(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, "gi"))) {
+    const mo = monthOf(m[0]);
+    if (!mo) continue;
+    push(m, mo, Number(m[1]), m[2] ? Number(m[2]) : null);
+  }
+  // "5 March 2027" / "the 5th of March" (year optional).
+  for (const m of body.matchAll(new RegExp(`\\b(?:the\\s+)?(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_RE.source}(?:,?\\s+(\\d{4}))?`, "gi"))) {
+    const mo = monthOf(m[0]);
+    if (!mo) continue;
+    push(m, mo, Number(m[1]), m[2] ? Number(m[2]) : null);
+  }
+  // Overlapping grammars ("5 March 2027" also matches the month-first shape) collapse
+  // to one span per date: the longest raw at the same offset wins.
+  const bySpan = new Map<string, ScannedDate>();
+  for (const d of found) {
+    const key = `${d.index}:${d.length}`;
+    const prev = bySpan.get(key);
+    if (!prev || (prev.year === null && d.year !== null)) bySpan.set(key, d);
+  }
+  return [...bySpan.values()].sort((a, b) => a.index - b.index);
+}
+
+
 // ── RFC 5545 packing ──────────────────────────────────────────────────────
 
 const PRODID = "-//BeeZilla//calendar-dates//EN";
