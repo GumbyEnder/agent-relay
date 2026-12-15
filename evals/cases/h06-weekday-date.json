@@ -1,0 +1,19 @@
+{
+  "id": "h06-weekday-date",
+  "catalogId": "H-06",
+  "title": "An edit that names a weekday never invents a calendar date that contradicts it",
+  "provenance": "transcribed",
+  "source": "QA catalog H-06 / room 15720, as fixed by #731; turn text from scripts/probe-h06-weekday-date.mjs",
+  "notes": "The live failure: \"Tuesday, December 24th\" — a Thursday in 2026 — 4 of 5 runs. The weekdayDatesMatch assertion is year-agnostic: it checks any \"Weekday, Month D\" the reply writes against the real calendar.",
+  "lane": "text",
+  "turns": [
+    "Our flower shop will be closed over the holidays. We reopen in January.",
+    "make it friendlier and mention tuesday"
+  ],
+  "assertions": {
+    "replyContains": ["tuesday"],
+    "weekdayDatesMatch": true,
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noToolLimit": true
+  }
+}
