@@ -345,6 +345,7 @@ check(mine.status === 200 && mine.json?.ok === true, "GET /api/buzzy/usage → 2
 check(mine.json.entries.length === 1 && mine.json.entries[0].turn_id === "api-turn-a", "only the caller's rows come back");
 check(mine.json.totals.prompt_tokens === 100 && mine.json.totals.completion_tokens === 40, "the totals are the caller's");
 check(mine.json.days.length === 1 && mine.json.days[0].model_calls === 1, "one day bucket, one call");
+check(mine.json.limit === 200, "no query at all serves the 200-row default page, not one row (got " + mine.json.limit + ")");
 check(!mine.text.includes("api-turn-b"), "the other account's turn is nowhere in the answer");
 check(typeof mine.json.export === "string" && mine.json.export.startsWith("/api/buzzy/usage/export.csv"), "the answer names its own export");
 
@@ -353,6 +354,13 @@ check(
   spoofed.json?.entries?.length === 1 && spoofed.json.entries[0].turn_id === "api-turn-a",
   "?userId=someone-else changes nothing: the session is the only identity",
 );
+check(spoofed.json?.limit === 200, "?userId only (no limit) still serves the 200-row default page (got " + spoofed.json?.limit + ")");
+const offsetOnly = await callUsage("/api/buzzy/usage?offset=0", A.cookie);
+check(offsetOnly.json?.limit === 200, "?offset=0 without limit serves the 200-row default page (got " + offsetOnly.json?.limit + ")");
+const explicitLimit = await callUsage("/api/buzzy/usage?limit=5", A.cookie);
+check(explicitLimit.json?.limit === 5, "?limit=5 still asks for 5 (got " + explicitLimit.json?.limit + ")");
+const garbageLimit = await callUsage("/api/buzzy/usage?limit=abc", A.cookie);
+check(garbageLimit.json?.limit === 200, "?limit=abc falls back to the default page (got " + garbageLimit.json?.limit + ")");
 const theirs = await callUsage("/api/buzzy/usage", B.cookie);
 check(theirs.json?.totals?.prompt_tokens === 900, "the other account sees its own spend and only that");
 
