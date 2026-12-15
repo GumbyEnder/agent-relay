@@ -13,6 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { recordModelCall } from "./usageLedger";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -370,7 +371,72 @@ export function modelLadder(model: string, limit = 3): string[] {
   return out;
 }
 
+/**
+ * CR-67 (#745): the one place a model call becomes a ledger row.
+ *
+ * Both lanes below return through here — the buffered one and the streaming one — and
+ * every side call in the product reaches them through `chatCompletion` /
+ * `chatCompletionFull` / `chatCompletionStream`, so "exactly one row per provider
+ * attempt" is a property of this function rather than a rule each caller must keep.
+ * The ledger itself decides what a row means; this only says how the call ended.
+ *
+ * `note` receives what the ladder burned (the same ledger the turn's cost row uses),
+ * so an attempt that reported no usage is still recorded — as unknown, never as zero.
+ */
+async function countedModelCall<T extends { usageLedger: CallUsage[]; unreportedCalls: number; model: string }>(
+  run: (note: (ledger: CallLedger) => void) => Promise<T>,
+  requestedModel: string | null,
+): Promise<T> {
+  let seen: CallLedger | null = null;
+  const note = (ledger: CallLedger) => { seen = ledger; };
+  try {
+    const full = await run(note);
+    // Awaited on purpose: the row must exist before the turn writes its own cost row,
+    // so the two join by turn_id. recordModelCall never throws — a failed write is
+    // logged and the reply goes out regardless.
+    await recordModelCall({
+      ledger: seen ?? { entries: full.usageLedger, unreported: full.unreportedCalls },
+      model: full.model || requestedModel,
+      status: "ok",
+    });
+    return full;
+  } catch (err) {
+    // What the call burned before it failed: an empty completion carries its usage,
+    // and a rejected request burned nothing at all (nothing to guess).
+    const burned = err instanceof EmptyCompletionError && err.usage
+      ? { entries: [{ model: err.model, usage: err.usage }], unreported: 0 }
+      : { entries: [] as CallUsage[], unreported: 0 };
+    const aborted =
+      (err instanceof Error && (/abort/i.test(err.name) || /abort/i.test(err.message))) ||
+      (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError");
+    await recordModelCall({
+      ledger: seen ?? burned,
+      model: err instanceof EmptyCompletionError ? err.model : requestedModel,
+      status: aborted ? "aborted" : "error",
+    });
+    throw err;
+  }
+}
+
+/**
+ * Call the chat completions endpoint, returning everything the wire offers, and count
+ * the call in the usage ledger (CR-67).
+ */
 export async function chatCompletionFull(
+  messages: Array<{ role: string; content: string }>,
+  opts?: Parameters<typeof chatCompletionFullRaw>[1],
+): Promise<FullCompletion> {
+  return countedModelCall(
+    (note) =>
+      chatCompletionFullRaw(messages, {
+        ...opts,
+        onLedger: (ledger) => { note(ledger); opts?.onLedger?.(ledger); },
+      }),
+    opts?.model ?? null,
+  );
+}
+
+async function chatCompletionFullRaw(
   messages: Array<{ role: string; content: string }>,
   opts?: {
     model?: string;
@@ -509,6 +575,18 @@ export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
   opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
   onText: (delta: string) => void,
+  _ladder?: string[],
+): Promise<FullCompletion> {
+  return countedModelCall(
+    () => chatCompletionStreamRaw(messages, opts, onText, _ladder),
+    opts?.model ?? null,
+  );
+}
+
+async function chatCompletionStreamRaw(
+  messages: Array<{ role: string; content: string }>,
+  opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
+  onText: (delta: string) => void,
   // Internal: the ladder this call belongs to, so a retry moves to the next model
   // instead of restarting at the top. Callers never pass this.
   _ladder?: string[],
@@ -603,7 +681,9 @@ export async function chatCompletionStream(
     const next = ladder[ladder.indexOf(model) + 1];
     if (next && !emitted) {
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
-      const retry = await chatCompletionStream(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+      // CR-67: the raw lane, so one logical call writes one ledger row — the outer
+      // `chatCompletionStream` already counts this retry, merged into its own ledger.
+      const retry = await chatCompletionStreamRaw(messages, { ...(opts ?? {}), model: next }, onText, ladder);
       // T-16: this attempt ran and burned (or silently failed to report) its
       // tokens before the retry. Its entry rides in front of the retry's own
       // ledger, each priced with its OWN model — the dropped attempt did not
