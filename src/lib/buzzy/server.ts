@@ -102,7 +102,7 @@ import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
-import { sanitizeReplyText, leaksJargon } from "./sanitizer";
+import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
@@ -174,7 +174,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable, conversationAsksForWrittenMessage } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
@@ -2563,10 +2563,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // A command for the page ("add a step called draw the poster") makes nothing itself.
   if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && musicConfigured()) {
     const brief = message.slice(0, 2000);
-    const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
-    const implied = said
-      ? said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])
-      : 20;
+    // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
+    // here before and silently fell back to 20s while the reply claimed the full
+    // length), "three minute", "1.5 min", "30 seconds".
+    const implied = spokenLengthSeconds(brief) ?? 20;
     const seconds = Math.min(300, Math.max(3, implied));
     // Music latency tracks the length of the piece: ~4s fixed plus ~150ms/second,
     // measured on 15-20s tracks. Cap the estimate so a 5-minute ask does not claim
@@ -2611,7 +2611,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       messages[0]!.content +=
         `\n\nThe track has ALREADY been generated this turn: ${name}, ${seconds}s, ${stored.bytes} bytes, ` +
         "attached to your reply as a player. Do not call generate_music. Describe what you made in one or two " +
-        "sentences and stop.";
+        "sentences and stop. Do not write HTML tags such as <audio> or <video> in the reply — the page attaches the player itself; tags show up as raw text.";
     } else if (!made.ok) {
       musicRefusal = { code: String(made.code ?? "music_failed"), error: String(made.error ?? "unknown error") };
       messages[0]!.content +=
@@ -2691,12 +2691,20 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
             kind: "output", id: "out:video:" + started.jobId, title: `Video (about ${started.etaMinutes} min)`,
             parent: "skill:video", state: "running", contentType: "video/mp4", videoJobId: started.jobId,
           });
+          // E2E (room 16624): "a 1-minute video" came back as an 8-second clip with
+          // no notice. The model only knows what it is told: when the ask was longer
+          // than the cap the provider snapped to, say that plainly, in the owner's words.
+          const askedFor = videoRequest.seconds;
+          const capped = askedFor != null && askedFor > started.seconds;
           messages[0]!.content +=
             `\n\nA real video (${started.seconds} seconds, footage of what they described${firstFrame ? ", starting from their picture" : ""}) ` +
             `was STARTED this turn and is being made now — it takes about ${started.etaMinutes} minutes. It appears under ` +
             "this reply as a player the moment it is finished, and a copy is saved to their Library. It is footage of the " +
             "thing itself: no narration, captions or explanation. Do not describe the finished video, do not say it is " +
-            "done or attached, and do not name a file. Say in one sentence that it is being made and when it will be ready, then stop.";
+            "done or attached, and do not name a file. Say in one sentence that it is being made and when it will be ready, then stop." +
+            (capped
+              ? ` They asked for about ${askedFor} seconds, but the clip was capped at ${started.seconds} seconds — include plainly that clips are up to ${started.seconds} seconds right now.`
+              : "");
         } else {
           videoRefusal = { code: started.code, error: started.error };
           req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "failed", detail: started.error });
@@ -5111,7 +5119,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   });
 
   // ── Sanitize reply ─────────────────────────────────────────────────
-  const sanitizedReply = sanitizeReplyText(reply.content);
+  const sanitizedReply = stripEmbedTags(sanitizeReplyText(reply.content));
   // User-visible reply has decision markers removed; slots parse the raw
   // sanitized text (markers are how the model reports decisions) — dogfood B1.
   // BZ-F042: a model must never tell the owner the product cannot save files —
