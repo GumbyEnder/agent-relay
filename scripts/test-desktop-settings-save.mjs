@@ -16,14 +16,22 @@ const saved = (status, restarted = true) => ok({ saved: {}, status, restarted, s
 
 async function page(state = {}, overrides = {}) {
   const nodes = {};
+  const body = { id: "body" }, documentElement = { id: "html" };
+  let activeElement = body;
+  const focusListeners = new Set();
   const $ = (id) => nodes[id];
   const radios = () => [$("provider-beezilla"), $("provider-byok")];
   for (const [, tag, before, id, after] of html.matchAll(/<(\w+)\b([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
     const attrs = before + after;
     const listeners = {};
     nodes[id] = {
-      tag, style: {}, classList: { toggle() {} }, textContent: "", innerHTML: "",
-      hidden: /\bhidden\b/.test(attrs), disabled: /\bdisabled\b/.test(attrs),
+      id, tag, style: {}, classList: { toggle() {} }, textContent: "", innerHTML: "",
+      hidden: /\bhidden\b/.test(attrs), _disabled: /\bdisabled\b/.test(attrs),
+      get disabled() { return this._disabled; },
+      set disabled(value) {
+        this._disabled = value;
+        if (value && activeElement === this) activeElement = body;
+      },
       value: attrs.match(/value="([^"]*)"/)?.[1] || "",
       _checked: /\bchecked\b/.test(attrs),
       get checked() { return this._checked; },
@@ -35,13 +43,22 @@ async function page(state = {}, overrides = {}) {
       addEventListener(type, cb) { listeners[type] = cb; },
       fire(type) { return listeners[type]?.(); },
       click() { if (!this.disabled) return this.fire("click"); },
-      setAttribute() {}, removeAttribute() {}, focus() {},
+      setAttribute() {}, removeAttribute() {},
+      getClientRects() { return this.hidden ? [] : [{}]; },
+      focus() {
+        if (this.disabled || this.hidden || activeElement === this) return;
+        activeElement = this;
+        for (const notice of focusListeners) notice({ target: this });
+      },
     };
   }
   // Preserve the real initial prompt so restoring it is observable.
   $("connect-hint").textContent = html.match(/id="connect-hint"[^>]*>([^<]+)</)[1];
   $("connect-hint").className = "hint";
   const document = {
+    body, documentElement, get activeElement() { return activeElement; },
+    addEventListener(type, listener) { if (type === "focusin") focusListeners.add(listener); },
+    removeEventListener(type, listener) { if (type === "focusin") focusListeners.delete(listener); },
     getElementById: $,
     querySelectorAll: (q) => q === "button" ? Object.values(nodes).filter(n => n.tag === "button") : radios(),
     querySelector: (q) => radios().find(r => q.endsWith(":checked") ? r.checked : q.includes(r.value)),
@@ -51,7 +68,7 @@ async function page(state = {}, overrides = {}) {
   await tick();
   const edit = (id, text) => { $(id).value = text; $(id).fire("input"); };
   const choose = (provider) => { const r = $("provider-" + provider); r.checked = true; r.fire("change"); };
-  return { $, edit, choose };
+  return { $, edit, choose, focused: () => activeElement.id };
 }
 
 test("managed inference only needs Connect; no second Save, even after connecting", async () => {
@@ -320,4 +337,44 @@ test("Connect reports the last engine start, not just the first saved credential
     assert.match(logs.at(-1), final === down ? /runtime not ready/ : /runtime (re)?started/);
     assert.doesNotMatch(JSON.stringify([reply, logs]), /private diagnostic/);
   }
+});
+
+test("a settled Intelligence save returns keyboard focus to the key field when Save is no longer available", async () => {
+  const { $, choose, edit, focused } = await page({}, {
+    saveInference: async () => saved({ inference: own }),
+  });
+  choose("byok"); edit("key", "synthetic");
+  $("save-inference").focus();
+  await $("save-inference").click();
+  assert.equal($("save-inference").disabled, true);
+  assert.equal(focused(), "key");
+});
+
+test("a canceled sign-in returns keyboard focus to Connect", async () => {
+  const { $, focused } = await page({}, { connect: async () => ({ ok: false, error: "Synthetic cancellation." }) });
+  $("connect-account").focus();
+  await $("connect-account").click();
+  assert.equal(focused(), "connect-account");
+});
+
+test("a refused save restores focus to the retry button", async () => {
+  const { $, choose, edit, focused } = await page({}, { saveInference: async () => ({ ok: false }) });
+  choose("byok"); edit("key", "synthetic");
+  $("save-inference").focus();
+  await $("save-inference").click();
+  assert.equal(focused(), "save-inference");
+});
+
+test("a response does not steal focus from a new field even if that field has since lost focus", async () => {
+  let complete;
+  const { $, choose, edit, focused } = await page({}, { saveInference: () => new Promise(r => { complete = r; }) });
+  choose("byok"); edit("key", "synthetic");
+  $("save-inference").focus();
+  const pending = $("save-inference").click();
+  $("search-key").focus();
+  assert.equal(focused(), "search-key");
+  $("search-key").disabled = true;
+  complete(saved({ inference: own }));
+  await pending;
+  assert.equal(focused(), "body");
 });

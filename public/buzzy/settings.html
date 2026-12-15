@@ -462,6 +462,12 @@
       // must never race another, overwrite another section, or eat a newer edit.
       async function commitSection(kind, action, button, invoke) {
         if (!bridge || busy || button.disabled) return;
+        const restoreFocus = document.activeElement === button;
+        let focusMoved = false;
+        const noteFocus = (event) => {
+          if (event.target !== button && event.target !== document.body && event.target !== document.documentElement) focusMoved = true;
+        };
+        if (restoreFocus) document.addEventListener("focusin", noteFocus);
         busy = true;
         readVersion++;
         const { key } = sections[kind];
@@ -524,7 +530,18 @@
           say(status, "Could not confirm the change. Check Settings before trying again.", "err");
         } finally {
           busy = false;
+          if (restoreFocus) document.removeEventListener("focusin", noteFocus);
           syncActions();
+          // Disabling the active button can send keyboard focus back to the page.
+          // Restore it after the result, but do not take it from a control the person chose meanwhile.
+          const active = document.activeElement;
+          if (restoreFocus && !focusMoved && (!active || active === document.body || active === document.documentElement)) {
+            const available = (element) => element && !element.disabled && !element.hidden && element.getClientRects().length > 0;
+            const provider = $("provider-beezilla").checked ? $("provider-beezilla") : $("provider-byok");
+            const fallback = action !== "connect" && available($(key)) ? $(key) : provider;
+            const target = available(button) ? button : available(fallback) ? fallback : null;
+            target?.focus({ preventScroll: true });
+          }
         }
       }
 
