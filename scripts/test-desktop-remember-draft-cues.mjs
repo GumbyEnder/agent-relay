@@ -4,11 +4,22 @@ import test from "node:test";
 import { excludesLibraryWork, isDraftRequest, isDecisionRecallOnly, isFileRequest } from "../src/lib/buzzy/intent.ts";
 
 const source = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
-const off = source.indexOf("  const noLibraryWork = ");
-const end = source.indexOf("\n\n", off);
-const gate = new Function("message", "hasExistingDraft", "excludesLibraryWork", "isDraftRequest", "isFileRequest",
-  source.slice(off,end) + "\nreturn requestedDraft;");
-const candidate = (message, existing=false) => gate(message,existing,excludesLibraryWork,isDraftRequest,isFileRequest);
+function readGate(text) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const off = normalized.indexOf("  const noLibraryWork = ");
+  const end = normalized.indexOf("\n\n", off);
+  assert.ok(off >= 0 && end > off, "the three draft gate declarations must be present");
+  return new Function("message", "hasExistingDraft", "excludesLibraryWork", "isDraftRequest", "isFileRequest",
+    normalized.slice(off,end) + "\nreturn requestedDraft;");
+}
+const unixGate = readGate(source.replace(/\r\n/g, "\n"));
+const windowsGate = readGate(source.replace(/\r?\n/g, "\r\n"));
+const candidate = (message, existing=false) => {
+  const args = [message,existing,excludesLibraryWork,isDraftRequest,isFileRequest];
+  const unix = unixGate(...args);
+  assert.equal(windowsGate(...args),unix,"Windows and Unix checkout line endings must agree");
+  return unix;
+};
 
 for (const [message,expected,existing] of [
   ["Remember my dog is Rex. Finalize.",false,false],
