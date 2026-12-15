@@ -616,7 +616,11 @@ async function main() {
   // also a go, so the "questions first?" choice is never offered for it either.
   check("a scheduling turn goes instead of offering the choice", /let step: OneModeStep = scheduleAsk \|\| scheduleJobAsk \|\| runFlowAsk \? \{ kind: "go", how: "fresh" \} : decided\.step;/.test(serverSrc));
   check("it keeps the document gate shut", /const goMakesSomething = [^;]*!scheduleAsk && !scheduleJobAsk;/.test(serverSrc));
-  check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*scheduleJobAsk/.test(serverSrc));
+  // CR-61 moved the surface decision into toolSelect.ts: the ask rides the
+  // turn facts (schedule: scheduleJobAsk, asserted above) and the schedule_job
+  // rule fires on it, guarded the way the old !explicitDocumentRequest was.
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  check("the ask is a way onto the tool surface", /scheduleJob: boolean/.test(selSrc) && /tool: "schedule_job"/.test(selSrc));
   // …and it is the ONLY way the tool is offered: the turn context carries the ask,
   // and the registry's schedule gate reads it. Without this wiring the gate is shut
   // on every turn, including a real one.
@@ -626,7 +630,7 @@ async function main() {
   );
   check(
     "the call is forced on that turn",
-    /scheduleJobAsk && !explicitDocumentRequest[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "schedule_job" \} \}/.test(serverSrc),
+    /when: \(a, f\) => a\.scheduleJob && notBeatenBy\(a, f\)/.test((selSrc.match(/tool: "schedule_job"[\s\S]{0,220}/) ?? [""])[0]),
   );
   // The branch carries its refusal instruction too, so the window must hold the
   // whole handler: it grew when CR-38c named exact-id-or-name in that sentence.
