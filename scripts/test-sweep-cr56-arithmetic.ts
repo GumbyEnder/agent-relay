@@ -99,10 +99,14 @@ for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 4
 
 // ── 3. The wiring in server.ts ───────────────────────────────────────────
 {
+  // CR-61 moved tool selection out of server.ts; the detector, the stand-down
+  // and the surface now live in toolSelect.ts (server.ts still owns the lane
+  // decision and the reply rewrite below).
   const server = readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "src/lib/buzzy/server.ts"), "utf8");
-  check("server.ts asks the detector", /const arithmeticAsk = asksForArithmetic\(message\);/.test(server));
-  check("an arithmetic ask stands down for the browser and the schedule", /const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;/.test(server));
-  check("the arithmetic tool opens the surface", /readTableAsk \|\| arithmeticTool \|\|/.test(server));
+  const toolSelect = readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "src/lib/buzzy/toolSelect.ts"), "utf8");
+  check("toolSelect asks the detector", /const arithmetic = asksForArithmetic\(message\);/.test(toolSelect));
+  check("an arithmetic ask stands down for the browser and the schedule", /arithmeticTool: arithmetic && !facts\.browserTurn && !scheduleJob,/.test(toolSelect));
+  check("the arithmetic tool opens the surface", /a\.readTable \|\|\s*a\.arithmeticTool \|\|/.test(toolSelect));
   // Room 14983: the LANE decision reads the tool that is actually forced, not the raw
   // ask — arithmeticAsk stands down for a browser or a schedule turn, and a turn with
   // no forced tool must keep the audio model.
@@ -110,7 +114,7 @@ for (const m of notAsks) check(`is not arithmetic: ${JSON.stringify(m.slice(0, 4
   check("a count ask settles the calculator's value for the reply", /const countAsk = calc\.ok && !Number\.isInteger\(calc\.value\) && asksForCount\(message\)/.test(server) && /if \(countAsk && calc\.ok\) countAnswerValue = calc\.value;/.test(server));
   check("the tool says the whole count out loud", /This is a count of whole things, so the answer is \$\{Math\.ceil\(calc\.value\)\}/.test(server));
   check("the reply is rewritten to the whole count", /if \(countAnswerValue !== null\) cleanReply = wholeCountAnswer\(cleanReply, countAnswerValue\);/.test(server));
-  check("the calculate tool is forced", /: arithmeticTool\s*\n\s*\? \{ type: "function", function: \{ name: "calculate" \} \}/.test(server));
+  check("the calculate tool is forced", /tool: "calculate",\s*why: "asked for a sum, and the number must come from the calculator",\s*when: \(a\) => a\.arithmeticTool,/.test(toolSelect));
 }
 
 // ── 4. A count of whole things is a whole number (room 14983) ────────────
