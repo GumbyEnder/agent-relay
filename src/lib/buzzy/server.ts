@@ -18,6 +18,10 @@
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage } from "./llm";
+// CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
+// every model call inside it — the answer, the retries, the side calls — count against
+// the person and the turn without threading ids through thirty call sites.
+import { currentUsageTurn, newTurnId, withUsageTurn } from "./usageLedger";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import {
@@ -489,6 +493,11 @@ export interface ChatRequest {
   /** BZ-F024: idempotency key for this send — a retry with the same key
    *  reconciles to the stored reply instead of re-calling the model. */
   attemptId?: string | null;
+  /** CR-67 (#745): this turn's id, minted by the caller. Every model call the turn
+   *  makes writes a bz_usage_ledger row under it, and the turn's cost row carries the
+   *  same id, so usage and spend join by turn. Absent → the turn mints its own; when
+   *  buzzy_turns (#769) lands, its id is passed here. */
+  turnId?: string | null;
   /** Context from the Jobs-card "Chat" button — project the agent is working. */
   jobContext?: Record<string, unknown>;
   /** Active company tab. Confirmed facts only — proposed lines are not facts. */
@@ -840,7 +849,27 @@ export async function mintChatSession(sql: Sql, userId: string): Promise<string>
   return id;
 }
 
+/**
+ * One chat turn, counted (CR-67).
+ *
+ * The ledger context is opened here, around the whole turn, so every model call it
+ * makes — the answer, each ladder retry, the slot extraction, the follow-up rounds,
+ * the read-aloud — writes against this person and this turn without any of those call
+ * sites knowing about the ledger. The turn's cost row then carries the same turn_id.
+ */
 export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
+  return withUsageTurn(
+    {
+      userId: req.userId,
+      turnId: (req.turnId ?? "").trim() || newTurnId(),
+      sessionId: req.sessionId,
+      jobId: req.jobId,
+    },
+    () => chatLoopTurn(req),
+  );
+}
+
+async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // Turn clock: every stage below is timed so a slow turn names its own cause.
@@ -5613,15 +5642,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const turnPromptTokens = sumReported((u) => u.promptTokens);
   const turnCompletionTokens = sumReported((u) => u.completionTokens);
   const turnTotalTokens = sumReported((u) => u.totalTokens);
+  // CR-67: the id the usage ledger wrote its rows under, so the turn's cost row and its
+  // model calls join. Taken from the turn's own context, never re-minted here.
+  const turnId = currentUsageTurn()?.turnId ?? null;
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,
-       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
+       prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id, turn_id)
     VALUES
       (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${cleanReply},
        ${turnPromptTokens}, ${turnCompletionTokens},
        ${turnTotalTokens}, ${reply.latencyMs}, ${reply.model},
-       ${turnCost}, ${req.attemptId ?? null})
+       ${turnCost}, ${req.attemptId ?? null}, ${turnId})
   `;
 
   // ── Persist any inline markers the reply emitted (empty-current returns

@@ -586,6 +586,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/cloudSync.nitro.ts",
               },
               {
+                // CR-67 (#745): the person's own usage history and its CSV export. Before
+                // the /api/buzzy/** wildcard, so chat.nitro never sees it.
+                route: "/api/buzzy/usage",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/usage/**",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
