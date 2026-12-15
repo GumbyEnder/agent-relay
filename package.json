@@ -137,6 +137,7 @@
     "test:recipes": "npx tsx scripts/test-recipe-bundle.ts && npx tsx scripts/test-recipe-checks.ts && npx tsx scripts/test-recipe-listing.ts",
     "test:overdue": "npx tsx scripts/test-overdue-reminder.ts",
     "test:overdue-http": "node scripts/test-overdue-reminder-http.mjs",
+    "test:e2e-journey": "node scripts/e2e-business-journey.mjs",
     "test:proposal": "npx tsx scripts/test-customer-proposal.ts",
     "test:proposal-http": "node scripts/test-customer-proposal-http.mjs",
     "test:team-handover": "npx tsx scripts/test-team-handover.ts",
