@@ -74,7 +74,16 @@ printed in the server log as `[mail:dev] … Link: …`.) `scripts/probe-*.mjs` 
   BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in`. Pointing the base URL at localhost makes
   the model catalog local. `scripts/stand-in-model.mjs` is that server for the built-server
   probes (`--port`, `--delay`; default 8246 and 3500 ms); it echoes the ask back, which
-  `probe-new-conversation.mjs` asserts on.
+  `probe-new-conversation.mjs` asserts on. For a `read_table` turn it does what the forced
+  `tool_choice` tells a real model to do — calls the tool with the ref the ask names, then
+  answers only from the returned cells (or repeats the refusal, never a figure) — which is
+  what `probe-595-web-table.mjs` asserts on.
+- **A page you serve yourself is not readable by read_table**: the reader
+  (`src/lib/buzzy/website.ts`, `guardedPublicFetch`) refuses private and loopback addresses
+  before it connects, and no switch lifts that for the reader (the browser and API nodes have
+  their own `*_ALLOW_PRIVATE` for tests). A probe that wants a page's cells read has to point
+  at a public copy; `scripts/probe-595-web-table.mjs --public-url <url>` exists for exactly
+  that, and without it the probe pins the honest refusal instead.
 - **A real local model**: this Mac runs Ollama at 127.0.0.1:11434 with
   `browser-use:qwen3.8-27b-q8-64k`. It is a thinking model: through the OpenAI-style API it
   returns only `reasoning` unless the request has `"reasoning_effort": "none"`, so put a small
