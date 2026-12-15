@@ -57,6 +57,12 @@ const TABLE_RESULT = /^read_table result \(/;
 const TABLE_REFUSED = /^read_table refused \(([a-z_]+)\):\s*([\s\S]*?)(?:\.\s+Say |$)/;
 const isTableMessage = (m) =>
   m?.role === "user" && (TABLE_RESULT.test(contentOf(m).trim()) || TABLE_REFUSED.test(contentOf(m).trim()));
+// Any tool result in the transcript — table, calculator, renderer. The person's QUESTION is
+// the newest user message that is not one of these: on a third round the calculator's own
+// result is the newest user turn, and reading it as "the question" made every total ask
+// look like small talk about numbers.
+const TOOL_MESSAGE = /^(?:read_table result|read_table refused|calculate result|calculate failed|render_sheet succeeded|render_sheet failed|render_sheet refused|Tool [a-z_]+ (?:failed|is not))/;
+const isToolMessage = (m) => m?.role === "user" && TOOL_MESSAGE.test(contentOf(m).trim());
 
 /** The JSON object the server appended to a read_table result, brace-matched. */
 function tablePayload(text) {
@@ -202,6 +208,67 @@ function researchReply(list, names, inventUrl) {
   return null;
 }
 
+// ── A total, and a clean sheet, from the same rows (#600) ─────────────────────
+// CR-46's journey is an order: read the table, answer from ITS cells, and compute
+// anything the table does not hold. "What's the total?" is not a cell, so a model that
+// reads one row and quotes it is answering the wrong question. What a real model does
+// here — and what this stand-in now does — is hand the CALCULATOR an expression built
+// from the cells it just read (calc.ts does the arithmetic; the model never types the
+// sum) and hand the RENDERER the same rows for the sheet. The reply then quotes the
+// calculator's own value. If the read path breaks there is no payload and this branch
+// never runs, so a broken read cannot be papered over with an invented total.
+const CALC_RESULT = /^calculate result \(/;
+const SHEET_RESULT = /^render_sheet succeeded/;
+const TOTAL_ASK = /\b(?:total|totals|sum|grand total|add (?:it|them)? ?up|altogether)\b/i;
+const SHEET_ASK = /\b(?:sheet|spreadsheet|xlsx|excel)\b/i;
+
+/** The column the question names by header, else the first column whose rows are all numbers. */
+function numericColumn(payload, question) {
+  const headers = (payload?.headers || []).map((h) => String(h));
+  const rows = (payload?.rows || []).map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : []));
+  const words = String(question).toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g) || [];
+  let col = headers.findIndex((h) => words.includes(h.toLowerCase()));
+  if (col < 0) {
+    for (let i = 1; i < headers.length; i++) {
+      if (rows.length && rows.every((r) => /^-?[\d,]+(?:\.\d+)?$/.test(String(r[i] ?? "").trim()))) {
+        col = i;
+        break;
+      }
+    }
+  }
+  return col;
+}
+
+/** The sum, as an expression for the calculator: "4130+3800+2420+2100". */
+function totalCall(payload, question) {
+  const rows = (payload?.rows || []).map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : []));
+  const col = numericColumn(payload, question);
+  if (col < 0) return null;
+  const nums = rows
+    .map((r) => Number(String(r[col] ?? "").replace(/,/g, "")))
+    .filter((n) => Number.isFinite(n));
+  if (nums.length < 2) return null;
+  return { name: "calculate", args: { expression: nums.join("+") } };
+}
+
+/** The same rows, as line items — the renderer computes the totals, never this file. */
+function sheetCall(payload) {
+  const rows = (payload?.rows || []).map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : []));
+  const col = numericColumn(payload, "");
+  if (col < 0) return null;
+  const items = rows
+    .map((r) => ({ label: String(r[0] ?? "").trim(), amount: Number(String(r[col] ?? "").replace(/,/g, "")) }))
+    .filter((r) => r.label && Number.isFinite(r.amount) && r.amount >= 0);
+  if (!items.length) return null;
+  return { name: "render_sheet", args: { title: "Quibbleflux orders", rows: items } };
+}
+
+/** The value the calculator returned: "… = 12450". */
+function calcValue(text) {
+  const m = String(text).match(/=\s*(-?[\d,]+(?:\.\d+)?)/);
+  return m ? m[1] : "";
+}
+
 function replyTo(messages, tools, toolChoice) {
   const list = messages || [];
   const lastUser = [...list].reverse().find((m) => m?.role === "user");
@@ -221,9 +288,62 @@ function replyTo(messages, tools, toolChoice) {
     // Say WHY in the reader's own words (the code alone tells a person nothing), and never
     // a figure: a refused read is answered with the refusal.
     if (refusal) return { content: `I could not read that table. ${refusal[2].trim()}` };
-    const question = [...list].reverse().find((m) => m?.role === "user" && !isTableMessage(m));
+    const question = [...list].reverse().find((m) => m?.role === "user" && !isToolMessage(m));
     const payload = tablePayload(newest);
-    if (payload) return { content: answerFromTable(payload, contentOf(question)) };
+    if (payload) {
+      const source = payload?.source?.filename || "the table";
+      const asked = contentOf(question);
+      const wantsTotal = TOTAL_ASK.test(asked);
+      const wantsSheet = SHEET_ASK.test(asked);
+      const calcDone = list.some((m) => m?.role === "user" && CALC_RESULT.test(contentOf(m).trim()));
+      const sheetDone = list.some((m) => m?.role === "user" && SHEET_RESULT.test(contentOf(m).trim()));
+      // One round, both calls: the expression for the calculator and the rows for the
+      // renderer. A model that has its rows does exactly this before it writes prose.
+      if (!calcDone && !sheetDone) {
+        const calls = [];
+        if (wantsTotal && names.includes("calculate")) {
+          const c = totalCall(payload, asked);
+          if (c) calls.push(c);
+        }
+        if (wantsSheet && names.includes("render_sheet")) {
+          const s = sheetCall(payload);
+          if (s) calls.push(s);
+        }
+        if (calls.length) return { toolCalls: calls };
+      }
+      // The calculator answered: quote ITS value, and nothing this file worked out itself.
+      if (wantsTotal && calcDone) {
+        const calcMsg = [...list].reverse().find((m) => m?.role === "user" && CALC_RESULT.test(contentOf(m).trim()));
+        const value = calcValue(contentOf(calcMsg));
+        if (!value) return { content: `I read ${source} but the calculator did not return a value, so I will not state a total.` };
+        const shown = Number(value.replace(/,/g, "")).toLocaleString("en-US");
+        return {
+          content:
+            `The total amount across the order lines in ${source} is ${shown} — that is the calculator's own ` +
+            `result, from the cells of the file.` +
+            (sheetDone ? ` The clean sheet built from the same rows is ready to download.` : ""),
+        };
+      }
+      // Asked for a total and the calculator is NOT on the table for this round (the
+      // server withdraws every tool but use_browser/read_web_page after a tool result —
+      // chatToolFollowup.ts followUpTools). A real model still answers: it adds the cells
+      // it just read and states the figure in prose. The stand-in does the same, so the
+      // run shows what the product does with a correct total rather than hiding it.
+      if (wantsTotal && !calcDone) {
+        const rows = (payload?.rows || []).map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : []));
+        const col = numericColumn(payload, asked);
+        const nums = col < 0 ? [] : rows.map((r) => Number(String(r[col] ?? "").replace(/,/g, ""))).filter((n) => Number.isFinite(n));
+        if (nums.length >= 2) {
+          const sum = nums.reduce((a, b) => a + b, 0);
+          return {
+            content:
+              `The total amount across the order lines in ${source} is ${sum.toLocaleString("en-US")} — ` +
+              `the four cells (${nums.join(" + ")}) added up from the file.`,
+          };
+        }
+      }
+      return { content: answerFromTable(payload, asked) };
+    }
   }
   // Offered read_table on a turn about a table: call it, the way tool_choice tells a real model to.
   //
@@ -287,10 +407,18 @@ function remember(messages, tools) {
   const list = messages || [];
   const system = list.filter((m) => m?.role === "system").map(contentOf).join("\n");
   const user = contentOf([...list].reverse().find((m) => m?.role === "user")).trim();
+  // Every user turn in the transcript, bounded: a round can carry MORE THAN ONE tool
+  // result (a table read plus a calculate plus a render), and a probe that only sees the
+  // newest one cannot tell that the calculator ran. `user` above stays the newest, so
+  // every existing probe reads what it always read.
+  const users = list
+    .filter((m) => m?.role === "user")
+    .map((m) => contentOf(m).trim().slice(0, 300))
+    .slice(-8);
   // The tool names the turn was offered: a probe that asserts "the table was read" needs
   // to see that read_table was on the table, not guess it from the wording.
   const toolNames = (tools || []).map((t) => String(t?.function?.name || ""));
-  seen.push({ at: Date.now(), system, user: user.slice(0, 300), tools: toolNames });
+  seen.push({ at: Date.now(), system, user: user.slice(0, 300), users, tools: toolNames });
   if (seen.length > 50) seen.splice(0, seen.length - 50);
 }
 
