@@ -126,11 +126,28 @@ already receives on every reel: the outcome.
 | A reel job creation refused with `pictures_unavailable` (HTTP 400) | the create call's own response (`src/lib/buzzy/video.ts:577`) | NOT seeded |
 | A reel job that fails with `cause: "pictures_unavailable"` | the poll/result path (`src/lib/buzzy/video.ts:634`) | NOT seeded |
 | A reel job that reaches `done` with a video file | the same result path | seeded |
-| No reel outcome recorded yet (fresh boot, or the library has never been exercised) | — | NOT seeded (**fail closed**) |
+| The store holds no reel outcome yet (the library has never been exercised) | — | allowed through once — see "the boot-time answer" below |
 
-The recorded outcome is cached (60 s read window) so the recipe listing cannot
-flip mid-request, and the guard **fails closed**: no evidence ⇒ the recipe
-stays hidden, which is exactly today's behaviour while the id is held.
+The recorded outcome is **persisted, not module-level**: the existing create/poll
+paths write it through to the same store the video jobs live in, so a boot or a
+deploy inherits the last outcome instead of starting from nothing. A recorded
+`pictures_unavailable` is the fail-closed case — the recipe hides immediately.
+
+**The boot-time answer (how the guard ever reads seeded).** A fail-closed
+"unknown" would be a deadlock once step 7 removes the static hold: the gate
+refuses the very reel whose outcome would write the record, so a fresh boot
+could never learn that the library is seeded — the recipe would stay hidden
+forever even after §2a proved the host. So "no record yet" is **allowed
+through, bounded**: it can happen only before the first reel outcome exists.
+While the static `HELD_BACK_RECIPES` hold is in place (until step 7) the hold
+refuses first and nothing changes; by the time step 7 lands — the reviewer's
+separate go-ahead, after §2a's proof — the library is seeded, so the one
+allowed-through reel succeeds, records `done`, and every request after reads
+seeded. If the library later empties, the cost is one failed reel per boot, not
+per request — and only on a boot whose first reel hits the empty library; a
+boot inherits the persisted not-seeded and hides from the start. The kit-host
+§2a proof itself never writes this record; the record is the app's own, from
+the app's own reel outcomes only.
 
 **The honest limit of this signal:** the guard learns the library emptied only
 from the next reel that tries. That one attempt still fails the way §5's
@@ -140,18 +157,19 @@ named owner, steps 1–2 of §3 can switch to it. Until then, no plan in this re
 depends on it.
 
 **Status of 2b: available today.** The signal is written by the existing
-create/poll paths, not by anything new; before the first reel outcome exists on
-a boot, the guard reads nothing and fails closed (§3) — the recipe stays held,
-which is exactly today's behaviour.
+create/poll paths, not by anything new; until the first reel outcome exists,
+the recipe passes through the static hold exactly as today, and the first
+outcome on a fresh library is the bounded allowed-through case above.
 
 ## 3. What changes in this repo to offer the recipe safely
 
-All of it lands in one PR **after** §2a passes, and it is deliberately two
-steps so that no commit ever offers a recipe that would fail.
+All of steps 1–6 land in one PR **after** §2a passes; step 7 is its own
+landing on the reviewer's separate go-ahead (above), so no commit ever offers
+a recipe that would fail.
 
 | # | Change | File + function |
 |---|---|---|
-| 1 | Add `picturesAvailable(): boolean` — reads the **last recorded reel outcome** (a module-level record written by the existing paths: a create-time 400 `pictures_unavailable`, a failed job with `cause: "pictures_unavailable"`, a `done` reel), 60 s read cache, **no HTTP call, no new kit route**; unknown ⇒ `false`. | `src/lib/buzzy/video.ts`, next to `videoConfigured()` (`:302-304`) |
+| 1 | Add `picturesAvailable(): boolean` — reads the **last recorded reel outcome** (a persisted record written through by the existing paths: a create-time 400 `pictures_unavailable`, a failed job with `cause: "pictures_unavailable"`, a `done` reel; module-cached 60 s for reads so the listing cannot flip mid-request), **no HTTP call, no new kit route**; recorded not-seeded ⇒ `false`, no record yet ⇒ allowed-through-once per §2b's boot-time answer. | `src/lib/buzzy/video.ts`, next to `videoConfigured()` (`:302-304`) |
 | 2 | Add `videoRecipeUnavailable(id)` = `videoRecipeHeldBack(id) \|\| (id === "picture-reel" && !(await picturesAvailable()))`, and `offeredVideoRecipes()` = `VIDEO_RECIPES` minus the reel when pictures are absent. | `src/lib/buzzy/video.ts`, beside `videoRecipeHeldBack()` (`:292-294`) |
 | 3 | Replace the gate at `createVideoJob` with the async predicate; keep the same `code: "recipe_unavailable"` and the same sentence. | `src/lib/buzzy/video.ts:607-620` |
 | 4 | Chat pre-pass asks the same predicate before the model turn, so the sentence is unchanged and nothing is started. | `src/lib/buzzy/server.ts:2575-2590` |
@@ -175,9 +193,10 @@ the kit refuses — after the person was shown a ~7-minute ETA (`minutes: 7`,
 has the honest one-sentence answer they should have got instantly
 (`src/lib/buzzy/video.ts:616-619`). So the guard is not a new product rule — it
 is the existing refusal, decided before the HTTP call instead of after the
-render. And it fails **closed**: with no recorded outcome the recipe is hidden
-from the start. The one case it cannot pre-empt is the first reel after the
-library empties (§2b's honest limit) — that costs one failed job, and the guard
+render. And it fails **closed on the evidence that matters**: a recorded
+`pictures_unavailable` hides the recipe immediately and the record persists
+across boots. The one case it cannot pre-empt is the first reel against an
+emptied library (§2b's honest limit) — that costs one failed job, and the guard
 hides the recipe for everyone after.
 
 ## 4. What must NOT change
