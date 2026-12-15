@@ -96,7 +96,7 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, echoRetryMessages, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
@@ -5130,12 +5130,29 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       );
       // T-16: the close-out is a real model call, so its spend lands on the turn.
       noteMainCall(closing);
-      // A closing answer that is itself a tool call (or empty) is not an answer: the
-      // person gets the plain partial sentence instead, never a crash and never a lie.
-      reply =
-        closing.toolCalls.length === 0 && closing.content.trim()
-          ? closing
-          : { ...closing, toolCalls: [], content: budgetPartialAnswer() };
+      // A closing answer that is itself a tool call (or empty) is not an answer.
+      //
+      // CR-66's loop refactor moved this check into the close-out and dropped the
+      // terminal return that used to carry it (the old "tool limit" failure), while
+      // keeping — and rewriting — the sentence that return shipped
+      // (chatToolFollowup.pendingToolError). The cost was the session: a turn that
+      // mints its own session and then produces nothing went on to be saved as an
+      // ok reply built around a placeholder, and a sessionless turn on exactly the
+      // turn with nothing to keep lost the id it minted — the one case where the
+      // caller most needs the thread to carry on. So it fails honestly here, with
+      // the last-resort sentence and the session it ran in, and nothing is stored.
+      if (closing.toolCalls.length > 0 || !closing.content.trim()) {
+        console.warn("[buzzy/tool-budget] the close-out came back without an answer");
+        return {
+          ok: false,
+          reply: "",
+          sessionId: mintedSessionId ?? undefined,
+          error: pendingToolError(closing.toolCalls, closing.content) ?? budgetPartialAnswer(),
+          code: "budget_partial",
+          context: ctx,
+        };
+      }
+      reply = closing;
     }
   } catch (err) {
     // "The model said nothing" is not a connection problem (#541). Saying so sends
