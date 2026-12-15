@@ -242,8 +242,15 @@ async function main() {
   const toolBranch = (serverSrc.match(/tc\.name === "check_paper_parties"[\s\S]{0,1600}/) ?? [""])[0];
   check("the executor never takes a paper id from the model", !/content\.(?:paper|id|paperId)|String\(content\./.test(toolBranch));
   check("an explicit ask forces the read, on a paper turn only",
-    /const paperPartiesAsk = !paperDatesAsk && asksForPaperParties\(message\)/.test(serverSrc) &&
-      /paperOnJob && paperPartiesAsk[\s\S]{0,200}check_paper_parties/.test(serverSrc));
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperParties(message) feeds it (after dates),
+    // and the check_paper_parties rule fires only when paperOnJob && paperParties.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const rule = (sel.match(/tool: "check_paper_parties"[\s\S]{0,200}/) ?? [""])[0];
+      return /paperParties: !paperDates && asksForPaperParties\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperParties/.test(rule);
+    })());
   check("a tool echo is caught, and the card is named",
     /TOOL_ECHO = \/[^\n]*check_paper_parties/.test(serverSrc) && /check_paper_parties: "Who's named"/.test(serverSrc));
 
@@ -271,7 +278,7 @@ async function main() {
   check("precedence: the clock ask and the parties ask both match this sentence",
     asksForPaperDates(both) && asksForPaperParties(both), JSON.stringify({ dates: asksForPaperDates(both), parties: asksForPaperParties(both) }));
   check("precedence: server.ts gives check_paper_dates the turn",
-    /const paperPartiesAsk = !paperDatesAsk && asksForPaperParties\(message\)/.test(serverSrc));
+    /paperParties: !paperDates && asksForPaperParties\(message\)/.test(src("src/lib/buzzy/toolSelect.ts")));
 
   // ── 11. the real query, on the real schema ─────────────────────────────
   const sql = await getSql();
