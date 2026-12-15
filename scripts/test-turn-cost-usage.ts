@@ -231,7 +231,10 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
     "§3: readAloud returns the audio call's usage alongside the boolean");
   check(/return \{ spoken: true, usage: spoken\.usage, model: spoken\.model \};/.test(pin),
     "the read-aloud's usage comes off the voice result — wired for the day the capture proves usage frames");
-  const quickInserts = count(/prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id\)/g);
+  // CR-67 (#745) adds turn_id to the MAIN row's column list so ledger rows
+  // join; the two quick paths keep the bare list. All three still carry the
+  // token/cost columns — that is the guarantee this check pins.
+  const quickInserts = count(/prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id(, turn_id)?\)/g);
   check(quickInserts === 3,
     `§3: the cloud-sync and one-mode quick paths write the token/cost columns too (found ${quickInserts} full INSERTs incl. the main row)`);
   check(/const read = surface === "voice" && !!req\.speech && voiceAvailable\(\) \? await readAloud/.test(pin),
