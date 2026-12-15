@@ -2552,6 +2552,22 @@ export const durableBoard = {
     actor = "operator",
     actorKind: LaneActorKind = "human",
   ) => {
+    // Running requires a claim: an unclaimed mission in Running breaks the
+    // claim/heartbeat model and hides work that no one owns.
+    if (column === "running") {
+      const sql = await getSql();
+      const rows = (await sql`select claimed_by from ar_missions where id = ${missionId} limit 1`) as Array<{ claimed_by: unknown }>;
+      const claimedBy = rows[0]?.claimed_by != null ? String(rows[0].claimed_by) : null;
+      if (!claimedBy) {
+        return {
+          ok: false as const,
+          status: 422,
+          error: "Cannot move to Running without a claim; claim the mission first",
+          code: "unclaimed_running",
+          data: { mission_id: missionId },
+        } as unknown as EngineResult<{ mission: ReturnType<typeof engine.missionSummary> }>;
+      }
+    }
     // P3 pre-check — a move may not create a lane violation on an enforced
     // board. Evaluated on the row this move would produce, before the engine
     // runs, so a bad agent move is a 422 instead of a board that reads dirty
