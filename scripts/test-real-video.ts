@@ -102,13 +102,23 @@ console.log("shape, length and a starting picture:");
   ok("'a 1-minute video' asks for 60 s", i?.recipe === "clip" && i.seconds === 60 && i.topic === "a sunset", i);
   const j = videoAsk("make a 2-minute vertical clip of a storm rolling in");
   ok("'2-minute clip' asks for 120 s", j?.seconds === 120 && j.aspect === "9:16", j);
-  ok("spokenLengthSeconds: '8s'", spokenLengthSeconds("an 8s clip") === 8);
+  ok("spokenLengthSeconds: '8s' is clip-only — the default rejects the bare form", spokenLengthSeconds("an 8s clip") === undefined);
+  ok("spokenLengthSeconds: '8s' with bareS (the clip lane)", spokenLengthSeconds("an 8s clip", { bareS: true }) === 8);
   ok("spokenLengthSeconds: '3-minute'", spokenLengthSeconds("a 3-minute piece") === 180);
   ok("spokenLengthSeconds: 'three minute'", spokenLengthSeconds("a three minute track") === 180);
   ok("spokenLengthSeconds: '1.5 min'", spokenLengthSeconds("make it 1.5 min") === 90);
   ok("spokenLengthSeconds: '30 seconds'", spokenLengthSeconds("about 30 seconds") === 30);
   ok("spokenLengthSeconds: none said", spokenLengthSeconds("make me a lullaby") === undefined);
   ok("spokenLengthSeconds: 'a twenty step plan' is not a length", spokenLengthSeconds("a 20 step plan") === undefined);
+  // buzzygrok's review of #788: a decade is not a duration. The music paths call
+  // this with no `bareS`, so these must stay undefined — pin them.
+  ok("spokenLengthSeconds: 'song about the 80s' is a decade, not 80 s", spokenLengthSeconds("song about the 80s") === undefined);
+  ok("spokenLengthSeconds: 'a 90s hip hop beat' is a decade, not 90 s", spokenLengthSeconds("a 90s hip hop beat") === undefined);
+  ok("spokenLengthSeconds: '80s synthwave' is a decade, not 80 s", spokenLengthSeconds("80s synthwave") === undefined);
+  // An empty scene never starts a blank clip: the server's needs_words refusal
+  // makes BeeZilla ask what it should show (server.ts, clip lane).
+  const k = videoAsk("make a 3 minute video");
+  ok("'make a 3 minute video': the length parses, the scene stays empty so BeeZilla asks", k?.recipe === "clip" && k.seconds === 180 && k.topic === "", k);
 }
 console.log("not a video, or no scene yet (DeepSeek's review):");
 for (const m of ["A video of the crash went viral.", "Video of the concert was amazing"]) {

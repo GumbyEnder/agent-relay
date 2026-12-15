@@ -394,17 +394,30 @@ const WORD_NUMBERS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
   nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
+/** The number someone says, digits or spoken: "3", "1.5", "three". */
+const SPOKEN_LENGTH_NUM =
+  "(\\d{1,3}(?:\\.\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
 /**
  * A length said in any of the ways people actually say it: "3 minutes",
  * "3-minute" (hyphenated — the old music parser missed it and fell back to 20s
  * while the reply still claimed the full length), "three minute",
- * "1.5 min", "30 seconds", "10s" (the bare "s" form clips use).
+ * "1.5 min", "30 seconds". The bare "s" form ("10s") is deliberately NOT here:
+ * "80s" is a decade far more often than it is 80 seconds — "a song about the
+ * 80s", "a 90s hip hop beat" and "80s synthwave" must fall back to the default,
+ * not run for 80 seconds (buzzygrok's review of #788). Clips opt into
+ * SPOKEN_LENGTH_BARE, where "an 8s clip" is normal and decades are not how
+ * lengths are said.
  */
-const SPOKEN_LENGTH =
-  /\b(\d{1,3}(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]*(minutes?|mins?|seconds?|secs?|s)\b/i;
-/** Seconds the person asked a piece to run for, or undefined when no length was said. */
-export function spokenLengthSeconds(text: string): number | undefined {
-  const m = SPOKEN_LENGTH.exec(String(text || ""));
+const SPOKEN_LENGTH = new RegExp(`\\b${SPOKEN_LENGTH_NUM}[\\s-]*(minutes?|mins?|seconds?|secs?)\\b`, "i");
+/** The clip form: everything above, plus "10s" — a bare unit letter with no space. */
+const SPOKEN_LENGTH_BARE = new RegExp(`\\b${SPOKEN_LENGTH_NUM}[\\s-]*(minutes?|mins?|seconds?|secs?|s)\\b`, "i");
+/**
+ * Seconds the person asked a piece to run for, or undefined when no length was
+ * said. `bareS` is for clips ("an 8s clip"); leave it off for music, where the
+ * bare form is a decade ("80s synthwave") and must not become 80 seconds.
+ */
+export function spokenLengthSeconds(text: string, opts: { bareS?: boolean } = {}): number | undefined {
+  const m = (opts.bareS ? SPOKEN_LENGTH_BARE : SPOKEN_LENGTH).exec(String(text || ""));
   if (!m) return undefined;
   const raw = m[1]!.toLowerCase();
   const n = /^\d/.test(raw) ? Number(raw) : WORD_NUMBERS[raw];
@@ -514,7 +527,9 @@ function clipAsk(m: string): VideoAskResult {
       : new RegExp(CLIP_WIDE.source, "i").test(m)
         ? "16:9"
         : undefined;
-  const spoken = spokenLengthSeconds(m);
+  // Clips say the bare form ("an 8s clip"); the decade trap lives in music, not
+  // here, so the clip lane opts into it.
+  const spoken = spokenLengthSeconds(m, { bareS: true });
   // A clip ask can name minutes ("a 1-minute video") — keep the number as asked so
   // the pre-pass can compare it against the model's real cap and say when it was cut.
   const seconds = spoken ? Math.max(1, Math.min(300, spoken)) : undefined;
@@ -531,7 +546,9 @@ function clipAsk(m: string): VideoAskResult {
 export function clipSceneFrom(message: string): string {
   let t = String(message || "").trim();
   t = t.replace(CLIP_TALL, " ").replace(CLIP_SQUARE, " ").replace(CLIP_WIDE, " ");
-  t = t.replace(new RegExp(SPOKEN_LENGTH.source, "gi"), " ");
+  // Strip the length forms the clip lane parses (SPOKEN_LENGTH_BARE): what was
+  // read as a setting must not leak into the scene.
+  t = t.replace(new RegExp(SPOKEN_LENGTH_BARE.source, "gi"), " ");
   // "turn this picture into a video (of it waving)": the picture is the start, not the scene.
   t = t.replace(/\b(?:turn|make|bring)\s+(?:this|that|it|these|my|the)\s+(?:(?:picture|image|photo|drawing|pic|painting|sketch|one)\s+)?(?:into|to life(?:\s+(?:as|in))?)\s+(?:a|an)?\s*/gi, " ");
   // "from this photo", "of this picture" (pointing at it) — never "of my photo booth".

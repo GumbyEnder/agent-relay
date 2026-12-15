@@ -2565,7 +2565,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
-    // length), "three minute", "1.5 min", "30 seconds".
+    // length), "three minute", "1.5 min", "30 seconds". No bare "s" on this
+    // path: "a song about the 80s" is a decade, not 80 seconds (buzzygrok, #788),
+    // so it falls through to the 20s default exactly as the old regex left it.
     const implied = spokenLengthSeconds(brief) ?? 20;
     const seconds = Math.min(300, Math.max(3, implied));
     // Music latency tracks the length of the piece: ~4s fixed plus ~150ms/second,
@@ -4513,11 +4515,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
             }
             if (tc.name === "generate_music") {
               const brief = String(content.prompt ?? "").trim();
-              // Length from the brief when it says one ("two-minute", "90 seconds").
-              const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
-              const implied = said
-                ? said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])
-                : 20;
+              // Length from the brief in every spoken form — the same shared
+              // parser as the pre-pass ("3-minute", "three minute", "1.5 min",
+              // "90 seconds"), so the two lanes can never disagree about how long
+              // a piece runs. No bare "s" here either: "80s" is a decade.
+              const implied = spokenLengthSeconds(brief) ?? 20;
               const seconds = Math.min(300, Math.max(3, Number(content.seconds) || implied));
               const made = await gatedMusic(userId, brief, seconds * 1000);
               if (!made.ok || !made.bytes) {
