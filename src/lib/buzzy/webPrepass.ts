@@ -183,6 +183,24 @@ export function asksTheLiveWorldThisTurn(message: string): boolean {
   );
 }
 
+/**
+ * CR-61 (#739): did this turn ask the live web, in words?
+ *
+ * One read, used twice — by `needsWebPrepass` below, and by the hard rule in
+ * toolSelect.ts ("material in hand and no web ask => no web tools"). It is the
+ * three shapes a person actually uses, and no more: a URL, a web verb
+ * ("look up", "search", "browse", "find out"), or a question about something
+ * whose value changes ("today's gold price", "the latest price"). The column
+ * and file-name exceptions belong to `asksTheLiveWorldThisTurn`, which knows
+ * "its current price" in their own spreadsheet is a header, not the market.
+ */
+export function asksForTheWeb(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  if (ASKS_THE_WEB.test(judgedText(m))) return true;
+  return asksTheLiveWorldThisTurn(m);
+}
+
 /** Did the owner ask, in words, to read a table or an item they already have? */
 export function readsOwnFileThisTurn(message: string): boolean {
   const m = String(message || "");
