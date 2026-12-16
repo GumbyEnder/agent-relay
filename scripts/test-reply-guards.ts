@@ -1509,7 +1509,7 @@ expect(
   console.log("W3: the chat renders a labelled document link as a download chip:");
   const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
   expect("talk.html defines the chip renderer", /function documentLinkChips\(/.test(talkSrc), true);
-  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(shown\.replace/.test(talkSrc), true);
+  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(bulletize\(shown\)\.replace/.test(talkSrc), true);
   const chipFn = (talkSrc.match(/function documentLinkChips\([\s\S]{0,700}/) ?? [""])[0];
   expect("a same-origin document route is chipped", /\/api\\\/buzzy\\\/documents/.test(chipFn), true);
   expect("an .ics chip downloads", /download/.test(chipFn), true);

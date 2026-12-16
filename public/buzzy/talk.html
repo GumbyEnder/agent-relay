@@ -3593,6 +3593,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       document.getElementById("chatAnnouncement").textContent = reply || "";
     }
 
+    // CR-61 (room 16871, live QA on 1b72ca93): replies arrived with literal
+    // "* " bullets. The bubble is plain text with <br> for lines, so a model
+    // that writes markdown bullets renders its markers as words. A line that
+    // STARTS with "* " or "- " (after at most a little space) is a bullet: the
+    // marker becomes the glyph. Mid-line asterisks stay untouched, and the
+    // stored text keeps its original wording for voice and the other surfaces.
+    function bulletize(text) {
+      return String(text == null ? "" : text).split("\n").map(function (line) {
+        var m = line.match(/^(\s{0,3})(?:\*|-)\s+(\S.*)$/);
+        return m ? m[1] + "\u2022 " + m[2] : line;
+      }).join("\n");
+    }
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -3622,7 +3634,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // A question's suggested answer is its button (renderChoice); the "Suggested:"
         // line stays in the stored text for voice and the other chat surfaces.
         const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
-        const escaped = documentLinkChips(shown.replace(/</g, "&lt;").replace(/\n/g, "<br>"));
+        const escaped = documentLinkChips(bulletize(shown).replace(/</g,"&lt;").replace(/\n/g,"<br>"));
         var bubble = '<div class="' + cls + '">' + escaped + "</div>";
         if (m.document && m.document.downloadUrl) {
           bubble += renderFileCard(m.document);

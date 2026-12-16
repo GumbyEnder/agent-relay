@@ -260,7 +260,17 @@ const LABELLED_LINE = /^[A-Za-z][A-Za-z0-9 &'/.-]{0,40}:\s+\S/;
 const PASTE_ASK =
   /\b(?:make|write|draft|create|build|prepare|produce|summari[sz]e|organi[sz]e|put together|turn|convert|edit|rewrite|checklist|to-?do list|action list|task list)\b/i;
 
-export function askOverPastedContent(message: string): string | null {
+/**
+ * CR-61 Bug B (room 16871, QA on 1b72ca93): the paste is detected on its own
+ * shape, never on the trailing ask. Detection used to require a make verb in a
+ * short paragraph, so "What did we decide?" over pasted notes never armed it —
+ * the URL inside the notes was read from the web and cited — and "draft" in
+ * "the Q4 report draft" counted as that make verb, which broke detection even
+ * for "Summarize". Returns the message's paragraphs when it is notes-shaped,
+ * null otherwise. The make-verb read stays in `askOverPastedContent`, which
+ * now scans only the paragraphs OUTSIDE the paste.
+ */
+function pasteParagraphsIfNotesShaped(message: string): string[] | null {
   const m = String(message || "").trim();
   if (!m) return null;
   const lines = m.split("\n");
@@ -271,46 +281,65 @@ export function askOverPastedContent(message: string): string | null {
   if (cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
   const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   if (paragraphs.length < 2) return null;
-  // The ask is short; a paragraph hundreds of characters long is blob, whatever
-  // verb it happens to contain ("make sure the order ships").
-  const asking = paragraphs.filter((p) => p.length <= 400 && PASTE_ASK.test(p));
-  if (!asking.length) return null;
-  const askText = asking.join("\n");
-  // The ask must be a minority of the words: a request with a bullet or two
-  // inside it is a make-request turn the existing tests already handle.
-  if (askText.replace(/\s+/g, " ").length >= m.replace(/\s+/g, " ").length * 0.6) return null;
-  return askText;
+  return paragraphs;
+}
+
+/**
+ * Inside a turn already judged as a paste, ANY cue line (bullet, number,
+ * heading, label) marks the paragraph as material — a messy paste is not
+ * always bulleted, and H-01's regression pins exactly that. A long blob is
+ * material whatever it looks like. What survives is short prose: the person's
+ * own words around the paste (the make-ask, a "What did we decide?", an
+ * "Also, check online whether…"), which is what a web ask is judged on.
+ */
+function isPasteParagraph(p: string): boolean {
+  const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
+  const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+  return cued >= 1 || p.replace(/\s+/g, " ").length > 400;
+}
+
+export function askOverPastedContent(message: string): string | null {
+  const m = String(message || "").trim();
+  if (!m) return null;
+  const paragraphs = pasteParagraphsIfNotesShaped(m);
+  if (!paragraphs) return null;
+  // The ask is read ONLY outside the paste (Bug B, room 16871): a make verb
+  // inside the material ("the Q4 report draft") never marks its own paragraph
+  // as the ask, and a link inside the material never reads as a web ask.
+  const own = paragraphs.filter((p) => !isPasteParagraph(p));
+  const asking = own.filter((p) => p.length <= 400 && PASTE_ASK.test(p));
+  if (asking.length) {
+    // The ask must be a minority of the words: a request with a bullet or two
+    // inside it is a make-request turn the existing tests already handle.
+    const askText = asking.join("\n");
+    if (askText.replace(/\s+/g, " ").length >= m.replace(/\s+/g, " ").length * 0.6) return null;
+    return askText;
+  }
+  // No make verb at all: the paste still arms (the material is in hand
+  // whatever the ask is), and the person's own prose — the trailing question —
+  // is the ask that every judgment reads.
+  return own.join("\n");
 }
 
 /**
  * The person's own words on a paste turn, for judging a web ask (#772 fix,
- * room 16613): `askOverPastedContent` returns only the make-verb paragraphs,
- * so an explicit "Also, check online whether…" in its own prose paragraph was
- * never read — the eval h01b (pasted-plus-look-up) came out webBarred. The
- * pasted block is the note-shaped majority (bullets, numbers, headings,
- * labelled lines) plus long blobs; H-01's lesson stands: a link or a price
- * word inside the paste never arms the web. Returns null when the message is
- * not a paste turn, so the caller reads the whole message as before.
+ * room 16613; Bug B, room 16871): every paragraph OUTSIDE the paste — the
+ * make-ask when there is one, and any other prose ("What did we decide?",
+ * an "Also, check online whether…"). The pasted block is the note-shaped
+ * majority (bullets, numbers, headings, labelled lines) plus long blobs;
+ * H-01's lesson stands: a link or a price word inside the paste never arms
+ * the web. Returns null when the message is not a paste turn, so the caller
+ * reads the whole message as before.
  */
 export function personWordsOutsidePaste(message: string): string | null {
   const m = String(message || "").trim();
   if (!m) return null;
   const pasteAsk = askOverPastedContent(m);
   if (pasteAsk == null) return null;
-  const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const own = paragraphs.filter((p) => {
-    const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
-    const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
-    // Inside a turn already judged as a paste, ANY cue line (bullet, number,
-    // heading, label) marks the paragraph as material — a messy paste is not
-    // always bulleted, and H-01's regression pins exactly that. A long blob is
-    // material whatever it looks like. What survives is short prose: the
-    // person's own words around the paste (the make-ask, an "Also, check
-    // online whether…" paragraph), which is what a web ask is judged on.
-    const isPaste = cued >= 1 || p.replace(/\s+/g, " ").length > 400;
-    return !isPaste;
-  });
-  return [pasteAsk, ...own].join("\n");
+  const own = (pasteParagraphsIfNotesShaped(m) ?? []).filter((p) => !isPasteParagraph(p));
+  const askLines = new Set(pasteAsk.split("\n"));
+  const extra = own.filter((p) => !askLines.has(p));
+  return [pasteAsk, ...extra].join("\n");
 }
 
 export function needsWebPrepass(opts: WebPrepassInput): boolean {

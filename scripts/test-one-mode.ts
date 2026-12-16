@@ -1153,7 +1153,7 @@ check(parseQuestion('{"question":"What is the deadline","suggested":"Before the 
   // The server and pages.
   const nitro = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/chat.nitro.ts"), "utf8");
   const chatJs = readFileSync(resolve(import.meta.dirname, "..", "public/buzzy/chat.js"), "utf8");
-  check(/const agentWork = !lockdown && !makerLane && handsToAgents\(message\)/.test(serverSrc), "the server asks only for work handed to agents: never in Lockdown, never for a maker lane");
+  check(/const agentWork = !lockdown && !makerLane && handsToAgents\(judgedMessage\)/.test(serverSrc), "the server asks only for work handed to agents: never in Lockdown, never for a maker lane, and judged on the ask, not the paste (CR-61 Bug A)");
   check(/budgetOptions\(tier\)/.test(serverSrc) && /questionText\(BUDGET_QUESTION, budgetSuggestion\(tier\)\)/.test(serverSrc), "the server writes the budget question with its three amounts");
   check(/memory\.remember\(BUDGET_KEY, String\(step\.budget\)\)/.test(serverSrc), "the amount is kept for the conversation");
   check(/budget: step\.kind === "go" \? step\.budget : undefined/.test(serverSrc), "the work turn gets the amount");
