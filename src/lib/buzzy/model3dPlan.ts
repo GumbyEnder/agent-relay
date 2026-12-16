@@ -23,6 +23,7 @@
  */
 import { modelPurpose, type ModelPlan } from "./models3d";
 import type { PictureLook } from "./vision";
+import type { BoardArtifactRef } from "./pictureChange";
 
 export interface PictureChoice {
   ids: number[];
@@ -365,6 +366,24 @@ export function fallbackPrompt(message: string): string {
 }
 
 /**
+ * The ask is about a video that is on the board or was pasted as a link (CR-75,
+ * room 16665 #5): "make a 3D model of the helicopter in the video", or "turn this
+ * into a 3D model" when the newest thing in play is a video. The 3D maker takes
+ * JPG/PNG/WebP pictures, never a video — so this is answered honestly with the
+ * frame-picker path, never a text-to-3D guess that spends credits on the wrong
+ * object and never a claimed model that doesn't exist.
+ */
+export function videoArtifactInPlay(message: string, artifacts: BoardArtifactRef[]): boolean {
+  const list = (artifacts || []).filter((a) => a && a.kind === "video" && a.id > 0);
+  if (!list.length) return false;
+  const m = String(message || "");
+  if (/\b(?:video|clip|footage|film|movie|reel)\b/i.test(m)) return true;
+  // "turn this into a 3d model" with the newest thing a video: "this" is that video.
+  if (/\b(?:it|this|that|this one|that one)\b/i.test(m) && list[list.length - 1]?.kind === "video") return true;
+  return false;
+}
+
+/**
  * The plan for this turn's model. `load` reads one of the person's pictures as a data URI
  * (their own user id, in the caller); `write` asks a model to write the description for
  * words. Both are passed in, so the choice is tested without a database or a model.
@@ -378,6 +397,7 @@ export async function planModel3d(input: {
   onBoard: number[];
   inChat?: number[];
   newestMade: number | null;
+  artifacts?: BoardArtifactRef[];
   boardText: string;
   load: (id: number) => Promise<string | null>;
   write?: (instruction: string, ask: string) => Promise<string | null>;
@@ -386,6 +406,14 @@ export async function planModel3d(input: {
   const pose = /\b(?:rig(?:ged|ging)?|animat(?:e|ed|ion)|a[\s-]?pose|t[\s-]?pose)\b/i.test(input.message)
     ? (/\bt[\s-]?pose\b/i.test(input.message) ? "t-pose" : "a-pose")
     : undefined;
+  // A video is in play and the words are about it: the honest answer is the frame
+  // picker, not a text-to-3D model of the words left over after "video" is ignored.
+  if (videoArtifactInPlay(input.message, input.artifacts ?? [])) {
+    return {
+      code: "video_frame_needed",
+      error: "the 3D maker can't work from a video — no frame has been picked from it yet. Grab a frame on the video card (\"Grab a frame\"), then ask from that picture",
+    };
+  }
   const choice = choosePictures(input);
   // Not plain which picture: nothing is started; the reply asks.
   if (choice && "ask" in choice) return { code: "which_picture", error: choice.question, candidates: choice.candidates.map((c) => c.name) };

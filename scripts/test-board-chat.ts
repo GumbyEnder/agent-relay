@@ -27,7 +27,7 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { cleanWhiteboard } from "../src/lib/buzzy/whiteboards";
 import { cleanBoardView } from "../src/lib/buzzy/boardView";
-import { takeBoardPictures, takeBoardSeen } from "../src/lib/buzzy/pictureChange";
+import { takeBoardPictures, takeBoardSeen, takeBoardArtifacts } from "../src/lib/buzzy/pictureChange";
 
 let pass = 0;
 let fail = 0;
@@ -115,6 +115,26 @@ ok("an area joined to it brings what is inside the area", () => {
   eq(r.items.slice().sort(), ["n", "p"]);
 });
 
+ok("every made thing it can reach is named for the server, not only pictures (CR-75, room 16665 #1)", () => {
+  // The exact defect: the 3D maker's chat was line-joined only to its skill card,
+  // and the clip two cards away was invisible — "the video" resolved to nothing
+  // and the answer asked for an upload the board already had.
+  const clip: Card = { id: "v", kind: "video", title: "NYC helicopter clip", url: "/api/buzzy/assets/8562", contentType: "video/mp4", x: 0, y: 0 };
+  const model: Card = { id: "m", kind: "model", title: "bee.glb", url: "/api/buzzy/assets/90", contentType: "model/gltf-binary", x: 0, y: 300 };
+  const r = api.chat.context("q", [clip, note, model, ask("q")], [L("v", "n"), L("n", "q"), L("m", "q")]);
+  truthy(/\[\[board-artifacts: 90:model:bee\.glb; 8562:video:NYC helicopter clip\]\]/.test(r.text), "the artifacts line, traversal order");
+  eq(r.text.match(/\[\[board-artifacts/g)?.length ?? 0, 1, "exactly one artifacts line");
+  // A picture joined in is still a picture (the pictures line) and appears as an
+  // artifact too — the kinds are told apart by name.
+  const r2 = api.chat.context("q", [photo, clip, ask("q")], [L("p", "q"), L("v", "q")]);
+  truthy(/\[\[board-pictures: 12\]\]/.test(r2.text), "the pictures line stays");
+  truthy(/12:image:Sunset over the bay; 8562:video:NYC helicopter clip/.test(r2.text), "and the artifact line names both kinds");
+  // A card with no Library address (a web link) is not an artifact.
+  const web: Card = { id: "w", kind: "api", title: "A web card", url: "https://beezilla.net/example", x: 0, y: 600 };
+  const r3 = api.chat.context("q", [web, ask("q")], [L("w", "q")]);
+  truthy(!/\[\[board-artifacts/.test(r3.text), "no artifacts line without Library files");
+});
+
 ok("another chat joined to it brings its exchanges (branching, Slashspace's way)", () => {
   const first = ask("c1", { v: 1, m: [{ q: "What colours are in it?", a: "Mostly orange and deep blue.", f: [] }] });
   const r = api.chat.context("q", [photo, first, ask("q")], [L("p", "c1"), L("c1", "q")]);
@@ -143,7 +163,9 @@ ok("its pictures are named on the top lines the server takes off (drawn from, lo
   const seen = takeBoardSeen(taken.text);
   eq(seen.seen.map((s) => s.id), [101, 102, 103, 104], "and the looked-at line");
   truthy(seen.seen.every((s) => !/[;[\]]/.test(s.label)), "labels carry no separators");
-  truthy(!/\[\[board-/.test(seen.text), "nothing of the markers is left for the model");
+  const arts = takeBoardArtifacts(seen.text);
+  eq(arts.artifacts.map((a) => a.id), [101, 102, 103, 104, 105], "the artifact line carries what the picture cap left out (cap 24, all kinds)");
+  truthy(!/\[\[board-/.test(arts.text), "nothing of the markers is left for the model");
 });
 
 ok("a picture from another website is read as a link, never sent as a Library picture", () => {

@@ -520,6 +520,33 @@ ok("a .glb is read for its texture and size, without trusting it", () => {
   eq(M.glbSummary(Buffer.from("not a glb at all, really")).ok, false, "garbage:");
 });
 
+ok("a video in play is the honest frame path, never a text-to-3D guess (CR-75, room 16665 #5)", async () => {
+  const artifacts = [
+    { id: 8557, kind: "image", label: "garden" },
+    { id: 8562, kind: "video", label: "NYC helicopter clip" },
+  ];
+  let loads = 0;
+  const base = {
+    pointed: null as number | null, attached: [] as number[], connected: [] as number[], seen: [], onBoard: [], newestMade: null,
+    boardText: "", load: async () => { loads++; return PIC; },
+  };
+  // "make a 3D model of the helicopter in the video": the clip is named as the source.
+  const r = await P.planModel3d({ ...base, message: "make a 3D model of the helicopter in the video", artifacts });
+  truthy("error" in r && r.code === "video_frame_needed", JSON.stringify(r));
+  truthy("error" in r && /can't work from a video/.test(r.error) && /Grab a frame/.test(r.error), JSON.stringify(r));
+  // "turn this into a 3d model" when the newest thing in play is a video: "this" is it.
+  const t = await P.planModel3d({ ...base, message: "turn this into a 3d model", artifacts });
+  truthy("error" in t && t.code === "video_frame_needed", JSON.stringify(t));
+  // Nothing was sent to the 3D maker and no picture loaded: no spend, no guess.
+  eq(loads, 0, "nothing loaded:");
+  // No video in play: the same words are a normal ask (a model from a picture, or words).
+  const none = await P.planModel3d({ ...base, message: "make a 3D model of the helicopter in the video", artifacts: [] });
+  truthy(!("error" in none) || none.code !== "video_frame_needed", JSON.stringify(none));
+  // And a video artifact with words that are not about it changes nothing.
+  const beside = await P.planModel3d({ ...base, message: "make a 3D model of a dragon", artifacts });
+  truthy(!("error" in beside) || beside.code !== "video_frame_needed", JSON.stringify(beside));
+});
+
 ok("wired: the turn plans the model and starts it; the poll follows the steps; the pages follow `next`", () => {
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/await planModel3d\(\{/.test(server) && /const started = plan \? await startModel\(plan, userId, \{ pictureId:/.test(server), "the turn");

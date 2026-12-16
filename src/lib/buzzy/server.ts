@@ -174,10 +174,10 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
-import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
+import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
 import { keepConversationPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
@@ -1277,7 +1277,13 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
   const continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
-  const videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
+  // first of the helicopter as seen in the video on second three") is not an order
+  // for a new clip — the image lane owns the turn. Without this the words started
+  // two clip jobs nobody asked for (assets 8567/8568).
+  const videoSourceAsk = Boolean(videoRequest) && videoSourceReference(message);
+  if (videoSourceAsk) videoRequest = null;
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
@@ -1592,7 +1598,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // Every picture on the board is named on a line of its own ([[board-seen: …]]), taken
   // off here too: BeeZilla looks at those pictures (vision.ts, below).
   const boardSeen = takeBoardSeen(board.text);
-  const boardText = boardSeen.text.trim().slice(0, BOARD_TEXT_MAX);
+  // Every artifact a card chat can reach, not only pictures (CR-75, room 16665 #1):
+  // the clip a Video maker made two cards away is named on "[[board-artifacts: …]]"
+  // and taken off here the same way, so "the video" resolves instead of nothing.
+  const boardArt = takeBoardArtifacts(boardSeen.text);
+  const boardText = boardArt.text.trim().slice(0, BOARD_TEXT_MAX);
   const boardPictureIds = board.ids;
   // Every picture on the board as they see it (in view, then off it, then named on the board's
   // summary): what "each of these" and "the wink one" mean to the animator.
@@ -1627,7 +1637,40 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   const ids = (v: unknown, max: number) => (Array.isArray(v) ? v : [])
     .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
     .slice(0, max);
-  const attachedPictureIds = ids(req.pictureIds, 4);
+  // ── The board's artifacts, and their own asset links pasted into the words ──
+  // CR-75, room 16665 #1/#2. The [[board-artifacts: …]] ids and any pasted
+  // /api/buzzy/assets/<id> links load scoped to THIS user: a foreign id simply
+  // doesn't load (ignored silently, never an error to the person, never a leak),
+  // and a made-up line can't reach anyone else's file. Images ride the picture
+  // path as if attached; everything else joins the typed artifact list the model
+  // is told about, so "the video" and "use the file at …/8562" both resolve.
+  const artifactRow = async (id: number) => {
+    try {
+      const rows = await sql<{ content_type: string | null; filename: string | null }>`
+        SELECT content_type, filename FROM buzzy_assets WHERE user_id = ${userId} AND id = ${id} LIMIT 1`;
+      return rows[0] ?? null;
+    } catch { return null; }
+  };
+  const boardArtifactRefs: BoardArtifactRef[] = [];
+  for (const a of boardArt.artifacts) {
+    const row = await artifactRow(a.id);
+    if (row) boardArtifactRefs.push({ id: a.id, kind: artifactKindOf(row.content_type, row.filename), label: a.label });
+  }
+  const pastedIds = pastedAssetIds(message);
+  const pastedArtifacts: BoardArtifactRef[] = [];
+  for (const id of pastedIds) {
+    const row = await artifactRow(id);
+    if (row) pastedArtifacts.push({ id, kind: artifactKindOf(row.content_type, row.filename), label: "" });
+  }
+  const boardArtifactList: BoardArtifactRef[] = [
+    ...boardArtifactRefs,
+    ...pastedArtifacts.filter((p) => !boardArtifactRefs.some((b) => b.id === p.id)),
+  ];
+  // A pasted picture is the subject of the sentence, so it comes first among the
+  // turn's attached pictures (the cap on spend is unchanged).
+  const pastedPictureIds = pastedArtifacts.filter((a) => a.kind === "image").map((a) => a.id);
+  const attachedPictureIds = [...pastedPictureIds, ...ids(req.pictureIds, 4)]
+    .filter((n, i, l) => l.indexOf(n) === i).slice(0, 4);
   const chatPictureIds = ids(req.chatPictureIds, 6).filter((id) => !attachedPictureIds.includes(id));
   // A picture added to this conversation stays with it (0073): reopened from History,
   // "make this photo 3D" still means that photo. The ones just added, and the ones the page
@@ -2524,7 +2567,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + picturesSection + boardViewSection +
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
@@ -2901,10 +2944,22 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     }
   }
 
+  // ── A picture asked from inside a video (CR-75, room 16665 #6) ────────────
+  // "make an image of the helicopter in the video": the frame has to come from
+  // the video card ("Grab a frame"), because nothing here can watch the clip.
+  // Nothing is free-drawn from the words over a video the product cannot see —
+  // that is how the model invented work it never did (16665 #5).
+  const videoArtifactsInPlay = boardArtifactList.filter((a) => a.kind === "video");
+  if (videoSourceAsk && videoArtifactsInPlay.length) {
+    messages[0]!.content +=
+      "\n\nThe person asked for a picture made from something inside their video. You cannot watch a video, so no picture can be drawn from it this turn. " +
+      "Say exactly that in one sentence, and tell them the video card on the board has \"Grab a frame\" — pick the moment, and the frame becomes a picture they can ask from. " +
+      "Do not describe what the video shows, and do not claim to have watched, extracted or started anything.";
+  }
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !boardFound && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3040,6 +3095,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         onBoard: earlySeen.map((p) => p.id),
         inChat: chatPictureIds,
         newestMade: newestPicture ? newestPicture.id : null,
+        artifacts: boardArtifactList,
         boardText,
         // The person's own picture, as Meshy takes it: JPG, PNG or WebP up to 20 MB.
         load: async (id) => {
@@ -3061,6 +3117,15 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         messages[0]!.content +=
           `\n\nNo 3D model was started: it isn't plain which picture to make it from, so nothing was sent and nothing was paid for. ` +
           `Ask exactly this, and nothing else about the model: ${JSON.stringify(planned.error)} Do not start, describe or promise a model.`;
+      } else if ("error" in planned && planned.code === "video_frame_needed") {
+        // The ask is about a video (CR-75, room 16665 #5): the 3D maker takes
+        // pictures, never a clip. The honest answer is the frame path — never a
+        // text-to-3D guess, never a claimed model.
+        threeDRefusal = { code: planned.code, error: planned.error };
+        req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "done", detail: "Video can't feed the 3D maker — asked for a frame" });
+        messages[0]!.content +=
+          `\n\nNo 3D model was started: ${planned.error}. Say exactly that. ` +
+          `Do not claim any model exists, was started or is on the way, and do not offer to make one from words instead.`;
       } else if ("error" in planned) {
         threeDRefusal = { code: planned.code, error: planned.error };
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: planned.error });
@@ -5416,7 +5481,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       ? `I'm making that 3D model now${model3dFrom && model3dFrom !== "their words" ? ` from ${model3dFrom.replace(/^their /, "your ")}` : ""} — it will appear right here when it's finished, usually in two to four minutes.`
       : threeDRefusal?.code === "which_picture"
         ? threeDRefusal.error
-        : `I couldn't make that 3D model: ${threeDRefusal?.error ?? "the 3D service did not start it"}.`;
+        : threeDRefusal?.code === "video_frame_needed"
+          ? threeDRefusal.error
+          : `I couldn't make that 3D model: ${threeDRefusal?.error ?? "the 3D service did not start it"}.`;
   }
 
   // A video turn's reply went through checks written for audio, pictures and 3D,
@@ -5446,6 +5513,15 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   let cleanReply = renderedImage
     ? finalReply.replace(/^\s*(?:\/api\/buzzy\/assets\/\d+|art-[\w.-]+\.png)\s*/i, "")
     : finalReply;
+  // CR-75, room 16665 #2: the model may echo the asset link the person pasted.
+  // The artifact itself is resolved and attached by the server, so the raw path
+  // never survives in the prose — the same way the leading machine token above
+  // never reaches the bubble. Only the ids this turn actually pasted.
+  for (const id of pastedIds) {
+    cleanReply = cleanReply
+      .replace(new RegExp(`(?:https?://\\S+?)?/api/buzzy/assets/${id}(?=[\\s.,;:!?)]|$)`, "gi"), "")
+      .replace(/[ \t]{2,}/g, " ");
+  }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
