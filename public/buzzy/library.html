@@ -364,7 +364,24 @@
        instead of clipping. */
     @media (max-width: 640px) {
       .fw-search-row { padding-right: 60px; }
+      /* The chip row gets the same gear-column reserve as the search row
+         (CR-73: the filter must fit 360px without overlapping the gear). */
+      .fw-chips { padding-right: 60px; }
     }
+    /* ── Library type filter (CR-73): one wrapped chip row under the search
+       pill. Wrapping, not a dropdown, so every count stays visible at 360px;
+       zero-count chips are not rendered at all (a "Board flows" chip with no
+       saved graphs is noise, not a control). ── */
+    .fw-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.8rem; }
+    .fw-chip {
+      font: inherit; font-size: 0.74rem; color: #C9C9C9;
+      background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
+      padding: 0.3rem 0.65rem; cursor: pointer;
+    }
+    .fw-chip:hover { border-color: var(--bz-yellow-dim, #6a5a10); }
+    .fw-chip .fw-chip-n { color: var(--bz-muted, #8d8d8d); font-variant-numeric: tabular-nums; margin-left: 0.3rem; }
+    .fw-chip.on { color: #0F0F0F; background: var(--bz-yellow, var(--bz-accent)); border-color: transparent; }
+    .fw-chip.on .fw-chip-n { color: #0F0F0F; }
     /* A real <label for=…>, not just an aria-*: the name survives every
        reader, and the guard test asserts it in the markup. */
     .fw-search-label { position: absolute; width: 1px; height: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
@@ -1593,6 +1610,67 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     let fwScopeNote = ""; // loadFinishedWork's scope note, reused on re-render
     let fwLoaded = false; // the async list has arrived at least once
 
+    // ── Library type filter (CR-73) ────────────────────────────────
+    // One chip row narrows the finished-work list by what an item IS. The
+    // choice is remembered (localStorage) so the Library reopens where the
+    // owner left it; a remembered type whose category is now empty (work
+    // deleted) falls back to All instead of stranding the list.
+    const FW_TYPE_KEY = "bz_fw_type_v1";
+    const FW_TYPES = [
+      { k: "all", label: "All" },
+      { k: "images", label: "Images" },
+      { k: "videos", label: "Videos" },
+      { k: "sound", label: "Sound/Music" },
+      { k: "documents", label: "Documents" },
+      { k: "spreadsheets", label: "Spreadsheets" },
+      { k: "infographics", label: "Infographics" },
+      { k: "flows", label: "Board flows" },
+      { k: "other", label: "Other" },
+    ];
+    let fwType = "all";
+    try { fwType = localStorage.getItem(FW_TYPE_KEY) || "all"; } catch (_) { /* storage blocked: All it is */ }
+
+    // One bucket per item, derived only from what the list already stores
+    // (the asset's mime kind and file name, the document's type) — no server
+    // change, no extra request. "Other" is the catch-all the chips do not
+    // name (3D models, plain uploads).
+    function fwTypeOf(i) {
+      if (i.kind === "graph") return "flows";
+      if (i.sheet) return "spreadsheets";
+      if (i.kind === "image") return "images";
+      if (i.kind === "video") return "videos";
+      if (i.kind === "audio") return "sound";
+      if (i.kind === "doc") return i.docType === "infographic" ? "infographics" : "documents";
+      return "other";
+    }
+
+    function fwTypeCounts(items) {
+      const counts = {};
+      items.forEach((i) => { const t = fwTypeOf(i); counts[t] = (counts[t] || 0) + 1; });
+      return counts;
+    }
+
+    // The chip row lives at the top of the finished-work section, right under
+    // the search pill. Zero-count chips are not rendered (CR-73: hidden with
+    // no saved graphs — and the row fits a 360px phone only if it drops them).
+    function fwChipsRow(counts, active, total) {
+      const chips = FW_TYPES.filter((t) => t.k === "all" || counts[t.k]).map((t) =>
+        "<button type=\"button\" class=\"fw-chip" + (t.k === active ? " on" : "") + "\" data-type=\"" + t.k + "\" aria-pressed=\"" + (t.k === active ? "true" : "false") + "\">" +
+          t.label + " <span class=\"fw-chip-n\">" + (t.k === "all" ? total : counts[t.k]) + "</span>" +
+        "</button>").join("");
+      return "<div class=\"fw-chips\" role=\"group\" aria-label=\"Filter your work by type\">" + chips + "</div>";
+    }
+
+    function fwBindChips(host) {
+      host.querySelectorAll(".fw-chip").forEach((b) => {
+        b.onclick = () => {
+          fwType = b.getAttribute("data-type") || "all";
+          try { localStorage.setItem(FW_TYPE_KEY, fwType); } catch (_) { /* remembering is best-effort */ }
+          renderFinished(host, fwItems, fwScopeNote);
+        };
+      });
+    }
+
     function fwQ() { return String(fwQuery || "").trim().toLowerCase(); }
 
     function fwMatches(item, q) {
@@ -1611,7 +1689,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
     }
 
-    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File" };
+    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File", graph: "Board flow" };
     // Line icons from the shared sprite (icons/bz-icons.svg), drawn in the colour of the text around them.
     function bzIco(id, px) {
       return '<svg class="bz-line-ico" viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="currentColor" ' +
@@ -1636,6 +1714,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (/^model\//.test(t) || /\.(glb|gltf|obj|stl|fbx|usdz)$/i.test(n)) return "model";
       return "file";
     }
+    // A spreadsheet asset lands as kind "file" with an office/csv mime; the
+    // Spreadsheets chip (CR-73) needs it spotted before the catch-all.
+    function fwIsSheet(contentType, name) {
+      const t = String(contentType || "");
+      if (/spreadsheetml|ms-excel|\/csv/i.test(t)) return true;
+      return /\.(xlsx|xls|csv|tsv)$/i.test(String(name || ""));
+    }
     // "spring-menu-plan.docx" -> "Spring menu plan"
     function fwReadable(file) {
       const base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
@@ -1656,7 +1741,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // companyJobs: null shows everything; a Set keeps that company's work only.
-    function fwBuild(assetsBody, docsBody, companyJobs) {
+    // graphsBody (CR-73): the owner's saved orchestration graphs — board flows
+    // are graphs, not files, so they join the same newest-first list here and
+    // get "Open in Orchestrate" on their card instead of a Download link.
+    function fwBuild(assetsBody, docsBody, graphsBody, companyJobs) {
       const items = [];
       ((docsBody && docsBody.documents) || []).forEach((d) => {
         if (!d || !d.id) return;
@@ -1685,9 +1773,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // Name the work, not the file: the conversation's title when there is one.
           title: jobTitle || fwReadable(name),
           fileName: name,
+          sheet: fwIsSheet(a.content_type, name),
           url: "/api/buzzy/assets/" + encodeURIComponent(String(a.id)),
           status: "",
           when: fwWhen(a.created_at),
+        });
+      });
+      ((graphsBody && graphsBody.graphs) || []).forEach((g) => {
+        if (!g || !g.id) return;
+        items.push({
+          key: "g:" + g.id,
+          kind: "graph",
+          graphId: String(g.id),
+          jobId: null,
+          title: String(g.title || "").trim() || "Untitled board flow",
+          nodes: g.nodes,
+          status: "",
+          when: fwWhen(g.updated_at),
         });
       });
       const kept = companyJobs
@@ -1709,6 +1811,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
         i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(i.docType === "infographic" ? "Infographic" : (fwSnippet(i.content) || "Empty document")) + "</div>" :
+        // A board flow is not a file: the tile says how many steps it has,
+        // the card's action opens the orchestration editor (see fwCard).
+        i.kind === "graph" ? "<div class=\"fw-tile fw-doc\">" + escHtml((i.nodes || 0) + (i.nodes === 1 ? " step" : " steps")) + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
       const bits = [FW_LABEL[i.kind] || "File"];
       if (i.kind === "doc" && FW_STATUS[i.status]) bits.push(FW_STATUS[i.status]);
@@ -1718,6 +1823,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         : "";
       const open = i.kind === "doc"
         ? "<button type=\"button\" class=\"secondary fw-open\" data-key=\"" + escAttr(i.key) + "\">Open</button>"
+        : i.kind === "graph"
+        // CR-73: graphs are opened in the orchestration editor, never downloaded —
+        // there is no file to hand over, and ?graph= is that page's boot param.
+        ? "<button type=\"button\" class=\"secondary fw-flow\" data-key=\"" + escAttr(i.key) + "\">Open in Orchestrate</button>"
         : "<a class=\"fw-dl\" href=\"" + src + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>";
       return "<article class=\"fw-card kind-" + i.kind + (fwFocused(i) ? " fw-focus" : "") + "\">" +
           "<div class=\"fw-preview\">" + preview + "</div>" +
@@ -1731,26 +1840,40 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function renderFinished(host, items, note) {
       fwScopeNote = note || "";
       const q = fwQ();
-      const matched = q ? items.filter((i) => fwMatches(i, q)) : items;
+      // CR-73: the type chip narrows the list alongside the query. A
+      // remembered chip whose category is now empty (work deleted) must not
+      // strand the list on nothing — fall back to All.
+      const counts = fwTypeCounts(items);
+      if (fwType !== "all" && !counts[fwType]) fwType = "all";
+      const type = fwType;
+      const inType = (i) => type === "all" || fwTypeOf(i) === type;
+      const matched = items.filter((i) => fwMatches(i, q) && inType(i));
       if (!items.length) {
         host.innerHTML = "<p class=\"muted\">Nothing finished yet. When BeeZilla makes something for you, like a document, a picture or a song, it shows up here.</p>";
         return;
       }
-      if (q && !matched.length) {
-        // Not "Nothing finished yet" — there IS work here, the query just
-        // misses it; the browser folders may still match (condition 2).
-        host.innerHTML = "<p class=\"muted\">Nothing matches \"" + escHtml(fwQuery.trim()) + "\" here. Try a different word.</p>";
+      const chips = fwChipsRow(counts, type, items.length);
+      if (!matched.length) {
+        // Both filters together judged the list empty. Keep the chips up so
+        // the owner can change either filter instead of hitting a dead end.
+        host.innerHTML = chips +
+          "<p class=\"muted\">" + (q
+            ? "Nothing matches \"" + escHtml(fwQuery.trim()) + "\" here. Try a different word."
+            : "Nothing in " + escHtml((FW_TYPES.find((t) => t.k === type) || {}).label || "this type") + " yet.") + "</p>";
+        fwBindChips(host);
         return;
       }
-      // A query lifts the 24-card cap: the list is already narrowed, and a
-      // "Show all" toggle under a search would be a second filter to reason
-      // about. No query: the cap and the toggle behave exactly as before.
-      const shown = (q || fwShowAll) ? matched : matched.slice(0, FW_FIRST);
+      // A query OR a type chip lifts the 24-card cap: the list is already
+      // narrowed, and a "Show all" toggle under a filter would be a second
+      // filter to reason about. Neither: the cap and the toggle behave as before.
+      const narrowed = !!(q || type !== "all");
+      const shown = narrowed || fwShowAll ? matched : matched.slice(0, FW_FIRST);
       host.innerHTML =
+        chips +
         (fwScopeNote ? "<p class=\"muted\">" + escHtml(fwScopeNote) + "</p>" : "") +
-        (q ? "<p class=\"muted fw-count\">" + matched.length + " of " + items.length + (matched.length === 1 ? " match" : " matches") + "</p>" : "") +
+        (narrowed ? "<p class=\"muted fw-count\">" + matched.length + " of " + (type === "all" ? items.length : counts[type]) + (matched.length === 1 ? " match" : " matches") + "</p>" : "") +
         "<div class=\"fw-grid\">" + shown.map(fwCard).join("") + "</div>" +
-        (q ? "" :
+        (narrowed ? "" :
           (matched.length > FW_FIRST
           ? "<div class=\"fw-more\"><button type=\"button\" class=\"secondary\" id=\"fwToggle\">" +
               (fwShowAll ? "Show fewer" : "Show all " + matched.length) + "</button></div>"
@@ -1760,6 +1883,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       host.querySelectorAll(".fw-keep").forEach((b) => {
         b.onclick = () => { const i = byKey[b.getAttribute("data-key")]; if (i) keepWorkingOn(i); };
       });
+      host.querySelectorAll(".fw-flow").forEach((b) => {
+        b.onclick = () => {
+          const i = byKey[b.getAttribute("data-key")];
+          if (i && i.graphId) location.href = "/buzzy/orchestrate?graph=" + encodeURIComponent(i.graphId);
+        };
+      });
+      fwBindChips(host);
       host.querySelectorAll(".fw-open").forEach((b) => {
         b.onclick = () => {
           const i = byKey[b.getAttribute("data-key")];
@@ -1783,10 +1913,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // The local-folders list, re-filterable per keystroke. Never rewrites the
-    // search row (condition 3).
+    // search row (condition 3). Its files are all markdown documents, so
+    // under any other type chip (CR-73) the section is irrelevant — hide it
+    // rather than show an empty "nothing matches" line the owner cannot act on.
     function fwRenderFolders() {
       const wrap = document.getElementById("fwFolders");
       if (!wrap) return;
+      const box = document.getElementById("fwLocalFolders");
+      const typeOk = fwType === "all" || fwType === "documents";
+      if (box) box.hidden = !typeOk;
+      if (!typeOk) return;
       const q = fwQ();
       const matched = fwFolders.filter((f) => fwMatchesFolder(f, q));
       const total = fwFolders.length;
@@ -1864,11 +2000,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       Promise.all([
         settle(fwFetchAll(get, "/api/buzzy/assets?limit=300&order=newest", "items", 300)),
         settle(fwFetchAll(get, "/api/buzzy/documents", "documents", 200)),
+        // Board flows (CR-73): the owner's saved orchestration graphs.
+        // /api/buzzy/graphs is session-scoped server-side (listGraphs(user.id));
+        // when it fails (signed out, offline) an empty flows list is correct,
+        // and the Board-flows chip stays hidden at zero count.
+        settle(get("/api/buzzy/graphs?limit=200")),
         companyJobs,
       ]).then((r) => {
         const host = document.getElementById("finishedWork");
         if (!host) return; // navigated away before the lists arrived
-        const assets = r[0], docs = r[1], jobs = r[2];
+        const assets = r[0], docs = r[1], graphs = r[2], jobs = r[3];
         if (!assets.ok && !docs.ok) {
           host.innerHTML = "<p class=\"muted\">" + (assets.e === 401 || docs.e === 401
             ? "Sign in to see what BeeZilla finished for you."
@@ -1876,7 +2017,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         const scopeLost = !!(co && !jobs);
-        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, scopeLost ? null : jobs);
+        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs);
         fwLoaded = true; // fwApplyQuery may render the list from now on
         renderFinished(host, fwItems, scopeLost ? "Showing work from all your companies." : "");
       });
