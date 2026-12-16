@@ -33,5 +33,8 @@ assert.ok(artifact.includes("if (titleLine(heading))"));
 assert.ok(artifact.includes("export function isDocumentTitleLine"));
 assert.ok(artifact.includes(".filter((s) => s.heading || s.paragraphs.length)"));
 assert.ok(artifact.includes("return renderDocument({ title, sections: shaped }, { whole: true, brand })"));
-assert.ok(route.includes("renderVersionDocx(title, text, exportBrand)"));
+// CR-9 (#347): the Talk docx export keeps the branch's table-preserving shaper
+// (documentContentFromMarkdown → renderDocument) and carries the CR-45 brand kit
+// into it, so the pin follows the call that now carries the brand.
+assert.ok(route.includes("renderDocument(shaped.content, { brand: exportBrand })"));
 assert.ok(route.includes("brandForRender(await getBrandKit(sql, user.id))"));
