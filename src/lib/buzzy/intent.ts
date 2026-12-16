@@ -645,6 +645,17 @@ function videoTopicCore(message: string, recipeRe?: RegExp): string {
 }
 
 /**
+ * A video named as the SOURCE of something else, not as the deliverable (CR-75,
+ * room 16665 #6): "make an image first of the helicopter as seen in the video on
+ * second three" says its video words inside "in/of/from the video", so the turn
+ * is an image ask about a video, never an order for a new clip — the words
+ * "make ... video" alone must not start one (that ask cost assets 8567/8568).
+ */
+export function videoSourceReference(message: string): boolean {
+  return /\b(?:in|of|from|inside|at|within)\s+(?:the|this|that|my|our|a)\s+(?:video|clip|footage|film|movie|reel)\b/i.test(String(message || ""));
+}
+
+/**
  * Is this a request to DRAW something?
  *
  * Same discipline as music: a verb of making plus an image noun in the same clause.

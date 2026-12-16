@@ -700,7 +700,10 @@ await ok("the page gives an animating turn time, and puts the GIFs on the board 
   truthy(/boardPictures,/.test(readFileSync("src/lib/buzzy/chat.nitro.ts", "utf8")), "and the chat route passes them on");
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/!renderedImage && !animateAsk && !continuingAsk && !wants3d/.test(server), "the picture maker never runs on an animating turn");
-  truthy(/const videoRequest = animateAsk \|\| continuingAsk \? null : videoAsk\(message\)/.test(server), "nor the video maker");
+  // CR-75 part 1 made the declaration `let` — a video named as the SOURCE of an image
+  // (videoSourceAsk) nulls it after; the pinned wiring is unchanged: no clip on an
+  // animating turn, and the source-named one goes to the image lane, not the video maker.
+  truthy(/let videoRequest = animateAsk \|\| continuingAsk \? null : videoAsk\(message\)/.test(server) && /if \(videoSourceAsk\) videoRequest = null;/.test(server), "nor the video maker");
   truthy(/const carriesOn = Boolean\(previous\?\.everyPicture\)/.test(server) && /if \(continuingAsk && !carriesOn\) \{ pick\.ids = \[\]/.test(server), "keep going carries on only an every-picture request");
   truthy(/const animateAsk = wantsAnimation\(message\) \|\| stageOnlyAsk;/.test(server), "\"show them inside the head\" after animations is the animator's, not the picture maker's");
   truthy(/if \(animateAsk \|\| continuingAsk \|\| ownOutputs\.has\(lookPicks\[i\]!\.id\)\) lookPicks\.splice\(i, 1\);/.test(server), "no general looks on an animating turn, nor at BeeZilla's own GIFs");
