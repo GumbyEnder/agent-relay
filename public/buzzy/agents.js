@@ -702,9 +702,9 @@
     var s = px || 14;
     var w = el("span", "bzap-shape", { "aria-hidden": "true" });
     var d = kind === "circle" ? '<circle cx="12" cy="12" r="8.5"/>'
-      : kind === "square" ? '<rect x="4" y="4" width="16" height="16" rx="3.5"/>'
-      : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="round"/>'
-      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="round"/>';
+      : kind === "square" ? '<rect x="4" y="4" width="16" height="16"/>'
+      : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="miter"/>'
+      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="miter"/>';
     w.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '">' + d + "</svg>";
     w.style.setProperty("--bc", color);
     return w;

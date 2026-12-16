@@ -28,9 +28,9 @@
     check: '<path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
     // Stakes are "care bars" (1-3), so they never borrow the brain's shapes
     // (circle, square, triangle, hexagon mean knowledge/systems/assets/brain).
-    bars1: '<rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="11" y="2.5" width="3" height="11.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>',
-    bars2: '<rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" rx="1" fill="currentColor"/><rect x="11" y="2.5" width="3" height="11.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>',
-    bars3: '<rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" rx="1" fill="currentColor"/><rect x="11" y="2.5" width="3" height="11.5" rx="1" fill="currentColor"/>',
+    bars1: '<rect x="2" y="9" width="3" height="5" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="11" y="2.5" width="3" height="11.5" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+    bars2: '<rect x="2" y="9" width="3" height="5" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" fill="currentColor"/><rect x="11" y="2.5" width="3" height="11.5" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+    bars3: '<rect x="2" y="9" width="3" height="5" fill="currentColor"/><rect x="6.5" y="6" width="3" height="8" fill="currentColor"/><rect x="11" y="2.5" width="3" height="11.5" fill="currentColor"/>',
     undo: '<path d="M5 5H10a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.5 2.5 3.5 5l3 2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     stop: '<path d="M5.3 1.5h5.4l3.8 3.8v5.4l-3.8 3.8H5.3l-3.8-3.8V5.3z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 4.8v3.6M8 10.9v.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   };

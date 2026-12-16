@@ -295,7 +295,7 @@ export async function sendVerificationMail(opts: {
     <div style="font-family:system-ui,sans-serif;line-height:1.5;max-width:32rem">
       <p>Hi ${escapeHtml(name)},</p>
       <p>Thanks for registering with <strong>${brand}</strong>.</p>
-      <p><a href="${escapeAttr(opts.url)}" style="display:inline-block;padding:0.6rem 1rem;background:#111;color:#fff;text-decoration:none;border-radius:6px">Verify email</a></p>
+      <p><a href="${escapeAttr(opts.url)}" style="display:inline-block;padding:0.6rem 1rem;background:#111;color:#fff;text-decoration:none">Verify email</a></p>
       <p style="color:#666;font-size:0.9rem">Or paste this URL:<br/><code>${escapeHtml(opts.url)}</code></p>
       <p style="color:#666;font-size:0.85rem">Link expires in about one hour. If you did not sign up, ignore this email.</p>
     </div>
@@ -329,7 +329,7 @@ export async function sendMagicLinkMail(opts: {
     <div style="font-family:system-ui,sans-serif;line-height:1.5;max-width:32rem">
       <p>Hi ${escapeHtml(name)},</p>
       <p>Click below to sign in to <strong>${brand}</strong>:</p>
-      <p><a href="${escapeAttr(opts.url)}" style="display:inline-block;padding:0.6rem 1rem;background:#111;color:#fff;text-decoration:none;border-radius:6px">Sign in</a></p>
+      <p><a href="${escapeAttr(opts.url)}" style="display:inline-block;padding:0.6rem 1rem;background:#111;color:#fff;text-decoration:none">Sign in</a></p>
       <p style="color:#666;font-size:0.9rem">Or paste this URL:<br/><code>${escapeHtml(opts.url)}</code></p>
       <p style="color:#666;font-size:0.85rem">This link expires in 15 minutes and can be used once. If you didn't request it, ignore this email.</p>
     </div>

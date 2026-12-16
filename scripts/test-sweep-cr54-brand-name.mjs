@@ -43,7 +43,8 @@ const cases = [
   ["bee zilla", "BeeZilla"],
   ["Bee-Zilla", "BeeZilla"],
   ["BeeZilla", "BeeZilla"],
-  ["beezilla.net", "BeeZilla.net"],
+  // Domain spelling is lowercase, distinct from the spoken product name.
+  ["beezilla.net", "beezilla.net"],
 ];
 for (const [input, want] of cases) {
   const got = brandName(input);

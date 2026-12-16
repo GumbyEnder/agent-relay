@@ -122,9 +122,9 @@
     var s = px || 14;
     var w = el("span", "bzb-shape", { "aria-hidden": "true" });
     var d = kind === "circle" ? '<circle cx="12" cy="12" r="8.5"/>'
-      : kind === "square" ? '<rect x="4" y="4" width="16" height="16" rx="3.5"/>'
-      : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="round"/>'
-      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="round"/>'; // regular: 18.8 tall, so 2 x 9.4 x sqrt(3)/2 = 16.281 wide
+      : kind === "square" ? '<rect x="4" y="4" width="16" height="16"/>'
+      : kind === "triangle" ? '<path d="M12 3.6l9 16H3z" stroke-linejoin="miter"/>'
+      : '<path d="M12 2.6L20.141 7.3V16.7L12 21.4L3.859 16.7V7.3Z" stroke-linejoin="miter"/>'; // regular: 18.8 tall, so 2 x 9.4 x sqrt(3)/2 = 16.281 wide
     w.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '">' + d + "</svg>";
     w.style.setProperty("--bc", color);
     return w;
@@ -136,9 +136,9 @@
   var FOLDER_PATH = "M2 4.5h7.5l2 2H22v13H2z";
   function folderShape(kind) {
     return kind === "circle" ? '<circle class="bzb-fi-shape" cx="12" cy="13" r="3.9"/>'
-      : kind === "square" ? '<rect class="bzb-fi-shape" x="8.5" y="9.5" width="7" height="7" rx="1.2"/>'
-      : kind === "triangle" ? '<path class="bzb-fi-shape" d="M12 8.2L16.157 15.4H7.843Z" stroke-linejoin="round"/>'
-      : '<path class="bzb-fi-shape" d="M12 8.8L15.637 10.9V15.1L12 17.2L8.363 15.1V10.9Z" stroke-linejoin="round"/>';
+      : kind === "square" ? '<rect class="bzb-fi-shape" x="8.5" y="9.5" width="7" height="7"/>'
+      : kind === "triangle" ? '<path class="bzb-fi-shape" d="M12 8.2L16.157 15.4H7.843Z" stroke-linejoin="miter"/>'
+      : '<path class="bzb-fi-shape" d="M12 8.8L15.637 10.9V15.1L12 17.2L8.363 15.1V10.9Z" stroke-linejoin="miter"/>';
   }
   function shapeFor(path, px) { var b = branchOf(path); return shape(b.shape, b.color, px); }
   function api(method, path, body) {
