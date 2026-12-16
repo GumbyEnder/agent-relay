@@ -91,7 +91,10 @@ export function memoryContextBlock(entries: CustomerMemoryEntry[]): string {
     return `- ${e.kind}: ${e.title}${money} — approved ${e.approvedAt.slice(0, 10)}`;
   });
   return (
-    "\n\nPAST WORK FOR THIS CUSTOMER (approved jobs on file — use, don't re-ask):\n" +
+    // E2E (room 16624): an unrelated past job leaked into a music reply
+    // ("track for Rex" when Rex was never asked for). "Use" meant "don't re-ask",
+    // not "mention" — so it now says so.
+    "\n\nPAST WORK FOR THIS CUSTOMER (approved jobs on file — background only, so you don't re-ask what's known; never bring one up unless their message is about that work):\n" +
     lines.join("\n")
   );
 }

@@ -118,9 +118,14 @@ check(
 );
 
 // ── 3. sessionId on every return after the mint ────────────────────────────
+// CR-65 (#743) added three early returns after the mint on the same turn — the
+// aborted turn, a transport failure that outlived the retry budget, and a 4xx the
+// provider refused. All three are the turn that minted, so all three must carry the
+// id and do; nothing in the merged loop drops one. The count is 10 because the turn
+// grew three honest exits, not because the pin was loosened.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 7,
-  "all 7 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 10,
+  "all 10 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

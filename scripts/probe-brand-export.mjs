@@ -58,8 +58,15 @@ const model = createServer((req, res) => {
       body = {};
     }
     const messages = body.messages || [];
+    // CR-64 (#742): tool results go back as role "tool" messages (the folded
+    // person-role shape still arrives as "user" when a provider refuses the
+    // tool role). Accept both — a result-only-user check loops render_document
+    // to the round cap.
     const sawResult = messages.some(
-      (m) => m && m.role === "user" && /render_document succeeded/i.test(String(m.content || "")),
+      (m) =>
+        m &&
+        (m.role === "user" || m.role === "tool") &&
+        /render_document succeeded/i.test(String(m.content || "")),
     );
     const lastUser = [...messages].reverse().find((m) => m && m.role === "user");
     const ask = String(typeof lastUser?.content === "string" ? lastUser.content : "").toLowerCase();

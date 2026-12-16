@@ -38,6 +38,7 @@ import {
 } from "../src/lib/buzzy/dataSheet";
 import { renderSheet } from "../src/lib/buzzy/artifact";
 import { parseTableBytes, readTable } from "../src/lib/buzzy/tableRead";
+import { followUpTools, keepSheetTools } from "../src/lib/buzzy/chatToolFollowup";
 import { getSql } from "../src/lib/db";
 
 let failures = 0;
@@ -291,6 +292,36 @@ async function main() {
     "…so another account's figures cannot ride the turn",
     mixed.text.includes("842") && !mixed.text.includes("77,777") && mixed.stripped.includes("77,777"),
     mixed.text,
+  );
+
+  // ── The tool surface across the journey's rounds (review 16728) ──────────
+  // The journey is read → compute → deliver. The renderer must survive a round
+  // that did NOT read anything: gating on the current round alone withdrew it one
+  // round early, so a sheet built from "the same rows" could never be built.
+  check("keepSheetTools: off outside the data-sheet journey", keepSheetTools(false, false, ["read_table"]) === false);
+  check("keepSheetTools: turns on the round that reads the table", keepSheetTools(true, false, ["read_table"]) === true);
+  check("keepSheetTools: STAYS on through a calculate-only round", keepSheetTools(true, true, ["calculate"]) === true);
+  check("keepSheetTools: never read, never on", keepSheetTools(true, false, ["calculate"]) === false);
+
+  const broad = [
+    { function: { name: "web_search" } },
+    { function: { name: "read_web_page" } },
+    { function: { name: "read_table" } },
+    { function: { name: "calculate" } },
+    { function: { name: "render_sheet" } },
+    { function: { name: "render_document" } },
+  ];
+  const afterRead = followUpTools(broad, false, ["read_table"], false, ["calculate", "render_sheet"]).map((t) => String(t.function?.name ?? ""));
+  check(
+    "the round after a read still offers the calculator and the sheet, and nothing that touches the web",
+    afterRead.includes("calculate") && afterRead.includes("render_sheet") && !afterRead.includes("web_search") && !afterRead.includes("read_web_page") && !afterRead.includes("render_document"),
+    afterRead.join(","),
+  );
+  const afterCalc = followUpTools(broad, false, ["calculate"], false, ["calculate", "render_sheet"]).map((t) => String(t.function?.name ?? ""));
+  check(
+    "…and the round after a calculate-only round still offers the renderer",
+    afterCalc.includes("render_sheet") && !afterCalc.includes("web_search"),
+    afterCalc.join(","),
   );
 
   console.log(failures === 0 ? "\ndata-sheet: all checks passed" : `\ndata-sheet: ${failures} failed`);

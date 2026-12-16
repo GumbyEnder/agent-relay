@@ -21,7 +21,8 @@
  */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { videoAsk, isVideoRequest } from "../src/lib/buzzy/intent";
+import { videoAsk, isVideoRequest, spokenLengthSeconds } from "../src/lib/buzzy/intent";
+import { stripEmbedTags } from "../src/lib/buzzy/sanitizer";
 import {
   clipBody,
   clipConfigured,
@@ -70,6 +71,9 @@ for (const [m, scene] of [
   ["make a video about squirrels", "squirrels"],
   ["make a funny video of my cat", "my cat, funny"],
   ["create a cartoon video of a dragon flying over a castle", "a dragon flying over a castle, cartoon"],
+  // #784: the style word modifies the SUBJECT here, so it stays inline — the check is
+  // that the app never strips it on the way to the prompt.
+  ["Make a short video of a cartoon bee flying over a field of sunflowers", "a cartoon bee flying over a field of sunflowers"],
   ["video of a fox in the snow, please", "a fox in the snow"],
   ["a squirrel running up a tree — make it a video", "squirrel running up a tree"],
 ] as const) {
@@ -94,6 +98,30 @@ console.log("shape, length and a starting picture:");
   ok("'make a video' alone: a clip with nothing to show yet (BeeZilla asks)", g?.recipe === "clip" && g.topic === "", g);
   const h = videoAsk("make a video of a wide river");
   ok("'a wide river' keeps its width (not a shape)", h?.topic === "a wide river" && h.aspect === undefined, h);
+  // E2E (room 16624): "a 1-minute video" produced an 8-second clip with no notice
+  // — minutes were never parsed. The parse must carry the ASKED length so the
+  // pre-pass can compare it against the cap and say when it was cut.
+  const i = videoAsk("make a 1-minute video of a sunset");
+  ok("'a 1-minute video' asks for 60 s", i?.recipe === "clip" && i.seconds === 60 && i.topic === "a sunset", i);
+  const j = videoAsk("make a 2-minute vertical clip of a storm rolling in");
+  ok("'2-minute clip' asks for 120 s", j?.seconds === 120 && j.aspect === "9:16", j);
+  ok("spokenLengthSeconds: '8s' is clip-only — the default rejects the bare form", spokenLengthSeconds("an 8s clip") === undefined);
+  ok("spokenLengthSeconds: '8s' with bareS (the clip lane)", spokenLengthSeconds("an 8s clip", { bareS: true }) === 8);
+  ok("spokenLengthSeconds: '3-minute'", spokenLengthSeconds("a 3-minute piece") === 180);
+  ok("spokenLengthSeconds: 'three minute'", spokenLengthSeconds("a three minute track") === 180);
+  ok("spokenLengthSeconds: '1.5 min'", spokenLengthSeconds("make it 1.5 min") === 90);
+  ok("spokenLengthSeconds: '30 seconds'", spokenLengthSeconds("about 30 seconds") === 30);
+  ok("spokenLengthSeconds: none said", spokenLengthSeconds("make me a lullaby") === undefined);
+  ok("spokenLengthSeconds: 'a twenty step plan' is not a length", spokenLengthSeconds("a 20 step plan") === undefined);
+  // buzzygrok's review of #788: a decade is not a duration. The music paths call
+  // this with no `bareS`, so these must stay undefined — pin them.
+  ok("spokenLengthSeconds: 'song about the 80s' is a decade, not 80 s", spokenLengthSeconds("song about the 80s") === undefined);
+  ok("spokenLengthSeconds: 'a 90s hip hop beat' is a decade, not 90 s", spokenLengthSeconds("a 90s hip hop beat") === undefined);
+  ok("spokenLengthSeconds: '80s synthwave' is a decade, not 80 s", spokenLengthSeconds("80s synthwave") === undefined);
+  // An empty scene never starts a blank clip: the server's needs_words refusal
+  // makes BeeZilla ask what it should show (server.ts, clip lane).
+  const k = videoAsk("make a 3 minute video");
+  ok("'make a 3 minute video': the length parses, the scene stays empty so BeeZilla asks", k?.recipe === "clip" && k.seconds === 180 && k.topic === "", k);
 }
 console.log("not a video, or no scene yet (DeepSeek's review):");
 for (const m of ["A video of the crash went viral.", "Video of the concert was amazing"]) {
@@ -137,14 +165,56 @@ for (const m of ["how do I make a video of my cat?", "what is a good video camer
 // ── 2. The prompt ──────────────────────────────────────────────────────────
 console.log("the prompt the video model gets:");
 {
+  const TAIL = "Natural movement and natural sound. No on-screen text, captions, titles, logos or voice-over.";
+  const LEAD = "Style: cartoon — draw every frame as cartoon artwork. No photographic realism, no real-camera footage. ";
+
+  // Pinned as ONE full string (review 16725): a piecemeal assertion cannot see the
+  // order of the clauses, and the order is the whole point.
   const p = clipPrompt("a squirrel running up a tree");
-  ok("leads with the person's words", p.startsWith("a squirrel running up a tree."), p);
-  ok("filmed, not drawn", /Realistic video footage/.test(p), p);
-  ok("no text, captions or voice-over (the owner's 'speak clearly')", /No on-screen text, captions, titles, logos or voice-over/.test(p), p);
+  ok(
+    "squirrel — words first, then filmed, then the tail, byte for byte",
+    p === `a squirrel running up a tree. Realistic video footage, as if filmed with a real camera. ${TAIL}`,
+    p,
+  );
+  ok("leads with the person's words when nothing is styled", p.startsWith("a squirrel running up a tree."), p);
+  ok("no text, captions or voice-over (the owner's 'speak clearly')", p.includes("No on-screen text, captions, titles, logos or voice-over"), p);
+
+  // #784: a named illustration style is an INSTRUCTION, and the person's words are not moved.
   const cartoon = clipPrompt("a dragon flying over a castle, cartoon");
+  ok(
+    "dragon — the style leads as an instruction, the words are untouched",
+    cartoon === `${LEAD}a dragon flying over a castle, cartoon. ${TAIL}`,
+    cartoon,
+  );
   ok("a look they named is kept (no 'realistic')", !/Realistic/.test(cartoon), cartoon);
+
+  const bee = videoAsk("Make a short video of a cartoon bee flying over a field of sunflowers");
+  const beePrompt = clipPrompt(String(bee?.topic ?? ""));
+  ok(
+    "bee — the live failure (#784): a cartoon bee, described as a cartoon and not filmed",
+    beePrompt === `${LEAD}a cartoon bee flying over a field of sunflowers. ${TAIL}`,
+    beePrompt,
+  );
+
+  // The 3D / puppeted looks keep the older behaviour on purpose: drop the realistic
+  // line, add nothing. "Draw every frame" is wrong for a rendered or stop-motion clip.
+  for (const scene of ["a lego bee on a windowsill", "a claymation fox in the snow", "a 3d render of a chair", "a pixar-style robot"]) {
+    const got = clipPrompt(scene);
+    ok(`${JSON.stringify(scene)} — no drawn-artwork instruction, and no 'realistic' either`, !got.includes("Style:") && !/Realistic/.test(got) && got === `${scene}. ${TAIL}`, got);
+  }
+
   const pic = clipPrompt("it waving", { fromPicture: true });
-  ok("from a picture: bring it to life, keep its look", /^Bring this picture to life: it waving\./.test(pic) && /Keep the picture's own look/.test(pic), pic);
+  ok(
+    "from a picture: byte-identical (review 16725 — this return must not move)",
+    pic === `Bring this picture to life: it waving. Keep the picture's own look, colours and subjects. ${TAIL}`,
+    pic,
+  );
+  const picStyled = clipPrompt("a cartoon bee waving", { fromPicture: true });
+  ok(
+    "from a picture: the style lead does NOT apply to the picture path",
+    picStyled === `Bring this picture to life: a cartoon bee waving. Keep the picture's own look, colours and subjects. ${TAIL}`,
+    picStyled,
+  );
   const bare = clipPrompt("", { fromPicture: true });
   ok("from a picture with no words: gentle natural movement", /gentle, natural movement/.test(bare), bare);
 }
@@ -367,6 +437,16 @@ console.log("");
 if (failures) {
   console.error(`${failures} failure(s)`);
   process.exit(1);
+}
+console.log("raw embed tags never reach the owner (room 16624):");
+{
+  const in0 = "Your track is ready.\n<audio src=\"/api/buzzy/assets/1.mp3\" controls></audio>\nEnjoy!";
+  const out0 = stripEmbedTags(in0);
+  ok("an <audio> tag is stripped, the words stay", !/audio/i.test(out0) && out0.includes("Your track is ready.") && out0.includes("Enjoy!"), out0);
+  const out1 = stripEmbedTags("Here it comes: <video src=\"x.mp4\" controls></video> — done soon.");
+  ok("a <video> tag is stripped", !/video/i.test(out1) && out1.includes("done soon"), out1);
+  const plain = "A 3-minute piece with no tags at all.";
+  ok("plain text is byte-identical", stripEmbedTags(plain) === plain);
 }
 console.log("all real-video tests passed");
 process.exit(0);
