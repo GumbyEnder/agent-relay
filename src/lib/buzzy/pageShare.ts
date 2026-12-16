@@ -330,6 +330,8 @@ function when(v: string): string {
   return isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
 
+// Square corners throughout, like the app (owner, 2026-12-16: "Make sure nothing has rounded
+// edges in the whole UI from end to end").
 const STYLE = `
 :root{color-scheme:dark light;--bg:#0E0E0E;--panel:#151515;--line:#262626;--text:#F2F2F2;--muted:#A3A3A3;--accent:#FFC107;--me:#1E1E1E}
 @media (prefers-color-scheme:light){:root{--bg:#FAFAF7;--panel:#FFFFFF;--line:#E2E2DC;--text:#1A1A1A;--muted:#5C5C5C;--accent:#8A6D00;--me:#F1F1EA}}
@@ -337,21 +339,21 @@ const STYLE = `
 body{background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
 .top{max-width:820px;margin:0 auto;padding:1.1rem 16px 0;display:flex;align-items:center;justify-content:space-between;gap:1rem;color:var(--muted);font-size:.85rem}
 .brand{display:inline-flex;align-items:center;gap:.45rem;color:var(--text);font-weight:700;text-decoration:none}
-.dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--accent)}
-.badge{border:1px solid var(--line);border-radius:999px;padding:.15rem .65rem;color:var(--accent);font-weight:600}
+.dot{width:.7rem;height:.7rem;background:var(--accent)}
+.badge{border:1px solid var(--line);padding:.15rem .65rem;color:var(--accent);font-weight:600}
 main{max-width:820px;margin:0 auto;padding:1rem 16px 3rem}
 h1{margin:.4rem 0 .2rem;font-size:1.8rem;line-height:1.2}
 h2{margin:2rem 0 .6rem;font-size:1rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .meta{margin:0 0 1rem;color:var(--muted);font-size:.9rem}
 .cards{list-style:none;margin:0;padding:0;display:grid;gap:.7rem}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem}
+.card{background:var(--panel);border:1px solid var(--line);padding:.8rem 1rem}
 .kind{display:inline-block;margin:0 0 .25rem;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700}
 .card h3{margin:0 0 .2rem;font-size:1.05rem}
 .card p{margin:.3rem 0 0;white-space:pre-wrap}
 .card a{color:var(--accent)}
 .to{margin:.5rem 0 0;font-size:.85rem;color:var(--muted)}
 .chat{display:grid;gap:.6rem}
-.msg{border:1px solid var(--line);border-radius:12px;padding:.6rem .9rem;background:var(--panel)}
+.msg{border:1px solid var(--line);padding:.6rem .9rem;background:var(--panel)}
 .msg.me{background:var(--me)}
 .who{margin:0 0 .15rem;font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700}
 .msg p{margin:0;white-space:pre-wrap}

@@ -159,9 +159,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   check("the box stops at its limit (38% of the window) and scrolls", long.input.h <= long.maxPx + 32 && long.scrolls, `${long.input.h} vs max ${long.maxPx}`);
   check("the limit is about 38% of the window", near(long.maxPx, Math.min(Math.max(long.innerHeight * 0.38, 144), 320), 1.5), `${long.maxPx} for a ${long.innerHeight}px window`);
   check("the whole bar fits in the window", long.bar.b < long.innerHeight, `bar bottom ${long.bar.b}`);
-  check("the bar becomes a rounded box, not a pill that cuts into the words", await page.evaluate(() => {
+  // Nothing in BeeZilla is rounded (owner, 2026-12-16), so the grown bar is a square-cornered box.
+  check("the bar becomes a square-cornered box, not a pill that cuts into the words", await page.evaluate(() => {
     const r = parseFloat(getComputedStyle(document.getElementById("talkBar")).borderTopLeftRadius);
-    return r > 0 && r < 60;
+    return r === 0;
   }));
 
   // a huge paste: the same
@@ -197,7 +198,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   // leaves the bar a row of its own), on a row of their own under the bar. Never adrift in the middle.
   const levelOrBelow = (b) => b && (b.y < dock.btn.y + 24 || b.y >= dock.bar.b - 2);
   check("on the board the title and the buttons stay level with the first line, or sit on their own row under the bar", levelOrBelow(dock.title) && levelOrBelow(dock.tools), JSON.stringify([dock.title, dock.tools, dock.bar]));
-  check("on the board the bar is a rounded box too", await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("talkBar")).borderTopLeftRadius) < 60));
+  check("on the board the bar is a square-cornered box too", await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("talkBar")).borderTopLeftRadius) === 0));
   await paste(page, "");
   const dockClear = await geometry(page);
   check("on the board, clearing it puts the one-line bar back", !dockClear.grown && near(dockClear.btn.h, dock.btn.h) && dockClear.field.h < 60, `${dockClear.field.h}`);
