@@ -198,6 +198,17 @@ test("numbers said as words, a named link, no transcript or no finish reason is 
   const titledRead = fixture(titled, () => ({ transcript: "Open the quarterly plan and the regional notes before Friday." }));
   assert.equal((await titledRead.read()).spoken, true);
   assert.equal(titledRead.requested.length, 1);
+  // CommonMark also allows a (title) in brackets and a <destination with spaces>.
+  const labelOnly = "Please open the annual report and read it before Friday morning.";
+  for (const target of [
+    "/buzzy/library/annual-report-for-every-regional-office-and-branch-in-2026 " +
+      "(Annual report for every regional office and branch this year)",
+    "</buzzy/library/annual report for every regional office and branch in 2026 " +
+      "and the year before, with the full budget tables, staff plans and site notes>",
+  ]) {
+    const reply = `Please open [the annual report](${target}) and read it before Friday morning.`;
+    assert.equal((await fixture(reply, () => ({ transcript: labelOnly })).read()).spoken, true, target.slice(0, 1));
+  }
   // A transcript may write spelled-out numbers as digits.
   const spelled = "one hundred and twenty-three, four hundred and fifty-six, seven hundred and eighty-nine, " +
     "three hundred and twenty-one.";

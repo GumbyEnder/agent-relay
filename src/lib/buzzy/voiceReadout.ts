@@ -50,13 +50,14 @@ export interface Readout {
 // the turn: the model summarised or stopped. A transcript may write a spoken
 // number as digits ("one hundred and twenty-three" -> 123, 三 -> 3), so each
 // digit it writes counts as a short word (4). Web addresses and Markdown link
-// targets (with a title or one level of brackets) count on neither side, since
-// a voice may say "the link"; they are blanked across the whole reply before
+// targets count on neither side, since a voice may say "the link": a target in
+// <angle brackets> or bare (one level of brackets inside), with an optional
+// "title", 'title' or (title). They are blanked across the whole reply before
 // it is split, so an address cut between two parts is still left out. A part
 // too short to judge, or no transcript at all, is judged by its audio alone.
 // It is a guard against a summary, not a proof of every word.
 const NOT_SPOKEN =
-  /\bhttps?:\/\/\S+|\bwww\.\S+|\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*"|\s+'[^']*')?\)/giu;
+  /\bhttps?:\/\/\S+|\bwww\.\S+|\]\((?:<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"]*"|\s+'[^']*'|\s+\([^()]*\))?\)/giu;
 const MIN_TO_JUDGE = 40;
 const DIGIT_AS_WORD = 4;
 const blankUnspoken = (s: string) => s.replace(NOT_SPOKEN, m => " ".repeat(m.length));
