@@ -11,9 +11,8 @@
  *
  * No new provider and no new key: it rides BZ_CHAT_BASE_URL / BZ_CHAT_KEY.
  *
- * The prompt carries a tiny glossary because the product name is the one word
- * the model gets wrong ("Bezilla"). Keep corrections additive and short; a long
- * prompt slows transcription down.
+ * Correct the product name after transcription, never in the prompt: see
+ * ASR_SYSTEM and brandFix below.
  */
 
 const env = (key: string): string => {
@@ -67,12 +66,16 @@ const ASR_SYSTEM =
 const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 
 /**
- * "Beezilla" / "bee zilla" / "Bee-Zilla" / "bezilla" → the product's spelling.
- * The one-e spelling is what the live model actually returned on a QA clip
- * (2026-11-10), so the prefix is optional and a single "l" is accepted.
+ * Correct ASR text only, after silence filtering. Keep in sync with Talk's
+ * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
+ * heard "Bezella" and clipped "Beezill", and consume only an explicit .net or
+ * spoken "dot net". Never retarget another host, email or longer word.
  */
 const brandFix = (text: string) =>
-  text.replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a\b/gi, "BeeZilla");
+  text.replace(
+    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+    (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
+  );
 
 /**
  * Squashed form of a term: letters and digits only, lowercase. This is what
