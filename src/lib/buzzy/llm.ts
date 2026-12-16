@@ -226,8 +226,11 @@ export function providerWords(err: unknown): string {
 
 /** An Error for a refused request that keeps up to 4,000 characters of the provider's body. */
 export function requestFailed(lane: string, status: number, text: string, shown = 500): Error {
-  const e = new Error(`${lane} request failed (${status}): ${text.slice(0, shown)}`) as Error & { body?: string };
+  const e = new Error(`${lane} request failed (${status}): ${text.slice(0, shown)}`) as Error & { body?: string; status?: number };
   e.body = text.slice(0, 4000);
+  // CR-65 (#743): the retry rule reads the status — a 429 or a 5xx is worth
+  // another attempt (and another model), any other 4xx is not.
+  e.status = status;
   return e;
 }
 
@@ -505,6 +508,80 @@ export function modelLadder(model: string, limit = 3): string[] {
   return out;
 }
 
+// ── CR-65 (#743): the retry budget, the per-call clock, and the abort ────────
+// Before this, modelLadder moved only on an empty completion: a 5xx, a timeout
+// or a dropped connection ended the person's turn, and nothing carried an abort
+// from the request into the model call or a tool, so a turn kept spending after
+// the person left the page. Three rules now, and no others:
+//   - a transport failure (timeout, 429, 5xx, reset) gets ONE retry on the same
+//     model, then moves down the ladder; 3 attempts and 20 s per logical call;
+//   - after a side-effecting tool has run this turn, a transport failure fails
+//     instead of retrying (a second provider could repeat what already happened);
+//   - an abort stops everything at once, and is never retried or laddered.
+
+/** A buffered call's whole-response wall clock. */
+export const LLM_TIMEOUT_MS = 45_000;
+/** A streamed call must produce its first word within this. */
+export const LLM_FIRST_TOKEN_MS = 10_000;
+/** Attempts one logical call may make, and the wall clock they share. */
+export const RETRY_MAX_ATTEMPTS = 3;
+export const RETRY_BUDGET_MS = 20_000;
+/** Wait before retrying on the same model; grows with each attempt. */
+export const RETRY_BACKOFF_MS = 400;
+
+/** What one logical call has spent of its retry budget. */
+export interface RetryState {
+  attempts: number;
+  /** When the first attempt failed; 0 until then. */
+  firstAt: number;
+}
+
+/** True while the retry budget still allows another attempt. */
+export function retryBudgetAllows(attempts: number, elapsedMs: number): boolean {
+  return attempts < RETRY_MAX_ATTEMPTS && elapsedMs < RETRY_BUDGET_MS;
+}
+
+/** Count one failed attempt; true when the budget still allows another. */
+export function noteRetry(retry: RetryState): boolean {
+  if (retry.firstAt === 0) retry.firstAt = Date.now();
+  retry.attempts += 1;
+  return retryBudgetAllows(retry.attempts, Date.now() - retry.firstAt);
+}
+
+/**
+ * The person left (their request was cancelled), so the work stops. Not a
+ * provider failure: never retried, never laddered, and the turn it ended is not
+ * a paid turn.
+ */
+export class TurnAbortedError extends Error {
+  readonly code = "aborted";
+  constructor(message = "The turn stopped: the request was cancelled.") {
+    super(message);
+    this.name = "TurnAbortedError";
+  }
+}
+
+/** True for our own abort and for the DOM's (a fetch cancelled by its signal). */
+export function isTurnAborted(err: unknown): err is TurnAbortedError {
+  if (err instanceof TurnAbortedError) return true;
+  return err instanceof Error && err.name === "AbortError";
+}
+
+/** Why a transport failure happened — for the retry rule and the person's sentence. */
+export type LlmFailureKind = "timeout" | "rate_limit" | "server" | "network";
+
+/** A failure a different model can fix: a timeout, 429, 5xx or a dropped connection. */
+export class LlmTransportError extends Error {
+  readonly code = "llm_transport";
+  /** True when the retry rule forbade trying again (work already done this turn). */
+  readonly retrySuppressed: boolean;
+  constructor(readonly kind: LlmFailureKind, message: string, opts: { retrySuppressed?: boolean } = {}) {
+    super(message);
+    this.name = "LlmTransportError";
+    this.retrySuppressed = !!opts.retrySuppressed;
+  }
+}
+
 /**
  * CR-67 (#745): the one place a model call becomes a ledger row.
  *
@@ -553,6 +630,128 @@ async function countedModelCall<T extends { usageLedger: CallUsage[]; unreported
 }
 
 /**
+ * The kind of transport failure, or null when the error is not one. A 4xx that is
+ * not 429 is the request's own fault (a bad key, an unaccepted model): it fails
+ * fast, exactly as before.
+ */
+export function transportKind(err: unknown): LlmFailureKind | null {
+  if (err instanceof LlmTransportError) return err.kind;
+  if (!(err instanceof Error)) return null;
+  const status = (err as Error & { status?: unknown }).status;
+  if (typeof status === "number") {
+    if (status === 429) return "rate_limit";
+    if (status >= 500 && status <= 599) return "server";
+    return null;
+  }
+  if (err.name === "TimeoutError") return "timeout";
+  const cause = String((err as Error & { cause?: { code?: unknown } }).cause?.code ?? "");
+  if (
+    /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ENETUNREACH|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|fetch failed|terminated/i.test(
+      err.message + " " + cause,
+    )
+  ) {
+    return "network";
+  }
+  return null;
+}
+
+/**
+ * A controller that ends when the clock runs out or the person leaves, each with
+ * its OWN reason, so the retry rule can tell a slow provider (try the next model)
+ * from an empty room (stop now). `rearm` restarts the clock, which is what a
+ * stream uses between chunks.
+ */
+function callDeadline(ms: number, signal?: AbortSignal): {
+  signal: AbortSignal;
+  rearm: (ms: number) => void;
+  clear: () => void;
+} {
+  const clock = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (wait: number) => {
+    if (timer) clearTimeout(timer);
+    if (!Number.isFinite(wait) || wait <= 0) { timer = undefined; return; }
+    timer = setTimeout(
+      () => clock.abort(new LlmTransportError("timeout", `LLM call timed out after ${Math.round(wait / 1000)}s`)),
+      wait,
+    );
+  };
+  arm(ms);
+  const onAbort = () => clock.abort(new TurnAbortedError());
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: clock.signal,
+    rearm: arm,
+    clear: () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+/** A fetch failure said in the turn's terms: aborted, timed out, or dropped. */
+function asTurnFailure(err: unknown): unknown {
+  if (isTurnAborted(err)) return err instanceof TurnAbortedError ? err : new TurnAbortedError();
+  const kind = transportKind(err);
+  if (!kind) return err;
+  const wrapped = new LlmTransportError(kind, err instanceof Error ? err.message : String(err));
+  const body = (err as Error & { body?: unknown }).body;
+  if (typeof body === "string") (wrapped as Error & { body?: string }).body = body;
+  return wrapped;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+
+/** How long to wait before the next attempt: grows per attempt, never past the budget. */
+function backoffFor(retry: RetryState): number {
+  const spent = retry.firstAt ? Date.now() - retry.firstAt : 0;
+  return Math.max(0, Math.min(RETRY_BACKOFF_MS * retry.attempts, RETRY_BUDGET_MS - spent));
+}
+
+/**
+ * One structured line per turn outcome, for the turn trace (CR-63, a sibling PR).
+ * The trace lives elsewhere on purpose: this only EMITS the record — nothing here
+ * imports it, so the two lanes cannot block each other.
+ */
+export function turnTraceLine(
+  event: "aborted" | "llm_failed" | "llm_fell_back",
+  fields: Record<string, unknown> = {},
+): string {
+  return "[buzzy/turn-trace] " + JSON.stringify({ event, at: new Date().toISOString(), ...fields });
+}
+
+/**
+ * What the person is told when a turn fails. Never the provider's words: a
+ * gateway body can name hosts, keys and upstreams, and none of it tells the
+ * person what to do. Every sentence says what happened and offers the retry.
+ */
+export function personFacingLlmError(err: unknown): string {
+  if (isTurnAborted(err)) {
+    return "I stopped because you left the conversation, so nothing half-done was saved — send it again whenever you are ready.";
+  }
+  if (err instanceof LlmTransportError) {
+    const stopped =
+      err.retrySuppressed
+        ? " I had already started on it, so I stopped rather than risk doing anything twice — check what you have before trying again."
+        : "";
+    const why =
+      err.kind === "timeout"
+        ? "The model stopped answering, so I stopped waiting."
+        : err.kind === "rate_limit"
+          ? "The model's provider is taking too many requests right now, so I stopped."
+          : err.kind === "server"
+            ? "The model's provider had a server error, so I stopped."
+            : "The connection to the model's provider dropped before I had an answer.";
+    return stopped ? why + stopped : why + " Nothing was saved — try again and I will pick it up from here.";
+  }
+  return "Something went wrong reaching the model, so I stopped. Nothing was saved — try again in a moment.";
+}
+
+/**
  * Call the chat completions endpoint, returning everything the wire offers, and count
  * the call in the usage ledger (CR-67).
  */
@@ -587,6 +786,16 @@ async function chatCompletionFullRaw(
      * rejects or whose candidate loop moves on still spent the tokens.
      */
     onLedger?: (ledger: CallLedger) => void;
+    /** CR-65 (#743): the turn's signal. Aborting it stops this call at once — no retry, no ladder. */
+    signal?: AbortSignal;
+    /** CR-65: this call's own wall clock. Defaults to LLM_TIMEOUT_MS (45 s). */
+    timeoutMs?: number;
+    /**
+     * CR-65: false once a tool with side effects has run this turn. A transport
+     * failure then fails the call instead of retrying or moving down the ladder,
+     * because the same request on a second provider could repeat what happened.
+     */
+    retry?: boolean;
   },
 ): Promise<FullCompletion> {
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
@@ -637,15 +846,28 @@ async function chatCompletionFullRaw(
     // transport error) is rejected before the model runs — nothing to report,
     // nothing to guess. Hand the side callers what DID burn, then fail.
     const burnedSoFar = () => ({ entries: [...droppedEntries], unreported: droppedUnreported });
-    for (let m = 0; m < ladder.length; m++) {
+    // CR-65 (#743): the retry budget for this logical call. A transport failure
+    // gets ONE retry on the same model with backoff, then moves down the ladder;
+    // 3 attempts and 20 s in all. Once a tool with side effects has run this turn
+    // (opts.retry === false) there is no retry at all — the same request on a
+    // second provider could repeat what already happened.
+    const retry: RetryState = { attempts: 0, firstAt: 0 };
+    let stop = false;
+    for (let m = 0; m < ladder.length && !stop; m++) {
       const attemptModel = ladder[m]!;
+      let retriedHere = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
+        // The person left: do not even send the next attempt.
+        if (opts?.signal?.aborted) {
+          opts?.onLedger?.(burnedSoFar());
+          throw new TurnAbortedError();
+        }
         body.model = attemptModel;
         if (attempt > 0) {
           body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
         try {
-          const full = await postCompletionFull(body);
+          const full = await postCompletionFull(body, { signal: opts?.signal, timeoutMs: opts?.timeoutMs });
           // T-16: the call's ledger is the dropped attempts plus the winner,
           // each with its own model. It rides on the result (the main path
           // reads it there) and through onLedger (the side calls).
@@ -659,6 +881,11 @@ async function chatCompletionFullRaw(
           return full;
         } catch (err) {
           lastError = err;
+          // The person left mid-call: stop, and never ladder an aborted turn.
+          if (isTurnAborted(err)) {
+            opts?.onLedger?.(burnedSoFar());
+            throw err instanceof TurnAbortedError ? err : new TurnAbortedError();
+          }
           if (err instanceof Error && /LLM request failed \((4\d\d)\)/.test(err.message)) {
             // auth/permission errors won't fix themselves — fail fast
             opts?.onLedger?.(burnedSoFar());
@@ -669,19 +896,51 @@ async function chatCompletionFullRaw(
             opts?.onLedger?.(burnedSoFar());
             throw err;
           }
-          // Only "the model said nothing" moves to the next model. A transport error
-          // is the same request on a different model, not a fix, and retrying it
-          // against a second provider can double a charge for no benefit.
-          if (!isEmptyCompletion(err)) {
+          // "The model said nothing" still moves to the next model (#541): the
+          // request reached the model and it answered with nothing.
+          if (isEmptyCompletion(err)) {
+            // The model DID run — its usage (or its silence) is real either way.
+            if (err.usage) droppedEntries.push({ model: err.model, usage: err.usage });
+            else droppedUnreported += 1;
+            continue;
+          }
+          // CR-65: a timeout, 429, 5xx or dropped connection is a transport
+          // failure. One retry on the same model, then the next model down.
+          const kind = transportKind(err);
+          if (!kind) {
             opts?.onLedger?.(burnedSoFar());
             throw err;
           }
-          // The model DID run — its usage (or its silence) is real either way.
-          if (err.usage) droppedEntries.push({ model: err.model, usage: err.usage });
-          else droppedUnreported += 1;
+          if (opts?.retry === false) {
+            // Work has already been done this turn: fail with the clear message
+            // that nothing was retried, instead of risking it twice.
+            opts?.onLedger?.(burnedSoFar());
+            throw new LlmTransportError(kind, err instanceof Error ? err.message : String(err), {
+              retrySuppressed: true,
+            });
+          }
+          if (!noteRetry(retry)) {
+            // The budget is spent (3 attempts or 20 s): stop, do not reach for
+            // another model — it would be a fourth attempt.
+            console.warn(`[buzzy/llm] ${attemptModel} ${kind} — retry budget spent after ${retry.attempts} attempt(s)`);
+            stop = true;
+            break;
+          }
+          if (retriedHere < 1) {
+            retriedHere += 1;
+            const wait = backoffFor(retry);
+            console.warn(`[buzzy/llm] ${attemptModel} ${kind} — retrying the same model in ${wait}ms`);
+            await sleep(wait);
+            continue;
+          }
+          // This model already had its one retry: a neighbour may answer.
+          if (m + 1 < ladder.length) {
+            console.warn(`[buzzy/llm] ${attemptModel} ${kind} again — trying ${ladder[m + 1]!}`);
+          }
+          break;
         }
       }
-      if (m + 1 < ladder.length) {
+      if (!stop && m + 1 < ladder.length && isEmptyCompletion(lastError)) {
         console.warn(`[buzzy/llm] empty completion twice on ${attemptModel} — trying ${ladder[m + 1]!}`);
       }
     }
@@ -696,10 +955,30 @@ async function chatCompletionFullRaw(
       // landed in droppedEntries when its catch ran, so the ledger is simply
       // what was dropped.
       opts?.onLedger?.({ entries: [...droppedEntries], unreported: droppedUnreported });
+    } else if (transportKind(lastError)) {
+      opts?.onLedger?.(burnedSoFar());
+      console.error(`[buzzy/llm] gave up after ${retry.attempts} attempt(s): ${transportKind(lastError)}`);
     }
     throw last;
     }),
   );
+}
+
+/**
+ * The stream lane's options. CR-65's turn signal, clock and no-retry-after-work
+ * rule ride on the same object CR-67's counter wraps, so the counting lane needs
+ * no second signature.
+ */
+interface StreamOpts {
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  /** CR-65 (#743): the turn's signal — an abort stops the read at once. */
+  signal?: AbortSignal;
+  /** CR-65: how long the first word may take (default LLM_FIRST_TOKEN_MS, 10 s). */
+  firstTokenMs?: number;
+  /** CR-65: false once a side-effecting tool has run this turn — no retry, no ladder. */
+  retry?: boolean;
 }
 
 /**
@@ -712,7 +991,7 @@ async function chatCompletionFullRaw(
  */
 export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
-  opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
+  opts: StreamOpts | undefined,
   onText: (delta: string) => void,
   _ladder?: string[],
 ): Promise<FullCompletion> {
@@ -724,16 +1003,38 @@ export async function chatCompletionStream(
 
 async function chatCompletionStreamRaw(
   messages: Array<{ role: string; content: string }>,
-  opts: { model?: string; temperature?: number; maxTokens?: number } | undefined,
+  opts: StreamOpts | undefined,
   onText: (delta: string) => void,
   // Internal: the ladder this call belongs to, so a retry moves to the next model
   // instead of restarting at the top. Callers never pass this.
   _ladder?: string[],
+  // Internal: the retry budget this ladder has spent (CR-65). Callers never pass this.
+  _retry?: RetryState,
 ): Promise<FullCompletion> {
   const ep = endpoint(opts?.model);
   const model = ep.model;
   const ladder = _ladder ?? modelLadder(model);
+  const retry = _retry ?? { attempts: 0, firstAt: 0 };
   const started = Date.now();
+  // CR-65 (#743): the first word within 10 s, and no 45 s of silence between
+  // words after it — a stream that stalls is a named timeout, not a turn that
+  // never ends. The turn's signal ends it the moment the person leaves.
+  const deadline = callDeadline(opts?.firstTokenMs ?? LLM_FIRST_TOKEN_MS, opts?.signal);
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let finishReason: string | null = null;
+  let completed = false;
+  let servedModel = model;
+  // T-16: the usage frame arrives last, with choices:[] and a top-level
+  // usage{prompt_tokens,completion_tokens,total_tokens}. The skip below stays
+  // (there is no content to take from that frame) — this local is what turns
+  // a streamed row from permanent NULL into a priced one.
+  let streamUsage: CompletionUsage | null = null;
+  // Whether any word reached the person. A retry is only safe while nothing did:
+  // resending after a partial answer would say the first half twice (#541).
+  let emitted = false;
+  try {
   // A refusal comes back before any words, so resending it folded never repeats a word.
   const res = await sendLateSystemSafely(ep, messages, async (sent) => {
     const r = await fetch(ep.url, {
@@ -750,6 +1051,7 @@ async function chatCompletionStreamRaw(
         // unpriced — "Spent this month" froze (15665 §1).
         stream_options: { include_usage: true },
       }),
+      signal: deadline.signal,
     });
     if (!r.ok || !r.body) {
       const text = r.ok ? "no body" : await r.text();
@@ -761,20 +1063,6 @@ async function chatCompletionStreamRaw(
   // send() above already threw when there was no body; this only tells TypeScript.
   if (!res.body) throw new Error(`LLM request failed (${res.status}): no body`);
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let content = "";
-  let finishReason: string | null = null;
-  let completed = false;
-  let servedModel = model;
-  // T-16: the usage frame arrives last, with choices:[] and a top-level
-  // usage{prompt_tokens,completion_tokens,total_tokens}. The skip below stays
-  // (there is no content to take from that frame) — this local is what turns
-  // a streamed row from permanent NULL into a priced one.
-  let streamUsage: CompletionUsage | null = null;
-  // Whether any word reached the person. A retry is only safe while nothing did:
-  // resending after a partial answer would say the first half twice (#541).
-  let emitted = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -807,12 +1095,41 @@ async function chatCompletionStreamRaw(
       if (typeof delta === "string" && delta) {
         content += delta;
         emitted = true;
+        // CR-65: past the first word, the clock is silence between words.
+        deadline.rearm(LLM_TIMEOUT_MS);
         onText(delta);
       }
       if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
   }
   if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
+  } catch (err) {
+    // CR-65 (#743): nothing reached the person, so the SAME call on the next
+    // model is safe — the buffered lane's rule. An aborted turn, and a turn that
+    // has already done something, are not retried.
+    const failure = asTurnFailure(err);
+    if (!emitted && !isTurnAborted(failure) && opts?.retry !== false) {
+      const next = ladder[ladder.indexOf(model) + 1];
+      if (next && noteRetry(retry)) {
+        const wait = backoffFor(retry);
+        console.warn(
+          `[buzzy/llm] stream from ${model} failed (${transportKind(failure) ?? "error"}) — trying ${next} in ${wait}ms`,
+        );
+        await sleep(wait);
+        // CR-67: the raw lane, so the retried attempt is an ATTEMPT of this one
+        // logical call — the outer `chatCompletionStream` writes its single ledger
+        // row (with this failure counted as an unreported attempt below), instead of
+        // a second counted call writing a second row for the same call.
+        const again = await chatCompletionStreamRaw(messages, { ...(opts ?? {}), model: next }, onText, ladder, retry);
+        // T-16: the failed attempt may have burned tokens the provider never
+        // reported — unknown is not zero, so the row stays unpriced.
+        return { ...again, unreportedCalls: again.unreportedCalls + 1 };
+      }
+    }
+    throw failure;
+  } finally {
+    deadline.clear();
+  }
   // A provider can end a stream cleanly having said nothing (glm-5.3-flash does
   // this on fact-bearing input — #541). Nothing was emitted, so another model can
   // answer without the person ever seeing the failed attempt.
@@ -822,16 +1139,16 @@ async function chatCompletionStreamRaw(
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
       // CR-67: the raw lane, so one logical call writes one ledger row — the outer
       // `chatCompletionStream` already counts this retry, merged into its own ledger.
-      const retry = await chatCompletionStreamRaw(messages, { ...(opts ?? {}), model: next }, onText, ladder);
+      const retry2 = await chatCompletionStreamRaw(messages, { ...(opts ?? {}), model: next }, onText, ladder);
       // T-16: this attempt ran and burned (or silently failed to report) its
       // tokens before the retry. Its entry rides in front of the retry's own
       // ledger, each priced with its OWN model — the dropped attempt did not
       // run on the model that answered (15665 §4).
       const prior: CallUsage[] = streamUsage ? [{ model: servedModel, usage: streamUsage }] : [];
       return {
-        ...retry,
-        usageLedger: [...prior, ...retry.usageLedger],
-        unreportedCalls: retry.unreportedCalls + (streamUsage ? 0 : 1),
+        ...retry2,
+        usageLedger: [...prior, ...retry2.usageLedger],
+        unreportedCalls: retry2.unreportedCalls + (streamUsage ? 0 : 1),
       };
     }
     throw new EmptyCompletionError(
@@ -854,44 +1171,75 @@ async function chatCompletionStreamRaw(
   };
 }
 
-async function postCompletionFull(body: Record<string, unknown>): Promise<FullCompletion> {
+/** One wire call's parsed body, exactly as the provider sent it. */
+interface RawCompletion {
+  choices?: Array<{
+    message?: {
+      content?: string;
+      reasoning?: string;
+      tool_calls?: Array<{
+        id?: string;
+        type?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
+    };
+    finish_reason?: string | null;
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  } | null;
+  model?: string;
+}
+
+/**
+ * The POST itself, inside the call's clock and the turn's signal (CR-65). Every
+ * failure is said in the turn's terms: an abort, a timeout, a 429/5xx, or a
+ * connection that dropped — or, for a 4xx that is not 429, the provider's own
+ * refusal, unchanged, so it fails fast as it always did.
+ */
+async function postCompletionJson(
+  ep: { url: string; key: string },
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<RawCompletion> {
+  try {
+    const res = await fetch(ep.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ep.key}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw requestFailed("LLM", res.status, text);
+    }
+    return (await res.json()) as RawCompletion;
+  } catch (err) {
+    throw asTurnFailure(err);
+  }
+}
+
+async function postCompletionFull(
+  body: Record<string, unknown>,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<FullCompletion> {
   const ep = endpoint(typeof body.model === "string" ? body.model : undefined);
   const started = Date.now();
-
-  const res = await fetch(ep.url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${ep.key}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw requestFailed("LLM", res.status, text);
+  // CR-65 (#743): every buffered call runs inside its own clock (45 s by
+  // default) and inside the turn's signal, so a hung provider is a named
+  // timeout — not a turn that never ends — and a person who left stops it.
+  const deadline = callDeadline(opts?.timeoutMs ?? LLM_TIMEOUT_MS, opts?.signal);
+  let json: RawCompletion;
+  try {
+    json = await postCompletionJson(ep, body, deadline.signal);
+  } finally {
+    deadline.clear();
   }
-
-  const json = (await res.json()) as {
-    choices?: Array<{
-      message?: {
-        content?: string;
-        reasoning?: string;
-        tool_calls?: Array<{
-          id?: string;
-          type?: string;
-          function?: { name?: string; arguments?: string };
-        }>;
-      };
-      finish_reason?: string | null;
-    }>;
-    usage?: {
-      prompt_tokens?: number;
-      completion_tokens?: number;
-      total_tokens?: number;
-    } | null;
-    model?: string;
-  };
 
   const msg = json.choices?.[0]?.message;
   const content = msg?.content?.trim() ?? "";
@@ -978,6 +1326,11 @@ export async function chatCompletion(
      * (15665 §5). Passed straight through to chatCompletionFull.
      */
     onLedger?: (ledger: CallLedger) => void;
+    /** CR-65 (#743): passed straight to chatCompletionFull — the turn's signal,
+     *  its per-call clock, and the no-retry-after-work rule. */
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    retry?: boolean;
   },
 ): Promise<string> {
   const full = await chatCompletionFull(messages, opts);
