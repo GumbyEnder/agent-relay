@@ -301,9 +301,13 @@ export function personWordsOutsidePaste(message: string): string | null {
   const own = paragraphs.filter((p) => {
     const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
     const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
-    // A paragraph whose lines are mostly paste-shaped, or a long blob, is the
-    // material; short prose around it is the person asking.
-    const isPaste = cued >= Math.ceil(lines.length / 2) || p.replace(/\s+/g, " ").length > 400;
+    // Inside a turn already judged as a paste, ANY cue line (bullet, number,
+    // heading, label) marks the paragraph as material — a messy paste is not
+    // always bulleted, and H-01's regression pins exactly that. A long blob is
+    // material whatever it looks like. What survives is short prose: the
+    // person's own words around the paste (the make-ask, an "Also, check
+    // online whether…" paragraph), which is what a web ask is judged on.
+    const isPaste = cued >= 1 || p.replace(/\s+/g, " ").length > 400;
     return !isPaste;
   });
   return [pasteAsk, ...own].join("\n");
