@@ -4827,6 +4827,43 @@ export default defineEventHandler(async (event) => {
           },
         });
       }
+      if (format === "xlsx" || format === "pptx") {
+        // #783: a sheet and a slide deck are BINARY renders, made in the turn that
+        // made them. The stored version here is TEXT, so no text->file conversion can
+        // reproduce those bytes — and converting the text to Word (which is what the
+        // sheet's card used to link to) hands back a file the card never named. The
+        // turn keeps the file itself on the job as its artifact (filename, content
+        // type, bytes), so this export serves THOSE bytes: the file the card named,
+        // under the name the card showed. A document that was never one of these is a
+        // clean 422, never a Word file wearing an .xlsx name.
+        const artifactRows = await sql`
+          SELECT data->'artifact' AS artifact FROM buzzy_jobs
+          WHERE id = ${String(docs[0].job_id ?? "")} AND user_id = ${user.id} LIMIT 1
+        `;
+        const artifact = (artifactRows[0]?.artifact ?? null) as
+          | { filename?: string; bytesB64?: string; contentType?: string }
+          | null;
+        const wanted =
+          format === "xlsx" ? /spreadsheetml\.sheet/i : /presentationml\.presentation/i;
+        if (!artifact?.bytesB64 || !wanted.test(String(artifact.contentType ?? ""))) {
+          setResponseStatus(event, 422);
+          return {
+            error:
+              format === "xlsx"
+                ? "This document is not a spreadsheet — only a sheet exports as .xlsx. The Word, PDF and Markdown downloads still work."
+                : "This document is not a slide deck — only a presentation exports as .pptx. The Word, PDF and Markdown downloads still work.",
+            code: "not_that_file",
+          };
+        }
+        const filename = String(artifact.filename || `${base}${versionTag}.${format}`);
+        return new Response(Buffer.from(artifact.bytesB64, "base64") as unknown as BodyInit, {
+          status: 200,
+          headers: {
+            "Content-Type": String(artifact.contentType),
+            "Content-Disposition": `attachment; filename="${filename}"`,
+          },
+        });
+      }
       if (format === "csv") {
         // Tabular text: |-delimited rows, skipping the markdown separator row.
         const lines = text.split("\n").filter((l) => l.includes("|") && /[a-z0-9]/i.test(l.replace(/[|\-\s:]/g, "")));
