@@ -9,6 +9,7 @@
  */
 
 import { readPublicWebsite } from "./website";
+import { untrustedBlock } from "./untrusted";
 
 /** JSON schema for lookup_market_rate. */
 export const LOOKUP_MARKET_RATE_TOOL = {
@@ -118,9 +119,11 @@ export function lookupMarketRate(service: string, unit?: string): MarketRate {
 
 /**
  * SSRF-guarded page fetch (wraps the existing readPublicWebsite), with the
- * prompt-injection frame: the result is returned as data-to-read, and the
- * loop's system prompt already establishes fetched content is never
- * instructions. Truncated to keep tool results bounded.
+ * prompt-injection frame: the fetched text is returned FENCED and labelled as
+ * data (untrusted.ts, CR-64) rather than only described as data in a sentence —
+ * the frame now travels with the body, and with it the standing system-prompt
+ * rule that fenced content is never instructions. Truncated to keep tool results
+ * bounded.
  */
 export async function fetchWebsitePage(url: string): Promise<{ ok: boolean; text?: string; error?: string }> {
   try {
@@ -130,7 +133,7 @@ export async function fetchWebsitePage(url: string): Promise<{ ok: boolean; text
     }
     const site = await readPublicWebsite(url);
     const text = JSON.stringify(site).slice(0, 6000);
-    return { ok: true, text };
+    return { ok: true, text: untrustedBlock("web_page", text, { from: url }) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "fetch failed" };
   }

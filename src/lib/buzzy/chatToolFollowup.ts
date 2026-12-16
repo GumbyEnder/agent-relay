@@ -1,9 +1,16 @@
 import { numericAmountsIn } from './calc';
 import { asksTheLiveWorldThisTurn } from './webPrepass';
 import { urlsIn } from './replyGuards';
+import type { ChatTurnMessage } from './llm';
 
 type Tool = { function?: { name?: string } };
-type Message = { role: string; content: string };
+/**
+ * The message shape the loop sends (llm.ts): a tool turn's transcript holds the
+ * assistant message that made calls and one role 'tool' message per result, so a
+ * retry appended here must be able to carry that shape, not a bare user message.
+ * CR-64 (#742).
+ */
+type Message = ChatTurnMessage;
 
 /**
  * The tools that reach the live web from a chat turn's tool surface.
