@@ -121,6 +121,7 @@
     "test:web-table": "node scripts/probe-595-web-table.mjs",
     "test:research-brief-live": "node scripts/probe-598-research-brief.mjs",
     "test:data-sheet": "npx tsx scripts/test-data-sheet.ts",
+    "test:data-sheet-live": "node scripts/probe-600-data-sheet.mjs",
     "test:schedule-job": "npx tsx scripts/test-schedule-job.ts",
     "test:planner": "npx tsx scripts/test-planner.ts",
     "test:schedule-anchor-http": "node scripts/test-schedule-anchor-http.mjs",
