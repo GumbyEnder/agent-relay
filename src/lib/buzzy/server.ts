@@ -97,7 +97,7 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
@@ -1114,6 +1114,9 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // data-sheet journey turn — an unrelated turn that happened to read a table
   // must not have its figures rewritten.
   let dataSheetJob = false;
+  // Once this turn has read a table, calculate + render_sheet stay on the table for
+  // every later round (review 16728: read → calculate → build-sheet lost the renderer).
+  let sheetToolsKept = false;
   let journeyDiscovery: JourneyDiscoveryQuestion[] = [];
   const jobDiscovery: Record<string, string> = {};
   const jobStatements: Record<string, string> = {};
@@ -4989,11 +4992,14 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // is offered, and only the board's own globes can run (useBrowserTool `later`).
       carried = followUpMessages.slice(messages.length);
       lastFollowUpMessages = followUpMessages;
+      // CR-46 (#600): the data-sheet journey read the table — the total is not a cell,
+      // so the calculator stays; the sheet is built from the same rows, so the renderer
+      // does too. Sticky for the REST of this turn: a round that reads, then a round that
+      // only calculates, then a round that wants the sheet must still have the renderer
+      // (review 16728). Every other turn keeps the narrowing above.
+      sheetToolsKept = keepSheetTools(dataSheetJob, sheetToolsKept, reply.toolCalls.map((tc) => tc.name));
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name), compareLegs && calcCalls < 8,
-        // CR-46 (#600): the data-sheet journey read the table this round — the total is
-        // not a cell, so the calculator stays; the sheet is built from the same rows, so
-        // the renderer does too. Every other turn keeps the narrowing above.
-        dataSheetJob && reply.toolCalls.some((tc) => tc.name === "read_table") ? ["calculate", "render_sheet"] : []);
+        sheetToolsKept ? ["calculate", "render_sheet"] : []);
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger

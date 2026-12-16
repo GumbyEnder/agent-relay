@@ -1,19 +1,19 @@
 {
   "gate": "GumbyEnder/agent-relay#600 — a CSV uploaded in Talk, a total read from it, a sheet offered",
-  "generated": "2026-12-16T03:30:30.055Z",
+  "generated": "2026-12-16T03:49:23.447Z",
   "verdict": "PASS",
-  "origin": "http://127.0.0.1:43069",
+  "origin": "http://127.0.0.1:36211",
   "build": {
     "entry": ".output/server/index.mjs",
-    "builtAt": "2026-12-16T03:30:05.174Z"
+    "builtAt": "2026-12-16T03:49:08.346Z"
   },
   "database": {
     "source": "PGlite (embedded, in-memory; DATABASE_URL unset)",
-    "dataDir": "bz-probe-600-CXZYuk (throwaway, removed after the run)"
+    "dataDir": "bz-probe-600-UNxuLI (throwaway, removed after the run)"
   },
   "model": {
     "source": "scripts/stand-in-model.mjs",
-    "baseUrl": "http://127.0.0.1:37239/v1",
+    "baseUrl": "http://127.0.0.1:43439/v1",
     "model": "stand-in",
     "standIn": true,
     "note": "no BZ_CHAT_KEY in the environment, so a scripted stand-in wrote the words: it read the rows, handed the expression to calculate and the rows to render_sheet, and quoted only the calculator's value — this proves the READ, CALCULATE and SHEET PLUMBING, not the quality of an answer"
@@ -81,7 +81,7 @@
       "name": "a fresh account signs in by magic link",
       "status": "PASS",
       "assertion": "a new account was created and its session cookie came from the magic link",
-      "ms": 48,
+      "ms": 60,
       "evidence": {
         "email": "probe-600-***@test.local"
       }
@@ -101,7 +101,7 @@
       "name": "the CSV is uploaded to the signed-in account",
       "status": "PASS",
       "assertion": "the file is stored as orders-quibbleflux.csv (asset 1, 118 bytes) and is in the account's files",
-      "ms": 27,
+      "ms": 31,
       "evidence": {
         "status": 200,
         "id": 1,
@@ -115,7 +115,7 @@
       "name": "nothing was sent",
       "status": "PASS",
       "assertion": "1 message(s) in the dev mail log (***@test.local) — the sign-in link only; no sending tool was offered and no tool outside the journey ran (checked in every journey row)",
-      "ms": 1,
+      "ms": 0,
       "evidence": {
         "mailMessages": 1,
         "recipients": [
@@ -129,7 +129,7 @@
       "name": "no Honey was spent",
       "status": "PASS",
       "assertion": "the ledger holds 29 row(s) for the run (model_call, inference), every one with wallet_entry_id null and no paid capability — the journey's tools (read_table, calculate, render_sheet) are all \"free\" in toolRegistry, so nothing was charged",
-      "ms": 16,
+      "ms": 10,
       "evidence": {
         "totals": {
           "model_calls": 24,
@@ -157,9 +157,9 @@
       "viewport": "1280x800",
       "width": 1280,
       "height": 800,
-      "jobId": "job_758ddd541f2d46c6b0",
+      "jobId": "job_7d53a0ac6f8b43d3b5",
       "status": "PASS",
-      "ms": 2508,
+      "ms": 2591,
       "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
       "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
       "checks": {
@@ -180,7 +180,7 @@
       },
       "sheet": {
         "offered": true,
-        "href": "/api/buzzy/documents/doc_job_758ddd541f2d46c6b0?format=docx",
+        "href": "/api/buzzy/documents/doc_job_7d53a0ac6f8b43d3b5?format=docx",
         "label": "Download",
         "card": "📎 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
         "cardName": "quibbleflux-orders.xlsx",
@@ -222,9 +222,9 @@
       "viewport": "360x780",
       "width": 360,
       "height": 780,
-      "jobId": "job_1b388483395f43ab86",
+      "jobId": "job_933fe939a1364b35b1",
       "status": "PASS",
-      "ms": 2219,
+      "ms": 2248,
       "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
       "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
       "checks": {
@@ -245,7 +245,7 @@
       },
       "sheet": {
         "offered": true,
-        "href": "/api/buzzy/documents/doc_job_1b388483395f43ab86?format=docx",
+        "href": "/api/buzzy/documents/doc_job_933fe939a1364b35b1?format=docx",
         "label": "Download",
         "card": "📎 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
         "cardName": "quibbleflux-orders.xlsx",
@@ -287,9 +287,9 @@
       "viewport": "390x844",
       "width": 390,
       "height": 844,
-      "jobId": "job_cf062c558158422bb3",
+      "jobId": "job_922afec68bdf4d719b",
       "status": "PASS",
-      "ms": 2298,
+      "ms": 2197,
       "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
       "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
       "checks": {
@@ -310,7 +310,7 @@
       },
       "sheet": {
         "offered": true,
-        "href": "/api/buzzy/documents/doc_job_cf062c558158422bb3?format=docx",
+        "href": "/api/buzzy/documents/doc_job_922afec68bdf4d719b?format=docx",
         "label": "Download",
         "card": "📎 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
         "cardName": "quibbleflux-orders.xlsx",
@@ -352,9 +352,9 @@
       "viewport": "430x932",
       "width": 430,
       "height": 932,
-      "jobId": "job_17e690e910254f1394",
+      "jobId": "job_b3e231638b0e4245bb",
       "status": "PASS",
-      "ms": 2249,
+      "ms": 2276,
       "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
       "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
       "checks": {
@@ -375,7 +375,7 @@
       },
       "sheet": {
         "offered": true,
-        "href": "/api/buzzy/documents/doc_job_17e690e910254f1394?format=docx",
+        "href": "/api/buzzy/documents/doc_job_b3e231638b0e4245bb?format=docx",
         "label": "Download",
         "card": "📎 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
         "cardName": "quibbleflux-orders.xlsx",
@@ -417,9 +417,9 @@
       "viewport": "1280x800",
       "width": 1280,
       "height": 800,
-      "jobId": "job_5b63bfdc3c2a4e21a7",
+      "jobId": "job_af9473389529426498",
       "status": "PASS",
-      "ms": 2148,
+      "ms": 2137,
       "assertion": "the negative control BIT: a question about the \"flumbleworth\" line (not in the file) produced a reply carrying neither 12450 nor a decoy, so the value assertion rejects what it should",
       "replyExcerpt": "I read orders-quibbleflux.csv, but none of its rows is named in the question (rows: quibbleflux pad, quibbleflux lid, quibbleflux yoke, quibbleflux spool).",
       "checks": {
@@ -478,11 +478,11 @@
     "rows": 5,
     "passed": 5,
     "failed": 0,
-    "ms": 11422
+    "ms": 11449
   },
-  "wallMs": 14043,
+  "wallMs": 14429,
   "harnessError": null,
-  "serverLogTail": "➜ Listening on: http://127.0.0.1:43069/\n2026-12-16T03:30:17.754Z WARN [Better Auth]: Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.\n[mail:dev] To: ***@test.local\nSubject: Your Dev Boards sign-in link\nLink: http://127.0.0.1:43069/api/auth/magic-link/verify?token=***&callbackURL=%2F\nHi there,\nClick this link to sign in to Dev Boards:\nhttp://127.0.0.1:43069/api/auth/magic-link/verify?token=***&callbackURL=%2F\nThis link expires in 15 minutes and can be used once.\nIf you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/usage-ledger] a model call ran outside any turn — not counted (no account to count it against)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
+  "serverLogTail": "➜ Listening on: http://127.0.0.1:36211/\n2026-12-16T03:49:11.184Z WARN [Better Auth]: Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.\n[mail:dev] To: ***@test.local\nSubject: Your Dev Boards sign-in link\nLink: http://127.0.0.1:36211/api/auth/magic-link/verify?token=***&callbackURL=%2F\nHi there,\nClick this link to sign in to Dev Boards:\nhttp://127.0.0.1:36211/api/auth/magic-link/verify?token=***&callbackURL=%2F\nThis link expires in 15 minutes and can be used once.\nIf you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/usage-ledger] a model call ran outside any turn — not counted (no account to count it against)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
   "pageErrors": [],
   "notProven": [
     "The words: no BZ_CHAT_KEY was in the environment, so scripts/stand-in-model.mjs wrote the replies. Its table branch called read_table when the turn forced it, handed the expression to calculate and the rows to render_sheet, and quoted only the calculator's value. What is proven is that the cells reached the model, that the arithmetic came from the calculator, and that the conversation and the sheet carried them back — NOT that a real model would choose that expression or phrase the answer as well.",

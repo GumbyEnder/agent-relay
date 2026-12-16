@@ -68,6 +68,27 @@ export function followUpTools<T extends Tool>(
   });
 }
 
+/**
+ * CR-46 (#600), review 16728: once a data-sheet turn has read a table, the
+ * calculator and the renderer stay on the table for the REST of that turn.
+ *
+ * Gating on the current round's calls alone withdrew them one round too early.
+ * The sequence that broke: round 1 calls read_table (keep on), round 2 calls
+ * calculate and returns no tool result (keep off), round 3 wants render_sheet
+ * and it is gone — so a sheet built from "the same rows" could never be built
+ * at all, and the journey's own answer was unreachable by construction. The
+ * flag is per turn, never persisted: an unrelated turn, or the next turn, gets
+ * the ordinary narrowing back.
+ */
+export function keepSheetTools(
+  dataSheetJob: boolean,
+  alreadyKept: boolean,
+  callsThisRound: readonly string[],
+): boolean {
+  if (!dataSheetJob) return false;
+  return alreadyKept || callsThisRound.includes('read_table');
+}
+
 export function echoRetryMessages(messages: Message[], echo: string): Message[] {
   return [...messages, { role: 'assistant', content: echo }, {
     role: 'user',
