@@ -451,6 +451,32 @@ function headersFromEvent(event: any): Headers {
 }
 
 /**
+ * CR-65 (#743): this request's own signal — it fires when the person leaves (their
+ * socket closes before the response is finished) or when they cancel the send.
+ * h3 hands us the Node request/response, which is the only place a disconnect is
+ * visible, so the signal is built here and handed to chatLoop: every model call and
+ * tool in that turn stops on it instead of spending for nobody.
+ */
+function requestSignal(event: any): AbortSignal {
+  const controller = new AbortController();
+  const res = event?.node?.res;
+  const req = event?.node?.req;
+  // A normal end also closes the response; only an unfinished one is a walk-away.
+  const gone = () => {
+    if (controller.signal.aborted) return;
+    if (res && res.writableFinished) return;
+    controller.abort();
+  };
+  try {
+    res?.on?.("close", gone);
+    req?.on?.("aborted", gone);
+  } catch {
+    /* no socket to watch: the turn simply has no signal */
+  }
+  return controller.signal;
+}
+
+/**
  * Operator read-back. The owner asking "review my last turn" cannot be answered
  * from a signed-in endpoint, and timing rows carry no message text — so a
  * timing-only read is allowed with the ops key. Never widen this to content.
@@ -2102,6 +2128,9 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const userId = user.id;
+    // CR-65 (#743): the person's socket, watched for the whole turn — the signal
+    // stops the model calls and the tools when they leave the page mid-answer.
+    const signal = requestSignal(event);
 
     let body: Record<string, unknown> = {};
     try {
@@ -2380,6 +2409,8 @@ export default defineEventHandler(async (event) => {
         chatPictureIds,
         boardPictures,
         expert,
+        // CR-65 (#743): the request's own signal — the turn stops if they leave.
+        signal,
       })).then(async (result) => {
         try {
           await sql`

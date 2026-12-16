@@ -339,7 +339,7 @@ ok("an area's size and its share choice are kept by the account; nothing else ne
 ok("server.ts reads the pictures line before the model sees the board, and draws from them", () => {
   const src = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/const board = takeBoardPictures\(/.test(src), "takeBoardPictures on the board text");
-  truthy(/const boardSeen = takeBoardSeen\(board\.text\);/.test(src) && /boardText = boardSeen\.text/.test(src), "the model gets the text without the lines");
+  truthy(/const boardSeen = takeBoardSeen\(board\.text\);/.test(src) && /const boardArt = takeBoardArtifacts\(boardSeen\.text\);/.test(src) && /boardText = boardArt\.text/.test(src), "the model gets the text without the lines");
   truthy(/WHERE user_id = \$\{userId\} AND id = \$\{id\}/.test(src), "connected pictures load by the person's own user id");
   truthy(/boardPictureChange/.test(src) && /Drawing from your board/.test(src), "a change or a new picture from the board");
   truthy(/isPictureChange\(message\) && LOOKS\.test\(message\)/.test(src), "a connected picture changes only when the words are about how it looks");
