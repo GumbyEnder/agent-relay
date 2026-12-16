@@ -28,6 +28,7 @@ import type { HarnessKind, MissionColumn, Priority } from "./types";
 import { COLUMNS, HARNESS_IDS } from "./types";
 import { boardOps, ensureBoardReady } from "./board-server";
 import { getSql } from "./db";
+import { requestPublicOrigin } from "./request-public-origin";
 import type { EngineResult } from "./board-engine";
 import { verifyGitHubSignature } from "./github-webhook";
 import { openApiSpec } from "./openapi";
@@ -43,7 +44,19 @@ import {
 } from "./auth/verify.server";
 import { canManageBoardKeys, parseEmailList, type OperatorCapability } from "./auth/roles";
 import { policyFromEnv, staleSummary } from "./stale-heartbeat";
+import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
+import { connectSnippet, ensureWelcomeBoard } from "./welcomeBoard.server";
+import { checkArtifacts, evidenceNote } from "./deliveryEvidence";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
+import {
+  escalationPush,
+  isoWeekKey,
+  operatorDigestEnabled,
+  operatorMailFrom,
+  operatorMailIsLive,
+  runWeeklyDigest,
+} from "./operator-digest.server";
+import { writeOperatorPrefsPatch } from "./operator-prefs.server";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
 import { canAccessBoardByOwner } from "./board-tenancy";
@@ -112,6 +125,41 @@ function err(status: number, error: string, code?: string): Response {
 function fromEngine<T>(result: EngineResult<T>): Response {
   if (!result.ok) return err(result.status, result.error, result.code);
   return json({ ok: true, ...result.data });
+}
+
+/**
+ * #224 — tell the board owner that an agent escalated.
+ *
+ * Called after the escalate write has committed, on both escalate surfaces
+ * (`POST /missions/:id/escalate` and `/v1 {action:"escalate"}`). Deliberately
+ * not awaited: the mailer is bounded at 8s and must never sit in front of the
+ * agent's 200, and a mail failure must never fail the escalation itself.
+ */
+function pushEscalationMail(
+  result: EngineResult<{
+    call: { id: string; urgency?: string };
+    mission: { id: string; projectId: string; title: string };
+  }>,
+  question: string,
+  agent: string,
+): void {
+  if (!result.ok) return;
+  const { call, mission } = result.data;
+  void (async () => {
+    try {
+      await escalationPush(await getSql(), {
+        projectId: mission.projectId,
+        missionId: mission.id,
+        missionTitle: mission.title,
+        callId: call.id,
+        question,
+        agentName: agent,
+        urgency: call.urgency,
+      });
+    } catch (e) {
+      console.error("[escalation] push failed:", e instanceof Error ? e.message : e);
+    }
+  })();
 }
 
 function isSameOriginBrowser(req: Request): boolean {
@@ -333,7 +381,7 @@ async function resolveAgentWriteProject(
       if (!allowed && !keyBoardOk) {
         return err(
           403,
-          "This agent has no access to that board. Ask an operator to grant board access or issue a key on that board.",
+          "This agent has no access to that board. Ask the board's owner (or an admin) to grant board access or issue a key on that board.",
           "board_forbidden",
         );
       }
@@ -649,6 +697,33 @@ function strArr(v: unknown): string[] | undefined {
   return v.filter((x): x is string => typeof x === "string");
 }
 
+/**
+ * Deliver, then record what the artifacts did (#223).
+ *
+ * The check runs after the delivery has already been accepted, so a broken link
+ * can never fail someone's work; it writes a mission comment only when something
+ * was actually wrong. A failure to check is logged and swallowed — evidence is a
+ * courtesy to the person reading the board, not a dependency of delivering.
+ */
+async function deliverWithEvidence(
+  missionId: string,
+  agent: string,
+  summary: string,
+  artifacts: string[],
+  usage: import("./types").MissionUsage | null,
+) {
+  const result = await boardOps.deliver(missionId, agent, summary, artifacts, usage);
+  if ((result as { ok?: boolean }).ok !== false && artifacts.length) {
+    try {
+      const note = evidenceNote(await checkArtifacts(artifacts));
+      if (note) await boardOps.comment(missionId, agent, note);
+    } catch (e) {
+      console.error("[delivery-evidence] could not record:", (e as Error).message);
+    }
+  }
+  return result;
+}
+
 function parseUsage(raw: unknown): import("./types").MissionUsage | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const u = raw as Record<string, unknown>;
@@ -830,6 +905,77 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
   const parts = rest.split("/").filter(Boolean);
   // parts e.g. ["missions", "msn_x", "claim"]
 
+  // ── operator mail (#224): weekly digest + escalation push ────────────────
+  //
+  // Two different doors on purpose:
+  //   · the weekly RUN is ops-only (`x-bz-ops-key` = BZ_OPS_KEY, 404 when unset)
+  //     because it drives the mailer and must not be reachable from a browser
+  //     session or an agent key;
+  //   · the PREF is the operator's own switch, so it needs their session and
+  //     only ever writes their own row.
+  if (parts[0] === "ops" && parts[1] === "digest") {
+    if (parts[2] === "run") {
+      if (req.method !== "POST") return err(405, "POST required", "method_not_allowed");
+      const want = (process.env.BZ_OPS_KEY || "").trim();
+      const got = (req.headers.get("x-bz-ops-key") || "").trim();
+      // Refuse, and refuse indistinguishably from a missing route: an unset key
+      // is a closed door, not an open one.
+      if (!want || got !== want) return err(404, "Not found");
+      let live = false;
+      try {
+        const raw = await req.text();
+        if (raw.trim()) {
+          const parsed = JSON.parse(raw) as { live?: unknown };
+          live = parsed.live === true;
+        }
+      } catch {
+        return err(400, "body must be JSON", "bad_request");
+      }
+      const sql = await getSql();
+      const result = await runWeeklyDigest(sql, { live });
+      return json({
+        ok: true,
+        ...result,
+        // Say plainly which of the two reasons a run did not send.
+        liveFlag: live,
+        sendEnabled: operatorMailIsLive(),
+        from: operatorMailFrom(),
+      });
+    }
+
+    if (parts[2] === "prefs") {
+      const ctx = await loadOperatorContext(req);
+      if (ctx.authRequired && !ctx.user) return err(401, "Sign in required", "signed_out");
+      const userId = ctx.user?.id ?? "dev-user";
+      const sql = await getSql();
+      if (req.method === "GET") {
+        return json({
+          ok: true,
+          enabled: await operatorDigestEnabled(sql, userId),
+          week: isoWeekKey(new Date()),
+        });
+      }
+      if (req.method === "POST") {
+        let body: Record<string, unknown> = {};
+        try {
+          const raw = await req.text();
+          if (raw.trim()) body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return err(400, "body must be JSON", "bad_request");
+        }
+        if (typeof body.enabled !== "boolean") {
+          return err(400, "enabled must be true or false", "bad_request");
+        }
+        await writeOperatorPrefsPatch(sql, userId, { operatorDigest: body.enabled });
+        // Read back: the answer is the stored value, not the one we sent.
+        return json({ ok: true, enabled: await operatorDigestEnabled(sql, userId) });
+      }
+      return err(405, "GET or POST", "method_not_allowed");
+    }
+
+    return err(404, "Not found");
+  }
+
   // Public docs surfaces (no agent key) — client agents can fetch the guide/skill cold.
   const publicDoc =
     (parts[0] === "health" && parts.length === 1) ||
@@ -843,6 +989,28 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     const auth = await authenticateMachine(req);
     if (auth instanceof Response) return auth;
     machineAuth = auth;
+
+    // #221 — count the request before doing the work it asks for.
+    //
+    // Placed here, after the key is resolved and before the body is read: a
+    // caller over its allowance should not get to stream a megabyte at us first.
+    // Only keyed callers are charged (see ingestQuota.server.ts): a browser
+    // session is already gated by a human login, and an open dev deployment has
+    // no key to charge.
+    const quotaKey =
+      machineAuth.type === "ark"
+        ? machineAuth.keyId
+        : machineAuth.type === "global"
+          ? "global"
+          : null;
+    const verdict = await chargeRequest(await getSql(), {
+      keyId: quotaKey,
+      // Writes charge the per-key ingest counter; reads charge only the global one.
+      write: req.method !== "GET" && req.method !== "HEAD",
+    });
+    if (!verdict.ok) {
+      return quotaResponse(verdict, corsHeaders(req.headers.get("origin")));
+    }
   }
 
   try {
@@ -864,7 +1032,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
 
     // GET /openapi.json — machine-readable contract (API-6)
     if (parts.length === 1 && parts[0] === "openapi.json" && req.method === "GET") {
-      return json(openApiSpec(url.origin));
+      return json(openApiSpec(requestPublicOrigin(req, url)));
     }
 
     // GET /health
@@ -1008,11 +1176,35 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /me — human session + role (agents ignore; no agent key required for same-origin)
     if (parts.length === 1 && parts[0] === "me" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
+      // #221: a caller can see the allowances its own key is spending. The state
+      // comes from the same counters the gate charges, so a client can back off
+      // on its own instead of discovering the ceiling as a 429.
+      const quota = await readQuota(
+        await getSql(),
+        machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
+      );
+      // First-run: onboarding has not provisioned a board for this operator yet.
+      // Same rule as GET /projects — never seed a board for an admin, they open
+      // other people's boards — but ask here too, so the flag heals itself on the
+      // next poll instead of waiting for the shell to mount and fetch /projects.
+      // The probe is one indexed row; it must never be listProjects(), which
+      // upserts every seed board under the store lock.
+      let firstRun = false;
+      if (ctx.authRequired && ctx.user) {
+        try {
+          if (ctx.role !== "admin") await ensureWelcomeBoard(ctx.user.id);
+          firstRun = !(await boardOps.userOwnsAnyBoard(ctx.user.id));
+        } catch (e) {
+          // A probe that fails must not take sign-in down with it.
+          console.error("[first-run] probe failed:", (e as Error).message);
+        }
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
         user: ctx.user,
         role: ctx.role,
+        quota,
         capabilities: {
           read: checkOperatorCapability(ctx, "read").ok,
           write_board: checkOperatorCapability(ctx, "write_board").ok,
@@ -1026,6 +1218,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 
@@ -1332,20 +1525,16 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       if (verb === "escalate") {
         const question = str(body.question);
         if (!question) return err(400, "question is required", "bad_request");
-        return fromEngine(await boardOps.escalate(id, agent, question));
+        const escalated = await boardOps.escalate(id, agent, question);
+        pushEscalationMail(escalated, question, agent);
+        return fromEngine(escalated);
       }
       if (verb === "deliver") {
         const summary = str(body.summary) ?? str(body.delivery) ?? "";
         if (!summary.trim()) return err(400, "summary is required", "bad_request");
         const usage = parseUsage(body.usage ?? body.usage_report);
         return fromEngine(
-          await boardOps.deliver(
-            id,
-            agent,
-            summary,
-            strArr(body.artifacts) ?? [],
-            usage,
-          ),
+          await deliverWithEvidence(id, agent, summary, strArr(body.artifacts) ?? [], usage),
         );
       }
       return err(404, `Unknown verb: ${verb}`);
@@ -1354,13 +1543,13 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /agents — fleet scoped to boards the operator can see (boardIds filtered)
     if (parts.length === 1 && parts[0] === "agents" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
-      let allowedProjectIds: string[] | null = null;
-      if (ctx.authRequired && ctx.user) {
-        allowedProjectIds = await resolveReadableProjectIds(ctx, {
-          adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
-        });
-      }
-      const agents = await boardOps.listFleetAgents(allowedProjectIds);
+      // Same rule as /boards: no session means a key, and a key sees only its
+      // boards. Signed out is 401, never the whole fleet (QA of #495/#496).
+      const allowed = await resolvePollAllowedProjectIds(req, machineAuth, {
+        adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
+      });
+      if (allowed instanceof Response) return allowed;
+      const agents = await boardOps.listFleetAgents(allowed);
       return json({ ok: true, agents });
     }
 
@@ -1831,6 +2020,27 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       const includeArchived =
         url.searchParams.get("archived") === "1" ||
         url.searchParams.get("include_archived") === "1";
+      // A caller with no session must present a key (agent or server-wide), not
+      // merely be a same-origin page. Without this an unsigned GET carrying
+      // sec-fetch-site: same-origin fell through to the admin list and returned
+      // every board on the server (found in QA of #495/#496, 2026-12-01).
+      const keyed = machineAuth.type === "ark" || machineAuth.type === "global";
+      if (ctx.authRequired && !ctx.user && !keyed) {
+        return err(401, "Sign in required", "signed_out");
+      }
+      // #222: the first time an account looks at its boards, it has one — with
+      // three jobs on it. Idempotent by project id, so every later visit costs one
+      // indexed read. Never for an admin: they open other people's boards.
+      if (ctx.authRequired && ctx.user && ctx.role !== "admin") {
+        try {
+          // The session carries an id and an email, not a name: naming the board after
+          // an email local part would be a guess about a person, so it is "My board".
+          await ensureWelcomeBoard(ctx.user.id);
+        } catch (e) {
+          // A seed that fails must not take the board list down with it.
+          console.error("[welcome-board] could not seed:", (e as Error).message);
+        }
+      }
       const boards =
         ctx.authRequired && ctx.user
           ? await boardOps.listProjects({
@@ -1846,6 +2056,26 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
           ? boards
           : boards.filter((b) => agentScope.includes(b.id));
       return json({ ok: true, boards: scoped, projects: scoped });
+    }
+
+    // GET /connect?board=<id> — the three commands that put an agent on that board.
+    // The empty state renders these same strings from this one place, so a page
+    // cannot drift from the protocol the API documents.
+    if (parts.length === 1 && parts[0] === "connect" && req.method === "GET") {
+      const ctx = await loadOperatorContext(req);
+      if (!ctx.user) return err(401, "Sign in required", "signed_out");
+      const boardId = (url.searchParams.get("board") ?? url.searchParams.get("project_id") ?? "").trim();
+      if (!boardId) return err(400, "board is required", "bad_request");
+      const project = await boardOps.getProject(boardId);
+      if (!project) return err(404, "board not found", "not_found");
+      if (project.ownerUserId !== ctx.user.id && ctx.role !== "admin") {
+        return err(403, "This board belongs to someone else", "forbidden");
+      }
+      return json({
+        ok: true,
+        boardId,
+        snippet: connectSnippet(requestPublicOrigin(req, url), boardId),
+      });
     }
     if (
       parts.length === 1 &&
@@ -2956,20 +3186,16 @@ async function handleAction(
   if (action === "escalate") {
     const question = str(body.question);
     if (!question) return err(400, "question is required", "bad_request");
-    return fromEngine(await boardOps.escalate(missionId!, agent, question));
+    const escalated = await boardOps.escalate(missionId!, agent, question);
+    pushEscalationMail(escalated, question, agent);
+    return fromEngine(escalated);
   }
   if (action === "deliver") {
     const summary = str(body.summary) ?? str(body.delivery) ?? "";
     if (!summary.trim()) return err(400, "summary is required", "bad_request");
     const usage = parseUsage(body.usage ?? body.usage_report);
     return fromEngine(
-      await boardOps.deliver(
-        missionId!,
-        agent!,
-        summary,
-        strArr(body.artifacts) ?? [],
-        usage,
-      ),
+      await deliverWithEvidence(missionId!, agent!, summary, strArr(body.artifacts) ?? [], usage),
     );
   }
 

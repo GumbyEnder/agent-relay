@@ -27,3 +27,13 @@ scripts/private/
 # directory rule above does not match a symlink named node_modules, and one was
 # committed by accident — a self-referential link that breaks every checkout.
 node_modules
+
+# Desktop build outputs: `npm run stage` and `npm run dist` inside desktop/ write
+# these, and neither is source. Signing/packaging checks land in #293.
+dist-desktop/
+desktop/stage/
+
+# CR-60: eval runs are artifacts, not source. The runner writes one JSON per
+# run here and the 7-day baseline reads them where they were written; 13 cases
+# × 5 runs per night would bloat the repo. evals/baseline.json IS committed.
+evals/history/*.json

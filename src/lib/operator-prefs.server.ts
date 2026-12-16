@@ -34,3 +34,37 @@ export async function readOperatorPrefsRow(
     ? (raw as Record<string, unknown>)
     : {};
 }
+
+/**
+ * Merge a validated patch into the account's prefs object.
+ *
+ * Merge, not replace: the same row carries console settings this product does
+ * not own, so a blind write would delete an operator's other preferences. A
+ * value of `null` deletes that key rather than storing null, so "cleared" and
+ * "set to the string null" cannot be confused later.
+ *
+ * Callers validate first (`validateModelPrefsPatch`); this only persists.
+ */
+export async function writeOperatorPrefsPatch(
+  sql: Sql,
+  userId: string,
+  patch: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const current = await readOperatorPrefsRow(sql, userId);
+  const next: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key];
+    else next[key] = value;
+  }
+
+  // One statement, so a reader never sees a half-written object. `prefs` is the
+  // only column this product may touch; the row's other columns belong to the
+  // console.
+  await sql`
+    insert into ar_operator_prefs (user_id, prefs)
+    values (${userId}, ${JSON.stringify(next)}::jsonb)
+    on conflict (user_id) do update set prefs = ${JSON.stringify(next)}::jsonb
+  `;
+
+  return next;
+}

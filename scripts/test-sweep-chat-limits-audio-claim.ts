@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { claimsAudio } from '../src/lib/buzzy/audioClaim.ts';
+assert.equal(claimsAudio('The music was created in 1980.'), false);
+assert.equal(claimsAudio('I created the music in 1980.'), false);
+assert.equal(claimsAudio('I created your song and saved it.'), true);
+assert.equal(claimsAudio("I'm generating the music now."), true);
+assert.equal(claimsAudio('The track is in your Library.'), true);
+assert.equal(claimsAudio("I can't generate music."), false);
+assert.equal(claimsAudio('The track is ready.'), true);
+assert.equal(claimsAudio('Your song is done.'), true);
+assert.equal(claimsAudio("It's in your Library."), true);

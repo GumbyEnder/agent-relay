@@ -38,7 +38,7 @@ export function isFileRequest(message: string): boolean {
  * look right?".
  *
  * This is deliberately its own signal rather than more regex in isDraftRequest:
- * it must ALSO suppress the interview question and the plan-first step, not just
+ * it must ALSO end any questions (oneMode.ts goes straight to the work), not just
  * open the draft gate. Refusing to act on it is never the safer choice — a
  * half-brief with the unknowns marked beats a brief that never ships.
  */
@@ -48,7 +48,10 @@ export function isExecuteCommand(message: string): boolean {
     /\b(no more (questions|confirmations?)|stop asking|quit asking|don'?t ask (me )?(any ?more|again)|no (further )?questions)\b/i.test(m) ||
     /\b(just do it|just do the work|do the work|get on with it|start (now|working|generating|building)|begin (now|working)|go ahead and (do|start|build|make))\b/i.test(m) ||
     /\b(i (already )?(told|gave|answered)|already (answered|provided|gave|done the planning)|as i (said|mentioned))\b/i.test(m) ||
-    /\b(skip the (questions|interview|plan)|enough (questions|planning)|stop (planning|confirming))\b/i.test(m)
+    /\b(skip the (questions|interview|plan)|enough (questions|planning)|stop (planning|confirming))\b/i.test(m) ||
+    // "Cut to the chase", "just get the job done" (owner, 2026-11-20: "If they say, just get
+    // the job done, or cut to the chase… just immediately cut to the chase").
+    /\b(cut to the chase|just get (it|the job|this) done|get the job done already|no questions,? just)\b/i.test(m)
   );
 }
 
@@ -117,9 +120,49 @@ export function is3dRequest(message: string): boolean {
   const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have))\\s+((a|an|some|the|my|our|this|that)\\s+)?${D3}\\b`, "i");
   // "3D model of a red sports car": the noun phrase alone is the order.
   const NOUN_ONLY = new RegExp(`^\\s*((a|an)\\s+)?${D3}\\s+(model|object|asset|mesh|version|figure|figurine|sculpture|statue|character)\\b`, "i");
+  const D3_ALL = new RegExp(`\\b${D3}\\b`, "gi");
   return orders(message)
     .map((s) => s.replace(TOPIC, " "))
-    .some((s) => MAKE.test(s) || WANT.test(s) || NOUN_ONLY.test(s));
+    .some((s) =>
+      [MAKE, WANT, NOUN_ONLY].some((re) => {
+        // Every match in the sentence, not just the first: a refusal of one 3D
+        // model must not hide an order for another in the same sentence.
+        for (const m of s.matchAll(new RegExp(re.source, `${re.flags.replace("g", "")}g`))) {
+          // The order is only an order where the 3D word it matched is not being
+          // refused. "I don't want a 3D model" matched WANT on "want … 3D" and
+          // started a paid Meshy job on a refusal — the person said no and the
+          // credits went anyway. The 3D word inside this match is the trigger.
+          const from = m.index ?? 0;
+          const to = from + m[0].length;
+          for (const d of s.matchAll(D3_ALL)) {
+            if ((d.index ?? -1) >= from && (d.index ?? -1) < to && !refused(s, d.index ?? 0)) return true;
+          }
+        }
+        return false;
+      }),
+    );
+}
+
+/** Negation words that turn a "3D" in their clause into a refusal. */
+const NEGATE =
+  /\b(no|not|never|none|don[’']?t|doesn[’']?t|didn[’']?t|do not|does not|did not|won[’']?t|wouldn[’']?t|shouldn[’']?t|can[’']?t|cannot|isn[’']?t|aren[’']?t|wasn[’']?t|weren[’']?t|without|instead of|rather than|skip|forget)\b/i;
+/** "Don't forget to make a 3D model" is an order, not a refusal. */
+const NOT_A_REFUSAL = /\b(don[’']?t forget|do not forget|not only|no problem|no worries)\b/i;
+/** Where a clause starts: a negation before one of these does not reach past it. */
+const CLAUSE_BREAK = /[,;:—–]|\bbut\b/gi;
+
+/**
+ * Is the word at `at` inside a refusal? Only the clause that holds it counts, so
+ * "I don't want a picture, I want a 3D model" stays an order and "I don't want
+ * a 3D model, just a picture" does not.
+ */
+function refused(sentence: string, at: number): boolean {
+  const prefix = sentence.slice(0, at);
+  let cut = -1;
+  CLAUSE_BREAK.lastIndex = 0;
+  for (let b = CLAUSE_BREAK.exec(prefix); b; b = CLAUSE_BREAK.exec(prefix)) cut = b.index;
+  const clause = cut >= 0 ? prefix.slice(cut + 1) : prefix;
+  return NEGATE.test(clause) && !NOT_A_REFUSAL.test(clause);
 }
 
 /** A deliverable request in the owner's own words (not only "file" phrasing). */
@@ -128,6 +171,27 @@ export function isDraftRequest(message: string): boolean {
   // "stop asking, just do it" is a request to execute, not a question to answer.
   if (isExecuteCommand(message)) return true;
   const m = String(message || "");
+  // Only an instruction addressed to BeeZilla starts a new written deliverable.
+  // Questions about how, third-person reports and refusals stay ordinary answers.
+  // CR-52: an infographic is a written deliverable, not a conversational answer.
+  // Without this the draft gate stayed shut for "make me an infographic" and the
+  // typed-spec tool was never offered.
+  // C-04 (room 15576, door a): the written-message nouns — "reminder" and
+  // "notice" — join the list. "Can you make a payment reminder for invoice
+  // 1042?" is a document ask: without the noun, the gate stayed shut, the
+  // model volunteered the whole reminder in prose, and nothing was persisted.
+  // #764 (room 16555): "brief" joins the list for the same reason. A TYPED
+  // "Draft the brief now." on the research-brief journey carries no execute
+  // flag (the Talk page only sets execute from the Do-it button), and without
+  // the noun isDraftRequest stayed false — requestedDraft never armed, the
+  // draft gate stayed shut, the reply streamed as prose and no draft, no
+  // document ever landed on the work item (live: doc 404 after the answers
+  // were saved). Every other journey's noun (letter, proposal, plan, summary)
+  // was already here; research-brief shipped after this list was written.
+  // The schedule classifier keeps its own doors (door b in the same ruling):
+  // a cadence anywhere makes "make a reminder every Monday" a schedule, not
+  // a draft, and asksToManageSchedule decides that, not this list.
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|briefs?|reminders?|notices?)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".
@@ -179,15 +243,16 @@ export function isRevisionRequest(message: string): boolean {
  *
  * Every case below is a turn that actually produced the deliverable:
  *   - the render tool ran  → the owner has a file, the card is how he gets it;
- *   - the owner asked for it now ("save it in the file", "write it up");
- *   - Work mode with the gate open → the brief IS the product, each turn revises;
+ *   - the owner asked for it now ("save it in the file", "write it up", Do it,
+ *     "just go", or the last of the questions they chose to answer);
  *   - an edit to the draft on file ("make the second paragraph shorter").
  * Nothing else. A conversational answer is answerable in chat and is not a file.
+ * (Work mode, where every turn with the gate open revised the brief, is gone: there
+ * is one mode now, see oneMode.ts.)
  */
 export function producesDeliverable(input: {
   renderedDocText: string | null;
   requestedDraft: boolean;
-  mode: "chat" | "work";
   draftGateOpen: boolean;
   hasExistingDraft: boolean;
   message: string;
@@ -195,9 +260,35 @@ export function producesDeliverable(input: {
   return (
     !!input.renderedDocText ||
     input.requestedDraft ||
-    (input.mode === "work" && input.draftGateOpen) ||
     (input.hasExistingDraft && isRevisionRequest(input.message))
   );
+}
+
+/**
+ * C-04 (room 15576, door a): did the OWNER's own words in this conversation ask
+ * for a written reminder, notice, letter or email? This is the conversation's
+ * own words, never the reply's shape and never a size guess: the repro
+ * "I need to send a payment reminder to Acme about invoice 1042…" volunteered
+ * the whole reminder in chat and nothing was persisted, because no single-turn
+ * detector matched "need to send". The caller passes ONLY owner messages
+ * (this turn and earlier owner turns, never assistant turns) and consults this
+ * only on a go turn that is not already requested and not a schedule ask — the
+ * schedule classifier keeps its own doors (door b).
+ *
+ * Narrow on purpose: a making verb near the written thing, or the "need/want/
+ * have to send" shape near it. Narration ("the notice arrived"), questions
+ * about writing ("how do I write a notice?") and reminders-to-do ("remind me
+ * to call about the notice" — a schedule ask the caller already excluded)
+ * do not match.
+ */
+export function conversationAsksForWrittenMessage(ownerText: string): boolean {
+  const m = String(ownerText || "");
+  if (!m) return false;
+  const WRITTEN_MESSAGE = /\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i;
+  if (!WRITTEN_MESSAGE.test(m)) return false;
+  if (/\b(?:write|draft|compose|make|prepare|produce|put\s+together)\b[^.!?\n]{0,60}\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i.test(m)) return true;
+  if (/\b(?:need|want|have)\s+to\s+send\b[^.!?\n]{0,60}\b(?:reminders?|notices?|letters?|e?-?mails?)\b/i.test(m)) return true;
+  return false;
 }
 
 /**
@@ -212,6 +303,40 @@ export function isExplicitDocumentRequest(message: string): boolean {
     /\b(save|put|write|export)\b[^.\n]{0,40}\b(file|document|doc)\b/i.test(m) ||
     // "as a .docx", "in a PDF" — the format itself is the explicit request.
     /\b(as|in)\s+(an?\s+)?\.?(md|markdown|pdf|docx?|word|csv|xlsx?)\b/i.test(m)
+  );
+}
+
+/**
+ * Is this a request for a DIAGRAM — a flow, a sketch, a map?
+ *
+ * draw_board is the one maker that draws on the owner's own board, and it is offered
+ * only when this is true: a conversational answer must never turn into a diagram the
+ * person did not ask for (and an ordinary turn has no tool surface at all — a tool
+ * list is what turns streaming off).
+ *
+ * Two ways in, both disciplined:
+ *   - an unambiguous diagram noun anywhere in an order sentence ("flow chart",
+ *     "mind map", "wireframe", "user flow" …). These words have no other job.
+ *   - a making verb with a sketch-ish object in the SAME sentence ("sketch the
+ *     funnel", "map the journey", "draw the process"). "sketch" is the owner's own
+ *     verb for this, so it counts as both.
+ * Questions are dropped first, so "how do I draw a flow chart in Figma?" stays a
+ * question. "->", "→" or "=>" between names is a flow by itself, but only with a
+ * making verb ("what does visitors -> paid mean?" is a question, and dropped).
+ */
+export function isDiagramRequest(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  const STRONG = /\b(diagram|flow ?chart|flow ?diagram|org(?:anis|aniz)ation(?:al)? chart|org chart|mind ?map|site ?map|sitemap|user flow|wireframe|swim ?lane|journey map|process map|value stream)\b/i;
+  // A drawing verb takes a loose object ("sketch the process"); a making verb needs a
+  // thing that is actually drawn, so "make the process faster" is not a diagram.
+  const DRAW = /\b(sketch|draw|map|chart|lay out|plot|visuali[sz]e|diagram)\b/i;
+  const DRAWN = /\b(sketch|funnel|journey|pipeline|process|workflow|steps|flow|map|roadmap)\b/i;
+  const MAKE = /\b(make|create|build|produce|give me|show me|render)\b/i;
+  const MADE = /\b(funnel|journey|pipeline|workflow|flow ?chart|mind ?map|sketch|map)\b/i;
+  const ARROW = /(->|→|=>)/;
+  return orders(m).some(
+    (s) => STRONG.test(s) || (DRAW.test(s) && DRAWN.test(s)) || (MAKE.test(s) && MADE.test(s)) || (ARROW.test(s) && (DRAW.test(s) || MAKE.test(s))),
   );
 }
 
@@ -235,11 +360,77 @@ export function isExplicitDocumentRequest(message: string): boolean {
  * right one without asking a second question.
  */
 export type VideoAskRecipe =
+  | "clip"
   | "explain-on-a-chalkboard"
   | "ai-creator-tips-paper-cut"
   | "chart-race-from-your-numbers"
   | "picture-reel"
   | "narrated-explainer";
+
+/**
+ * Words that ask for an EXPLANATION rather than for footage of a thing. Without
+ * one of these (or a recipe named outright), a video request is a clip: real
+ * video of what the person describes (clip.ts).
+ *
+ * Owner, 2026-12-08: "I said make a video of a squirrel running up a tree, and it
+ * just made an infographic explaining squirrels running up trees … I didn't
+ * specify that I wanted an infographic." The explainer used to be the default
+ * for every plain "make a video"; it is now only what was asked for by name.
+ */
+const EXPLAIN_ASK =
+  /\b(explain\w*|explainer|teach(?:es|ing)?|tutorial|lesson|walk[-\s]?through|how[-\s]to|tips|educational|infographic|narrat\w*|voice[-\s]?over|slideshow|presentation)\b|\babout (?:how|why|what|when|where|which)\b/i;
+
+/** The shape a clip is asked for in ("a vertical video", "for TikTok"). */
+const CLIP_TALL =
+  /\b(?:vertical|portrait|tall|upright)\s+(?=(?:video|clip|reel|animation)\b)|\b9\s*:\s*16\b|\bfor\s+(?:tik\s?tok|instagram|insta|reels?|youtube\s+shorts|shorts|(?:my\s+)?stor(?:y|ies)|my\s+phone)\b/gi;
+const CLIP_SQUARE = /\bsquare\s+(?=(?:video|clip|reel|animation)\b)|\b1\s*:\s*1\b/gi;
+const CLIP_WIDE =
+  /\b(?:landscape|widescreen|horizontal|wide|cinematic)\s+(?=(?:video|clip|reel|animation)\b)|\b16\s*:\s*9\b|\bfor\s+youtube\b(?!\s+shorts)/gi;
+/**
+ * Word numbers for spoken lengths ("a three minute piece"). Only the small ones
+ * a person says out loud: "a twenty-seven minute track" is digits in practice.
+ */
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  nine: 9, ten: 10, eleven: 11, twelve: 12,
+};
+/** The number someone says, digits or spoken: "3", "1.5", "three". */
+const SPOKEN_LENGTH_NUM =
+  "(\\d{1,3}(?:\\.\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+/**
+ * A length said in any of the ways people actually say it: "3 minutes",
+ * "3-minute" (hyphenated — the old music parser missed it and fell back to 20s
+ * while the reply still claimed the full length), "three minute",
+ * "1.5 min", "30 seconds". The bare "s" form ("10s") is deliberately NOT here:
+ * "80s" is a decade far more often than it is 80 seconds — "a song about the
+ * 80s", "a 90s hip hop beat" and "80s synthwave" must fall back to the default,
+ * not run for 80 seconds (buzzygrok's review of #788). Clips opt into
+ * SPOKEN_LENGTH_BARE, where "an 8s clip" is normal and decades are not how
+ * lengths are said.
+ */
+const SPOKEN_LENGTH = new RegExp(`\\b${SPOKEN_LENGTH_NUM}[\\s-]*(minutes?|mins?|seconds?|secs?)\\b`, "i");
+/** The clip form: everything above, plus "10s" — a bare unit letter with no space. */
+const SPOKEN_LENGTH_BARE = new RegExp(`\\b${SPOKEN_LENGTH_NUM}[\\s-]*(minutes?|mins?|seconds?|secs?|s)\\b`, "i");
+/**
+ * Seconds the person asked a piece to run for, or undefined when no length was
+ * said. `bareS` is for clips ("an 8s clip"); leave it off for music, where the
+ * bare form is a decade ("80s synthwave") and must not become 80 seconds.
+ */
+export function spokenLengthSeconds(text: string, opts: { bareS?: boolean } = {}): number | undefined {
+  const m = (opts.bareS ? SPOKEN_LENGTH_BARE : SPOKEN_LENGTH).exec(String(text || ""));
+  if (!m) return undefined;
+  const raw = m[1]!.toLowerCase();
+  const n = /^\d/.test(raw) ? Number(raw) : WORD_NUMBERS[raw];
+  if (!n || !Number.isFinite(n)) return undefined;
+  return Math.round(n * (m[2]!.toLowerCase().startsWith("m") ? 60 : 1));
+}
+/**
+ * It starts from a picture: "turn this picture into a video", "a video from this photo", "bring
+ * it to life". Only words that POINT at a picture count: "my photo booth", "the picture frame"
+ * and "my photo album" are things to film, not a picture to start from (DeepSeek's review).
+ */
+const FROM_PICTURE =
+  /\b(?:this|that|these|those)\s+(?:picture|image|photo|drawing|pic|painting|sketch|one)s?\b|\b(?:turn|make|bring)\s+(?:this|that|it|these|my|the)\b[^.?!]{0,40}?\b(?:into\s+(?:an?\s+)?(?:short\s+)?(?:video|clip|animation|movie)|to life)\b|\bfrom\s+(?:it|this|that)\b|\bfrom\s+(?:my|the|this|that)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\s*(?:$|[.,!?]|\bof\b|\bwith\b|\bwhere\b|\bthat\b)/i;
 
 /** Ordered: the first hint that matches wins, so specific phrases come first. */
 const VIDEO_RECIPE_HINTS: Array<{ recipe: VideoAskRecipe; re: RegExp }> = [
@@ -247,9 +438,18 @@ const VIDEO_RECIPE_HINTS: Array<{ recipe: VideoAskRecipe; re: RegExp }> = [
   { recipe: "ai-creator-tips-paper-cut", re: /\bpaper[-\s]?cut(out)?s?\b/i },
   { recipe: "picture-reel", re: /\b(picture|photo|image)s? reel\b|\breel of (pictures|photos|images)\b/i },
   { recipe: "narrated-explainer", re: /\b(narrated explainer|explainer video|narrated video|voice[-\s]?over)\b/i },
-  // The chalkboard is the flagship and "infographic" is what most people type for
-  // it. "Whiteboard animation" is the same product in different words.
-  { recipe: "explain-on-a-chalkboard", re: /\b(chalk[-\s]?board|infographic|whiteboard (animation|video))\b/i },
+  // The chalkboard is the flagship. CR-52: a bare "infographic" is now the static
+  // artifact (render_infographic) — a one-page spec with fixed frames — not a
+  // video. Only words that name the MOVING product start the chalkboard job, so
+  // "make me an infographic" draws the page and "make me an animated infographic"
+  // still starts the video. Both word orders count: "infographic video" is the
+  // same order as "video infographic", and missing it sent the request to the
+  // narrated explainer AND reopened the draft gate (requestedDraft =
+  // !wantsVideo && isDraftRequest), so the reverse order drew a static page.
+  {
+    recipe: "explain-on-a-chalkboard",
+    re: /\b(chalk[-\s]?board|whiteboard (animation|video)|(animated|animation|motion|video)\s+infographic|infographic\s+(video|animation|animated))\b/i,
+  },
 ];
 
 /** A video noun that is not specific enough to name a recipe. */
@@ -257,16 +457,32 @@ const VIDEO_NOUN = /\b(video|clip|reel|animation|explainer)\b/i;
 
 /** Verbs that make a sentence an order rather than a description. */
 const VIDEO_MAKE =
-  /\b(make|create|generate|produce|build|render|give me|i want|i need|i'?d like|would like|can you (make|do|create)|can i (get|have)|turn (this|that|it) into)\b/i;
+  /\b(make|create|generate|produce|build|render|film|shoot|give me|i want|i need|i'?d like|would like|can you (make|do|create)|can i (get|have)|(turn|bring) (this|that|it|these|my|the)( [\w'-]+){0,2} (into|to life))\b/i;
+/**
+ * "video of a fox in the snow, please" is an order: the noun names what to make, and "please"
+ * asks for it. Without "please" it is a description ("A video of the crash went viral").
+ */
+const VIDEO_LEAD_ORDER = /^\s*(?:please[,\s]+)?(?:an?\s+)?(?:short\s+|quick\s+)?(?:video|clip)\s+(?:of|showing)\s+\S/i;
 
 /**
  * Recipe + topic, or null. The topic is what the person wants explained, with the
  * request scaffolding stripped, so the kit is not asked to render "make me an
  * infographic about".
  */
-export function videoAsk(
-  message: string,
-): { recipe: VideoAskRecipe; topic: string; needsTable: boolean } | null {
+export interface VideoAskResult {
+  recipe: VideoAskRecipe;
+  /** For an explainer: what it explains. For a clip: what the video shows. */
+  topic: string;
+  needsTable: boolean;
+  /** A clip's shape, when the person named one. */
+  aspect?: "16:9" | "9:16" | "1:1";
+  /** A clip's length in seconds, when the person named one. */
+  seconds?: number;
+  /** A clip that starts from a picture ("turn this picture into a video"). */
+  fromPicture?: boolean;
+}
+
+export function videoAsk(message: string): VideoAskResult | null {
   const m = String(message || "").trim();
   if (!m) return null;
 
@@ -288,16 +504,86 @@ export function videoAsk(
   // Naming a recipe is an order on its own when the message is short: someone
   // typing "chalkboard video: photosynthesis" has already said everything.
   const recipeNamed = Boolean(hint) && (hasMake || m.length <= 120);
-  if (!recipeNamed && !(hasVideoNoun && hasMake)) return null;
+  if (!recipeNamed && !(hasVideoNoun && hasMake) && !(VIDEO_LEAD_ORDER.test(m) && /\bplease\b/i.test(m))) return null;
 
-  // "make a video about X" with no recipe named: the narrated explainer is the
-  // one that makes no stylistic assumption, so that is the honest default.
+  // "make a video of X" with no recipe named is a video OF X: real footage (a
+  // clip). Only words that ask for an explanation ("explain", "how to", "about
+  // how …", "narrated") make it the narrated explainer. The explainer was the
+  // default until 2026-12-08, and that was the owner's squirrel infographic.
+  if (!hint && !EXPLAIN_ASK.test(m)) return clipAsk(m);
   const recipe: VideoAskRecipe = hint ? hint.recipe : "narrated-explainer";
   // The chart race is the one recipe a sentence cannot supply: POST /jobs wants a
   // table and a source alongside the question. The harness must ask for the
   // numbers instead of starting a job that the kit will refuse in a second.
   return { recipe, topic: videoTopicFrom(m, hint?.re), needsTable: recipe === "chart-race-from-your-numbers" };
 }
+
+/** A clip: what it shows, in what shape, how long, and whether a picture starts it. */
+function clipAsk(m: string): VideoAskResult {
+  const aspect = new RegExp(CLIP_TALL.source, "i").test(m)
+    ? "9:16"
+    : new RegExp(CLIP_SQUARE.source, "i").test(m)
+      ? "1:1"
+      : new RegExp(CLIP_WIDE.source, "i").test(m)
+        ? "16:9"
+        : undefined;
+  // Clips say the bare form ("an 8s clip"); the decade trap lives in music, not
+  // here, so the clip lane opts into it.
+  const spoken = spokenLengthSeconds(m, { bareS: true });
+  // A clip ask can name minutes ("a 1-minute video") — keep the number as asked so
+  // the pre-pass can compare it against the model's real cap and say when it was cut.
+  const seconds = spoken ? Math.max(1, Math.min(300, spoken)) : undefined;
+  const fromPicture = FROM_PICTURE.test(m);
+  return { recipe: "clip", topic: clipSceneFrom(m), needsTable: false, aspect, seconds, fromPicture };
+}
+
+/**
+ * What a clip shows, in the person's own words: "make me a 10 second vertical
+ * video of a squirrel running up a tree" → "a squirrel running up a tree". The
+ * shape and length words are taken out first (they are settings, not the scene),
+ * then the same scaffolding the explainer topic loses.
+ */
+export function clipSceneFrom(message: string): string {
+  let t = String(message || "").trim();
+  t = t.replace(CLIP_TALL, " ").replace(CLIP_SQUARE, " ").replace(CLIP_WIDE, " ");
+  // Strip the length forms the clip lane parses (SPOKEN_LENGTH_BARE): what was
+  // read as a setting must not leak into the scene.
+  t = t.replace(new RegExp(SPOKEN_LENGTH_BARE.source, "gi"), " ");
+  // "turn this picture into a video (of it waving)": the picture is the start, not the scene.
+  t = t.replace(/\b(?:turn|make|bring)\s+(?:this|that|it|these|my|the)\s+(?:(?:picture|image|photo|drawing|pic|painting|sketch|one)\s+)?(?:into|to life(?:\s+(?:as|in))?)\s+(?:a|an)?\s*/gi, " ");
+  // "from this photo", "of this picture" (pointing at it) — never "of my photo booth".
+  t = t.replace(/\b(?:from|using)\s+(?:this|that|my|the|these)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\b(?!\s+(?:booth|frame|album|shoot|studio|session|library|book))/gi, " ");
+  t = t.replace(/\b(?:of|with)\s+(?:this|that|these)\s+(?:picture|image|photo|drawing|pic|painting|sketch)s?\b(?!\s+(?:booth|frame|album|shoot|studio|session|library|book))/gi, " ");
+  // "… — make it a video", "… as a clip, please": the request at the END goes too.
+  t = t.replace(/(?:[\s,;:–—-]+)(?:(?:please\s+)?(?:make|turn|do|render)\s+(?:it|this|that)\s+(?:into\s+)?(?:a|an)?|as\s+(?:a|an))\s*(?:short\s+)?(?:video|clip)s?\s*(?:please)?[\s.!?]*$/i, " ");
+  t = t.replace(/[\s,]+please[\s.!?]*$/i, " ").replace(/\s+/g, " ").trim();
+  // "make (me) a (funny) video of …": the request's own words go; a word that says
+  // how it should feel ("funny", "slow-motion") stays with the scene.
+  const lead = CLIP_LEAD.exec(t);
+  let scene = "";
+  if (lead && lead[0].trim()) {
+    const rest = t.slice(lead[0].length).trim();
+    const feel = String(lead[1] || "").trim().split(/\s+/).filter((w) => w && !PLAIN_WORDS.test(w)).join(" ");
+    scene = rest ? (feel ? `${rest}, ${feel}` : rest) : "";
+  } else {
+    scene = videoTopicCore(t);
+  }
+  scene = scene.replace(/^(?:showing|that shows|which shows|where|in which|featuring|with|of|about)\s+/i, "");
+  scene = scene.replace(/^[\s:,–—-]+/, "").replace(/[\s.!?,]+$/, "").trim();
+  // Nothing but scaffolding left ("turn this into a video"): no words of its own.
+  if (!scene || /^(?:it|this|that|one|a|an|the|video|clip|me|please)$/i.test(scene)) return "";
+  // What it is FOR is not what it shows ("a video for my mom's birthday"), and words that still
+  // hold the request ("I need to film a video for my class") say nothing about a scene: BeeZilla
+  // asks what it should show rather than paying for a guess (DeepSeek's review).
+  if (/^(?:for|to|from)\b/i.test(scene) || /\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene)) return "";
+  return scene.slice(0, 600);
+}
+
+/** The start of a request for a clip, up to and including the video noun and its joining word. */
+const CLIP_LEAD =
+  /^(?:(?:hey|ok|okay|so)[,\s]+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:(?:i\s+(?:want|need|would like)|i'?d\s+like|let'?s)\s+(?:you\s+to\s+)?)?(?:(?:make|create|generate|produce|build|render|give|film|shoot|do|get)\s+)?(?:me\s+|us\s+)?(?:(?:a|an|the|one|some|another)\s+)?((?:[a-z'-]+\s+){0,3}?)(?:video|clip|reel|animation|movie|film)s?\b\s*(?:of|showing|that shows|which shows|where|in which|featuring|with|about|on)?\s*[:,–—-]?\s*/i;
+/** Words before "video" that say nothing about how it should look. */
+const PLAIN_WORDS = /^(?:short|quick|little|small|brief|new|nice|cool|good|great|real|actual|simple|tiny|fun|ai)$/i;
 
 export function isVideoRequest(message: string): boolean {
   return videoAsk(message) !== null;
@@ -321,6 +607,11 @@ const VIDEO_SCAFFOLD = [
  * cannot be mistaken for the "about/on" separator.
  */
 export function videoTopicFrom(message: string, recipeRe?: RegExp): string {
+  return videoTopicCore(message, recipeRe) || String(message || "").trim().slice(0, 300);
+}
+
+/** The topic with nothing to fall back on: "" when only the request's own words were there. */
+function videoTopicCore(message: string, recipeRe?: RegExp): string {
   let t = String(message || "").trim();
   // The recipe phrase WITH its preposition goes first: "on a chalkboard", "as an
   // infographic", "in paper-cut style". Removing the noun alone leaves the
@@ -350,7 +641,18 @@ export function videoTopicFrom(message: string, recipeRe?: RegExp): string {
   const lead = /^(about|on|of|covering|that explains|explaining)\b\s+(.+)$/i.exec(t);
   if (lead && lead[2]) t = lead[2];
   t = t.replace(/^[\s:–—-]+/, "").replace(/[\s.!?]+$/, "").trim();
-  return t.slice(0, 300) || String(message || "").trim().slice(0, 300);
+  return t.slice(0, 300);
+}
+
+/**
+ * A video named as the SOURCE of something else, not as the deliverable (CR-75,
+ * room 16665 #6): "make an image first of the helicopter as seen in the video on
+ * second three" says its video words inside "in/of/from the video", so the turn
+ * is an image ask about a video, never an order for a new clip — the words
+ * "make ... video" alone must not start one (that ask cost assets 8567/8568).
+ */
+export function videoSourceReference(message: string): boolean {
+  return /\b(?:in|of|from|inside|at|within)\s+(?:the|this|that|my|our|a)\s+(?:video|clip|footage|film|movie|reel)\b/i.test(String(message || ""));
 }
 
 /**

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const s=readFileSync(process.env.BOARD_SOURCE || 'public/buzzy/whiteboard.js','utf8');
+const start=s.indexOf('    function uploadFiles(files, at)');
+const code=s.slice(start,s.indexOf('\n    }',start)+6);
+let names=[], message=''; const ctx=vm.createContext({addCard(c){names.push(c.title); return null},say(s){message=s}});
+vm.runInContext(code,ctx);ctx.uploadFiles(Array.from({length:13},(_,i)=>({name:'file'+i,type:'image/png'})),{x:0,y:0});
+assert.ok(names.includes('file12') || message.includes('file12'));
+console.log('omitted files identified');

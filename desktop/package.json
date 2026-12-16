@@ -1,0 +1,75 @@
+{
+  "name": "beezilla-desktop",
+  "productName": "BeeZilla",
+  "version": "0.3.5",
+  "private": true,
+  "description": "BeeZilla desktop \u2014 the local runtime in a window",
+  "type": "module",
+  "main": "main.mjs",
+  "author": "BeeZilla",
+  "scripts": {
+    "start": "electron .",
+    "stage": "node dist.mjs stage",
+    "dist": "node dist.mjs all"
+  },
+  "build": {
+    "appId": "ai.beezilla.desktop",
+    "productName": "BeeZilla",
+    "electronVersion": "42.11.16",
+    "copyright": "BeeZilla",
+    "directories": {
+      "output": "../dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "supervisor.mjs",
+      "package.json",
+      "settings.mjs",
+      "preload.cjs",
+      "connect.mjs",
+      "paths.mjs",
+      "logger.mjs"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/app",
+        "to": "app"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    },
+    "artifactName": "BeeZilla-Setup-${version}.${ext}",
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/GumbyEnder/agent-relay/releases/download/desktop-channel",
+        "channel": "latest"
+      }
+    ],
+    "icon": "icon.ico"
+  },
+  "devDependencies": {
+    "electron": "42.11.16",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "overrides": {
+    "tar": "^8.1.0",
+    "minimatch": "^11.0.10"
+  }
+}

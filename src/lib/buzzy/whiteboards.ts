@@ -18,8 +18,10 @@
  * History (buzzy_whiteboard_versions): every save lands in the newest entry; a save
  * more than VERSION_WINDOW_MINUTES after that entry began starts a new one, and going
  * back to an earlier entry always starts a new one, so the board you left is still
- * there to come back to. At most VERSIONS_KEPT entries per board, none older than
- * VERSIONS_MAX_DAYS.
+ * there to come back to. A save that empties a board also starts a new one: the visit
+ * that opens a fresh board empties it (whiteboard.js reset()), and rolling that blank
+ * into the entry the drawing had just made would throw the drawing away. At most
+ * VERSIONS_KEPT entries per board, none older than VERSIONS_MAX_DAYS.
  *
  * A board is the person's own data, shown back only to them, as text (whiteboard.js
  * builds every card from textContent). This file still checks its shape, keeps only
@@ -28,6 +30,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
+import { NODE_TEXT_MAX, bodyFor, cleanNodeText, isNodeKind } from "./boardNodes";
 
 /** One board, as stored. 160 cards with full notes come to about 700 KB. */
 export const WHITEBOARD_MAX_BYTES = 1024 * 1024;
@@ -46,6 +49,10 @@ export const VERSION_WINDOW_MINUTES = 5;
 export const SCRATCH_BOARD = "talk";
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** A chat card keeps its last exchanges (at most 8; the page keeps it within 20,000 characters) and their files. */
+export const CHAT_TEXT_MAX = 24_000;
+/** An animation card: up to 12 frames, each two addresses (up to 2,048 characters each), a few words and how it went. */
+export const FRAMES_TEXT_MAX = 64_000;
 const CORNERS = new Set(["nw", "ne", "sw", "se"]);
 
 /** What a card may carry, and how much of it. Anything else is not kept. */
@@ -63,12 +70,56 @@ const CARD_FIELDS: Record<string, Field> = {
   flow: { kind: "text", max: 160 },
   state: { kind: "text", max: 16 },
   user: { kind: "flag" },
+  // The brush a note came from ("red" | "blue"; the 3D painter, model-paint.js): its card wears that colour.
+  region: { kind: "text", max: 8 },
   taskId: { kind: "text", max: 160 },
   err: { kind: "text", max: 400 },
+  // An orchestration card (start, decision, approval, loop…; orchestration.ts
+  // boardToSpec): the node's settings from the Orchestrate editor, as JSON text, so a
+  // flow put on the board and opened there again loses nothing. Checked below.
+  orch: { kind: "text", max: 4000 },
+  // An area (kind "area"): its size, and "Sell this orchestration" (coming soon) —
+  // how it would be shared (open; #604 removed the drops | honey money trades, but
+  // a board saved before the removal may still hold one and must not lose it),
+  // whether what it made may show as
+  // examples (yes | no), and when that was chosen.
+  w: { kind: "number" },
+  h: { kind: "number" },
+  share: { kind: "text", max: 16 },
+  examples: { kind: "text", max: 8 },
+  shareAt: { kind: "text", max: 40 },
+  // A drawing (kind "sketch"): its marks, as small vectors (whiteboard.js marksOf).
+  drawing: { kind: "text", max: 150_000 },
+  // Words on the board with no card around them (a note from the Text tools: "text" or
+  // "heading", whiteboard.js fillWords). w above is also a picture's width (a merged one).
+  style: { kind: "text", max: 16 },
+  // A node (kind "api" or "browser", from the Agent tools): its details as JSON text. cleanCard
+  // re-checks it (boardNodes.ts) and keeps no key, token or password.
+  node: { kind: "text", max: NODE_TEXT_MAX },
+  // A chat on the board (kind "ask", owner 2026-12-07: "chat as the default"): its conversation's
+  // id and the exchanges shown on it, as JSON text. An animation from frames (kind "frames"): its
+  // frames (Library pictures and drawings) and how it plays. Both re-checked by checkBoardJson.
+  chat: { kind: "text", max: CHAT_TEXT_MAX },
+  frames: { kind: "text", max: FRAMES_TEXT_MAX },
 };
 
 export type WhiteboardCard = Record<string, string | number | boolean>;
-export interface WhiteboardLink { id: string; from: string; to: string; fc?: string; tc?: string }
+export interface WhiteboardLink {
+  id: string;
+  from: string;
+  to: string;
+  fc?: string;
+  tc?: string;
+  /** What a line says in a flow ("yes", "approved", "again"). */
+  label?: string;
+  /** Drawn by the person (or asked for by them), not by BeeZilla as it worked. */
+  user?: true;
+  /** From the Orchestrate editor: the line's ports and condition (orchestration.ts specToBoard). */
+  fp?: string;
+  tp?: string;
+  cond?: string;
+}
+const PORT_NAMES = new Set(["in", "out", "yes", "no", "body", "back", "exit", "approved", "rejected"]);
 export interface WhiteboardState {
   v: 2;
   cards: WhiteboardCard[];
@@ -83,10 +134,15 @@ export interface WhiteboardVersion {
   cards: number;
   /** A few card titles, newest first. */
   titles: string[];
-  reason: "save" | "restore";
+  /**
+   * "save" for the person's own saves, "restore" for going back, "cloud" for a board that came
+   * down from the cloud to the BeeZilla app, "pushed" for one a computer pushed up (cloudSync.ts).
+   */
+  reason: VersionReason;
   startedAt: string;
   savedAt: string;
 }
+export type VersionReason = "save" | "restore" | "cloud" | "pushed";
 export type CleanBoard = { ok: true; state: WhiteboardState; bytes: number; cards: number; titles: string };
 type Refusal = { ok: false; status: number; code: string; error: string };
 
@@ -120,7 +176,94 @@ function cleanCard(raw: unknown): WhiteboardCard | null {
     else if (f.kind === "number") out[key] = num(r[key]);
     else if (r[key] === true) out[key] = true;
   }
+  // The details of a node are kept for a node, checked and with every secret left out;
+  // on any other card the field means nothing and is dropped. A node's own words (`body`) are
+  // written here from what was kept, never taken from the page: they are shown on the card,
+  // copied into recipes and shown on a shared page, and a key must not get there by that side.
+  if (own(out, "node")) {
+    const kept = isNodeKind(out.kind) ? cleanNodeText(out.kind, out.node) : "";
+    if (kept) {
+      out.node = kept;
+      out.body = bodyFor(out.kind, JSON.parse(kept));
+    } else delete out.node;
+  } else if (isNodeKind(out.kind)) {
+    out.body = "";
+  }
   return typeof out.id === "string" && out.id ? out : null;
+}
+
+/** An orchestration card's settings must be a JSON object; anything else is dropped. */
+function checkOrch(card: WhiteboardCard): WhiteboardCard {
+  if (!own(card, "orch")) return card;
+  try {
+    const j = JSON.parse(String(card.orch)) as unknown;
+    if (!j || typeof j !== "object" || Array.isArray(j)) delete card.orch;
+  } catch {
+    delete card.orch;
+  }
+  return card;
+}
+
+/** A picture or file a chat or an animation shows: a Library file, or a web address over https. */
+function fileLink(v: unknown): string {
+  const s = String(v ?? "");
+  return /^\/api\/buzzy\/assets\/\d{1,15}(?:[?#][^\s"'<>]*)?$/.test(s) || /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
+}
+const SESSION_ID = /^sess_[A-Za-z0-9]{6,40}$/;
+const FRAME_ID = /^[A-Za-z0-9_-]{1,24}$/;
+/**
+ * A chat's or an animation's details: kept only on a card of that kind, only as a JSON object,
+ * and only with the keys the board writes (anything else is dropped, never stored).
+ */
+export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
+  for (const key of ["chat", "frames"] as const) {
+    if (!own(card, key)) continue;
+    let j: Record<string, unknown> | null = null;
+    try {
+      const v = JSON.parse(String(card[key])) as unknown;
+      j = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    } catch {
+      j = null;
+    }
+    if (!j || card.kind !== (key === "chat" ? "ask" : "frames")) { delete card[key]; continue; }
+    if (key === "chat") {
+      const m = (Array.isArray(j.m) ? j.m : []).slice(-8).map((x) => {
+        const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+        const f = (Array.isArray(o.f) ? o.f : []).slice(0, 6).map((y) => {
+          const fo = (y && typeof y === "object" ? y : {}) as Record<string, unknown>;
+          const k = fo.k === "image" || fo.k === "audio" ? fo.k : "file";
+          return { u: fileLink(fo.u), t: text(fo.t, 120), k };
+        }).filter((y) => y.u);
+        return { q: text(o.q, 1200), a: text(o.a, 4000), f };
+      });
+      const s = SESSION_ID.test(String(j.s ?? "")) ? String(j.s) : undefined;
+      card.chat = JSON.stringify({ v: 1, s, m });
+    } else {
+      const f = (Array.isArray(j.f) ? j.f : []).slice(0, 12).map((x, i) => {
+        const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+        return {
+          id: FRAME_ID.test(String(o.id ?? "")) ? String(o.id) : `f${i}`,
+          u: fileLink(o.u) || undefined,
+          d: fileLink(o.d) || undefined,
+          s: /^(?:draw|upload|board|made)$/.test(String(o.s ?? "")) ? String(o.s) : undefined,
+          w: text(o.w, 300) || undefined,
+          st: o.st === "failed" ? "failed" : undefined,
+          e: text(o.e, 200) || undefined,
+        };
+      });
+      card.frames = JSON.stringify({
+        v: 1,
+        sp: j.sp === "slow" || j.sp === "fast" ? j.sp : "normal",
+        sm: j.sm === 0 ? 0 : 1,
+        lp: j.lp === "loop" ? "loop" : "bounce",
+        rl: j.rl === 0 ? 0 : 1,
+        from: /^[A-Za-z0-9_:-]{1,64}$/.test(String(j.from ?? "")) ? String(j.from) : undefined,
+        out: fileLink(j.out) || undefined,
+        f,
+      });
+    }
+  }
+  return card;
 }
 
 /** The last few titles on the board, newest first: what the history list shows. */
@@ -152,10 +295,19 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
   const cards: WhiteboardCard[] = [];
   const ids = new Set<string>();
   for (const c of s.cards) {
+    if (c && typeof c === "object" && !Array.isArray(c)) {
+      const rawCard = c as Record<string, unknown>;
+      for (const key of ["drawing", "node"] as const) {
+        const value = rawCard[key];
+        if (value != null && String(value).length > (key === "drawing" ? 150_000 : NODE_TEXT_MAX)) {
+          return { ok: false, status: 413, code: "card_content_too_large", error: key === "drawing" ? "A drawing is too big to save. Remove some marks and try again." : "A node is too big to save. Shorten its contents and try again." };
+        }
+      }
+    }
     const card = cleanCard(c);
     if (!card || ids.has(String(card.id))) continue;
     ids.add(String(card.id));
-    cards.push(card);
+    cards.push(checkBoardJson(checkOrch(card)));
   }
   const links: WhiteboardLink[] = [];
   rawLinks.forEach((raw, i) => {
@@ -165,8 +317,16 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
     const to = text(l.to, 40);
     if (!from || !to || from === to || !ids.has(from) || !ids.has(to)) return;
     const link: WhiteboardLink = { id: text(l.id, 40) || `l${i}`, from, to };
+    if (l.user === true) link.user = true;
     if (CORNERS.has(String(l.fc))) link.fc = String(l.fc);
     if (CORNERS.has(String(l.tc))) link.tc = String(l.tc);
+    // What a line says in a flow: "yes", "no", "approved", "again"… (a few words).
+    const label = text(l.label, 60).replace(/\s+/g, " ").trim();
+    if (label) link.label = label;
+    if (PORT_NAMES.has(String(l.fp))) link.fp = String(l.fp);
+    if (PORT_NAMES.has(String(l.tp))) link.tp = String(l.tp);
+    const cond = text(l.cond, 500).trim();
+    if (cond) link.cond = cond;
     links.push(link);
   });
   const v = (s.view && typeof s.view === "object" ? s.view : {}) as Record<string, unknown>;
@@ -187,6 +347,57 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
     };
   }
   return { ok: true, state, bytes, cards: cards.length, titles: titlesOf(cards) };
+}
+
+/**
+ * Put one card on a board without disturbing the owner's layout.
+ *
+ * Written for "Put on the board" on an artifact page (CR-52), where pressing the
+ * button twice must refresh one card, not stack copies. Two traps live here:
+ *
+ *  - A card whose id is already on the board keeps its x and y. The first version
+ *    removed the old card and re-placed the new one at the bottom, so a second press
+ *    dragged a card the owner had positioned back down the board.
+ *  - The stored view/viewSet is carried through. cleanWhiteboard() drops viewSet
+ *    unless it is handed back, and whiteboard.js re-fits the board whenever the
+ *    saved copy has cards but no viewSet — which would throw away the owner's pan
+ *    and zoom the next time the board loads.
+ *
+ * `at` is the caller's explicit position; it still wins over the card's own x/y so a
+ * caller that knows where the card belongs can say so.
+ */
+export function placeCard(raw: unknown, card: WhiteboardCard, at?: { x?: unknown; y?: unknown }): CleanBoard | Refusal {
+  const state = (raw && typeof raw === "object" && !Array.isArray(raw)
+    ? raw
+    : { v: 2, cards: [], links: [], view: { x: 0, y: 0, z: 1 } }) as Record<string, unknown>;
+  const existing = Array.isArray(state.cards) ? (state.cards as unknown[]) : [];
+  const idOf = (c: unknown) => (c && typeof c === "object" && !Array.isArray(c) ? String((c as Record<string, unknown>).id ?? "") : "");
+  const keep = existing.find((c) => idOf(c) === String(card.id)) as Record<string, unknown> | undefined;
+  const cards = existing.filter((c) => idOf(c) !== String(card.id)) as Record<string, unknown>[];
+  let bottom = 80;
+  for (const c of cards) {
+    const y = Number(c.y ?? 0);
+    const ch = Number(c.h ?? 0);
+    bottom = Math.max(bottom, y + ch + 60);
+  }
+  const givenX = Number(at?.x);
+  const givenY = Number(at?.y);
+  const keptX = Number(keep?.x);
+  const keptY = Number(keep?.y);
+  cards.push({
+    ...card,
+    x: Number.isFinite(givenX) ? givenX : Number.isFinite(keptX) ? keptX : 80,
+    y: Number.isFinite(givenY) ? givenY : Number.isFinite(keptY) ? keptY : bottom,
+  });
+  return cleanWhiteboard({
+    v: 2,
+    cards,
+    links: state.links ?? [],
+    view: state.view ?? { x: 0, y: 0, z: 1 },
+    // Carried, not invented: a board that never set its view must not claim one now,
+    // because that is what tells whiteboard.js not to re-fit.
+    viewSet: state.viewSet === true,
+  });
 }
 
 function iso(v: unknown): string {
@@ -224,9 +435,14 @@ export async function recordVersion(
   rev: number,
   json: string,
   board: CleanBoard,
-  reason: "save" | "restore",
+  reason: VersionReason,
 ): Promise<void> {
-  if (reason === "save") {
+  if (reason !== "restore") {
+    // A blank save never rolls into an entry that had cards: emptying the board is how
+    // a new visit starts, and the drawing has to stay here to be gone back to. (Two
+    // blank saves in a row still share one entry.) A board that came from the other side
+    // (cloudSync.ts) only rolls into an entry that came from there too: the person's own
+    // board before it stays an entry of its own.
     const merged = await sql`
       UPDATE buzzy_whiteboard_versions
       SET state = ${json}::jsonb, rev = ${rev}::int, card_count = ${board.cards}::int, bytes = ${board.bytes}::int,
@@ -234,9 +450,10 @@ export async function recordVersion(
       WHERE id = (SELECT id FROM buzzy_whiteboard_versions
                   WHERE user_id = ${userId} AND session_id = ${boardId}
                   ORDER BY id DESC LIMIT 1)
-        AND reason = 'save'
+        AND reason = ${reason}::text
         AND rev < ${rev}::int
         AND started_at > now() - ${VERSION_WINDOW_MINUTES}::int * interval '1 minute'
+        AND NOT (${board.cards}::int = 0 AND card_count > 0)
       RETURNING id`;
     if (merged.length) return;
   }
@@ -259,7 +476,8 @@ export async function recordVersion(
 
 /**
  * Save a board that was opened at `baseRev` (null: it was never in the account).
- * Refused with the account's copy when another computer saved since.
+ * Refused with the account's copy when another computer saved since. `reason` is "save" for
+ * the person's own saves; cloudSync.ts saves with "cloud" (came down) or "pushed" (came up).
  */
 export async function saveWhiteboard(
   sql: Sql,
@@ -267,6 +485,7 @@ export async function saveWhiteboard(
   boardId: string,
   board: CleanBoard,
   baseRev: number | null,
+  reason: "save" | "cloud" | "pushed" = "save",
 ): Promise<{ ok: true; rev: number; updatedAt: string } | { ok: false; board: StoredWhiteboard }> {
   const json = JSON.stringify(board.state);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -278,7 +497,7 @@ export async function saveWhiteboard(
         RETURNING rev, updated_at`;
       if (moved.length) {
         const rev = Number(moved[0]!.rev);
-        await recordVersion(sql, userId, boardId, rev, json, board, "save");
+        await recordVersion(sql, userId, boardId, rev, json, board, reason);
         return { ok: true, rev, updatedAt: iso(moved[0]!.updated_at) };
       }
     }
@@ -289,7 +508,7 @@ export async function saveWhiteboard(
       ON CONFLICT (user_id, session_id) DO NOTHING
       RETURNING rev, updated_at`;
     if (made.length) {
-      await recordVersion(sql, userId, boardId, 1, json, board, "save");
+      await recordVersion(sql, userId, boardId, 1, json, board, reason);
       return { ok: true, rev: 1, updatedAt: iso(made[0]!.updated_at) };
     }
     // Another computer saved first: hand its copy back to merge with.
@@ -313,7 +532,7 @@ export async function listWhiteboardVersions(sql: Sql, userId: string, boardId: 
     rev: Number(r.rev),
     cards: Number(r.card_count),
     titles: String(r.titles ?? "").split("\n").filter(Boolean),
-    reason: r.reason === "restore" ? "restore" : "save",
+    reason: r.reason === "restore" || r.reason === "cloud" || r.reason === "pushed" ? r.reason : "save",
     startedAt: iso(r.started_at),
     savedAt: iso(r.saved_at),
   }));
@@ -369,8 +588,10 @@ export function whoOf(userId: string): string {
  * session and reads the body; `rest` is the path after /api/buzzy/whiteboards/).
  *
  *   GET  <id>                          the board, or null when the account has none
- *   PUT  <id>                          { state, baseRev } → { rev } (409 + the account's
- *                                      copy when another computer saved since baseRev)
+ *   PUT  <id>                          { state, baseRev, owner? } → { rev } (409 + the
+ *                                      account's copy when another computer saved since
+ *                                      baseRev; 403 other_account when `owner` names
+ *                                      another account)
  *   GET  <id>/versions                 the history, newest first
  *   POST <id>/versions/<vid>/restore   go back to that entry → { board }
  *
@@ -405,6 +626,12 @@ async function answer(
     if (method !== "PUT") return reply(405, { ok: false, error: "Use GET or PUT.", code: "method_not_allowed" });
     if (!(await ownsBoard(sql, userId, boardId))) return notYours();
     const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    // A save can name the account it is for (`owner`, a whoOf code): a copy kept on a
+    // shared computer is then never saved into, or judged for, whoever is signed in now.
+    // Checked first, so no other answer (too big, say) is taken as being about that copy.
+    if (typeof b.owner === "string" && b.owner && b.owner !== whoOf(userId)) {
+      return reply(403, { ok: false, error: "This copy belongs to another account.", code: "other_account" });
+    }
     const checked = cleanWhiteboard(b.state);
     if (!checked.ok) return reply(checked.status, { ok: false, error: checked.error, code: checked.code });
     const baseRev = b.baseRev === undefined || b.baseRev === null ? null : Number(b.baseRev);

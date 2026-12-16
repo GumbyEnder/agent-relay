@@ -1,0 +1,1 @@
+gifenc 1.0.3 (npm gifenc@1.0.3, Matt DesLauriers), MIT - see LICENSE.md. Only the browser build (dist/gifenc.esm.js, its source-map line removed): the Idea Board's Animate card (whiteboard.js) puts its frames together into a looping GIF in the browser with it. The server's animator (src/lib/buzzy/animate.ts) uses the same package from node_modules.

@@ -20,6 +20,7 @@
  *    duration rather than by Content-Length.
  */
 import { createHash, randomUUID } from "node:crypto";
+import type { Sql } from "@/lib/db";
 
 export const FEEDBACK_BODY_MAX = 5000;
 export const FEEDBACK_DIAG_MAX_BYTES = 256 * 1024;
@@ -305,28 +306,86 @@ export function newFeedbackId(): string {
  * a parseable WAV; the caller then refuses the clip rather than guessing.
  */
 export function wavDurationSeconds(bytes: Uint8Array): number | null {
+  const wav = readWav(bytes);
+  if (!wav || !wav.byteRate || !wav.dataSize) return null;
+  return wav.dataSize / wav.byteRate;
+}
+
+/** The fmt and data chunks of a RIFF/WAVE clip, or null when it is not one. */
+function readWav(bytes: Uint8Array): {
+  view: DataView;
+  format: number;
+  channels: number;
+  bits: number;
+  sampleRate: number;
+  byteRate: number;
+  dataOffset: number;
+  dataSize: number;
+} | null {
   if (bytes.byteLength < 44) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (off: number) =>
     String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
   if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-  let byteRate = 0;
-  let dataSize = 0;
+  const out = { view, format: 0, channels: 0, bits: 0, sampleRate: 0, byteRate: 0, dataOffset: -1, dataSize: 0 };
   let off = 12;
   while (off + 8 <= bytes.byteLength) {
     const id = tag(off);
     const size = view.getUint32(off + 4, true);
     const body = off + 8;
     if (id === "fmt " && body + 16 <= bytes.byteLength) {
-      byteRate = view.getUint32(body + 8, true);
+      out.format = view.getUint16(body, true);
+      out.channels = view.getUint16(body + 2, true);
+      out.sampleRate = view.getUint32(body + 4, true);
+      out.byteRate = view.getUint32(body + 8, true);
+      out.bits = view.getUint16(body + 14, true);
     } else if (id === "data") {
       // A truncated upload still declares a size; trust the smaller of the two.
-      dataSize = Math.min(size, bytes.byteLength - body);
+      out.dataOffset = body;
+      out.dataSize = Math.min(size, bytes.byteLength - body);
     }
     off = body + size + (size % 2);
   }
-  if (!byteRate || !dataSize) return null;
-  return dataSize / byteRate;
+  return out;
+}
+
+/**
+ * Below this, a clip has nothing in it to transcribe: the loudest 20 ms of it is
+ * quieter than about -50 dBFS. A working microphone picking up speech is tens of
+ * dB above that (speech peaks sit around -20 dBFS, quiet speech with the
+ * browser's auto-gain around -35), so only a dead, muted or wrong microphone
+ * lands here.
+ */
+export const SILENCE_LEVEL = 0.003;
+
+/**
+ * How loud the loudest moment of a 16-bit PCM WAV clip is: the RMS of its loudest
+ * 20 ms frame, from 0 (digital silence) to 1 (full scale). Null when the bytes are
+ * not 16-bit PCM WAV, the only kind the feedback page records.
+ *
+ * Why it exists: to the speech model a silent clip is not "nothing to say". On
+ * 2026-12-07 a clip of pure zeros (a microphone that delivered nothing) came back
+ * from the live transcriber as "I'm going to be a doctor." — a sentence nobody
+ * said, typed into the person's report as if they had. The feedback route answers
+ * "nothing heard" for a clip under SILENCE_LEVEL without asking the model.
+ */
+export function wavLoudestLevel(bytes: Uint8Array): number | null {
+  const wav = readWav(bytes);
+  if (!wav || wav.format !== 1 || wav.bits !== 16 || !wav.channels || !wav.sampleRate || wav.dataOffset < 0) return null;
+  const total = Math.floor(wav.dataSize / 2);
+  const frame = Math.max(1, Math.round(wav.sampleRate * 0.02)) * wav.channels;
+  let loudest = 0;
+  for (let start = 0; start < total; start += frame) {
+    const end = Math.min(total, start + frame);
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      const s = wav.view.getInt16(wav.dataOffset + i * 2, true) / 32768;
+      sum += s * s;
+    }
+    const rms = Math.sqrt(sum / (end - start));
+    if (rms > loudest) loudest = rms;
+  }
+  return loudest;
 }
 
 /**
@@ -367,3 +426,89 @@ export interface FeedbackLimits {
 }
 
 export const LIMITS: FeedbackLimits = { anonHour: 5, anonDay: 15, userHour: 20 };
+
+// ── The picture attached to a report (0062) ──────────────────────────────────
+//
+// A data URL, not a file: the row has to stand on its own so one admin read
+// reproduces the report. 1.5 MB of characters is about 1.1 MB of picture, which
+// is one phone screenshot at full resolution. Anything bigger is a photo of a
+// screen, not evidence, and the person can crop it.
+export const SCREENSHOT_MAX = 1_500_000;
+
+const DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Accept a screenshot only if it is a PNG/JPEG/WebP data URL inside the cap.
+ * Returns null for "no picture" — absence is normal, not an error.
+ */
+export function checkScreenshot(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string; code: string } {
+  if (raw == null || raw === "") return { ok: true, value: null };
+  const s = String(raw);
+  if (s.length > SCREENSHOT_MAX) {
+    return { ok: false, error: "That picture is too big. Pick one under about 1 MB.", code: "screenshot_too_big" };
+  }
+  if (!DATA_URL.test(s)) {
+    return { ok: false, error: "A screenshot must be a PNG, JPEG or WebP picture.", code: "bad_screenshot" };
+  }
+  return { ok: true, value: s };
+}
+
+// ── Reading reports back (admins) ────────────────────────────────────────────
+//
+// id is TEXT in 0059, so nothing here may coerce it to a number. The person who
+// wrote a report is joined by user_id, and an anonymous report has NULL there —
+// an admin sees "anonymous", never an invented identity.
+
+export interface FeedbackRow {
+  id: string;
+  ref: string;
+  created_at: string;
+  body: string;
+  route: string | null;
+  page_url: string | null;
+  status: string;
+  has_screenshot: boolean;
+  diag_redactions: number;
+  email: string | null;
+  name: string | null;
+}
+
+export async function listFeedback(sql: Sql, limit = 200): Promise<FeedbackRow[]> {
+  return sql<FeedbackRow>`
+    SELECT f.id, f.ref, f.created_at, f.body, f.route, f.page_url, f.status,
+           (f.screenshot IS NOT NULL) AS has_screenshot, f.diag_redactions,
+           u.email, u.name
+    FROM buzzy_feedback f
+    LEFT JOIN "user" u ON u.id = f.user_id
+    ORDER BY f.created_at DESC
+    LIMIT ${Math.max(1, Math.min(500, limit))}
+  `;
+}
+
+export async function feedbackScreenshot(sql: Sql, id: string): Promise<string | null> {
+  const rows = await sql<{ screenshot: string | null }>`
+    SELECT screenshot FROM buzzy_feedback WHERE id = ${id} LIMIT 1
+  `;
+  return rows[0]?.screenshot ?? null;
+}
+
+/** The account a tester signed up with, by email. */
+export async function userIdForEmail(sql: Sql, email: string): Promise<string | null> {
+  const rows = await sql<{ id: string }>`
+    SELECT id FROM "user" WHERE lower(email) = lower(${email.trim()}) LIMIT 1
+  `;
+  return rows[0]?.id ?? null;
+}
+
+export function adminEmails(env: Record<string, string | undefined> = process.env): Set<string> {
+  return new Set(
+    String(env.BZ_ADMIN_EMAILS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+export function isAdminEmail(email: string | null | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  return !!email && adminEmails(env).has(String(email).trim().toLowerCase());
+}

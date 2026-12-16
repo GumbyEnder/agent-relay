@@ -1,0 +1,180 @@
+// The Open boards screen piece (public/buzzy/open-boards.js) — a source check, no browser.
+//   - nothing a person wrote goes in as markup (no innerHTML at all in the file),
+//   - every endpoint of the contract (src/lib/buzzy/openBoards.ts) is called,
+//   - nothing closes on a click outside; Esc and an X do,
+//   - web links carry rel noopener noreferrer nofollow ugc,
+//   - browse.js mounts it in the Inspiration tab and destroys it when the tab is left,
+//   - it runs against a tiny fake page and draws the sections in order.
+// usage: node scripts/test-open-boards-ui.mjs
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+const js = read("public/buzzy/open-boards.js");
+const css = read("public/buzzy/open-boards.css");
+const browse = read("public/buzzy/browse.js");
+
+let fails = 0;
+let checks = 0;
+const ok = (cond, msg) => {
+  checks++;
+  if (!cond) {
+    fails++;
+    console.log("FAIL " + msg);
+  }
+};
+
+// 1. No markup from text.
+ok(
+  !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\.srcdoc|eval\(|new Function/.test(js),
+  "open-boards.js must not use innerHTML/outerHTML/insertAdjacentHTML/document.write/eval",
+);
+
+// 2. Endpoints.
+ok(/var BASE = "\/api\/buzzy\/open-boards"/.test(js), "BASE is /api/buzzy/open-boards");
+const endpoints = [
+  [/api\("GET", BASE\)/, "GET /open-boards"],
+  [/api\("GET", BASE \+ "\/" \+ enc\(b\.handle\) \+ "\/" \+ enc\(b\.board\)\)/, "GET /open-boards/<handle>/<board>"],
+  [/api\("POST", BASE \+ "\/" \+ enc\(handle\) \+ "\/" \+ enc\(boardId\) \+ "\/build", \{\}\)/, "POST .../build"],
+  [/api\("GET", BASE \+ "\/builds"\)/, "GET /builds"],
+  [/api\("POST", BASE \+ "\/builds\/" \+ enc\(b\.id\) \+ "\/send", body\)/, "POST /builds/<id>/send"],
+  [/api\("GET", BASE \+ "\/changes"\)/, "GET /changes"],
+  [/api\("GET", BASE \+ "\/changes\/" \+ enc\(change\.id\)\)/, "GET /changes/<id>"],
+  [/BASE \+ "\/changes\/" \+ enc\(change\.id\) \+ "\/" \+ verb/, "POST /changes/<id>/accept|decline"],
+  [/decide\(c, "accept"/, "accept verb"],
+  [/decide\(c, "decline"/, "decline verb"],
+  [/api\("GET", BASE \+ "\/opportunities"\)/, "GET /opportunities"],
+];
+for (const [re, what] of endpoints) ok(re.test(js), "endpoint not called: " + what);
+ok(/bzOpenSession/.test(js) && /\/buzzy\/talk/.test(js), "opens a built board with bzOpenSession, else /buzzy/talk");
+ok(/bz:privacy/.test(js), "re-renders on bz:privacy");
+ok(!/setInterval|setTimeout/.test(js), "no timers");
+
+// 3. No outside-click close.
+ok(!/(document|window)\.addEventListener\(\s*["'](click|mousedown|pointerdown|mouseup|touchstart)["']/.test(js), "no document/window press listener");
+ok(!/\b(backdrop|scrim|overlay|veil|shade)\b\s*\.addEventListener\(\s*["']click["']/.test(js), "no backdrop click handler");
+const wrapLine = js.split("\n").find((l) => /wrap\.addEventListener\("mousedown"/.test(l)) || "";
+ok(/preventDefault/.test(wrapLine) && !/close\(/.test(wrapLine), "a press on the dimmed page only keeps focus (never closes)");
+ok(/e\.key === "Escape"/.test(js) && /top\.close\(\)/.test(js), "Esc closes the top dialog");
+ok(/aria-modal/.test(js) && /"role", "dialog"/.test(js), "dialog has role and aria-modal");
+ok(/"aria-label", "Close"/.test(js), "X button has an accessible name");
+ok(/opener\.focus/.test(js), "focus returns to the opener");
+
+// 4. External links.
+ok(/LINK_REL = "noopener noreferrer nofollow ugc"/.test(js) && /\.rel = LINK_REL/.test(js), "web links carry rel noopener noreferrer nofollow ugc");
+ok(/\^https\?:\\\/\\\//.test(js), "only http(s) addresses become links");
+
+// 5. Colours: the three mode colours are not used.
+ok(!/#(0f0|00ff00|2ecc71|22c55e|ff0000|e53935|ef4444|ffc107|ffeb3b)\b/i.test(css), "css avoids the mode colours green, yellow, red");
+ok(/min-height: 44px/.test(css) && /1\.25rem/.test(css), "buttons 44px, headings 20px");
+ok(/:root\[data-theme="light"\]/.test(css), "light theme");
+
+// 6. browse.js mounts and destroys it in the Inspiration tab.
+ok(/mountedBoards = window\.BeeZillaOpenBoards\.mount\(/.test(browse), "browse.js mounts BeeZillaOpenBoards");
+ok(/'<div class="bz-open-boards"><\/div><div class="bz-insp-kinds"/.test(browse) && /<div class="bz-insp-wall"><\/div>/.test(browse),
+  "the container sits above the wall and its kind buttons (which stay right above the wall they filter)");
+ok(/mountedBoards\.destroy\(\)/.test(browse), "browse.js destroys it when the tab is left");
+
+// 7. Run it against a tiny fake page.
+function fakeEl(tag) {
+  const n = {
+    tag, children: [], parentNode: null, className: "", textContent: "", attrs: {}, listeners: {}, style: {}, disabled: false,
+    classList: { add(c) { n.className += " " + c; } },
+    appendChild(c) { c.parentNode = n; n.children.push(c); return c; },
+    removeChild(c) { n.children = n.children.filter((x) => x !== c); c.parentNode = null; return c; },
+    setAttribute(k, v) { n.attrs[k] = String(v); },
+    getAttribute(k) { return n.attrs[k]; },
+    addEventListener(t, f) { (n.listeners[t] = n.listeners[t] || []).push(f); },
+    contains(o) { return o === n || n.children.some((c) => c.contains && c.contains(o)); },
+    querySelectorAll() { return []; },
+    focus() {},
+    get firstChild() { return n.children[0] || null; },
+  };
+  return n;
+}
+const walk = (n, out = []) => { out.push(n); n.children.forEach((c) => walk(c, out)); return out; };
+const textOf = (n) => walk(n).map((x) => x.textContent).join(" | ");
+
+const body = fakeEl("body");
+const calls = [];
+const json = (data, status = 200) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(data)) });
+const routes = {
+  "GET /api/buzzy/open-boards/changes": {
+    ok: true,
+    incoming: [
+      { id: "c1", from: "ann", board: "b", boardTitle: "Garden", summary: "2 new cards", note: "hello", status: "waiting" },
+      { id: "c2", from: "zed", boardTitle: "Old", summary: "gone", status: "accepted" },
+    ],
+    outgoing: [],
+    waiting: 1,
+  },
+  "GET /api/buzzy/open-boards": {
+    ok: true, mode: "open", sharing: true, myShared: 2,
+    boards: [
+      { handle: "bob", board: "x", title: "Bees", owner: "bob", cards: 3, titles: ["a", "b"], mine: false },
+      { handle: "me", board: "y", title: "Mine", owner: "me", cards: 1, titles: [], mine: true },
+    ],
+  },
+  "GET /api/buzzy/open-boards/builds": {
+    ok: true,
+    builds: [{ id: "k1", board: "nb", title: "Bees copy", sourceTitle: "Bees", owner: "bob", canSend: false, why: "Nothing new yet.", lastSent: { status: "waiting" } }],
+  },
+};
+const win = { bzPrivacy: () => "open", addEventListener() {}, removeEventListener() {}, location: {}, scrollTo() {} };
+win.window = win;
+const ctx = {
+  window: win,
+  document: { createElement: fakeEl, body, activeElement: null, addEventListener() {}, removeEventListener() {} },
+  fetch: (url, init) => {
+    const k = (init.method || "GET") + " " + url;
+    calls.push(k);
+    return routes[k] ? json(routes[k]) : json({ ok: false, error: "nope" }, 404);
+  },
+  encodeURIComponent, JSON, Promise, Array, String, Number, Date, console,
+};
+vm.createContext(ctx);
+vm.runInContext(js, ctx);
+const host = fakeEl("div");
+const inst = win.BeeZillaOpenBoards.mount(host);
+await new Promise((r) => setTimeout(r, 50));
+const shown = textOf(host);
+ok(/Changes sent to you/.test(shown) && /ann sent changes to Garden/.test(shown) && /See what changes/.test(shown), "section 1 shows the waiting change");
+ok(!/zed/.test(shown), "an already answered change is not listed");
+ok(!/Opportunities for you/.test(shown), "no opportunities section in Open");
+ok(
+  /Boards you built on/.test(shown) && /From bob's Bees/.test(shown) && /Waiting for them/.test(shown) && /Nothing new yet\./.test(shown),
+  "section 3 shows the built board and why it cannot send",
+);
+ok(/Bees/.test(shown) && !/Mine/.test(shown), "section 4 lists others' boards, not mine");
+// No walls of text (owner, 2026-12-02): what a section is for, and whether yours are shared, is the
+// heading's tooltip; the only short lines left are a card's own (why it can't send yet).
+const h4 = walk(host).find((n) => n.tag === "h2" && n.textContent === "Shared by people in Open");
+ok(!!h4 && /Yours are shared too \(2 boards\)/.test(h4.title || ""), "whether yours are shared is the heading's tooltip");
+ok(!/You're in Open|Switch to Open|Nobody is sharing|BeeZilla looks here|BeeZilla looked through/.test(shown), "no explanation paragraphs above the boards");
+ok(
+  shown.indexOf("Changes sent to you") < shown.indexOf("Boards you built on") &&
+    shown.indexOf("Boards you built on") < shown.indexOf("Shared by people in Open"),
+  "sections are in order",
+);
+ok(
+  calls.includes("GET /api/buzzy/open-boards/changes") && calls.includes("GET /api/buzzy/open-boards") &&
+    calls.includes("GET /api/buzzy/open-boards/builds") && !calls.some((c) => c.includes("opportunities")),
+  "Open mode asks changes, boards and builds only",
+);
+inst.destroy();
+ok(host.children.length === 0, "destroy removes the screen piece");
+
+// An empty section is not shown at all: nobody else shares, nothing matches, nothing sent.
+routes["GET /api/buzzy/open-boards/changes"] = { ok: true, incoming: [], outgoing: [], waiting: 0 };
+routes["GET /api/buzzy/open-boards"] = { ok: true, mode: "advocate", sharing: false, myShared: 0, boards: [] };
+routes["GET /api/buzzy/open-boards/builds"] = { ok: true, builds: [] };
+routes["GET /api/buzzy/open-boards/opportunities"] = { ok: true, mode: "advocate", active: true, opportunities: [], message: "Once you have a board or a conversation, BeeZilla looks here for shared work that could help with it." };
+win.bzPrivacy = () => "advocate";
+const host2 = fakeEl("div");
+const inst2 = win.BeeZillaOpenBoards.mount(host2);
+await new Promise((r) => setTimeout(r, 50));
+ok(!walk(host2).some((n) => n.tag === "h2" || n.tag === "p") && textOf(host2).replace(/[ |]/g, "") === "", "nothing to show: no headings and no sentences above the wall");
+inst2.destroy();
+
+console.log(fails ? `${fails} of ${checks} checks failed` : `open-boards-ui: ${checks} checks passed`);
+process.exit(fails ? 1 : 0);

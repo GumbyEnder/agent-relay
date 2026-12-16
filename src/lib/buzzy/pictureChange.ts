@@ -170,3 +170,147 @@ export function madeThingsSection(things: MadeThing[], now = Date.now()): string
     "\nNever name a file."
   );
 }
+
+/**
+ * Pictures the person joined with a line into one of BeeZilla's steps on the Idea Board
+ * (owner, 2026-11-20: connectors that mean something, "within our own framework").
+ * The board's summary (whiteboard.js `compile`) names them on its first line,
+ * "[[board-pictures: 12,40]]". That line is taken off here, before the board's text
+ * reaches the model, and the ids become the picture maker's references. They are only
+ * ids: the caller loads them with the person's own user id, so a made-up line can't
+ * reach anyone else's picture.
+ */
+export const BOARD_PICTURES_MAX = 4;
+export function takeBoardPictures(text: string | null | undefined): { text: string; ids: number[] } {
+  const ids: number[] = [];
+  const rest = String(text ?? "").replace(/^\s*\[\[board-pictures:\s*([0-9,\s]{1,160})\]\][^\S\n]*(?:\n|$)/, (_m, list: string) => {
+    for (const part of list.split(",")) {
+      const n = Number(part.trim());
+      if (Number.isSafeInteger(n) && n > 0 && !ids.includes(n) && ids.length < BOARD_PICTURES_MAX) ids.push(n);
+    }
+    return "";
+  });
+  return { text: rest, ids };
+}
+
+/** A new picture drawn from the pictures connected on the board. */
+export function boardReferencePrompt(message: string, count: number): string {
+  const ask = String(message || "").replace(/\s+/g, " ").trim().slice(0, 900);
+  return (
+    (count === 1
+      ? "Use the attached picture from the person's board as the reference."
+      : `Use the ${count} attached pictures from the person's board as references.`) +
+    " Keep what they show (the subject, the style and the colours) unless the request says otherwise.\n\nThe request: " + ask
+  );
+}
+
+/**
+ * Every artifact on the board a card chat can reach, not only pictures: the video a
+ * Video maker made, a 3D model, a document, a track. The board's summary names them
+ * (whiteboard.js `askContext`) on a line of its own, "[[board-artifacts:
+ * 8562:video:NYC helicopter clip; 8557:image:garden]]", newest last, at most 24.
+ * Taken off here before the summary reaches the model, the same way the pictures
+ * and seen lines are. Ids only ever reach the person's own files: the caller loads
+ * them with the person's own user id, so a made-up line can't point at anyone
+ * else's work (CR-75, room 16665 #1: "the video" must resolve to the clip that is
+ * two cards away, not to nothing).
+ */
+export const BOARD_ARTIFACTS_MAX = 24;
+export interface BoardArtifactRef { id: number; kind: string; label: string }
+export function takeBoardArtifacts(text: string | null | undefined): { text: string; artifacts: BoardArtifactRef[] } {
+  const artifacts: BoardArtifactRef[] = [];
+  const lines = String(text ?? "").split("\n");
+  for (let i = 0; i < Math.min(3, lines.length); i++) {
+    const m = /^\s*\[\[board-artifacts:\s*([^\]\n]{1,2000})\]\][^\S\n]*$/.exec(lines[i]!);
+    if (!m) continue;
+    for (const part of m[1]!.split(";")) {
+      const bits = part.split(":");
+      const id = Number(bits[0]?.trim());
+      if (!Number.isSafeInteger(id) || id <= 0 || artifacts.some((a) => a.id === id) || artifacts.length >= BOARD_ARTIFACTS_MAX) continue;
+      const kind = (bits[1] ?? "").replace(/[^a-z]/g, "").slice(0, 12);
+      // eslint-disable-next-line no-control-regex
+      const label = bits.slice(2).join(":").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+      artifacts.push({ id, kind, label });
+    }
+    lines.splice(i, 1);
+    break;
+  }
+  return { text: lines.join("\n"), artifacts };
+}
+
+/** The short kind of a stored asset, from what the row says (contentType beats the file name). */
+export function artifactKindOf(contentType: string | null | undefined, filename: string | null | undefined): string {
+  const type = String(contentType || "").toLowerCase();
+  const name = String(filename || "").toLowerCase();
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("audio/")) return "track";
+  if (type.startsWith("video/")) return "video";
+  if (/gltf|glb|model\//.test(type) || /\.(glb|gltf|obj|fbx|usdz)$/.test(name)) return "model";
+  if (type === "application/pdf" || /\.(pdf|docx?|md|txt)$/.test(name)) return "document";
+  return "file";
+}
+
+const ARTIFACT_WORDS: Record<string, string> = {
+  video: "a video", image: "a picture", model: "a 3D model", document: "a document", track: "an audio track", file: "a file",
+};
+/**
+ * The board's artifacts, for the system prompt: newest last, so "the video", "it"
+ * and "the previous one" mean the newest one of the kind asked for. When two or
+ * more could match, the model asks instead of guessing. A video is named for what
+ * it is: something BeeZilla cannot watch (CR-75, room 16665 #5 — the model
+ * invented "I'll extract an image of the helicopter" over a video it never saw).
+ */
+export function boardArtifactsSection(artifacts: BoardArtifactRef[]): string {
+  const list = (artifacts || []).filter((a) => a && a.id > 0);
+  if (!list.length) return "";
+  const lines = list.map((a) => `- ${ARTIFACT_WORDS[a.kind] ?? "a file"} “${a.label || a.id}” (id ${a.id})`);
+  return (
+    "\n\nTHINGS ON THE BOARD (newest last). The person can mean any of these by \"it\", \"the video\", \"that model\", \"the previous one\":\n" +
+    lines.join("\n") +
+    "\n\"The video\" means the newest video on this list, \"the picture\" the newest picture. If two or more could match, ask which one — never guess." +
+    "\nYou cannot watch a video. If they ask for something from inside a video (a frame, a picture of what it shows, a 3D model of it), say plainly that you can't watch it and tell them the video card has \"Grab a frame\" — pick the moment and the frame becomes a picture. Never say you watched, extracted or started anything from a video."
+  );
+}
+
+/** Their own asset links pasted into a message: "/api/buzzy/assets/8562", bare or inside a full URL. */
+export function pastedAssetIds(message: string): number[] {
+  const ids: number[] = [];
+  const re = /\/api\/buzzy\/assets\/(\d{1,15})/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(message || ""))) !== null) {
+    const id = Number(m[1]);
+    if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id) && ids.length < 4) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Every picture of theirs on the Idea Board, joined or not, named on a line of the
+ * board's summary (whiteboard.js `seenLine`): "[[board-seen: 12:Ark Titan concept;
+ * 40:made here]]". It sits first, or second after the pictures line, and is taken off
+ * here before the summary reaches the model; BeeZilla looks at those pictures
+ * (vision.ts). Ids only reach the person's own files: the caller loads them with the
+ * person's own user id. At most eight; a name is the board's own words, cut short.
+ */
+export const BOARD_SEEN_MAX = 8;
+export function takeBoardSeen(text: string | null | undefined): { text: string; seen: Array<{ id: number; label: string }> } {
+  const seen: Array<{ id: number; label: string }> = [];
+  const lines = String(text ?? "").split("\n");
+  for (let i = 0; i < Math.min(2, lines.length); i++) {
+    const m = /^\s*\[\[board-seen:\s*([^\]\n]{1,1200})\]\][^\S\n]*$/.exec(lines[i]!);
+    if (!m) continue;
+    for (const part of m[1]!.split(";")) {
+      const at = part.indexOf(":");
+      const idText = (at >= 0 ? part.slice(0, at) : part).trim();
+      if (!/^\d{1,15}$/.test(idText)) continue;
+      const id = Number(idText);
+      if (!Number.isSafeInteger(id) || id <= 0 || seen.some((s) => s.id === id) || seen.length >= BOARD_SEEN_MAX) continue;
+      // eslint-disable-next-line no-control-regex
+      const label = (at >= 0 ? part.slice(at + 1) : "").replace(/[\u0000-\u001f\u007f-\u009f[\]{}<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+      seen.push({ id, label: label === "made here" ? "" : label });
+    }
+    lines.splice(i, 1);
+    break;
+  }
+  return { text: lines.join("\n"), seen };
+}

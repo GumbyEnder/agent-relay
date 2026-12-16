@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — This computer and the cloud</title>
+  <!--
+    The cloud comes down; this computer stays here (src/lib/buzzy/cloudSync.ts, owner 2026-11-30).
+    One page, two jobs:
+      - in the BeeZilla app on a computer: link it, see what came down, see what is only here,
+        Push to the cloud (after the question, never without it), pick a version when both changed;
+      - on the website: say yes to linking a computer, see and unlink linked computers.
+    Every sentence about the rule comes from the server (GET /api/buzzy/sync/status), so the page
+    says exactly what BeeZilla's agents are told. Pop-ups close with their X or Esc, never with a
+    click beside them (docs/decisions/nothing-closes-on-outside-click.md).
+  -->
+  <style>
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-good:#6ee7a8; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    * { box-sizing: border-box; }
+    body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    main { max-width: 820px; margin: 0 auto; padding: 2.2rem 1.1rem 4rem; }
+    h1 { font-size: 1.7rem; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
+    .rule { margin: 0 0 1.6rem; display: grid; gap: 0.45rem; }
+    .rule p { margin: 0; padding: 0.7rem 0.9rem; background: var(--bz-panel); border: 1px solid var(--bz-line); border-radius: 8px; font-size: 0.95rem; }
+    .rule p.up { border-left: 3px solid var(--bz-yellow); }
+    .rule p.down { border-left: 3px solid var(--bz-good); }
+    .card { background: var(--bz-panel); border: 1px solid var(--bz-line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+    .card h2 { font-size: 0.78rem; letter-spacing: .12em; text-transform: uppercase; color: var(--bz-muted); margin: 0 0 0.6rem; font-weight: 600; }
+    .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; justify-content: space-between; }
+    .muted { color: var(--bz-muted); font-size: 0.86rem; }
+    .who { font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+    .code { font: 700 1.6rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; color: var(--bz-yellow); }
+    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.9rem; padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
+    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
+    button.btn:disabled { opacity: .55; cursor: default; }
+    ul.things { list-style: none; margin: 0; padding: 0; }
+    ul.things li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; justify-content: space-between; padding: 0.6rem 0; border-top: 1px solid #222; }
+    ul.things li:first-child { border-top: 0; }
+    .name { color: #fff; overflow-wrap: anywhere; }
+    .kind { font-size: 0.72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--bz-muted); margin-right: 0.4rem; }
+    .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .note { font-size: 0.86rem; margin-top: 0.6rem; }
+    .note.bad { color: var(--bz-bad); }
+    .note.good { color: var(--bz-good); }
+    input.code-in { font: 600 1.1rem ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; text-transform: uppercase; background: #0d0d0d; color: #fff; border: 1px solid #3a3a3a; border-radius: 6px; padding: 0.45rem 0.6rem; width: 13ch; }
+    .hidden { display: none !important; }
+    /* The question before anything goes up. Closes with its X, Esc, or an answer. */
+    .ask-back { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 11000; }
+    .ask { background: #161616; border: 1px solid #3a3a3a; border-top: 3px solid var(--bz-yellow); border-radius: 10px; max-width: 520px; width: 100%; padding: 1.1rem 1.2rem 1rem; position: relative; }
+    .ask h3 { margin: 0 2rem 0.5rem 0; font-size: 1.1rem; color: #fff; }
+    .ask p { margin: 0 0 0.6rem; font-size: 0.92rem; }
+    .ask .x { position: absolute; top: 0.5rem; right: 0.6rem; background: none; border: 0; color: #bbb; font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; }
+    .ask .acts { margin-top: 0.9rem; }
+  </style>
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body data-bz-active="cloud">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav">
+      <a href="/buzzy/talk" data-nav="talk">Talk</a>
+      <a href="/buzzy/library" data-nav="library">Library</a>
+      <a href="/buzzy/memory" data-nav="memory">Memory</a>
+      <a href="/buzzy/download" data-nav="download">Download</a>
+      <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
+    </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1 id="title">This computer and the cloud</h1>
+    <div class="rule" id="rule"><p class="muted">Loading…</p></div>
+
+    <!-- The BeeZilla app on a computer -->
+    <section id="here" class="hidden">
+      <div class="card" id="linkCard">
+        <h2>Your BeeZilla account</h2>
+        <div id="linked" class="hidden">
+          <div class="line">
+            <div><div class="who" id="who"></div><div class="muted" id="lastPull"></div></div>
+            <div class="acts">
+              <button type="button" class="btn alt" id="pullNow">Bring down now</button>
+              <button type="button" class="btn alt" id="unlinkHere">Unlink this computer</button>
+            </div>
+          </div>
+        </div>
+        <div id="notLinked" class="hidden">
+          <div class="line">
+            <div class="muted">This computer isn't linked to a BeeZilla account, so nothing comes down to it yet.</div>
+            <button type="button" class="btn" id="linkStart">Link this computer</button>
+          </div>
+        </div>
+        <div id="pending" class="hidden">
+          <p style="margin:0 0 .4rem">On the website, signed in, enter this code and say yes:</p>
+          <div class="line">
+            <div class="code" id="code"></div>
+            <a class="btn" id="verify" href="#" target="_blank" rel="noopener">Open the website</a>
+          </div>
+          <div class="muted" style="margin-top:.4rem">Waiting for your yes… This page notices it by itself.</div>
+        </div>
+        <div class="note" id="linkNote" role="status"></div>
+      </div>
+
+      <div class="card">
+        <h2>Only on this computer</h2>
+        <div class="muted" id="hereEmpty">Nothing is only here: everything on this computer is in the cloud too.</div>
+        <ul class="things" id="hereList"></ul>
+        <div class="acts" style="margin-top:.7rem"><button type="button" class="btn alt hidden" id="pushAll">Push all of these to the cloud</button></div>
+        <div class="note" id="pushNote" role="status"></div>
+      </div>
+
+      <div class="card hidden" id="bothCard">
+        <h2>Changed in both places</h2>
+        <div class="muted" id="bothWords"></div>
+        <ul class="things" id="bothList"></ul>
+      </div>
+    </section>
+
+    <!-- The website -->
+    <section id="cloud" class="hidden">
+      <div class="card">
+        <h2>Link a computer</h2>
+        <div class="line">
+          <label class="muted" for="codeIn">The code the BeeZilla app shows</label>
+          <span><input class="code-in" id="codeIn" maxlength="9" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" />
+          <button type="button" class="btn" id="codeGo">Continue</button></span>
+        </div>
+        <div class="note" id="codeNote" role="status"></div>
+      </div>
+      <div class="card">
+        <h2>Your linked computers</h2>
+        <div class="muted" id="devEmpty">No computer is linked to your account.</div>
+        <ul class="things" id="devList"></ul>
+      </div>
+    </section>
+
+    <div class="card hidden" id="signedOut"><div class="line"><span>Sign in to see this.</span><a class="btn" href="/buzzy/landing">Sign in</a></div></div>
+  </main>
+
+  <div class="ask-back hidden" id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <div class="ask">
+      <button type="button" class="x" id="askX" aria-label="Close">&times;</button>
+      <h3 id="askTitle"></h3>
+      <p id="askText"></p>
+      <p class="muted" id="askSmall"></p>
+      <div class="acts"><button type="button" class="btn" id="askYes"></button><button type="button" class="btn alt" id="askNo">Not now</button></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var API = "/api/buzzy/sync/";
+  var $ = function (id) { return document.getElementById(id); };
+  var words = {};
+  var poll = null;
+
+  function call(method, path, body) {
+    return fetch(API + path, {
+      method: method, credentials: "same-origin",
+      headers: body ? { "content-type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { j.httpStatus = r.status; return j; });
+    }).catch(function () { return { ok: false, error: "BeeZilla couldn't be reached. Try again." }; });
+  }
+  function say(el, text, kind) { el.textContent = text || ""; el.className = "note" + (kind ? " " + kind : ""); }
+  function ago(iso) {
+    if (!iso) return "never";
+    var s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    return new Date(iso).toLocaleDateString();
+  }
+  function rule(lines) {
+    var box = $("rule");
+    box.textContent = "";
+    lines.forEach(function (l) { var p = document.createElement("p"); p.className = l[0]; p.textContent = l[1]; box.appendChild(p); });
+  }
+
+  // ── The question: closes with X, Esc or an answer, never a click beside it ──
+  var answer = null;
+  function ask(title, text, small, yes) {
+    return new Promise(function (resolve) {
+      $("askTitle").textContent = title;
+      $("askText").textContent = text;
+      $("askSmall").textContent = small || "";
+      $("askYes").textContent = yes;
+      $("ask").classList.remove("hidden");
+      answer = function (v) { $("ask").classList.add("hidden"); answer = null; resolve(v); };
+      $("askYes").focus();
+    });
+  }
+  $("askYes").addEventListener("click", function () { if (answer) answer(true); });
+  $("askNo").addEventListener("click", function () { if (answer) answer(false); });
+  $("askX").addEventListener("click", function () { if (answer) answer(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && answer) { e.preventDefault(); answer(false); } });
+
+  // ── The BeeZilla app on a computer ──────────────────────────────────────
+  function thing(u, acts) {
+    var li = document.createElement("li");
+    var left = document.createElement("div");
+    var kind = document.createElement("span"); kind.className = "kind"; kind.textContent = u.kind;
+    var name = document.createElement("span"); name.className = "name"; name.textContent = u.name;
+    var detail = document.createElement("div"); detail.className = "muted"; detail.textContent = u.detail || "";
+    left.appendChild(kind); left.appendChild(name); left.appendChild(detail);
+    var right = document.createElement("div"); right.className = "acts";
+    acts.forEach(function (b) { right.appendChild(b); });
+    li.appendChild(left); li.appendChild(right);
+    return li;
+  }
+  function button(label, alt, onClick) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn" + (alt ? " alt" : ""); b.textContent = label;
+    b.addEventListener("click", function () { onClick(b); });
+    return b;
+  }
+  function push(items, what) {
+    return ask(words.question, what + " would go to your BeeZilla account" + (state.email ? " (" + state.email + ")" : "") + ".",
+      "Until you say yes, it stays on this computer only.", words.yes).then(function (yes) {
+      if (!yes) return;
+      say($("pushNote"), "Pushing…");
+      // confirm: true only ever comes from the Yes just pressed.
+      return call("POST", "push", { items: items, confirm: true }).then(function (r) {
+        say($("pushNote"), r.said || r.error || "Something went wrong. Nothing was lost.", r.ok && !(r.refused && r.refused.length) ? "good" : r.ok ? "" : "bad");
+        return load();
+      });
+    });
+  }
+
+  var state = {};
+  function showHere(d) {
+    state = d;
+    words = d.words || {};
+    $("title").textContent = "This computer and the cloud";
+    rule([["up", words.staysHere], ["down", words.comesDown]]);
+    $("here").classList.remove("hidden");
+    $("linked").classList.toggle("hidden", !d.linked);
+    $("notLinked").classList.toggle("hidden", d.linked || !!d.pending);
+    $("pending").classList.toggle("hidden", d.linked || !d.pending);
+    if (d.linked) {
+      $("who").textContent = "Linked to " + (d.email || "your BeeZilla account");
+      $("lastPull").textContent = "Last brought down: " + ago(d.lastPullAt) + (d.note ? " · " + d.note : "");
+    }
+    if (d.pending) {
+      $("code").textContent = d.pending.userCode;
+      $("verify").href = d.pending.verifyUrl;
+      if (!poll) poll = setInterval(function () { call("POST", "link/check").then(function (r) { if (r.linked || r.waiting === false) { clearInterval(poll); poll = null; if (r.note) say($("linkNote"), r.note, "bad"); load(); } }); }, 5000);
+    } else if (!d.linked && d.note) say($("linkNote"), d.note, "bad");
+
+    var list = $("hereList");
+    list.textContent = "";
+    var units = d.onlyHere || [];
+    $("hereEmpty").classList.toggle("hidden", units.length > 0);
+    units.forEach(function (u) {
+      var label = u.kind === "conversation" ? "this conversation" : u.kind === "file" ? "this file" : "this " + u.kind;
+      var b = button("Push to the cloud", false, function () { push([{ kind: u.kind, id: u.id }], "“" + u.name + "” (" + label + ")"); });
+      b.disabled = !d.linked;
+      if (!d.linked) b.title = "Link this computer first";
+      list.appendChild(thing(u, [b]));
+    });
+    $("pushAll").classList.toggle("hidden", !d.linked || units.length < 2);
+
+    var both = d.bothChanged || [];
+    $("bothCard").classList.toggle("hidden", both.length === 0);
+    $("bothWords").textContent = words.neverOverwritten || "";
+    var bl = $("bothList");
+    bl.textContent = "";
+    both.forEach(function (w) {
+      var pick = function (keep) {
+        return function () { call("POST", "resolve", { kind: w.kind, key: w.key, keep: keep }).then(function (r) { if (!r.ok) say($("pushNote"), r.error, "bad"); load(); }); };
+      };
+      bl.appendChild(thing({ kind: w.noun, name: w.name, detail: "" }, [button("Keep this computer's", true, pick("here")), button("Take the cloud's", true, pick("cloud"))]));
+    });
+  }
+
+  $("pushAll").addEventListener("click", function () {
+    var units = (state.onlyHere || []);
+    push(units.map(function (u) { return { kind: u.kind, id: u.id }; }), units.length + " things only on this computer");
+  });
+  $("linkStart").addEventListener("click", function () {
+    say($("linkNote"), "Asking the website for a code…");
+    call("POST", "link", {}).then(function (r) { say($("linkNote"), r.ok ? "" : r.error, r.ok ? "" : "bad"); load(); });
+  });
+  $("pullNow").addEventListener("click", function () {
+    $("pullNow").disabled = true;
+    call("POST", "pull").then(function (r) {
+      $("pullNow").disabled = false;
+      say($("linkNote"), r.ok ? (r.added + r.updated) + " new or changed things came down." + (r.note ? " " + r.note : "") : r.error, r.ok ? "good" : "bad");
+      load();
+    });
+  });
+  $("unlinkHere").addEventListener("click", function () {
+    ask("Unlink this computer?", "Nothing more comes down from your BeeZilla account. Everything already on this computer stays here.", "", "Yes, unlink it").then(function (yes) {
+      if (!yes) return;
+      call("POST", "unlink", { confirm: true }).then(function (r) {
+        if (!r.ok || r.httpStatus >= 400) { say($("linkNote"), r.error || "Unlinking is not finished. Please try again.", "bad"); return; }
+        load();
+      });
+    });
+  });
+
+  // ── The website ─────────────────────────────────────────────────────────
+  function showCloud(d) {
+    $("title").textContent = "Your computers and the cloud";
+    rule([["down", (d.words || {}).cloud]]);
+    $("cloud").classList.remove("hidden");
+    var list = $("devList");
+    list.textContent = "";
+    var devs = d.devices || [];
+    $("devEmpty").classList.toggle("hidden", devs.length > 0);
+    devs.forEach(function (v) {
+      list.appendChild(thing({ kind: "computer", name: v.name, detail: "Linked " + ago(v.linkedAt) + " · last seen " + ago(v.lastSeenAt) }, [
+        button("Unlink", true, function () {
+          ask("Unlink “" + v.name + "”?", "Nothing more comes down to it, and it can't push anything up. What is already on it stays there.", "", "Yes, unlink it").then(function (yes) {
+            if (!yes) return;
+            call("POST", "devices/" + encodeURIComponent(v.id) + "/unlink", { confirm: true }).then(load);
+          });
+        }),
+      ]));
+    });
+  }
+  function approve(code) {
+    say($("codeNote"), "Checking the code…");
+    call("GET", "link-code?code=" + encodeURIComponent(code)).then(function (r) {
+      if (!r.ok) { say($("codeNote"), r.error, "bad"); return; }
+      say($("codeNote"), "");
+      ask("Link this computer?", r.question, "", "Yes, link it").then(function (yes) {
+        if (!yes) return;
+        call("POST", "approve", { code: code, confirm: true }).then(function (a) {
+          say($("codeNote"), a.ok ? "Linked. “" + a.deviceName + "” will bring your account down in a moment." : a.error, a.ok ? "good" : "bad");
+          if (!a.ok) return load();
+          // The computer collects its key within seconds; it shows in the list once it has.
+          var had = $("devList").children.length, tries = 0;
+          var again = setInterval(function () {
+            load().then(function () { if ($("devList").children.length > had || ++tries >= 12) clearInterval(again); });
+          }, 3000);
+          return load();
+        });
+      });
+    });
+  }
+  $("codeGo").addEventListener("click", function () { approve($("codeIn").value); });
+  $("codeIn").addEventListener("keydown", function (e) { if (e.key === "Enter") approve($("codeIn").value); });
+
+  function load() {
+    return call("GET", "status").then(function (d) {
+      if (d.httpStatus === 401) { $("signedOut").classList.remove("hidden"); $("rule").textContent = ""; return; }
+      if (!d.ok) { rule([["", d.error || "This couldn't be loaded. Try again in a moment."]]); return; }
+      if (d.local) showHere(d); else showCloud(d);
+    });
+  }
+  load().then(function () {
+    // Arrived from the link the BeeZilla app showed: the code is filled in and checked.
+    var code = new URLSearchParams(location.search).get("code");
+    if (code && !$("cloud").classList.contains("hidden")) { $("codeIn").value = code; approve(code); }
+  });
+})();
+</script>
+</body>
+</html>

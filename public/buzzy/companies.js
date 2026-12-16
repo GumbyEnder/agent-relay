@@ -33,12 +33,12 @@
       ".bz-co-bar{max-width:1120px;margin:0 auto;padding:0.55rem 1.5rem 0.7rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
       ".bz-co-empty{color:#9a9a9a;font-size:0.85rem;margin-right:0.25rem}" +
       ".bz-co-tab{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
-      ".bz-co-tab.is-on{background:#FFC107;color:#0A0A0A;border-color:#FFC107;font-weight:800;box-shadow:0 0 0 2px #FFC107}" +
-      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed #B8860B;background:transparent;color:#FFC107;cursor:pointer;font-weight:700}" +
+      ".bz-co-tab.is-on{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent);font-weight:800;box-shadow:0 0 0 2px var(--bz-accent)}" +
+      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed #B8860B;background:transparent;color:var(--bzag-text, var(--bz-accent));cursor:pointer;font-weight:700}" +
       ".bz-co-form,.bz-co-wait{max-width:1120px;margin:0 auto;padding:0 1.5rem 0.75rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
-      ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid #FFC107;background:#FFC107;color:#0A0A0A;font-weight:800;cursor:pointer}" +
-      ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:#FFC107}" +
+      ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
+      ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:var(--bzag-text, var(--bz-accent))}" +
       ".bz-co-line button.bz-co-drop{background:transparent;color:#e7b1b1;border-color:#5a3030}" +
       ".bz-co-err{color:#C45B5B;font-size:0.8rem}" +
       ".bz-co-wait{color:#C9CDD2;font-size:0.9rem}" +
@@ -50,15 +50,15 @@
       ".bz-co-k{color:#9a9a9a;font-size:0.72rem;font-weight:700;letter-spacing:0.03em;text-transform:uppercase}" +
       ".bz-co-val{display:block;color:#fff;font-size:0.98rem;margin:0.15rem 0}" +
       ".bz-co-src{color:#9a9a9a;font-size:0.78rem;margin:0.15rem 0 0.45rem}" +
-      ".bz-co-src a{color:#FFC107}" +
+      ".bz-co-src a{color:var(--bzag-text, var(--bz-accent))}" +
       ".bz-co-confirmed{color:#8FCB9B;font-size:0.78rem;font-weight:700}" +
       ".bz-co-edit input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.35rem 0}" +
       ".bz-co-tools{margin-left:auto;display:inline-flex;gap:0.4rem;align-items:center}" +
       ".bz-co-view,.bz-co-edit-btn{font:inherit;font-size:0.8rem;padding:0.32rem 0.6rem;border-radius:6px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
-      ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:#FFC107;border-color:#FFC107}" +
+      ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent)}" +
       ".bz-co-details{margin:0.4rem 0 0.8rem}" +
       ".bz-co-details input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.2rem 0 0.5rem}" +
-      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid #FFC107;background:#FFC107;color:#0A0A0A;font-weight:800;cursor:pointer}";
+      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}";
     document.head.appendChild(style);
   }
 

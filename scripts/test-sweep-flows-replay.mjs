@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { createJiti } from 'jiti';
+process.env.DATABASE_URL = 'test-only';
+process.env.BZ_CHAT_KEY = 'test';
+process.env.BZ_CHAT_BASE_URL = 'http://127.0.0.1:1/v1';
+const spec = {title:'test', nodes:[{key:'producer',kind:'agent'},{key:'gate',kind:'gate'},{key:'next',kind:'agent'}], edges:[{from:'producer',to:'next',kind:'data'}], order:['producer','gate','next']};
+let prompt = '';
+globalThis.fetch = async (_url, opts) => { prompt = JSON.parse(opts.body).messages.map(m=>m.content).join('\n'); return new Response(JSON.stringify({choices:[{message:{content:'done'}}]}),{status:200}); };
+const sql = async strings => {
+ const q = strings.join('?').replace(/\s+/g,' ');
+ if (q.includes('SELECT status, spec FROM')) return [{status:'awaiting_approval', spec}];
+ if (q.includes("SET status = 'running'") && q.includes('RETURNING')) return [{id:'r'}];
+ if (q.includes('SELECT node_key FROM buzzy_graph_node_results')) return [{node_key:'producer'}];
+ if (q.includes('node_key, output FROM buzzy_graph_node_results')) return q.includes('attempt = 1') ? [] : [{node_key:'producer',output:{text:'second attempt output'}}];
+ if (q.includes('SELECT cost_usd::text')) return [{cost:'0'}];
+ if (q.includes('SELECT model FROM')) return [{model:'test'}];
+ return [];
+};
+globalThis.__pgSqlPromise__ = Promise.resolve(sql);
+const { resumeRun } = await createJiti(import.meta.url,{alias:{'@':process.cwd()+'/src'}}).import(process.env.FLOWS_RUNNER_MODULE || '../src/lib/buzzy/runner.ts');
+assert.equal((await resumeRun('u','r')).status,'done');
+assert.ok(prompt.includes('second attempt output'), 'downstream receives the successful retry');

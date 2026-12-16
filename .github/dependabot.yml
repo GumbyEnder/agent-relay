@@ -54,6 +54,18 @@ updates:
       - dependency-name: "vite"
         update-types: ["version-update:semver-major"]
 
+  # docs/beezilla-archive is a RECORD, not code — its own README says "Nothing in
+  # this folder is used by the app", and .dockerignore keeps it out of the image.
+  # Dependabot was nonetheless opening version PRs against the vendored September
+  # site manifest: nine of them, each churning a lockfile inside a 100k-line tree
+  # that no build reads. Nine permanent PRs is not a backlog, it is noise.
+  # Limit 0 turns version updates off for that directory only.
+  - package-ecosystem: npm
+    directory: "/docs/beezilla-archive/website-2026-09"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

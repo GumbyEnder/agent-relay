@@ -60,6 +60,17 @@ const page = await context.newPage();
 await page.route(/openpanel\.dev/, (r) => r.abort()); // a probe is not a visit
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+// Analytics is installed once per DOCUMENT. The serve-time snippet rides at the end of
+// every page, so a soft navigation used to append a SECOND op1.js to a document that had
+// already initialised — the second load threw inside op1.js and never drained the queue
+// (room 14119a: gear > Planner Open, then gear > Cloud Open). Measured here as: no new
+// loader request and exactly one loader tag after the hops.
+let analyticsRequests = 0;
+page.on("request", (r) => { if (/openpanel\.dev/.test(r.url())) analyticsRequests += 1; });
+const analyticsState = () => page.evaluate(() => ({
+  tags: document.querySelectorAll('script[src*="openpanel.dev"]').length,
+  snippet: [...document.querySelectorAll("script:not([src])")].filter((s) => /typeof window\.op\s*!==\s*['"]function['"]/.test(s.textContent || "")).length,
+}));
 
 const hop = async (path) => {
   await page.evaluate((p) => window.BeeZillaShell.go(p), path);
@@ -80,11 +91,28 @@ const sketchState = () => page.evaluate(() => ({
   board: Math.round(document.querySelector("#bzPage #board")?.getBoundingClientRect().height ?? 0),
   // anything of Talk's still drawn outside a page (the stash is display:none)
   talkStrays: [...document.querySelectorAll(".bz-totop, .insp-overlay, .insp-mini, .sh-root")]
-    .filter((n) => !n.closest("#bzPage, #bzPageCache")).length,
+    // Talk's own nodes (.bz-talk-own) are styled on every page since Talk became the header.
+    .filter((n) => !n.closest("#bzPage, #bzPageCache") && !n.closest(".bz-talk-own")).length,
 }));
+
+// A full load of Talk runs nav.js's page wrapper with the drop strip already on <body>.
+// The strip is Talk's own and sits above the page: it must stay a child of <body>, not
+// be pulled into #bzPage (where a soft navigation stashes it with the page).
+await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
+await page.waitForFunction(() => window.BeeZillaShell && document.getElementById("bzChrome"));
+await page.waitForFunction(() => document.querySelector(".bz-dropstrip"));
+const talkStrip = await page.evaluate(() => {
+  const s = document.querySelector(".bz-dropstrip");
+  return {
+    own: s.classList.contains("bz-talk-own"),
+    parent: s.parentElement ? (s.parentElement.id || s.parentElement.tagName) : null,
+    inPage: Boolean(s.closest("#bzPage, #bzPageCache")),
+  };
+});
 
 await page.goto(`${ORIGIN}/buzzy/sketch`, { waitUntil: "load" });
 await page.waitForFunction(() => window.BeeZillaShell && document.getElementById("bzChrome"));
+const analyticsAtLoad = { requests: analyticsRequests, ...(await analyticsState()) };
 await hop("/buzzy/talk");
 await hop("/buzzy/sketch");
 const sketch = await sketchState();
@@ -93,11 +121,24 @@ await hop("/buzzy/talk");
 const fbOnTalk = await feedbackOpens();
 await hop("/buzzy/library");
 const fbOnLibrary = await feedbackOpens();
+const analyticsAfterHops = { requests: analyticsRequests, ...(await analyticsState()) };
+const analyticsErrors = errors.filter((e) => /op1\.js|openpanel/i.test(e));
 await context.close();
 if (!process.env.BZ_PROBE_CDP) await browser.close();
 
-const result = { origin: ORIGIN, sketch, feedback: { sketch: fbOnSketch, talk: fbOnTalk, library: fbOnLibrary }, pageErrors: errors };
+const result = {
+  origin: ORIGIN, talkStrip, sketch,
+  feedback: { sketch: fbOnSketch, talk: fbOnTalk, library: fbOnLibrary },
+  analytics: { atLoad: analyticsAtLoad, afterHops: analyticsAfterHops, errors: analyticsErrors },
+  pageErrors: errors,
+};
 console.log(JSON.stringify(result, null, 2));
-const pass = sketch.board >= 200 && sketch.talkStrays === 0 && fbOnSketch && fbOnTalk && fbOnLibrary;
+const analyticsOnce = analyticsAfterHops.requests === analyticsAtLoad.requests &&
+  analyticsAfterHops.tags === 1 && analyticsAfterHops.tags === analyticsAtLoad.tags &&
+  analyticsErrors.length === 0;
+const pass = talkStrip.own && talkStrip.parent === "BODY" && !talkStrip.inPage &&
+  sketch.board >= 200 && sketch.talkStrays === 0 && fbOnSketch && fbOnTalk && fbOnLibrary &&
+  analyticsOnce;
+if (!analyticsOnce) console.log("FAIL: analytics ran again on a soft nav", JSON.stringify(result.analytics));
 console.log("VERDICT:", pass ? "PASS" : "FAIL");
 process.exit(pass ? 0 : 1);

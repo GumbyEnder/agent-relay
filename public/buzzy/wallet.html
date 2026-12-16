@@ -85,11 +85,20 @@
       and nothing can leave the site.
     </p>
 
-    <div class="cards">
-      <div class="stat"><div class="label">Balance</div><div class="value" id="balance">—</div><div class="note">◈ Honey Drops</div></div>
-      <div class="stat"><div class="label">Earned</div><div class="value" id="earned">—</div><div class="note">from recipes you sold</div></div>
-      <div class="stat"><div class="label">Spent</div><div class="value" id="spent">—</div><div class="note">on recipes you opened</div></div>
-      <div class="stat"><div class="label">Owned</div><div class="value" id="owned">—</div><div class="note">recipes you can open</div></div>
+    <!-- The four figures start as "…" and become numbers only when the server has
+         answered: "—" would read as "you have none" while the answer is still
+         unknown, which on a money surface is a lie, not a placeholder. -->
+    <!-- Above the cards on purpose: on a phone the four cards stack past the first
+         screen, and an explanation of why they are unknown has to be where the
+         person is looking, not 700px below it. -->
+    <p id="statsnote" class="hint" role="status" aria-live="polite" hidden style="margin:-0.6rem 0 1.2rem;font-size:0.84rem;color:#F5C542;">
+      Couldn’t load your balance. Nothing here is a zero — the numbers are unknown until the server answers. Reload to try again.
+    </p>
+    <div class="cards" id="stats" aria-busy="true">
+      <div class="stat"><div class="label">Balance</div><div class="value" id="balance">…</div><div class="note">◈ Honey Drops</div></div>
+      <div class="stat"><div class="label">Earned</div><div class="value" id="earned">…</div><div class="note">from recipes you sold</div></div>
+      <div class="stat"><div class="label">Spent</div><div class="value" id="spent">…</div><div class="note">on recipes you opened</div></div>
+      <div class="stat"><div class="label">Owned</div><div class="value" id="owned">…</div><div class="note">recipes you can open</div></div>
     </div>
 
     <h2>Your recipes, and how they are doing</h2>
@@ -147,7 +156,14 @@
         // Same trap as the ledger: the static "Loading…" text is a sibling of
         // whatever gets appended, so it has to be cleared explicitly.
         box.textContent = ""; led.textContent = "";
-        if (!s || !s.sales) {
+        // A failed read is not an empty one: `null` here means the request did not
+        // answer, and "Nothing sold yet" would be a claim the page cannot make.
+        if (!s) {
+          box.className = "empty"; box.textContent = "Couldn\u2019t load your sales.";
+          led.className = "empty"; led.textContent = "Couldn\u2019t load your transactions.";
+          return;
+        }
+        if (!s.sales) {
           box.className = "empty"; box.textContent = "Nothing sold yet. Publish a recipe and it appears here.";
           led.className = "empty"; led.textContent = "No transactions yet.";
           return;
@@ -187,21 +203,42 @@
         led.appendChild(lt);
       }
 
+      // A figure is printed only when the server sent a number for it. `money()`
+      // turns a missing field into 0, which is right for a ledger row and wrong
+      // for a balance: it would report "0 Drops" for a wallet the server never
+      // answered for. The four values keep the page's "…" (unknown) unless every
+      // one of them arrived, and the note under the cards says so in words.
+      var STATS = ["balance", "earned", "spent", "owned"];
+      function figure(v) { return typeof v === "number" && isFinite(v) ? v.toLocaleString() : null; }
+      function paintStats(d) {
+        var complete = true;
+        STATS.forEach(function (id, i) {
+          var v = figure(d ? [d.balance, d.earned, d.spent, d.owned_count][i] : null);
+          var node = document.getElementById(id);
+          if (v == null) { complete = false; return; }
+          if (node) node.textContent = v;
+        });
+        var grid = document.getElementById("stats"), note = document.getElementById("statsnote");
+        if (grid) grid.setAttribute("aria-busy", "false");
+        if (note) note.hidden = complete;
+        return complete;
+      }
+
       fetch("/api/wallet", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); })
         .then(function (d) {
-          document.getElementById("balance").textContent = money(d.balance);
-          document.getElementById("earned").textContent = money(d.earned);
-          document.getElementById("spent").textContent = money(d.spent);
-          document.getElementById("owned").textContent = money(d.owned_count);
-          renderLedger(d.entries || []);
+          paintStats(d);
+          renderLedger((d && d.entries) || []);
         })
-        .catch(function () { document.getElementById("ledger").textContent = "Could not load your wallet."; });
+        .catch(function () {
+          paintStats(null);
+          document.getElementById("ledger").textContent = "Couldn’t load your balance movements.";
+        });
 
       fetch("/api/wallet/sales", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(renderSales)
-        .catch(function () { document.getElementById("sales").textContent = "Could not load sales."; });
+        .catch(function () { renderSales(null); });
 
       var link = document.querySelector(".account-link");
       if (link) {

@@ -99,6 +99,16 @@ function remember(mail: OutboundEmail): void {
   const box = inbox();
   box.unshift(mail);
   if (box.length > 50) box.length = 50;
+  // The file is a local-testing affordance, never a production record.
+  //
+  // This used to append every mail — SMTP and Resend deliveries included — to
+  // .data/outbound-mail.jsonl with the full body and a live `actionUrl`. On
+  // Railway that put unexpired magic links and password-reset links in cleartext
+  // in /app/.data, one shell into the service away from signing in as a
+  // customer. The inbox endpoint that reads this file is served only when the dev
+  // inbox is on, so the file follows the same switch: with SMTP configured it is
+  // not written at all, and the link exists only in the mail we sent.
+  if (!isDevMailInboxEnabled()) return;
   try {
     const dir = env("AGENT_RELAY_MAIL_LOG_DIR") || join(process.cwd(), ".data");
     mkdirSync(dir, { recursive: true });
@@ -242,11 +252,19 @@ export async function sendMail(input: {
     console.error("[mail] delivery failed, falling back to dev inbox:", err);
   }
 
-  // Dev fallback
+  // Dev fallback. The body and the link are printed only when the dev inbox is
+  // on: with SMTP configured, Railway's log stream is as readable as the data
+  // directory, so a link that failed to send must not appear there either.
   remember(base);
-  console.info(
-    `[mail:dev] To: ${input.to}\nSubject: ${input.subject}\n${input.actionUrl ? `Link: ${input.actionUrl}\n` : ""}${input.text}\n---`,
-  );
+  if (isDevMailInboxEnabled()) {
+    console.info(
+      `[mail:dev] To: ${input.to}\nSubject: ${input.subject}\n${input.actionUrl ? `Link: ${input.actionUrl}\n` : ""}${input.text}\n---`,
+    );
+  } else {
+    console.error(
+      `[mail] undelivered → ${input.to} · ${input.subject} · no link in logs`,
+    );
+  }
   return base;
 }
 
@@ -317,6 +335,37 @@ export async function sendMagicLinkMail(opts: {
     </div>
   `.trim();
   return sendMail({ to: opts.to, subject, text, html, actionUrl: opts.url, brand });
+}
+
+/** Security notice after a password was replaced (email-first forgot-password flow). */
+export async function sendPasswordChangedMail(opts: {
+  to: string;
+  name?: string | null;
+  /** Request hostname, so the notice carries the product the user signed in to. */
+  host?: string | null;
+}): Promise<OutboundEmail> {
+  const brand = brandLabel(opts.host);
+  const name = opts.name?.trim() || "there";
+  const subject = `Your ${brand} password was changed`;
+  const text = [
+    `Hi ${name},`,
+    "",
+    `The password for your ${brand} account was just changed, and your other devices were signed out.`,
+    "",
+    "If this was you, there is nothing to do.",
+    "If it wasn't, go to the sign-in page, enter your email and choose \"Email me a sign-in link\" to set a new password.",
+    "",
+    `— ${brand}`,
+  ].join("\n");
+  const html = `
+    <div style="font-family:system-ui,sans-serif;line-height:1.5;max-width:32rem">
+      <p>Hi ${escapeHtml(name)},</p>
+      <p>The password for your <strong>${brand}</strong> account was just changed, and your other devices were signed out.</p>
+      <p>If this was you, there is nothing to do.</p>
+      <p style="color:#666;font-size:0.9rem">If it wasn't, go to the sign-in page, enter your email and choose <em>Email me a sign-in link</em> to set a new password.</p>
+    </div>
+  `.trim();
+  return sendMail({ to: opts.to, subject, text, html, brand });
 }
 
 function escapeHtml(s: string): string {

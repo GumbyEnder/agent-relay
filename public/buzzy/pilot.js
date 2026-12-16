@@ -10,6 +10,10 @@
  *   - a step whose control is not on the page stops the run and says which;
  *   - a step marked `ask` (less privacy, the microphone) waits for Allow or Skip.
  * It only presses this page's own buttons, the way the owner would.
+ * Steps on the Idea Board itself ("zoom out", "connect the beach photo to the poster
+ * step", "add a note saying…") are the board's own (whiteboard.js `act`): the board
+ * opens first if it's folded, then glides to and lights what it changes, and its own
+ * words ("Joined “beach.jpg” to “Draw the poster”.") go under the step.
  * Plain IIFE, no dependencies.
  */
 (function () {
@@ -59,21 +63,22 @@
       case "tab":
         return [{ sel: '[data-tab="' + v + '"]', name: "the " + cap(v) + " tab" }];
       case "whiteboard":
-        return [{ sel: "#boardToggle", name: "the Idea Board button", already: function (el) { return pressed(el) === (v === "open"); } }];
+        // No button for it on the page any more (it opens when you talk, and folds with
+        // its own Fold away): the switch stays in the page, out of sight.
+        return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
-        return [
+        var steps = [
           { sel: "#privacyBtn", name: "the Privacy button", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
           { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
-          { sel: "#privacyClose", name: "Close", optional: true },
         ];
-      case "mode":
-        // Chat and Work are one bar now; the switch stays in the page, out of sight.
-        return [{ sel: '#modeTabs [data-mode="' + v + '"]', name: "the " + cap(v) + " setting", hiddenOk: true }];
+        // Open asks first: leave the question on screen for the person to answer.
+        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", optional: true });
+        return steps;
       case "history":
         return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];
       case "newChat":
-        // The chat header's New button; the draft banner and History drawer have their own.
-        return [{ sel: "#newSessionBtn, #newChatBtn, #drawerNewChat", name: "the New chat button" }];
+        // The board's New conversation button, History's, or the one kept out of sight.
+        return [{ sel: ".wb-new, .bz-pane-head [data-new], #newSessionBtn", name: "New conversation", hiddenOk: true }];
       case "speak":
         // One voice switch: Talk to BeeZilla (#micBtn) starts listening and speaks
         // replies together, and turns both off (toggleMic), so "speak on" is that
@@ -105,11 +110,10 @@
     ".bz-pilot-note{display:block;font-size:13px;opacity:.85}" +
     ".bz-pilot-ask{display:flex;gap:8px;margin-top:6px}" +
     ".bz-pilot-ask button,.bz-pilot-foot button{border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;border-radius:999px;padding:4px 14px;font:inherit;cursor:pointer}" +
-    ".bz-pilot-ask .bz-pilot-allow{background:var(--bz-yellow,#ffc107);border-color:var(--bz-yellow,#ffc107);color:#0a0a0a;font-weight:650}" +
+    ".bz-pilot-ask .bz-pilot-allow{background:var(--bz-yellow,var(--bz-accent));border-color:var(--bz-yellow,var(--bz-accent));color:#0a0a0a;font-weight:650}" +
     ".bz-pilot-foot{display:flex;justify-content:space-between;align-items:center;padding:6px 14px 12px;font-size:13px}" +
     ".bz-pilot.min ol,.bz-pilot.min .bz-pilot-foot{display:none}" +
-    ".bz-pilot-target{outline:3px solid var(--bz-yellow,#ffc107)!important;outline-offset:3px!important;box-shadow:0 0 0 8px rgba(255,193,7,.32)!important;" +
-    "border-radius:8px;transition:outline-offset .2s}" +
+    ".bz-pilot-overlay{position:fixed;z-index:2147483100;pointer-events:none;box-sizing:border-box;border:3px solid var(--bzag-text,var(--bz-accent));box-shadow:0 0 0 5px #111,0 0 0 8px var(--bzag-text,var(--bz-accent));border-radius:8px}" +
     "@media (max-width:600px){.bz-pilot{right:16px;left:16px;width:auto;bottom:88px}}";
 
   function injectStyle() {
@@ -127,17 +131,51 @@
     return n;
   }
 
+  // A separate overlay is not clipped by the target's hexagonal clip-path.
+  function unlight(run) {
+    if (run.lit) run.lit.classList.remove("bz-pilot-target");
+    run.lit = null;
+    if (run.lightFrame) window.cancelAnimationFrame(run.lightFrame);
+    run.lightFrame = null;
+    if (run.lightOverlay) run.lightOverlay.remove();
+    run.lightOverlay = null;
+  }
+  function light(run, target) {
+    unlight(run);
+    run.lit = target;
+    target.classList.add("bz-pilot-target");
+    var overlay = el("div", "bz-pilot-overlay");
+    overlay.setAttribute("aria-hidden", "true");
+    document.body.appendChild(overlay);
+    run.lightOverlay = overlay;
+    function follow() {
+      if (run.lit !== target || !target.isConnected) { unlight(run); return; }
+      var r = target.getBoundingClientRect();
+      overlay.style.left = (r.left - 3) + "px";
+      overlay.style.top = (r.top - 3) + "px";
+      overlay.style.width = (r.width + 6) + "px";
+      overlay.style.height = (r.height + 6) + "px";
+      run.lightFrame = window.requestAnimationFrame(follow);
+    }
+    follow();
+  }
+
   var MARK = { waiting: "○", doing: "…", done: "✓", failed: "✕", stopped: "–", skipped: "–", asking: "?" };
 
   function Run(actions) {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     this.actions = actions;
     this.stopped = false;
     this.card = el("section", "bz-pilot");
     this.card.setAttribute("role", "region");
-    this.card.setAttribute("aria-label", "BeeZilla is doing this");
+    // The bot you're talking to does it: BeeZilla, or the agent this conversation is with.
+    var A = window.BeeZillaAgents;
+    var agent = A && A.current ? A.current() : null;
+    var who = agent && agent.name ? String(agent.name) : "BeeZilla";
+    this.card.setAttribute("aria-label", who + " is doing this");
     var head = el("div", "bz-pilot-head");
-    this.title = el("span", "bz-pilot-title", "BeeZilla is doing this");
+    this.title = el("span", "bz-pilot-title", who + " is doing this");
     var min = el("button", "bz-pilot-min", "–");
     min.type = "button";
     min.setAttribute("aria-label", "Minimise");
@@ -199,6 +237,12 @@
   Run.prototype.stop = function () {
     if (this.stopped || this.finished) return;
     this.stopped = true;
+    // This run's own board build stops too (what is already on the board stays).
+    if (this.building) {
+      var W = window.BeeZillaWhiteboard;
+      var wb = W && W.current ? W.current() : null;
+      if (wb && wb.stopBuild) wb.stopBuild();
+    }
     if (this.resolveAsk) this.resolveAsk(false);
     for (var i = 0; i < this.rows.length; i++) {
       var s = this.rows[i].li.getAttribute("data-state");
@@ -217,19 +261,21 @@
     }
     this.status.textContent = text;
     this.stopBtn.textContent = "Close";
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     this.stopBtn.onclick = function () { self.remove(); };
-    if (this.lit) { this.lit.classList.remove("bz-pilot-target"); this.lit = null; }
+    unlight(this);
   };
 
   Run.prototype.remove = function () {
-    if (this.lit) this.lit.classList.remove("bz-pilot-target");
+    unlight(this);
     if (this.card.parentNode) this.card.parentNode.removeChild(this.card);
     if (current === this) current = null;
   };
 
   // Allow / Skip under a step that waits for the owner.
   Run.prototype.ask = function (i) {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     var r = this.rows[i];
     this.set(i, "asking", "Waiting for you");
@@ -247,8 +293,8 @@
         if (box.parentNode) box.parentNode.removeChild(box);
         resolve(yes);
       };
-      allow.addEventListener("click", function () { self.resolveAsk && self.resolveAsk(true); });
-      skip.addEventListener("click", function () { self.resolveAsk && self.resolveAsk(false); });
+      allow.addEventListener("click", function () { if (self.resolveAsk) self.resolveAsk(true); });
+      skip.addEventListener("click", function () { if (self.resolveAsk) self.resolveAsk(false); });
     });
   };
 
@@ -260,11 +306,9 @@
     if (!panel || !more || !panel.classList.contains("hidden")) return;
     var inside = panel.querySelector(sel);
     if (!inside) return;
-    more.classList.add("bz-pilot-target");
-    this.lit = more;
+    light(this, more);
     await wait(LIT_MS);
-    more.classList.remove("bz-pilot-target");
-    this.lit = null;
+    unlight(this);
     if (this.stopped) return;
     more.click();
     this.openedMore = true;
@@ -292,15 +336,33 @@
     }
     if (p.already && p.already(target)) return "ok";
     try { target.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" }); } catch (e) { /* old browsers */ }
-    target.classList.add("bz-pilot-target");
-    this.lit = target;
+    light(this, target);
     await wait(LIT_MS);
-    target.classList.remove("bz-pilot-target");
-    this.lit = null;
+    unlight(this);
     if (this.stopped) return "stopped";
     target.click();
     await wait(250);
     return "ok";
+  };
+
+  // A step on the Idea Board: open it if it's folded, then the board does the step.
+  Run.prototype.board = async function (a) {
+    var W = window.BeeZillaWhiteboard;
+    var b = W && W.current ? W.current() : null;
+    if (!b) {
+      var res = await this.press({ sel: "#boardToggle", name: "the Idea Board button", already: function (el) { return pressed(el); } });
+      if (res === "stopped") return { stopped: true };
+      for (var t = 0; t < 30 && !(b = W && W.current ? W.current() : null); t++) await wait(100);
+      if (!b) return { ok: false, note: "Couldn't open the Idea Board." };
+      await wait(300);
+    }
+    if (this.stopped) return { stopped: true };
+    try {
+      var out = await b.act(a);
+      return out && typeof out === "object" ? out : { ok: true, note: "" };
+    } catch (e) {
+      return { ok: false, note: "That didn't work on the board." };
+    }
   };
 
   Run.prototype.play = async function () {
@@ -308,7 +370,7 @@
     for (var i = 0; i < n; i++) {
       if (this.stopped) return;
       var a = this.actions[i];
-      var list = presses(a);
+      var list = a.do === "board" ? [] : presses(a);
       if (!list) { this.set(i, "failed", "BeeZilla doesn't know how to do this here."); return this.end("Couldn't finish."); }
       if (a.ask) {
         var yes = await this.ask(i);
@@ -317,6 +379,24 @@
       }
       this.set(i, "doing", "");
       this.status.textContent = "Step " + (i + 1) + " of " + n + "…";
+      if (a.do === "board") {
+        // A long board step (BeeZilla building an orchestration) says how it's going.
+        if (a.value === "orchestrate") {
+          a.progress = (function (run, row) {
+            return function (text) { if (!run.stopped) run.set(row, "doing", String(text || "").slice(0, 200)); };
+          })(this, i);
+        }
+        this.building = a.value === "orchestrate";
+        var did = await this.board(a);
+        this.building = false;
+        if (did.stopped || this.stopped) return;
+        this.set(i, did.ok ? "done" : "failed", did.note || "");
+        if (!did.ok) {
+          for (var q = i + 1; q < n; q++) this.set(q, "stopped", "Not done");
+          return this.end("Couldn't finish.");
+        }
+        continue;
+      }
       for (var j = 0; j < list.length; j++) {
         var result = await this.press(list[j]);
         if (result === "stopped") return;
@@ -329,6 +409,7 @@
       this.set(i, "done", "");
     }
     this.end("Done.");
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     setTimeout(function () { if (self.finished && !self.stopped && !self.card.matches(":hover, :focus-within")) self.remove(); }, 6000);
   };
@@ -336,7 +417,9 @@
   window.BeeZillaPilot = {
     run: function (actions) {
       if (!Array.isArray(actions) || !actions.length) return null;
-      if (current) { current.stop(); current.remove(); }
+      // A build still going on the board keeps going when a new command comes in ("zoom
+      // out" while it builds); only its card makes way. Any other run stops as before.
+      if (current) { if (!current.building) current.stop(); current.remove(); }
       current = new Run(actions.slice(0, 4));
       current.play();
       return current;

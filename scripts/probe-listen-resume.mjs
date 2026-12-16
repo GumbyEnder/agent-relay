@@ -4,7 +4,7 @@
 // aria-pressed=false, and the first gesture starts it.
 // usage: node probe-listen-resume.mjs [origin]
 import { createRequire } from "node:module";
-const require = createRequire("/home/gumbyender/agents/agent-relay/node_modules/");
+const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const ORIGIN = process.argv[2] || "https://beezilla.net";

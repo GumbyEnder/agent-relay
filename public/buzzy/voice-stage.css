@@ -37,20 +37,20 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #FFE082 0%, #FFC107 55%, #FFB300 100%);
+  background: radial-gradient(circle at 35% 30%, #FFE082 0%, var(--bz-accent) 55%, var(--bz-accent) 100%);
   color: #141414;
   cursor: pointer;
-  box-shadow: 0 0 0 7px rgba(255, 193, 7, 0.10), 0 0 22px rgba(255, 193, 7, 0.5);
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--bz-accent) 10%, transparent), 0 0 22px color-mix(in srgb, var(--bz-accent) 50%, transparent);
   transition: box-shadow 0.15s, transform 0.1s;
 }
 .vs-mic svg { width: 1.9rem; height: 1.9rem; fill: #FFF8E1; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.25)); }
 .vs-mic:hover { transform: scale(1.03); }
 .vs-mic:active { transform: scale(0.98); }
 .vs-mic:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
-.voice-stage.vs-hot .vs-mic { box-shadow: 0 0 0 10px rgba(255, 193, 7, 0.16), 0 0 34px rgba(255, 193, 7, 0.75); }
+.voice-stage.vs-hot .vs-mic { box-shadow: 0 0 0 10px color-mix(in srgb, var(--bz-accent) 16%, transparent), 0 0 34px color-mix(in srgb, var(--bz-accent) 75%, transparent); }
 .voice-stage .vs-wave { display: block; width: auto; flex: 1 1 auto; height: 2.2rem; max-width: 9rem; }
 .vs-live { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
-.vs-live .vs-state { margin: 0; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #FFC107; }
+.vs-live .vs-state { margin: 0; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--bzag-text, var(--bz-accent)); }
 .vs-text {
   flex: 1 1 auto;
   margin: 0.45rem 0 0;
@@ -73,7 +73,7 @@
   height: 1.1em;
   margin-left: 3px;
   vertical-align: -0.15em;
-  background: #FFC107;
+  background: var(--bz-accent);
   animation: vsCaret 1s steps(1) infinite;
 }
 @keyframes vsCaret { 50% { opacity: 0; } }
@@ -92,7 +92,7 @@
   font-size: 0.72rem;
   cursor: pointer;
 }
-.vs-end:hover { color: #FFC107; border-color: #6B5A1E; }
+.vs-end:hover { color: var(--bzag-text, var(--bz-accent)); border-color: #6B5A1E; }
 /* 'End voice' only exists while a session is live (paintVoice toggles it). */
 .vs-end.hidden { display: none; }
 .vs-board { min-width: 0; display: flex; }

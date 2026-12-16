@@ -271,6 +271,49 @@ async function main() {
     console.log("✓ GET /lane-gate is limited to the caller's boards");
   }
 
+  // ── GET /boards and GET /agents ──
+  // The board list and the fleet were the last two reads that treated "no
+  // session" as "operator": an unsigned same-origin GET got every board (22 on
+  // production, found in QA of #495/#496). A key may still list, scoped.
+  {
+    const out = await read("/boards", signedOut);
+    assert(out.status === 401, `signed-out browser gets 401 on /boards, got ${out.status}`);
+    assert(
+      !Array.isArray((out.body as { boards?: unknown }).boards),
+      "a 401 response carries no board list",
+    );
+
+    const fleetOut = await read("/agents", signedOut);
+    assert(fleetOut.status === 401, `signed-out browser gets 401 on /agents, got ${fleetOut.status}`);
+    assert(
+      !Array.isArray((fleetOut.body as { agents?: unknown }).agents),
+      "a 401 response carries no fleet list",
+    );
+
+    const a = await read("/boards", A.caller);
+    assert(a.status === 200, `A key lists boards: ${a.status}`);
+    const boardIds = ((a.body.boards as Array<{ id: string }> | undefined) ?? []).map((b) => b.id);
+    assert(boardIds.includes(A.board.id), "A key sees its own board in /boards");
+    assert(!boardIds.includes(B.board.id), "A key must not see board B in /boards");
+
+    const fleet = await read("/agents", A.caller);
+    assert(fleet.status === 200, `A key lists agents: ${fleet.status}`);
+    const names = ((fleet.body.agents as Array<{ name: string }> | undefined) ?? []).map((x) => x.name);
+    assert(names.includes(`scope-a-${stamp}`), "A key sees the agents on its board");
+    assert(!names.includes(`scope-b-${stamp}`), "A key must not see board B's agents");
+
+    const all = await read("/boards", server);
+    const allIds = ((all.body.boards as Array<{ id: string }> | undefined) ?? []).map((b) => b.id);
+    assert(
+      allIds.includes(A.board.id) && allIds.includes(B.board.id),
+      "the server-wide key still sees every board",
+    );
+
+    // A person signed in is unchanged: the guard above only fires with no user.
+    // (The signed-in board list has its own coverage in test-tenancy-endpoints.)
+    console.log("✓ GET /boards and GET /agents refuse the signed-out and scope the key");
+  }
+
   console.log("test-agent-read-scope: all checks passed");
 }
 

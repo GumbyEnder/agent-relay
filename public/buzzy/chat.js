@@ -31,6 +31,15 @@
     return n;
   }
 
+  // The owner's own timezone: the server dates a created job's first run in it, so a
+  // 7am Monday job is not printed as the Sunday before because the box runs on UTC.
+  function ownerTimeZone() {
+    try {
+      var tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return typeof tz === "string" && tz ? tz : undefined;
+    } catch (_) { return undefined; }
+  }
+
   function styled(root) {
     if (document.getElementById("bz-chat-css")) return;
     var s = document.createElement("style");
@@ -45,11 +54,15 @@
       ".bzc-stage{color:#8d8d8d;font-size:.78rem}",
       ".bzc-row{display:flex;gap:.4rem}",
       ".bzc-in{flex:1;background:#101010;border:1px solid #242424;color:#f2f2f2;border-radius:9px;padding:.45rem .6rem;font:inherit}",
-      ".bzc-btn{background:#ffd40d;color:#111;border:0;border-radius:9px;padding:.45rem .8rem;font-weight:600;cursor:pointer}",
+      ".bzc-btn{background:var(--bz-accent);color:var(--bz-accent-ink);border:0;border-radius:9px;padding:.45rem .8rem;font-weight:600;cursor:pointer}",
       ".bzc-btn:disabled{opacity:.5;cursor:default}",
+      ".bzc-choice{display:flex;flex-wrap:wrap;gap:.4rem;align-self:flex-start;max-width:92%}",
+      ".bzc-choice .bzc-btn{text-align:left;white-space:normal;font-size:.82rem}",
+      ".bzc-alt{background:transparent;color:var(--bzag-text, var(--bz-accent));border:1px solid #444}",
+      ".bzc-note{flex-basis:100%;color:#8d8d8d;font-size:.74rem}",
       ".bzc-card{display:flex;gap:.5rem;align-items:center;background:#0c0c0c;border:1px solid #242424;border-radius:10px;padding:.4rem .5rem}",
       ".bzc-card img{max-width:110px;border-radius:6px;display:block}",
-      ".bzc-card a{color:#ffd40d;text-decoration:none;font-size:.8rem}",
+      ".bzc-card a{color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:.8rem}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -66,7 +79,7 @@
   }
   function setSession(id) {
     if (!id) return;
-    try { localStorage.setItem("bz_session_id", id); } catch (_) {}
+    try { localStorage.setItem("bz_session_id", id); } catch (_) { /* nothing to do */ }
   }
 
   function mount(host, opts) {
@@ -101,6 +114,16 @@
 
     function card(art) {
       var c = el("div", "bzc-card");
+      // Dragged onto the Idea Board, it lands as what it is (voice-stage.js reads data-bz-card).
+      if (art.url) {
+        c.draggable = true;
+        c.style.cursor = "grab";
+        c.title = "Drag it onto your Idea Board";
+        c.setAttribute("data-bz-card", JSON.stringify({
+          kind: art.kind === "image" || art.kind === "model" ? art.kind : "file",
+          title: art.name || "", url: art.url, contentType: art.type || "",
+        }));
+      }
       if (art.kind === "image" && art.url) {
         var img = el("img");
         img.src = art.url;
@@ -127,36 +150,100 @@
       var line = bubble("bzc-a", "Building the 3D model…");
       var tries = 0;
       var misses = 0;
-      var tick = setInterval(function () {
-        tries++;
-        fetch("/api/buzzy/model3d/" + encodeURIComponent(taskId), {
+      // A job moves through steps (shape, then paint): follow `next`, say `stage`.
+      var pollId = taskId;
+      var stage = "Building the 3D model";
+      // As Talk does (talk.html watchModel3d): one request at a time; time paused in
+      // Lockdown doesn't count toward giving up; a model that stayed bare is said so; the
+      // FBX copy (for Blender) is offered too, also when it comes in a little later.
+      var asking = false;
+      var restFor = 0;
+      function fbxCard(f) { card({ kind: "model", url: f.url, name: f.name || "model.fbx", bytes: f.bytes, type: f.type || "model/fbx" }); }
+      // Each status request has a deadline: one that never answers counts as a miss.
+      function ask(id) {
+        return fetch("/api/buzzy/model3d/" + encodeURIComponent(id), {
           credentials: "same-origin",
           headers: authHeaders(),
-        }).then(function (r) { return r.json(); }).then(function (p) {
+          signal: window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined,
+        }).then(function (r) { return r.json(); });
+      }
+      function companion(left) {
+        if (left <= 0) return;
+        setTimeout(function () {
+          ask(pollId)
+            .then(function (p) {
+              if (p.fbx && p.fbx.url) fbxCard(p.fbx);
+              else if (p.fbxPending) companion(left - 1);
+            })
+            .catch(function () { companion(left - 1); });
+        }, 8000);
+      }
+      var tick = setInterval(function () {
+        if (asking) return;
+        if (restFor > 0) { restFor--; return; }
+        tries++;
+        asking = true;
+        ask(pollId).then(function (p) {
           var status = String(p.status || "");
+          if (p.next) { pollId = String(p.next); misses = 0; }
+          if (p.stage) stage = String(p.stage);
           if (p.asset) {
             clearInterval(tick);
-            line.textContent = "Your 3D model is ready.";
-            card({ kind: "model", url: p.asset.url, name: p.asset.name, bytes: p.asset.bytes });
-          } else if (p.ok === false || status === "FAILED" || status === "CANCELED" || status === "EXPIRED" || tries > 60) {
+            line.textContent = p.warning ? String(p.warning) : "Your 3D model is ready.";
+            card({ kind: "model", url: p.asset.url, name: p.asset.name, bytes: p.asset.bytes, type: p.asset.type || "model/gltf-binary" });
+            if (p.fbx && p.fbx.url) fbxCard(p.fbx);
+            else if (p.fbxPending) companion(14);
+          } else if (status === "PAUSED") {
+            tries--;
+            misses = 0;
+            restFor = 4;
+            line.textContent = stage;
+          } else if (p.ok === false || status === "FAILED" || status === "CANCELED" || status === "EXPIRED" || tries > 225) {
             clearInterval(tick);
             line.textContent = "The 3D model did not finish" + (p.error ? ": " + p.error : ".");
           } else if (status === "error") {
             if (++misses >= 4) { clearInterval(tick); line.textContent = "Lost touch with the 3D model."; }
           } else {
             misses = 0;
-            line.textContent = "Building the 3D model… " + (p.progress || 0) + "%";
+            line.textContent = stage + "… " + (p.progress || 0) + "%";
           }
         }).catch(function () {
           if (++misses >= 4) { clearInterval(tick); line.textContent = "Lost touch with the 3D model — check the connection."; }
-        });
+        }).then(function () { asking = false; });
       }, 4000);
     }
 
-    function send() {
-      var text = (input.value || "").trim();
+    // One mode (oneMode.ts): the buttons under a reply, either the one quick choice
+    // ("Ask me a few questions" / "Just go for it"), a question's suggested answer, or
+    // three amounts for how much to spend (the suggested one is the main button).
+    // A press sends its words as the person's message, with the choice.
+    function choices(choice) {
+      var opts = (choice && choice.options) || [];
+      if (!opts.length) return;
+      var row = el("div", "bzc-choice");
+      var marked = opts.some(function (o) { return o.suggested; });
+      opts.forEach(function (o, i) {
+        var main = marked ? !!o.suggested : i === 0;
+        var b = el("button", "bzc-btn" + (main ? "" : " bzc-alt"), o.label);
+        b.type = "button";
+        b.addEventListener("click", function () {
+          row.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+          send(o.send, o.value === "go" ? { choice: o.value, execute: true } : { choice: o.value });
+        });
+        row.appendChild(b);
+      });
+      // What keeps going while this waits (a pending answer never stalls other work).
+      if (choice.note) row.appendChild(el("div", "bzc-note", choice.note));
+      log.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function send(said, extra) {
+      if (sendBtn.disabled) return;
+      var text = (typeof said === "string" ? said : input.value || "").trim();
       if (!text) return;
-      input.value = "";
+      if (typeof said !== "string") input.value = "";
+      log.querySelectorAll(".bzc-choice button").forEach(function (x) { x.disabled = true; });
       bubble("bzc-u", text);
       sendBtn.disabled = true;
       var live = bubble("bzc-a", "");
@@ -165,13 +252,17 @@
       stage.textContent = "Working…";
 
       var body = { message: text, stream: true };
+      if (extra && extra.choice) body.choice = extra.choice;
+      if (extra && extra.execute) body.execute = true;
       // Same privacy slider as Talk (stored per browser): Lockdown turns off web
       // lookups and outside makers on the server.
       try {
         var pv = localStorage.getItem("bz.privacy");
         if (pv === "advocate" || pv === "lockdown" || pv === "open") body.privacy = pv;
-      } catch (_) {}
+      } catch (_) { /* nothing to do */ }
       if (opts.jobId) body.jobId = opts.jobId;
+      var tz = ownerTimeZone();
+      if (tz) body.timeZone = tz;
       var sid = getSession();
       if (sid) body.sessionId = sid;
 
@@ -234,6 +325,7 @@
         (data.artifacts || []).forEach(card);
         if (data.audio && data.audio.url) card({ kind: "audio", url: data.audio.url, name: data.audio.name, bytes: data.audio.bytes });
         if (data.model3d && data.model3d.taskId) watchModel(data.model3d.taskId);
+        if (data.choice) choices(data.choice);
       }).catch(function (e) {
         sendBtn.disabled = false;
         stage.textContent = "";
@@ -241,7 +333,7 @@
       });
     }
 
-    sendBtn.addEventListener("click", send);
+    sendBtn.addEventListener("click", function () { send(); });
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") send(); });
 
     return {

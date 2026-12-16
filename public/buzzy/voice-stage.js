@@ -21,17 +21,24 @@
  *
  *  - Talk to BeeZilla → Pause → Continue → Pause …: what you say collects in the box
  *    (talk.html's dictation) and nothing is sent until you send it yourself.
- *  - Folded: the Talk bar sits alone at the top of the page (#obStart).
- *  - Talking, sending, or a live step from the agent opens the whiteboard full width;
- *    the Talk bar moves INTO its top edge and the conversation into its right side.
- *    "Fold away" on the board puts the bar back on top. Talking opens it again.
+ *  - Folded: the Talk bar sits alone at the top of every page (#obStart, in the
+ *    website's header #bzHead).
+ *  - A visit opens folded, on a blank board (owner, 2026-11-20: "The whiteboard
+ *    shouldn't be open until I say something… It should open to a blank page each
+ *    time"). Pressing Talk to BeeZilla, sending, a live step from the agent, or
+ *    putting something on the board opens it full width; the Talk bar moves INTO its
+ *    top edge and the conversation sits on the board as a card you can move and
+ *    scroll. "Fold away" puts the bar back on top. Talking opens it again.
  *  - The live process: chat stream "flow" steps (agent.md, skills, outputs) are drawn
  *    on the board as they happen (window.__bzFlow, fed by talk.html).
  *  - The face top-left is the real brand art (revision6 expressions), switched by
  *    what BeeZilla is doing — content, listening, thinking, working, talking, done.
  *    Nothing is drawn over it, and it does not blink.
- *  - More (bottom row) holds everything that isn't talking.
- *  - "Your AI key": the person's own provider key, in the cloud version too.
+ *  - No More menu: the paper clip and privacy sit on the Talk bar, New conversation
+ *    on the board and in History, and "Your AI key" (the person's own provider key,
+ *    in the cloud version too) behind the settings gear.
+ *  - Anything dragged anywhere on the site can go on the board: while a drag is on,
+ *    a drop strip shows at the top of the window (bzDropStrip below).
  *
  * talk.html owns the voice engine and lends this file:
  *   window.bzVoice             — the engine's state (read-only here)
@@ -77,7 +84,7 @@
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
-            : "Listening. Just talk.";
+            : "Listening — speak, then tap Send.";
     if (input.getAttribute("placeholder") !== words) input.setAttribute("placeholder", words);
   }
 
@@ -153,12 +160,15 @@
     raf = requestAnimationFrame(draw);
   }
 
-  // ── The face, top left: the real brand art, by what BeeZilla is doing ──────
+  // ── The face, top left: BeeZilla's own animated icon, by what it is doing ──────
+  // Owner, 2026-12-01: "we need to have it so that we can build the Zilla icon with all of its
+  // animation in Zilla itself." BeeZilla made these seven itself, from the owner's faces and
+  // blank head on its Idea Board (brand/zilla-icon/README.md). Happy is the happy eyes.
   var FACES = {
-    idle: "12-content", listening: "16-smiling", thinking: "08-thinking", working: "11-loading",
-    talking: "02-joy", done: "13-idea", trouble: "10-nervous", happy: "02-joy",
+    idle: "idle", listening: "listening", thinking: "thinking", working: "working",
+    talking: "talking", done: "done", trouble: "trouble", happy: "listening",
   };
-  function faceUrl(name) { return "/buzzy/brand/revision6_expressions_" + name + ".png"; }
+  function faceUrl(name) { return "/buzzy/brand/zilla-icon/" + name + ".gif"; }
   Object.keys(FACES).forEach(function (k) { var i = new Image(); i.src = faceUrl(FACES[k]); });
   var faceNow = "";
   var faceHold = null;
@@ -180,10 +190,13 @@
     if (name === faceNow) return;
     faceNow = name;
     img.classList.add("bz-face-swap");
-    img.src = faceUrl(name);
+    // nav.js: the animation, or its first frame for someone who asks for less motion.
+    if (window.BeeZillaFace) window.BeeZillaFace.set(img, faceUrl(name)); else img.src = faceUrl(name);
     img.alt = "";
     img.setAttribute("data-mood", mood);
     setTimeout(function () { img.classList.remove("bz-face-swap"); }, 260);
+    // BeeZilla in the agents strip is the same face (agents.js) and wears the same mood.
+    if (window.BeeZillaAgents && window.BeeZillaAgents.syncBeeFaces) window.BeeZillaAgents.syncBeeFaces();
   }
   function holdFace(mood, ms) {
     faceHold = { mood: mood, until: Date.now() + (ms || 2600) };
@@ -202,8 +215,19 @@
   // ── The whiteboard: folded on top, or open full width ─────────────────
   var board = null, boardKey = null;
   var folded = false;   // folded away with the board's own button
-  var wanted = false;   // opened by a send, a step, or the More menu
+  var wanted = false;   // opened by a send, a step, or something put on the board
+  // The page asked for a conversation to be on the board before anyone typed (#568):
+  // a started journey. Cleared when that conversation is replaced.
+  var wantThread = false;
+  // Voice can come back "armed" from an earlier visit (talk.html): that alone never
+  // opens the board. It opens once the person presses Talk to BeeZilla in this page.
+  var asked = false;
+  micBtn.addEventListener("click", function () { asked = true; }, true);
+  // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
+  // tab, so another tab opening Talk or History used to swap this tab's board under a
+  // reply still on its way. The shared id stays for pages without Talk's own.
   function boardId() {
+    if (typeof window.bzTabSession === "function") return window.bzTabSession() || "talk";
     try { return localStorage.getItem("bz_session_id") || "talk"; } catch (_) { return "talk"; }
   }
   function hasConversation() { return !!(thread && thread.querySelector(".bubble.me")); }
@@ -233,6 +257,18 @@
     });
     board.dock.appendChild(composer);
     if (threadCol) board.side.appendChild(threadCol);
+    // New conversation, where the conversation is (it used to wait in a More menu).
+    var tools = board.root.querySelector(".wb-tools");
+    var fresh = $("newSessionBtn");
+    if (tools && fresh) {
+      var nb = document.createElement("button");
+      nb.type = "button";
+      nb.className = "wb-btn wb-new";
+      nb.textContent = "New conversation";
+      nb.title = "Start a new conversation on a blank board. This one stays in History.";
+      nb.addEventListener("click", function () { fresh.click(); });
+      tools.insertBefore(nb, tools.firstChild);
+    }
   }
   function unmountBoard() {
     if (!board) return;
@@ -245,20 +281,48 @@
   var wasOpen = false;
   function sync() {
     // A paused session keeps its board: the words wait in the box beside it.
-    var want = voiceOn() || !!state().paused || hasConversation() || wanted;
-    if (want && !wasOpen && voiceOn()) folded = false; // Talk opens the whiteboard
+    var talking = asked && (voiceOn() || !!state().paused);
+    var want = talking || hasConversation() || wanted;
+    if (want && !wasOpen && asked && voiceOn()) folded = false; // Talk opens the whiteboard
     var open = want && !folded;
     if (open) mountBoard(); else unmountBoard();
     document.documentElement.classList.toggle("ob-open", open);
     boardHost.classList.toggle("hidden", !open);
+    // The conversation sits on the board as a card once there is one to show (placed
+    // after the board is on screen, so it lands where you can see it). `wantThread` is
+    // the page's ask (#568): a started journey is a conversation before the person has
+    // typed anything, so .bubble.me alone is too late a signal for it. It is cleared
+    // when the conversation is replaced (New conversation), so a new board stays blank.
+    if (board && board.conversation && (hasConversation() || wantThread)) board.conversation();
     if (toggle) toggle.setAttribute("aria-pressed", open ? "true" : "false");
     wasOpen = open;
+    paintSeeBoard();
     paintWords();
     paintStatus();
     paintFace();
     if (voiceOn() && !raf) raf = requestAnimationFrame(draw);
   }
   function openBoard() { folded = false; wanted = true; sync(); }
+  // The bee in the corner (nav.js) brings you home with the board folded away, so the
+  // Talk bar waits alone at the top again (owner, 2026-11-21: "when you click the bee
+  // itself… it should bring you back to the top page with the thing folded away").
+  // Nothing is lost: the conversation stays in History, the board is kept, and See board
+  // or talking opens them again. `asked` goes too, so a voice session that is still
+  // running cannot throw the board straight back open; pressing Talk to BeeZilla again
+  // (or sending a message) does that, as on a fresh visit.
+  window.bzFoldBoard = function () { folded = true; wanted = false; asked = false; sync(); };
+  // The other direction, for the page (talk.html): a job that opens with its first
+  // question is a conversation and has to be on screen, but while the board is
+  // folded the thread waits in display:none #obParking (#568). This is the same
+  // open the Idea Board button performs; `withThread` also puts the conversation
+  // card up, because nobody has typed in it yet (hasConversation() is false).
+  window.bzOpenBoard = function (withThread) {
+    if (withThread) wantThread = true;
+    openBoard();
+  };
+  // The conversation is being replaced (New conversation): its board starts blank
+  // again, with no conversation card on it.
+  window.bzThreadParked = function () { wantThread = false; };
   if (toggle) {
     toggle.addEventListener("click", function () {
       if (board) { folded = true; wanted = false; }
@@ -266,6 +330,38 @@
       sync();
     });
   }
+  // Owner, 2026-11-20: "you know how you can fold up talk to Bezilla? You should be
+  // able to fold it back down with the open button. Maybe a see board button. Or just
+  // clicking in the what would you like to make box should open up the board as well."
+  // Clicking (or tapping) in the Talk box opens the board; while it's folded, a See
+  // board button sits by the Talk bar wherever the Idea Board button itself is out of
+  // sight (in the More menu).
+  if (input) {
+    input.addEventListener("pointerdown", function () { if (!board) openBoard(); });
+  }
+  var seeBoard;          // (no "= null": sync() may paint it before this line runs)
+  function paintSeeBoard() {
+    var open = !!board;
+    var toggleInSight = !!(toggle && (toggle.offsetWidth || toggle.offsetHeight) && !toggle.closest(".hidden"));
+    if (open || toggleInSight || !composer || !composer.parentNode) {
+      if (seeBoard) seeBoard.hidden = true;
+      return;
+    }
+    if (!seeBoard) {
+      seeBoard = document.createElement("button");
+      seeBoard.type = "button";
+      seeBoard.className = "ob-see-board";
+      seeBoard.textContent = "See board";
+      seeBoard.title = "Open the Idea Board";
+      seeBoard.setAttribute("aria-label", "See the Idea Board");
+      seeBoard.addEventListener("click", function () { openBoard(); });
+    }
+    if (seeBoard.parentNode !== composer.parentNode || seeBoard.previousSibling !== composer) composer.parentNode.insertBefore(seeBoard, composer.nextSibling);
+    seeBoard.hidden = false;
+  }
+  // The Idea Board button comes into sight and goes again with the More menu.
+  var morePanelForSee = $("talkMorePanel");
+  if (morePanelForSee && window.MutationObserver) new MutationObserver(function () { paintSeeBoard(); }).observe(morePanelForSee, { attributes: true, attributeFilter: ["class"] });
 
   // ── The live process, from talk.html's stream readers ─────────────────
   window.__bzTurnStart = function () {
@@ -295,9 +391,22 @@
     if (d) return "out:doc:" + decodeURIComponent(d[1]);
     return "out:url:" + url;
   }
+  // New conversation while a turn was answering: its steps are no longer on this board,
+  // so the face stops showing them as work in progress.
+  window.__bzClearRunning = function () { running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
     running = {};
     if (!data) { paintFace(); return; }
+    // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
+    // again, so this conversation shows there at once with both faces.
+    if (Array.isArray(data.talks) && data.talks.length) {
+      try { window.dispatchEvent(new CustomEvent("bz:talked")); } catch (_) { /* old browsers */ }
+    }
+    // BeeZilla made a new agent (make_agent, orchestrate.ts): the strip reads the list again so it
+    // shows up at once.
+    if ((data.tools || []).some(function (t) { return t && t.name === "make_agent"; })) {
+      try { window.dispatchEvent(new CustomEvent("bz:agents")); } catch (_) { /* old browsers */ }
+    }
     var outs = [];
     (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });
     [data.audio, data.image].forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.type }); });
@@ -321,6 +430,17 @@
     if (board) return board.instructions();
     return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.instructionsFor ? window.BeeZillaWhiteboard.instructionsFor(boardId()) : "";
   };
+  // The board's browser nodes (globes), with their details: BeeZilla runs one when the work
+  // reaches the step it is joined to (talk.html sends them with the message).
+  window.bzBoardNodes = function () {
+    if (board && board.browserNodes) return board.browserNodes();
+    return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.nodesFor ? window.BeeZillaWhiteboard.nodesFor(boardId()) : [];
+  };
+  // Every picture on the board, sent with a message (talk.html): what "each of these" means.
+  window.bzBoardPictures = function () {
+    if (board && board.pictures) return board.pictures();
+    return window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.picturesFor ? window.BeeZillaWhiteboard.picturesFor(boardId()) : [];
+  };
   // Run a saved recipe: its steps ride the next message as board instructions.
   window.bzRunRecipe = function (recipe) {
     if (!recipe || !input) return;
@@ -342,6 +462,140 @@
     openBoard();
     if (board) board.addCard(card);
   };
+
+  // ── Everything on the site goes on the board ──────────────────────────
+  // Owner, 2026-11-20: "Everything on this website has got to be movable to the
+  // whiteboard." While anything is dragged, on any page (a picture, an Inspiration
+  // card, a search result, a link, words, a file from the computer), a strip at the
+  // top of the window shows where it goes. Dropping it there puts it on the Idea
+  // Board, which opens if it was folded; dropping straight onto the open board still
+  // puts it where you let go. Pressing an Inspiration card brings the strip up first,
+  // so you see where the card goes before you move it (window.bzDirectToBoard), and
+  // clicking the strip then puts it there without dragging at all.
+  var ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>';
+  var strip = document.createElement("div");
+  // `bz-talk-own`: on <body>, not inside #bzHead. #bzHead is `isolation: isolate` and
+  // is painted under the page (#bzPage follows it), so a strip mounted in it vanished
+  // under the options list and a drop aimed at the strip landed on the page instead.
+  // At root level its z-index is its own; the class is what carries Talk's styles
+  // onto every page (nav.js scopes them to #bzHead and .bz-talk-own) and what keeps
+  // the shell from adopting it into #bzPage.
+  strip.className = "bz-dropstrip bz-talk-own";
+  strip.hidden = true;
+  strip.setAttribute("role", "status");
+  strip.setAttribute("aria-live", "polite");
+  strip.innerHTML = '<span class="bz-ds-ico">' + ARROW_UP + '</span><span class="bz-ds-text"></span>' +
+    '<button type="button" class="bz-ds-go" hidden>Show it</button>';
+  document.body.appendChild(strip);
+  var stripText = strip.querySelector(".bz-ds-text");
+  var stripGo = strip.querySelector(".bz-ds-go");
+  var pendingCard = null, stripTimer = 0, dragOn = false;
+  function showStrip(mode, text) {
+    clearTimeout(stripTimer);
+    strip.hidden = false;
+    strip.className = "bz-dropstrip bz-talk-own bz-ds-" + mode;
+    stripText.textContent = text;
+    stripGo.hidden = true;
+  }
+  function hideStrip(ms) {
+    clearTimeout(stripTimer);
+    stripTimer = setTimeout(function () { strip.hidden = true; pendingCard = null; }, ms || 0);
+  }
+  function boardInView() {
+    if (!board) return false;
+    var r = boardHost.getBoundingClientRect();
+    return r.height > 0 && r.bottom > 120 && r.top < window.innerHeight - 120;
+  }
+  function landed(ok) {
+    showStrip("done", ok ? "It's on your Idea Board." : "That couldn't go on the board.");
+    stripGo.hidden = !ok || boardInView();
+    hideStrip(ok ? 4200 : 3000);
+  }
+  function putOnBoard(fn) {
+    asked = true;
+    openBoard();
+    var ok = false;
+    try { ok = !!(board && fn(board)); } catch (_) { ok = false; }
+    landed(ok);
+  }
+  stripGo.addEventListener("click", function (e) {
+    e.stopPropagation();
+    hideStrip(0);
+    try { boardHost.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }); } catch (_) { /* best effort */ }
+  });
+  strip.addEventListener("dragover", function (e) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    strip.classList.add("bz-ds-over");
+  });
+  strip.addEventListener("dragleave", function () { strip.classList.remove("bz-ds-over"); });
+  strip.addEventListener("drop", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragOn = false;
+    var dt = e.dataTransfer;
+    putOnBoard(function (b) { return b.drop(dt); });
+  });
+  strip.addEventListener("click", function () {
+    if (!pendingCard) return;
+    var card = pendingCard;
+    pendingCard = null;
+    putOnBoard(function (b) { return b.addCard(card); });
+  });
+  window.bzDirectToBoard = function (card) {
+    showStrip("press", "Drag it up here to put it on your Idea Board, or click here.");
+    pendingCard = card || null;
+    hideStrip(6000);
+  };
+  window.addEventListener("bz:dropped", function () { if (!strip.hidden && !/bz-ds-done/.test(strip.className)) hideStrip(0); });
+
+  // A drag that says nothing about itself still carries what it is: a picture, a
+  // sound, a link, or an element that names its card (data-bz-card).
+  function fileName(u) { try { return decodeURIComponent(new URL(u, location.href).pathname.split("/").pop() || "") || "Picture"; } catch (_) { return "Picture"; } }
+  function describe(t) {
+    var own = t.closest("[data-bz-card]");
+    if (own) { try { return JSON.parse(own.getAttribute("data-bz-card")); } catch (_) { /* fall through */ } }
+    if (t.tagName === "IMG") return { kind: "image", title: t.alt || fileName(t.currentSrc || t.src), url: t.currentSrc || t.src };
+    var media = t.closest("audio, video");
+    if (media && (media.currentSrc || media.src)) return { kind: media.tagName === "AUDIO" ? "track" : "video", title: fileName(media.currentSrc || media.src), url: media.currentSrc || media.src };
+    var a = t.closest("a[href]");
+    if (a && /^(https?:|\/)/i.test(a.getAttribute("href") || "")) {
+      var words = String(a.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      return { kind: "file", title: words || a.href, url: a.href };
+    }
+    return null;
+  }
+  document.addEventListener("dragstart", function (e) {
+    var t = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
+    if (!t || !t.closest || t.closest(".wb-panel")) return;   // moving cards on the board itself
+    dragOn = true;
+    var dt = e.dataTransfer;
+    var card = describe(t);
+    if (dt && card && Array.prototype.indexOf.call(dt.types || [], "application/x-beezilla-card") < 0) {
+      try { dt.setData("application/x-beezilla-card", JSON.stringify(card)); } catch (_) { /* best effort */ }
+    }
+    showStrip("drag", "Drop here to put it on your Idea Board");
+  }, true);
+  document.addEventListener("dragend", function () {
+    if (!dragOn) return;
+    dragOn = false;
+    if (!/bz-ds-done/.test(strip.className)) hideStrip(250);
+  }, true);
+  // Files from the computer never fire dragstart in the page.
+  document.addEventListener("dragenter", function (e) {
+    if (dragOn) return;
+    var types = e.dataTransfer && e.dataTransfer.types ? Array.prototype.slice.call(e.dataTransfer.types) : [];
+    if (types.indexOf("Files") < 0) return;
+    if (strip.hidden || !/bz-ds-drag/.test(strip.className)) showStrip("drag", "Drop here to put it on your Idea Board");
+  }, true);
+  document.addEventListener("dragleave", function (e) {
+    if (dragOn || e.relatedTarget) return;
+    if (/bz-ds-drag/.test(strip.className)) hideStrip(200);   // the file left the window
+  }, true);
+  document.addEventListener("drop", function () {
+    dragOn = false;
+    if (/bz-ds-drag/.test(strip.className)) hideStrip(150);
+  }, true);
 
   // ── Where the work stands: one line at the top of the conversation ────────
   var status = document.createElement("div");
@@ -387,51 +641,23 @@
     if (k === lastKey) return;
     var was = lastKey;
     lastKey = k;
+    // Already showing this conversation's board (the send switched it): mounting it
+    // again would close whatever was open on it — a drawing, an editor.
+    if (board && boardKey === k) return;
     if (board) { unmountBoard(); carryOver(was, k); sync(); }
     else carryOver(was, k);
     refreshFolded(k);
   }, 1500);
   sync();
-  refreshFolded(boardId());
+  // A visit starts on a blank board: the one in front of a new conversation is
+  // emptied (its earlier versions stay in the board's History).
+  if (boardId() === "talk" && window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.reset) window.BeeZillaWhiteboard.reset("talk");
+  else refreshFolded(boardId());
   // Boards from before they were saved to the account (and changes made offline
   // and never sent) go up quietly, once the page has settled.
   setTimeout(function () {
     if (window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.sweep) window.BeeZillaWhiteboard.sweep();
   }, 6000);
-
-  // ── More (bottom row): everything that isn't talking ─────────────────
-  var moreBtn = $("talkMoreBtn");
-  var morePanel = $("talkMorePanel");
-  if (moreBtn && morePanel) {
-    var setMore = function (open) {
-      morePanel.classList.toggle("hidden", !open);
-      moreBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open) {
-        // Open upward when there is no room below.
-        var r = moreBtn.getBoundingClientRect();
-        morePanel.classList.toggle("up", window.innerHeight - r.bottom < 360 && r.top > 360);
-      }
-    };
-    moreBtn.addEventListener("click", function (e) {
-      e.stopPropagation();
-      setMore(morePanel.classList.contains("hidden"));
-    });
-    document.addEventListener("click", function (e) {
-      if (morePanel.classList.contains("hidden")) return;
-      if (morePanel.contains(e.target) || moreBtn.contains(e.target)) return;
-      setMore(false);
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || morePanel.classList.contains("hidden")) return;
-      setMore(false);
-      moreBtn.focus();
-    });
-    morePanel.addEventListener("click", function (e) {
-      var b = e.target.closest ? e.target.closest("button, a") : null;
-      if (!b || b.closest(".talk-privacy")) return;
-      setTimeout(function () { setMore(false); }, 0);
-    });
-  }
 
   // ── Your AI key (owner: "Even on the cloud mode, I need to be able to put in my
   // own API key") ─────────────────────────────────────────────────────
@@ -459,7 +685,7 @@
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
       "</form>";
-    document.body.appendChild(d);
+    ($("bzHead") || document.body).appendChild(d);
     keyDlg = d;
     var form = d.querySelector("form");
     var sel = form.querySelector("[name=provider]");
@@ -467,10 +693,14 @@
     var now = form.querySelector(".ob-key-now");
     var forget = form.querySelector(".ob-forget");
     var custom = form.querySelector(".ob-custom");
-    function close() { d.remove(); keyDlg = null; if (keyBtn) keyBtn.focus(); }
+    function close() { d.remove(); keyDlg = null; document.removeEventListener("keydown", onEsc, true); if (keyBtn) keyBtn.focus(); }
+    // Esc closes it wherever focus is: a press on the dark around the box moves focus
+    // out of it, and with no click-outside close Esc must still work from there.
+    function onEsc(e) { if (e.key === "Escape") { e.preventDefault(); close(); } }
+    document.addEventListener("keydown", onEsc, true);
     d.querySelector(".ob-x").addEventListener("click", close);
-    d.addEventListener("click", function (e) { if (e.target === d) close(); });
-    d.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); close(); } });
+    // Only its X or Esc closes it: a click on the page around it does nothing, so a key
+    // half-pasted is never lost by accident (owner, 2026-11-21: "no click-outside-to-close").
     sel.addEventListener("change", function () { custom.hidden = sel.value !== "custom"; });
     function paintNow(k) {
       if (k && k.saved) {
@@ -521,8 +751,8 @@
     });
     forget.addEventListener("click", function () {
       fetch("/api/buzzy/ai-key", { method: "DELETE", credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function () { paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
         .catch(function () { msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     sel.focus();

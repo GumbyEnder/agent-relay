@@ -22,6 +22,9 @@
 export { inferenceEndpoint, mintInferenceToken, verifyInferenceToken } from "./inferenceToken";
 export type { TokenScope } from "./inferenceToken";
 
+// The edge-derived request address, shared by public write limits.
+export { clientIp, UNKNOWN_IP } from "./feedback";
+
 // Plans and quotas — whose request is allowed which model, voice or minute.
 export { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 

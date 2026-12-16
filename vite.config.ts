@@ -436,6 +436,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/auth-api.nitro.ts",
               },
               {
+                // Code Monkey's workshop: coding projects, their slices and proof
+                // (src/lib/buzzy/codeMonkey.server.ts).
+                route: "/api/buzzy/code",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/code/**",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
+              },
+              {
                 // What this deployment can actually do, answered from the same
                 // registry the chat loop uses.
                 route: "/api/buzzy/capabilities",
@@ -446,6 +456,10 @@ export default defineConfig(({ command }) => ({
                 // (no shared provider key ever reaches the desktop app).
                 route: "/api/inference-token",
                 handler: "./src/lib/inference-token.nitro.ts",
+              },
+              {
+                route: "/api/device/**",
+                handler: "./src/lib/device-grants.nitro.ts",
               },
               {
                 route: "/api/music-token",
@@ -521,9 +535,65 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
               {
+                // The Idea Board's "More" nodes: trying an API, and the server browser a
+                // person records a job in. Streams, so it has its own handler.
+                route: "/api/buzzy/nodes",
+                handler: "./src/lib/buzzy/boardNodes.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/nodes/**",
+                handler: "./src/lib/buzzy/boardNodes.nitro.ts",
+              },
+              {
                 // Before the wildcard: the canvas needs its own handler.
                 route: "/api/buzzy/art",
                 handler: "./src/lib/buzzy/art.nitro.ts",
+              },
+              {
+                // Sharing a page, only after the person says yes: their own side (preview,
+                // share, turn off) and the one public address, /buzzy/p/<token>. Before
+                // the wildcards below, so the page handler never serves it.
+                route: "/api/buzzy/page-shares",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/page-shares/**",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                route: "/buzzy/p/**",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                // Open shares boards with everyone signed in; Advocate looks through them
+                // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
+                route: "/api/buzzy/open-boards",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/open-boards/**",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                // The cloud comes down to a linked computer by itself; what is made on the
+                // computer goes up only when the person pushes it (cloudSync.ts, owner
+                // 2026-11-30). Before the wildcard.
+                route: "/api/buzzy/sync",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/sync/**",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                // CR-67 (#745): the person's own usage history and its CSV export. Before
+                // the /api/buzzy/** wildcard, so chat.nitro never sees it.
+                route: "/api/buzzy/usage",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/usage/**",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
               },
               {
                 route: "/api/buzzy/**",

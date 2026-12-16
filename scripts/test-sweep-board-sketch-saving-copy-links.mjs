@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const s=readFileSync(process.env.BOARD_SOURCE || 'public/buzzy/whiteboard.js','utf8');
+const code=s.slice(s.indexOf('    function duplicateSelected()'),s.indexOf('    // ── Create recipe from the selection'));
+const original={id:'l',from:'a',to:'b',label:'Yes',fp:'yes',tp:'in',cond:'ready',user:true};
+const state={cards:[{id:'a',x:0,y:0},{id:'b',x:0,y:0}],links:[original]};let i=0;
+const ctx=vm.createContext({state,selected:{a:true,b:true},CHAT_ID:'chat',snapshot(){},uid(){return 'new'+(++i)},renderCard(){},drawLinks(){},paintSelection(){},refreshHint(){},persist(){},say(){}});
+vm.runInContext(code,ctx);ctx.duplicateSelected();
+const copied=state.links[1];assert.notEqual(copied.id,'l');assert.equal(copied.from,'new1');assert.equal(copied.to,'new2');for(const k of ['label','fp','tp','cond','user']) assert.equal(copied[k],original[k],k);
+console.log('duplicated links keep labels and conditions');

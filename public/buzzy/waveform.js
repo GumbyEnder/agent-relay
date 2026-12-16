@@ -16,7 +16,7 @@
 
   var CSS =
     ".bzw{display:flex;align-items:center;gap:10px;min-width:0;width:100%}" +
-    ".bzw-play{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:#ffc107;color:#111;" +
+    ".bzw-play{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:var(--bz-accent);color:var(--bz-accent-ink);" +
     "display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}" +
     ".bzw-play:focus-visible{outline:2px solid #fff;outline-offset:2px}" +
     ".bzw-play svg{width:14px;height:14px;fill:currentColor}" +
@@ -91,10 +91,11 @@
     g.clearRect(0, 0, w, h);
     var bars = Math.max(16, Math.floor(w / 3));
     var src = pk && pk.length ? pk : null;
+    var accent = getComputedStyle(document.documentElement).getPropertyValue("--bz-accent").trim() || "#ffc107";
     for (var i = 0; i < bars; i++) {
       var v = src ? src[Math.floor((i / bars) * src.length)] : 0.12;
       var bh = Math.max(2, v * (h - 4));
-      g.fillStyle = (i / bars) < progress ? "#ffc107" : "rgba(230,230,230,0.42)";
+      g.fillStyle = (i / bars) < progress ? accent : "rgba(230,230,230,0.42)";
       g.fillRect(i * (w / bars), (h - bh) / 2, Math.max(1, w / bars - 1), bh);
     }
   }

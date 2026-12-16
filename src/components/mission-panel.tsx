@@ -489,10 +489,14 @@ export function MissionPanel({ missionId }: { missionId: string }) {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => {
-                escalate(mission.id, escalateQ);
+              onClick={async () => {
+                const ok = await escalate(mission.id, escalateQ);
                 setEscalateQ("");
-                toast.message("Sent to Needs Human");
+                if (ok) {
+                  toast.message("Sent to Needs Human");
+                } else {
+                  toast.error("Could not call on this mission — it may not be in a valid state");
+                }
               }}
             >
               <MessageSquareWarning className="h-3.5 w-3.5" />
