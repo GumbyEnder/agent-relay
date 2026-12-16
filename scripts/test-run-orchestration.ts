@@ -136,9 +136,26 @@ async function main() {
   check("a result is clamped by policy", /trimmed at 8000/.test(clampResult("run_orchestration", "x".repeat(9000))));
 
   // ── 3. server wiring ──────────────────────────────────────────────────
-  check("the ask opens the tool surface", /wantsToolSurface = [^\n]*runFlowAsk/.test(serverSrc));
-  check("the call is forced on that turn", /runFlowAsk && !scheduleJobAsk[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "run_orchestration" \} \}/.test(serverSrc));
-  check("the forced call comes before the scheduled-job one", serverSrc.indexOf('name: "run_orchestration" } }') < serverSrc.indexOf("? { type: \"function\", function: { name: \"schedule_job\" } }"));
+  // CR-61 moved the surface decision and the forced-tool ternary from
+  // server.ts into toolSelect.ts (opensToolSurface + FORCED_RULES). Guarantees
+  // unchanged, pinned at the new home: the run-flow ask opens the tool
+  // surface; the forced call is run_orchestration unless the schedule-job ask
+  // beats it (same precedence the old ternary carried); and the run_orchestration
+  // rule stays ahead of the schedule_job rule in the array, which is what
+  // makes "run this flow" win over "remind me about this flow".
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  const surfaceFn = (selSrc.match(/export function opensToolSurface[\s\S]*?\n\}/) ?? [""])[0];
+  check("the ask opens the tool surface", /a\.runFlow \|\|/.test(surfaceFn), surfaceFn.slice(0, 200));
+  check(
+    "the call is forced on that turn",
+    /tool: "run_orchestration",\s*\n\s*why: [^\n]*\n\s*when: \(a, f\) => a\.runFlow && !a\.scheduleJob && notBeatenBy\(a, f\),/.test(selSrc),
+    (selSrc.match(/tool: "run_orchestration"[\s\S]{0,220}/) ?? [""])[0],
+  );
+  check(
+    "the forced call comes before the scheduled-job one",
+    selSrc.indexOf('tool: "run_orchestration"') < selSrc.indexOf('tool: "schedule_job"'),
+    "run_orchestration rule must precede the schedule_job rule in FORCED_RULES",
+  );
   check("a run turn goes (no one-mode choice)", /scheduleAsk \|\| scheduleJobAsk \|\| runFlowAsk \? \{ kind: "go"/.test(serverSrc));
   check("the prompt tells the model to call it", /const runFlowRule = runFlowAsk[\s\S]{0,900}run_orchestration now/.test(serverSrc));
   check("the prompt forbids claiming an approval", /const runFlowRule = runFlowAsk[\s\S]{0,1200}have not " \+\n\s*"approved it/.test(serverSrc) || /RUN A FLOW[\s\S]{0,700}you have not/.test(serverSrc));

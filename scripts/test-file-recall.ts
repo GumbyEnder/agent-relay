@@ -122,13 +122,19 @@ async function main() {
 
   // ── 3. the read is forced on a recall turn (condition 3) ──────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
+  // CR-61 moved the surface decision into toolSelect.ts: recall rides the
+  // searchWork ask (CR-37 comment: "search or recall their own past work"),
+  // and the search_my_work rule fires when the ask is set and open_item is not.
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
   check(
     "the recall ask opens the tool surface",
-    /const wantsToolSurface = [^;]*searchWorkAsk/.test(serverSrc),
+    // #772 (16613): tightened to the moved line — the generic /searchWork/
+    // matched any mention anywhere in the file.
+    /a\.searchWork \|\|/.test(selSrc),
   );
   check(
     "the read is forced on a recall turn",
-    /searchWorkAsk && !openItemAsk[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "search_my_work" \} \}/.test(serverSrc),
+    /when: \(a, f\) => a\.searchWork && !a\.openItem && notBeatenBy\(a, f\)/.test((selSrc.match(/tool: "search_my_work"[\s\S]{0,220}/) ?? [""])[0]),
   );
 
   // ── 3b. the render tools are refused on a recall turn (condition 4) ───

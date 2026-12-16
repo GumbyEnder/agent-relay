@@ -237,8 +237,15 @@ async function main() {
   const toolBranch = (serverSrc.match(/tc\.name === "check_paper_dates"[\s\S]{0,1600}/) ?? [""])[0];
   check("the executor never takes a paper id from the model", !/content\.(?:paper|id|paperId)|String\(content\./.test(toolBranch));
   check("an explicit ask forces the read, on a paper turn only",
-    /const paperDatesAsk = asksForPaperDates\(message\)/.test(serverSrc) &&
-      /paperOnJob && paperDatesAsk[\s\S]{0,200}check_paper_dates/.test(serverSrc));
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperDates(message) feeds it, and the
+    // check_paper_dates rule fires only when paperOnJob && paperDates.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const rule = (sel.match(/tool: "check_paper_dates"[\s\S]{0,200}/) ?? [""])[0];
+      return /const paperDates = asksForPaperDates\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperDates/.test(rule);
+    })());
   check("a tool echo is caught, and the card is named",
     /TOOL_ECHO = \/[^\n]*check_paper_dates/.test(serverSrc) && /check_paper_dates: "What runs out"/.test(serverSrc));
 

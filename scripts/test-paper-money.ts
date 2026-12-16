@@ -338,18 +338,28 @@ async function main() {
   check("the executor never takes a paper id or amount from the model",
     !/content\.(?:paper|id|paperId|amount|value)/.test(toolBranch) && !/String\(content\./.test(toolBranch));
   check("an explicit ask forces the read, on a paper turn only",
-    /const paperMoneyAsk = asksForPaperMoney\(message\)/.test(serverSrc) &&
-      /paperOnJob && paperMoneyAsk[\s\S]{0,200}check_paper_money/.test(serverSrc));
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperMoney(message) feeds it, and the
+    // check_paper_money rule fires only when paperOnJob && paperMoney.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const rule = (sel.match(/tool: "check_paper_money"[\s\S]{0,200}/) ?? [""])[0];
+      return /asksForPaperMoney\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperMoney/.test(rule);
+    })());
   check("a tool echo is caught, and the card is named",
     /TOOL_ECHO = \/[^\n]*check_paper_money/.test(serverSrc) && /check_paper_money: "The money figures"/.test(serverSrc));
 
-  const choiceRegion = serverSrc.slice(serverSrc.indexOf("const toolChoice ="), serverSrc.indexOf("const toolMax"));
-  const iMoney = choiceRegion.indexOf('name: "check_paper_money"');
-  const iDates = choiceRegion.indexOf('name: "check_paper_dates"');
-  const iParties = choiceRegion.indexOf('name: "check_paper_parties"');
+  // CR-61 moved the tool-choice list into toolSelect.ts; the three paper reads
+  // are declared there as `tool:` rules, in the same order as before.
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  const choiceRegion = selSrc.slice(selSrc.indexOf("const FORCED_RULES"), selSrc.indexOf("run_orchestration"));
+  const iMoney = choiceRegion.indexOf('tool: "check_paper_money"');
+  const iDates = choiceRegion.indexOf('tool: "check_paper_dates"');
+  const iParties = choiceRegion.indexOf('tool: "check_paper_parties"');
   check("toolChoice carries all three paper reads", iMoney >= 0 && iDates >= 0 && iParties >= 0,
     JSON.stringify({ iMoney, iDates, iParties }));
-  check("toolChoice order is money, then dates, then parties", iMoney < iDates && iDates < iParties,
+  check("toolChoice order is money, then dates, then parties", iMoney >= 0 && iMoney < iDates && iDates < iParties,
     JSON.stringify({ iMoney, iDates, iParties }));
 
   // ── 13. the ask detector and precedence ────────────────────────────────
@@ -382,7 +392,7 @@ async function main() {
   check("precedence: the clock and parties asks still both match",
     asksForPaperDates(dateAsk) && asksForPaperParties(dateAsk), JSON.stringify({ dates: asksForPaperDates(dateAsk), parties: asksForPaperParties(dateAsk) }));
   check("precedence: server.ts still gives check_paper_dates the turn for a clock question",
-    /const paperPartiesAsk = !paperDatesAsk && asksForPaperParties\(message\)/.test(serverSrc));
+    /paperParties: !paperDates && asksForPaperParties\(message\)/.test(selSrc));
   check("precedence: a clock question is not a money ask",
     asksForPaperDates("when is the amount due?") && !asksForPaperMoney("when is the amount due?"));
   check("precedence: a party question is not a money ask",
