@@ -545,6 +545,23 @@ ok("a video in play is the honest frame path, never a text-to-3D guess (CR-75, r
   // And a video artifact with words that are not about it changes nothing.
   const beside = await P.planModel3d({ ...base, message: "make a 3D model of a dragon", artifacts });
   truthy(!("error" in beside) || beside.code !== "video_frame_needed", JSON.stringify(beside));
+  // #793 review: the pronoun path needs the video to be the NEWEST artifact in
+  // play, and no picture pointed at, attached or joined — a newer picture, or one
+  // the person put forward, is what "this" means, and the ask falls through to
+  // choosePictures instead of the video refusal.
+  const garden = look(8557, "garden", "A small garden with a stone bench.");
+  const newer = [
+    { id: 8562, kind: "video", label: "NYC helicopter clip" },
+    { id: 8557, kind: "image", label: "garden" },
+  ];
+  // [video, image] with the image newest: "turn this into a 3d model" is about the
+  // picture — the which-picture ask offering the garden, never a video refusal.
+  const a = await P.planModel3d({ ...base, message: "turn this into a 3d model", artifacts: newer, seen: [garden], onBoard: [8557] });
+  truthy("error" in a && a.code === "which_picture" && a.candidates?.[0] === "garden", JSON.stringify(a));
+  // The picture they point at, the clip still the newest thing in play: "this" is
+  // the pointed picture — a model from it, not the video refusal.
+  const p = await P.planModel3d({ ...base, message: "turn this into a 3d model", artifacts, pointed: 8557, seen: [garden], onBoard: [8557] });
+  truthy(!("error" in p) && p.plan.kind === "image" && p.from?.why === "pointed" && p.from?.ids[0] === 8557, JSON.stringify(p));
 });
 
 ok("wired: the turn plans the model and starts it; the poll follows the steps; the pages follow `next`", () => {

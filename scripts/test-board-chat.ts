@@ -49,6 +49,7 @@ type Api = {
     context(id: string, cards: Card[], links: Link[]): { text: string; pictures: number[]; items: string[] };
     parse(c: unknown): { s: string; m: Array<{ q: string; a: string; f: Array<{ u: string; t: string; k: string }> }> };
     text(chat: unknown): string;
+    answer(msgs: unknown, q: string): string;
   };
   frames: {
     plan(count: number, opts: Record<string, unknown>): Step[];
@@ -199,6 +200,23 @@ ok("a chat's text stays within what the account keeps, oldest exchanges first to
   truthy(t.length <= 20000, `${t.length} characters (a board of many chats must still save: 1 MB in all)`);
   const back = JSON.parse(t) as { m: Array<{ a: string }> };
   truthy(back.m[back.m.length - 1]!.a.startsWith("7"), "the newest exchange is kept");
+});
+
+ok("a pending question settles only from an assistant row after its own user row (#793 review)", () => {
+  const row = (role: "user" | "assistant", content: string) => ({ role, content });
+  const log = [row("user", "What is a sunset?"), row("assistant", "Mostly orange.")];
+  eq(api.chat.answer(log, "What is a sunset?"), "Mostly orange.", "its own answer settles it");
+  // The defect: a pending turn whose answer never landed took the LAST assistant
+  // row — the previous turn's reply — and showed it as the new question's answer.
+  eq(api.chat.answer(log, "What about the bay?"), "", "the previous turn's reply is not the new question's answer");
+  eq(api.chat.answer([row("user", "What about the bay?")], "What about the bay?"), "", "a question with no answer row at all");
+  eq(api.chat.answer([], "Anything?"), "", "an empty log");
+  eq(api.chat.answer(null, "Anything?"), "", "no rows to read");
+  // And the card settles through that rule: a chat with no session yet says the
+  // answer didn't arrive (never a silent empty turn), and the log settle asks
+  // for the row after the matching question.
+  truthy(/if \(!ch0\.s\) \{[\s\S]{0,420}noteMissing\(c\)/.test(source), "no session: the pending turn is noted, not left silent");
+  truthy(/var ans = settledAnswer\(msgs, l\.q\)/.test(source), "the log settle goes through the matching-row rule");
 });
 
 ok("an animation starts as Before and After, with sensible ways to play", () => {

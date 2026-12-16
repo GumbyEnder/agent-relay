@@ -538,6 +538,23 @@
     }
     return t;
   }
+  // The answer that settles a pending question, from the session's real rows
+  // (CR-75, #793 review): an assistant row that comes AFTER the user row matching
+  // the question — never the last assistant row on its own, which after a lost
+  // turn is the PREVIOUS turn's reply and would answer the new question with the
+  // old answer. Nothing matching, or nothing after it: "" (it didn't arrive).
+  function settledAnswer(msgs, q) {
+    var list = Array.isArray(msgs) ? msgs : [];
+    var want = String(q || "");
+    var at = -1;
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] && list[i].role === "user" && String(list[i].content || "") === want) { at = i; break; }
+    }
+    if (at < 0) return "";
+    var last = list[list.length - 1];
+    if (!last || last.role !== "assistant" || list.length - 1 <= at) return "";
+    return String(last.content || "");
+  }
   var FRAME_SPEEDS = { slow: { hold: 700, move: 900 }, normal: { hold: 420, move: 520 }, fast: { hold: 200, move: 260 } };
   function framesOf(c) {
     var j = parseJson(c && c.frames) || {};
@@ -5265,26 +5282,46 @@
     // silent empty answer.
     function reconcileAsk(c) {
       var ch0 = chatOf(c);
-      if (!ch0.s) return;
+      if (!ch0.s) {
+        // No session yet (a reload before the ask saved its id): the rows can't be
+        // fetched back, and a silent return here left the pending turn empty on
+        // the card forever — reconciled was already set, so it never retried
+        // (#793 review). Say it didn't arrive; the question stays on the card.
+        setTimeout(function () { noteMissing(c); }, 0);
+        return;
+      }
       fetch("/api/buzzy/sessions/" + encodeURIComponent(ch0.s) + "/log", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           var msgs = j && Array.isArray(j.messages) ? j.messages : [];
-          var ans = "";
-          for (var i = msgs.length - 1; i >= 0; i--) {
-            if (msgs[i] && msgs[i].role === "assistant") { ans = String(msgs[i].content || ""); break; }
-          }
           var cur = cardById(c.id);
           if (!cur) return;
           var cc = chatOf(cur);
           var l = cc.m[cc.m.length - 1];
           if (!l || l.a || askBusy[c.id]) return;
+          // Only the session's own answer settles it: an assistant row after the
+          // user row that matches this question (#793 review) — anything else is
+          // the previous turn's reply, and the new question must not wear it.
+          var ans = settledAnswer(msgs, l.q);
           l.a = ans ? ans.slice(0, CHAT_A_MAX) : "(This answer didn't arrive. The question is kept — ask again.)";
           cur.chat = chatText(cc);
           persist();
           if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
         })
         .catch(function () { /* offline: the pending turn stays visible, askable again */ });
+    }
+    // A pending turn whose answer is known not to exist in any fetchable row: said
+    // so on the card, once, instead of an empty turn that never resolves.
+    function noteMissing(c) {
+      var cur = cardById(c.id);
+      if (!cur || askBusy[c.id]) return;
+      var cc = chatOf(cur);
+      var l = cc.m[cc.m.length - 1];
+      if (!l || l.a) return;
+      l.a = "(This answer didn't arrive. The question is kept — ask again.)";
+      cur.chat = chatText(cc);
+      persist();
+      if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
     }
     // CR-75 (room 16665, fix 4): the frame the video is paused on becomes a
     // picture card joined to the video — the honest path for "make something from
@@ -9891,8 +9928,8 @@
     settle: settle,
     merge: merge3,
     graft: graft,
-    /** A chat on the board: what it reads (askContext) and its saved details (scripts/test-board-chat.ts). */
-    chat: { context: askContext, parse: chatOf, text: chatText },
+    /** A chat on the board: what it reads (askContext), its saved details, and the answer that settles a pending question (scripts/test-board-chat.ts). */
+    chat: { context: askContext, parse: chatOf, text: chatText, answer: settledAnswer },
     /** An animation from frames: how it plays, what a drawn frame is made from, its saved details. */
     frames: { plan: framePlan, refs: framesRefs, parse: framesOf, text: framesText, name: frameName },
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */

@@ -372,14 +372,30 @@ export function fallbackPrompt(message: string): string {
  * JPG/PNG/WebP pictures, never a video — so this is answered honestly with the
  * frame-picker path, never a text-to-3D guess that spends credits on the wrong
  * object and never a claimed model that doesn't exist.
+ *
+ * A bare pronoun ("it", "this", "that") only means the video when the video is
+ * the NEWEST artifact in play and no picture is pointed at, attached or joined
+ * (#793 review): a newer picture is what "this" means, and a picture the person
+ * put forward — pointed at, added to the message, or wired into the card — is
+ * never ignored in favour of an older clip. Those asks fall through to
+ * choosePictures; only the words that name a video ("the clip", "the footage")
+ * take this path whatever else is in play.
  */
-export function videoArtifactInPlay(message: string, artifacts: BoardArtifactRef[]): boolean {
-  const list = (artifacts || []).filter((a) => a && a.kind === "video" && a.id > 0);
-  if (!list.length) return false;
+export function videoArtifactInPlay(
+  message: string,
+  artifacts: BoardArtifactRef[],
+  inHand?: { pointed?: number | null; attached?: number[]; connected?: number[] }
+): boolean {
+  const list = (artifacts || []).filter((a) => a && a.id > 0);
+  if (!list.some((a) => a.kind === "video")) return false;
   const m = String(message || "");
   if (/\b(?:video|clip|footage|film|movie|reel)\b/i.test(m)) return true;
-  // "turn this into a 3d model" with the newest thing a video: "this" is that video.
-  if (/\b(?:it|this|that|this one|that one)\b/i.test(m) && list[list.length - 1]?.kind === "video") return true;
+  // "turn this into a 3d model": "this" is the video only when the video is the
+  // newest thing in play and no picture is in the person's hand or joined in.
+  const held = [...(inHand?.attached ?? []), ...(inHand?.connected ?? [])].filter((x) => typeof x === "number" && x > 0);
+  if ((typeof inHand?.pointed === "number" && inHand.pointed > 0) || held.length) return false;
+  const newest = list[list.length - 1];
+  if (/\b(?:it|this|that|this one|that one)\b/i.test(m) && newest && newest.kind === "video") return true;
   return false;
 }
 
@@ -408,7 +424,7 @@ export async function planModel3d(input: {
     : undefined;
   // A video is in play and the words are about it: the honest answer is the frame
   // picker, not a text-to-3D model of the words left over after "video" is ignored.
-  if (videoArtifactInPlay(input.message, input.artifacts ?? [])) {
+  if (videoArtifactInPlay(input.message, input.artifacts ?? [], { pointed: input.pointed, attached: input.attached, connected: input.connected })) {
     return {
       code: "video_frame_needed",
       error: "the 3D maker can't work from a video — no frame has been picked from it yet. Grab a frame on the video card (\"Grab a frame\"), then ask from that picture",
