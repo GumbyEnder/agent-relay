@@ -393,13 +393,65 @@ export const RENDER_DOCUMENT_TOOL = {
   },
 };
 
-/** Extract the typed content object from a tool call's arguments string. */
-export function parseToolArguments(argumentsJson: string): unknown {
-  let s = argumentsJson.trim();
+/**
+ * What one arguments string yielded: the value, and whether it needed repairing
+ * before it would parse (CR-66, #744).
+ *
+ * A model that emits `{query: "x",}` or wraps its JSON in a sentence is not
+ * attacking anything — it is being sloppy, and the old reader threw the whole
+ * call away for it. `repaired` is reported so the turn can say so in its trace,
+ * never so a broken call can be run as if it were clean.
+ */
+export interface ParsedArguments {
+  value: unknown;
+  repaired: boolean;
+}
+
+/** The usual sloppiness, in the order a model produces it. Each step is a pure string fix. */
+function repairJsonText(input: string): string | null {
+  let s = input;
+  const before = s;
+  // A sentence before or after the object ("Here are the arguments: {…}").
+  const first = s.indexOf("{");
+  const last = s.lastIndexOf("}");
+  if (first > 0 || (last >= 0 && last < s.length - 1)) {
+    if (first >= 0 && last > first) s = s.slice(first, last + 1);
+  }
+  // A trailing comma before a closing brace or bracket — the most common one.
+  s = s.replace(/,\s*([}\]])/g, "$1");
+  // "Smart" quotes a model copied out of prose, and non-breaking spaces.
+  s = s.replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'").replace(/\u00a0/g, " ");
+  // A bare `undefined`/`NaN` is not JSON; an empty value is best read as null.
+  s = s.replace(/:\s*(?:undefined|NaN)\b/g, ": null");
+  return s === before ? null : s;
+}
+
+/**
+ * Extract the typed content object from a tool call's arguments string, saying
+ * whether it had to be repaired to parse at all.
+ */
+export function parseToolArgumentsDetailed(argumentsJson: string): ParsedArguments {
+  let s = String(argumentsJson ?? "").trim();
   // Strip code fences if the model wrapped the JSON despite instructions.
   const fence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
+  const fenced = Boolean(fence);
   if (fence) s = fence[1].trim();
-  return JSON.parse(s);
+  try {
+    return { value: JSON.parse(s), repaired: fenced };
+  } catch (first) {
+    const fixed = repairJsonText(s);
+    if (fixed !== null) {
+      try {
+        return { value: JSON.parse(fixed), repaired: true };
+      } catch { /* fall through to the original error */ }
+    }
+    throw first;
+  }
+}
+
+/** Extract the typed content object from a tool call's arguments string. */
+export function parseToolArguments(argumentsJson: string): unknown {
+  return parseToolArgumentsDetailed(argumentsJson).value;
 }
 
 // ── Phase 2: presentation + spreadsheet renderers (plan doc 23) ─────────
