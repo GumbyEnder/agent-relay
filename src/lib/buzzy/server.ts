@@ -3981,9 +3981,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             `tool_refused (${tc.name}): one turn may ask at most ${TALK_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`));
           await recordToolCall(sql, {
             userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
-            tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "refused",
+            tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "too_many",
           });
-          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "refused", gate: policyFor(tc.name)?.gate ?? null });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
           return msgs;
         }
         asked.total++;
