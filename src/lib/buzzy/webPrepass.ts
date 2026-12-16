@@ -256,6 +256,35 @@ export interface WebPrepassInput {
 const NOTE_LINE = /^\s*(?:[-*•–—]|\d+[.)]\s|#{1,4}\s|\[[^\]]+\])/;
 /** "Raj: chase the Chinon quote" — a labelled line, the shape of sync notes. */
 const LABELLED_LINE = /^[A-Za-z][A-Za-z0-9 &'/.-]{0,40}:\s+\S/;
+/**
+ * Defect 3 (room 16905): the paste does not need a blank line before the
+ * question. Notes then "What did we decide?" on the next line is ONE paragraph
+ * to a blank-line split, so the ask was read as material and the URL inside the
+ * notes still went to the web. The person's own ask is recognisable on its own:
+ * a question mark, or an imperative/wh- opener. A note's own prose ("Grace will
+ * circulate the revised copy by Wednesday.") is neither, so it stays material.
+ */
+const ASK_SHAPED_LINE =
+  /(?:\?\s*$)|^(?:please|can you|could you|would you|will you|tell me|give me|show me|read|open|summari[sz]e|make|write|draft|create|build|prepare|produce|organi[sz]e|put together|turn|convert|edit|rewrite|list|check|look|find|what|how|when|where|who|why|which|is|are|do|does|did|should)\b/i;
+
+/**
+ * Defect 1 (room 16905): an ask that POINTS BACK at the pasted link. "Can you
+ * read this link and tell me what it says?" and "Read the link." carry no URL of
+ * their own — the URL is in the notes above — so the URL test and the web-verb
+ * test both missed them, and a paste turn was barred from the web it was asking
+ * for. The shapes are exact and local: a demonstrative or possessive before
+ * link/url/website, "the link above", or a read verb on the link. "page" alone is
+ * NOT here on purpose: "update the landing page copy" is about the material.
+ */
+const PASTED_LINK_ASK =
+  /\b(?:(?:this|that|the|these|those|your|my)\s+(?:link|links|url|urls|web\s?site|web\s?page)\b|(?:link|url)\s+(?:above|below|you\s+sent|i\s+(?:pasted|sent|shared)))\b|\b(?:read|open|visit|check|fetch|look\s+at|browse|summari[sz]e|say)\s+(?:the\s+|this\s+|that\s+|my\s+|your\s+)?(?:link|url|web\s?site|web\s?page)\b/i;
+
+/** Does the ask point back at a link that is already in hand? */
+export function asksForThePastedLink(ask: string): boolean {
+  const a = String(ask || "");
+  return a.trim() !== "" && PASTED_LINK_ASK.test(a);
+}
+
 /** A paragraph that asks for something to be made of the material. */
 const PASTE_ASK =
   /\b(?:make|write|draft|create|build|prepare|produce|summari[sz]e|organi[sz]e|put together|turn|convert|edit|rewrite|checklist|to-?do list|action list|task list)\b/i;
@@ -280,8 +309,42 @@ function pasteParagraphsIfNotesShaped(message: string): string[] | null {
   // as long as some line carries a paste cue.
   if (cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
   const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  // Defect 3 (room 16905): the ask does not need a blank line before it. Peel
+  // the person's own trailing ask lines off the material first, so a paste that
+  // ends "…\nWhat did we decide?" is material + ask, not one blob.
+  splitTrailingAsk(paragraphs);
   if (paragraphs.length < 2) return null;
   return paragraphs;
+}
+
+/**
+ * Defect 3 (room 16905): notes and the question on the very next line are ONE
+ * paragraph to a blank-line split, so the question was read as material and the
+ * paste never armed. A trailing run of ask-shaped lines that are not note lines
+ * is the person's own words: peel it into its own paragraph, leaving at least
+ * one line of material behind. At most three lines are peeled, and a note's own
+ * prose ("Grace will circulate the revised copy by Wednesday.") is neither a
+ * question nor an imperative, so it stays where it is.
+ */
+function splitTrailingAsk(paragraphs: string[]): void {
+  const idx = paragraphs.length - 1;
+  if (idx < 0) return;
+  const last = paragraphs[idx];
+  if (!isPasteParagraph(last)) return;
+  const lines = last.split("\n");
+  let start = lines.length;
+  while (start > 1 && lines.length - start < 3) {
+    const line = lines[start - 1].trim();
+    if (!line) break;
+    if (NOTE_LINE.test(line) || LABELLED_LINE.test(line)) break;
+    if (!ASK_SHAPED_LINE.test(line)) break;
+    start--;
+  }
+  if (start <= 0 || start >= lines.length) return;
+  const material = lines.slice(0, start).join("\n").trim();
+  const ask = lines.slice(start).join("\n").trim();
+  if (!material || !ask || isPasteParagraph(ask)) return;
+  paragraphs.splice(idx, 1, material, ask);
 }
 
 /**
@@ -339,7 +402,12 @@ export function personWordsOutsidePaste(message: string): string | null {
   const own = (pasteParagraphsIfNotesShaped(m) ?? []).filter((p) => !isPasteParagraph(p));
   const askLines = new Set(pasteAsk.split("\n"));
   const extra = own.filter((p) => !askLines.has(p));
-  return [pasteAsk, ...extra].join("\n");
+  const judged = [pasteAsk, ...extra].join("\n").trim();
+  // Defect 4 (room 16905): a paste with NO question has no person words outside
+  // it. Returning "" made `handsToAgents(personWordsOutsidePaste(m) ?? m)` judge
+  // an empty string, so a pasted list that used to count as agent work stopped
+  // doing so; null sends both callers back to the whole message, as before.
+  return judged === "" ? null : judged;
 }
 
 export function needsWebPrepass(opts: WebPrepassInput): boolean {
@@ -357,6 +425,10 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   // eval h01b's "Also, check online whether…" keeps its pre-pass this way.
   const pasteJudged = personWordsOutsidePaste(opts.message);
   if (pasteJudged != null) {
+    // Defect 1 (room 16905): "read this link" / "the link above" points back at
+    // the URL in the notes without repeating it. That is a web ask — the paste
+    // turn keeps its pre-pass.
+    if (asksForThePastedLink(pasteJudged)) return true;
     if (asksTheLiveWorldThisTurn(pasteJudged)) return true;
     return needsWebLookup(pasteJudged, opts.earlierAsks ?? []);
   }

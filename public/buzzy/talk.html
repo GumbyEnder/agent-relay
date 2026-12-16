@@ -3599,9 +3599,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // STARTS with "* " or "- " (after at most a little space) is a bullet: the
     // marker becomes the glyph. Mid-line asterisks stay untouched, and the
     // stored text keeps its original wording for voice and the other surfaces.
+    // Defect 5 (room 16905): inside a ``` or ~~~ fence the text is code and is
+    // left exactly as written, and a rule of markers ("* * *") is not a bullet.
     function bulletize(text) {
+      var fence = "";
       return String(text == null ? "" : text).split("\n").map(function (line) {
-        var m = line.match(/^(\s{0,3})(?:\*|-)\s+(\S.*)$/);
+        var f = line.match(/^\s{0,3}(```|~~~)/);
+        if (f) {
+          if (!fence) fence = f[1];
+          else if (fence === f[1]) fence = "";
+          return line;
+        }
+        if (fence) return line;
+        var m = line.match(/^(\s{0,3})(?:\*|-)\s+(?![*\-\s]*$)(.*)$/);
         return m ? m[1] + "\u2022 " + m[2] : line;
       }).join("\n");
     }
