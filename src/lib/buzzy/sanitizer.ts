@@ -84,3 +84,20 @@ export function sanitizeReplyText(text: string): string {
   });
   return changed ? kept.join("\n") : text;
 }
+
+/**
+ * Raw <audio>/<video> tags the model sometimes writes after making one (E2E,
+ * room 16624: '<audio src=… controls></audio>' shown as literal text in the
+ * music reply). The page attaches real players itself — a tag in the text is
+ * never a player, so it is stripped from what the owner reads and what the
+ * voice reads out.
+ */
+const EMBED_TAG =
+  /<\/?(?:audio|video)\b[^>]*>|(?:<audio\b[^>]*>)(?:[\s\S]*?<\/audio>)?|(?:<video\b[^>]*>)(?:[\s\S]*?<\/video>)?/gi;
+export function stripEmbedTags(text: string): string {
+  if (!/<\/?(audio|video)\b/i.test(text)) return text;
+  return text
+    .replace(EMBED_TAG, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[ \t]+|[ \t]+$/gm, "");
+}

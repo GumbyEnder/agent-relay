@@ -145,7 +145,9 @@ async function main() {
   const selSrc = src("src/lib/buzzy/toolSelect.ts");
   const srvSrc2 = src("src/lib/buzzy/server.ts");
   const openRule = (selSrc.match(/tool: "open_item"[\s\S]{0,200}/) ?? [""])[0];
-  check("server.ts imports the module", /import \{ asksToOpenItem, openItem \} from "\.\/openItem"/.test(srvSrc2));
+  // CR-61 split the two uses: server.ts runs the executor, toolSelect reads the ask.
+  check("server.ts imports the executor", /import \{ openItem \} from "\.\/openItem"/.test(srvSrc2));
+  check("toolSelect imports the ask", /import \{ asksToOpenItem \} from "\.\/openItem"/.test(selSrc));
   check("the ask is computed once", /openItem: asksToOpenItem\(message\)/.test(selSrc));
   check(
     "the ask is a way onto the tool surface",
