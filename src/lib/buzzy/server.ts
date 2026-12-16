@@ -53,7 +53,7 @@ import {
   fetchWebsitePage,
   searchKnowledge,
 } from "./info";
-import { calculate, asksForArithmetic, asksForCount, asksForComparison } from "./calc";
+import { calculate, asksForCount, asksForComparison } from "./calc";
 import { askBudget, askOrGo, assessRequest, doorFields, handsToAgents } from "./askOrGo";
 import {
   ONE_PERSONA,
@@ -132,7 +132,7 @@ import {
 } from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
-import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
+import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
 import {
@@ -153,15 +153,29 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
-import { asksForPaperChanges, readPaperChanges } from "./paperChanges";
-import { asksForPaperDates, readTimeCheck } from "./timeCheck";
-import { asksForPaperParties, readPaperParties } from "./paperParties";
-import { asksForPaperMoney, readPaperMoney } from "./paperMoney";
+import { readPaperChanges } from "./paperChanges";
+import { readTimeCheck } from "./timeCheck";
+import { readPaperParties } from "./paperParties";
+import { readPaperMoney } from "./paperMoney";
 import { webSearch } from "./search";
 import { readWebPage } from "./webpage";
 import { recordToolCall } from "./toolTelemetry";
+import {
+  startTurnTrace,
+  recordTurnStart,
+  recordTurnEnd,
+  noteOfferedTools,
+  noteToolCall,
+  noteGuard,
+  noteGuardIfChanged,
+  notePromptVersion,
+  noteSettle,
+  noteOutcome,
+  type TurnTrace,
+} from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
-import { needsWebPrepass, asksTheLiveWorldThisTurn } from "./webPrepass";
+import { asksTheLiveWorldThisTurn } from "./webPrepass";
+import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
@@ -868,12 +882,24 @@ export async function mintChatSession(sql: Sql, userId: string): Promise<string>
 }
 
 /**
- * One chat turn, counted (CR-67).
+/**
+ * One chat turn, counted (CR-67) and traced (CR-63, #741).
  *
- * The ledger context is opened here, around the whole turn, so every model call it
+ * CR-67: the ledger context is opened here, around the whole turn, so every model call it
  * makes — the answer, each ladder retry, the slot extraction, the follow-up rounds,
  * the read-aloud — writes against this person and this turn without any of those call
  * sites knowing about the ledger. The turn's cost row then carries the same turn_id.
+ *
+ * CR-63: the ledger is opened OUTSIDE the trace wrapper, so the trace's own writes are
+ * counted too. The turn body is below as chatLoopTurn. It is wrapped rather than
+ * instrumented at each of its dozen exits: a wrapper sees ONE place where the turn ended,
+ * including the exits that throw, which is what "one row per turn" means. The trace row's
+ * skeleton is written before the model is called (buzzy_tool_calls.turn_id is a foreign
+ * key to it, so a call recorded mid-turn must join to a row that already exists) and
+ * completed at the end.
+ *
+ * Both trace writes are best-effort: a trace that cannot be written is a warning, never a
+ * failed turn — the same rule buzzy_tool_calls has always followed.
  */
 export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   return withUsageTurn(
@@ -883,11 +909,47 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       sessionId: req.sessionId,
       jobId: req.jobId,
     },
-    () => chatLoopTurn(req),
+    async () => {
+      const trace = startTurnTrace({
+        userId: req.userId,
+        jobId: req.jobId ?? null,
+        sessionId: req.sessionId ?? null,
+        surface: req.surface,
+        attemptId: req.attemptId,
+      });
+      try {
+        await recordTurnStart(await getSql(), trace);
+      } catch (err) {
+        console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
+      }
+      try {
+        const res = await chatLoopTurn(req, trace);
+        // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
+        // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
+        // the answered turn — so the row always says how it really ended.
+        noteOutcome(trace, {
+          ok: res.ok,
+          code: res.code ?? null,
+          totalMs: res.timings?.totalMs ?? null,
+          model: res.timings?.model ?? null,
+        });
+        if (res.sessionId) trace.sessionId = res.sessionId;
+        if (res.timings?.lane) trace.lane = res.timings.lane;
+        await recordTurnEnd(await getSql(), trace).catch(() => {});
+        return res;
+      } catch (err) {
+        // The turn died where nothing caught it: still leave a row that says so, then rethrow.
+        trace.endedAt = Date.now();
+        trace.ok = false;
+        trace.errorCode = "exception";
+        await recordTurnEnd(await getSql(), trace).catch(() => {});
+        throw err;
+      }
+    },
   );
 }
 
-async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
+async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // CR-65 (#743): the person's own request. When it fires they have left the page,
@@ -3226,7 +3288,130 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // page to cite. The whole decision lives in webPrepass.ts, where a test pins it.
   // Their last two turns: "no, I mean the cheapest one" is looked up with the question it corrects.
   const earlierAsks = history.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content));
-  const runWebPrepass = needsWebPrepass({ surface, lockdown, orchestrating, message, earlierAsks, wantsLibraryFile });
+
+  // ── CR-61 (#739): ONE tool-selection step ─────────────────────────────
+  // Which tools this turn may call used to be decided here and further down by a
+  // chain of seventeen regex flags (calendarDatesAsk, openItemAsk, searchWorkAsk,
+  // readTableAsk …), a sixteen-arm ternary that picked the forced tool, and a web
+  // pre-pass reading the message on its own. The flags overlapped — pasted notes
+  // AND a lookup, a "price" column AND the market — so one turn could be read two
+  // ways at once: GAP-21's unrequested page read on pasted material, H-01's
+  // "Source:" line for a page nobody opened. The decision now lives in one place,
+  // buzzy/toolSelect.ts, and everything below reads its answer: nothing else in
+  // this function decides what is offered, what is forced, or whether the web is
+  // searched. The flags stay, but only as INPUTS to that one call.
+  //
+  // The facts are the ones already computed above (a brief is complete, the board
+  // has a browser node); the ASKS — what the words ask for — are read inside
+  // selectTools by the same helpers as before, so there is one reading of "they
+  // asked to read a table" and not two that can disagree.
+  const buildsOnBoard = !!appPlan && appPlan.some((s) => s.do === "board" && s.value === "orchestrate");
+  // A flow the board builds this turn is the board's work, not a coding project, even when
+  // the request names a website or an app: no workshop tool and no budget question
+  // (codeMonkey.ts isCodeTurn). The board decides first, with its own rules (boardPilot.ts),
+  // and this is the same test that adds ORCHESTRATE_USER_LINE below, so the two can't both
+  // act. Opening the Orchestrate editor builds nothing, so it doesn't count.
+  const codeRequest = isCodeTurn(message, { budgetAsked, codeThread, buildsOnBoard });
+  // A diagram is a deliverable the owner can edit, in their own words: "sketch the
+  // funnel" is a request to MAKE something, so it opens the same gate the renderers sit
+  // behind. The sketch tool itself stays narrower (toolRegistry gate "diagram"): it is
+  // offered only on a turn that actually asked for a diagram. A request for an agent is not
+  // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
+  // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
+  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
+  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent;
+  // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
+  // website, or tells it to get going while the board has a browser node (browserRun.ts).
+  // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
+  // the page does that (appPlan), and the job runs when the work gets there.
+  const browserTurn = !lockdown && browserConfigured() && !appPlan &&
+    (wantsBrowser(message, browserNodes) || (browserNodes.length > 0 && (req.execute === true || isExecuteCommand(message))));
+  // calendar-dates (stamped, room 15326): did the owner ask, in words, to KEEP the
+  // dates as calendar files ("put these dates in my calendar", "give me an .ics")?
+  // The gate is the ask, never the surface — same rule as the schedule ask — and the
+  // tool itself reads only the APPROVED version of this job, so no turn can stage
+  // dates nobody approved. Read once, here: the registry's gate below and the
+  // job-save rule near the end both use it.
+  const calendarDatesAsk = asksForCalendarDates(message);
+  // Files this turn has in hand. An upload arrives as a data-sheet journey; a paste
+  // is not a message field at all, so selectTools reads one with the paste
+  // detectors the harness already had (notes-shaped, a dropped table).
+  const turnFiles = dataSheetJob ? ["the journey's uploaded table"] : [];
+  const toolSchemaName = (t: unknown) =>
+    String((t as { function?: { name?: string } })?.function?.name ?? "");
+  const toolSelectTurn = {
+    message,
+    attachments: turnFiles,
+    surface,
+    earlierTurns: earlierAsks,
+    facts: {
+      lockdown,
+      orchestrating,
+      draftGateOpen,
+      browserTurn,
+      codeRequest,
+      diagram: diagramIntent,
+      executeRequested: req.execute === true || browserCommand(message, browserNodes),
+      wantsLibraryFile,
+    },
+  };
+  // CR-21: is there a paper on this job? The existence query runs only when a
+  // tool surface is being built anyway — an ordinary chat turn keeps an EMPTY
+  // tool list so the answer still streams (a non-empty list is what turns
+  // streaming off), and "offered only while a paper is on the job" is the gate
+  // inside that surface, not a new reason to open one. selectTools needs the fact
+  // (the paper tools ride it), so the guard here is opensToolSurface — the same
+  // predicate the selection uses, not a second copy of the rule.
+  const paperOnJob =
+    jobId && opensToolSurface(toolSelectTurn)
+      ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
+      : false;
+  // The registry is the single source of truth for what may be called: no
+  // hand-assembled arrays here, so adding a tool must not require editing this
+  // function, and a gated tool must never leak into the offered set.
+  const toolCtx = {
+    draftGateOpen,
+    lockdown,
+    codeRequest,
+    webBarred: false,
+    documentsOnly: goMakesSomething && !(wereAllFilled || requestedDraft || hasExistingDraft),
+    browser: browserTurn,
+    diagram: diagramIntent,
+    paper: paperOnJob,
+    // The schedule tool rides the ASK, never the surface (room 13641): a turn whose
+    // tool list is open for another reason (a completed brief, a browser node) must
+    // not be able to create a job out of a narrated routine.
+    schedule: scheduleJobAsk,
+    // calendar-dates rides the ASK too (stamped, room 15326): only a turn whose
+    // words ask to keep the dates is offered the staging tool.
+    calendar: calendarDatesAsk,
+    hive,
+  };
+  // One call: it reads the words, applies the hard web rule, decides the surface
+  // and the one forced tool, and returns its reasons.
+  const selection = selectTools({
+    ...toolSelectTurn,
+    facts: {
+      ...toolSelectTurn.facts,
+      paperOnJob,
+      candidates: offeredToolNames(toolCtx),
+      hiveCandidates: offeredHiveTools(toolCtx).map(toolSchemaName),
+    },
+  });
+  // CR-61: the reasons are the audit trail (CR-63's turn trace will carry them
+  // whole — PR #769 is a sibling branch and is deliberately not imported here).
+  // Until then a web-barred turn says so once, and every tool-call row below
+  // stores the compact form in its `gate` column, so a wrong tool choice can be
+  // read off the telemetry instead of guessed at.
+  if (selection.webBarred) console.info("[buzzy/tool-select]", selection.reasons.join("; "));
+  // #772 (room 16613): the refusal gate now knows the hard rule — a web call
+  // the model forces on a web-barred turn is refused with the reason instead
+  // of running. toolCtx is read again at the loop below, so setting it here
+  // covers every later reader.
+  toolCtx.webBarred = selection.webBarred;
+  // The web pre-pass: when the hard rule fires the chat's web tools are gone, so
+  // the harness must not search behind them either.
+  const runWebPrepass = selection.webPrepass;
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
@@ -3280,10 +3465,14 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
-        userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-        tool: call.tool, gate: "always", ms: call.ms, ok: call.ok,
+        userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+        // CR-61: the row says which selection let this web call happen, so a
+        // look-up on a pasted-notes turn is readable off the telemetry.
+        tool: call.tool, gate: `always;${selection.gateTag}`, ms: call.ms, ok: call.ok,
         errorCode: call.errorCode ?? null, bytes: call.bytes ?? null, path: call.path ?? null,
       });
+      // The pre-pass runs before the loop, so it is round 0 of this turn.
+      noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
@@ -3301,17 +3490,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // lane is not already speaking the wrong sentence before any text can repair it.
   const afterNotes: string[] = [];
   // Building on the board this turn (pilot.ts ORCHESTRATE_USER_LINE says why it goes here).
-  const buildsOnBoard = !!appPlan && appPlan.some((s) => s.do === "board" && s.value === "orchestrate");
+  // buildsOnBoard and codeRequest are read above, where the tool decision is made.
   if (buildsOnBoard) {
     const own = messages[messages.length - 1];
     if (own && own.role === "user") own.content = String(own.content) + "\n\n" + ORCHESTRATE_USER_LINE;
   }
-  // A flow the board builds this turn is the board's work, not a coding project, even when
-  // the request names a website or an app: no workshop tool and no budget question
-  // (codeMonkey.ts isCodeTurn). The board decides first, with its own rules (boardPilot.ts),
-  // and this is the same test that adds ORCHESTRATE_USER_LINE above, so the two can't both
-  // act. Opening the Orchestrate editor builds nothing, so it doesn't count.
-  const codeRequest = isCodeTurn(message, { budgetAsked, codeThread, buildsOnBoard });
   if (animationRun) {
     const names = new Map<number, string[]>();
     for (const p of req.boardPictures ?? []) {
@@ -3378,6 +3561,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
+  // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
+  // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
+  // notes appended above). Never the text itself: the hash answers "did the prompt change
+  // between these two turns?" without storing a word the model was told.
+  notePromptVersion(trace, [String(messages[0]?.content ?? ""), afterNotes.join("\n\n")]);
 
   // ── Context accounting ─────────────────────────────────────────────
   // Measured on exactly what we send: the messages as they go out (instructions, history,
@@ -3404,220 +3592,43 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // One mode: the gate used to wait for four discovered decisions (plan first, by
   // default). Now the rule's "go" on a request to make something real (a document,
   // a plan, a project) is itself the go-ahead, so the makers are on the table.
-  // A diagram is a deliverable the owner can edit, in their own words: "sketch the
-  // funnel" is a request to MAKE something, so it opens the same gate the renderers sit
-  // behind. The sketch tool itself stays narrower (toolRegistry gate "diagram"): it is
-  // offered only on a turn that actually asked for a diagram. A request for an agent is not
-  // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
-  // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
-  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent;
-  // The registry is the single source of truth for what may be called. No
-  // hand-assembled arrays here: adding a tool must not require editing this
-  // function, and a gated tool must never leak into the offered set.
-  // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
-  // website, or tells it to get going while the board has a browser node (browserRun.ts).
-  // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
-  // the page does that (appPlan), and the job runs when the work gets there.
-  const browserTurn = !lockdown && browserConfigured() && !appPlan &&
-    (wantsBrowser(message, browserNodes) || (browserNodes.length > 0 && (req.execute === true || isExecuteCommand(message))));
-  // CR-21: is there a paper on this job? The existence query runs only when a
-  // tool surface is being built anyway — an ordinary chat turn keeps an EMPTY
-  // tool list so the answer still streams (a non-empty list is what turns
-  // streaming off), and "offered only while a paper is on the job" is the gate
-  // inside that surface, not a new reason to open one.
-  // CR-22: did the owner ask, in words, for this paper's cards on the board? Only
-  // that opens a tool surface on an otherwise plain chat turn (a non-empty tool
-  // list turns streaming off), and only when a paper is on the job does the tap
-  // get offered — see inboundCheck.asksForPaperCards for why the pattern is narrow.
-  const paperWriteAsk = asksForPaperCards(message);
-  // CR-26: did the owner ask, in words, what changed between versions? Same
-  // reason and same cost as the paper-cards ask: one buffered turn on a plain
-  // chat turn, so "what changed?" can be answered from the two stored pages
-  // instead of prose. The tool is only on the table when a paper is on the job.
-  const paperChangesAsk = asksForPaperChanges(message);
-  // CR-27: did the owner ask when something on the page runs out? Same reason and
-  // same cost as the paper-changes ask: one buffered turn on a plain chat turn,
-  // so "when does this quote expire?" is answered from the stored page instead of
-  // prose. The tool is only on the table when a paper is on the job.
-  const paperDatesAsk = asksForPaperDates(message);
-  // CR-29: did the owner ask, in words, what money figures the page prints?
-  // Same reason and same cost as the paper-dates ask: one buffered turn on a
-  // plain chat turn, so "what's the total?" is answered from the stored page
-  // instead of prose. The detector refuses clock and party questions, so the
-  // dates and parties precedence below still holds.
-  const paperMoneyAsk = asksForPaperMoney(message);
-  // CR-28: did the owner ask, in words, who the page says is named? Same reason
-  // and same cost as the paper-dates ask: one buffered turn on a plain chat turn,
-  // so "who's named on this page?" is answered from the stored page instead of
-  // prose. A clock question stays with check_paper_dates, so the parties ask is
-  // gated off whenever the dates ask already matched.
-  const paperPartiesAsk = !paperDatesAsk && asksForPaperParties(message);
-  // CR-36: did the owner ask, in words, to open or read one item ("open that
-  // contract", "what's on the pricing card")? Same cost as the paper asks: one
-  // buffered turn on a plain chat turn — the price of reading the item's own text
-  // instead of the description's 160-character gist.
-  const openItemAsk = asksToOpenItem(message);
-  // CR-37: did the owner ask, in words, to search or recall their own past work
-  // ("what did we decide about the cafe lease?", "find my quote")? Same cost as
-  // the open ask: one buffered turn on a plain chat turn, so a recall question is
-  // answered from the person's own jobs, chats and documents instead of the
-  // model's imagination — and says plainly when nothing matches.
-  const searchWorkAsk = asksToSearchWork(message);
-  // CR-41: did the owner ask to read a table they already have ("what's in the
-  // quote spreadsheet", "read the csv")? Same cost as the recall ask: one buffered
-  // turn, answered from the file's real cells instead of a guess.
-  const readTableAsk = asksToReadTable(message);
-  // calendar-dates (stamped, room 15326): did the owner ask, in words, to KEEP
-  // the dates as calendar files ("put these dates in my calendar", "give me an
-  // .ics")? The gate is the ask, never the surface — same rule as the schedule
-  // ask above — and the tool itself reads only the APPROVED version of this
-  // job, so no turn can stage dates nobody approved.
-  const calendarDatesAsk = asksForCalendarDates(message);
-  // CR-56: did the owner ask for arithmetic? "Loaves at $7, cost $1.45 each,
-  // cover $400 rent" was answered 57 and then 58 on a voice turn — the margin
-  // never entered the sum (400 / 5.55 = 72.07 → 73 loaves). The calculator is
-  // deterministic, free and read-only, so a numeric ask gets a tool surface and
-  // the tool is forced below. This is the one ask that must also hold on the
-  // audio lane's turn: the lane carries no tools at all, which is how a spoken
-  // sum reached the model as prose. Such a turn takes the text lane and is read
-  // back through the audio model, so the voice never changes.
-  const arithmeticAsk = asksForArithmetic(message);
-  // CR-56 review: naming numbers is not the same as asking for a sum. "Use your browser
-  // to compare 2 sites and 3 prices?" is the browser's turn and "schedule a reminder every
-  // Monday at 9 about the 2 invoices?" is the schedule's. Those tools win; arithmetic never
-  // takes the turn from them.
-  const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;
-  // CR-24: a message that asks BeeZilla to WORK OUT WHEN opens the surface too, for the
-  // same reason and with the same cost as the paper-cards ask above — one buffered turn
-  // (a "how long will this take?" answered from real arithmetic beats a fast invented
-  // date). Nothing else changes: every other chat turn still offers no tool list.
-  // scheduleAsk is computed above the one-mode decision, where it has to be to stop the
-  // offer returning first.
-  const wantsToolSurface = draftGateOpen || isExplicitDocumentRequest(message) || codeRequest || browserTurn || paperWriteAsk || paperChangesAsk || paperDatesAsk || paperMoneyAsk || paperPartiesAsk || openItemAsk || searchWorkAsk || readTableAsk || arithmeticTool || scheduleAsk || scheduleJobAsk || runFlowAsk || calendarDatesAsk;
-  const paperOnJob =
-    wantsToolSurface && jobId
-      ? (await sql`SELECT 1 FROM buzzy_papers WHERE job_id = ${jobId} AND user_id = ${userId} LIMIT 1`).length > 0
-      : false;
-  const toolCtx = {
-    draftGateOpen,
-    lockdown,
-    codeRequest,
-    documentsOnly: goMakesSomething && !(wereAllFilled || requestedDraft || hasExistingDraft),
-    browser: browserTurn,
-    diagram: diagramIntent,
-    paper: paperOnJob,
-    // The schedule tool rides the ASK, never the surface (room 13641): a turn whose
-    // tool list is open for another reason (a completed brief, a browser node) must
-    // not be able to create a job out of a narrated routine.
-    schedule: scheduleJobAsk,
-    // calendar-dates rides the ASK too (stamped, room 15326): only a turn whose
-    // words ask to keep the dates is offered the staging tool.
-    calendar: calendarDatesAsk,
-    hive,
-  };
-  // Only a turn that can actually produce something gets a tool surface. An
-  // always-on tool list forced every chat turn onto the buffered path (a
-  // non-empty tool list is what disables streaming), which is the 12s answer.
-  // Web lookups are already handled by the deterministic research pre-pass.
-  // The asking tools (agentTalk.ts) are the exception, and only on the turns that are offered one:
-  // an agent's turn, and a turn about another of the person's agents. Those turns carry them
-  // (alone, when nothing else is offered), which makes them buffered instead of streamed: a bot
-  // that can ask another pays that price, accepted. Every other turn offers none and is exactly
-  // what it was.
-  const loopTools = wantsToolSurface
-    ? (offeredTools(toolCtx) as unknown[])
-    : (offeredHiveTools(toolCtx) as unknown[]);
-  // glm-class models treat an optional tool as optional and answer in prose.
-  // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
-  // 23, open decision #3: native tool_calls with a fallback path).
-  const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  // (A diagram opens the same gate — see diagramIntent above, where the tool
+  // decision reads it.)
+  // ── CR-61 (#739): the decision was made above; these are its reads ───
+  // glm-class models treat an optional tool as optional and answer in prose, so
+  // the tool this turn is ABOUT is forced. WHICH tool it is comes from
+  // selectTools (it holds the arms and their precedence, as data); this block no
+  // longer spells that chain out.
+  const explicitDocumentRequest = selection.asks.explicitDocument;
   const toolChoice =
-    // A message that only asks WHEN forces its one read-only tool: an optional tool is
-    // optional, and the #475 QA sentence is what prose costs (a chat turn with no dates).
-    scheduleAsk && !draftGateOpen && !explicitDocumentRequest && !browserTurn && !diagramIntent && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk && !codeRequest
-      ? { type: "function", function: { name: "plan_dates" } }
-    : draftGateOpen && explicitDocumentRequest
-    ? { type: "function", function: { name: "render_document" } }
-    // CR-56: the message asks for arithmetic. Force the calculator, for the same
-    // reason an optional tool is optional: the owner asked for the right number,
-    // not prose about it. The model supplies the expression; calc.ts does the
-    // arithmetic; the answer's number comes from there and nowhere else.
-    : arithmeticTool
-      ? { type: "function", function: { name: "calculate" } }
-    // Asked for a sketch: force it, for the same reason (an optional tool is optional,
-    // and the owner asked for a changeable diagram, not prose about one).
-    : diagramIntent && draftGateOpen
-      ? { type: "function", function: { name: "draw_board" } }
-    // Asked for the paper's cards ON THE BOARD: it puts them there. The gate is a
-    // paper being on this job (paperOnJob), and the tool is idempotent, so a
-    // repeated ask cannot write twice. A model offered an optional write tool
-    // treats it as optional — the same lesson as render_document and use_browser.
-    : paperOnJob && paperWriteAsk
-      ? { type: "function", function: { name: "write_paper_cards" } }
-    // Asked what changed between versions: force the read, for the same reason
-    // an optional tool is optional and the owner asked for the difference, not
-    // prose about the pages. Read-only, so forcing it spends nothing.
-    : paperOnJob && paperChangesAsk
-      ? { type: "function", function: { name: "compare_paper_versions" } }
-    // Asked what money figures the page prints: force the read, for the same
-    // reason an optional tool is optional and the owner asked for the figures,
-    // not prose about them. Read-only, so forcing it spends nothing. Money is
-    // tried first: the detector itself refuses clock and party questions, so a
-    // date question still lands on check_paper_dates and a name question on
-    // check_paper_parties.
-    : paperOnJob && paperMoneyAsk
-      ? { type: "function", function: { name: "check_paper_money" } }
-    // Asked when something on the page runs out: force the read, for the same
-    // reason an optional tool is optional and the owner asked for the date, not
-    // prose about deadlines. Read-only, so forcing it spends nothing.
-    : paperOnJob && paperDatesAsk
-      ? { type: "function", function: { name: "check_paper_dates" } }
-    // Asked who the page says is named: force the read, for the same reason an
-    // optional tool is optional and the owner asked for the names, not prose.
-    // Read-only, so forcing it spends nothing.
-    : paperOnJob && paperPartiesAsk
-      ? { type: "function", function: { name: "check_paper_parties" } }
-    // CR-36: asked to open or read one item. Force the read for the same reason an
-    // optional tool is optional: the owner asked for that card's text, not prose about
-    // it. Read-only and free, so forcing it spends nothing. A more specific ask (a
-    // document to write, a paper's money or dates, the browser) wins above this.
-    // CR-38: asked for a reminder or a repeating job (or to see/cancel one).
-    // Force the tool for the same reason an optional tool is optional: the owner
-    // asked for a reminder, not prose about one. A prose promise ("I'll remind you
-    // every Monday") is exactly the lie this prevents — only a stored row can
-    // actually remind anyone, and every run lands as a draft.
-    // CR-39: asked to run (or check) one of their saved flows. Force the tool for the
-    // same reason an optional tool is optional: the person asked for the flow to run,
-    // not for prose about running it. Starting it writes the run row and spends the
-    // owner's model calls, so a sentence instead of a call is the failure to prevent.
-    : runFlowAsk && !scheduleJobAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
-      ? { type: "function", function: { name: "run_orchestration" } }
-    : scheduleJobAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
-      ? { type: "function", function: { name: "schedule_job" } }
-    // calendar-dates (stamped, room 15326): asked to KEEP the approved work's
-    // dates as calendar files. Forced for the same reason every ask is forced —
-    // an optional tool is optional, and the owner asked for the .ics, not prose
-    // about one. Free and deterministic, so forcing it spends nothing; the tool
-    // reads the approved version itself and takes no dates from the model.
-    : calendarDatesAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk && !runFlowAsk && !scheduleJobAsk
-      ? { type: "function", function: { name: "calendar_dates" } }
-    : openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
-      ? { type: "function", function: { name: "open_item" } }
-    // CR-37: asked to search or recall their own past work. Force the read for the
-    // same reason an optional tool is optional: the owner asked what was decided,
-    // not for prose about it. Read-only and free, so forcing it spends nothing.
-    // An explicit "open that item" wins above, because it names ONE item.
-    : searchWorkAsk && !openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
-      ? { type: "function", function: { name: "search_my_work" } }
-    // CR-41: asked to read a table they already uploaded. Forced for the same
-    // reason: the owner asked what the file says, not for prose about it.
-    : readTableAsk && !searchWorkAsk && !openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
-      ? { type: "function", function: { name: "read_table" } }
-    // Told to do the job now, in its browser: it does (a model treats an optional tool as optional).
-    : browserTurn && (req.execute === true || browserCommand(message, browserNodes))
-      ? { type: "function", function: { name: "use_browser" } }
+    selection.forcedTool
+      ? { type: "function" as const, function: { name: selection.forcedTool } }
       : undefined;
+  // The registry's schemas for this turn, cut down to the names selectTools
+  // allowed — on pasted material the web tools are already gone from that set.
+  // Only a turn that can actually produce something gets the full surface: an
+  // always-on tool list forced every chat turn onto the buffered path (a
+  // non-empty list is what disables streaming), which is the 12s answer. The
+  // asking tools (agentTalk.ts) are the exception, and only on the turns offered
+  // one: an agent's turn, or a turn about another of the person's agents — those
+  // carry them alone, which is buffered too, accepted.
+  const offeredNames = new Set(selection.toolsOffered);
+  const wantsToolSurface = selection.surfaceOpen;
+  const loopTools = (wantsToolSurface ? (offeredTools(toolCtx) as unknown[]) : (offeredHiveTools(toolCtx) as unknown[]))
+    .filter((t) => offeredNames.has(toolSchemaName(t)));
+  // CR-63 (#741): why this turn had a tool surface at all. The list is read off
+  // the selection selectTools already made (CR-61) — not a second decision, only
+  // a record of this one — so an audit can answer "why was this tool in front
+  // of the model?" from the row alone.
+  noteOfferedTools(
+    trace,
+    loopTools as Array<{ function?: { name?: string }; name?: string }>,
+    selection.reasons,
+  );
+  // The two ask readings the executor and the job-save rule still use: the same
+  // values the selection was made from, never a second read of the message.
+  const searchWorkAsk = selection.asks.searchWork;
+  const arithmeticTool = selection.asks.arithmeticTool;
   // H-10 (room 15720): a comparison ask carries more than one total, and the
   // forced calculate call computes only the expression the model picks — one
   // leg got computed, the other stayed in prose and drifted. On such a turn
@@ -3933,9 +3944,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         msgs.push(toolResultMessage(tc,
           `tool_refused (${tc.name}): ${refusal} Do not tell the owner BeeZilla cannot do it — state what is still missing in one sentence, then continue.`));
         await recordToolCall(sql, {
-          userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-          tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "refused",
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+          tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "refused",
         });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "refused", gate: policyFor(tc.name)?.gate ?? null });
         return msgs;
       }
       // ── CR-66: arguments are checked against the tool's schema BEFORE it runs ──
@@ -3949,11 +3961,13 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         const attempt = (argumentFailures.get(tc.name) ?? 0) + 1;
         argumentFailures.set(tc.name, attempt);
         msgs.push(toolResultMessage(tc, argumentRepairMessage(tc.name, checked.error, attempt)));
+        const argCode = attempt <= TOOL_BUDGET.repairRounds ? "bad_arguments" : "bad_arguments_twice";
         await recordToolCall(sql, {
-          userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-          tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false,
-          errorCode: attempt <= TOOL_BUDGET.repairRounds ? "bad_arguments" : "bad_arguments_twice",
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+          tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false,
+          errorCode: argCode,
         });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: argCode, gate: policyFor(tc.name)?.gate ?? null });
         return msgs;
       }
       if (checked.repaired) repairedCalls += 1;
@@ -3966,9 +3980,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
           msgs.push(toolResultMessage(tc,
             `tool_refused (${tc.name}): one turn may ask at most ${TALK_MAX_PER_TURN} times and this one already has. Answer the person now with what you have; do not ask again.`));
           await recordToolCall(sql, {
-            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-            tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
+            userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+            tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "refused",
           });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "refused", gate: policyFor(tc.name)?.gate ?? null });
           return msgs;
         }
         asked.total++;
@@ -3980,9 +3995,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
           msgs.push(toolResultMessage(tc,
             `tool_refused (make_agent): one turn makes at most ${MAKE_AGENT_MAX_PER_TURN} agents and this one already has. Tell the person which you made, and that they can ask for more next.`));
           await recordToolCall(sql, {
-            userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-            tool: tc.name, gate: policyFor(tc.name)?.gate ?? null, ok: false, errorCode: "too_many",
+            userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+            tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "too_many",
           });
+          noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
           return msgs;
         }
         asked.make_agent!++;
@@ -5122,10 +5138,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         msgs.push(toolResultMessage(tc,
           `Tool ${tc.name} failed: ${run.error}. Continue without it and say what is missing — never invent the result.`));
         await recordToolCall(sql, {
-          userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-          tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+          tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`,
           ms: run.ms, ok: false, errorCode: "timeout",
         });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "timeout", ms: run.ms ?? null, gate: policyFor(tc.name)?.gate ?? null });
         return msgs;
       }
       const out = run.value as {
@@ -5178,11 +5195,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // …but only a live-web result can back a live figure (room 14269).
       if (WEB_EVIDENCE_TOOLS.has(tc.name) || out.livePage) webEvidenceText.push(out.message);
       await recordToolCall(sql, {
-        userId, jobId, sessionId: turnSessionId, turnId: req.attemptId ?? null,
-        tool: tc.name, gate: policyFor(tc.name)?.gate ?? null,
+        userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+        tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`,
         ms: run.ms, ok: !out.errorCode, errorCode: out.errorCode ?? null,
         bytes: out.bytes ?? null, path: out.path ?? null,
       });
+      noteToolCall(trace, { tool: tc.name, round: iteration, ok: !out.errorCode, code: out.errorCode ?? null, ms: run.ms ?? null, gate: policyFor(tc.name)?.gate ?? null });
       return msgs;
     };
     for (let iteration = 0; reply.toolCalls.length > 0; iteration++) {
@@ -5238,6 +5256,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
+      noteGuard(trace, "tool_echo_retry");
       reply = await chatCompletionFull(
         echoRetryMessages(lastFollowUpMessages, reply.content),
         { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
@@ -5536,6 +5555,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     // Observable, not silent: a model claiming it cannot save files is a
     // prompt/tool-wiring regression that should surface in the logs.
     console.warn("[buzzy] stripped false file-storage refusal from reply");
+    noteGuard(trace, "capability_lie");
   }
   // ── A claim of delivery must match a delivery ──────────────────────
   // The prompt used to tell the model to say "it's in the Library", and the
@@ -5763,7 +5783,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
+  const beforeCitations = cleanReply;
   cleanReply = stripCitationMarkers(cleanReply);
+  // CR-63 (#741): a guard is recorded only when it actually rewrote something — "fired" means
+  // the reply changed, not that the rule was consulted (every reply passes this one).
+  noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
   // A bracketed placeholder names the missing fact, never an example of it — the
   // same rule the starter prompt states, enforced here because the model wrote
   // the example anyway on the #199 proposal (#566 QA). Prose outside brackets
@@ -5943,6 +5967,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   if (printWanted) {
     const strippedReply = stripBracketBlanks(cleanReply);
     if (strippedReply !== cleanReply) console.warn("[buzzy/print] removed bracket blanks from a printable reply");
+    noteGuardIfChanged(trace, "bracket_blanks", cleanReply, strippedReply);
     cleanReply = strippedReply;
     if (renderedDocText) renderedDocText = stripBracketBlanks(renderedDocText);
   }
@@ -5953,6 +5978,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // results. Anything ambiguous is left alone.
   if (calcResults.length) {
     const pinned = pinCalculatorFigures(cleanReply, calcResults);
+    noteGuardIfChanged(trace, "calculator_figures", cleanReply, pinned);
     if (pinned !== cleanReply) cleanReply = pinned;
   }
   // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
@@ -5962,6 +5988,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // reply and every rendered document, both surfaces.
   {
     const fixed = fixWeekdayDateMismatches(cleanReply, new Date().getFullYear());
+    noteGuardIfChanged(trace, "weekday_dates", cleanReply, fixed);
     if (fixed !== cleanReply) cleanReply = fixed;
     if (renderedDocText) {
       const fixedDoc = fixWeekdayDateMismatches(renderedDocText, new Date().getFullYear());
@@ -6010,7 +6037,14 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     if (corrected !== cleanReply) cleanReply = corrected;
   }
   if (surface === "text") {
-    cleanReply = stripUnreadCitations(cleanReply, [
+    // CR-61 (#739): a `Source:` line is only allowed when a web tool actually ran
+    // this turn and its URL was read. The evidence is the pre-pass's page and this
+    // turn's read bodies — never a link the model remembered, and never a URL the
+    // person pasted in their own notes (that is material, not a source). When no
+    // web tool ran, the allowed list is empty, so stripUnreadCitations drops the
+    // citation line instead of letting a page nobody opened stand as the source.
+    const webRanThisTurn = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });
+    cleanReply = stripUnreadCitations(cleanReply, webRanThisTurn ? [
       webCitation,
       message,
       // The owner's own words, this turn's pre-pass block (the search results the
@@ -6019,11 +6053,12 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // (room 13709), and repeating it is the same claim made twice.
       ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
       ...turnEvidenceText,
-    ]);
+    ] : []);
     cleanReply = nameTheSource(cleanReply, webCitation);
     // CR-41 fifth pass (room 14060, case G): no page read and no search returned
     // sources, so any sentence quoting a live market/world figure "as of today/now"
     // is the model answering from memory. Say so instead of quoting it.
+    const beforeLiveFigures = cleanReply;
     cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
       searchedThisTurn: searchedWithSources,
       // CR-41 pass 9 (room 14310): the pages this turn READ, body included — never the
@@ -6038,6 +6073,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       // person pasted themselves, which is their material.
       ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
     });
+    noteGuardIfChanged(trace, "unverified_live_figures", beforeLiveFigures, cleanReply);
   }
   // ── CR-46 (#600): a data-sheet answer quotes the table or the calculator ──
   // Arming, revised by review 15463:
@@ -6199,6 +6235,21 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // CR-67: the id the usage ledger wrote its rows under, so the turn's cost row and its
   // model calls join. Taken from the turn's own context, never re-minted here.
   const turnId = currentUsageTurn()?.turnId ?? null;
+  // CR-63 (#741): the turn's ledger lands on its trace row — every model it actually called
+  // (the ladder's failed attempts and the side calls included), what that cost, and how the
+  // answering call stopped. NULL keeps its meaning: unknown is not zero (15620 §3), so a
+  // voice turn, or a model with no published price, writes NULL instead of a fake figure.
+  noteSettle(trace, {
+    sessionId: turnSessionId,
+    lane,
+    models: [...pricedEntries.map((e) => e.model), turnModel, reply.model],
+    tokensIn: turnPromptTokens,
+    tokensOut: turnCompletionTokens,
+    tokensTotal: turnTotalTokens,
+    costUsd: turnCost,
+    finishReason: reply.finishReason ?? null,
+    stages: { extractMs, artMs, llmMs, honchoMs, ttftMs, ttfaMs },
+  });
   await sql`
     INSERT INTO buzzy_chat_messages
       (user_id, job_id, session_id, role, content,

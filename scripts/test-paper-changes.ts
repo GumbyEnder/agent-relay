@@ -227,8 +227,15 @@ async function main() {
   const toolBranch = (serverSrc.match(/tc\.name === "compare_paper_versions"[\s\S]{0,1600}/) ?? [""])[0];
   check("the executor never takes a paper id from the model", !/content\.(?:paper|id|paperId)|String\(content\./.test(toolBranch));
   check("an explicit ask forces the read, on a paper turn only",
-    /const paperChangesAsk = asksForPaperChanges\(message\)/.test(serverSrc) &&
-      /paperOnJob && paperChangesAsk[\s\S]{0,200}compare_paper_versions/.test(serverSrc));
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperChanges(message) feeds it, and the
+    // compare_paper_versions rule fires only when paperOnJob && paperChanges.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const rule = (sel.match(/tool: "compare_paper_versions"[\s\S]{0,200}/) ?? [""])[0];
+      return /paperChanges: asksForPaperChanges\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperChanges/.test(rule);
+    })());
   check("a tool echo is caught, and the card is named",
     /TOOL_ECHO = \/[^\n]*compare_paper_versions/.test(serverSrc) && /compare_paper_versions: "What changed"/.test(serverSrc));
 

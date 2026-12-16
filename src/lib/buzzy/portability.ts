@@ -201,6 +201,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_turn_log: "DELETE FROM buzzy_turn_log WHERE user_id = $1 RETURNING 1",
   buzzy_voice_metrics: "DELETE FROM buzzy_voice_metrics WHERE user_id = $1 RETURNING 1",
   buzzy_tool_calls: "DELETE FROM buzzy_tool_calls WHERE user_id = $1 RETURNING 1",
+  // CR-63: the turn trace. After its tool calls, which point at it (FK, ON DELETE SET NULL).
+  buzzy_turns: "DELETE FROM buzzy_turns WHERE user_id = $1 RETURNING 1",
   buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
   buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
   buzzy_graph_revisions: "DELETE FROM buzzy_graph_revisions WHERE user_id = $1 RETURNING 1",

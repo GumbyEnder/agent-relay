@@ -655,6 +655,13 @@ export interface ToolContext {
   /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
   paper?: boolean;
   /**
+   * CR-61's hard rule fired this turn (#772, room 16613): material in hand and
+   * no web ask, so the web tools were withheld from the tool list. A call the
+   * model forces anyway is refused by name with the reason — before this, the
+   * refusal gate did not know the rule and the call would have run.
+   */
+  webBarred?: boolean;
+  /**
    * The turn's words ask to create, list or cancel a scheduled job
    * (scheduleJob.asksToManageSchedule). Without it `schedule_job` is not offered at
    * all — not even on a turn whose surface is open for another reason — because it
@@ -720,11 +727,24 @@ export function policyFor(name: string): ToolPolicy | undefined {
  * Why a tool the model asked for is not available — in words a civilian can
  * read. Returns null when the tool is actually allowed right now.
  */
+/**
+ * The web tools CR-61's hard rule withholds on a material-in-hand turn. Kept in
+ * step with chatToolFollowup's private WEB_TOOLS (same four) — if a name is ever
+ * added there, it belongs here too, or refusalFor would let it run.
+ */
+const WEB_REFUSAL_TOOLS = new Set(["web_search", "read_web_page", "lookup_market_rate", "fetch_website"]);
+
 export function refusalFor(name: string, ctx: ToolContext): string | null {
   const policy = policyFor(name);
   if (!policy) return `${name} is not a tool BeeZilla has.`;
   if (!policy.offered) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "it has been retired."}`;
+  }
+  // #772 (room 16613): CR-61's hard rule withheld the web this turn; a web call
+  // the model forces anyway is refused with the reason, not run. The four names
+  // are the same set chatToolFollowup.WEB_TOOLS strips from the follow-up list.
+  if (ctx.webBarred && WEB_REFUSAL_TOOLS.has(name)) {
+    return `${name} is not offered in this turn — the material in hand is the subject and the words never asked for the web. Ask for the web in words and it comes back.`;
   }
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
