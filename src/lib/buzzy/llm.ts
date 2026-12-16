@@ -317,6 +317,140 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
   }
 }
 
+// ── Tool messages: the shape, and providers that refuse role "tool" ─────────
+// CR-64 (#742): a tool result used to go back to the model as an ordinary
+// person-role message, which let a model confuse what a tool returned with what
+// the person said. The loop now sends the assistant message that made the calls
+// and one `role: "tool"` message per result, carrying the call's id. Most
+// OpenAI-compatible providers want exactly that; some refuse it the way others
+// refuse a late system message (vLLM's "Conversation roles must alternate",
+// a template that only knows user/assistant, a proxy that drops tool_calls and
+// then rejects the orphan tool message). The fallback is the shape this product
+// shipped until now — the same text as the person's message — and it is used
+// only for an endpoint that actually rejected the tool role, remembered for this
+// process, exactly like sendLateSystemSafely.
+
+/** One chat message, as the wire takes it. `tool_calls`/`tool_call_id` are the tool shape. */
+export interface ChatTurnMessage {
+  role: string;
+  content: string;
+  /** Set on a `tool` message: the id of the call it answers. */
+  tool_call_id?: string;
+  /** Set on an assistant message that made calls. */
+  tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>;
+}
+
+/** The assistant message that made calls, in the wire's shape (id, type, name, arguments). */
+export function assistantToolCallsMessage(
+  content: string,
+  toolCalls: ReadonlyArray<{ id: string; name: string; arguments: string }>,
+): ChatTurnMessage {
+  return {
+    role: "assistant",
+    content: String(content ?? ""),
+    tool_calls: toolCalls.map((tc) => ({
+      // A provider that sends no id (some local servers) still needs a stable
+      // one: the tool message must answer a call this message declared.
+      id: tc.id || `call_${tc.name}`,
+      type: "function",
+      function: { name: tc.name, arguments: tc.arguments || "{}" },
+    })),
+  };
+}
+
+/** One tool result, answering one call by id. `text` is what the tool produced. */
+export function toolResultMessage(
+  call: { id: string; name: string },
+  text: string,
+): ChatTurnMessage {
+  return {
+    role: "tool",
+    tool_call_id: call.id || `call_${call.name}`,
+    content: String(text ?? ""),
+  };
+}
+
+/** True when any message in the array is a tool message (the shape a provider may refuse). */
+export function hasToolRole(messages: ReadonlyArray<{ role: string }>): boolean {
+  return messages.some((m) => m.role === "tool");
+}
+
+/**
+ * The provider's words that mean "I do not take role: tool here". Deliberately
+ * narrow: a match costs one resend in the legacy shape, which is what the
+ * product sent before, so the worst case is today's behaviour.
+ */
+const TOOL_ROLE_REFUSAL =
+  /tool[ _-]?(?:role|messages?|calls?)[^\n]{0,80}\b(?:not (?:supported|allowed|permitted|accepted|valid)|unsupported|unknown|invalid|unexpected|must (?:be|follow|come)|did not|does not|is required)\b|(?:role|roles?)\s*["'`]?tool["'`]?[^\n]{0,60}\b(?:not (?:supported|allowed|valid|recognized|recognised)|unknown|invalid)\b|invalid role[^\n]{0,40}tool|unknown role[^\n]{0,40}tool|messages with role\s*["'`]?tool["'`]?[^\n]{0,120}(?:must|cannot|can't)|(?:no|missing|unexpected) tool_call|tool_call_id[^\n]{0,80}(?:not found|invalid|missing|required|unexpected)|conversation roles must alternate/i;
+
+/** True when a provider's error says it refuses the tool role (or the tool shape). */
+export function refusesToolRole(errorText: string): boolean {
+  return TOOL_ROLE_REFUSAL.test(errorText);
+}
+
+/**
+ * The same messages in the shape this product sent before CR-64: the assistant's
+ * calls dropped (the text it wrote stays), and each tool result folded into a
+ * person-role message in front of the words the tool produced. Used only for an
+ * endpoint that refused the tool role; the text is unchanged, so nothing a model
+ * read before this change is missing.
+ */
+export function foldToolRoles<T extends ChatTurnMessage>(messages: ReadonlyArray<T>): T[] {
+  const out: T[] = [];
+  for (const m of messages) {
+    if (m.role === "tool") {
+      out.push({ role: "user", content: String(m.content ?? "") } as T);
+      continue;
+    }
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      const { tool_calls: _drop, ...rest } = m;
+      out.push({ ...(rest as unknown as T) });
+      continue;
+    }
+    out.push({ ...m });
+  }
+  return out;
+}
+
+/** Endpoints, models and keys that refused the tool role (this process only). */
+const toolRoleFolded = new Set<string>();
+
+/** Test seam: forget which endpoints refused the tool role. Never called from runtime code. */
+export function __resetToolRoleForTests(): void {
+  toolRoleFolded.clear();
+}
+
+/**
+ * Send `messages` with `send`; when the provider refuses the tool role, send them
+ * once more in the legacy shape, and send that shape at once for the same
+ * endpoint, model and key from then on. The key is remembered as a short hash
+ * only, so one person's provider never decides another's. `send` must throw,
+ * with the provider's words, before handing anything on.
+ */
+export async function sendToolRoleSafely<T extends ChatTurnMessage, R>(
+  ep: { url: string; model: string; key?: string },
+  messages: ReadonlyArray<T>,
+  send: (messages: T[]) => Promise<R>,
+): Promise<R> {
+  if (!hasToolRole(messages)) return send([...messages]);
+  const who = createHash("sha256").update(ep.key || "").digest("hex").slice(0, 12);
+  const remembered = ep.url + " " + ep.model + " " + who;
+  if (toolRoleFolded.has(remembered)) return send(foldToolRoles(messages));
+  try {
+    return await send([...messages]);
+  } catch (err) {
+    if (!refusesToolRole(providerWords(err))) throw err;
+    const folded = foldToolRoles(messages);
+    if (hasToolRole(folded)) throw err; // a shape folding can't fix: neither remembered nor resent
+    if (toolRoleFolded.size >= 256) toolRoleFolded.delete(toolRoleFolded.values().next().value as string);
+    toolRoleFolded.add(remembered);
+    console.warn(
+      `[buzzy/llm] ${ep.model} refuses the tool role; sending tool results inside the person's message`,
+    );
+    return send(folded);
+  }
+}
+
 /**
  * Call the chat completions endpoint, returning everything the wire offers:
  * assistant text, tool calls, token usage, and latency.
@@ -423,7 +557,7 @@ async function countedModelCall<T extends { usageLedger: CallUsage[]; unreported
  * the call in the usage ledger (CR-67).
  */
 export async function chatCompletionFull(
-  messages: Array<{ role: string; content: string }>,
+  messages: Array<ChatTurnMessage>,
   opts?: Parameters<typeof chatCompletionFullRaw>[1],
 ): Promise<FullCompletion> {
   return countedModelCall(
@@ -437,7 +571,7 @@ export async function chatCompletionFull(
 }
 
 async function chatCompletionFullRaw(
-  messages: Array<{ role: string; content: string }>,
+  messages: Array<ChatTurnMessage>,
   opts?: {
     model?: string;
     temperature?: number;
@@ -461,7 +595,11 @@ async function chatCompletionFullRaw(
   const model = ep.model;
   // A provider that refuses a system message after the person's gets it inside their
   // message instead (sendLateSystemSafely, above).
-  return sendLateSystemSafely(ep, messages, async (sent) => {
+  // A provider that refuses the tool role gets the results in the person's message
+  // instead (sendToolRoleSafely); one that takes it is sent exactly what it was sent
+  // before. The late-system fold sits inside: both are shape repairs on the same send.
+  return sendToolRoleSafely(ep, messages, (kept) =>
+    sendLateSystemSafely(ep, kept, async (sent) => {
     const body: Record<string, unknown> = {
       model,
       messages: sent,
@@ -560,7 +698,8 @@ async function chatCompletionFullRaw(
       opts?.onLedger?.({ entries: [...droppedEntries], unreported: droppedUnreported });
     }
     throw last;
-  });
+    }),
+  );
 }
 
 /**

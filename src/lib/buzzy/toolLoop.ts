@@ -14,9 +14,24 @@
  * Pure orchestration: the caller supplies the model's reply and the call
  * runner; this module decides batching, budget stops and what the close-out
  * must be able to read. Tested by scripts/test-tool-schemas.ts §6.
+ *
+ * CR-64 (#742) merge: the round speaks the tool-message protocol, not a bare
+ * user message. The assistant message that made the calls carries its
+ * `tool_calls` (assistantToolCallsMessage) and every result answers one call by
+ * id (toolResultMessage), so the loop keeps both features — the budget batching
+ * here and the transcript main landed. A provider that refuses the tool role is
+ * handled in llm.ts (sendToolRoleSafely), unchanged.
  */
 import { TOOL_BUDGET, budgetCloseOutNote, budgetStopFor, estimatedCallCents, type BudgetStop, type TurnBudget } from "./budget";
+import { assistantToolCallsMessage, type ChatTurnMessage } from "./llm";
 import { policyFor, runToolCallBatch, toolCallBatches } from "./toolRegistry";
+
+/** The call shape the round needs: an id to answer, a name to batch and price. */
+export interface RoundToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
 
 export interface RoundCounters {
   /** Estimated spend of the turn's tool calls so far, in cents. */
@@ -36,7 +51,7 @@ export interface RoundOutcome extends RoundCounters {
    * budget stopped the round mid-way, so results that already ran are never
    * lost (#776 review).
    */
-  followUpMessages: Array<{ role: string; content: string }>;
+  followUpMessages: ChatTurnMessage[];
   /** Why the round stopped early — null when every batch ran. */
   stopped: BudgetStop;
 }
@@ -46,21 +61,23 @@ export interface RoundOutcome extends RoundCounters {
  * without losing the batches that already ran. The counters come in and go
  * back out so the caller owns the turn's running totals.
  */
-export async function runToolRound<T extends { name: string }>(opts: {
+export async function runToolRound<T extends RoundToolCall>(opts: {
   /** The turn's opening prompt — `carried` is appended after it. */
-  messages: Array<{ role: string; content: string }>;
+  messages: ChatTurnMessage[];
   /** What earlier rounds already added to the conversation. */
-  carried: Array<{ role: string; content: string }>;
+  carried: ChatTurnMessage[];
   /** The assistant reply that made the calls; its text precedes the results. */
   reply: { content: string; toolCalls: T[] };
   budget: TurnBudget;
   /** Which round this is (0-based), for the budget's round ceiling. */
   iteration: number;
   /** One call's result messages; the round appends them in call order. */
-  runToolCall: (call: T, index: number, iteration: number) => Promise<Array<{ role: string; content: string }>>;
+  runToolCall: (call: T, index: number, iteration: number) => Promise<ChatTurnMessage[]>;
 } & RoundCounters): Promise<RoundOutcome> {
-  const followUpMessages: Array<{ role: string; content: string }> = [...opts.messages, ...opts.carried];
-  followUpMessages.push({ role: "assistant", content: opts.reply.content || "" });
+  const followUpMessages: ChatTurnMessage[] = [...opts.messages, ...opts.carried];
+  // CR-64 (#742): the assistant message keeps the calls it made, so each result
+  // can answer one by id instead of reading as another person-role message.
+  followUpMessages.push(assistantToolCallsMessage(opts.reply.content || "", opts.reply.toolCalls));
   const calls = opts.reply.toolCalls;
   // CR-66: independent calls from one assistant message run together (TOOL_BUDGET
   // .maxConcurrentCalls at a time); a call with side effects, or one whose order
@@ -91,6 +108,6 @@ export async function runToolRound<T extends { name: string }>(opts: {
  * the round's own follow-up messages so the results that already ran sit in
  * front of the model when it is asked to answer from them.
  */
-export function closeOutMessages(followUpMessages: Array<{ role: string; content: string }>, stop: BudgetStop): Array<{ role: string; content: string }> {
+export function closeOutMessages(followUpMessages: ChatTurnMessage[], stop: BudgetStop): ChatTurnMessage[] {
   return [...followUpMessages, { role: "user", content: budgetCloseOutNote(stop) }];
 }

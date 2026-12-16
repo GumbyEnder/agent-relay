@@ -146,7 +146,9 @@ async function main() {
     "the read is forced on that turn",
     /searchWorkAsk && !openItemAsk[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "search_my_work" \} \}/.test(serverSrc),
   );
-  const branch = (serverSrc.match(/tc\.name === "search_my_work"[\s\S]{0,1600}/) ?? [""])[0];
+  // CR-64 (#742): the branch grew (the search ref side map and its comment), so the
+  // scan window grows with it. The assertions below are unchanged.
+  const branch = (serverSrc.match(/tc\.name === "search_my_work"[\s\S]{0,4000}/) ?? [""])[0];
   check("the executor runs searchMyWork", /if \(tc\.name === "search_my_work"\)/.test(serverSrc) && /searchMyWork\(sql, userId, \{/.test(branch));
   check("the person comes from the session, never the model", /query: content\.query/.test(branch) && !/content\.user/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
