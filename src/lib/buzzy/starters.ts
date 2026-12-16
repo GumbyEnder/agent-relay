@@ -16,6 +16,7 @@ import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
 import { RESEARCH_DISCOVERY } from "./researchBrief";
 import { DATA_SHEET_DISCOVERY } from "./dataSheet";
+import { COMPLAINT_DISCOVERY } from "./complaintResolution";
 
 export interface Starter {
   id: string;
@@ -66,6 +67,11 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   // its own recipe declared four. Found by the #203 starter test, which asserts
   // the three views of the ids agree.
   if (id === "research-brief") return RESEARCH_DISCOVERY;
+  // #203 (BZ-J05): the complaint journey arrives through either door — the
+  // browse pane's Start posts to /api/buzzy/recipes/complaint-resolution/start
+  // and the starter door posts to /api/buzzy/starters/complaint-resolution/start
+  // — and both must persist answers under the same five ids.
+  if (id === "complaint-resolution") return COMPLAINT_DISCOVERY;
   return [];
 }
 
@@ -228,6 +234,31 @@ export const STARTERS: Starter[] = [
     ],
     boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
     firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
+  },
+  // #203 (BZ-J05): the complaint journey through the starter door. Same id and
+  // the same five discovery ids as the recipe, so either door persists one
+  // answer set. The four checks are executable in complaintResolution.ts.
+  {
+    id: "complaint-resolution",
+    name: "Customer complaint resolution",
+    outcome:
+      "Answer a complaint with the facts you can support and the options you actually have — no promise you have not authorised.",
+    playbook: "complaint_resolution",
+    discovery: COMPLAINT_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A response draft you can edit, in your voice",
+      "An issue timeline with every date sourced",
+      "A proposed-options list, each with what it requires of you",
+    ],
+    requiredChecks: [
+      "Facts and suggestions are labelled separately — a proposed remedy is never written as a decision",
+      "Every refund, credit or compensation amount traces to the authority you stated",
+      "Every date traces to the history you supplied",
+      "The draft never claims the reply was sent and never admits liability on your behalf",
+    ],
+    boundary:
+      "Draft only — sending it, and granting any refund or credit, are separate, separately approved actions. No invented admission, promise or compensation. Not legal advice.",
+    firstQuestion: "What did the customer say, and what are you willing to offer?",
   },
 ];
 
