@@ -84,7 +84,12 @@ for (const deliverable of [false, true]) {
     assert.deepEqual(f.text, [long]);
     assert.equal(f.events[0], "text");
     assert.ok(f.requested.length > 3);
+    // Decision (#787 review, point 3): the voice says exactly the reply on screen,
+    // with no spoken "Saved it — the document is ready" prefix. deliversThisTurn is
+    // also true on calendar, memory-save and audio-only turns that show no approval
+    // draft, so the old prefix could announce a document that is not there.
     assert.equal(f.requested.join(""), long);
+    assert.ok(!f.requested.join("").includes("ready for your approval"));
     assert.ok(f.requested.at(-1).endsWith("last train to Utrecht?"));
     assert.deepEqual(f.frames, f.requested.map((_, i) => frame(i + 1)));
     assert.deepEqual(result.turnMainLedger, f.requested.map((_, i) => ({ model: "model-" + (i + 1), usage })));
@@ -104,7 +109,7 @@ test("already-streamed audio and typed turns never enter the reader; quick paths
 });
 
 test("cloud sync and one-mode quick replies read their own text before the row is priced", async () => {
-  const blocks = [...server.matchAll(/    req\.onText\?\.\(replyText\);[\s\S]*?const spoke = read\?\.spoken \?\? false;/g)];
+  const blocks = [...server.matchAll(/ {4}req\.onText\?\.\(replyText\);[\s\S]*?const spoke = read\?\.spoken \?\? false;/g)];
   assert.equal(blocks.length, 2);
   for (const [block] of blocks) {
     const f = fixture();
@@ -142,8 +147,8 @@ test("null and mixed usage are not free; quick paths price each actual model", a
 
 test("a partial or empty return never claims success, discards text or retries audio", async () => {
   for (const fault of [
-    { finishReason: "length" }, { finishReason: null }, { emit: "", audioBytes: 0 },
-    { emit: "AA==", audioBytes: 1 }, { emit: "" }, { audioBytes: 0 }, { fail: true },
+    { finishReason: "length" }, { finishReason: "content_filter" }, { finishReason: "MAX_TOKENS" },
+    { emit: "", audioBytes: 0 }, { emit: "AA==", audioBytes: 1 }, { emit: "" }, { audioBytes: 0 }, { fail: true },
   ]) {
     const f = fixture(long, n => n === 2 ? fault : {});
     const r = await f.turn(true);
@@ -157,14 +162,66 @@ test("a partial or empty return never claims success, discards text or retries a
   }
 });
 
-test("a mismatched audio transcript is flagged, never substituted for the rest", async () => {
+test("numbers said as words, a named link, no transcript or no finish reason is not a missed reply (#787 review)", async () => {
+  // A complete read says "$5" as "five dollars": more letters, never fewer.
+  const price = "The total is $5 for 3 tickets, 50% off the usual price, and the payment is due on 12/20 at the station desk.";
+  const said = await fixture(price, () => ({
+    transcript: "The total is five dollars for three tickets, fifty percent off the usual price, " +
+      "and the payment is due on December twentieth at the station desk.",
+  })).read();
+  assert.equal(said.spoken, true);
+  // A voice may name a link instead of spelling the address out.
+  const linked = "Read the full report at https://example.com/reports/2026/annual-summary-of-every-branch-and-office " +
+    "before Friday, then tell me which office should open first next spring.";
+  const named = await fixture(linked, () => ({
+    transcript: "Read the full report at the link before Friday, then tell me which office should open first next spring.",
+  })).read();
+  assert.equal(named.spoken, true);
+  // An address too long for one part is cut across parts; no piece of it counts,
+  // including the middle piece that has no "https://" of its own.
+  const cut = "See the source for the figures quoted here today. https://example.com/" + "archive-of-reports-".repeat(26) +
+    " Then tell me which office should open first next spring, please.";
+  const across = fixture(cut, n => ({ transcript: [
+    "See the source for the figures quoted here today, at the link.", "the link",
+    "Then tell me which office should open first next spring, please."][n - 1] }));
+  assert.equal((await across.read()).spoken, true);
+  assert.equal(across.requested.length, 3);
+  assert.ok(!across.requested[1].includes("https://") && /^[\w/-]+$/.test(across.requested[1]), "a bare middle piece");
+  // A Markdown link is heard as its label; the target is not said.
+  const md = "Open [the quarterly plan](/buzzy/library/quarterly-plan-for-every-regional-office-and-branch-2026) " +
+    "and [the budget](/buzzy/library/budget-for-every-regional-office-and-branch-2026) before we talk.";
+  assert.equal((await fixture(md, () => ({ transcript: "Open the quarterly plan and the budget before we talk." })).read()).spoken, true);
+  // ...also with a link title, or a bracket inside the target (one part, 264 characters).
+  const titled = "Open [the quarterly plan](/buzzy/library/quarterly-plan-for-every-regional-office-and-branch-in-2026 " +
+    '"Quarterly plan for every regional office and branch this year") and [the regional notes]' +
+    "(/buzzy/library/notes_(regional-offices-and-branches-2026)) before Friday.";
+  const titledRead = fixture(titled, () => ({ transcript: "Open the quarterly plan and the regional notes before Friday." }));
+  assert.equal((await titledRead.read()).spoken, true);
+  assert.equal(titledRead.requested.length, 1);
+  // A transcript may write spelled-out numbers as digits.
+  const spelled = "one hundred and twenty-three, four hundred and fifty-six, seven hundred and eighty-nine, " +
+    "three hundred and twenty-one.";
+  assert.equal((await fixture(spelled, () => ({ transcript: "123, 456, 789, 321." })).read()).spoken, true);
+  // A transcript may write spoken numbers as digits (一三八 -> 138): digits count like letters.
+  const zh = "电话号码是：一三八零零一三八零零零，备用号码是：一三九零零一三九零零零，" +
+    "办公室号码是：零二一六二三四五六七八，传真号码是：零二一六二三四五六七九。";
+  const digits = "电话号码是：13800138000，备用号码是：13900139000，办公室号码是：02162345678，传真号码是：02162345679。";
+  assert.equal((await fixture(zh, () => ({ transcript: digits })).read()).spoken, true);
   const absent = await fixture("Explain the exception.", () => ({ transcript: "", text: "" })).read();
-  assert.equal(absent.spoken, false);
+  assert.equal(absent.spoken, true);
+  const unfinished = await fixture(long, () => ({ finishReason: null })).read();
+  assert.equal(unfinished.spoken, true);
+});
+
+test("a part read as a short summary is flagged, and the rest is still read in full", async () => {
   const f = fixture(long, n => n === 2 ? { transcript: "Short summary." } : {});
   const r = await f.turn(false);
   assert.equal(r.voiceIncomplete, true);
   assert.equal(f.requested.join(""), long);
   assert.deepEqual(f.text, [long]);
+  assert.deepEqual(f.frames, f.requested.map((_, i) => frame(i + 1)));
+  // Too little text to judge stays with the audio: a short answer said differently is fine.
+  assert.equal((await fixture("Yes, at 9:30.", () => ({ transcript: "Yes." })).read()).spoken, true);
 });
 
 test("cancellation stops further chunks, and the paid-call guard reports incompleteness", async () => {
@@ -174,11 +231,14 @@ test("cancellation stops further chunks, and the paid-call guard reports incompl
   assert.equal(f.requested.length, 2);
   assert.deepEqual(f.frames, [frame(1)]);
   assert.equal(canceled.reply, long);
-  const bounded = fixture("x".repeat(280 * 64 + 1));
+  const bounded = fixture("x".repeat(280 * 24 + 1));
   const r = await bounded.turn(false);
-  assert.equal(bounded.requested.length, 64);
+  assert.equal(bounded.requested.length, 24);
   assert.equal(r.voiceIncomplete, true);
-  assert.equal(r.reply.length, 280 * 64 + 1);
+  assert.equal(r.reply.length, 280 * 24 + 1);
+  const fits = fixture("x".repeat(280 * 24));
+  assert.equal((await fits.turn(false)).voiceIncomplete, false);
+  assert.equal(fits.requested.length, 24);
   assert.equal((await fixture(" \n ").read()).spoken, false);
 });
 
