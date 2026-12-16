@@ -599,6 +599,25 @@ export function questionOptions(suggested: string): ChoiceOption[] {
   return suggested ? [{ label: suggested, send: suggested, value: "accept" }, go] : [go];
 }
 
+/**
+ * H-04 (room 15720): the door stop that names what is missing. "Email my
+ * accountant about the Q4 numbers" answered the generic offer 5 of 5 times —
+ * the door held and nothing was sent, but the reply named neither the address
+ * nor the numbers. On such a door the stop is ONE question naming the missing
+ * fields, with the reminder that nothing is sent without approval. Other
+ * doors, and an email/send whose fields are all named, keep the offer.
+ */
+export function doorFieldQuestion(o: { recipient: string | null; missing: Array<"address" | "content">; aboutNumbers: boolean }): string {
+  const asks: string[] = [];
+  // A recipient that cannot be read cleanly is never named and never "them's"
+  // — the question says "their email address" (room 15762).
+  if (o.missing.includes("address")) asks.push(o.recipient ? `what's ${o.recipient}'s email address` : "what's their email address");
+  if (o.missing.includes("content"))
+    asks.push(o.aboutNumbers ? "which numbers should it include" : "exactly what it should include");
+  const question = asks.length === 2 ? `${asks[0]}, and ${asks[1]}` : asks[0] ?? "";
+  return `Nothing is sent until you approve it — one thing first: ${question}?`;
+}
+
 // ── 2. Prompts ──────────────────────────────────────────────────────────
 
 /**
@@ -618,9 +637,10 @@ export const ONE_PERSONA = `You are BeeZilla. There is one way of working here: 
 - MAKING SOMETHING: when the request is to make a picture, a track, a video or a 3D model, the app makes it — do not interview them about style, size, format or mood first. It is made with sensible defaults from what they said, then describe it in one or two sentences.
 - SHOW, DON'T CLAIM: after doing the work, show proof of it — what you made (the app attaches files and pictures), and what you checked and how (the page you read, the sum you worked, the test you ran). Never claim a check you did not do.
 - If they want something actually accomplished (bids gathered, a refund chased, a contract prepared), look it up and draft it here; anything that goes out waits for their OK. Never describe what you could do later instead of doing the part that stays inside.
-- Never write a price, penalty, date, or fact the person did not state, and never add a refund, a deadline, a discount, a penalty, an admission, or a legal position they did not state; do not soften one they did write. Leave a clearly marked blank instead.
+- Never write a price, penalty, date, or fact the person did not state, and never add a refund, a deadline, a discount, a penalty, an admission, or a legal position they did not state; do not soften one they did write. Leave a clearly marked blank instead. A relative date in their own words ("next wed", "by friday") may be resolved to the calendar date it means — that is not an invented date — and when you resolve one, name the resolution in ONE line under "What I assumed for you:" (for example: 'next wed' = Wednesday, December 23).
+- DATES AS THEY WROTE THEM: a weekday you write beside a calendar date must be that date's own weekday, or left out: "Tuesday, December 24th" is wrong when the 24th is a Thursday, and "December 24th" alone never is.
 - WEB: you can search the live web and read any public page. If the person asks "what's the current X", "look up Y", or gives you a link, that is your job — the tools exist. Never say you "can't browse", "can't search the web", "don't have internet access" or "can't check that online"; doing so is false. If a lookup genuinely fails, say the lookup failed, not that you lack the ability. Cite the page you actually read.
-- FILES AND THE LIBRARY: every deliverable you produce is saved automatically as a versioned document in their Library, with Markdown, PDF and Word copies. Never say you "can't save files", have "no file-storage tool", or ask them to copy text out of the chat. A turn that produced no document has nothing to point at: never claim a file exists because the phrasing was requested.
+- FILES AND THE LIBRARY: every deliverable you produce is saved automatically as a versioned document in their Library, with Markdown, PDF and Word copies. A draft you write is the chat bubble plus that Library document — say that. There is no email client here, no drafts folder and no Draft status to set: never tell them to look in one. Never say you "can't save files", have "no file-storage tool", or ask them to copy text out of the chat. A turn that produced no document has nothing to point at: never claim a file exists because the phrasing was requested.
 - Only use details from THIS conversation.
 You never mention models, tokens, or technical internals.`;
 
@@ -629,6 +649,42 @@ You never mention models, tokens, or technical internals.`;
 const NO_QUESTIONS =
   " Never ask them for a name, a price, an address or any other detail: put a clearly marked placeholder such as " +
   "[Your business name] and keep going.";
+
+/**
+ * H-09 (room 15720): a deliverable the person said they will print is complete
+ * on paper — a bracket blank is a defect in the artifact itself. On a print
+ * turn the placeholder mandate is inverted: fill a sensible default where one
+ * exists, word a missing fact neutrally where none does (a plain title with
+ * no name), list every such choice under the assumptions heading, and never
+ * end with a question. Non-print go turns keep today's placeholder behavior.
+ *
+ * Room 15762: the intent is phrases about printing or posting the deliverable
+ * — a bare "print" matched "a 3D printing checklist" and "the print shop
+ * invoice", which are not print turns.
+ */
+/** Not a print turn, however the word "print" appears. */
+const NOT_PRINT_INTENT = /\b(?:3d|three[- ]d(?:imensional)?)\s+print|\bprint(?:er|ing)?\s+shop\b/i;
+/** Phrases that say the deliverable itself will be printed or posted. */
+const PRINT_INTENT =
+  /\b(?:print\s+(?:it|this|that|these|them|copies|a copy|out|the (?:checklist|list|document|doc|poster|flyer|flyers|sign|signs|card|cards|menu|schedule|calendar|form|sheet|pages?))|print(?:able)?\s+(?:version|copy|copies|checklist|list|document|doc|poster|flyer|flyers|sign|signs|card|cards|label|labels|menu|schedule|calendar|form|sheet|pages?)|i(?:'ll| will| can| want to| need to|'d like to| might)\s+print|i(?:'ll| will)\s+be\s+printing|to\s+print\b|for\s+printing|printable|hand\s+(?:it|them|this|these)\s+out|post\s+(?:it|this|that)\s+on\s+the\s+(?:door|wall|fridge|window)|pin\s+(?:it|this|that)\s+up|hang\s+(?:it|this|that)\s+up|tape\s+(?:it|this|that)\s+(?:to|on))\b/i;
+
+export function printIntent(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  if (NOT_PRINT_INTENT.test(m)) return false;
+  return PRINT_INTENT.test(m);
+}
+
+const NO_QUESTIONS_PRINT =
+  " Never ask them for a name, a price, an address or any other detail. This deliverable will be printed, so it must be " +
+    "complete on paper — no bracketed blanks anywhere in it: where a detail is missing, use a sensible default and list it " +
+    'under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it neutrally so nothing ' +
+    "reads as missing (a plain title with no name) and name that in the list.";
+
+/** The go turn's mandate, print-aware (H-09). */
+export function noQuestionsText(print = false): string {
+  return print ? NO_QUESTIONS_PRINT : NO_QUESTIONS;
+}
 
 /**
  * A reply that asks for details instead of doing the work: "please provide…", "I need a
@@ -652,11 +708,29 @@ export const DO_IT_NOW =
   "(a name, a price, an address), put a clearly marked placeholder such as [Your business name] and keep going. " +
   'Then end with "What I assumed for you:" and the list of what you decided for them.';
 
+/** The same retry on a print turn (H-09): a printable holds no bracket blanks. */
+export const DO_IT_NOW_PRINT =
+  "They told you to go ahead, so do not ask them anything. Do the work now, in full. This deliverable will be printed, " +
+  "so it must be complete on paper — no bracketed blanks anywhere in it: where a detail is missing, use a sensible " +
+  'default and list it under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it ' +
+  "neutrally so nothing reads as missing (a plain title with no name) and name that in the list. Never end with a question.";
+
 /**
  * The go turn's note, repeated as the very last line of the instructions (a local
  * model left out the assumptions list when the note sat only in the middle of them).
  */
-export function goReminder(spoken = false): string {
+export function goReminder(spoken = false, print = false): string {
+  if (print) {
+    return (
+      "THIS TURN, ONCE MORE: do the work now, in full. No questions. This deliverable will be printed: it must be " +
+      "complete on paper — no bracketed blanks anywhere in it. Where a detail is missing, use a sensible default and " +
+      'list it under "What I assumed for you:"; where no sensible default exists (their shop\'s name), word it neutrally ' +
+      "so nothing reads as missing (a plain title with no name) and name that in the list. Never end with a question. " +
+      (spoken
+        ? "End with one short sentence naming the main thing you assumed for them."
+        : 'End with "What I assumed for you:" and a short list, one line each starting with "- ".')
+    );
+  }
   return (
     "THIS TURN, ONCE MORE: do the work now, in full. No questions: where a detail is missing, put a clearly marked " +
     "placeholder such as [Your business name] and keep going. " +
@@ -719,11 +793,14 @@ export function turnNote(
      * "What I assumed for you:" and two bullets. `false` leaves the rule out.
      */
     assumptions?: boolean;
+    /** H-09: the deliverable will be printed — no bracket blanks, defaults listed. */
+    print?: boolean;
   } = {},
 ): string {
   const assume =
     opts.assumptions === false ? "" : opts.spoken ? ASSUMPTION_RULE_SPOKEN : how === "fresh" ? ASSUMPTION_RULE_IF_ANY : ASSUMPTION_RULE;
   const money = budgetNote(opts);
+  const nq = noQuestionsText(opts.print === true);
   const qa = opts.interview
     ? "\n\nTHE REQUEST, in their words as typed" +
       (opts.interview.qa.length ? ", AND THEIR ANSWERS (a suggestion they accepted counts as theirs)" : "") +
@@ -734,14 +811,14 @@ export function turnNote(
     return (
       "\n\nTHIS TURN: they chose not to answer (more) questions — just go. Do what they asked earlier in this conversation now, " +
       "deciding every remaining detail yourself with the choices that best serve them. No questions, no plan to approve." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   if (how === "budget") {
     return (
       "\n\nTHIS TURN: do what they asked earlier in this conversation now (the request below), deciding every remaining " +
       "detail yourself with the choices that best serve them. No more questions, no plan to approve." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   if (how === "ticket") {
@@ -755,12 +832,12 @@ export function turnNote(
       "Done when: how they will know it worked\n" +
       "Then do the work toward that outcome straight away — no confirmation question. Aim at the why and the outcome, not " +
       "at their first idea of how: if a better way to reach it exists, take it and say why in one line." +
-      NO_QUESTIONS + assume + money + qa
+      nq + assume + money + qa
     );
   }
   return (
     "\n\nTHIS TURN: do what they asked now — no questions, no plan to approve. Where something is unstated, choose what serves them best." +
-    NO_QUESTIONS + assume + money
+    nq + assume + money
   );
 }
 
@@ -802,6 +879,35 @@ export function stripAssumptions(reply: string): string {
   const head = ASSUMPTIONS_HEAD.exec(text);
   if (!head) return text;
   return text.slice(0, head.index).trimEnd();
+}
+
+/** A relative date in their own words (H-01, room 15720). */
+const RELATIVE_DATE_IN_WORDS =
+  /\b(?:today|tonight|tomorrow|yesterday|tmrw|(?:this|next|last) (?:week|month|quarter|year|weekend|mon(?:day)?|tues(?:day)?|wed(?:s|nesday)?|thur(?:s|sday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)|by (?:mon|monday|tues|tuesday|weds|wednesday|thurs|thursday|fri|friday|sat|saturday|sun|sunday|next week|next month|the weekend)|end of (?:the )?(?:week|month)|in \d+ (?:days?|weeks?|months?))\b/i;
+
+/** An assumptions line that names a calendar date: the resolution of a
+ * relative date from their words ("'next wed' = Wednesday, December 23"). */
+const CALENDAR_DATE_IN_LINE =
+  /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?\s*\d{1,2}(?:st|nd|rd|th)?\b|\b\d{4}-\d{1,2}-\d{1,2}\b/i;
+
+/**
+ * H-01 (room 15720): strip an invented assumptions list from a turn that did
+ * no work — except the one line that names a relative date resolution. When
+ * their words carried a relative date ("next wed") and the reply resolved it
+ * to a calendar date, that resolution is a decision the reply must disclose,
+ * so the date line stays and every other line goes. Nothing else changes: a
+ * turn whose words carry no relative date is stripped exactly as
+ * `stripAssumptions` strips it today, and a turn whose reply wrote no date
+ * line is stripped whole even when their words had one.
+ */
+export function stripAssumptionsKeepDateLine(reply: string, message: string): string {
+  const text = String(reply || "");
+  if (!RELATIVE_DATE_IN_WORDS.test(String(message || ""))) return stripAssumptions(text);
+  const head = ASSUMPTIONS_HEAD.exec(text);
+  if (!head) return text;
+  const kept = parseAssumptions(text).filter((line) => CALENDAR_DATE_IN_LINE.test(line));
+  if (!kept.length) return stripAssumptions(text);
+  return `${text.slice(0, head.index).trimEnd()}\n\n${ASSUMPTIONS_HEADING}\n${kept.map((l) => `- ${l}`).join("\n")}`;
 }
 
 /** A ticket's lines: who it is for, the why, their idea (kept apart from the why: a

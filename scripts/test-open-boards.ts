@@ -102,6 +102,53 @@ const goOpen = async (user: string) => {
 };
 const handleOf = async (user: string) => (await readMode(sql, user)).handle;
 
+// "Put on the board" (CR-52) writes through the same store as the board page, so the
+// placeCard rules have to survive a real save/read, not just the pure function: the
+// card id is fixed by the document, a second press must keep the owner's x/y, and
+// viewSet must come back out of the JSON or whiteboard.js re-fits the board on load.
+await ok("a second press keeps the card where it was left, through the store", async () => {
+  const who = "presser";
+  await person(who, "Presser");
+  await session("s_press", who, "Gold in October");
+  const ig = (extra: Record<string, unknown> = {}) => ({
+    id: "ig-abc123", kind: "image", title: "Gold in October",
+    url: "/api/buzzy/assets/ast_1", thumb: "/api/buzzy/assets/ast_1",
+    contentType: "image/png", w: 420, h: 594, ...extra,
+  });
+  const lay = wb.cleanWhiteboard({
+    v: 2,
+    cards: [ig({ x: 900, y: 40 }), card("n1", { x: 60, y: 900, w: 300, h: 200 })],
+    links: [{ id: "l1", from: "n1", to: "ig-abc123" }],
+    view: { x: -120, y: 64, z: 1.7 },
+    viewSet: true,
+  });
+  assert.ok(lay.ok, "layout cleans");
+  assert.ok((await wb.saveWhiteboard(sql, who, "s_press", lay as wb.CleanBoard, null)).ok, "layout saved");
+
+  const before = await wb.getWhiteboard(sql, who, "s_press");
+  const press = wb.placeCard(before!.state, ig());
+  assert.ok(press.ok, "press cleans");
+  const saved = await wb.saveWhiteboard(sql, who, "s_press", press as wb.CleanBoard, before!.rev);
+  assert.ok(saved.ok, "press saved");
+
+  const after = await wb.getWhiteboard(sql, who, "s_press");
+  const mine = after!.state.cards.filter((c) => c.id === "ig-abc123");
+  assert.equal(mine.length, 1, "a second press stacked a copy");
+  assert.equal(mine[0]!.x, 900, "the moved card was re-placed in x");
+  assert.equal(mine[0]!.y, 40, "the moved card was re-placed in y");
+  assert.deepEqual(after!.state.view, { x: -120, y: 64, z: 1.7 }, "the view was reset by the save");
+  assert.equal(after!.state.viewSet, true, "viewSet did not survive the store, so the board will re-fit");
+
+  // First press on a board with no row: below what is there, and no invented viewSet.
+  await session("s_fresh", who, "Fresh board");
+  const fresh = wb.placeCard(null, ig());
+  assert.ok(fresh.ok, "fresh press cleans");
+  assert.ok((await wb.saveWhiteboard(sql, who, "s_fresh", fresh as wb.CleanBoard, null)).ok, "fresh press saved");
+  const read = await wb.getWhiteboard(sql, who, "s_fresh");
+  assert.equal(read!.state.cards[0]!.y, 80, "the first card did not land at the top");
+  assert.equal(read!.state.viewSet, undefined, "a board with no view gained one");
+});
+
 console.log("\nThe privacy modes do what they say\n");
 
 await person("ann", "Ann Baker");

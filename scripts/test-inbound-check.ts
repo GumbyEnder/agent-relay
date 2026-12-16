@@ -337,14 +337,16 @@ async function main() {
   // Code Monkey's workshop (#372) adds "code" and the agents' Hive (#365) adds "hive":
   // this landing carries every gate, so the assertion is the whole union, sorted.
   // The schedule tool's own gate (#13641) adds "schedule": a write tool rides the
-  // ask, never the surface.
+  // ask, never the surface. calendar-dates (stamped, room 15326) adds "calendar"
+  // for the same reason: staging .ics files rides the ask, never the surface.
   check(
-    'the gate union is always/browser/code/diagram/draft/hive/paper/schedule',
-    gateUnion.join(",") === "always,browser,code,diagram,draft,hive,paper,schedule",
+    'the gate union is always/browser/calendar/code/diagram/draft/hive/paper/schedule',
+    gateUnion.join(",") === "always,browser,calendar,code,diagram,draft,hive,paper,schedule",
     gateUnion.join(","),
   );
   check("ToolContext carries paper", /paper\?: boolean/.test(registrySrc));
   check("ToolContext carries schedule (#13641)", /schedule\?: boolean/.test(registrySrc));
+  check("ToolContext carries calendar (room 15326)", /calendar\?: boolean/.test(registrySrc));
   check("ToolContext still carries diagram (#429)", /diagram\?: boolean/.test(registrySrc));
 
   // ── 8. the tap: cards onto job.data.board, and nowhere else ────────────
@@ -595,8 +597,17 @@ async function main() {
   check("…and never with anything the model wrote",
     !/content\.paper|content\.id|String\(content\./.test(branch), branch.slice(0, 220));
   check("an explicit ask forces the call, on a paper turn only",
-    /const paperWriteAsk = asksForPaperCards\(message\)/.test(serverSrc22) &&
-      /paperOnJob && paperWriteAsk[\s\S]{0,200}write_paper_cards/.test(serverSrc22),
+    // CR-61 moved the tool-choice chain into toolSelect.ts; the forcing rule
+    // lives there now: asksForPaperCards(message) feeds it, and the
+    // write_paper_cards rule fires only when paperOnJob && paperWrite.
+    (() => {
+      const sel = src("src/lib/buzzy/toolSelect.ts");
+      const srv = src("src/lib/buzzy/server.ts");
+      const rule = (sel.match(/tool: "write_paper_cards"[\s\S]{0,200}/) ?? [""])[0];
+      return /paperWrite: asksForPaperCards\(message\)/.test(sel) &&
+        /when: \(a, f\) => Boolean\(f\.paperOnJob\) && a\.paperWrite/.test(rule) &&
+        /paperOnJob/.test(srv);
+    })(),
     "");
   // The echo guard names every tool; the two paper tools must both be in it. Asserted
   // by name rather than by adjacency, so an added tool cannot turn this red.

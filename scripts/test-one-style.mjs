@@ -10,18 +10,36 @@ assert.match(css, /color-scheme:\s*dark/);
 assert.match(css, /scrollbar-color:\s*#6e6e76\s+transparent/i);
 assert.match(css, /forced-colors:\s*active/);
 assert.match(css, /clip-path:\s*polygon\(var\(--bz-tip\)/);
-assert.match(css, /clip-path:\s*polygon\(50% 0%,100% 25%/);
+// Icon hexagons are REGULAR (owner, 2026-12-08: some were wider than tall). The fallback polygon is regular
+// in a square box; shapes.js overrides it with --bz-hex pixels in any other box.
+const HEX_FALLBACK = 'polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%)';
+assert.equal(css.split(`clip-path: var(--bz-hex, ${HEX_FALLBACK}) !important;`).length - 1, 2, 'the icon rule and the phone Talk rule both use the --bz-hex form');
+assert.doesNotMatch(css, /polygon\(50% 0%,100% 25%/, 'the squat 100%/25% hexagon is gone');
+{
+  const pts = HEX_FALLBACK.slice(8, -1).split(',').map(p => p.trim().split(/\s+/).map(parseFloat));
+  assert.equal(pts.length, 6);
+  // Square box: pointy-top regular hexagon has side x = 50 +/- 43.3013 (= 50 * sqrt(3)/2), vertices at 25% and 75%.
+  const half = 50 * Math.sqrt(3) / 2;
+  assert.ok(Math.abs(pts[1][0] - (50 + half)) < 0.01 && Math.abs(pts[2][0] - (50 + half)) < 0.01, 'right side at 50 + 43.3013');
+  assert.ok(Math.abs(pts[4][0] - (50 - half)) < 0.01 && Math.abs(pts[5][0] - (50 - half)) < 0.01, 'left side at 50 - 43.3013');
+  // All six vertices are one radius (50) from the centre, i.e. equal sides.
+  for (const [x, y] of pts) assert.ok(Math.abs(Math.hypot(x - 50, y - 50) - 50) < 0.01, `vertex ${x},${y} on the circumscribed circle`);
+}
 assert.match(css, /border-radius:\s*0\s*!important/);
 assert.match(css, /padding-inline:\s*calc\(var\(--bz-tip\)\s*\+\s*var\(--bz-control-padding\)\)\s*!important/, 'elongated controls leave clearance past the tip');
 assert.match(css, /\.talk-btn\s*\{\s*--bz-tip:\s*14px/);
 assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.talk-btn\s*\{\s*--bz-tip:\s*10px/, 'zero-font-size phone Talk control keeps visible tips');
 assert.match(nav, /\/buzzy\/shapes\.css/);
 assert.match(nav, /el\.getAttribute\("href"\) === "\/buzzy\/shapes\.css"/, 'shared geometry must survive soft navigation');
-assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*2\.9rem[\s\S]*?clip-path:\s*polygon\(50% 0%/, 'phone Talk is a compact regular hexagon');
+assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*2\.9rem[\s\S]*?clip-path:\s*var\(--bz-hex, polygon\(50% 0%,93\.3013%/, 'phone Talk is a compact regular hexagon');
 assert.match(nav, /#bzChrome \.bz-account\{[^}]*overflow:hidden;\s*text-overflow:ellipsis/, 'long account names cannot overlap Feedback');
 assert.match(css, /inset:\s*1\.5px;[\s\S]*?clip-path:\s*inherit/, 'outlined controls need an inset shaped fill');
 assert.match(css, /\[role="tab"\][\s\S]*?clip-path:\s*none\s*!important/, 'text tabs remain boxless');
 const shapeScript = read('public/buzzy/shapes.js');
+assert.match(shapeScript, /Math\.min\(h, w \* 2 \/ SQ3\)[\s\S]*?W = H \* SQ3 \/ 2/, 'non-square icon hexagons are sized H = min(h, w*2/sqrt3), W = H*sqrt3/2');
+assert.match(shapeScript, /SQ3 = Math\.sqrt\(3\)/);
+assert.match(shapeScript, /setProperty\('--bz-hex', hexPolygon/, 'shapes.js sets --bz-hex for non-square boxes');
+assert.match(shapeScript, /new ResizeObserver\(function \(entries\) \{ fitHexes/, 'one ResizeObserver refits icon hexagons');
 assert.doesNotMatch(css, /\[role="button"\]/, 'unboxed role buttons and resize grips are not shaped');
 assert.match(shapeScript, /border' \+ side \+ 'Width/, 'outlines follow computed borders');
 assert.match(shapeScript, /stroke-width','5'[\s\S]*stroke-width','2'/, 'keyboard focus uses a contrasting two-colour ring');

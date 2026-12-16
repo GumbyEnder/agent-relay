@@ -986,7 +986,7 @@ check(
 r = await api(cookieA, "POST", "/api/buzzy/starters/overdue-reminder/start", {});
 const starterJob = r.json?.job?.id;
 check(
-  "BZ-F028 starting a journey creates a Discovering job with the first question",
+  "BZ-F028 starting a journey creates a Not started job with the first question",
   r.status === 201 && typeof starterJob === "string" && /invoice/i.test(r.json?.firstQuestion ?? ""),
   JSON.stringify(r.json).slice(0, 250),
 );
@@ -994,7 +994,7 @@ r = await api(cookieA, "GET", "/api/buzzy/jobs");
 const startedJob = (r.json?.jobs ?? []).find((j) => j.id === starterJob);
 check(
   "BZ-F028 started journey is durable with its starter marker",
-  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Discovering",
+  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Not started",
   JSON.stringify(startedJob?.data).slice(0, 200),
 );
 r = await api(cookieA, "POST", "/api/buzzy/starters/nope/start", {});
@@ -1006,7 +1006,7 @@ check("BZ-F028 starter can bind to an owned company", r.status === 201, `status 
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${docJob}/repeat`, {});
 const repeatJob = r.json?.job?.id;
 check(
-  "BZ-F029 repeat creates a fresh Discovering job asking for new inputs",
+  "BZ-F029 repeat creates a fresh Not started job asking for new inputs",
   r.status === 201 && typeof repeatJob === "string" && /time period/i.test(r.json?.firstQuestion ?? ""),
   JSON.stringify(r.json).slice(0, 250),
 );
@@ -1020,7 +1020,7 @@ const repeated = (r.json?.jobs ?? []).find((j) => j.id === repeatJob);
 check(
   "BZ-F029 repeated job carries structure refs but no approval/draft",
   repeated?.data?.repeatedFrom === docJob && repeated?.data?.approved === false &&
-    repeated?.status === "Discovering" && !repeated?.data?.draft,
+    repeated?.status === "Not started" && !repeated?.data?.draft,
   JSON.stringify(repeated?.data).slice(0, 250),
 );
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${repeatJob}/repeat`, {});

@@ -16,7 +16,15 @@
  * counter column. A counter drifts whenever a request dies mid-flight; a SUM over an
  * index cannot.
  */
-import { getSql } from "@/lib/db";
+import { getSql, type Sql } from "@/lib/db";
+
+// Test seam (same pattern as models3d.ts): checkQuota's verdicts are pure given a
+// plan and a ledger; the database is injected so the CR-69 explainer/clip caps are
+// tested against PGlite, never the production DATABASE_URL.
+let sqlImpl: () => Promise<Sql> = getSql;
+export function __setEntitlementSqlForTests(f: (() => Promise<Sql>) | null): void {
+  sqlImpl = f ?? getSql;
+}
 
 export type PlanName = "free" | "starter" | "pro";
 
@@ -40,8 +48,30 @@ export interface PlanRules {
    * shared egress proxy with no daily ceiling. 0 = the plan includes none.
    */
   apiCallsPerDay: number;
+  /**
+   * Outbound emails BeeZilla may send on the person's behalf in a rolling 24 h.
+   * 0 = the plan includes none (only the account's own sign-in mail, which never
+   * goes through this gate). Counted from the ledger, never a counter column —
+   * a request that dies mid-flight would drift a counter, a SUM over an index cannot.
+   */
+  mailSendsPerDay: number;
   /** models this plan may name; null = the deployment's own default set */
   models: string[] | null;
+  /**
+   * Explainer videos (CR-69, approved 16635/16728): explainer JOBS per rolling 24 h.
+   * 0 = the plan includes none. A job is counted once, when it starts; scene images
+   * bill the separate "explainer_image" ledger scope (bounded by the band's scene
+   * count in code), never this one.
+   */
+  explainerPerDay: number;
+  /** Hard cap on ONE explainer's length in seconds, whatever the remaining quota. */
+  explainerMaxSeconds: number;
+  /**
+   * Real-footage clips (CR-69, 16728): clip jobs per rolling 24 h — free tightens
+   * from 5 to 1 now, starter and pro stay 5. The flat videoDailyLimit() stays as the
+   * kit's backstop at the call sites; this is the per-plan verdict.
+   */
+  clipsPerDay: number;
 }
 
 /**
@@ -57,9 +87,12 @@ export const FREE_MODELS = (process.env.BZ_FREE_MODELS ?? "google/gemini-3.1-fla
 export const PLANS: Record<PlanName, PlanRules> = {
   // Music is the most expensive unit we buy, so it is a paid perk: a free account
   // gets chat on the cheap lane, not audio generation.
-  free: { inferencePerDay: 100, musicSecondsPerDay: 0, musicMaxSeconds: 60, imagesPerDay: 0, browserSecondsPerDay: 600, apiCallsPerDay: 20, models: FREE_MODELS },
-  starter: { inferencePerDay: 1000, musicSecondsPerDay: 900, musicMaxSeconds: 180, imagesPerDay: 60, browserSecondsPerDay: 3600, apiCallsPerDay: 300, models: null },
-  pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600, imagesPerDay: 400, browserSecondsPerDay: 14400, apiCallsPerDay: 1000, models: null },
+  // A free account sends no mail in BeeZilla's name. The abuse vector is not a
+  // big bill, it is our domain reputation: every account shares the same Resend/
+  // SMTP sender, so one runaway account degrades sign-up verification for all.
+  free: { inferencePerDay: 100, musicSecondsPerDay: 0, musicMaxSeconds: 60, imagesPerDay: 0, browserSecondsPerDay: 600, apiCallsPerDay: 20, mailSendsPerDay: 0, models: FREE_MODELS, explainerPerDay: 1, explainerMaxSeconds: 30, clipsPerDay: 1 },
+  starter: { inferencePerDay: 1000, musicSecondsPerDay: 900, musicMaxSeconds: 180, imagesPerDay: 60, browserSecondsPerDay: 3600, apiCallsPerDay: 300, mailSendsPerDay: 20, models: null, explainerPerDay: 5, explainerMaxSeconds: 60, clipsPerDay: 5 },
+  pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600, imagesPerDay: 400, browserSecondsPerDay: 14400, apiCallsPerDay: 1000, mailSendsPerDay: 100, models: null, explainerPerDay: 10, explainerMaxSeconds: 180, clipsPerDay: 5 },
 };
 
 export const DEFAULT_PLAN: PlanName = ((): PlanName => {
@@ -87,7 +120,7 @@ export async function getEntitlement(userId: string): Promise<Entitlement> {
   const id = (userId ?? "").trim();
   if (!id) return { userId: "", plan: DEFAULT_PLAN, planUntil: null, tokensValidAfter: new Date(0) };
   try {
-    const sql = await getSql();
+    const sql = await sqlImpl();
     const rows = await sql<{ plan: string; plan_until: string | null; tokens_valid_after: string | null }>`
       SELECT plan, plan_until, tokens_valid_after
       FROM bz_entitlements
@@ -133,7 +166,7 @@ export class UsageUnreadable extends Error {
 export async function unitsInWindow(userId: string, scope: string, hours = 24): Promise<number> {
   let rows: Array<{ used: string | number | null }>;
   try {
-    const sql = await getSql();
+    const sql = await sqlImpl();
     rows = await sql<{ used: string | number | null }>`
       SELECT COALESCE(SUM(units), 0) AS used
       FROM bz_usage
@@ -165,7 +198,7 @@ export interface QuotaVerdict {
  */
 export async function checkQuota(opts: {
   userId: string;
-  scope: "inference" | "music" | "image" | "browser" | "api";
+  scope: "inference" | "music" | "image" | "browser" | "api" | "mail" | "explainer" | "clip";
   /** music: requested seconds. inference: 1. browser: the seconds about to be used (default 1). api: calls about to be made (default 1) */
   units?: number;
   model?: string;
@@ -221,6 +254,70 @@ export async function checkQuota(opts: {
       };
     }
     return { ok: true, plan: ent.plan, used, limit: rules.musicSecondsPerDay };
+  }
+
+  if (opts.scope === "explainer") {
+    // CR-69 (approved 16635/16728): one explainer job, at most as long as the plan
+    // band allows, inside the plan's jobs-per-day count. A job is one unit — scene
+    // images bill "explainer_image", never this scope, so an explainer can never
+    // eat the free plan's one daily video.
+    const want = Math.max(1, Math.round(opts.units ?? 1));
+    if (rules.explainerPerDay <= 0) {
+      return {
+        ok: false,
+        code: "plan_required",
+        plan: ent.plan,
+        error: `the ${ent.plan} plan does not include explainer videos — they are part of the paid plans`,
+      };
+    }
+    if (want > rules.explainerMaxSeconds) {
+      return {
+        ok: false,
+        code: "quota_exhausted",
+        plan: ent.plan,
+        limit: rules.explainerMaxSeconds,
+        error: `one explainer is capped at ${rules.explainerMaxSeconds}s on the ${ent.plan} plan`,
+      };
+    }
+    const used = await usage("explainer");
+    if (used === null) return unreadable("explainer");
+    if (used + 1 > rules.explainerPerDay) {
+      return {
+        ok: false,
+        code: "quota_exhausted",
+        plan: ent.plan,
+        used,
+        limit: rules.explainerPerDay,
+        error: `the ${ent.plan} plan includes ${rules.explainerPerDay} explainer${rules.explainerPerDay === 1 ? "" : "s"} a day, and today's ${used >= rules.explainerPerDay ? "are" : "would be"} used up. It comes back on a rolling 24 hours`,
+      };
+    }
+    return { ok: true, plan: ent.plan, used, limit: rules.explainerPerDay };
+  }
+
+  if (opts.scope === "clip") {
+    // CR-69 (16728): the per-plan clip verdict — free tightens to one a day now.
+    // videoDailyLimit() stays flat at the call sites as the kit's backstop.
+    if (rules.clipsPerDay <= 0) {
+      return {
+        ok: false,
+        code: "plan_required",
+        plan: ent.plan,
+        error: `the ${ent.plan} plan does not include real-footage clips`,
+      };
+    }
+    const used = await usage("clip");
+    if (used === null) return unreadable("clip");
+    if (used + 1 > rules.clipsPerDay) {
+      return {
+        ok: false,
+        code: "quota_exhausted",
+        plan: ent.plan,
+        used,
+        limit: rules.clipsPerDay,
+        error: `the ${ent.plan} plan includes ${rules.clipsPerDay} clip${rules.clipsPerDay === 1 ? "" : "s"} a day, and today's ${used >= rules.clipsPerDay ? "are" : "would be"} used up. It comes back on a rolling 24 hours`,
+      };
+    }
+    return { ok: true, plan: ent.plan, used, limit: rules.clipsPerDay };
   }
 
   if (opts.scope === "browser") {
@@ -297,6 +394,34 @@ export async function checkQuota(opts: {
     return { ok: true, plan: ent.plan, used, limit: rules.apiCallsPerDay };
   }
 
+  // Outbound mail: counted per send, on a rolling 24 h. The allowlist lives in
+  // mailGate.ts — this is only the plan ceiling, so a caller cannot pass a limit.
+  if (opts.scope === "mail") {
+    const want = Math.max(1, Math.round(opts.units ?? 1));
+    if (rules.mailSendsPerDay <= 0) {
+      return {
+        ok: false,
+        code: "plan_required",
+        plan: ent.plan,
+        limit: rules.mailSendsPerDay,
+        error: `the ${ent.plan} plan does not include sending mail from BeeZilla — that is part of the paid plans`,
+      };
+    }
+    const used = await usage("mail");
+    if (used === null) return unreadable("mail");
+    if (used + want > rules.mailSendsPerDay) {
+      return {
+        ok: false,
+        code: "quota_exhausted",
+        plan: ent.plan,
+        used,
+        limit: rules.mailSendsPerDay,
+        error: `${ent.plan} includes ${rules.mailSendsPerDay} sends a day — ${Math.max(0, rules.mailSendsPerDay - used)} left, back on a rolling 24 hours`,
+      };
+    }
+    return { ok: true, plan: ent.plan, used, limit: rules.mailSendsPerDay };
+  }
+
   // Inference: count requests, and hold the caller to the plan's model list when the
   // deployment publishes one.
   const model = (opts.model ?? "").trim();
@@ -335,7 +460,7 @@ export async function recordUsage(opts: {
   jti?: string | null;
 }): Promise<void> {
   try {
-    const sql = await getSql();
+    const sql = await sqlImpl();
     await sql`
       INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti)
       VALUES (
@@ -356,7 +481,7 @@ export async function recordUsage(opts: {
 
 /** Strictly increasing: a revocation must invalidate tokens minted in the same second. */
 export async function revokeTokens(userId: string): Promise<Date> {
-  const sql = await getSql();
+  const sql = await sqlImpl();
   const rows = await sql<{ tokens_valid_after: string }>`
     INSERT INTO bz_entitlements (user_id, tokens_valid_after, updated_at)
     VALUES (${userId}, now() + interval '1 second', now())
@@ -369,7 +494,7 @@ export async function revokeTokens(userId: string): Promise<Date> {
 }
 
 export async function setPlan(userId: string, plan: PlanName, planUntil?: Date | null, note?: string): Promise<void> {
-  const sql = await getSql();
+  const sql = await sqlImpl();
   await sql`
     INSERT INTO bz_entitlements (user_id, plan, plan_until, note, updated_at)
     VALUES (${userId}, ${plan}, ${planUntil ?? null}, ${note ?? null}, now())

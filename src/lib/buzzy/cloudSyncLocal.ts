@@ -189,7 +189,7 @@ export async function unlink(sql: Sql, userId: string, deps: Deps = {}) {
 
 // ── Pairing rows across the two sides ──────────────────────────────────────
 
-interface MapRow { kind: string; local_key: string; cloud_key: string; origin: "cloud" | "here"; cloud_stamp: string | null; local_hash: string | null; state: "same" | "both_changed"; cloud_row: unknown }
+interface MapRow { kind: string; local_key: string; cloud_key: string; origin: "cloud" | "here"; cloud_stamp: string | null; local_hash: string | null; state: "same" | "both_changed"; cloud_row: unknown; synced_at?: string | Date | null }
 
 async function mapByCloud(sql: Sql, userId: string, kind: string, cloudKey: string): Promise<MapRow | null> {
   const rows = await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId} AND kind = ${kind} AND cloud_key = ${cloudKey} LIMIT 1`;
@@ -201,20 +201,78 @@ async function mapByLocal(sql: Sql, userId: string, kind: string, localKey: stri
 }
 async function saveMap(
   sql: Sql, userId: string, kind: string, localKey: string, cloudKey: string,
-  o: { origin: "cloud" | "here"; stamp: string | null; hash: string | null; state?: "same" | "both_changed"; cloudRow?: unknown },
+  o: {
+    origin: "cloud" | "here"; stamp: string | null; hash: string | null; state?: "same" | "both_changed"; cloudRow?: unknown;
+    /** When it was last the same as the cloud's (now, unless given): changedQuietly counts from it. */
+    syncedAt?: string | null;
+  },
 ): Promise<void> {
   const cloudRow = o.cloudRow === undefined ? null : JSON.stringify(o.cloudRow);
   await sql`
     INSERT INTO buzzy_sync_map (user_id, kind, local_key, cloud_key, origin, cloud_stamp, local_hash, state, cloud_row, synced_at)
-    VALUES (${userId}, ${kind}, ${localKey}, ${cloudKey}, ${o.origin}, ${o.stamp}, ${o.hash}, ${o.state ?? "same"}, ${cloudRow}::jsonb, now())
+    VALUES (${userId}, ${kind}, ${localKey}, ${cloudKey}, ${o.origin}, ${o.stamp}, ${o.hash}, ${o.state ?? "same"}, ${cloudRow}::jsonb,
+      COALESCE(${o.syncedAt ?? null}::timestamptz, now()))
     ON CONFLICT (user_id, kind, local_key) DO UPDATE SET cloud_key = EXCLUDED.cloud_key, cloud_stamp = EXCLUDED.cloud_stamp,
-      local_hash = EXCLUDED.local_hash, state = EXCLUDED.state, cloud_row = EXCLUDED.cloud_row, synced_at = now()`;
+      local_hash = EXCLUDED.local_hash, state = EXCLUDED.state, cloud_row = EXCLUDED.cloud_row, synced_at = EXCLUDED.synced_at`;
 }
 /** The cloud changed something that was changed here too: keep its copy beside this one. */
 async function keepCloudCopy(sql: Sql, userId: string, kind: string, localKey: string, cloudKey: string, stamp: string, row: unknown, prior: MapRow | null, hash: string | null) {
   await saveMap(sql, userId, kind, localKey, cloudKey, {
     origin: prior?.origin ?? "cloud", stamp, hash: prior?.local_hash ?? hash, state: "both_changed", cloudRow: row,
   });
+}
+
+/** A time as milliseconds (NaN when there is none, so it is never later than anything). */
+function msOf(v: unknown): number {
+  const iso = isoOf(v);
+  return iso ? Date.parse(iso) : NaN;
+}
+/**
+ * Changed here since it was last the same as the cloud's, in columns the row's hash leaves out
+ * (the summariser's summary). Both times are this computer's own: a pull writes the cloud's
+ * summary time but never the quiet one, so a summary that came down is not taken for one made here.
+ */
+function changedQuietly(k: SyncKind, row: Row, m: MapRow | null | undefined): boolean {
+  if (!k.quietAt || !k.autoAt || !m || m.state !== "same") return false;
+  const synced = msOf(m.synced_at);
+  return msOf(row[k.quietAt]) > synced && msOf(row[k.autoAt]) > synced;
+}
+/** The summariser here wrote a later summary than the one coming down (or the cloud has none). */
+function summaryNewerHere(k: SyncKind, here: Row, values: Row): boolean {
+  if (!k.autoAt) return false;
+  const h = msOf(here[k.autoAt]);
+  const v = msOf(values[k.autoAt]);
+  return !Number.isNaN(h) && (Number.isNaN(v) || h > v);
+}
+/** The cloud's summariser wrote a later summary than the one here (or there is none here). */
+function summaryNewerInCloud(k: SyncKind, here: Row, values: Row): boolean {
+  if (!k.autoAt) return false;
+  const h = msOf(here[k.autoAt]);
+  const v = msOf(values[k.autoAt]);
+  return !Number.isNaN(v) && (Number.isNaN(h) || v > h);
+}
+/**
+ * A "last the same" time just before the summary kept here was written (never later than the one
+ * the pair had), so changedQuietly still finds it and the next push sends it.
+ */
+function beforeHere(k: SyncKind, here: Row, m: MapRow): string | null {
+  const times = [msOf(m.synced_at)];
+  if (k.quietAt) times.push(msOf(here[k.quietAt]) - 1);
+  if (k.autoAt) times.push(msOf(here[k.autoAt]) - 1);
+  const valid = times.filter((t) => !Number.isNaN(t));
+  return valid.length ? new Date(Math.min(...valid)).toISOString() : null;
+}
+/** Only these columns of a row (updateHere leaves alone what is not there). */
+function only(values: Row, cols: readonly string[]): Row {
+  const out: Row = {};
+  for (const c of cols) if (values[c] !== undefined) out[c] = values[c];
+  return out;
+}
+/** A row without these columns (updateHere leaves them as they are here). */
+function without(values: Row, cols: readonly string[]): Row {
+  const out: Row = { ...values };
+  for (const c of cols) delete out[c];
+  return out;
 }
 
 // ── Starter agents: the same helpers on both sides, paired, never doubled ──
@@ -302,7 +360,8 @@ async function insertHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
   };
   if (k.owned) add("user_id", userId);
   k.key.forEach((c, i) => add(c, key[i]));
-  for (const c of k.columns) if (values[c] !== undefined && values[c] !== null || !ALWAYS_SET.has(c)) add(c, values[c]);
+  // A column the cloud did not send (a cloud older than this computer) is left to the table's default.
+  for (const c of k.columns) if (values[c] !== undefined && (values[c] !== null || !ALWAYS_SET.has(c))) add(c, values[c]);
   const made = await sql.query<Row>(
     `INSERT INTO ${k.table} AS t (${cols.join(", ")}) VALUES (${marks.join(", ")}) ON CONFLICT (${k.pk.join(", ")}) DO NOTHING RETURNING t.*`,
     params,
@@ -331,7 +390,7 @@ async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
   params.push(...key, userId);
   const conds = [where, ownHere(k, params.length)];
   if (still) {
-    for (const c of k.edits ?? k.columns) {
+    for (const c of [...(k.edits ?? k.columns), ...(k.laterEdits ?? [])]) {
       if (k.json?.includes(c)) { params.push(JSON.stringify(jsonOf(still[c]) ?? null)); conds.push(`t.${c}::jsonb IS NOT DISTINCT FROM $${params.length}::jsonb`); }
       else if (k.times?.includes(c)) { params.push(isoOf(still[c])); conds.push(`date_trunc('milliseconds', t.${c}) IS NOT DISTINCT FROM date_trunc('milliseconds', $${params.length}::timestamptz)`); }
       else { params.push(still[c] === undefined ? null : still[c]); conds.push(`t.${c} IS NOT DISTINCT FROM $${params.length}`); }
@@ -399,6 +458,97 @@ async function parentMissing(round: Round, kind: string, cloudKey: string): Prom
   return (await mapByCloud(round.sql, round.userId, kind, cloudKey)) ? "skipped" : "wait";
 }
 
+/**
+ * Changed on both sides, where at most one side's new name was typed by the person. A name typed
+ * on one side beats the summariser's new name on the other, when nothing else differs. Where
+ * nobody typed a name (title_custom is false on both), a pin (or another change) on one side and
+ * the summariser's new name on the other do not clash; when both summarisers renamed it, the
+ * name from the newer summary stays. Null: a real clash (the caller keeps the cloud's copy beside it).
+ */
+async function mergeAutoNames(sql: Sql, userId: string, k: SyncKind, map: MapRow, cloudKey: string, stamp: string, values: Row, here: Row): Promise<Outcome | null> {
+  const at = k.autoAt;
+  const auto = k.auto;
+  if (!at || !auto || map.state !== "same" || !k.columns.includes("title_custom")) return null;
+  const key = keyValues(map.local_key);
+  const latest = k.latest ?? [];
+  const renamedHere = changedQuietly(k, here, map); // this computer's summariser wrote since they were last the same
+  const keepHere = summaryNewerHere(k, here, values);
+  const save = (hash: string | null, syncedAt?: string | null) =>
+    saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash, ...(syncedAt !== undefined ? { syncedAt } : {}) });
+
+  // A name typed in the cloud, while the name here came from the summariser (or did not change),
+  // and nothing else differs: the typed name comes down. A summary written here after the
+  // cloud's stays, and still goes up.
+  if (here.title_custom === false && values.title_custom === true && rowHash(k, { ...here, title: values.title }) === rowHash(k, values)) {
+    if (!(await updateHere(sql, userId, k, key, keepHere ? without(values, auto) : values, here))) return null;
+    await save(rowHash(k, values), keepHere ? beforeHere(k, here, map) : undefined);
+    return "updated";
+  }
+  // A name typed here, while the cloud's summariser renamed it to another name, and nothing else
+  // differs: the name typed here stays and still goes up; the cloud's summary comes down unless
+  // the one here is newer. (The very name the summariser chose, typed here: sameChangeBothSides.)
+  if (here.title_custom === true && values.title_custom === false && here.title !== values.title &&
+    rowHash(k, { ...values, title: here.title }) === rowHash(k, here)) {
+    if (!(await updateHere(sql, userId, k, key, without(values, ["title", "title_custom", ...(keepHere ? auto : [])]), here))) return null;
+    await save(rowHash(k, values), keepHere ? beforeHere(k, here, map) : undefined);
+    return "updated";
+  }
+  if (here.title_custom !== false || values.title_custom !== false) return null;
+
+  // Only the cloud's summariser renamed it (something else changed here, such as a pin): its name
+  // and summary come down, and what changed here still waits to go up.
+  if (rowHash(k, { ...values, title: here.title }) === map.local_hash && summaryNewerInCloud(k, here, values)) {
+    if (!(await updateHere(sql, userId, k, key, only(values, ["title", "title_custom", ...auto, ...latest]), here))) return null;
+    await save(rowHash(k, values));
+    return "updated";
+  }
+  // Only this computer's summariser renamed it (the cloud changed something else, such as a pin):
+  // that comes down, and the name made here still waits to go up.
+  if (rowHash(k, { ...here, title: values.title }) === map.local_hash && renamedHere) {
+    if (!(await updateHere(sql, userId, k, key, without(values, ["title", "title_custom", ...(keepHere ? auto : [])]), here))) return null;
+    await save(rowHash(k, values), keepHere ? beforeHere(k, here, map) : undefined);
+    return "updated";
+  }
+  // Both summarisers renamed it, and nothing else differs: the name from the newer summary stays.
+  if (rowHash(k, { ...values, title: here.title }) === rowHash(k, here) && renamedHere && !Number.isNaN(msOf(values[at]))) {
+    if (!keepHere) {
+      const after = await updateHere(sql, userId, k, key, values, here);
+      if (!after) return null;
+      await save(rowHash(k, after));
+      return "updated";
+    }
+    if (!(await updateHere(sql, userId, k, key, without(values, ["title", "title_custom", ...auto]), here))) return null;
+    await save(rowHash(k, values), beforeHere(k, here, map));
+    return "updated";
+  }
+  return null;
+}
+
+/**
+ * Changed on both sides in the same way since they were last the same: the same name typed on
+ * both, or the conversation pinned on both a few seconds apart (a pin's time is only when each
+ * side pressed it). Nothing clashes: the cloud's copy comes down, its pin time with it, and a
+ * summary written here after the cloud's stays and still goes up. Null: they differ in something
+ * the person changed (the caller keeps the cloud's copy beside it).
+ */
+async function sameChangeBothSides(sql: Sql, userId: string, k: SyncKind, map: MapRow, cloudKey: string, stamp: string, values: Row, here: Row): Promise<Outcome | null> {
+  if (map.state !== "same") return null;
+  const pinTimes = (k.laterEdits ?? []).filter((c) => k.times?.includes(c) && here[c] != null && values[c] != null);
+  if (rowHash(k, { ...here, ...only(values, pinTimes) }) !== rowHash(k, values)) return null;
+  const keep = summaryNewerHere(k, here, values);
+  // The person typed here the very name the cloud's summariser chose: it stays typed here, and
+  // the map keeps the hash it had, so it is still "changed here" and the next push takes the
+  // typed mark up (then the cloud's summariser leaves the name alone too).
+  const typedHere = here.title_custom === true && values.title_custom !== true;
+  const down = keep ? without(values, k.auto ?? []) : values;
+  const after = await updateHere(sql, userId, k, keyValues(map.local_key), typedHere ? { ...down, title_custom: true } : down, here);
+  if (!after) return null;
+  await saveMap(sql, userId, k.kind, map.local_key, cloudKey, {
+    origin: map.origin, stamp, hash: typedHere ? map.local_hash : rowHash(k, after), ...(keep ? { syncedAt: beforeHere(k, here, map) } : {}),
+  });
+  return "updated";
+}
+
 async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcome> {
   const { sql, userId } = round;
   const cloudKeyVals = k.key.map((c) => (row[c] === null || row[c] === undefined ? null : String(row[c])));
@@ -431,16 +581,38 @@ async function applyGeneric(round: Round, k: SyncKind, row: Row): Promise<Outcom
     if (!here) { await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "removed_here"; }
     if (k.appendOnly) { await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: map.local_hash }); return "same"; }
     if (map.state === "both_changed" || rowHash(k, here) !== map.local_hash) {
+      // Changed here, while in the cloud only BeeZilla's own columns changed (the summariser):
+      // nothing clashes. Those come down, and what the person changed here still waits to go up
+      // (the map keeps the hash it had, so it is still "changed here").
+      // A summary written here after the cloud's stays here (and still goes up: see beforeHere).
+      if (map.state === "same" && k.auto && rowHash(k, values) === map.local_hash) {
+        const keep = summaryNewerHere(k, here, values);
+        const merged = await updateHere(sql, userId, k, keyValues(map.local_key), only(values, [...(keep ? [] : k.auto), ...(k.latest ?? [])]), here);
+        if (merged) {
+          await saveMap(sql, userId, k.kind, map.local_key, cloudKey, {
+            origin: map.origin, stamp, hash: map.local_hash, ...(keep ? { syncedAt: beforeHere(k, here, map) } : {}),
+          });
+          return "updated";
+        }
+      }
+      const named = await mergeAutoNames(sql, userId, k, map, cloudKey, stamp, values, here);
+      if (named) return named;
+      const alike = await sameChangeBothSides(sql, userId, k, map, cloudKey, stamp, values, here);
+      if (alike) return alike;
       await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, rowHash(k, here));
       return "conflict";
     }
-    const after = await updateHere(sql, userId, k, keyValues(map.local_key), values, here);
+    // Not changed here by the person. A summary written here after the cloud's stays, and goes up.
+    const newer = summaryNewerHere(k, here, values);
+    const after = await updateHere(sql, userId, k, keyValues(map.local_key), newer ? without(values, k.auto ?? []) : values, here);
     if (!after) {
       // Changed here in the moment between reading it and writing: it stays, the cloud's waits.
       await keepCloudCopy(sql, userId, k.kind, map.local_key, cloudKey, stamp, values, map, map.local_hash);
       return "conflict";
     }
-    await saveMap(sql, userId, k.kind, map.local_key, cloudKey, { origin: map.origin, stamp, hash: rowHash(k, after) });
+    await saveMap(sql, userId, k.kind, map.local_key, cloudKey, {
+      origin: map.origin, stamp, hash: rowHash(k, after), ...(newer ? { syncedAt: beforeHere(k, here, map) } : {}),
+    });
     return "updated";
   }
   if (here && k.kind === "brain_place" && here.placed_by === "auto") {
@@ -848,9 +1020,11 @@ export async function onlyHere(sql: Sql, userId: string): Promise<HereUnit[]> {
       }
     }
     const rowChanged = !!m && rowHash(KIND.conversation!, c) !== m.local_hash;
+    const summaryChanged = !!m && !rowChanged && changedQuietly(KIND.conversation!, c, m);
     if (!m && !fresh && !boardChanged) continue; // an empty conversation: nothing to push
-    if (m && !fresh && !boardChanged && !rowChanged) continue;
-    const bits = [fresh ? `${fresh} message${fresh === 1 ? "" : "s"}` : "", boardChanged ? "its Idea Board" : "", rowChanged ? "its name" : ""].filter(Boolean);
+    if (m && !fresh && !boardChanged && !rowChanged && !summaryChanged) continue;
+    const bits = [fresh ? `${fresh} message${fresh === 1 ? "" : "s"}` : "", boardChanged ? "its Idea Board" : "", rowChanged ? "its name or pin" : "",
+      summaryChanged ? "its summary" : ""].filter(Boolean);
     out.push({
       kind: "conversation", id: String(c.id), name: String(c.title || "Conversation"), state: m ? "changed_here" : "made_here",
       detail: (m ? "Changed here: " : "Made here: ") + (bits.join(", ") || "the conversation"),
@@ -989,6 +1163,8 @@ interface Outgoing {
   values: Row;
   base: string | null;
   hash: string | null;
+  /** Its hash is still the one the cloud has, but a pin or summary changed here since (changedQuietly). */
+  quiet?: boolean;
 }
 
 async function assetRow(sql: Sql, userId: string, id: number) {
@@ -1002,7 +1178,8 @@ async function rowsOf(sql: Sql, userId: string, unit: { kind: string; id: string
   const add = (k: SyncKind, row: Row, hash: string, extra?: { key?: (string | null)[] }) => {
     const local = keyOf(k.key.map((c) => row[c]));
     const m = mapOf(k.kind, local);
-    if (m && m.local_hash === hash && m.state === "same") return; // already the same in the cloud
+    const quiet = !!m && m.local_hash === hash && m.state === "same" && changedQuietly(k, row, m);
+    if (m && m.local_hash === hash && m.state === "same" && !quiet) return; // already the same in the cloud
     const values: Row = {};
     for (const c of k.columns) values[c] = k.json?.includes(c) ? jsonOf(row[c]) : row[c];
     // A row naming another by a key that differs in the cloud (a paired starter agent).
@@ -1016,6 +1193,7 @@ async function rowsOf(sql: Sql, userId: string, unit: { kind: string; id: string
       kind: k.kind, local, values, base: m?.cloud_stamp ?? null, hash,
       key: extra?.key ?? (m ? keyValues(m.cloud_key) : k.key.map((c) => (row[c] == null ? null : String(row[c])))),
       keyHere: !m && !extra?.key,
+      ...(quiet ? { quiet: true } : {}),
     });
   };
 
@@ -1134,7 +1312,13 @@ export async function pushUnits(
  * like, its hash), and the files they name. A question in a conversation keeps this, and its Yes
  * sends this and nothing newer.
  */
-interface Manifest { units: Array<{ kind: string; id: string }>; rows: Outgoing[]; files: FrozenFile[] }
+interface Manifest {
+  units: Array<{ kind: string; id: string }>;
+  rows: Outgoing[];
+  files: FrozenFile[];
+  /** When its rows were read. Once they are in the cloud, a summary written here after this still counts as changed here. */
+  at?: string | null;
+}
 
 const UNIT_KINDS: readonly string[] = ["conversation", "file", "document", "agent", "orchestration"];
 function cleanUnits(raw: unknown): Array<{ kind: string; id: string }> {
@@ -1145,6 +1329,8 @@ function cleanUnits(raw: unknown): Array<{ kind: string; id: string }> {
 }
 
 async function collect(sql: Sql, userId: string, units: Array<{ kind: string; id: string }>): Promise<Manifest> {
+  // Taken before anything is read: a summary written while the rows are read is sent again, never lost.
+  const at = isoOf((await sql<Row>`SELECT now() AS at`)[0]?.at);
   const maps = new Map<string, MapRow>((await sql<MapRow>`SELECT * FROM buzzy_sync_map WHERE user_id = ${userId}`).map((m) => [m.kind + " " + m.local_key, m]));
   const { up } = await fileNumbers(sql, userId);
   const rows: Outgoing[] = [];
@@ -1167,7 +1353,7 @@ async function collect(sql: Sql, userId: string, units: Array<{ kind: string; id
       });
     }
   }
-  return { units, rows, files };
+  return { units, rows, files, at };
 }
 
 /** A file as the push will send it: its bytes must still hash to `sha256` when they go. */
@@ -1223,7 +1409,7 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   for (const r of Array.isArray(manifest.rows) ? manifest.rows : []) {
     if (!r || !KIND[r.kind]) continue;
     const m = maps.get(r.kind + " " + r.local);
-    if (m && m.state === "same" && m.local_hash && m.local_hash === r.hash) continue; // already the same in the cloud
+    if (m && m.state === "same" && m.local_hash && m.local_hash === r.hash && !r.quiet) continue; // already the same in the cloud
     if (frozen && !(await stillHere(sql, userId, r))) continue; // deleted here since the question
     rows.push(r);
   }
@@ -1302,8 +1488,10 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
       }
       pushed++;
       const prior = maps.get(sent.kind + " " + sent.local);
+      // The same as the cloud's as it was read (manifest.at), not as it is now: a summary written
+      // here since then still counts as changed here, and the next push sends it.
       await saveMap(sql, userId, sent.kind, sent.local, keyOf(res.key ?? sent.key), {
-        origin: prior?.origin ?? "here", stamp: res.stamp ?? null, hash: partial[i] ? null : sent.hash,
+        origin: prior?.origin ?? "here", stamp: res.stamp ?? null, hash: partial[i] ? null : sent.hash, syncedAt: isoOf(manifest.at),
       });
     }
   }

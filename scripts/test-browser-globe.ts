@@ -382,13 +382,21 @@ section("One mode lets a browser job go");
   ok("on that turn: no document, no one-mode note, and a waiting question is left alone",
     // A schedule ask is answered by plan_dates alone, so it keeps the document gate shut too.
     /assessment\.size !== "small" && !orchestrating && !browserGo(?: && !scheduleAsk)?(?: && !scheduleJobAsk)?;/.test(src) &&
-      /const oneModeNote = orchestrating \|\| browserGo \? "" : turnNote\(/.test(src) &&
+      // #764: the interview gate is the third arm — while a journey's discovery
+      // is unanswered, the interview block is the only instruction, so the go
+      // note stays out (see server.ts interviewPending).
+      // CR-61 lesson: this pin is the same three-arm shape test-one-mode.ts:1262
+      // pins — \|\| is "||" in the source; the first attempt here used "\| \|"
+      // (pipe SPACE pipe), which never matches and fails the suite on a green tree.
+      /const oneModeNote = orchestrating \|\| browserGo \|\| interviewPending \? "" : turnNote\(/.test(src) &&
       /if \(!orchestrating && !\(browserGo && !browserDoor\)\) \{\n\s+if \(oneState\) await memory\.remember\(STATE_KEY/.test(src));
   ok("the browser gate and one mode's documents-only gate are both on the turn",
     /const toolCtx = \{[^}]*\n\s+browser: browserTurn,\n/.test(src) && /const toolCtx = \{[^}]*\n\s+documentsOnly: goMakesSomething/.test(src) &&
       // CR-16 widened the set: a diagram turn also needs a tool surface, so the
-      // expression now names all three gates instead of two.
-      /const toolTurnNeeded = explicitDocumentRequest \|\| browserTurn \|\| diagramIntent;/.test(src));
+      // expression now names all three gates instead of two. CR-56 follow-up (room
+      // 14983) keys the lane on arithmeticTool — the tool that is actually forced —
+      // so a detector false positive cannot take a turn off the audio model.
+      /const toolTurnNeeded = explicitDocumentRequest \|\| browserTurn \|\| diagramIntent \|\| arithmeticTool;/.test(src));
   ok("documents-only never holds a browser job back", offeredToolNames({ draftGateOpen: true, browser: true, documentsOnly: true }).includes("use_browser") && refusalFor("use_browser", { draftGateOpen: true, browser: true, documentsOnly: true }) === null);
 }
 

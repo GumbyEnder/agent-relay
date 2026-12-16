@@ -30,6 +30,7 @@ import {
   askPreferenceKey,
   askPreferenceText,
   assessRequest,
+  doorFields,
   readAskPreference,
   startsNewRequest,
   type AssessContext,
@@ -56,6 +57,8 @@ import {
   interviewQuestion,
   asksInsteadOfDoing,
   DO_IT_NOW,
+  DO_IT_NOW_PRINT,
+  printIntent,
   goReminder,
   isAcceptReply,
   isAskReply,
@@ -73,7 +76,9 @@ import {
   parseTicket,
   questionOptions,
   questionText,
+  doorFieldQuestion,
   stripAssumptions,
+  stripAssumptionsKeepDateLine,
   turnNote,
   wantsQuestionsFirst,
   type OneModeState,
@@ -755,8 +760,8 @@ check(
   "the reply never carries the internal CITE marker, and names the page it read",
 );
 check(
-  /assumptions: turnMakesSomething/.test(serverSrc) && /stripAssumptions\(cleanReply\)/.test(serverSrc),
-  "assumptions are asked for only when the turn makes something, and an invented list is stripped",
+  /assumptions: turnMakesSomething/.test(serverSrc) && /stripAssumptionsKeepDateLine\(cleanReply, message\)/.test(serverSrc),
+  "assumptions are asked for only when the turn makes something, and an invented list is stripped (H-01: a resolved relative date keeps its one line)",
 );
 check(/from your words: \$\{quoteTheirWords\(theirRequest, 300\)\}/.test(serverSrc) && /for your request \$\{quoteTheirWords\(theirRequest, 160\)\}/.test(serverSrc), "stored summaries point back to their words");
 check(/if \(!val \|\| slotValues\[slotId\]/.test(serverSrc), "the ticket never overwrites a brief line they gave");
@@ -776,8 +781,36 @@ check(/asksInsteadOfDoing\(reply\.content\)/.test(readFileSync(resolve(import.me
 check(goReminder().includes(ASSUMPTIONS_HEADING) && /No questions/.test(goReminder()) && !goReminder(true).includes(ASSUMPTIONS_HEADING), "the reminder after their message: the work, no questions, what was assumed");
 {
   const src = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/server.ts"), "utf8");
-  check(/String\(messages\[0\]!\.content\) \+ "\\n\\n" \+ goReminder\(surface === "voice"\)/.test(src), "the reminder ends the instructions on go turns");
+  check(/String\(messages\[0\]!\.content\) \+ "\\n\\n" \+ goReminder\(surface === "voice", printWanted\)/.test(src), "the reminder ends the instructions on go turns");
   check(!/afterNotes\.push\(goReminder/.test(src), "never as a system message after theirs (some providers refuse it)");
+}
+
+// H-09 (room 15720): a deliverable the person said they will print is complete on
+// paper — no bracket blanks, defaults under the assumptions heading, never a
+// question at the end. Non-print go turns keep today's placeholder behavior.
+{
+  check(printIntent("Make an opening checklist for a flower shop — they'll print it and post it on the door.") === true, "'they'll print it' is print intent");
+  check(printIntent("Make a checklist I can hand it out to the staff.") === true, "'hand it out' is print intent");
+  check(printIntent("Make an opening checklist for a flower shop.") === false, "no print words, no print turn");
+  // Room 15762: a bare "print" matched "a 3D printing checklist" and "the
+  // print shop invoice" — neither is about printing the deliverable.
+  check(printIntent("Make a 3D printing checklist") === false, "'3D printing' is not a print turn");
+  check(printIntent("Draft a note about the print shop invoice") === false, "'the print shop invoice' is not a print turn");
+  check(printIntent("I'll print it when it's done") === true, "'I'll print it' is print intent");
+  check(printIntent("Make a checklist to print for the staff") === true, "'to print' is print intent");
+  check(printIntent("Print the checklist so I can post it") === true, "'print the checklist' is print intent");
+  check(printIntent("I need a printable version") === true, "'printable version' is print intent");
+  const print = turnNote("fresh", { print: true });
+  check(/no bracketed blanks/.test(print) && !/\[Your business name\]/.test(print), "a print turn note carries no placeholder mandate");
+  check(/Never ask them for a name, a price, an address/.test(turnNote("fresh")), "a non-print turn note keeps today's placeholder mandate");
+  const reminder = goReminder(false, true);
+  check(/no bracketed blanks/.test(reminder) && reminder.includes(ASSUMPTIONS_HEADING) && /Never end with a question/.test(reminder), "the print reminder: complete on paper, the list, never a question");
+  check(!/\[Your business name\]/.test(goReminder(false, true)) && /\[Your business name\]/.test(goReminder(false, false)), "the placeholder mandate is print-gated, not the default");
+  check(/no bracketed blanks/.test(DO_IT_NOW_PRINT) && !/\[Your business name\]/.test(DO_IT_NOW_PRINT), "the print retry holds no placeholder mandate");
+  const src = readFileSync(resolve(import.meta.dirname, "..", "src/lib/buzzy/server.ts"), "utf8");
+  check(/printWanted \? DO_IT_NOW_PRINT : DO_IT_NOW/.test(src), "the asks-instead-of-doing retry is print-aware");
+  check(/if \(printWanted\) content = stripBracketBlanksDeep\(content\)/.test(src), "a printable's render content is stripped before it is rendered");
+  check(/stripBracketBlanks\(cleanReply\)/.test(src), "a printable's reply is stripped of bracket blanks");
 }
 
 // What already exists is an option, never a gate (the note and the tool's own result).
@@ -827,6 +860,14 @@ check(questionOptions("").length === 1 && questionOptions("")[0]!.value === "go"
 
 // ── 4. The prompts ─────────────────────────────────────────────────────
 check(/never ask "does this plan look right\?"/i.test(ONE_PERSONA), "the persona forbids plan-for-approval");
+// H-06 (room 15720): a weekday beside a calendar date is that date's own.
+// Relative dates follow H-01 (may be resolved, one-line disclosure), so the
+// persona must not also freeze them, and a rebase must not duplicate the
+// never-write line (buzzygrok hold, room 15875).
+check(/DATES AS THEY WROTE THEM/.test(ONE_PERSONA) && /must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona carries the weekday-date rule (H-06)");
+check(!/"by Friday" is "Friday"/.test(ONE_PERSONA), "the persona leaves relative dates to H-01, not frozen (15875)");
+check((ONE_PERSONA.match(/Leave a clearly marked blank instead\./g) || []).length === 1, "the never-write rule appears exactly once, not duplicated by a rebase (15875)");
+check(/must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona never writes a weekday its date contradicts (H-06)");
 check(!/ask exactly one question per turn|DISCOVERY FIRST|MANDATED GOAL|Decisions Made box|define the work/i.test(ONE_PERSONA), "no Work-mode interview in the persona");
 check(/DON'T REINVENT THE WHEEL/.test(ONE_PERSONA) && /THE RESULT, NOT THE MEANS/.test(ONE_PERSONA), "result over means, and what already exists");
 check(turnNote("fresh").includes(ASSUMPTIONS_HEADING) && /Leave the list out/.test(turnNote("fresh")), "fresh go lists assumptions when there are any");
@@ -1215,7 +1256,10 @@ check(parseQuestion('{"question":"When do you need it by?","suggested":"Before t
     "the server tells one mode with the board's own flag, worked out once, before one mode decides",
   );
   check(
-    /const oneModeNote = orchestrating(?: \|\| browserGo)? \? "" : turnNote\(/.test(serverSrc) &&
+    // #764: the interview gate is the third arm — while a journey's discovery
+    // is unanswered, the interview block is the only instruction, so the go
+    // note stays out (see server.ts interviewPending).
+    /const oneModeNote = orchestrating \|\| browserGo \|\| interviewPending \? "" : turnNote\(/.test(serverSrc) &&
       // A schedule ask is answered by plan_dates alone, so it also keeps the document gate shut.
       /assessment\.size !== "small" && !orchestrating(?: && !browserGo)?(?: && !scheduleAsk)?(?: && !scheduleJobAsk)?;/.test(serverSrc) &&
       /const playbookBlock = !orchestrating && \(requestedDraft \|\| hasExistingDraft\)/.test(serverSrc) &&
@@ -1268,6 +1312,51 @@ async function generatorChecks(): Promise<void> {
   check(spec === null, "a feature question from the model is refused: stop asking and start");
   check(/the why or the walls/.test(system) && /Never ask about features/.test(system), "the generator asks only the why and the walls");
   check(/starting point, not a spec/.test(system) && /how much to spend is asked separately/.test(system), "their idea is a starting point; the budget is its own question");
+}
+
+// H-01 (room 15720): a resolved relative date gets one assumption line, and
+// nothing else about the assumptions behavior changes.
+{
+  const withDate = "Here is your action list.\n\nWhat I assumed for you:\n- 'next wed' = Wednesday, December 23\n- The ledger is the Q4 one";
+  const noDate = "Here is your action list.\n\nWhat I assumed for you:\n- The ledger is the Q4 one";
+  const kept = stripAssumptionsKeepDateLine(withDate, "make an action list — Raj wants it next wed");
+  check(kept.includes("'next wed' = Wednesday, December 23"), "the resolved date line stays when their words carried a relative date");
+  check(!kept.includes("The ledger is the Q4 one"), "every other invented line still goes");
+  check(stripAssumptionsKeepDateLine(withDate, "make an action list for these notes") === stripAssumptions(withDate), "a turn with no relative date strips exactly as before");
+  check(stripAssumptionsKeepDateLine(noDate, "Raj wants it next wed") === stripAssumptions(noDate), "no date line in the reply: the list is stripped whole");
+  check(stripAssumptionsKeepDateLine("Plain answer, no list. next wed.", "next wed") === "Plain answer, no list. next wed.", "a reply with no list is untouched");
+}
+// H-04 (room 15720): a performed email/send door missing its own required
+// fields stops on those fields — one question, the nothing-is-sent reminder —
+// not the generic offer that named none of them 5 of 5 times.
+{
+  const qa = doorFields("Email my accountant about the Q4 numbers");
+  check(qa?.recipient === "your accountant" && qa?.missing.length === 2 && qa?.aboutNumbers === true, "the QA door is missing the address and the numbers");
+  check(
+    doorFieldQuestion(qa!) === "Nothing is sent until you approve it — one thing first: what's your accountant's email address, and which numbers should it include?",
+    "the stop is one question naming both fields, with the reminder",
+  );
+  check((doorFieldQuestion(qa!).match(/\?/g) ?? []).length === 1, "it asks exactly one question");
+  check(doorFields("Email dana@acme.com saying I'll be late for the Friday delivery") === null, "an email whose fields are all named keeps the current offer");
+  check(doorFields("Post the update to our Instagram") === null, "other doors keep the current offer");
+  const send = doorFields("Send it to Sarah about the quote");
+  check(send?.recipient === "Sarah" && send?.missing.length === 1 && send?.missing[0] === "address", "a send with the content named asks only for the address");
+  check(doorFieldQuestion(send!).endsWith("what's Sarah's email address?"), "the one-field stop names that field alone");
+  const a = assessRequest("Email my accountant about the Q4 numbers", {});
+  check(a.performsDoor === true, "the QA message performs a door");
+  check(askFirst(askOrGo(a), null, a) === "offer", "and the ladder stops it (the reply shape is H-04's change)");
+  // Room 15762: the phrasings a person actually uses, each read on its own
+  // shape — a recipient is never "them" and never a thing's name.
+  check(doorFields("Send the report to my boss")?.recipient === "your boss", "'send the report to my boss' reads the boss");
+  check(doorFieldQuestion(doorFields("Send the report to my boss")!).includes("what's your boss's email address"), "'send the report to my boss' asks for the boss's address");
+  check(doorFields("Send an email to my accountant")?.recipient === "your accountant", "'send an email to my accountant' reads the accountant");
+  check(doorFields("Can you email the Q4 numbers to my accountant?")?.recipient === "your accountant", "'email the Q4 numbers to my accountant' reads the accountant, not the numbers");
+  check(doorFields("Email the invoice to accounting")?.recipient === "accounting", "'email the invoice to accounting' reads accounting, not the invoice");
+  check(doorFields("email my accountant the q4 numbers")?.recipient === "your accountant", "'email my accountant the q4 numbers' reads the accountant");
+  const unclear = doorFields("Send it over when you can");
+  check(unclear?.recipient == null && doorFieldQuestion(unclear!).includes("what's their email address"), "an unreadable recipient says 'their email address'");
+  check(!doorFieldQuestion(unclear!).includes("them's"), "never 'them's'");
+  check(/doorFieldQuestion\(doorStop\)/.test(serverSrc) && /assessment\.performsDoor \? doorFields\(message\)/.test(serverSrc), "the server call site writes the field question on a performed door");
 }
 
 generatorChecks()

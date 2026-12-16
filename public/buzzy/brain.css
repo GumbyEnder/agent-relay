@@ -16,6 +16,10 @@
 .bzb button { all: unset; box-sizing: border-box; cursor: pointer; font: inherit; color: inherit; }
 .bzb button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; border-radius: 6px; }
 .bzb .bzb-shape { display: inline-flex; flex: 0 0 auto; color: var(--bc, #F472B6); }
+.bzb .bzb-folder-icon { display: inline-flex; flex: 0 0 auto; color: #bdbdbd; vertical-align: middle; }
+.bzb .bzb-folder-icon svg { display: block; }
+/* The type shape is drawn inside the folder's own SVG, centred on its body (brain.js folderIcon). */
+.bzb .bzb-folder-icon .bzb-fi-shape { fill: color-mix(in srgb, var(--bc, #F472B6) 50%, transparent); stroke: var(--bc, #F472B6); stroke-width: 1.5; }
 .bzb .bzb-shape svg { display: block; fill: color-mix(in srgb, var(--bc, #F472B6) 28%, transparent); stroke: var(--bc, #F472B6); stroke-width: 2.2; }
 
 /* ── The top: where you are, and the tools ─────────────────────────────── */
@@ -68,11 +72,16 @@
 /* Who works here. */
 .bzb .bzb-workers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
 .bzb .bzb-w-label { color: var(--bzb-muted); font-size: 12.5px; margin-right: 2px; }
-/* Each face sits in the middle of its chip, beside the name (owner, 2026-12-02: "when it says work
-   here, the Beezilla thing is not centered"). */
-.bzb .bzb-worker { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 4px; border-radius: 999px; border: 1px solid #333; background: #161616; font-size: 13px; line-height: 1; }
+/* Every chip is built the same: one height, a 24 px picture fitted to its box (agents.js pic, so
+   the creature's visible shape is centred whatever its see-through margins; the owner,
+   2026-12-08: Code Monkey sat "on the floor"), a fixed gap, then the name. shapes.css cuts the
+   chip to a hexagon with points --bz-tip wide, so the padding is the same on both sides: the
+   point plus 6 px. */
+.bzb .bzb-worker { display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; height: 32px; padding-block: 0; padding-inline: calc(var(--bz-tip, .7em) + 6px) !important; border-radius: 999px; border: 1px solid #333; background: #161616; font-size: 13px; line-height: 1; white-space: nowrap; }
 .bzb .bzb-worker.is-top { border-color: var(--c); box-shadow: 0 0 10px color-mix(in srgb, var(--c) 40%, transparent); }
-.bzb .bzb-worker img { flex: 0 0 24px; width: 24px; height: 24px; object-fit: contain; object-position: center; display: block; align-self: center; }
+.bzb .bzb-worker > .bz-fitpic, .bzb .bzb-worker > img { flex: 0 0 24px; width: 24px; height: 24px; }
+.bzb .bzb-worker > img { object-fit: contain; object-position: center; display: block; }
+.bzb .bzb-worker > span:not(.bz-fitpic) { display: block; line-height: 1; }
 
 /* Folders inside this one. */
 .bzb .bzb-subs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 14px; }
@@ -164,8 +173,7 @@
 .bzb-full .bzb-sub-folder:hover, .bzb-full .bzb-shortcut:hover { background: #252525; }
 .bzb-full .bzb-sub-name, .bzb-full .bzb-shortcut-name { flex: 1 1 auto; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bzb-full .bzb-sub-count, .bzb-full .bzb-shortcut-count { margin-left: auto; flex: 0 0 auto; color: #aaa; font-size: 12px; }
-.bzb-full .bzb-folder-icon { position: relative; display: inline-flex; flex: 0 0 18px; color: #bdbdbd; }
-.bzb-full .bzb-folder-icon .bzb-shape { position: absolute; left: 5px; top: 7px; }
+.bzb-full .bzb-folder-icon { position: relative; display: inline-flex; flex: 0 0 20px; color: #bdbdbd; }
 .bzb-full .bzb-shortcut-heading { padding: 16px 8px 5px; color: #aaa; font-size: 12px; font-weight: 700; }
 .bzb-full .bzb-shortcut-empty { padding: 3px 8px; color: #888; font-size: 12px; }
 .bzb-full .bzb-remembered-link { font-weight: 600; }
@@ -222,3 +230,8 @@
   .bzb .bzb-ex-meta { display: none; }
   .bzb .bzb-ex-detail { margin-left: calc(14px + var(--lvl, 0) * 12px); }
 }
+
+/* A memory opened from search: its row is found, centred, and tinted in its branch's colour for a moment. */
+.bzb .bzb-found { outline: 2px solid var(--bc, #F472B6); outline-offset: -2px; background: color-mix(in srgb, var(--bc, #F472B6) 22%, transparent); animation: bzb-found 2.5s ease-out forwards; }
+@keyframes bzb-found { 0%, 70% { background: color-mix(in srgb, var(--bc, #F472B6) 22%, transparent); outline-color: var(--bc, #F472B6); } 100% { background: transparent; outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .bzb .bzb-found { animation: none; } }

@@ -3,6 +3,58 @@
 (function () {
   'use strict';
   var selector = 'button, a[class*="btn"], a[class*="button"], a[class*="chip"], [data-bz-shaped-button]';
+  // Icon hexagons must be REGULAR (owner, 2026-12-08). shapes.css draws a regular one in a square box
+  // with no script; in any other box it reads --bz-hex, an exact pixel polygon set here. Keep this
+  // list in step with the icon rule in shapes.css (the labelled pills are elongated on purpose).
+  var iconSelector = 'button:has(> svg:only-child), button:has(> img:only-child), button[aria-label*="Close"], button[aria-label*="close"], button[aria-label*="Zoom"], button[aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear, .wb-tool, .wb-zoom button, #toolbar .tool, #micBtn.talk-btn, .bz-hex-icon, .bz-totop';
+  var SQ3 = Math.sqrt(3);
+  function r2(n) { return Math.round(n * 100) / 100; }
+  // Regular pointy-top hexagon centred in a w x h box: height H = min(h, w*2/sqrt3), width H*sqrt3/2.
+  function hexPoints(w, h, dx, dy) {
+    var H = Math.min(h, w * 2 / SQ3), W = H * SQ3 / 2, x0 = (w - W) / 2, y0 = (h - H) / 2;
+    dx = dx || 0; dy = dy || 0;
+    return [[w/2, y0], [x0+W, y0+H/4], [x0+W, y0+3*H/4], [w/2, y0+H], [x0, y0+3*H/4], [x0, y0+H/4]]
+      .map(function (p) { return [r2(p[0] + dx), r2(p[1] + dy)]; });
+  }
+  function hexPolygon(w, h) {
+    return 'polygon(' + hexPoints(w, h).map(function (p) { return p[0] + 'px ' + p[1] + 'px'; }).join(',') + ')';
+  }
+  var pctHex = /^polygon\(50%\s+0%,\s*93\.3/;
+  var hexResize = window.ResizeObserver && new ResizeObserver(function (entries) { fitHexes(entries.map(function (e) { return e.target; })); });
+  var hexSeen = new WeakSet(), hexQueue = new Set(), hexFrame = 0;
+  function watchHex(el) {
+    if (hexSeen.has(el) || !hexResize) return;
+    hexSeen.add(el); hexResize.observe(el);   // observe() reports the first size at once
+  }
+  function watchHexes(root) {
+    try {
+      if (root.matches(iconSelector)) watchHex(root);
+      root.querySelectorAll(iconSelector).forEach(watchHex);
+    } catch { /* a browser without :has(): the square fallback in shapes.css still applies */ }
+  }
+  // Reads first, writes after, so a batch costs one style recalculation, never one per button.
+  function fitHexes(els) {
+    var plan = els.filter(function (el) { return el.isConnected; }).map(function (el) {
+      var clip = getComputedStyle(el).clipPath, w = el.offsetWidth, h = el.offsetHeight;
+      var drawn = pctHex.test(clip) || (el.style.getPropertyValue('--bz-hex') !== '' && clip.indexOf('calc(') < 0);
+      return {el: el, w: w, h: h, drawn: drawn};
+    });
+    plan.forEach(function (p) {
+      if (p.drawn && p.w > 0 && p.h > 0 && Math.abs(p.w - p.h) > 0.5) {
+        p.el.style.setProperty('--bz-hex', hexPolygon(p.w, p.h));
+        p.el.style.setProperty('--bz-hex-in', hexPolygon(p.w - 3, p.h - 3));
+      } else { p.el.style.removeProperty('--bz-hex'); p.el.style.removeProperty('--bz-hex-in'); }
+    });
+  }
+  function queueHexes(els) {
+    els.forEach(function (el) { hexQueue.add(el); });
+    if (hexFrame) return;
+    hexFrame = requestAnimationFrame(function () {
+      hexFrame = 0;
+      var batch = Array.from(hexQueue); hexQueue.clear();
+      fitHexes(batch);
+    });
+  }
   function opaqueBackground(el) {
     for (var parent = el.parentElement; parent; parent = parent.parentElement) {
       var color = getComputedStyle(parent).backgroundColor;
@@ -71,6 +123,7 @@
     if (root.nodeType !== 1) return;
     if (root.matches(selector)) outline(root);
     if (root.matches('select')) outlineSelect(root);
+    watchHexes(root);
     root.querySelectorAll(selector).forEach(outline);
     root.querySelectorAll('select').forEach(outlineSelect);
   }
@@ -99,6 +152,8 @@
     new MutationObserver(function (records) {
       var changed = new Set();
       records.forEach(function (record) { if (record.target.matches(selector + ', select')) changed.add(record.target); });
+      records.forEach(function (r) { try { if (r.target.matches(iconSelector)) watchHex(r.target); } catch { /* no :has() */ } });
+      queueHexes(Array.from(new Set(records.map(function (r) { return r.target; }))).filter(function (el) { try { return el.matches(iconSelector); } catch { return false; } }));
       changed.forEach(function (el) { if (el.matches('select')) outlineSelect(el); else { el.removeAttribute('data-bz-outline'); outline(el); } });
     }).observe(document.documentElement, {attributes:true, subtree:true, attributeFilter:['class','aria-pressed','aria-selected','aria-checked','aria-expanded','disabled']});
   }
@@ -141,7 +196,8 @@
       overlay.setAttribute('width', w); overlay.setAttribute('height', h);
       var points;
       if (s.clipPath === 'none') points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
-      else if (/^polygon\(50%/.test(s.clipPath)) points = [[w/2,pad],[w-pad,h*.25+pad/2],[w-pad,h*.75-pad/2],[w/2,h-pad],[pad,h*.75-pad/2],[pad,h*.25+pad/2]];
+      // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
+      else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
       else {
         var tip = parseFloat(s.getPropertyValue('--bz-tip')) || 10;
         if (s.getPropertyValue('--bz-tip').trim().endsWith('em')) tip *= parseFloat(s.fontSize);

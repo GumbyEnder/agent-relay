@@ -59,6 +59,8 @@ async function main() {
     ["padded DONE", " DONE ", {}, false],
     ["Cancelled", "Cancelled", {}, false],
     ["Archived", "archived", {}, false],
+    ["Abandoned", "Abandoned", {}, false],
+    ["lowercase abandoned", "abandoned", {}, false],
     ["blank status", "", {}, true],
     ["null status", null, {}, true],
     ["board 3 of 4 Done", "In progress", { board: { Done: [1, 2, 3] } }, true],

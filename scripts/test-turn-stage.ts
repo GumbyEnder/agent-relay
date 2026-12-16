@@ -58,8 +58,10 @@ if (streamStart > 0 && streamCall > streamStart) {
   expect("no stage in the streaming branch", !/onStage/.test(server.slice(streamStart, streamCall)));
 }
 // The buffered branch is the plain `else` that runs chatCompletionFull with the
-// turn's tool list. It must emit the buffered stage before that call.
-const bufferedCall = server.indexOf('reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools');
+// turn's tool list — turnTools, the withdrawn-or-raw effective list (loopTools
+// stays the const raw surface since the H-10 follow-up). It must emit the
+// buffered stage before that call.
+const bufferedCall = server.indexOf('reply = await chatCompletionFull(messages, { model: routedModel, tools: turnTools');
 expect("buffered call found", bufferedCall > 0);
 if (bufferedCall > 0) {
   const before = server.slice(Math.max(0, bufferedCall - 900), bufferedCall);

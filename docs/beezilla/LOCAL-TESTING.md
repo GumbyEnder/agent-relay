@@ -74,7 +74,16 @@ printed in the server log as `[mail:dev] … Link: …`.) `scripts/probe-*.mjs` 
   BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in`. Pointing the base URL at localhost makes
   the model catalog local. `scripts/stand-in-model.mjs` is that server for the built-server
   probes (`--port`, `--delay`; default 8246 and 3500 ms); it echoes the ask back, which
-  `probe-new-conversation.mjs` asserts on.
+  `probe-new-conversation.mjs` asserts on. For a `read_table` turn it does what the forced
+  `tool_choice` tells a real model to do — calls the tool with the ref the ask names, then
+  answers only from the returned cells (or repeats the refusal, never a figure) — which is
+  what `probe-595-web-table.mjs` asserts on.
+- **A page you serve yourself is not readable by read_table**: the reader
+  (`src/lib/buzzy/website.ts`, `guardedPublicFetch`) refuses private and loopback addresses
+  before it connects, and no switch lifts that for the reader (the browser and API nodes have
+  their own `*_ALLOW_PRIVATE` for tests). A probe that wants a page's cells read has to point
+  at a public copy; `scripts/probe-595-web-table.mjs --public-url <url>` exists for exactly
+  that, and without it the probe pins the honest refusal instead.
 - **A real local model**: this Mac runs Ollama at 127.0.0.1:11434 with
   `browser-use:qwen3.8-27b-q8-64k`. It is a thinking model: through the OpenAI-style API it
   returns only `reasoning` unless the request has `"reasoning_effort": "none"`, so put a small
@@ -116,6 +125,16 @@ test silently disappears. Taken as of 2026-11-24: `pretest:ci` and `posttest:ci`
 (#357, #358; #395 took #366's place on `posttest:ci`), `posttest:wallet` is claimed by stamped
 #397 as well as #363, and `posttest:buzzy-art` (#362) and `posttest:buzzy-jobs` (#372) are still
 open. A key on `main` or in an open PR is taken.
+
+**The business-journey gate is not in the chain, on purpose.** `npm run test:e2e-journey`
+(`scripts/e2e-business-journey.mjs`, #210) boots the production build, signs a throwaway account in
+through the magic link and drives Talk as a non-technical owner: goal in their own words, the
+interview, a draft, Approve, and the output's link. It writes
+`reports/e2e-business-journey.json` and `.md` and exits non-zero on a failed step. It stays out of
+`test:ci` because it needs `.output/server/index.mjs` (a full `NODE_ENV=production npm run build`)
+and an installed Playwright browser — `npm ci` downloads neither. Wire it as a lifecycle hook once
+a CI job installs the browser; until then it runs by hand against a build, which is how the
+evidence in #210 was produced.
 
 ## 9. Pushing to the fork
 

@@ -88,6 +88,17 @@ check(/id="bzFbShot"/.test(nav), "the feedback panel offers a screenshot");
 check(/if \(shot\) payload\.screenshot = shot;/.test(nav), "the picture rides the same POST as the report");
 check(/var SHOT_MAX = 1500000;/.test(nav), "the browser refuses an oversized picture before the round trip");
 check(/if \(el\.id === "bzFbShotDrop"\)/.test(nav), "a person can remove the picture they attached");
+// 2026-12-07: the rows are display:flex, which beat the `hidden` attribute, so an
+// empty picture row (broken-image icon + Remove) showed before anything was attached.
+check(/#bzFeedback \[hidden\]\{display:none!important\}/.test(nav), "hidden parts of the panel stay hidden (no empty picture row)");
+check(/img\.onload = function \(\)/.test(nav) && !/alt="The screenshot you attached"/.test(nav), "the picture row appears only once the picture has drawn");
+// "Send another" rebuilt the form while the old element refs lived on: Speak typed
+// into a detached box and Send re-sent the previous words.
+check(/if \(text && body\.contains\(text\)\) return;/.test(nav), "the panel finds its rebuilt form after Send another");
+check(/shot = null;\s*body\.innerHTML =/.test(nav), "a sent picture does not ride along on the next report");
+// A silent clip made the speech model invent a sentence ("I'm going to be a doctor.").
+check(/if \(r\.loudest < MIC_SILENT\)/.test(nav), "a silent recording is never sent to the transcriber");
+check(/stopRecording\(true\);\s*panel\.classList\.remove\("open"\)/.test(nav), "closing the panel turns the microphone off");
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

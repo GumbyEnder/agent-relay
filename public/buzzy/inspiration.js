@@ -6,7 +6,7 @@
  *   var wall = BeeZillaInspiration.mount(el, { onPrompt: function (text) { ... } });
  *   wall.refresh();        // re-read assets and documents; returns a Promise
  *   wall.filter(fn);       // show only the items where fn(item) is truthy
- *   wall.filter('photo');  // or one kind: photo, audio, 3d, file, document
+ *   wall.filter('photo');  // or one kind: photo, video, audio, 3d, file, document
  *   wall.filter(null);     // show everything again
  *   wall.destroy();        // remove everything this mount added to the page
  *
@@ -23,7 +23,7 @@
   var ASSET_FILE_PREFIX = '/api/buzzy/assets/';
   var LIBRARY_PATH = '/buzzy/library?job=';
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  var FOCUSABLE = 'a[href], button:not([disabled]), audio[controls], input:not([disabled]), ' +
+  var FOCUSABLE = 'a[href], button:not([disabled]), audio[controls], video[controls], input:not([disabled]), ' +
     'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   var IDEAS = [
@@ -37,6 +37,7 @@
 
   var KIND_NAMES = {
     photo: 'Photo',
+    video: 'Video',
     audio: 'Audio',
     '3d': '3D model',
     file: 'File',
@@ -47,6 +48,7 @@
   var IMAGE_EXT = { png: true, jpg: true, jpeg: true, gif: true, webp: true, avif: true, bmp: true, svg: true };
   var AUDIO_EXT = { mp3: true, wav: true, m4a: true, aac: true, ogg: true, oga: true, flac: true };
   var MODEL_EXT = { glb: true, gltf: true, obj: true, usdz: true };
+  var VIDEO_EXT = { mp4: true, m4v: true, mov: true, webm: true };
 
   // The four typographic looks. Each item keeps its look because it is picked by a hash of its id.
   var TYPE_STYLES = [
@@ -216,7 +218,13 @@
 
   function assetKind(ct, ext) {
     if (ct.indexOf('image/') === 0) return 'photo';
-    if (ct.indexOf('audio/') === 0 || inMap(AUDIO_EXT, ext)) return 'audio';
+    // A song saved as .mp4 or .webm is still a song: its own type says so first.
+    if (ct.indexOf('audio/') === 0) return 'audio';
+    // A video plays where it is (owner, 2026-12-08: "we don't even have under inspiration
+    // a way to view videos … Should be able to double click or just click on play").
+    if (ct.indexOf('video/') === 0) return 'video';
+    if (inMap(AUDIO_EXT, ext)) return 'audio';
+    if ((ct === '' || ct === 'application/octet-stream') && inMap(VIDEO_EXT, ext)) return 'video';
     if (ct.indexOf('model/') === 0 || inMap(MODEL_EXT, ext)) return '3d';
     if ((ct === '' || ct === 'application/octet-stream') && inMap(IMAGE_EXT, ext)) return 'photo';
     return 'file';
@@ -264,6 +272,33 @@
       jobTitle: jobTitle,
       sub: sub
     };
+  }
+
+  // A made video arrives with its parts as files of the same name ("video-<job>.mp4",
+  // ".jpg" its picture, ".txt" its post text). They are one piece of work: the picture
+  // becomes the video's cover and neither shows as a card of its own.
+  function stemOf(title) {
+    return str(title).toLowerCase().replace(/\.[a-z0-9]{1,5}$/, '');
+  }
+
+  function pairVideoParts(items) {
+    var videos = {};
+    var i;
+    for (i = 0; i < items.length; i++) {
+      if (items[i].kind === 'video') videos[stemOf(items[i].title)] = items[i];
+    }
+    var out = [];
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      var owner = it.kind !== 'video' && inMap(videos, stemOf(it.title)) ? videos[stemOf(it.title)] : null;
+      if (owner && it.kind === 'photo') {
+        if (!owner.poster) owner.poster = it.url;
+        continue;
+      }
+      if (owner && it.kind === 'file' && (it.ext === 'txt' || it.ext === 'md')) continue;
+      out.push(it);
+    }
+    return out;
   }
 
   function documentItem(doc, order) {
@@ -325,6 +360,7 @@
       item = documentItem(documentRows[i], items.length);
       if (item) items.push(item);
     }
+    items = pairVideoParts(items);
     items.sort(function (a, b) {
       if (a.ts !== b.ts) return b.ts - a.ts;
       return a.order - b.order;
@@ -537,6 +573,8 @@
     card.setAttribute('aria-label', (KIND_NAMES[item.kind] || 'File') + ': ' + item.title);
     if (item.kind === 'photo') {
       fillPhoto(card, item);
+    } else if (item.kind === 'video') {
+      fillVideo(card, item);
     } else if (item.kind === 'audio') {
       fillAudio(card, item);
     } else if (item.kind === '3d') {
@@ -560,6 +598,71 @@
     });
     img.src = item.url;
     card.appendChild(img);
+  }
+
+  // The cover is the video's own first frame (or the picture made with it). Play plays it
+  // right here, with its controls; a double-click (or the corner button) opens it big.
+  function fillVideo(card, item) {
+    var v = document.createElement('video');
+    v.className = 'insp-video';
+    v.preload = 'metadata';
+    v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    v.draggable = false;
+    if (item.poster) v.poster = item.poster;
+    // "#t=0.1": the first real frame as the cover where there is no picture for it.
+    v.src = item.url + (item.poster ? '' : '#t=0.1');
+    v.setAttribute('aria-label', item.title);
+    v.addEventListener('error', function () {
+      card.classList.add('insp-card--broken');
+    });
+    v.addEventListener('loadedmetadata', function () {
+      var secs = Number(v.duration);
+      if (secs > 0 && isFinite(secs) && !card.querySelector('.insp-dur')) {
+        var m = Math.floor(secs / 60);
+        var r = Math.round(secs % 60);
+        if (r === 60) { m += 1; r = 0; }
+        card.appendChild(decorative(h('span', 'insp-dur', m + ':' + (r < 10 ? '0' : '') + r)));
+      }
+    });
+    v.addEventListener('pause', function () {
+      if (v.ended || !v.currentTime) card.classList.remove('insp-playing');
+    });
+    v.addEventListener('ended', function () {
+      card.classList.remove('insp-playing');
+      v.controls = false;
+    });
+    card.appendChild(v);
+    var play = makeButton('insp-play', 'Play ' + item.title, null);
+    play.appendChild(playSvg());
+    card.appendChild(play);
+  }
+
+  function playSvg() {
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    var path = document.createElementNS(SVG_NS, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    path.setAttribute('d', 'M8 5.5v13l10.5-6.5z');
+    path.setAttribute('fill', 'currentColor');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function playInCard(card) {
+    var v = card.querySelector('video.insp-video');
+    if (!v) return;
+    // One video sounds at a time on the wall.
+    var others = card.parentNode ? card.parentNode.querySelectorAll('video.insp-video') : [];
+    for (var i = 0; i < others.length; i++) {
+      if (others[i] !== v && !others[i].paused) others[i].pause();
+    }
+    card.classList.add('insp-playing');
+    v.controls = true;
+    var p = v.play();
+    if (p && p.catch) p.catch(function () { /* the browser said no (autoplay rules): its own play button is showing */ });
+    try { v.focus({ preventScroll: true }); } catch (err) { /* gone */ }
   }
 
   function fillAudio(card, item) {
@@ -701,6 +804,10 @@
       openViewer(state, item, expand);
       return;
     }
+    if (el.closest('.insp-play')) {
+      playInCard(card);
+      return;
+    }
     // Native controls inside a card (the audio player, links) keep their own clicks.
     if (el.closest('audio, video, a, input, select, textarea, button, label, .bzw')) return;
     // A click on the card itself points at the Idea Board (the strip came up on press).
@@ -710,6 +817,22 @@
       goTo(item.libraryUrl, e);
       return;
     }
+    openViewer(state, item, card);
+  }
+
+  // A double-click opens a video big and plays it (owner, 2026-12-08: "Should be able to
+  // double click or just click on play to play a video. You can expand it and play it").
+  // Its controls keep their own double-clicks (full screen).
+  function onRootDblClick(state, e) {
+    var el = elementOf(e.target);
+    if (!el || !el.closest || el.closest('button, a, input, select, textarea, label, .bzw, video[controls]')) return;
+    var card = cardFromEvent(state, e);
+    if (!card) return;
+    var item = itemByKey(state, card.getAttribute('data-key'));
+    if (!item || item.kind !== 'video') return;
+    var playing = card.querySelector('video.insp-video');
+    if (playing && !playing.paused) playing.pause();
+    e.preventDefault();
     openViewer(state, item, card);
   }
 
@@ -794,6 +917,20 @@
       img.src = item.url;
       wrap.appendChild(img);
       if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
+    } else if (item.kind === 'video') {
+      var vid = document.createElement('video');
+      vid.className = 'insp-viewer-video';
+      vid.controls = true;
+      vid.autoplay = true;
+      vid.playsInline = true;
+      vid.setAttribute('playsinline', '');
+      vid.preload = 'auto';
+      if (item.poster) vid.poster = item.poster;
+      vid.src = item.url;
+      vid.setAttribute('aria-label', item.title);
+      wrap.appendChild(vid);
+      if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
+      wrap.appendChild(downloadLink(item.url, item.title, 'Download video'));
     } else if (item.kind === 'audio') {
       wrap.appendChild(decorative(h('div', 'insp-glyph insp-glyph--big', '♪')));
       wrap.appendChild(h('p', 'insp-viewer-name', item.title));
@@ -1016,6 +1153,9 @@
     });
     root.addEventListener('keydown', function (e) {
       onRootKeydown(state, e);
+    });
+    root.addEventListener('dblclick', function (e) {
+      onRootDblClick(state, e);
     });
     root.addEventListener('pointerdown', function (e) {
       onRootPointerDown(state, e);

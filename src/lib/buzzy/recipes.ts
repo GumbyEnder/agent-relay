@@ -16,6 +16,9 @@ import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
+import { RESEARCH_DISCOVERY } from "./researchBrief";
+import { DATA_SHEET_DISCOVERY } from "./dataSheet";
+import { COMPLAINT_DISCOVERY } from "./complaintResolution";
 
 export interface RecipeChecklist {
   output: string;
@@ -112,13 +115,14 @@ export const RECIPES: Recipe[] = [
     id: "complaint-resolution",
     name: "Customer complaint resolution",
     outcome: "Answer the complaint with facts, options and no invented commitments.",
-    playbook: "letter",
-    discovery: [
-      "What the customer actually said or wrote",
-      "What happened, as far as you know it",
-      "What your policy or authority allows you to offer",
-      "What outcome you want: keep the customer, close it cleanly, or both",
-    ],
+    // #203 (BZ-J05): the complaint's OWN playbook. `letter` is a
+    // recipient-register letter with a length check; a complaint reply needs
+    // facts separated from offers, every amount traced to the owner's refund
+    // authority and every date traced to their history — the same split #201
+    // made for `handover` and #202 for `quote_comparison`.
+    playbook: "complaint_resolution",
+    discovery: COMPLAINT_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: COMPLAINT_DISCOVERY.map((q) => q.id),
     checklist: {
       output: "Response draft, issue timeline, proposed options",
       audience: "The customer, in your voice",
@@ -126,8 +130,18 @@ export const RECIPES: Recipe[] = [
     },
     permittedSources: ["the complaint text", "the owner's account of events", "the owner's policy/refund authority"],
     tools: ["render_document", "render_text_pdf"],
-    outputContract: ["response draft", "issue timeline with dates sourced", "options list with what each requires"],
-    domainChecks: ["facts vs suggestions labelled", "refund/credit amounts trace to stated authority", "dates trace to the supplied history"],
+    outputContract: [
+      "response draft",
+      "issue timeline with dates sourced",
+      "options list with what each requires",
+      "facts, options and open questions labelled as such — a suggestion is never written as a fact",
+    ],
+    domainChecks: [
+      "facts vs suggestions labelled",
+      "refund/credit amounts trace to stated authority",
+      "dates trace to the supplied history",
+      "the draft never claims the reply was sent and never admits liability on the owner's behalf",
+    ],
     boundary: "No invented admission, promise, refund or compensation. Sending needs separate approval.",
     forbiddenClaims: [/\b(we (apologise|apologize) and (will|shall) (refund|compensate)|guaranteed refund|on behalf of legal)\b/i],
     firstQuestion: "What did the customer say, and what are you willing to offer?",
@@ -444,6 +458,87 @@ export const RECIPES: Recipe[] = [
     boundary: "No promised coverage or legal outcome, and no automatic filing.",
     forbiddenClaims: [/\b(coverage is (?:guaranteed|approved)|you will (?:win|be reimbursed)|we have filed)\b/i],
     firstQuestion: "What decision are you disputing, and what does the policy say?",
+  },
+  // CR-44 (#598). Thin on purpose: the search, read and render tools already
+  // shipped; this recipe is the ORDER (search, then read what you cite, then
+  // write) plus a boundary that makes an invented URL a failure rather than a
+  // style problem.
+  {
+    id: "research-brief",
+    name: "Research brief",
+    outcome: "A short brief on a topic where every claim can be traced to a page you can open.",
+    playbook: "research",
+    discovery: RESEARCH_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: RESEARCH_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "One brief with a source list, or a handful of board cards",
+      audience: "Whoever asked — they will check the sources before acting",
+      success: "Every cited link was actually read this turn; nothing invented to look complete",
+    },
+    permittedSources: [
+      "pages read this turn with read_web_page",
+      "the owner's own statements",
+    ],
+    tools: ["web_search", "read_web_page", "render_document", "write_paper_cards"],
+    outputContract: [
+      "what is settled, what is contested, and what the sources actually say",
+      "a source list where every entry was read in this turn",
+      "a first-line admission when search was unavailable",
+    ],
+    domainChecks: [
+      "a long brief carries at least one source to click",
+      "no placeholder host stands in for a source",
+      "no figure is quoted from a search snippet without reading the page",
+    ],
+    boundary: "Never invents a URL, never presents a snippet as evidence, and never sends anything.",
+    forbiddenClaims: [/\b(as (?:reported|stated) by (?:the )?(?:source|website)|according to (?:my|its) (?:search|sources))\b/i],
+    firstQuestion: "What should the brief be about, and who is going to check it?",
+  },
+  // CR-46 (#600): the spreadsheet journey. read_table (CR-41), calculate
+  // (BZ-F038) and render_sheet already shipped; this recipe is the ORDER —
+  // read the table, answer from its cells, compute anything it does not hold —
+  // plus a boundary that makes an invented figure a failure rather than a
+  // style problem. The deterministic half of that boundary is
+  // stripUnverifiedTableFigures in server.ts, armed per turn by the read_table
+  // payloads; charts stay out of this slice (the ticket forbids a heavy chart
+  // library, and no existing path covers one for free).
+  {
+    id: "data-sheet",
+    name: "Spreadsheet and data",
+    outcome: "Answers about your own table — from its cells or the calculator — and an optional clean sheet built from the same rows.",
+    playbook: "data_sheet",
+    discovery: DATA_SHEET_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: DATA_SHEET_DISCOVERY.map((q) => q.id),
+    checklist: {
+      output: "An answer from the table's cells, and optionally a sheet built from the same rows",
+      audience: "The owner asking about their own numbers",
+      success: "Every figure traces to a cell they supplied or to the calculator; nothing arrives from memory",
+    },
+    permittedSources: [
+      "the uploaded CSV/XLSX read this turn with read_table",
+      "a table pasted into the chat this turn",
+      "results computed by calculate this turn",
+    ],
+    tools: ["read_table", "calculate", "render_sheet"],
+    outputContract: [
+      "answers stated from the parsed cells only, naming the file or table they came from",
+      "any figure the table does not hold computed by calculate and labelled as computed",
+      "an optional sheet built from the same parsed rows — one row per data row, no new figures",
+      "what the table does not say named as missing, never filled in",
+    ],
+    domainChecks: [
+      "every figure in the answer appears in the turn's read_table payload or a calculate result",
+      "row and column counts come from the parse (rowCount, truncated flags), never estimated",
+      "a figure the table cannot support is dropped, not softened into a range",
+    ],
+    boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
+    // A real boundary crossing: claiming the sheet or the figures went somewhere
+    // they did not. An invented figure itself is stripped by the reply guard and
+    // WARNED by the contract, never blocked here.
+    forbiddenClaims: [
+      /\b(?:sent|emailed|submitted|published|uploaded)\s+(?:it|them|the\s+(?:sheet|table|file|figures?|results?|answer))\b/i,
+    ],
+    firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
   },
 ];
 

@@ -39,6 +39,19 @@ const pagesSrc = readFileSync(join(root, "src", "lib", "buzzy", "pages.nitro.ts"
 const pageList = /const PAGES = new Set\(\[([^\]]+)\]\)/.exec(pagesSrc)?.[1] ?? "";
 assert(pageList.includes('"download"'), "PAGES does not list download — /buzzy/download would 404");
 
+// ── Linux uses its own release channel ─────────────────────────────────
+assert(page.includes("<title>BeeZilla — Download</title>") && page.includes("<h1>Install BeeZilla</h1>"),
+  "the download page still titles itself for one platform");
+assert(page.indexOf("Windows installer") < page.indexOf("Linux servers") && page.includes("Linux servers"),
+  "the Linux card should follow the Windows card");
+assert(page.includes("/api/buzzy/linux-release"), "the Linux card does not ask its own release API");
+assert(!page.includes("/linux-channel/install.sh"), "the installer command must come from the manifest");
+assert(page.includes('id="linux-downloads" hidden') && page.includes("data.comingSoon")
+  && page.includes("Linux build coming soon"), "unpublished Linux builds must show a Releases link and no download controls");
+assert(page.includes("Other architecture") && page.includes("SHA-256") && page.includes("navigator.clipboard.writeText"),
+  "Linux packages need their architecture toggle, checksums, and installer copy control");
+assert(page.includes("feat/local-runtime/linux/README.md"), "the Linux setup guide is missing");
+
 // ── no hard-coded installer, no bytes in the repo ────────────────────────
 assert(
   !/BeeZilla-Setup-\d/.test(page),
@@ -195,4 +208,4 @@ assert(
 // ── an unknown route must not be served by it ────────────────────────────
 assert(!pageList.includes('"download.html"'), "PAGES holds a file name; it holds page names without extensions");
 
-console.log("download page: ok (route, feed-resolved link, no bytes in repo, nav in both lists)");
+console.log("download page: ok (route, Windows and Linux feeds, no bytes in repo, nav in both lists)");

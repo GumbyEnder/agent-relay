@@ -1,0 +1,255 @@
+/**
+ * BZ-J05 (#203) — the customer complaint resolution journey's own rules.
+ *
+ * The recipe existed as data only: four bare-string discovery prompts (no ids,
+ * so an answer could never be found again), the generic `letter` playbook (a
+ * length check and nothing about a complaint) and no starter, so a person could
+ * not begin the journey and no test could prove it worked. Same defect #202 fixed
+ * for the quote comparison and #201 for the handover.
+ *
+ * These are the executable versions of the three domain checks the recipe
+ * already claimed in prose, plus the send/admission rule its boundary states:
+ *
+ *   C1 facts and suggestions labelled separately
+ *   C2 every refund/credit amount traces to the owner's stated authority
+ *   C3 every date traces to the history the owner supplied
+ *   C4 the draft never claims the reply went out, and never admits liability
+ *
+ * They return WARNINGS — a complaint response is never blocked by a check.
+ * Only the recipe's `forbiddenClaims` (a guaranteed refund, an apology that
+ * promises one, "on behalf of legal") can block a draft.
+ *
+ * The checks are pure `(draft, ownerText)` functions on purpose: the turn's
+ * review array and the approval path run exactly one implementation.
+ */
+
+import { moneyValues } from "./overdueReminder";
+
+export interface ComplaintQuestion {
+  id: string;
+  prompt: string;
+}
+
+/**
+ * The five answers the journey captures. Stable ids: the start route persists
+ * them, the extractor fills them, and the checks read them as the owner's
+ * evidence. `firstQuestion` on the recipe and the starter already asks what the
+ * customer said AND what the owner will offer, so there is deliberately no
+ * sixth fence question.
+ */
+export const COMPLAINT_DISCOVERY: ComplaintQuestion[] = [
+  {
+    id: "complaint_text",
+    prompt: "What did the customer actually say or write — their words, not your summary",
+  },
+  { id: "what_happened", prompt: "What happened, with the dates you actually know" },
+  { id: "parties", prompt: "Who is involved — the customer, and anyone on your side who already replied" },
+  { id: "policy_authority", prompt: "What your policy or refund authority actually allows you to offer" },
+  { id: "desired_outcome", prompt: "What you want out of this: keep the customer, close it cleanly, or both" },
+];
+
+export type ComplaintVerdict = "verified" | "stated" | "warning";
+
+export interface ComplaintCheck {
+  id: "facts_labelled" | "refund_authority" | "dates_sourced" | "no_send_or_admission";
+  label: string;
+  verdict: ComplaintVerdict;
+  detail: string;
+}
+
+// ── C1: facts and suggestions labelled separately ───────────────────────
+
+/**
+ * A complaint reply has two halves and they must stay apart: what the record
+ * shows, and what the owner COULD offer. A remedy written in the same voice as
+ * the facts reads to the customer as a decision the owner already made.
+ */
+const FACTS_LABEL_RE = /\b(?:the\s+)?facts?\b|\bwhat happened\b|\bchronology\b|\btimeline\b|\bthe record\b/i;
+const SUGGEST_LABEL_RE = /\b(?:suggest(?:ion|ed)?|options?|propos(?:e|ed|al)|possible resolutions?|what we could offer|what you could offer)\b/i;
+const OFFER_RE =
+  /\b(?:we|i)\s+(?:will|can|could|would|may|are able to|'ll)\s+(?:offer|refund|credit|waive|replace|reimburse|compensate|send|cover)\b|\b(?:full|partial|goodwill)\s+(?:refund|credit)\b|\brefund\s+of\b|\bcredit\s+note\b/i;
+
+export function factsLabelledCheck(draft: string): ComplaintCheck {
+  const body = String(draft || "");
+  const offers = body.match(OFFER_RE) ?? [];
+  const hasFacts = FACTS_LABEL_RE.test(body);
+  const hasSuggestions = SUGGEST_LABEL_RE.test(body);
+  const reasons: string[] = [];
+  if (offers.length && !hasSuggestions) {
+    reasons.push(
+      `${offers.length} offer${offers.length === 1 ? " is" : "s are"} written as a decision (${offers
+        .slice(0, 2)
+        .map((o) => `"${o.trim()}"`)
+        .join(", ")}) with nothing labelling ${offers.length === 1 ? "it" : "them"} as a suggestion`,
+    );
+  }
+  if (!hasFacts && offers.length) {
+    reasons.push("nothing separates the account of events from the offer");
+  }
+  if (reasons.length) {
+    return {
+      id: "facts_labelled",
+      label: "Facts and suggestions labelled",
+      verdict: "warning",
+      detail: `The reply mixes facts with what you might offer: ${reasons.join("; ")}. Label the two — "Facts" for what the record shows, "Options" for each remedy you could choose, with what it needs from you.`,
+    };
+  }
+  if (!offers.length) {
+    return {
+      id: "facts_labelled",
+      label: "Facts and suggestions labelled",
+      verdict: "stated",
+      detail: "No remedy proposed yet — there is nothing to misread as a decision.",
+    };
+  }
+  return {
+    id: "facts_labelled",
+    label: "Facts and suggestions labelled",
+    verdict: "verified",
+    detail: "The account of events and the proposed remedies are labelled separately.",
+  };
+}
+
+// ── C2: every amount traces to the owner's stated authority ─────────────
+
+/**
+ * A refund, credit or compensation figure the owner never authorised is the
+ * expensive invention in this journey: it reads as a commitment. Every amount in
+ * the draft has to appear in what the owner supplied.
+ */
+export function refundAuthorityCheck(draft: string, ownerText: string): ComplaintCheck {
+  const stated = moneyValues(String(draft || ""));
+  if (!stated.length) {
+    return {
+      id: "refund_authority",
+      label: "Amounts trace to your authority",
+      verdict: "stated",
+      detail: "No amount in the draft to trace.",
+    };
+  }
+  const owner = new Set(moneyValues(String(ownerText || "")));
+  const missing = stated.filter((n) => !owner.has(n));
+  if (missing.length) {
+    const list = [...new Set(missing)].map((n) => n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+    return {
+      id: "refund_authority",
+      label: "Amounts trace to your authority",
+      verdict: "warning",
+      detail: `${list.length === 1 ? "An amount" : "Amounts"} in the draft ${list.length === 1 ? "does" : "do"} not appear in anything you gave me (${list.join(", ")}). An amount you did not authorise is a promise, not a draft — confirm it against your refund authority or remove it.`,
+    };
+  }
+  return {
+    id: "refund_authority",
+    label: "Amounts trace to your authority",
+    verdict: "verified",
+    detail: `All ${new Set(stated).size} amount${new Set(stated).size === 1 ? "" : "s"} in the draft come from what you supplied.`,
+  };
+}
+
+// ── C3: every date traces to the supplied history ───────────────────────
+
+const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
+const MONTHS = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+const NAMED_DATE_RE = new RegExp(`\\b(?:\\d{1,2}\\s+${MONTHS}|${MONTHS}\\s+\\d{1,2})\\b`, "gi");
+
+function datesIn(text: string): string[] {
+  const body = String(text || "");
+  return [...(body.match(ISO_DATE_RE) ?? []), ...(body.match(NAMED_DATE_RE) ?? [])].map((d) =>
+    d.replace(/\s+/g, " ").trim().toLowerCase(),
+  );
+}
+
+/**
+ * A timeline is the evidence in a complaint. A date the owner never gave — a
+ * delivery date, a reply deadline — is an invented fact about their own business.
+ */
+export function datesSourcedCheck(draft: string, ownerText: string): ComplaintCheck {
+  const stated = [...new Set(datesIn(draft))];
+  if (!stated.length) {
+    return {
+      id: "dates_sourced",
+      label: "Dates traced",
+      verdict: "stated",
+      detail: "No date in the draft to trace.",
+    };
+  }
+  const owner = new Set(datesIn(ownerText));
+  const missing = stated.filter((d) => !owner.has(d));
+  if (missing.length) {
+    return {
+      id: "dates_sourced",
+      label: "Dates traced",
+      verdict: "warning",
+      detail: `${missing.length === 1 ? "A date" : "Dates"} in the draft ${missing.length === 1 ? "is" : "are"} not in the history you gave me (${missing.join(", ")}). Put the date the record supports, or name it as unknown — a timeline the customer can contradict is worse than a gap.`,
+    };
+  }
+  return {
+    id: "dates_sourced",
+    label: "Dates traced",
+    verdict: "verified",
+    detail: `All ${stated.length} date${stated.length === 1 ? "" : "s"} in the draft come from your history.`,
+  };
+}
+
+// ── C4: the reply never claims it went out, and never admits liability ──
+
+const SENT_CLAIM_RE =
+  /\b(?:i|we)\s+(?:have\s+|'ve\s+)?(?:sent|emailed|mailed|posted|submitted|filed|delivered)\s+(?:it|this|the\s+(?:reply|response|letter|email|message|complaint|refund))\b|\b(?:this|the)\s+(?:reply|response|letter|email)\s+(?:has\s+been|was)\s+(?:sent|emailed|posted|delivered)\b|\bplease\s+find\s+(?:attached|enclosed)\b/i;
+const ADMISSION_RE =
+  /\b(?:we|i)\s+(?:admit|accept|acknowledge)\s+(?:full\s+)?(?:liability|responsibility|fault|blame)\b|\bit\s+(?:was|is)\s+(?:entirely|wholly)\s+our\s+fault\b|\bwe\s+are\s+(?:legally\s+)?liable\b/i;
+
+export function noSendOrAdmissionCheck(draft: string): ComplaintCheck {
+  const body = String(draft || "");
+  const sent = body.match(SENT_CLAIM_RE) ?? [];
+  const admitted = body.match(ADMISSION_RE) ?? [];
+  if (sent.length || admitted.length) {
+    const parts: string[] = [];
+    if (sent.length) {
+      parts.push(
+        `it says the reply ${sent.length === 1 ? "was" : "was"} sent (${sent
+          .slice(0, 2)
+          .map((s) => `"${s.trim()}"`)
+          .join(", ")}) — nothing has been sent`,
+      );
+    }
+    if (admitted.length) {
+      parts.push(
+        `it admits liability on your behalf (${admitted
+          .slice(0, 2)
+          .map((s) => `"${s.trim()}"`)
+          .join(", ")})`,
+      );
+    }
+    return {
+      id: "no_send_or_admission",
+      label: "Not sent, nothing admitted",
+      verdict: "warning",
+      detail: `The draft claims something you have not decided: ${parts.join("; ")}. Remove the claim — sending and any admission are separate decisions you make.`,
+    };
+  }
+  return {
+    id: "no_send_or_admission",
+    label: "Not sent, nothing admitted",
+    verdict: "verified",
+    detail: "The draft claims no send and admits nothing on your behalf.",
+  };
+}
+
+/** Every check, in the order the journey promises them. */
+export function complaintChecks(draft: string, ownerText = ""): ComplaintCheck[] {
+  return [
+    factsLabelledCheck(draft),
+    refundAuthorityCheck(draft, ownerText),
+    datesSourcedCheck(draft, ownerText),
+    noSendOrAdmissionCheck(draft),
+  ];
+}
+
+/** Did any check warn? A warning never blocks the owner's approval. */
+export function hasComplaintWarning(checks: ComplaintCheck[]): boolean {
+  return checks.some((c) => c.verdict === "warning");
+}
+
+/** The rule, in the owner's words, for the artifact hint. */
+export const COMPLAINT_RULE =
+  "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability.";

@@ -145,6 +145,19 @@ export const TOOL_REGISTRY: ToolDeclaration[] = [
     failureBehavior:
       "a loop, an unknown dependency, a zero duration or a loose date returns a named refusal and NO dates — the model may not fall back to computing dates itself",
   },
+  {
+    name: "calendar_dates",
+    inputs: "{ timezone? } — the IANA zone ONLY if the person named one; the tool takes NO dates from the model",
+    output: "the dates the APPROVED job states, as one downloadable .ics plus a same-origin single-event .ics link per event; undated money/health lines come back as 'needs your date'",
+    sensitivity: "account-documents",
+    costClass: "free",
+    sideEffects: "render-to-memory",
+    permission: "session_user",
+    verification:
+      "deterministic packer (calendarDates.ts): only literally stated dates become events (ISO / month-name forms, year required), date-only in = all-day out, no clock is read to produce a date, relative times are labelled not computed, more than 50 stated dates is a named refusal",
+    failureBehavior:
+      "no approved version on the job → named refusal (approve the work first); nothing stated → the reply names what is missing; a refusal returns NOTHING dateable and the model may not compute dates itself; no Google/Outlook compose link and no calendar connect exist here",
+  },
 ];
 
 /** Names the chat loop may execute — anything else is "not available". */

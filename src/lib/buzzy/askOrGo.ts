@@ -401,6 +401,118 @@ const DOOR_VERB = new RegExp(
 /** Words that leave the result open. */
 const VAGUE = /\b(something|anything|some kind of|some sort of|stuff|whatever|ideas?|not sure|maybe|i don'?t know|dunno|cool|nice|fun|better|awesome|amazing|help me( with)?|figure out|kind of|sort of)\b/gi;
 
+// ── H-04 (room 15720): what a performed email/send door is missing ────────
+
+/**
+ * The recipient and the missing required fields of a performed email/send door.
+ *
+ * "Email my accountant about the Q4 numbers" was answered with the generic
+ * offer 5 of 5 times (room 15720): the door held and nothing was sent, but the
+ * reply named none of what was missing. On such a door the stop is the missing
+ * fields as ONE question — the address, which numbers — with the reminder that
+ * nothing is sent without approval.
+ *
+ * Only the email/send/mail doors have field sets; every other door keeps the
+ * current offer, whatever its message names.
+ */
+export interface DoorFields {
+  /** Who it goes to, in words safe to say back ("my accountant" → "your accountant"); null when it cannot be read cleanly. */
+  recipient: string | null;
+  /** The fields the message does not name. */
+  missing: Array<"address" | "content">;
+  /** The material is numbers ("the Q4 numbers"), not prose. */
+  aboutNumbers: boolean;
+}
+
+/** An email address, however written. */
+const EMAIL_ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
+/** The words that say what the email should carry. */
+const CONTENT_GIVEN =
+  /["“][^"”]{2,200}["”]|\b(?:saying|that says|tell them|let them know|asking (?:him|her|them|about)|attached|enclosed|the (?:draft|document|report|file|invoice|quote|notes|transcript|attachment|price list|list|minutes|memo|letter)|copy (?:the|my|our))\b/i;
+/** The material is figures, not words. */
+const NUMBERS_WORDS = /\b(?:numbers?|figures?|results?|totals?|data|statements?|earnings|revenue|expenses?)\b/i;
+
+/**
+ * "my accountant" / "our customers" / "Sarah" — the one the door goes to, or
+ * null when it cannot be read cleanly (the question then says "their", never
+ * "them's" or a thing's name — room 15762).
+ *
+ * The phrasings a person actually uses, each read on its own shape:
+ *   - "email X about …"            → X          ("my accountant about the Q4 numbers")
+ *   - "email/send … to X"          → X          ("the Q4 numbers to my accountant",
+ *                                               "the report to my boss", "an email to my accountant",
+ *                                               "the invoice to accounting")
+ *   - "email my X the …"           → my X       ("my accountant the q4 numbers")
+ *   - "email X" (a person or name) → X          ("Email Sarah", "Email accounting")
+ * A candidate that names a thing — digits, "the invoice", "the Q4 numbers",
+ * "an email" — is rejected, and the question falls back to "their email address".
+ */
+/** A person or a role, never a thing. */
+const PERSON_WORD =
+  /\b(?:boss|accountant|accounting|lawyer|attorney|counsel|team|staff|client(?:s)?|customer(?:s)?|vendor(?:s)?|landlord|tenant|manager|supervisor|doctor|dentist|bank(?:er)?|broker|agent|editor|publisher|hr|payroll|finance|bookkeeper|receptionist|secretary|assistant|employee(?:s)?|colleague(?:s)?|coworker(?:s)?|mom|dad|mother|father|wife|husband|partner|sister|brother|son|daughter|neighbou?r|friend|teacher|professor|plumber|electrician|contractor|supplier|everyone|everybody)\b/i;
+/** A thing the email carries — such words mark content, never the recipient. */
+const THING_WORD =
+  /\b(?:report|invoice|numbers?|figures?|results?|totals?|quote|draft|document|doc|file|letter|memo|notes?|transcript|data|summary|e-?mail|message|receipt|statement|budget|earnings|expenses?|attachment|list|minutes|q\d)\b/i;
+/** Politeness that can sit in front of the verb. */
+const LEAD_IN =
+  /^(?:please\s+|now\s+|just\s+|ok(?:ay)?[,:\s]+|can you\s+|could you\s+|would you\s+|will you\s+|i (?:want|need|'d like)\s+(?:you\s+)?to\s+|go ahead and\s+)+/i;
+
+/** A raw candidate becomes a recipient only when it names someone, not a thing. */
+function readRecipient(cand: string): string | null {
+  const t = String(cand || "").trim().replace(/[?,!.;:]+$/, "").replace(/\s+/g, " ").replace(/\s+(?:the|a|an)$/i, "");
+  if (!t) return null;
+  if (/\d/.test(t)) return null; // "the Q4 numbers" — a thing
+  if (THING_WORD.test(t)) return null; // "the invoice", "an email"
+  if (/^(?:the|a|an)\b/i.test(t) && !PERSON_WORD.test(t)) return null; // an article marks a thing
+  if (/\b(?:it|this|that|them|to)\b/i.test(t)) return null; // "it to Sarah" — not a recipient
+  if (t.split(" ").length > 4) return null; // "my boss and a copy to..." — unreadable
+  return t.replace(/^(?:my|our)\b/i, "your");
+}
+
+function doorRecipient(m: string): string | null {
+  const verb = String(m || "").trim().replace(LEAD_IN, "").match(/^(?:e-?mail|mail|send)\s+(.+)$/i);
+  if (!verb) return null;
+  const s = verb[1]!.trim();
+  // 1. "… to X" — the recipient follows the "to" that carries it.
+  for (const to of s.matchAll(/\bto\s+([A-Za-z][A-Za-z'’-]*(?:\s+[A-Za-z][A-Za-z'’-]*)*)/gi)) {
+    const cand = readRecipient(to[1]!.split(/\s+(?:about|regarding|re:|saying|that says|and let them know)\b/i)[0]!);
+    if (cand) return cand;
+  }
+  // 2. "email X about/saying …" — the recipient sits before the separator.
+  const sep = s.match(/^([A-Za-z][A-Za-z'’ -]*)\s+(?:about|regarding|re:|on the topic of|saying|that says|and let them know)\b/i);
+  if (sep) {
+    const cand = readRecipient(sep[1]!);
+    if (cand) return cand;
+  }
+  // 3. "email my X the …" — a possessive opens with the person.
+  const poss = s.match(/^((?:my|our|his|her|their)\s+[A-Za-z][A-Za-z'’-]*(?:\s+[A-Za-z][A-Za-z'’-]*)?)/i);
+  if (poss) {
+    const cand = readRecipient(poss[1]!);
+    if (cand) return cand;
+  }
+  // 4. "email X" — a bare person word or a proper name.
+  const first = s.split(/\s+/)[0] ?? "";
+  if (PERSON_WORD.test(first) || /^[A-Z][a-z]+(?:['’][A-Za-z]+)?$/.test(first)) {
+    const cand = readRecipient(first);
+    if (cand) return cand;
+  }
+  return null;
+}
+
+export function doorFields(message: string): DoorFields | null {
+  const m = String(message || "").trim();
+  if (!m) return null;
+  const doorVerb = m.match(DOOR_VERB)?.[1] ?? null;
+  // Only the email/send doors carry a field set; other doors keep the offer.
+  if (!doorVerb || !/^(?:e-?mail|mail|send)$/i.test(doorVerb)) return null;
+  const recipient = doorRecipient(m);
+  const missing: Array<"address" | "content"> = [];
+  if (!EMAIL_ADDRESS.test(m)) missing.push("address");
+  if (!CONTENT_GIVEN.test(m)) missing.push("content");
+  if (!missing.length) return null;
+  return { recipient, missing, aboutNumbers: NUMBERS_WORDS.test(m) };
+}
+
 /** Concrete details that pin the result down. */
 const DETAIL_PATTERNS: RegExp[] = [
   /\d+/g, // numbers: ages, sizes, dates, prices
@@ -411,6 +523,26 @@ const DETAIL_PATTERNS: RegExp[] = [
 ];
 
 const BASE_P: Record<Size, number> = { small: 0.1, medium: 0.25, large: 0.45 };
+
+// ── "Did they already say the things we would ask?" (CR-55) ───────────
+/** Money, however it is written: $380, 380 dollars, 380.00 EUR, 45 cents. */
+const MONEY_NAMED = /(?:[$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|pounds?|euros?|cents?)\b)/i;
+/** A time the work is about: "30 days late", "by Friday", "last month", "12/01". */
+const WHEN_NAMED =
+  /\b(?:\d+\s*(?:days?|weeks?|months?|years?|hours?|business days?)|today|tomorrow|yesterday|tonight|this (?:week|month|quarter|year)|last (?:week|month|quarter|year)|next (?:week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b/i;
+/** The thing it is about, by its own reference: "invoice 1042", "order #88", "policy P-7". */
+const REFERENCE_NAMED =
+  /\b(?:invoice|order|account|case|ticket|quote|reference|ref|po|purchase order|policy|matter|job|file|contract|subscription|booking|shipment)\s*(?:#|no\.?|number|num\.?)?\s*[a-z-]*\d[\w-]*/i;
+
+/**
+ * The three facts an interview asks for on a piece of customer-facing work: who
+ * or what it is about (a reference), how much, and when. A request that names all
+ * three has nothing left to clarify — the questions would be theatre.
+ */
+export function namesTheFactsAnInterviewAsks(message: string): boolean {
+  const m = String(message || "");
+  return MONEY_NAMED.test(m) && WHEN_NAMED.test(m) && REFERENCE_NAMED.test(m);
+}
 
 /** Capitalised words that are not the first of a sentence: names of places, brands, people. */
 function properNouns(message: string): number {
@@ -541,6 +673,17 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   if (details) {
     p *= Math.pow(0.8, details);
     why.push(`${details} concrete detail${details === 1 ? "" : "s"}`);
+  }
+  // CR-55: a request that already names the facts an interview would dig out is
+  // not worth stopping for. "Draft a polite payment reminder to a customer 30
+  // days late on invoice 1042 for 380 dollars" names the reference, the amount
+  // and the lateness — and still offered "a few questions before I start, or
+  // just go for it?", because the money made it critical
+  // (0.128 × 4 min × 10 = 5.12 > 3). Those three facts are exactly what the
+  // questions would ask, so they halve P(misread).
+  if (namesTheFactsAnInterviewAsks(m)) {
+    p *= 0.5;
+    why.push("names the facts the questions would ask");
   }
   const words = m.split(/\s+/).filter(Boolean).length;
   if (words > 40) p *= 0.8;

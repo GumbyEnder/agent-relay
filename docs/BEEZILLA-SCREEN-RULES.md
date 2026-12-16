@@ -310,29 +310,44 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
 
 1. Corners, not clutter: tools in a slim column on the left; zoom, fit and the
    shortcut list bottom-right; the conversation on the right where nothing covers it.
-2. Moving around: Space-drag, middle-drag, the Hand tool (H) or a two-finger scroll
-   pans — a scroll only once the board has been pressed; until then it scrolls the page
-   past the board ([decision](decisions/the-wheel-scrolls-the-page-until-the-board-is-pressed.md)).
-   Pinch or Ctrl/⌘ + scroll zooms at the cursor. Alt/Option + 1 fits
-   everything, Alt/Option + 2 zooms to the selection, Ctrl/⌘ + 0 is 100%.
-3. Selecting: click, Shift-click to add, drag on empty board to box-select everything
-   the box touches, Ctrl/⌘ + A for all, Esc for none.
+2. Moving around: Space-drag, middle-drag, right-button drag, the Hand tool (H) or a
+   two-finger scroll pans — a scroll only once the board has been pressed; until then it
+   scrolls the page past the board ([decision](decisions/the-wheel-scrolls-the-page-until-the-board-is-pressed.md)).
+   Shift + scroll moves it sideways; the arrow keys move it when nothing is selected.
+   Pinch or Ctrl/⌘ + scroll zooms at the cursor. Alt/Option + 1 (or Shift + 1) fits
+   everything, Alt/Option + 2 (or Shift + 2) zooms to the selection, Ctrl/⌘ + 0 (or
+   Shift + 0) is 100%. Undo and Redo are buttons at the front of the zoom bar too (on a
+   phone, at the end of the tool row).
+3. Selecting: click, Shift-click or Ctrl/⌘-click to add, drag on empty board to box-select
+   everything the box touches, Ctrl/⌘ + A for all, Esc for none, Tab / Shift + Tab from card
+   to card, Enter edits the selected card. Copy, cut and paste (Ctrl/⌘ + C / X / V; pictures,
+   files, links and words from elsewhere paste too), Alt/Option + drag moves a copy,
+   Alt/Option + an arrow puts a copy beside, Shift + drag keeps a move straight, Ctrl/⌘ + G
+   groups in an area (Shift: takes it away), ] or Page Up / [ or Page Down for front and back.
+   A right-click shows what can be done there (on a card, or on empty board); like every
+   pop-up it closes with a choice, its X or Esc, never on a press outside it.
 4. A small floating bar over a selection holds what can be done with it — here
    Create recipe and Remove — and hides while you drag so it never blocks a neighbour.
 5. Tools come in groups, the way Photoshop's do (owner, 2026-12-05;
    [decision](decisions/the-board-tools-come-in-groups.md)). The rail holds seven group
-   buttons: Select (V), Move the board (H), Text (N), Agent (A, the agent face), Draw (D),
-   Video (F), Attach a file (U). A small corner mark says a group has more tools.
+   buttons: Select (V), Move the board (H), Chat and writing (C), Agent (A, the agent face),
+   Draw (D), Video (F), Attach a file (U). A small corner mark says a group has more tools.
    Pressing a group takes up the tool last used in it and opens a panel of all its options
    beside the rail. The options and their keys:
    - Select: Select (V), Rectangle area (M), Ellipse area (O, Shift for a circle), Lasso area (L).
    - Move the board: Hand (H, drags the board even over cards; Space does too), Zoom (Z; click
      zooms in, Alt/Option + click zooms out), Fit everything (Alt/Option + 1, done at once).
-   - Text: Note (N), Text (T, words with no card around them), Heading (Shift + T, a big title).
+   - Chat and writing (2026-12-07, [decision](decisions/a-line-out-of-a-card-is-a-chat.md)): Chat (C),
+     Note (N), Text (T, words with no card around them), Heading (Shift + T, a big title). A line
+     let go on empty board makes a chat about the card it came from (a step or a note is one
+     press away on it); ⌘-click (Ctrl-click) on empty board and a double-click on a card's dot
+     make one too. A chat reads only what is joined to it.
    - Agent: Core identity (A), Who it serves (P), Skill (K), Browser skill (B, the globe),
      API skill (no key), End result (E; it was called "output", which said nothing).
    - Draw: pen, marker, eraser, line, arrow, rectangle, ellipse, words on the drawing.
-   - Video: Make a video, Animate a picture, Add a video file (all done at once).
+   - Video: Make a video, Animate (a card of frames: Before and After, + adds a step, each
+     frame drawn with the frame before showing underneath, or uploaded; it makes a looping
+     GIF), Add a video file (all done at once).
    - Attach a file (U) opens the attach card as before.
    Each tool's own letter takes it up without opening the panel; F opens the Video panel and
    U opens Attach. The old "More nodes" button and its M key are gone. Undo/redo, duplicate

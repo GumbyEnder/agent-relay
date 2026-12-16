@@ -488,7 +488,11 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
     if (/[?&]error=/.test(loc)) {
       return copyCookies(res, Response.redirect(fail, 302));
     }
-    return res;
+    // Better Auth may redirect to an intermediate page instead of the
+    // callbackURL. Always go straight to the success/fail path so the
+    // `?verified=1` (or `?verified=0`) query string lands on the login
+    // page where the component reads it and shows the banner.
+    return copyCookies(res, Response.redirect(ok, 302));
   }
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {

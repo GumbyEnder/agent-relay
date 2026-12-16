@@ -74,6 +74,8 @@ export interface BoardView {
 const KINDS = new Set([
   "Core identity", "Skill", "Memory", "Note", "Conversation", "Picture", "Music", "3D model", "Video", "Document",
   "Spreadsheet", "Slides", "PDF", "File", "Area", "Drawing", "Who it serves",
+  // A chat on the board and an animation from frames (2026-12-07).
+  "Chat", "Animation",
 ]);
 const WHY_FOCUS = new Set(["holding", "dragging in", "under the pointer", "right beside the pointer", "last pointed at", "selected"]);
 const MAX_IN_VIEW = 40;

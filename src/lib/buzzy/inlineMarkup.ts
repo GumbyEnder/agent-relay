@@ -49,3 +49,49 @@ export function stripInlineMarkup(
       .replace(/(^|[\s([{])_(?=[^_\n]*\s)([^\s_](?:[^_\n]*[^\s_])?)_(?=$|[\s)\].,;:!?…])/g, "$1$2")
   );
 }
+
+/** The font Word uses for a code span — the fixed-pitch face every install has. */
+export const MONO_FONT = "Consolas";
+
+/** One piece of a printed line: plain prose, or a code span that needs a mono run. */
+export type InlineRun = { text: string; code: boolean };
+
+// A code span is swapped for this marker before the emphasis rules run, so
+// `**`npm run build`**` loses its asterisks instead of printing them around the
+// mono run. The marker is a character no markdown rule touches.
+const CODE_SLOT = "\u0000";
+
+/**
+ * A line as Word runs (CR-45/#658).
+ *
+ * Word has a second face and the PDF does not, so the same source line must not
+ * mean two different things in the two exports. The PDF keeps the backticks
+ * (`stripInlineMarkup(line, { code: "keep" })`) because Helvetica is the only
+ * face it has. Word gets the real signal instead: a `Consolas` run around the
+ * span, and no visible marker — so `npm run build` reads as code in both files,
+ * by the only means each one has.
+ *
+ * Emphasis is stripped over the whole line with the code spans held aside, so a
+ * bold code span ("**`x`**") loses its markers rather than leaking them, and
+ * nothing inside a span is treated as markup.
+ */
+export function inlineRuns(line: string): InlineRun[] {
+  const text = String(line ?? "");
+  const codes: string[] = [];
+  const held = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+    codes.push(code);
+    return `${CODE_SLOT}${codes.length - 1}${CODE_SLOT}`;
+  });
+  const stripped = stripInlineMarkup(held, { code: "keep" });
+  const runs: InlineRun[] = [];
+  const slot = new RegExp(`${CODE_SLOT}(\\d+)${CODE_SLOT}`, "g");
+  let last = 0;
+  for (const m of stripped.matchAll(slot)) {
+    const at = m.index ?? 0;
+    if (at > last) runs.push({ text: stripped.slice(last, at), code: false });
+    runs.push({ text: codes[Number(m[1])] ?? "", code: true });
+    last = at + m[0].length;
+  }
+  if (last < stripped.length) runs.push({ text: stripped.slice(last), code: false });
+  return runs.filter((r) => r.code || r.text.length > 0);
+}

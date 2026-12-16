@@ -96,6 +96,40 @@
       font-variant-numeric: tabular-nums;
       user-select: none;
     }
+    /* A video being made: what the video maker says it is doing, time so far against
+       its estimate, and when it last answered (watchVideo). Always visible. */
+    .bz-job {
+      margin: 0.1rem 0 0.9rem 0.35rem;
+      padding: 0.55rem 0.7rem 0.5rem;
+      border: 1px solid #2a2a2a;
+      border-radius: 10px;
+      background: #121212;
+      max-width: 34rem;
+      font-size: 0.82rem;
+      line-height: 1.35;
+      color: #e6e6e6;
+    }
+    .bz-job-line { display: flex; align-items: center; gap: 0.5rem; }
+    .bz-job-dot {
+      width: 8px; height: 8px; border-radius: 50%; flex: none;
+      background: var(--bz-accent);
+      animation: bzJobPulse 1.6s ease-in-out infinite;
+    }
+    .bz-job.quiet .bz-job-dot { background: #6b6b6b; animation: none; }
+    .bz-job-bar { height: 4px; border-radius: 999px; background: #262626; overflow: hidden; margin: 0.45rem 0 0.35rem; }
+    .bz-job-bar i { display: block; height: 100%; background: var(--bz-accent); transition: width 0.9s linear; }
+    .bz-job.over .bz-job-bar i {
+      background: repeating-linear-gradient(90deg, var(--bz-accent) 0 12px, #7a5c00 12px 24px);
+      background-size: 48px 100%;
+      animation: bzJobSlide 1.2s linear infinite;
+    }
+    .bz-job-sub { font-size: 0.72rem; color: #8d8d8d; font-variant-numeric: tabular-nums; }
+    .bz-job.ended { color: #a8a8a8; }
+    @keyframes bzJobPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @keyframes bzJobSlide { from { background-position: 0 0; } to { background-position: 48px 0; } }
+    @media (prefers-reduced-motion: reduce) {
+      .bz-job-dot, .bz-job.over .bz-job-bar i { animation: none; }
+    }
     button {
       font: inherit;
       padding: 0.6rem 1.2rem;
@@ -656,6 +690,24 @@
 
     /* The file a turn produced. Delivered IN the conversation — a banner at the
        top of the page is not delivery. */
+    /* W3 (brief 15988): a labelled document link in a reply is a download chip, not a
+       raw route in the sentence. Same-origin href, so an .ics downloads signed in. */
+    .doc-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin: 0.25rem 0;
+      padding: 0.2rem 0.6rem;
+      border: 1px solid color-mix(in srgb, var(--bz-accent) 40%, #141414);
+      border-radius: 999px;
+      background: #1b1b1b;
+      color: var(--yellow, #f5c518);
+      text-decoration: none;
+      font-size: 0.85rem;
+    }
+    .doc-chip::before { content: "\2193"; }
+    .doc-chip:hover { border-color: var(--yellow, #f5c518); }
+
     .file-card {
       display: flex;
       align-items: center;
@@ -807,6 +859,11 @@
     .draft-ready-banner.hidden { display: none; }
     .draft-warning { color: #f0c36a; font-size: 0.85rem; font-weight: 600; background: rgba(240,195,106,0.08); border: 1px solid #B8860B; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.35rem 0; }
     .draft-warning.hidden { display: none; }
+    /* C-04 follow-up (defect 2): the reply as prose above the editable body
+       when the body is the made document's text. Muted, not hidden, is the
+       default state, so a lead-in never appears for the reply-as-draft path. */
+    .draft-lead-in { color: #7a6a4f; font-size: 0.9rem; margin: 0.35rem 0; white-space: pre-wrap; }
+    .draft-lead-in.hidden { display: none; }
     .row-tools { margin-top: 0.45rem; }
     .row-tools button { font-size: 0.85rem; }
     /* The money list is not display:flex. A later flex rule would beat .hidden. */
@@ -1693,7 +1750,7 @@
          is read like an attached paper. No plus button (owner's reference A6b7ky7). -->
     <div class="composer-card talk-card" id="composerCard">
       <div class="talk-bar" id="talkBar">
-        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pause whenever you like; send when you're ready.">
+        <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.">
           <svg class="tb-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
           <svg class="tb-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>
           <span class="tb-label">Talk to BeeZilla</span>
@@ -1850,7 +1907,7 @@
           <button type="button" role="tab" data-f="music" aria-selected="false">Music <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="models" aria-selected="false">3D <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="documents" aria-selected="false">Documents <span class="bz-chip-n"></span></button>
-          <button type="button" role="tab" data-f="skills" aria-selected="false">Skills <span class="bz-chip-n"></span></button>
+          <button type="button" role="tab" data-f="skills" aria-selected="false">Experts <span class="bz-chip-n"></span></button>
           <button type="button" role="tab" data-f="recipes" aria-selected="false">Recipes <span class="bz-chip-n"></span></button>
         </div>
         <div class="bz-results-grid" id="bzResultsGrid"></div>
@@ -1870,6 +1927,7 @@
                an honest blank beats a lie in the markup. -->
           <button type="button" role="tab" data-tab="inspiration" tabindex="0" aria-selected="false">Inspiration</button>
           <button type="button" role="tab" data-tab="history" aria-selected="false" tabindex="-1">History</button>
+          <button type="button" role="tab" data-tab="scheduled" aria-selected="false" tabindex="-1" title="What repeats, for the bot you have selected">Scheduled</button>
           <button type="button" role="tab" data-tab="library" aria-selected="false" tabindex="-1">Library</button>
           <button type="button" role="tab" data-tab="memory" aria-selected="false" tabindex="-1">Memory</button>
           <button type="button" role="tab" data-tab="experts" aria-selected="false" tabindex="-1">Experts</button>
@@ -1917,6 +1975,10 @@
             <p>A draft is ready for you to review.</p>
             <p class="muted">Nothing leaves the company until you approve this exact version. Download stays on this page.</p>
             <p id="draftWarning" class="draft-warning hidden" role="alert"></p>
+            <!-- C-04 follow-up (defect 2): when the turn made a document, the
+                 editable body below is that document's text and the reply is
+                 prose above it — the lead-in, never the approved payload. -->
+            <p id="draftLeadIn" class="draft-lead-in hidden"></p>
             <textarea id="draftBody" rows="8" aria-label="Draft"></textarea>
             <div id="moneyCheck" class="money-check hidden" aria-label="Before you approve"></div>
             <div id="promiseCheck" class="promise-check hidden" aria-label="Words that would commit the company"></div>
@@ -3154,41 +3216,132 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // server has stored the mp4 (plus thumbnail and post text), shows the ETA under
     // the reply, then attaches the finished video to that same reply. Re-renders
     // write in place, so audio already playing above is not interrupted.
+    //
+    // Owner, 2026-12-07: "I don't want to wait around 12 minutes without knowing
+    // what's going on." So the wait shows what the video maker itself reports on
+    // every check (waiting for a free spot, rendering, a second try), the time so
+    // far against its own estimate, and when it last answered — proof it is alive.
+    // A hiccup reaching it is said and retried, never taken as the end of the video.
+    // Answers that only mean "not right now": the render goes on over there, so the watch says
+    // so and asks again. Any other refusal (gone, signed out, not set up, a rejected token…) ends it
+    // with the server's own sentence.
+    var VIDEO_RETRY = { unreachable: 1, queue_full: 1, bad_response: 1, kit_failed: 1, timeout: 1 };
+    function videoRetryable(code) { return Object.prototype.hasOwnProperty.call(VIDEO_RETRY, String(code)); }
+    function clockText(ms) {
+      var s = Math.max(0, Math.floor(ms / 1000));
+      var m = Math.floor(s / 60);
+      s = s % 60;
+      return m + ":" + (s < 10 ? "0" : "") + s;
+    }
+    function agoText(ms) {
+      var s = Math.max(0, Math.round(ms / 1000));
+      return s < 60 ? s + "\u00a0s ago" : Math.round(s / 60) + "\u00a0min ago";
+    }
+    function videoLine(v) {
+      if (v.ended) return v.ended;
+      var over = Date.now() - v.startedAt > v.etaMin * 60000;
+      var doing = v.state === "queued" ? "waiting for a free spot"
+        : v.attempt > 1 ? "second try"
+        : over ? "taking longer than estimated"
+        : "rendering now";
+      if (v.note) doing += " · " + v.note;
+      return "Making your video — " + doing;
+    }
+    function videoSub(v) {
+      var now = Date.now();
+      var bits = [clockText(now - v.startedAt) + " so far", "estimate " + v.etaMin + "\u00a0min"];
+      bits.push(v.trouble ? "video maker didn’t answer — trying again"
+        : v.checkedAt ? "video maker answered " + agoText(now - v.checkedAt)
+        : "asking the video maker…");
+      return bits.join(" · ");
+    }
+    function videoBarPct(v) {
+      return Math.min(100, Math.round(((Date.now() - v.startedAt) / (v.etaMin * 60000)) * 100));
+    }
+    function renderVideoProgress(m) {
+      var v = m.videoStatus;
+      var id = String(m.videoJobId).replace(/[^A-Za-z0-9._-]/g, "");
+      var esc = function (x) { return String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;"); };
+      if (v.ended) return '<div class="bz-job ended" data-video="' + id + '" role="status">' + esc(v.ended) + "</div>";
+      var pct = videoBarPct(v);
+      var quiet = !v.checkedAt || Date.now() - v.checkedAt > 45000;
+      return '<div class="bz-job' + (pct >= 100 ? " over" : "") + (quiet ? " quiet" : "") + '" data-video="' + id + '" role="group" aria-label="Video progress">' +
+        '<div class="bz-job-line" aria-live="polite"><span class="bz-job-dot" aria-hidden="true"></span><span class="bz-job-what">' + esc(videoLine(v)) + "</span></div>" +
+        '<div class="bz-job-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="bz-job-sub">' + esc(videoSub(v)) + "</div>" +
+        "</div>";
+    }
     function watchVideo(jobId, msg, info) {
-      var tries = 0;
       var misses = 0;
-      var startedAt = Date.now();
+      var asking = false;
       var etaMin = Math.max(1, Number((info && info.etaMinutes) || 5));
+      // Stop asking only well past the video maker's own estimate, never before 30 minutes.
+      var giveUpMs = Math.max(30, etaMin * 3) * 60000;
+      var v = { startedAt: Date.now(), etaMin: etaMin, state: (info && info.state) || "queued", attempt: 0, note: "", checkedAt: 0, trouble: false, ended: "" };
       msg.videoJobId = jobId;
+      msg.videoStatus = v;
+      msg.progress = videoLine(v);
       function onBoard(step) {
         if (window.__bzFlow) window.__bzFlow(Object.assign({ kind: "output", id: "out:video:" + jobId, parent: "skill:video", contentType: "video/mp4" }, step));
       }
-      function show(text) {
-        msg.progress = text;
-        var line = document.querySelector('[data-video="' + String(jobId).replace(/"/g, "") + '"]');
-        if (line) line.textContent = text;
-        else renderChatMessages();
-        onBoard({ state: "running", detail: text });
+      // Repaints this video's lines in place. "tick" (the clock, every second) only ever
+      // touches the card; a new answer ("poll") draws the conversation once if the card is
+      // not on the page yet — and only while this conversation is the one on screen: after
+      // another one is opened, the watch goes on quietly and the video still reaches the
+      // Library, but the other conversation is never redrawn by it.
+      function paint(mode) {
+        msg.progress = videoLine(v);
+        var card = document.querySelector('[data-video="' + String(jobId).replace(/[^A-Za-z0-9._-]/g, "") + '"]');
+        if (mode === "full" || !card) {
+          if (mode !== "tick" && chatState.messages.indexOf(msg) >= 0) renderChatMessages();
+          return;
+        }
+        var what = card.querySelector(".bz-job-what");
+        var sub = card.querySelector(".bz-job-sub");
+        var bar = card.querySelector(".bz-job-bar i");
+        var line = videoLine(v);
+        if (what && what.textContent !== line) what.textContent = line;
+        if (sub) sub.textContent = videoSub(v);
+        var pct = videoBarPct(v);
+        if (bar) bar.style.width = pct + "%";
+        card.classList.toggle("over", pct >= 100);
+        card.classList.toggle("quiet", !v.checkedAt || Date.now() - v.checkedAt > 45000);
       }
       function stop(text) {
         clearInterval(tick);
+        clearInterval(clock);
+        v.ended = text;
         msg.progress = text;
         renderChatMessages();
         onBoard({ state: "failed", detail: text });
       }
-      function left() {
-        var mins = Math.max(0, Math.round(etaMin - (Date.now() - startedAt) / 60000));
-        return mins > 1 ? "about " + mins + " minutes left" : "almost done";
+      paint("full");
+      onBoard({ state: "running", detail: videoLine(v) });
+      var clock = setInterval(function () { paint("tick"); }, 1000);
+      // A check that gets no answer at all (a stalled connection, a laptop waking up) counts
+      // as a miss after 20 s, so the card can never sit on an old "answered" for ever.
+      function missed(why) {
+        v.trouble = true;
+        if (++misses >= 15) return stop("Lost touch with the video maker for two minutes \u2014 " + why + ".");
+        if (Date.now() - v.startedAt > giveUpMs) return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes \u2014 the video maker seems stuck. Ask again later.");
+        paint("poll");
       }
-      show("Making your video — " + left() + "…");
       var tick = setInterval(function () {
-        tries++;
-        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), { credentials: "same-origin" })
-          .then(function (r) { return r.json(); })
+        if (asking) return;
+        asking = true;
+        var opts = { credentials: "same-origin" };
+        try { if (window.AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(20000); } catch (e) { /* no time limit in this browser */ }
+        fetch("/api/buzzy/video/" + encodeURIComponent(jobId), opts)
+          .then(function (r) {
+            // A proxy's error page is not JSON: a hiccup, not an answer.
+            return r.json().catch(function () { return { ok: false, code: "bad_response", error: "The video maker sent back something unreadable." }; });
+          })
           .then(function (p) {
             if (p.video && p.video.url) {
               clearInterval(tick);
+              clearInterval(clock);
               msg.progress = "";
+              msg.videoStatus = null;
               msg.asset = {
                 url: p.video.url,
                 name: p.video.name || "video.mp4",
@@ -3199,19 +3352,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 reviewNote: p.reviewNote || "Review before posting — this video was made with AI"
               };
               renderChatMessages();
-              onBoard({ state: "done", title: msg.asset.name, url: msg.asset.url, contentType: msg.asset.type, detail: "" });
+              onBoard({ state: "done", title: msg.asset.name, url: msg.asset.url, contentType: msg.asset.type, detail: "Made in " + clockText(Date.now() - v.startedAt) });
               return;
             }
-            if (p.state === "failed" || p.ok === false) {
-              return stop(p.message || p.error || "The video did not finish.");
+            if (p.state === "failed") return stop(p.message || "The video did not finish.");
+            if (p.state === "done") return stop("The video finished, but no file came back.");
+            if (p.ok === false) {
+              // The server marks what is worth asking again (`retryable`); the list covers the rest.
+              if (!p.retryable && !videoRetryable(p.code)) return stop(p.error || "The video could not be checked.");
+              return missed(p.error ? p.error.replace(/[.\s]+$/, "") : "it did not answer");
             }
-            if (tries > 240) return stop("The video is taking far longer than promised — ask again in a moment.");
-            if (p.state === "running" || p.state === "queued") show("Making your video — " + left() + "…");
             misses = 0;
+            v.trouble = false;
+            v.checkedAt = Date.now();
+            if (p.state === "queued" || p.state === "running") v.state = p.state;
+            v.attempt = Number(p.attempt) || 0;
+            // The create call carries the estimate; should a check ever carry a newer one, use it.
+            if (Number(p.etaMinutes) > 0) {
+              v.etaMin = Math.max(1, Math.round(Number(p.etaMinutes)));
+              giveUpMs = Math.max(30, v.etaMin * 3) * 60000;
+            }
+            // The video maker's own words about where it is, when it gives any.
+            v.note = typeof p.message === "string" ? p.message.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+            if (Date.now() - v.startedAt > giveUpMs) {
+              return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes — the video maker seems stuck. Ask again later.");
+            }
+            paint("poll");
+            onBoard({ state: "running", detail: videoLine(v) });
           })
-          .catch(function () {
-            if (++misses >= 4) stop("Lost touch with the video service — check the connection.");
-          });
+          .catch(function (err) {
+            missed(err && (err.name === "TimeoutError" || err.name === "AbortError") ? "it stopped answering" : "check the connection");
+          })
+          .then(function () { asking = false; });
       }, 8000);
     }
 
@@ -3278,6 +3450,25 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
       return base ? base.charAt(0).toUpperCase() + base.slice(1) : "this document";
     }
+    /**
+     * W3 (brief 15988): a reply may carry a labelled markdown link to a document it
+     * made — "[Download the calendar (.ics)](/api/buzzy/documents/…?format=ics)".
+     * The bubble renders that as a download chip: the href stays same-origin, so the
+     * click goes out with the session cookie that makes an .ics actually download,
+     * and a bare route can never stand in the sentence as prose. Only same-origin
+     * document routes are chipped; every other bracket is left exactly as written.
+     */
+    function documentLinkChips(escapedText) {
+      return String(escapedText).replace(
+        /\[([^\[\]\n]{1,90})\]\((\/api\/buzzy\/documents\/[^)\s]+)\)/g,
+        function (_whole, label, href) {
+          var ics = /[?&]format=ics\b/.test(href);
+          var safe = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+          return '<a class="doc-chip" href="' + safe + '"' + (ics ? " download" : "") + ">" + label + "</a>";
+        },
+      );
+    }
+
     function renderFileCard(doc) {
       var name = String(doc.filename || "document");
       var size = doc.bytes ? " · " + Math.max(1, Math.round(doc.bytes / 1024)) + " KB" : "";
@@ -3288,13 +3479,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var dl = doc.downloadUrl.indexOf("/api/") === 0 ? doc.downloadUrl : esc(doc.downloadUrl);
       var lib = doc.libraryUrl && doc.libraryUrl.indexOf("/buzzy/") === 0 ? doc.libraryUrl : null;
+      // CR-52: an infographic's downloadUrl is its artifact PAGE (that is where the
+      // picture is editable and where SVG/PDF/PNG live), so the link OPENS rather
+      // than downloads. A `download` attribute on an HTML page does nothing but
+      // promise a file that the click does not deliver.
+      var opens = String(doc.contentType || "") === "image/svg+xml";
       return '<div class="file-card">' +
         '<span class="file-icon">' + icon + "</span>" +
         '<span class="file-meta">' +
           '<span class="file-name">' + esc(name) + "</span>" +
           '<span class="file-sub">Saved to your Library' + size + "</span>" +
         "</span>" +
-        '<a href="' + esc(dl) + '" download>Download</a>' +
+        '<a href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
     // BZ-14 does not stop at the nav: this card link used to carry a blank
     // target, so "Open in Library" on a file made its own tab and left the
     // conversation (and the mic) behind in the old one. nav.js soft-navigates any
@@ -3426,7 +3622,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // A question's suggested answer is its button (renderChoice); the "Suggested:"
         // line stays in the stored text for voice and the other chat surfaces.
         const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
-        const escaped = shown.replace(/</g, "&lt;").replace(/\n/g, "<br>");
+        const escaped = documentLinkChips(shown.replace(/</g, "&lt;").replace(/\n/g, "<br>"));
         var bubble = '<div class="' + cls + '">' + escaped + "</div>";
         if (m.document && m.document.downloadUrl) {
           bubble += renderFileCard(m.document);
@@ -3453,8 +3649,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             bubble += renderMediaCard({ name: a.name, url: a.url, bytes: a.bytes, type: a.contentType });
           });
         }
-        if (m.progress) {
-          bubble += '<div class="bz-what"' +
+        if (m.videoJobId && m.videoStatus) {
+          bubble += renderVideoProgress(m);
+        } else if (m.progress) {
+          // bz-live: a job in progress is never one of the quiet hover-only details
+          // (calm.css / whiteboard.css hide plain .bz-what lines until hovered).
+          bubble += '<div class="bz-what bz-live"' +
             (m.model3dTask ? ' data-model3d="' + String(m.model3dTask).replace(/"/g, "") + '"'
               : m.videoJobId ? ' data-video="' + String(m.videoJobId).replace(/"/g, "") + '"' : "") +
             '>' + String(m.progress).replace(/</g, "&lt;") + "</div>";
@@ -4095,6 +4295,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var LISTEN_KEY = "bz_listen_mode";
     var voice = {
       replies: false, mic: false, armed: false, rec: null, speaking: false, sending: false, note: "",
+      // MK-04/M-17/M-18: noteErr says the note is a FAILURE (every stageNote
+      // call today is one), so the status line carries it in red — the only
+      // line the calm page un-hides. progress is the running turn's tool line
+      // ("Working — read web page…"); paintVoice owns both, and neither the
+      // speaking line nor the progress line ever inherits the red.
+      noteErr: false, progress: "",
       // Barge-in is a TURN state, not a session flag. A reply streams in over
       // SSE and plays on a schedule, so the stream usually closes BEFORE the
       // owner hears the end of it: cutting during that tail left a global
@@ -4387,26 +4593,47 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);
+        // CR-57 (owner's call, 2026-12-10): dictation stays tap-to-send. Pause
+        // ends the listen and KEEPS the words; it never sends. Say that, because
+        // "then pause" read as "pausing sends it".
         m.setAttribute("aria-label", voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho() : "Talk to " + talkWho());
         // The hover words name whoever you are talking to, in every state (an agent's too).
         m.title = voice.mic
-          ? "Pause: " + talkWho() + " stops listening and your words stay in the box"
+          ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho()
-          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pause whenever you like; send when you're ready.";
+          : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
       }
       var s = document.getElementById("voiceStatus");
       if (s) {
+        // CR-53: what the last thing that happened SAID comes first. A note is
+        // the error a turn produced — a microphone that would not open, a
+        // transcriber that could not be reached, a clip too short to hear. It
+        // used to be read only when every state was idle, so anything holding
+        // voice.mic up painted "Listening — speak, then tap Send." over the error
+        // and the person never saw why nothing happened. Speaking still wins:
+        // the mic is off while the reply is read out.
+        // MK-04/M-17/M-18: the error colour (bz-err — the one state the calm
+        // page un-hides) rides ONLY the error note. The speaking line and a
+        // running turn's tool progress outrank the note, so noteShown — not
+        // voice.noteErr alone — gates the class: "Speaking — mic off…" and
+        // "Working — …" can never show in red off the back of an old failure.
+        var noteShown = !voice.speaking && !voice.progress && !!voice.note;
         var msg = voice.speaking
           ? "Speaking — mic off until I finish. (Tap the mic to cut me off.)"
-          : voice.mic
-            ? "Listening — speak, then pause."
-            : voice.armed
-              ? "Paused — touch the page and I'll listen again."
-              : (voice.note || "");
+          : voice.progress
+            ? voice.progress
+            : voice.note
+              ? voice.note
+              : voice.mic
+                ? "Listening — speak, then tap Send."
+                : voice.armed
+                  ? "Paused — touch the page and I'll listen again."
+                  : "";
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
+        s.classList.toggle("bz-err", noteShown && !!voice.noteErr);
       }
       // The stage is the face of the conversation: only while voice is live.
       // `voice.replies` alone no longer counts — replies only exist inside a
@@ -4457,9 +4684,44 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // directly is not enough: paintVoice repaints the status line immediately
       // after and used to wipe the message that had just been written.
       voice.note = msg;
+      // MK-04/M-17/M-18: every caller today is a failure (a mic that would not
+      // open, a transcriber that could not be reached), so the note carries the
+      // error flag; paintVoice turns the line red only while THIS text is the
+      // one on the line, never on the speaking or progress text above it.
+      voice.noteErr = true;
       var mb = document.getElementById("micBtn");
       if (mb) mb.title = msg;
       paintVoice();
+    }
+
+    // MK-04/M-17/M-18: the recovery points — a mic that opened, words heard
+    // again, a fresh listen, a turn that submitted — all clear the note, and
+    // they must clear the error flag with it or a red line outlives the failure
+    // that earned it.
+    function clearVoiceNote() {
+      voice.note = "";
+      voice.noteErr = false;
+    }
+
+    // CR-53: a listen session that cannot hear is over. The error IS the state
+    // ("tap the mic to try again"), so the session goes idle here — nothing
+    // re-arms onto the same failure every 400 ms, and the status line keeps the
+    // words instead of repainting "Listening — speak, then tap Send." over them.
+    function micErrorText(e) {
+      var name = (e && e.name) || "";
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        return "Microphone blocked — allow the mic for this site, then tap it again.";
+      }
+      return "Couldn't open the microphone" + (name ? " (" + name + ")" : "") + " — tap the mic to try again.";
+    }
+    function listenFailed(msg) {
+      voice.mic = false;
+      voice.paused = false;
+      voice.armed = false;
+      saveListenPref(false);
+      stopListening();
+      releaseMic();
+      stageNote(msg);
     }
 
     function voiceUnavailable() {
@@ -4477,8 +4739,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // The product's own name is the one word both transcribers get wrong: the
     // server regex covers "bee zilla"/"Bee-Zilla" but the browser recogniser
     // returns "bezilla" (one e) and that used to reach the model verbatim.
+    // CR-54: the trailing "a" is not guaranteed either. Chrome's recogniser
+    // returns "Beezill" as often as "Bezilla" (the speaker clips the last
+    // syllable), and the regex demanded the "a", so the half-word reached the
+    // model and the reply called the product "Beezill". The final letter is
+    // optional here; the word boundaries keep "zillion" out.
     function brandName(t) {
-      return String(t || "").replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a\b/gi, "BeeZilla");
+      return String(t || "").replace(/\b(?:b?ee?[\s-]?)?zil{1,2}a?\b/gi, "BeeZilla");
     }
 
     // BZ-22. The server route rewrites proper nouns post-hoc against a
@@ -4586,10 +4853,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!keepClip) dropCapture();
         if (err === "not-allowed") {
           // A denied permission has no route around it.
-          stageNote("Microphone blocked — allow the mic for this site, then tap it again.");
-          voice.mic = false;
-          saveListenPref(false);
-          paintVoice();
+          listenFailed("Microphone blocked — allow the mic for this site, then tap it again.");
+        } else if (err === "audio-capture") {
+          // No device, or the operating system refused it: the same failure the
+          // capture path reports, said once (whichever fires first keeps its
+          // better wording — the capture's carries the DOMException's name).
+          listenFailed(voice.note || "Couldn't open the microphone — no microphone was found. Tap the mic to try again.");
         } else if (err === "service-not-allowed" || err === "network") {
           // Brave exposes SpeechRecognition but blocks Google's service, and a
           // blocked service hits Chrome the same way. Recording needs nothing
@@ -5590,22 +5859,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false,
                        uttId: (voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1)) };
           dictCloseStale(recState.uttId);
-          voice.note = "";
+          clearVoiceNote();
           setAvatarState("listening");
           paintVoice();
         })
         .catch(function (e) {
-          var name = (e && e.name) || "";
-          if (name === "NotAllowedError" || name === "SecurityError") {
-            stageNote("Microphone blocked — allow the mic for this site, then tap it again.");
-            voice.mic = false;
-            saveListenPref(false);
-          } else {
-            stageNote("Couldn't open the microphone" + (name ? " (" + name + ")" : "") + " — tap the mic to try again.");
-            releaseMic();
-            rearmListening();
-          }
-          paintVoice();
+          listenFailed(micErrorText(e));
         });
     }
 
@@ -5723,7 +5982,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           capState = { src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false, quietSince: 0 };
         })
-        .catch(function () {});
+        // CR-53: this used to be an empty catch, so a microphone that would not
+        // open (NotFoundError — no device; NotReadableError — held by another
+        // app) failed in total silence: no words, no error, and the recogniser's
+        // own window kept re-arming. Say it, and end the session.
+        .catch(function (e) { listenFailed(micErrorText(e)); });
     }
 
     // The clip as WAV, or null if nothing usable was captured (a failed mic, a
@@ -5809,7 +6072,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function submitHeard(text, id) {
-      if (text) voice.note = "";
+      if (text) clearVoiceNote();
       dictFinal(id || voice.uttId, text || "");
       paintVoice();
     }
@@ -5865,13 +6128,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // cannot see the title of.
           var text = data && data.ok ? jobNameFix(brandName(data.text)).trim() : "";
           if (!text && fallback) text = fallback;
-          if (!text && (!data || !data.ok)) stageNote((data && data.error) || "Couldn't transcribe that — try again.");
-          else if (text) voice.note = "";
+          if (!text && (!data || !data.ok)) {
+            // CR-53: nothing was heard and no guess was kept, so there is
+            // nothing to send — the session ends on the error rather than
+            // repainting "Listening" over the server's own words.
+            listenFailed((data && data.error) || "Couldn't transcribe that — try again.");
+          } else if (text) clearVoiceNote();
           dictFinal(id, text);
           paintVoice();
         })
         .catch(function () {
-          if (!fallback) stageNote("Couldn't reach the transcriber — check the connection.");
+          if (!fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
           dictFinal(id, fallback || "");
           paintVoice();
         });
@@ -5885,6 +6152,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // sent with the turn; a typed turn sends the view as it is sent (whiteboard.js).
     function bzBoard() { return window.BeeZillaWhiteboard || null; }
     function bzSpeechHeard() {
+      // CR-53: words are being heard again, so the last failure's line is
+      // stale — the status goes back to the live state.
+      clearVoiceNote();
       var W = bzBoard();
       if (W && W.markSpeech) setTimeout(function () { try { W.markSpeech(); } catch (_) { /* the board's view is a help, never a gate */ } }, 0);
     }
@@ -6069,7 +6339,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.mic = true;
       saveListenPref(true);
       // A fresh listen clears whatever the last failure said.
-      voice.note = "";
+      clearVoiceNote();
       voice.bargeClip = false;
       voice.bargeSent = false;
       // A cut belongs to a turn id, so there is nothing global to clear here:
@@ -6560,15 +6830,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else if (ev === "tool") {
             // Name the work instead of leaving a bare clock: "running
             // read_web_page" explains a 30-second silence; dots do not.
-            var status = document.getElementById("voiceStatus");
-            if (status) {
-              status.classList.remove("hidden");
-              status.textContent = payload.state === "running"
-                ? "Working — " + String(payload.name || "a tool").replace(/_/g, " ") + "…"
-                : (payload.state === "failed"
-                    ? "That step failed — answering without it."
-                    : "Done — " + Math.round((payload.ms || 0) / 100) / 10 + "s. Writing the reply…");
-            }
+            // MK-04/M-17/M-18: paintVoice is the ONLY writer of this line now —
+            // the progress text goes through voice.progress, so paintVoice's
+            // bz-err rule (red only on the error note) governs here too: the
+            // progress never inherits a red left over from an earlier mic
+            // failure, and on the calm page it stays hidden exactly as it is
+            // today (only bz-err un-hides the line).
+            voice.progress = payload.state === "running"
+              ? "Working — " + String(payload.name || "a tool").replace(/_/g, " ") + "…"
+              : (payload.state === "failed"
+                  ? "That step failed — answering without it."
+                  : "Done — " + Math.round((payload.ms || 0) / 100) / 10 + "s. Writing the reply…");
+            paintVoice();
             var clock = document.getElementById("thinkingElapsed");
             if (clock && payload.state !== "running") clock.textContent = "";
           } else if (ev === "audio") {
@@ -6619,6 +6892,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).finally(function () {
         turnClock.done();
         if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
+        // MK-04/M-17/M-18: this turn's steps are over — hand the status line
+        // back (to the speaking line while the audio plays out, or to the
+        // standing error note if the mic is still broken). paintVoice owns the
+        // repaint, so the colour rule travels with it.
+        voice.progress = "";
+        paintVoice();
       });
     }
 
@@ -6772,6 +7051,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    // C-04 (room 15576, door c): the owner's OWN chat messages in this
+    // conversation — never an assistant turn — so a figure the owner typed in
+    // chat counts as supplied and the chat-born draft naming it can be
+    // approved. An amount that appears only in a reply still blocks.
+    function ownerWordsForCheck() {
+      var out = [];
+      var msgs = chatState.messages || [];
+      for (var i = 0; i < msgs.length; i++) {
+        if (msgs[i] && msgs[i].role === "user" && typeof msgs[i].content === "string") {
+          out.push(msgs[i].content);
+        }
+      }
+      return out.join("\n");
+    }
+
     function currentMoneyCheck() {
       var body = draftBodyEl();
       var text = body ? body.value : (chatState.draftText || "");
@@ -6781,6 +7075,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         facts: paperFactsForCheck(),
         brief: briefLinesForCheck(),
         kind: (chatState.paper && chatState.paper.kind) || "",
+        ownerWords: ownerWordsForCheck(),
       });
     }
 
@@ -6870,6 +7165,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.approvedText = null;
       chatState.outwardConfirmed = false;
       setDraftWarning("");
+      setDraftLeadIn("");
       var body = draftBodyEl();
       if (body) body.value = "";
       var note = document.getElementById("draftSendNote");
@@ -6902,6 +7198,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
       var csvBtn = document.getElementById("downloadCsvBtn");
       if (csvBtn) csvBtn.classList.toggle("hidden", !mdTableToCsv(chatState.draftText || ""));
+    }
+
+    function setDraftLeadIn(text) {
+      var el = document.getElementById("draftLeadIn");
+      if (!el) return;
+      var t = typeof text === "string" ? text.trim() : "";
+      if (t) {
+        el.textContent = t;
+        el.classList.remove("hidden");
+      } else {
+        el.textContent = "";
+        el.classList.add("hidden");
+      }
     }
 
     function setDraftWarning(text) {
@@ -6993,7 +7302,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return;
       }
       chatState.outwardConfirmed = true;
-      // Persist completion so the job reaches "Done" (Discovering → Draft ready
+      // Persist completion so the job reaches "Done" (Not started → Draft ready
       // → Approved → Done) durably, not just in this page.
       if (chatState.jobId) {
         fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
@@ -7172,7 +7481,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         jobId: j.id,
         title: j.title || "Untitled job",
         template: j.template || "General",
-        status: j.status || "Discovering",
+        status: j.status || "Not started",
         problem: String(d.problem || d.description || d.challenge || "").slice(0, 400),
         companyId: j.companyId || null,
       };
@@ -7574,7 +7883,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           jobs.forEach(function (j) {
             items.push({
               kind: "job", job: j, title: j.title || "Untitled job", company: j.companyName || "No company",
-              sub: (j.status || "Discovering") + (j.updatedAt ? " · updated " + timeAgo(j.updatedAt) : "") +
+              sub: (j.status || "Not started") + (j.updatedAt ? " · updated " + timeAgo(j.updatedAt) : "") +
                 (j.snippet ? " · " + j.snippet : ""),
             });
           });
@@ -7673,7 +7982,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ].map(function (v) { return String(v || "").trim(); }).filter(function (v) { return v.length > 0; });
           var tooltip = tooltipParts.join(" → ");
           var jobAt = Date.parse(j.updatedAt || j.createdAt || "") || 0;
-          var jobLine = tooltip || [j.status || "Discovering",
+          var jobLine = tooltip || [j.status || "Not started",
             revised ? "revised" : "",
             decided ? decided + " detail" + (decided === 1 ? "" : "s") : ""]
             .filter(Boolean).join(" · ");
@@ -8108,6 +8417,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         voice.playEndAt = 0;
         voice.lastSpeechEnd = 0;
         voice.userSpeechMs = 0;
+        // MK-04/M-17/M-18: a new turn owns the progress line; the last turn's
+        // "Done — …" must not bleed into it.
+        voice.progress = "";
 
         let data;
         if (useVoiceLane) {
@@ -8169,7 +8481,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           document.getElementById("chatError").textContent = data.error || "Something went wrong.";
           chatState.messages.push({
             role: "assistant",
-            content: "Sorry about that — I couldn't process your message. Please try again.",
+            // H-10 follow-up (room 16051 §2, ruled in 16054 §4): the tool_limit
+            // sentence is written for the person ("I reached the tool limit
+            // before finishing…"), so it is the one failure that earns the
+            // bubble. Every other ok:false keeps the generic sentence — internal
+            // error text belongs on the chatError line, never in the conversation.
+            content:
+              data.code === "tool_limit" && data.error
+                ? data.error
+                : "Sorry about that — I couldn't process your message. Please try again.",
           });
           renderChatMessages();
           return;
@@ -8218,9 +8538,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Check for draft readiness. The reply is the draft the owner reviews.
         // Send on that step does not deliver it.
+        // C-04 follow-up (defect 2): when the turn MADE a document, the
+        // banner's editable body — the thing Approve sends — is that
+        // document's text (data.draftText), and the reply is only the lead-in
+        // sentence, shown as prose above the body. When the turn made none,
+        // data.draftText is absent and the reply-as-draft path is unchanged:
+        // the reply IS the body, and the lead-in stays hidden.
         if (data.draft) {
           setChatMascot("12-content");
-          openDraftReview(data.reply || "");
+          openDraftReview(data.draftText || data.reply || "");
+          setDraftLeadIn(data.draftText ? (data.reply || "") : "");
           setDraftWarning(data.warning);
           if (data.jobId) { chatState.jobId = data.jobId; bzJobUrl(); }
           if (data.previousDraft) {
@@ -8947,8 +9274,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function renameSession(s, card) {
       const current = s.title || "";
       const next = prompt("Rename this session:", current);
-      if (!next || next.trim() === current) return;
+      if (next === null) return; // cancelled
       const title = next.trim();
+      if (!title) { alert("A name can't be empty."); return; }
+      if (title === current) return;
       fetch(SESSIONS_BASE + "/" + encodeURIComponent(s.id), {
         method: "PATCH",
         credentials: "same-origin",

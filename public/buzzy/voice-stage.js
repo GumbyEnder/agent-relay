@@ -84,7 +84,7 @@
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
-            : "Listening. Just talk.";
+            : "Listening — speak, then tap Send.";
     if (input.getAttribute("placeholder") !== words) input.setAttribute("placeholder", words);
   }
 

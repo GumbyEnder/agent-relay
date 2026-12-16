@@ -28,6 +28,7 @@ import type { HarnessKind, MissionColumn, Priority } from "./types";
 import { COLUMNS, HARNESS_IDS } from "./types";
 import { boardOps, ensureBoardReady } from "./board-server";
 import { getSql } from "./db";
+import { requestPublicOrigin } from "./request-public-origin";
 import type { EngineResult } from "./board-engine";
 import { verifyGitHubSignature } from "./github-webhook";
 import { openApiSpec } from "./openapi";
@@ -174,24 +175,6 @@ function isSameOriginBrowser(req: Request): boolean {
     }
   }
   return false;
-}
-
-/**
- * Public origin for a URL the server hands back (connect snippet, OpenAPI
- * `servers`). `new URL(req.url).origin` is `http://…` behind Railway's TLS
- * terminator, so an agent was told to call http://app.devboards.ai. Build it
- * from the forwarded proto + host, the same way auth/server.ts requestOrigin()
- * builds redirects. Local http stays http; a missing header falls back to the
- * request's own origin.
- */
-function requestPublicOrigin(req: Request, url: URL): string {
-  const proto =
-    (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]!.trim() ||
-    url.protocol.replace(":", "");
-  const host = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host)
-    .split(",")[0]!
-    .trim();
-  return host ? `${proto}://${host}` : url.origin;
 }
 
 function presentedKey(req: Request): string {
@@ -1200,6 +1183,22 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         await getSql(),
         machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
       );
+      // First-run: onboarding has not provisioned a board for this operator yet.
+      // Same rule as GET /projects — never seed a board for an admin, they open
+      // other people's boards — but ask here too, so the flag heals itself on the
+      // next poll instead of waiting for the shell to mount and fetch /projects.
+      // The probe is one indexed row; it must never be listProjects(), which
+      // upserts every seed board under the store lock.
+      let firstRun = false;
+      if (ctx.authRequired && ctx.user) {
+        try {
+          if (ctx.role !== "admin") await ensureWelcomeBoard(ctx.user.id);
+          firstRun = !(await boardOps.userOwnsAnyBoard(ctx.user.id));
+        } catch (e) {
+          // A probe that fails must not take sign-in down with it.
+          console.error("[first-run] probe failed:", (e as Error).message);
+        }
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
@@ -1219,6 +1218,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 

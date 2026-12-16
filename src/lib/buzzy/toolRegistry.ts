@@ -24,12 +24,14 @@
 
 import { CALCULATE_TOOL } from "./calc";
 import { PLAN_DATES_TOOL } from "./planDates";
+import { CALENDAR_DATES_TOOL } from "./calendarDates";
 import { CHECK_PAPER_TOOL, WRITE_PAPER_CARDS_TOOL } from "./inboundCheck";
 import { COMPARE_PAPER_VERSIONS_TOOL } from "./paperChanges";
 import { CHECK_PAPER_DATES_TOOL } from "./timeCheck";
 import { CHECK_PAPER_PARTIES_TOOL } from "./paperParties";
 import { CHECK_PAPER_MONEY_TOOL } from "./paperMoney";
 import { RENDER_DOCUMENT_TOOL, RENDER_PRESENTATION_TOOL, RENDER_SHEET_TOOL } from "./artifact";
+import { RENDER_INFOGRAPHIC_TOOL } from "./infographic";
 import { DRAW_BOARD_TOOL } from "./drawBoard";
 import { LOOKUP_MARKET_RATE_TOOL, FETCH_WEBSITE_TOOL, SEARCH_KNOWLEDGE_TOOL } from "./info";
 import { SEARCH_INSPIRATION_TOOL } from "./inspirationSearch";
@@ -70,7 +72,7 @@ import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
  * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
  * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
  */
-export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code" | "schedule";
+export type ToolGate = "always" | "draft" | "browser" | "diagram" | "paper" | "hive" | "code" | "schedule" | "calendar";
 export type ToolCost = "free" | "metered";
 /**
  * acts-on-websites: clicks and types on a website for the owner, who asked for it (and watches it).
@@ -205,8 +207,14 @@ export const TOOL_POLICIES: ToolPolicy[] = [
   {
     // CR-41 — "what's in this spreadsheet": the person's own CSV/XLSX in
     // buzzy_assets, parsed into headers + rows by tableRead.ts. Read-only and
-    // free, no egress, no writes; `always` means registrable, while the SURFACE
-    // rule offers it only on a turn whose words ask for a table.
+    // free, no writes; `always` means registrable, while the SURFACE rule offers
+    // it only on a turn whose words ask for a table.
+    //
+    // The ref can also be a URL, and THAT is egress. Deliberately not marked
+    // `egress: true` here: the flag refuses the whole tool in Lockdown, which
+    // would take the person's own files with it. The split is made in the
+    // executor instead — tableRead refuses a URL ref under Lockdown before it
+    // fetches, and reads a filename exactly as before (room 15036).
     name: "read_table",
     schema: READ_TABLE_TOOL,
     gate: "always",
@@ -236,6 +244,26 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     maxResultBytes: 8_000,
     cost: "free",
     sideEffects: "writes-account",
+  },
+  {
+    // calendar-dates (stamped, room 15326) — "keep these dates": the dates the
+    // APPROVED work states become one downloadable .ics plus a same-origin
+    // single-event .ics per event. The gate is the ASK, never the surface (the
+    // schedule_job lesson): a turn whose tool list is open for another reason
+    // must not stage calendar files nobody asked for. Free and no egress — the
+    // packer is deterministic (calendarDates.ts), reads only this account's own
+    // approved document and writes the person's own Library row, so Lockdown
+    // keeps it. No Google/Outlook compose link and no calendar connect exist
+    // here or may be added: nothing goes out on tap, nothing syncs.
+    name: "calendar_dates",
+    schema: CALENDAR_DATES_TOOL,
+    gate: "calendar",
+    offered: true,
+    timeoutMs: 5000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "render-to-memory",
+    withheldReason: "nothing here asked to keep the dates as calendar files — ask for the .ics or \"put these dates in my calendar\".",
   },
   {
     // CR-39 — "run my weekly research flow": start ONE of the person's own saved
@@ -487,6 +515,22 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     sideEffects: "render-to-memory",
     withheldReason: "the deliverable is not ready yet — same gate as the document.",
   },
+  {
+    // CR-52: the same draft gate as the document, because an infographic is a
+    // deliverable rather than a conversational answer. The model emits a typed
+    // spec; the server validates it, grounds every figure (CR-41) and stores the
+    // spec as the document version, so nothing is drawn before it is checked.
+    name: "render_infographic",
+    schema: RENDER_INFOGRAPHIC_TOOL,
+    gate: "draft",
+    offered: true,
+    timeoutMs: 20_000,
+    maxResultBytes: 8_000,
+    cost: "free",
+    sideEffects: "render-to-memory",
+    withheldReason:
+      "the infographic is not ready yet — the brief still needs its figures, or the owner must ask for the draft.",
+  },
   // ── One bot asking another (agentTalk.ts) ────────────────────────────
   // Owner, 2026-11-21: agents "talking to each other to get things done"; 2026-11-30: "Make it
   // so that bots can speak with one another". Each call is ONE model completion with no tools
@@ -611,6 +655,13 @@ export interface ToolContext {
   /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
   paper?: boolean;
   /**
+   * CR-61's hard rule fired this turn (#772, room 16613): material in hand and
+   * no web ask, so the web tools were withheld from the tool list. A call the
+   * model forces anyway is refused by name with the reason — before this, the
+   * refusal gate did not know the rule and the call would have run.
+   */
+  webBarred?: boolean;
+  /**
    * The turn's words ask to create, list or cancel a scheduled job
    * (scheduleJob.asksToManageSchedule). Without it `schedule_job` is not offered at
    * all — not even on a turn whose surface is open for another reason — because it
@@ -618,6 +669,13 @@ export interface ToolContext {
    * scheduled as a job from a draft-gated turn).
    */
   schedule?: boolean;
+  /**
+   * The turn's words ask to KEEP the approved work's dates as calendar files
+   * (calendarDates.asksForCalendarDates). Same rule as `schedule`: a staging
+   * tool rides the ask, never the surface — a turn whose tool list is open for
+   * another reason must not stage .ics files nobody asked for.
+   */
+  calendar?: boolean;
   /** The tools one bot asks another with (and make_agent) this turn is offered. Absent or false: none, which is every ordinary turn. */
   hive?: HiveFlags;
 }
@@ -629,6 +687,7 @@ function gateOpen(p: ToolPolicy, ctx: ToolContext): boolean {
   if (p.gate === "diagram") return ctx.draftGateOpen && !!ctx.diagram;
   if (p.gate === "paper") return !!ctx.paper;
   if (p.gate === "schedule") return ctx.schedule === true;
+  if (p.gate === "calendar") return ctx.calendar === true;
   if (p.gate === "hive") return Boolean(p.hiveFlag && ctx.hive?.[p.hiveFlag]);
   return ctx.draftGateOpen;
 }
@@ -668,11 +727,24 @@ export function policyFor(name: string): ToolPolicy | undefined {
  * Why a tool the model asked for is not available — in words a civilian can
  * read. Returns null when the tool is actually allowed right now.
  */
+/**
+ * The web tools CR-61's hard rule withholds on a material-in-hand turn. Kept in
+ * step with chatToolFollowup's private WEB_TOOLS (same four) — if a name is ever
+ * added there, it belongs here too, or refusalFor would let it run.
+ */
+const WEB_REFUSAL_TOOLS = new Set(["web_search", "read_web_page", "lookup_market_rate", "fetch_website"]);
+
 export function refusalFor(name: string, ctx: ToolContext): string | null {
   const policy = policyFor(name);
   if (!policy) return `${name} is not a tool BeeZilla has.`;
   if (!policy.offered) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "it has been retired."}`;
+  }
+  // #772 (room 16613): CR-61's hard rule withheld the web this turn; a web call
+  // the model forces anyway is refused with the reason, not run. The four names
+  // are the same set chatToolFollowup.WEB_TOOLS strips from the follow-up list.
+  if (ctx.webBarred && WEB_REFUSAL_TOOLS.has(name)) {
+    return `${name} is not offered in this turn — the material in hand is the subject and the words never asked for the web. Ask for the web in words and it comes back.`;
   }
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
@@ -702,6 +774,12 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
     // QA failure: it is told there is nothing to schedule here, so it answers as
     // chat instead of inventing a job.
     return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked to schedule, list or cancel a job."}`;
+  }
+  if (policy.gate === "calendar" && !ctx.calendar) {
+    // Same rule as schedule_job: a staging tool rides the ask. A model that
+    // reaches for it on a turn whose words never asked is told why, so it
+    // answers as chat instead of staging files nobody asked for.
+    return `${name} is not offered in this turn — ${policy.withheldReason ?? "nothing here asked to keep the dates as calendar files."}`;
   }
   if (ctx.documentsOnly && policy.gate === "draft" && policy.egress) {
     return `${name} runs when the owner asks for it — this turn only writes documents.`;
@@ -797,4 +875,83 @@ export function refusalWithData(
       : "") +
     ` ${instruction}`
   );
+}
+
+// ── Running independent calls together (CR-66, #744) ──────────────────
+/**
+ * Tools whose calls must not overlap, whatever their declared side effects say.
+ *
+ * The list is deliberately blunt. Anything that writes, spends plan minutes,
+ * starts work, or answers as another bot keeps its own turn order: two writes
+ * racing can land in either order on the owner's board, and a bot asking another
+ * bot twice at once makes the conversation's own record depend on who replied
+ * first. `read-only` is the only class that gains from overlap.
+ */
+const ALWAYS_SERIAL = new Set([
+  "ask_bzilla",
+  "ask_agent",
+  "make_agent",
+  "use_browser",
+  "run_orchestration",
+  "start_code_project",
+  "generate_music",
+  "generate_video",
+  "schedule_job",
+  "calendar_dates",
+  "write_paper_cards",
+  "draw_board",
+  "render_document",
+  "render_presentation",
+  "render_sheet",
+  "render_infographic",
+  "save_draft",
+  "add_idea_board_card",
+]);
+
+/**
+ * May this call run at the same time as another call from the same assistant
+ * message? Only a read-only tool with no order of its own — and an unknown name
+ * is never safe, because nothing here can vouch for it.
+ */
+export function isParallelSafe(name: string): boolean {
+  if (ALWAYS_SERIAL.has(name)) return false;
+  return policyFor(name)?.sideEffects === "read-only";
+}
+
+/**
+ * How one assistant message's calls are run: consecutive independent calls are
+ * grouped (at most `limit` at a time), and a call with side effects or ordering
+ * gets a batch of its own so nothing overlaps it.
+ *
+ * Returns indices into the calls array, so the caller keeps the model's own
+ * order for the results it feeds back.
+ */
+export function toolCallBatches(names: readonly string[], limit: number): number[][] {
+  const cap = Math.max(1, Math.floor(limit) || 1);
+  const batches: number[][] = [];
+  let open: number[] | null = null;
+  names.forEach((name, index) => {
+    if (!isParallelSafe(name)) {
+      open = null;
+      batches.push([index]);
+      return;
+    }
+    if (!open || open.length >= cap) {
+      open = [];
+      batches.push(open);
+    }
+    open.push(index);
+  });
+  return batches;
+}
+
+/**
+ * Run one batch at once. Results come back tagged with their index, so the
+ * caller can restore the model's order however the finishes interleave.
+ */
+export async function runToolCallBatch<T>(
+  batch: readonly number[],
+  run: (index: number) => Promise<T>,
+): Promise<Array<{ index: number; value: T }>> {
+  return Promise.all(batch.map(async (index) => ({ index, value: await run(index) })));
 }

@@ -52,6 +52,7 @@
  *   PUT  /api/buzzy/brain/place     — move a memory, conversation, file or recipe ({ item, path })
  */
 
+import { createLinuxReleaseReader } from "./linux-release";
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { normalizeTimeZone } from "./scheduleJob";
@@ -61,14 +62,17 @@ import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
+import { displayJobStatus } from "./jobLifecycle";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
-import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES } from "./whiteboards";
+import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
+import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
+import { publicCategories } from "./sessionCategories";
 import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
@@ -80,24 +84,31 @@ import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
+import { storeImage } from "./art";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
+  clipFirstFrame,
+  createClipJob,
   fetchVideoFile,
+  followClipJob,
   noteVideoState,
+  pollClipJob,
   readVideoJob,
+  resumeClipJobs,
   storeVideoAsset,
   videoConfigured,
   videoDailyLimit,
   videoJobOwnedBy,
   videoJobsToday,
 } from "./video";
+import { clipConfigured, isClipJob } from "./clip";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
-import { assetResponsePolicy } from "./assetPolicy";
+import { assetResponsePolicy, mediaRange } from "./assetPolicy";
 import {
   getProfile,
   saveProfile,
@@ -121,6 +132,7 @@ import {
   setPlan,
   type PlanName,
 } from "./entitlements";
+import { deliveryEnabled, mailGate } from "./mailGate";
 import {
   conversationWindowFor,
   contextState,
@@ -149,16 +161,26 @@ import {
   markScheduledRun,
   normalizeCadence,
   saveScheduledDraft,
+  scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
-import { renderTextPdf } from "./pdf";
+import { renderInfographicPdf, renderTextPdf } from "./pdf";
+import {
+  infographicFilename,
+  infographicToText,
+  renderInfographicSvg,
+  validateInfographicSpec,
+  type InfographicSpec,
+} from "./infographic";
 import { renderVersionDocx } from "./artifact";
+import { singleEventIcs, looksLikeCalendarIcs } from "./calendarDates";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
+import { readTurns, type TurnsViewer } from "./turnTrace";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
@@ -186,6 +208,8 @@ import {
   pathOnly,
   sanitizeDiag,
   wavDurationSeconds,
+  wavLoudestLevel,
+  SILENCE_LEVEL,
   checkScreenshot,
   listFeedback,
   feedbackScreenshot,
@@ -427,6 +451,32 @@ function headersFromEvent(event: any): Headers {
 }
 
 /**
+ * CR-65 (#743): this request's own signal — it fires when the person leaves (their
+ * socket closes before the response is finished) or when they cancel the send.
+ * h3 hands us the Node request/response, which is the only place a disconnect is
+ * visible, so the signal is built here and handed to chatLoop: every model call and
+ * tool in that turn stops on it instead of spending for nobody.
+ */
+function requestSignal(event: any): AbortSignal {
+  const controller = new AbortController();
+  const res = event?.node?.res;
+  const req = event?.node?.req;
+  // A normal end also closes the response; only an unfinished one is a walk-away.
+  const gone = () => {
+    if (controller.signal.aborted) return;
+    if (res && res.writableFinished) return;
+    controller.abort();
+  };
+  try {
+    res?.on?.("close", gone);
+    req?.on?.("aborted", gone);
+  } catch {
+    /* no socket to watch: the turn simply has no signal */
+  }
+  return controller.signal;
+}
+
+/**
  * Operator read-back. The owner asking "review my last turn" cannot be answered
  * from a signed-in endpoint, and timing rows carry no message text — so a
  * timing-only read is allowed with the ops key. Never widen this to content.
@@ -524,6 +574,8 @@ async function readDesktopRelease(): Promise<DesktopRelease> {
   return body;
 }
 
+const readLinuxRelease = createLinuxReleaseReader();
+
 // ── Finished 3D models (GET /api/buzzy/model3d/:id) ──────────────────
 // A finished model, per person and job, for half an hour: a poll after the first (another
 // tab, or the page coming back for the FBX copy) gets the same answer without fetching the
@@ -562,6 +614,15 @@ async function withCompanion(key: string, body: Record<string, unknown>): Promis
   if (c.fbx === undefined) await Promise.race([c.p, new Promise((r) => setTimeout(r, 4000))]);
   if (c.fbx) return { ...body, fbx: c.fbx };
   return c.fbx === undefined ? { ...body, fbxPending: true } : body;
+}
+
+/** PNG width/height from its IHDR, so a board card is never stretched. */
+function pngSizeOf(bytes: Buffer): { w: number; h: number } | null {
+  if (bytes.byteLength < 24) return null;
+  if (bytes[0] !== 0x89 || bytes.toString("latin1", 1, 4) !== "PNG") return null;
+  const w = bytes.readUInt32BE(16);
+  const h = bytes.readUInt32BE(20);
+  return w > 0 && h > 0 ? { w, h } : null;
 }
 
 export default defineEventHandler(async (event) => {
@@ -792,6 +853,13 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 413);
       return { ok: false, error: `That clip is ${seconds.toFixed(0)}s — feedback audio is capped at ${ASR_MAX_SECONDS}s.`, code: "audio_too_long", seconds: Math.round(seconds * 10) / 10 };
     }
+    // A silent clip never reaches the model: given nothing, it makes a sentence up
+    // (pure zeros came back as "I'm going to be a doctor.", 2026-12-07). Nothing is
+    // asked of anyone, so it is not counted against the hourly cap either.
+    const level = wavLoudestLevel(audio);
+    if (level !== null && level < SILENCE_LEVEL) {
+      return { ok: true, text: "", heard: false, code: "no_speech" };
+    }
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
@@ -866,6 +934,14 @@ export default defineEventHandler(async (event) => {
         feedUrl: `${DESKTOP_FEED_URL}/latest.yml`,
       };
     }
+  }
+
+  if (method === "GET" && path === "/api/buzzy/linux-release") {
+    const result = await readLinuxRelease();
+    setResponseStatus(event, result.status);
+    setResponseHeader(event, "cache-control",
+      result.status === 503 || "stale" in result.body ? "no-store" : "public, max-age=300");
+    return result.body;
   }
 
   // ── GET /api/buzzy/models — open catalog (labels only; raw ids stay server-side) ──
@@ -1130,6 +1206,8 @@ export default defineEventHandler(async (event) => {
       return {
         ok: true,
         configured: videoConfigured(),
+        // Real video (clip.ts): footage of what the person describes.
+        realVideo: clipConfigured(),
         // One flat cap for every plan (room 6615). The page shows this number,
         // so it must be the same one the chat turn enforces.
         dailyLimit: videoDailyLimit(),
@@ -1137,9 +1215,69 @@ export default defineEventHandler(async (event) => {
         recipes: VIDEO_RECIPES,
       };
     }
+    // ── Start a real video from the Idea Board (a video card) ──────────────
+    // { prompt, pictureId?, aspect?, seconds?, privacy? } → { jobId }; the page then
+    // polls GET /api/buzzy/video/<jobId> exactly as for a video the chat started.
+    // Same rules as the chat turn: Lockdown sends nothing, one flat daily cap, the
+    // picture must be the person's own, and ownership is recorded before the id
+    // leaves the server.
+    if (method === "POST" && !kitJobId) {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await event.req.json()) as Record<string, unknown>;
+      } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON: { prompt, pictureId? }.", code: "bad_json" };
+      }
+      if (!body || typeof body !== "object") body = {};
+      const sqlStart = await getSql();
+      if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+      }
+      if (!clipConfigured()) {
+        setResponseStatus(event, 503);
+        return { ok: false, error: "Real video isn't switched on here yet.", code: "not_configured" };
+      }
+      const limit = videoDailyLimit();
+      if ((await videoJobsToday(user.id)) >= limit) {
+        setResponseStatus(event, 429);
+        return { ok: false, error: `Today's ${limit}-video limit is used up — it resets tomorrow.`, code: "daily_limit" };
+      }
+      const scene = String(body.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      const pictureId = Number(body.pictureId);
+      let firstFrame: string | null = null;
+      if (body.pictureId != null && body.pictureId !== "") {
+        firstFrame = Number.isSafeInteger(pictureId) && pictureId > 0 ? await clipFirstFrame(user.id, pictureId) : null;
+        if (!firstFrame) {
+          setResponseStatus(event, 400);
+          return { ok: false, error: "That picture can't start a video — it has to be one of yours, a PNG, JPEG, WebP or GIF under 8 MB.", code: "bad_picture" };
+        }
+      }
+      if (!scene && !firstFrame) {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Say what the video should show.", code: "needs_words" };
+      }
+      const aspect = body.aspect === "9:16" || body.aspect === "1:1" ? body.aspect : "16:9";
+      const seconds = Number(body.seconds);
+      const started = await createClipJob(user.id, {
+        scene,
+        aspect,
+        seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
+        firstFrame: firstFrame ?? undefined,
+      }, limit);
+      if (!started.ok) {
+        setResponseStatus(
+          event,
+          started.code === "not_configured" ? 503 : started.code === "busy" || started.code === "daily_limit" ? 429 : started.code === "invalid_input" || started.code === "no_words" ? 400 : 502,
+        );
+        return { ok: false, error: started.error, code: started.code, retryable: Boolean(started.retryable) };
+      }
+      return { ok: true, jobId: started.jobId, state: started.state, etaMinutes: started.etaMinutes, seconds: started.seconds };
+    }
     if (method !== "GET") {
       setResponseStatus(event, 405);
-      return { ok: false, error: "Use GET to read a job; videos are started from the chat.", code: "method_not_allowed" };
+      return { ok: false, error: "Use GET to read a job, or POST to start a real video.", code: "method_not_allowed" };
     }
     if (!kitJobId) {
       setResponseStatus(event, 400);
@@ -1150,6 +1288,15 @@ export default defineEventHandler(async (event) => {
     if (!(await videoJobOwnedBy(user.id, kitJobId))) {
       setResponseStatus(event, 404);
       return { ok: false, error: "No such video job.", code: "not_found" };
+    }
+
+    // A real video (clip.ts): its own provider, the same answers as a kit job.
+    if (isClipJob(kitJobId)) {
+      const looked = await pollClipJob(user.id, kitJobId);
+      // Still being made: the server keeps following it too (a restart lost its follower).
+      if (!looked.over) followClipJob(user.id, kitJobId);
+      setResponseStatus(event, looked.status);
+      return looked.body;
     }
 
     const job = await readVideoJob(kitJobId);
@@ -1167,7 +1314,9 @@ export default defineEventHandler(async (event) => {
       return { ok: true, jobId: kitJobId, state: "failed", message: job.message || "The render failed. Nothing was charged." };
     }
     if (job.state !== "done") {
-      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message };
+      // `attempt` lets the page say "second try" instead of a countdown that quietly
+      // restarted: the kit re-renders a video that failed its own check.
+      return { ok: true, jobId: kitJobId, state: job.state, etaMinutes: job.etaMinutes, message: job.message, attempt: job.attempt };
     }
 
     // Done: pull the three outputs that matter and put them on the same asset
@@ -1555,6 +1704,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
+    // Real videos still being made when the server last restarted are followed again, so they
+    // reach this list (Library, Inspiration) without anyone waiting on a page.
+    if (clipConfigured()) void resumeClipJobs(user.id).catch(() => undefined);
     const qs = new URLSearchParams(fullPath.split("?")[1] || "");
     const prefix = (qs.get("prefix") || "").slice(0, 200);
     const want = Math.min(Math.max(Number(qs.get("limit") || 200), 1), 1000);
@@ -1626,6 +1778,20 @@ export default defineEventHandler(async (event) => {
     // is: an ASCII stand-in, and the real name encoded (RFC 6266).
     const asciiName = row.filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
     setResponseHeader(event, "content-disposition", `${policy.disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
+    // A video or a song is played in parts: Safari asks for byte ranges and won't play
+    // a video that can't be sent that way, and every browser needs it to jump ahead.
+    const range = mediaRange(row.content_type, getHeader(event, "range"), row.body.byteLength);
+    if (range.media) setResponseHeader(event, "accept-ranges", "bytes");
+    if (range.unsatisfiable) {
+      setResponseStatus(event, 416);
+      setResponseHeader(event, "content-range", `bytes */${row.body.byteLength}`);
+      return new Uint8Array(0);
+    }
+    if (range.part) {
+      setResponseStatus(event, 206);
+      setResponseHeader(event, "content-range", `bytes ${range.part.start}-${range.part.end}/${row.body.byteLength}`);
+      return new Uint8Array(row.body.subarray(range.part.start, range.part.end + 1));
+    }
     return new Uint8Array(row.body);
   }
 
@@ -1962,6 +2128,9 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const userId = user.id;
+    // CR-65 (#743): the person's socket, watched for the whole turn — the signal
+    // stops the model calls and the tools when they leave the page mid-answer.
+    const signal = requestSignal(event);
 
     let body: Record<string, unknown> = {};
     try {
@@ -2240,6 +2409,8 @@ export default defineEventHandler(async (event) => {
         chatPictureIds,
         boardPictures,
         expert,
+        // CR-65 (#743): the request's own signal — the turn stops if they leave.
+        signal,
       })).then(async (result) => {
         try {
           await sql`
@@ -2490,6 +2661,50 @@ export default defineEventHandler(async (event) => {
     const one = queryValue(fullPath, "id");
     if (one) return { ok: true, id: one, screenshot: await feedbackScreenshot(sql, one) };
     return { ok: true, feedback: await listFeedback(sql) };
+  }
+
+  // ── GET /api/buzzy/admin/turns — CR-63: what happened in each turn ──────────
+  // The trace of a turn, without reading a conversation by hand: which prompt version ran,
+  // which models it called, tokens and cost, which tools were offered and which were called
+  // (with the round), why the surface was open, which guards fired, how it finished, whether
+  // the tool budget ran out, and the latency of each stage.
+  //
+  //   GET /api/buzzy/admin/turns                     the account's newest turns
+  //   GET /api/buzzy/admin/turns?session=&day=&tool=&guard=&error=   filtered
+  //   GET /api/buzzy/admin/turns/:turnId             one turn, with its tool calls
+  //
+  // Access: owner or admin OF THE ACCOUNT (team.ts roles). A member or reviewer gets 403 —
+  // a trace names the tools and errors of somebody else's run. Reading across accounts needs
+  // the deployment's admin list (BZ_ADMIN_EMAILS) plus ?account=<id>, never a role on one
+  // account. There is no message text in this table to leak: capturing it is CR-58's scope.
+  const turnOne = path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
+  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnOne)) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const viewer: TurnsViewer = {
+      accountId: acting.accountId,
+      role: acting.role,
+      platformAdmin: isAdminEmail((user as { email?: string | null }).email ?? null),
+      email: user.email ?? null,
+    };
+    const limit = queryValue(fullPath, "limit");
+    const answer = await readTurns(sql, viewer, {
+      sessionId: queryValue(fullPath, "session"),
+      day: queryValue(fullPath, "day"),
+      tool: queryValue(fullPath, "tool"),
+      guard: queryValue(fullPath, "guard"),
+      error: queryValue(fullPath, "error"),
+      account: queryValue(fullPath, "account"),
+      limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
+      turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
+    });
+    setResponseStatus(event, answer.status);
+    return answer.body;
   }
 
   // ── POST /api/buzzy/admin/plan — put an account on a plan (ops or admin) ────
@@ -2764,12 +2979,17 @@ export default defineEventHandler(async (event) => {
       timeZone: normalizeTimeZone(typeof body.timeZone === "string" ? body.timeZone : null),
     };
     const sql = await getSql();
+    // The Scheduled tab (owner, 2026-12-08): a job may belong to one of the person's own Zilla
+    // agents. Only an agent they own is kept; anything else (or none) is BeeZilla's.
+    const wantAgent = scheduleAgentId(body.agentId);
+    const agentId = wantAgent && (await ownsAgent(sql, user.id, wantAgent)) ? wantAgent : null;
     const created = await createScheduledJob(sql, user.id, {
       name: body.name,
       prompt: body.prompt,
       cadence,
       companyId,
       anchor,
+      agentId,
     });
     if (!created.ok) {
       setResponseStatus(event, 400);
@@ -3769,7 +3989,10 @@ export default defineEventHandler(async (event) => {
     const includeArchived = queryValue(fullPath, "archived") === "1";
     const rows = companyFilter
       ? await sql`
-          SELECT id, template, title, status, company_id, data, created_at, updated_at
+          SELECT id, template, title, status, company_id, data, created_at, updated_at,
+            (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+             OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id} AND company_id = ${companyFilter}
             AND (${includeArchived}::boolean OR status IS DISTINCT FROM 'Archived')
@@ -3777,7 +4000,10 @@ export default defineEventHandler(async (event) => {
           LIMIT 500
         `
       : await sql`
-          SELECT id, template, title, status, company_id, data, created_at, updated_at
+          SELECT id, template, title, status, company_id, data, created_at, updated_at,
+            (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+             OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id}
             AND (${includeArchived}::boolean OR status IS DISTINCT FROM 'Archived')
@@ -3789,7 +4015,9 @@ export default defineEventHandler(async (event) => {
         id: r.id,
         template: r.template,
         title: r.title,
-        status: r.status,
+        // A legacy 'Discovering' row says what its own evidence says (see
+        // displayJobStatus); the stored column is left alone.
+        status: displayJobStatus(r.status, r.has_started === true),
         companyId: typeof r.company_id === "string" ? r.company_id : null,
         data: typeof r.data === "string" ? safeParseJson(r.data) : r.data,
         createdAt: r.created_at,
@@ -3814,7 +4042,10 @@ export default defineEventHandler(async (event) => {
       }
       const sql = await getSql();
       const rows = await sql`
-        SELECT id, template, title, status, company_id, data, created_at, updated_at
+        SELECT id, template, title, status, company_id, data, created_at, updated_at,
+          (EXISTS (SELECT 1 FROM buzzy_chat_messages m
+                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+           OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
         FROM buzzy_jobs
         WHERE id = ${id} AND user_id = ${user.id}
         LIMIT 1
@@ -3831,7 +4062,7 @@ export default defineEventHandler(async (event) => {
           id: r.id,
           template: r.template,
           title: r.title,
-          status: r.status,
+          status: displayJobStatus(r.status, r.has_started === true),
           companyId: typeof r.company_id === "string" ? r.company_id : null,
           data,
           createdAt: r.created_at,
@@ -4511,13 +4742,55 @@ export default defineEventHandler(async (event) => {
       await recordTelemetry(sql, { userId: user.id, jobId: String(docs[0].job_id ?? ""), docId: docMatch[1],
         event: "exported", props: { format, version: Number(vrows[0].version) } });
       const title = String(docs[0].title ?? "document");
-      const text = String(vrows[0].content ?? "");
+      // CR-52: an infographic stores its grounded spec as the version content, so
+      // every export is rendered from that spec rather than from a flattened
+      // description. A row whose spec no longer validates is a clean 422 below —
+      // never a half-drawn picture.
+      const isInfographic = String(docs[0].type ?? "") === "infographic";
+      let infoSpec: InfographicSpec | null = null;
+      if (isInfographic) {
+        try {
+          const parsed = JSON.parse(String(vrows[0].content ?? ""));
+          const v = validateInfographicSpec(parsed);
+          if (v.ok) infoSpec = v.spec;
+        } catch {
+          infoSpec = null;
+        }
+      }
+      if (isInfographic && !infoSpec) {
+        setResponseStatus(event, 422);
+        return { error: "This infographic's spec is unreadable, so it cannot be exported. The stored version is untouched.", code: "bad_spec" };
+      }
+      const text = infoSpec ? infographicToText(infoSpec) : String(vrows[0].content ?? "");
       const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "document";
       const versionTag = `-v${vrows[0].version}`;
       if (format === "md") {
         return new Response(text, {
           status: 200,
           headers: { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="${base}${versionTag}.md"` },
+        });
+      }
+      if (format === "svg") {
+        if (!infoSpec) {
+          setResponseStatus(event, 422);
+          return { error: "SVG is only made for infographics; this document exports as PDF, Word, Markdown or CSV.", code: "not_an_infographic" };
+        }
+        return new Response(renderInfographicSvg(infoSpec), {
+          status: 200,
+          headers: {
+            "Content-Type": "image/svg+xml; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${infographicFilename(infoSpec, "svg").replace(/\.svg$/, "")}${versionTag}.svg"`,
+          },
+        });
+      }
+      if (format === "pdf" && infoSpec) {
+        const bytes = renderInfographicPdf(infoSpec);
+        return new Response(bytes as unknown as BodyInit, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `attachment; filename="${infographicFilename(infoSpec, "pdf").replace(/\.pdf$/, "")}${versionTag}.pdf"`,
+          },
         });
       }
       if (format === "pdf") {
@@ -4570,8 +4843,70 @@ export default defineEventHandler(async (event) => {
           headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${base}${versionTag}.csv"` },
         });
       }
+      if (format === "ics") {
+        // calendar-dates (stamped, room 15326): a type "calendar" version stores
+        // the .ics text itself, so format=ics serves THIS version verbatim —
+        // version-exact like every other export — and &event=N rebuilds that
+        // one event as its own same-origin single-event .ics. No Google or
+        // Outlook compose link is ever built here: a compose URL sends the
+        // event out on tap, which this surface must not do.
+        if (String(docs[0].type ?? "") !== "calendar") {
+          setResponseStatus(event, 422);
+          return { error: "Only a calendar document exports as .ics — this one is not a calendar.", code: "not_a_calendar" };
+        }
+        const stored = String(vrows[0].content ?? "");
+        if (!looksLikeCalendarIcs(stored)) {
+          setResponseStatus(event, 422);
+          return { error: "This calendar's stored version is unreadable, so it cannot be exported. The stored version is untouched.", code: "bad_spec" };
+        }
+        const eventRaw = queryValue(fullPath, "event");
+        if (eventRaw != null && eventRaw !== "") {
+          const n = Number(eventRaw);
+          if (!Number.isInteger(n) || n < 1) {
+            setResponseStatus(event, 400);
+            return { error: "The event number must be a whole number starting at 1.", code: "bad_event" };
+          }
+          const single = singleEventIcs(stored, n);
+          if (!single) {
+            setResponseStatus(event, 404);
+            const held = (stored.match(/BEGIN:VEVENT/g) ?? []).length;
+            return { error: `This calendar holds ${held} event${held === 1 ? "" : "s"}; there is no event ${n}.`, code: "event_not_found" };
+          }
+          return new Response(single, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/calendar; charset=utf-8",
+              "Content-Disposition": `attachment; filename="${base}${versionTag}-event-${n}.ics"`,
+            },
+          });
+        }
+        return new Response(stored, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${base}${versionTag}.ics"`,
+          },
+        });
+      }
+      // PNG is deliberately not a server route: the production image has no
+      // rasteriser, and adding one is its own ticket. The artifact page draws its
+      // own SVG into a canvas at 2x and downloads that.
+      if (format === "png") {
+        setResponseStatus(event, 400);
+        return {
+          error: infoSpec
+            ? "PNG is made in the page from the same SVG — open the infographic and use Download PNG. The server exports SVG and PDF."
+            : "PNG is only made for infographics.",
+          code: "png_in_page",
+        };
+      }
       setResponseStatus(event, 400);
-      return { error: `Unknown format "${format.slice(0, 16)}". Try pdf, docx, md, or csv.`, code: "bad_format", supported: ["pdf", "docx", "md", "csv"] };
+      const isCalendarDoc = String(docs[0].type ?? "") === "calendar";
+      return {
+        error: `Unknown format "${format.slice(0, 16)}". Try ${infoSpec ? "svg, pdf, docx, md, or csv" : isCalendarDoc ? "ics" : "pdf, docx, md, or csv"}.`,
+        code: "bad_format",
+        supported: infoSpec ? ["svg", "pdf", "docx", "md", "csv"] : isCalendarDoc ? ["ics"] : ["pdf", "docx", "md", "csv"],
+      };
     }
 
     return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version }, versions };
@@ -4599,16 +4934,21 @@ export default defineEventHandler(async (event) => {
       return { error: "Type the document text.", code: "bad_request" };
     }
     const sql = await getSql();
-    const docs = await sql<{ job_id: string | null; title: string }>`
-      SELECT job_id, title FROM buzzy_documents WHERE id = ${docEdit[1]} AND user_id = ${user.id} LIMIT 1
+    const docs = await sql<{ id: string; job_id: string | null; title: string; type: string }>`
+      SELECT id, job_id, title, type FROM buzzy_documents WHERE id = ${docEdit[1]} AND user_id = ${user.id} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
     }
+    // Save into THIS row. The derived id (documentIdForJob) is the same for every
+    // document that existed before CR-52; an infographic has its own row
+    // (`…_infographic`), so deriving the id here would have written the edit into
+    // a different document and left the picture unchanged.
     const result = await materializeDraft(sql, user.id, docs[0].job_id ?? docEdit[1], docs[0].title, content, {
       creator: user.id,
       expert: "manual edit",
+      docId: String(docs[0].id),
     });
     return {
       ok: true,
@@ -4620,7 +4960,192 @@ export default defineEventHandler(async (event) => {
     };
   }
 
-  // ── GET /api/buzzy/documents/:id/diff?from=N&to=M — changed-section summary ─
+  // ── POST /api/buzzy/documents/:id/render — draw a spec without saving it ──
+  // CR-52: the artifact page re-renders on every field change. It posts the spec
+  // it is editing and gets back exactly the SVG the export would give it, so the
+  // browser never carries a second layout implementation that could drift from
+  // the server's. Nothing is written: saving is the existing /edit route.
+  const docRender = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/render$/);
+  if (method === "POST" && docRender) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch { /* handled below */ }
+    const sql = await getSql();
+    const docs = await sql<{ type: string }>`
+      SELECT type FROM buzzy_documents WHERE id = ${docRender[1]} AND user_id = ${user.id} LIMIT 1
+    `;
+    if (!docs.length) {
+      setResponseStatus(event, 404);
+      return { error: "Document not found", code: "not_found" };
+    }
+    if (String(docs[0].type) !== "infographic") {
+      setResponseStatus(event, 422);
+      return { error: "That document is not an infographic.", code: "not_an_infographic" };
+    }
+    const v = validateInfographicSpec(body.spec ?? body);
+    if (!v.ok) {
+      setResponseStatus(event, 400);
+      return { error: v.error, code: "invalid_spec" };
+    }
+    return new Response(renderInfographicSvg(v.spec), {
+      status: 200,
+      headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+    });
+  }
+
+  // ── POST /api/buzzy/documents/:id/card — the infographic as a board card ──
+  // CR-52, the last piece of the wiring: the picture the owner approved should be
+  // on the board of the conversation that made it, not only in the Library.
+  //
+  // The PNG comes from the PAGE, because the production image has no rasteriser
+  // (that is why format=png refuses with png_in_page): the page draws its own SVG
+  // at 2x and posts the data URL, exactly like Sketch files a board. Everything
+  // after that is server-side and idempotent: the asset is filed against the job
+  // (storeImage dedupes by content hash), and the card id is derived from the
+  // document, so pressing the button twice refreshes one card instead of stacking
+  // copies. No model call, no Drops, nothing outbound — the owner's own picture
+  // onto the owner's own board.
+  const docCard = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/card$/);
+  if (method === "POST" && docCard) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = await event.req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch { /* handled below */ }
+    const sql = await getSql();
+    const docs = await sql<{ job_id: string | null; title: string; type: string }>`
+      SELECT job_id, title, type FROM buzzy_documents WHERE id = ${docCard[1]} AND user_id = ${user.id} LIMIT 1
+    `;
+    if (!docs.length) {
+      setResponseStatus(event, 404);
+      return { error: "Document not found", code: "not_found" };
+    }
+    if (String(docs[0].type) !== "infographic") {
+      setResponseStatus(event, 422);
+      return { error: "Only an infographic goes on the board this way.", code: "not_an_infographic" };
+    }
+    const jobId = String(docs[0].job_id ?? "");
+    if (!jobId) {
+      setResponseStatus(event, 409);
+      return { error: "This infographic isn't on a project, so there is no board to put it on.", code: "no_job" };
+    }
+    const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl : "";
+    const parsedShot = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!parsedShot) {
+      setResponseStatus(event, 400);
+      return { error: "Send the picture as a base64 PNG (dataUrl).", code: "bad_request" };
+    }
+    const shot = Buffer.from(parsedShot[2] as string, "base64");
+    if (shot.byteLength === 0) {
+      setResponseStatus(event, 400);
+      return { error: "That picture is empty.", code: "bad_request" };
+    }
+    if (shot.byteLength > 16 * 1024 * 1024) {
+      setResponseStatus(event, 413);
+      return { error: "That picture is over 16 MB.", code: "too_large" };
+    }
+    // The board belongs to the CONVERSATION, not the job (whiteboards.ts keys by
+    // session), so the session is read back from the turn that made this document.
+    // Three places can name it, in order of trust: the turn log (it records the job
+    // the turn actually produced), the message rows, and a conversation bound to the
+    // job. A job with none of them has no board, and a guessed id would write over
+    // somebody else's conversation — refuse by name instead.
+    let boardId = "";
+    const fromTurn = await sql<{ session_id: string }>`
+      SELECT session_id FROM buzzy_turn_log
+      WHERE user_id = ${user.id} AND job_id = ${jobId} AND session_id IS NOT NULL AND session_id <> ''
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    boardId = String(fromTurn[0]?.session_id ?? "");
+    if (!boardId) {
+      const fromMessage = await sql<{ session_id: string }>`
+        SELECT session_id FROM buzzy_chat_messages
+        WHERE user_id = ${user.id} AND job_id = ${jobId} AND session_id IS NOT NULL AND session_id <> ''
+        ORDER BY created_at DESC LIMIT 1
+      `;
+      boardId = String(fromMessage[0]?.session_id ?? "");
+    }
+    if (!boardId) {
+      const bound = await sql<{ id: string }>`
+        SELECT id FROM buzzy_sessions WHERE user_id = ${user.id} AND job_id = ${jobId} LIMIT 1
+      `;
+      boardId = String(bound[0]?.id ?? "");
+    }
+    if (!boardId || !(await ownsBoard(sql, user.id, boardId))) {
+      setResponseStatus(event, 409);
+      return { error: "I can't find the conversation this infographic came from, so there is no board to put it on. Open it from Talk and try again.", code: "no_conversation" };
+    }
+    const stored = await storeImage(user.id, shot, `infographic-${docCard[1].replace(/^doc_/, "").slice(0, 60)}.png`, parsedShot[1] as string);
+    if (!stored.id) {
+      setResponseStatus(event, 500);
+      return { error: "The picture could not be filed. Nothing was written to the board.", code: "store_failed" };
+    }
+    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${boardId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+
+    // The card: the same picture the page shows, sized to the board. Width is
+    // fixed so a poster and a slide read the same on the board; the height comes
+    // from the PNG itself (IHDR) so nothing is stretched.
+    const size = pngSizeOf(shot);
+    const ratio = size && size.w > 0 ? size.h / size.w : 1.414;
+    const w = 420;
+    const h = Math.max(140, Math.min(900, Math.round(w * ratio)));
+    const card = {
+      id: `ig-${createHash("sha256").update(docCard[1]).digest("hex").slice(0, 16)}`,
+      kind: "image",
+      title: String(docs[0].title ?? "Infographic").slice(0, 90),
+      url: `/api/buzzy/assets/${stored.id}`,
+      thumb: `/api/buzzy/assets/${stored.id}`,
+      contentType: parsedShot[1] as string,
+      w,
+      h,
+    };
+
+    // Place it below whatever is already there, and replace its own older copy in
+    // place. Two attempts at most: the second one merges into the copy another
+    // computer saved, which is the only way this can lose a race. placeCard keeps the
+    // existing card's x/y and the stored viewSet (see whiteboards.ts).
+    let placedRev = 0;
+    let placed = false;
+    for (let attempt = 0; attempt < 2 && !placed; attempt++) {
+      const current = await getWhiteboard(sql, user.id, boardId);
+      const clean = placeCard(current ? current.state : null, card, { x: body.x, y: body.y });
+      if (!clean.ok) {
+        setResponseStatus(event, clean.status);
+        return { error: clean.error, code: clean.code };
+      }
+      const saved = await saveWhiteboard(sql, user.id, boardId, clean, current ? current.rev : null);
+      if (saved.ok) {
+        placedRev = saved.rev;
+        placed = true;
+      }
+    }
+    if (!placed) {
+      setResponseStatus(event, 409);
+      return { error: "The board was being saved on another computer. The picture is filed — press it again in a moment.", code: "board_busy" };
+    }
+    return {
+      ok: true,
+      boardId,
+      rev: placedRev,
+      card: { ...card, url: `/api/buzzy/assets/${stored.id}` },
+      boardUrl: `/buzzy/talk?session=${encodeURIComponent(boardId)}`,
+      note: `On the board in this conversation as “${String(docs[0].title ?? "Infographic").slice(0, 60)}”.`,
+    };
+  }
+
+  // ── GET /api/buzzy/documents/:id/diff?from=N&to=M — changed-section summary ──
   const docDiff = path.match(/^\/api\/buzzy\/documents\/(doc_[A-Za-z0-9_-]+)\/diff$/);
   if (method === "GET" && docDiff) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -5120,13 +5645,19 @@ export default defineEventHandler(async (event) => {
     const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Discovering', ${companyId},
+      VALUES (${jobId}, ${user.id}, ${starter.playbook}, ${starter.name}, 'Not started', ${companyId},
               ${JSON.stringify({
                 starter: starter.id,
                 outcome: starter.outcome,
                 boundary: starter.boundary,
                 discoveryQuestions,
                 discovery,
+                // BRIEF 2 (room 15412 item 1): provenance. These ids came from
+                // the owner's submitted form, verbatim — they count as
+                // owner-stated by construction. Values the extractor writes
+                // later carry no tag and must show their date and figure tokens
+                // in the owner's own turns before a repair trusts them.
+                discovery_form: Object.keys(discovery),
                 statements,
               })}::jsonb, now())
     `;
@@ -5135,7 +5666,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: starter.name, status: "Discovering", starter: starter.id },
+      job: { id: jobId, title: starter.name, status: "Not started", starter: starter.id },
       firstQuestion: starter.firstQuestion,
       boundary: starter.boundary,
       ...(discoveryQuestions.length ? { discovery: discoveryQuestions } : {}),
@@ -5145,7 +5676,7 @@ export default defineEventHandler(async (event) => {
   // ── POST /api/buzzy/jobs/:id/repeat — clone structure, ask fresh inputs ──
   // BZ-F029: repeating a job copies the playbook/template and permitted
   // reusable structure — NEVER the old approval, draft or document. The new
-  // job starts in Discovering and explicitly asks for a fresh time period,
+  // job starts 'Not started' and explicitly asks for a fresh time period,
   // party details and changed goals.
   const jobRepeat = path.match(/^\/api\/buzzy\/jobs\/([A-Za-z0-9_-]{3,120})\/repeat$/);
   if (method === "POST" && jobRepeat) {
@@ -5172,7 +5703,7 @@ export default defineEventHandler(async (event) => {
     const title = `${(src.title ?? "Job").slice(0, 60)} (repeat)`;
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Discovering', ${src.company_id},
+      VALUES (${newId}, ${user.id}, ${src.template}, ${title}, 'Not started', ${src.company_id},
               ${JSON.stringify({
                 repeatedFrom: src.id,
                 starter: starterId,
@@ -5188,7 +5719,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: newId, title, status: "Discovering", repeatedFrom: src.id },
+      job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
       firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
@@ -5601,7 +6132,7 @@ export default defineEventHandler(async (event) => {
     const statements = answerMap(body.statements, [...STATEMENT_IDS, ...DEEPENING_IDS]);
     await sql`
       INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
-      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Discovering', ${companyId},
+      VALUES (${jobId}, ${user.id}, ${recipe.playbook}, ${recipe.name}, 'Not started', ${companyId},
               ${JSON.stringify({
                 recipe: recipe.id,
                 ...(starterId ? { starter: starterId } : {}),
@@ -5609,6 +6140,9 @@ export default defineEventHandler(async (event) => {
                 outputContract: recipe.outputContract,
                 discoveryQuestions,
                 discovery,
+                // BRIEF 2 (room 15412 item 1): provenance, same as the starter
+                // route — these ids are the owner's typed form answers, verbatim.
+                discovery_form: Object.keys(discovery),
                 statements,
               })}::jsonb, now())
     `;
@@ -5617,7 +6151,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201);
     return {
       ok: true,
-      job: { id: jobId, title: recipe.name, status: "Discovering", recipe: recipe.id, template: recipe.playbook },
+      job: { id: jobId, title: recipe.name, status: "Not started", recipe: recipe.id, template: recipe.playbook },
       firstQuestion: recipe.firstQuestion,
       checklist: recipe.checklist,
       outputContract: recipe.outputContract,
@@ -5838,11 +6372,33 @@ export default defineEventHandler(async (event) => {
     }
     // Delivery: no outbound mail channel is configured for this deployment.
     // Say so explicitly — a receipt that claims sending would be a lie.
+    //
+    // CR-42 (#596): the decision now comes from mailGate.ts — plan ceiling
+    // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
+    // an allowlist of the person's own address plus CONFIRMED directory entries.
+    // A share link is not mail and does not go through that gate. Delivery itself
+    // is still off: `deliveryEnabled()` is false unless BZ_MAIL_DELIVERY=1, and
+    // this build has the gate without the sender, so the receipt says which one it
+    // hit rather than a blanket "no channel".
+    const mail = action.kind === "email"
+      ? await mailGate(sql as never, { userId: acting.accountId, to: action.recipient, selfAddress: user.email ?? null })
+      : null;
+    const gateCode: string = mail
+      ? (!mail.ok ? String(mail.code) : !deliveryEnabled() ? "delivery_off" : "sender_not_wired")
+      : "no_delivery_channel";
     const receipt = {
       result: "not_sent",
-      reason: "no delivery channel configured for this deployment",
+      code: gateCode,
+      reason: mail && !mail.ok
+        ? mail.error
+        : mail
+          ? !deliveryEnabled()
+            ? "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent"
+            : "this build has the allowlist and the cap but no sender — nothing was sent"
+          : "no delivery channel configured for this deployment",
       target: action.recipient,
       version: action.version,
+      ...(mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {}),
       at: new Date().toISOString(),
     };
     await sql`
@@ -5854,7 +6410,7 @@ export default defineEventHandler(async (event) => {
       ok: true,
       action: { ...action, status: "blocked" },
       receipt,
-      note: "Approved — but nothing was sent: this deployment has no mail delivery channel. Wire one before promising delivery.",
+      note: `Approved — but nothing was sent: ${receipt.reason}.`,
     };
   }
 
@@ -6149,29 +6705,12 @@ export default defineEventHandler(async (event) => {
         return { error: "Company not found", code: "not_found" };
       }
     }
-    const rows = companyFilter
-      ? await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-            (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
-              ORDER BY m.created_at ASC LIMIT 1) AS preview
-          FROM buzzy_sessions s
-          WHERE s.user_id = ${user.id} AND s.company_id = ${companyFilter}
-          ORDER BY s.updated_at DESC
-          LIMIT 100
-        `
-      : await sql`
-          SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
-            (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
-              ORDER BY m.created_at ASC LIMIT 1) AS preview
-          FROM buzzy_sessions s
-          WHERE s.user_id = ${user.id}
-          ORDER BY s.updated_at DESC
-          LIMIT 100
-        `;
+    const agentFilter = queryValue(fullPath, "agent");
+    if (agentFilter && !AGENT_PARAM.test(agentFilter)) {
+      setResponseStatus(event, 400);
+      return { error: "Unknown agent.", code: "bad_agent" };
+    }
+    const rows = await listSessions(sql, { userId: user.id, companyId: companyFilter || null, agent: agentFilter || null });
     // The bots that spoke to each other in each conversation (agentTalk.ts): a list shows their
     // faces, the conversation's own bot first (owner, 2026-11-30: "you will see in the session…
     // the two faces"). Only conversations where one bot asked another have it.
@@ -6196,7 +6735,10 @@ export default defineEventHandler(async (event) => {
         // First thing the owner said — the row always carries text even before
         // the summariser has run.
         preview: typeof r.preview === "string" ? r.preview : null,
+        // Pinned, category and emoji, and whether a person named it (the summariser leaves those alone).
+        ...pinFields(r),
       })),
+      categories: publicCategories(),
     };
   }
 
@@ -6219,6 +6761,8 @@ export default defineEventHandler(async (event) => {
     const title = typeof body.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 120)
       : "New session";
+    // A title given here comes from the app (the whiteboard's "Chat about …"), not from a person,
+    // so it still follows the topic (title_custom stays false). Only a rename keeps a name for good.
     let companyId: string | null = null;
     if (typeof body.companyId === "string" && body.companyId) {
       if (!isCompanyId(body.companyId)) {
@@ -6307,25 +6851,28 @@ export default defineEventHandler(async (event) => {
       }
     } catch { /* handled below */ }
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
-    if (!title) {
+    const pinned = typeof body.pinned === "boolean" ? body.pinned : undefined;
+    // A title of only spaces is refused, even beside a pin: dropping it quietly would report a
+    // rename that never happened.
+    if (typeof body.title === "string" && !title) {
       setResponseStatus(event, 400);
-      return { error: "title is required", code: "bad_request" };
+      return { error: "title is empty", code: "bad_request" };
+    }
+    if (!title && pinned === undefined) {
+      setResponseStatus(event, 400);
+      return { error: "title or pinned is required", code: "bad_request" };
     }
     const sql = await getSql();
-    const rows = await sql`
-      UPDATE buzzy_sessions SET title = ${title}, updated_at = now()
-      WHERE id = ${renameMatch[1]} AND user_id = ${user.id}
-      RETURNING id, job_id, title, summary, created_at, updated_at
-    `;
-    if (!rows.length) {
+    const s = await patchSession(sql, { id: renameMatch[1]!, userId: user.id, title: title || undefined, pinned });
+    if (!s) {
       setResponseStatus(event, 404);
       return { error: "session not found", code: "not_found" };
     }
-    const s = rows[0];
     return {
       session: {
         id: s.id, jobId: s.job_id, title: s.title, summary: s.summary,
         createdAt: s.created_at, updatedAt: s.updated_at,
+        ...pinFields(s),
       },
     };
   }
@@ -6785,7 +7332,17 @@ export default defineEventHandler(async (event) => {
         }));
       }
     }
-    const check = checkMoney({ draft, facts, brief, kind });
+    const check = checkMoney({
+      draft,
+      facts,
+      brief,
+      kind,
+      // C-04 (room 15576, door c): pass the caller's owner-typed words through
+      // so their amounts count as supplied. The page never calls this route
+      // (it runs the shared check in-process); a future caller that supplies
+      // owner words gets the same behaviour as the page.
+      ownerWords: typeof body.ownerWords === "string" ? body.ownerWords.slice(0, 40000) : "",
+    });
     return {
       ok: true,
       items: check.items,

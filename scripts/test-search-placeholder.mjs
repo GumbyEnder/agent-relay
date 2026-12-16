@@ -71,5 +71,27 @@ ok("it re-picks on resize and after webfonts",
 const assigners = [...browse.matchAll(/\.placeholder\s*=\s*(["'][^"']*["'])/g)].map((x) => x[1]);
 ok("no other code path assigns a fixed placeholder", assigners.length === 0, JSON.stringify(assigners));
 
+// ── Per-tab wording (owner, 2026-12-08): the box names the place you are on ──────────
+// Searching still covers everything; only the placeholder changes, and it goes through the same
+// measured chooser as above so it can never clip.
+const tabM = browse.match(/TAB_PLACEHOLDERS\s*=\s*\{([\s\S]*?)\n\s*\};/);
+ok("browse.js has one TAB_PLACEHOLDERS map", !!tabM);
+const tabMap = {};
+if (tabM) for (const row of tabM[1].matchAll(/(\w+)\s*:\s*\[([^\]]*)\]/g)) tabMap[row[1]] = [...row[2].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+const SIX = ["history", "library", "inspiration", "memory", "experts", "recipes"];
+ok("all six tabs have wording", SIX.every((t) => Array.isArray(tabMap[t]) && tabMap[t].length >= 2), JSON.stringify(Object.keys(tabMap)));
+ok("each tab's list ends in a single word", SIX.every((t) => (tabMap[t] || [""]).slice(-1)[0].split(" ").length === 1));
+ok("each tab's list is longest-first", SIX.every((t) => (tabMap[t] || []).every((w, i, l) => i === 0 || l[i - 1].length > w.length)));
+ok("each tab's last word is short enough for the narrowest phone (<= 12 chars)", SIX.every((t) => (tabMap[t] || [""]).slice(-1)[0].length <= 12));
+ok("the chooser takes the chosen tab's list, else the long sentence and its shrinks",
+  /TAB_PLACEHOLDERS\[current\]\)\s*\|\|\s*all/.test(browse));
+ok("the same measure loop picks from whichever list it was given",
+  /measureText\(words\[i\]\)/.test(browse));
+ok("the placeholder is re-picked when the tab changes (select calls the chooser)",
+  /repickPlaceholder\s*=\s*pick/.test(browse) && /current = name;\s*repickPlaceholder\(\)/.test(browse));
+ok("the placeholder is assigned in exactly one place", (browse.match(/\.placeholder\s*=[^=]/g) || []).length === 1);
+ok("in Lockdown (Inspiration hidden) the box falls back to the general wording",
+  /current === "inspiration" && window\.bzPrivacy && window\.bzPrivacy\(\) === "lockdown"\) words = all;/.test(browse));
+
 console.log(failed === 0 ? "\nALL CHECKS PASSED" : `\n${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);

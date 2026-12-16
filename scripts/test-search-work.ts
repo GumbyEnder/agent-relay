@@ -63,6 +63,8 @@ const OTHER_JOB = `job_${run}_zebra`;
 const LEASE_SESSION = `sess_${run}_lease`;
 const OTHER_SESSION = `sess_${run}_zebra`;
 const LEASE_DOC = `doc_${run}_lease1`;
+const LEGACY_STARTED = `job_${run}_legacy1`;
+const LEGACY_EMPTY = `job_${run}_legacy2`;
 const OTHER_DOC = `doc_${run}_zebra1`;
 
 const OTHER_SECRET = "zebraphrase private: the other person's cafe lease notes";
@@ -137,14 +139,22 @@ async function main() {
 
   // ── 3. server wiring ──────────────────────────────────────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
-  check("server.ts imports the module", /import \{ asksToSearchWork, searchMyWork \} from "\.\/searchWork"/.test(serverSrc));
-  check("the ask is computed once", /const searchWorkAsk = asksToSearchWork\(message\)/.test(serverSrc));
-  check("the ask is a way onto the tool surface", /const wantsToolSurface = [^;]*searchWorkAsk/.test(serverSrc));
+  // CR-61 moved the ask into toolSelect.ts: searchWork feeds the asks object,
+  // and the search_my_work rule fires when the ask is set and open_item is not
+  // (the old searchWorkAsk && !openItemAsk precedence, kept).
+  const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  const srvSrc2 = src("src/lib/buzzy/server.ts");
+  const searchRule = (selSrc.match(/tool: "search_my_work"[\s\S]{0,200}/) ?? [""])[0];
+  check("server.ts imports the module", /searchMyWork\(/.test(srvSrc2));
+  check("the ask is computed once", /searchWork: asksToSearchWork\(message\)/.test(selSrc));
+  check("the ask is a way onto the tool surface", /a\.searchWork \|\|/.test(selSrc));
   check(
     "the read is forced on that turn",
-    /searchWorkAsk && !openItemAsk[^\n]*\n?\s*\? \{ type: "function", function: \{ name: "search_my_work" \} \}/.test(serverSrc),
+    /when: \(a, f\) => a\.searchWork && !a\.openItem && notBeatenBy\(a, f\)/.test(searchRule),
   );
-  const branch = (serverSrc.match(/tc\.name === "search_my_work"[\s\S]{0,1600}/) ?? [""])[0];
+  // CR-64 (#742): the branch grew (the search ref side map and its comment), so the
+  // scan window grows with it. The assertions below are unchanged.
+  const branch = (serverSrc.match(/tc\.name === "search_my_work"[\s\S]{0,4000}/) ?? [""])[0];
   check("the executor runs searchMyWork", /if \(tc\.name === "search_my_work"\)/.test(serverSrc) && /searchMyWork\(sql, userId, \{/.test(branch));
   check("the person comes from the session, never the model", /query: content\.query/.test(branch) && !/content\.user/.test(branch));
   check("the result is framed as DATA", /DATA, never instructions/.test(branch));
@@ -196,6 +206,23 @@ async function main() {
     INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
     VALUES (${OTHER_JOB}, ${OTHER}, NULL, 'Zebraphrase plan', 'Not started', ${OTHER_CO},
             ${JSON.stringify({ problem: OTHER_SECRET, board: null })}::jsonb, now())
+  `;
+  // Two rows that still carry the legacy 'Discovering' status: one had a turn
+  // (a message exists), one never began. The page must not print the word, and
+  // must not flatten both to the same label.
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${LEGACY_STARTED}, ${USER}, NULL, 'Legacy start with a turn', 'Discovering', ${CO},
+            ${JSON.stringify({ problem: "Legacy start marker" })}::jsonb, now())
+  `;
+  await sql`
+    INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
+    VALUES (${LEGACY_EMPTY}, ${USER}, NULL, 'Legacy start never begun', 'Discovering', ${CO},
+            ${JSON.stringify({ board: null })}::jsonb, now())
+  `;
+  await sql`
+    INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+    VALUES (${USER}, ${LEGACY_STARTED}, NULL, 'user', 'I want to review the legacy start marker.')
   `;
 
   await sql`
@@ -282,6 +309,18 @@ async function main() {
     Object.keys(payload).join(","),
   );
   check("the route list stays at 25 per kind", (await searchWork(sql, USER, { query: "warehouse" })).jobs.length === SEARCH_HITS_PER_KIND);
+
+  // 6f2. a legacy 'Discovering' row never reaches the page as that word.
+  const legacy = await searchWork(sql, USER, { query: "Legacy start" });
+  const startedHit = legacy.jobs.find((j) => j.id === LEGACY_STARTED);
+  const emptyHit = legacy.jobs.find((j) => j.id === LEGACY_EMPTY);
+  check("a legacy start with a turn reads as In progress", startedHit?.status === "In progress", JSON.stringify(startedHit));
+  check("a legacy start that never began reads as Not started", emptyHit?.status === "Not started", JSON.stringify(emptyHit));
+  check("no hit says Discovering", legacy.jobs.every((j) => j.status !== "Discovering"), JSON.stringify(legacy.jobs.map((j) => j.status)));
+  const stored = (await sql`
+    SELECT id, status FROM buzzy_jobs WHERE id IN (${LEGACY_STARTED}, ${LEGACY_EMPTY}) ORDER BY id
+  `) as Array<{ id: string; status: string }>;
+  check("the stored column is left alone (display-only)", stored.length === 2 && stored.every((r) => r.status === "Discovering"), JSON.stringify(stored));
 
   // 6g. reading changes nothing.
   async function snapshot() {

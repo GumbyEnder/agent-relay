@@ -49,6 +49,10 @@ export const VERSION_WINDOW_MINUTES = 5;
 export const SCRATCH_BOARD = "talk";
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** A chat card keeps its last exchanges (at most 8; the page keeps it within 20,000 characters) and their files. */
+export const CHAT_TEXT_MAX = 24_000;
+/** An animation card: up to 12 frames, each two addresses (up to 2,048 characters each), a few words and how it went. */
+export const FRAMES_TEXT_MAX = 64_000;
 const CORNERS = new Set(["nw", "ne", "sw", "se"]);
 
 /** What a card may carry, and how much of it. Anything else is not kept. */
@@ -75,7 +79,9 @@ const CARD_FIELDS: Record<string, Field> = {
   // flow put on the board and opened there again loses nothing. Checked below.
   orch: { kind: "text", max: 4000 },
   // An area (kind "area"): its size, and "Sell this orchestration" (coming soon) —
-  // how it would be shared (drops | honey | open), whether what it made may show as
+  // how it would be shared (open; #604 removed the drops | honey money trades, but
+  // a board saved before the removal may still hold one and must not lose it),
+  // whether what it made may show as
   // examples (yes | no), and when that was chosen.
   w: { kind: "number" },
   h: { kind: "number" },
@@ -90,6 +96,11 @@ const CARD_FIELDS: Record<string, Field> = {
   // A node (kind "api" or "browser", from the Agent tools): its details as JSON text. cleanCard
   // re-checks it (boardNodes.ts) and keeps no key, token or password.
   node: { kind: "text", max: NODE_TEXT_MAX },
+  // A chat on the board (kind "ask", owner 2026-12-07: "chat as the default"): its conversation's
+  // id and the exchanges shown on it, as JSON text. An animation from frames (kind "frames"): its
+  // frames (Library pictures and drawings) and how it plays. Both re-checked by checkBoardJson.
+  chat: { kind: "text", max: CHAT_TEXT_MAX },
+  frames: { kind: "text", max: FRAMES_TEXT_MAX },
 };
 
 export type WhiteboardCard = Record<string, string | number | boolean>;
@@ -193,6 +204,68 @@ function checkOrch(card: WhiteboardCard): WhiteboardCard {
   return card;
 }
 
+/** A picture or file a chat or an animation shows: a Library file, or a web address over https. */
+function fileLink(v: unknown): string {
+  const s = String(v ?? "");
+  return /^\/api\/buzzy\/assets\/\d{1,15}(?:[?#][^\s"'<>]*)?$/.test(s) || /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
+}
+const SESSION_ID = /^sess_[A-Za-z0-9]{6,40}$/;
+const FRAME_ID = /^[A-Za-z0-9_-]{1,24}$/;
+/**
+ * A chat's or an animation's details: kept only on a card of that kind, only as a JSON object,
+ * and only with the keys the board writes (anything else is dropped, never stored).
+ */
+export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
+  for (const key of ["chat", "frames"] as const) {
+    if (!own(card, key)) continue;
+    let j: Record<string, unknown> | null = null;
+    try {
+      const v = JSON.parse(String(card[key])) as unknown;
+      j = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    } catch {
+      j = null;
+    }
+    if (!j || card.kind !== (key === "chat" ? "ask" : "frames")) { delete card[key]; continue; }
+    if (key === "chat") {
+      const m = (Array.isArray(j.m) ? j.m : []).slice(-8).map((x) => {
+        const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+        const f = (Array.isArray(o.f) ? o.f : []).slice(0, 6).map((y) => {
+          const fo = (y && typeof y === "object" ? y : {}) as Record<string, unknown>;
+          const k = fo.k === "image" || fo.k === "audio" ? fo.k : "file";
+          return { u: fileLink(fo.u), t: text(fo.t, 120), k };
+        }).filter((y) => y.u);
+        return { q: text(o.q, 1200), a: text(o.a, 4000), f };
+      });
+      const s = SESSION_ID.test(String(j.s ?? "")) ? String(j.s) : undefined;
+      card.chat = JSON.stringify({ v: 1, s, m });
+    } else {
+      const f = (Array.isArray(j.f) ? j.f : []).slice(0, 12).map((x, i) => {
+        const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+        return {
+          id: FRAME_ID.test(String(o.id ?? "")) ? String(o.id) : `f${i}`,
+          u: fileLink(o.u) || undefined,
+          d: fileLink(o.d) || undefined,
+          s: /^(?:draw|upload|board|made)$/.test(String(o.s ?? "")) ? String(o.s) : undefined,
+          w: text(o.w, 300) || undefined,
+          st: o.st === "failed" ? "failed" : undefined,
+          e: text(o.e, 200) || undefined,
+        };
+      });
+      card.frames = JSON.stringify({
+        v: 1,
+        sp: j.sp === "slow" || j.sp === "fast" ? j.sp : "normal",
+        sm: j.sm === 0 ? 0 : 1,
+        lp: j.lp === "loop" ? "loop" : "bounce",
+        rl: j.rl === 0 ? 0 : 1,
+        from: /^[A-Za-z0-9_:-]{1,64}$/.test(String(j.from ?? "")) ? String(j.from) : undefined,
+        out: fileLink(j.out) || undefined,
+        f,
+      });
+    }
+  }
+  return card;
+}
+
 /** The last few titles on the board, newest first: what the history list shows. */
 function titlesOf(cards: WhiteboardCard[]): string {
   const seen = new Set<string>();
@@ -234,7 +307,7 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
     const card = cleanCard(c);
     if (!card || ids.has(String(card.id))) continue;
     ids.add(String(card.id));
-    cards.push(checkOrch(card));
+    cards.push(checkBoardJson(checkOrch(card)));
   }
   const links: WhiteboardLink[] = [];
   rawLinks.forEach((raw, i) => {
@@ -274,6 +347,57 @@ export function cleanWhiteboard(raw: unknown): CleanBoard | Refusal {
     };
   }
   return { ok: true, state, bytes, cards: cards.length, titles: titlesOf(cards) };
+}
+
+/**
+ * Put one card on a board without disturbing the owner's layout.
+ *
+ * Written for "Put on the board" on an artifact page (CR-52), where pressing the
+ * button twice must refresh one card, not stack copies. Two traps live here:
+ *
+ *  - A card whose id is already on the board keeps its x and y. The first version
+ *    removed the old card and re-placed the new one at the bottom, so a second press
+ *    dragged a card the owner had positioned back down the board.
+ *  - The stored view/viewSet is carried through. cleanWhiteboard() drops viewSet
+ *    unless it is handed back, and whiteboard.js re-fits the board whenever the
+ *    saved copy has cards but no viewSet — which would throw away the owner's pan
+ *    and zoom the next time the board loads.
+ *
+ * `at` is the caller's explicit position; it still wins over the card's own x/y so a
+ * caller that knows where the card belongs can say so.
+ */
+export function placeCard(raw: unknown, card: WhiteboardCard, at?: { x?: unknown; y?: unknown }): CleanBoard | Refusal {
+  const state = (raw && typeof raw === "object" && !Array.isArray(raw)
+    ? raw
+    : { v: 2, cards: [], links: [], view: { x: 0, y: 0, z: 1 } }) as Record<string, unknown>;
+  const existing = Array.isArray(state.cards) ? (state.cards as unknown[]) : [];
+  const idOf = (c: unknown) => (c && typeof c === "object" && !Array.isArray(c) ? String((c as Record<string, unknown>).id ?? "") : "");
+  const keep = existing.find((c) => idOf(c) === String(card.id)) as Record<string, unknown> | undefined;
+  const cards = existing.filter((c) => idOf(c) !== String(card.id)) as Record<string, unknown>[];
+  let bottom = 80;
+  for (const c of cards) {
+    const y = Number(c.y ?? 0);
+    const ch = Number(c.h ?? 0);
+    bottom = Math.max(bottom, y + ch + 60);
+  }
+  const givenX = Number(at?.x);
+  const givenY = Number(at?.y);
+  const keptX = Number(keep?.x);
+  const keptY = Number(keep?.y);
+  cards.push({
+    ...card,
+    x: Number.isFinite(givenX) ? givenX : Number.isFinite(keptX) ? keptX : 80,
+    y: Number.isFinite(givenY) ? givenY : Number.isFinite(keptY) ? keptY : bottom,
+  });
+  return cleanWhiteboard({
+    v: 2,
+    cards,
+    links: state.links ?? [],
+    view: state.view ?? { x: 0, y: 0, z: 1 },
+    // Carried, not invented: a board that never set its view must not claim one now,
+    // because that is what tells whiteboard.js not to re-fit.
+    viewSet: state.viewSet === true,
+  });
 }
 
 function iso(v: unknown): string {

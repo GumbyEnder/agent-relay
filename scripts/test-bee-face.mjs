@@ -57,7 +57,10 @@ check("switching agents repaints BeeZilla's face (both ways)", (agents.match(/sy
 const voice = read("public/buzzy/voice-stage.js");
 check("a new mood at the top left reaches the strip", /window\.BeeZillaAgents\.syncBeeFaces\(\)/.test(voice));
 check("nav.js keeps a face marked to stand still, still", /img\.hasAttribute\("data-bz-face-still"\)/.test(nav));
-check("Memory's 'Works here' draws BeeZilla with the same face", /window\.BeeZillaAgents\.beeStill\(pic\)/.test(read("public/buzzy/brain.js")));
+// Memory's chips draw each Zilla through BeeZillaAgents.pic(), which keeps BeeZilla on the still face.
+check("Memory's 'Works here' draws BeeZilla with the same face",
+  /window\.BeeZillaAgents\.pic\(w, 24\)/.test(read("public/buzzy/brain.js")) &&
+  /function pic\(who, px\)[\s\S]{0,600}beeStill\(img\)/.test(read("public/buzzy/agents.js")));
 check("the face is drawn as tall as the other Zillas in their boxes",
   /img\[data-bz-bee-face\], img\[data-bz-bee-still\] \{ transform: scale\(1\.3\); \}/.test(read("public/buzzy/agents.css")));
 

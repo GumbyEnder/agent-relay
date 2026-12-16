@@ -116,6 +116,12 @@ html.bz-has-agents { scroll-padding-left: var(--bzag-w, 72px); }
    see-through room around the head for the bob, so it is drawn larger to stand as tall in its
    box as the other Zillas do in theirs. */
 img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
+/* A picture fitted to its box (agents.js pic): the box is the clip, and agents.js places the
+   <img> so the creature's visible shape fills and centres it. BeeZilla's 1.3 scale above is for
+   the strip's boxes; here the fit already fills the box, so it is cancelled. */
+.bz-fitpic { position: relative; display: inline-block; flex: none; overflow: hidden; vertical-align: middle; }
+.bz-fitpic > img { position: absolute; max-width: none; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.bz-fitpic > img[data-bz-bee-face], .bz-fitpic > img[data-bz-bee-still] { transform: none; }
 /* Not given a job yet: grey, and quiet, like a seat waiting for someone. */
 #bzAgents .is-unset .bzag-pic { filter: grayscale(1); opacity: 0.5; }
 #bzAgents .is-unset:hover .bzag-pic, #bzAgents .is-unset:focus-visible .bzag-pic { opacity: 0.8; }
@@ -745,15 +751,6 @@ html.bzag-folder-focus #bzAgents .bzag-item.bzag-works .bzag-slot {
 }
 @media print { #bzAgentPanel { display: none !important; } }
 @media (prefers-reduced-motion: reduce) { #bzAgentPanel, #bzAgentPanel * { transition: none !important; } }
-
-/* History, while you talk to one of your agents: its conversations, and a way to see everything. */
-.ob-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0.6rem 0.7rem; padding: 8px 12px; border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--bzag, var(--bz-accent)) 45%, #262626); background: color-mix(in srgb, var(--bzag, var(--bz-accent)) 9%, #121212); color: #e6e6e6; font-size: 0.92rem; }
-.ob-filter b { color: var(--bzag-text, var(--bz-accent)); }
-.ob-filter button { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 11px; border-radius: 999px; border: 1px solid #3a3a3a; font-size: 0.85rem; font-weight: 600; color: #eee; }
-.ob-filter button:hover { border-color: var(--bzag-text, var(--bz-accent)); color: #fff; }
-.ob-filter button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; }
-
 
 /* Phone sheets fill the viewport after the drawer handle’s reserved lane. */
 @media (max-width: 700px) {

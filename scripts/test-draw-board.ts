@@ -150,6 +150,48 @@ check("BOARD-6b  a connector to a box that does not exist is refused by name", !
 const noJob = drawBoard(null, { nodes: [] });
 check("BOARD-6c  an empty call draws nothing and says so", !noJob.ok && noJob.errorCode === "nothing_to_add", `${noJob.errorCode}`);
 
+// ── The brand kit (CR-45, #599) ──────────────────────────────────────
+// The Sketch board is the owner's own surface, so the kit's colours and heading
+// font must reach it. Two rules matter: no kit changes nothing, and a kit never
+// buys legibility — the label stays white on the dark board.
+console.log("# brand");
+const plain = drawBoard(null, { nodes: [{ label: "visitors" }, { label: "paid" }], edges: [{ from: "visitors", to: "paid" }] });
+const blankKit = drawBoard(
+  null,
+  { nodes: [{ label: "visitors" }, { label: "paid" }], edges: [{ from: "visitors", to: "paid" }] },
+  { colors: [], headingFont: null },
+);
+check(
+  "BRAND-0  no kit (and an empty kit) draws exactly today's board",
+  plain.ok && blankKit.ok && JSON.stringify(plain.board) === JSON.stringify(blankKit.board),
+);
+const branded = drawBoard(
+  null,
+  { nodes: [{ label: "visitors" }, { label: "paid" }], edges: [{ from: "visitors", to: "paid" }] },
+  { colors: ["#c0392b", "#f1c40f"], headingFont: "Georgia, 'Times New Roman', serif" },
+);
+const marks = (branded.board?.strokes ?? []) as Array<Record<string, unknown>>;
+const box = marks.find((m) => m.bzRole === "node");
+const label = marks.find((m) => m.bzRole === "nodeLabel");
+const edge = marks.find((m) => m.bzRole === "edge");
+check("BRAND-1a the box outline is the kit's first colour", box?.color === "#c0392b", String(box?.color));
+check("BRAND-1b the box fill is a tint of it, not a flat brand block", typeof box?.fillColor === "string" && box.fillColor !== "#c0392b" && /^#[0-9a-f]{6}$/i.test(String(box.fillColor)), String(box?.fillColor));
+check("BRAND-1c the connector is the kit's second colour", edge?.color === "#f1c40f", String(edge?.color));
+check("BRAND-1d the label stays white on the dark board", label?.color === "#ffffff", String(label?.color));
+check("BRAND-1e the heading font rides the label mark", label?.font === "Georgia, 'Times New Roman', serif", String(label?.font));
+const plainPair = drawBoard(null, { nodes: [{ label: "a" }, { label: "b" }] });
+const junk = drawBoard(
+  null,
+  { nodes: [{ label: "a" }, { label: "b" }] },
+  { colors: ["not-a-colour", "#12345"], headingFont: "   " },
+);
+check("BRAND-2  junk colours and a blank font fall back to today's board", junk.ok && JSON.stringify(junk.board?.strokes) === JSON.stringify(plainPair.board?.strokes));
+const oneColour = drawBoard(null, { nodes: [{ label: "a" }, { label: "b" }], edges: [{ from: "a", to: "b" }] }, { colors: ["#1565c0"], headingFont: null });
+const oneMarks = (oneColour.board?.strokes ?? []) as Array<Record<string, unknown>>;
+const oneEdge = oneMarks.find((m) => m.bzRole === "edge");
+const oneFill = oneMarks.find((m) => m.bzRole === "node")?.fillColor;
+check("BRAND-3  one colour still draws a readable connector and fill", oneColour.ok && typeof oneEdge?.color === "string" && oneEdge.color !== "#1565c0" && typeof oneFill === "string", String(oneEdge?.color));
+
 // ── The art route, for real ──────────────────────────────────────────
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MB = 1024 * 1024;

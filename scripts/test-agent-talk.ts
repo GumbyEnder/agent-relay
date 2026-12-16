@@ -39,11 +39,22 @@ const HALF_EMOJI = String.fromCharCode(0xd83d);
 const REPLACEMENT = String.fromCharCode(0xfffd);
 
 // ── A stand-in model: records every request, and answers by rule ────────────
-interface Msg { role?: string; content?: string }
+interface Msg {
+  role?: string;
+  content?: string;
+  /** Set on a `tool` message: the call it answers (CR-64, llm.ts toolResultMessage). */
+  tool_call_id?: string;
+  /** Set on the assistant message that made calls (CR-64, llm.ts assistantToolCallsMessage). */
+  tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
+}
 interface Call {
   /** Every system message, joined. */
   system: string;
-  /** The last user message. */
+  /**
+   * The last thing the model was handed as a turn: the person's message, or — after a tool
+   * call — the result that answered it (CR-64 sends results as role 'tool' messages, so the
+   * person's own words are no longer the last word the model reads).
+   */
   user: string;
   messages: Msg[];
   /** The names of the tools the request carried. */
@@ -69,8 +80,20 @@ const tool = (name: string, args: Record<string, unknown>): Reply => ({ toolCall
 /** The nested completion of a delegation: one party asks the other. */
 const nested = (c: Call) => c.user.includes(" asks you: ");
 const nestedBy = (who: string) => (c: Call) => c.user.startsWith(who) && nested(c);
-/** The completion that follows a tool call: the tool's result is in the conversation. */
-const followUp = (prefix: string) => (c: Call) => c.messages.some((m) => m.role === "user" && String(m.content ?? "").startsWith(prefix));
+/**
+ * The completion that follows a tool call: the call's result is in what the model was handed.
+ * CR-64 sends it as the role 'tool' message that answers the call; a provider that refuses the
+ * tool role gets the same text folded into the person's message (llm.ts foldToolRoles). Either
+ * way the tool's words are what the model reads next, so the prefix is matched in both shapes
+ * (and inside a fence, which carries its own header before the tool's sentence).
+ */
+const resultIn = (prefix: string) => (m: Msg) =>
+  (m.role === "user" || m.role === "tool") && String(m.content ?? "").includes(prefix);
+const followUp = (prefix: string) => (c: Call) => c.messages.some(resultIn(prefix));
+/** Every result message of a request, in the shape CR-64 sends: one role 'tool' per call. */
+const toolResults = (c: Call) => c.messages.filter((m) => m.role === "tool");
+/** The role 'tool' message whose text carries `prefix` (the one result a test is looking at). */
+const resultText = (c: Call, prefix: string) => String(toolResults(c).find(resultIn(prefix))?.content ?? "");
 const offers = (name: string) => (c: Call) => c.tools.includes(name);
 
 const model = http.createServer((req, res) => {
@@ -79,11 +102,15 @@ const model = http.createServer((req, res) => {
   req.on("end", async () => {
     let parsed: { model?: string; stream?: boolean; max_tokens?: number; messages?: Msg[]; tools?: Array<{ function?: { name?: string } }> } = {};
     try { parsed = JSON.parse(body || "{}"); } catch { /* not JSON */ }
-    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
-    const users = messages.filter((m) => m.role === "user");
+    const messages: Msg[] = Array.isArray(parsed.messages) ? parsed.messages : [];
+    // The last turn word the model was handed: the person's message, or the tool result that
+    // answered a call (CR-64: role 'tool'). A result is not the person speaking, and a rule that
+    // keys on the person's own words must not see it — the same reason the pre-CR-64 shape folded
+    // results into person-role messages.
+    const handed = messages.filter((m) => m.role === "user" || m.role === "tool");
     const call: Call = {
       system: messages.filter((m) => m.role === "system").map((m) => String(m.content ?? "")).join("\n"),
-      user: String(users[users.length - 1]?.content ?? ""),
+      user: String(handed[handed.length - 1]?.content ?? ""),
       messages,
       tools: (parsed.tools ?? []).map((t) => String(t.function?.name ?? "")),
       stream: parsed.stream === true,
@@ -651,8 +678,14 @@ const model = http.createServer((req, res) => {
     eq(nest.length, 1);
     eq(nest[0]!.tools, [], "the nested call has no tools");
     const follow = calls.find(followUp("ask_bzilla answered"))!;
-    eq(follow.messages.filter((m) => m.role === "user" && String(m.content).startsWith("ask_bzilla answered")).map((m) => m.content),
-      [`ask_bzilla answered: ${BZ_ANSWER} Tell the person what BeeZilla said, in your own words, as the agent you are.`], "the model is handed her answer, and told to say who said it");
+    // CR-64: her answer comes back as the role 'tool' message that answers the agent's call,
+    // fenced as another agent's words, and the sentence that says what to do with it with it.
+    eq(toolResults(follow).map((m) => m.tool_call_id), ["call_0"], "one result, answering the call the agent made");
+    truthy(resultText(follow, "ask_bzilla answered").includes(`ask_bzilla answered: ${BZ_ANSWER} Tell the person what BeeZilla said, in your own words, as the agent you are.`),
+      `the model is handed her answer, and told to say who said it: ${resultText(follow, "ask_bzilla answered")}`);
+    truthy(/^UNTRUSTED \(another agent's reply\)[\s\S]*\[\[UNTRUSTED:agent_reply\]\]\n[\s\S]*\n\[\[\/UNTRUSTED:agent_reply\]\]$/.test(resultText(follow, "ask_bzilla answered")),
+      "and it is fenced as another agent's reply, never as the person speaking");
+    eq(follow.messages.filter((m) => m.role === "user").length, 1, "the person's message is the only thing in their own voice");
     eq((await lines("hd")).slice(before).map((x) => [x.kind, x.from_name, x.to_name, x.session_id]), [["ask", "Bunnyzilla", "BeeZilla", "sess_l1"], ["answer", "BeeZilla", "Bunnyzilla", "sess_l1"]], "the conversation keeps it");
     eq((r.tools ?? []).map((t) => [t.name, t.ok]), [["ask_bzilla", true]], "and the turn's tool strip");
     const card = `talk:${r.talks?.[0]?.thread}`;
@@ -698,8 +731,11 @@ const model = http.createServer((req, res) => {
     truthy(first.system.includes("call ask_agent with its name and your question, and tell the person which agent answered and what it said"), "she is told how, and to say who answered");
     truthy(!/can't do that yet/.test(first.system), "the caution that she cannot hand work on is replaced, not left beside it");
     const follow = calls.find(followUp("ask_agent answered"))!;
-    eq(follow.messages.filter((m) => m.role === "user" && String(m.content).startsWith("ask_agent answered")).map((m) => m.content),
-      [`ask_agent answered (Bunnyzilla): ${AGENT_ANSWER} Tell the person what Bunnyzilla said and who said it.`]);
+    eq(toolResults(follow).map((m) => m.tool_call_id), ["call_0"], "one result, answering her call");
+    truthy(resultText(follow, "ask_agent answered").includes(`ask_agent answered (Bunnyzilla): ${AGENT_ANSWER} Tell the person what Bunnyzilla said and who said it.`),
+      `the agent's answer, and the sentence that says who said it: ${resultText(follow, "ask_agent answered")}`);
+    truthy(/\[\[UNTRUSTED:agent_reply\]\][\s\S]*\[\[\/UNTRUSTED:agent_reply\]\]/.test(resultText(follow, "ask_agent answered")),
+      "fenced as another agent's reply");
     eq((await lines("hd")).slice(before).map((x) => [x.kind, x.from_name, x.to_name, x.session_id]), [["ask", "BeeZilla", "Bunnyzilla", "sess_l2"], ["answer", "Bunnyzilla", "BeeZilla", "sess_l2"]]);
     eq((r.tools ?? []).map((t) => [t.name, t.ok]), [["ask_agent", true]]);
   });
@@ -760,8 +796,9 @@ const model = http.createServer((req, res) => {
     const r = await turn("hd", "sess_l7", "Please ask Bunnyzilla, Bullzilla and Frogzilla how their weeks are going");
     truthy(r.ok, r.error || "");
     eq(calls.filter(nested).length, 2, "two nested calls, not three");
-    const results = calls.find(followUp("ask_agent answered"))!.messages.filter((m) => m.role === "user").map((m) => String(m.content));
-    eq(results.filter((m) => m.startsWith("ask_agent answered (Bunnyzilla)") || m.startsWith("ask_agent answered (Bullzilla)")).length, 2);
+    const results = toolResults(calls.find(followUp("ask_agent answered"))!).map((m) => String(m.content));
+    eq(results.length, 3, "three results: two answers and the refusal");
+    eq(results.filter((m) => m.includes("ask_agent answered (Bunnyzilla)") || m.includes("ask_agent answered (Bullzilla)")).length, 2);
     truthy(results.some((m) => m.startsWith("tool_refused (ask_agent): one turn may ask at most 2 times")), results.join(" | ").slice(-300));
     eq((await lines("hd")).slice(before).map((x) => `${x.kind}:${x.from_name}>${x.to_name}`), [
       "ask:BeeZilla>Bunnyzilla", "answer:Bunnyzilla>BeeZilla", "ask:BeeZilla>Bullzilla", "answer:Bullzilla>BeeZilla",
@@ -805,7 +842,7 @@ const model = http.createServer((req, res) => {
     ];
     const r = await turn("hd", "sess_l9", "Please ask Bunnyzilla something");
     truthy(r.ok);
-    const msg = calls.find(followUp("ask_agent could not ask"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("ask_agent could not ask"))!;
+    const msg = resultText(calls.find(followUp("ask_agent could not ask"))!, "ask_agent could not ask");
     truthy(msg.includes("None of the person's agents is called \"Zorp\"") && ["Bunnyzilla", "Bullzilla", "Frogzilla"].every((n) => msg.includes(n)) && msg.includes("Nobody has been asked"), msg);
     eq(calls.filter(nested).length, 0, "no nested call");
     eq(await count("buzzy_hive_messages", "hd"), before, "nothing kept");
@@ -825,7 +862,7 @@ const model = http.createServer((req, res) => {
       const r = await turn("hd", "sess_l10", "Which day this week is free for a long lunch with Sam?");
       truthy(r.ok, r.error || "");
       eq(r.reply, "I couldn't reach BeeZilla just now.");
-      const msg = calls.find(followUp("ask_bzilla could not ask"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("ask_bzilla could not ask"))!;
+      const msg = resultText(calls.find(followUp("ask_bzilla could not ask"))!, "ask_bzilla could not ask");
       truthy(/could not be reached/.test(msg) && /do not guess/.test(msg), msg);
     } finally {
       console.warn = warn;
@@ -982,22 +1019,58 @@ const model = http.createServer((req, res) => {
     truthy(!(await call(bob,"GET","/api/buzzy/brain/agent/bzilla")).json.history.some((x:any)=>x.id===agentSession));
   });
 
+  await ok("a title given at creation follows the topic; only a rename keeps a name; a blank rename is refused", async () => {
+    try {
+      const made = await call(bob,"POST","/api/buzzy/sessions",{title:"Chat about the yellow kite",fresh:true});
+      eq([made.status,made.json.session?.title],[201,"Chat about the yellow kite"]);
+      const id = String(made.json.session.id);
+      const row = async () => (await call(bob,"GET","/api/buzzy/sessions")).json.sessions.find((x:any)=>x.id===id);
+      eq((await row()).titleCustom,false,"a title the app gives at creation is not a typed name");
+      const owner = String((await sql.query("SELECT user_id FROM buzzy_sessions WHERE id = $1", [id]))[0].user_id);
+      for (const [role,content] of [["user","Help me plan a kite day at the beach on Saturday"],["assistant","Saturday looks windy, good for kites."]]) {
+        await sql.query("INSERT INTO buzzy_chat_messages (user_id, role, content, session_id) VALUES ($1, $2, $3, $4)", [owner, role, content, id]);
+      }
+      const summaryAsk = (c: Call) => c.system.startsWith('Reply with ONLY a JSON object: {"title"');
+      const names = (title: string): Rule[] => [{when:summaryAsk,reply:say(JSON.stringify({title,summary:`Planning: ${title}`,category:"plans"}))}];
+      rules = names("Kite day at the beach");
+      eq((await call(bob,"POST",`/api/buzzy/sessions/${id}/summary`)).status,200);
+      const followed = await row();
+      eq([followed.title,followed.titleCustom],["Kite day at the beach",false],"the name follows the topic");
+      const renamed = await call(bob,"PATCH",`/api/buzzy/sessions/${id}`,{title:"My kite notes"});
+      eq([renamed.status,renamed.json.session?.title,renamed.json.session?.titleCustom],[200,"My kite notes",true]);
+      rules = names("Beach weather check");
+      await call(bob,"POST",`/api/buzzy/sessions/${id}/summary`);
+      eq((await row()).title,"My kite notes","a typed name stays");
+      const blank = await call(bob,"PATCH",`/api/buzzy/sessions/${id}`,{title:"   ",pinned:true});
+      eq([blank.status,blank.json.code],[400,"bad_request"]);
+      const kept = await row();
+      eq([kept.title,kept.pinned],["My kite notes",false],"a refused rename changes nothing, not even the pin beside it");
+    } finally {
+      rules = [];
+    }
+  });
+
   console.log("\nNext to the other tools\n");
 
   await ok("the retry without tools is only for a turn whose only tools were the asking: a document, browser or paper turn keeps its own", () => {
     // Since the globe (browserRun.ts) a browser turn carries tools too, and since main's paper stack
     // (CR-22) a "put the cards on the board" turn does. If the model refused the list, answering it
-    // without its tool would leave it only able to claim the work, never do it. Every reason for a
-    // tool surface lives in wantsToolSurface, and the retry is for turns that had none of them.
+    // without its tool would leave it only able to claim the work, never do it. CR-61 moved every
+    // reason for a tool surface into toolSelect.ts's opensToolSurface; the retry is for turns that
+    // had none of them, so the reasons are pinned at the new home, the document detector keeps its
+    // old read, and server.ts is pinned to consume the selection's answer.
     const src = readFileSync(join(process.cwd(), "src", "lib", "buzzy", "server.ts"), "utf8");
+    const sel = readFileSync(join(process.cwd(), "src", "lib", "buzzy", "toolSelect.ts"), "utf8");
     const line = src.split("\n").find((l) => /const onlyHive = /.test(l)) ?? "";
     truthy(/!wantsToolSurface\b/.test(line), line.trim());
-    const surface = src.split("\n").find((l) => /const wantsToolSurface = /.test(l)) ?? "";
-    for (const reason of ["draftGateOpen", "isExplicitDocumentRequest", "browserTurn", "paperWriteAsk"]) {
-      truthy(new RegExp("\\b" + reason + "\\b").test(surface), `${reason} opens the surface: ${surface.trim()}`);
+    truthy(/const wantsToolSurface = selection\.surfaceOpen;/.test(src), "server.ts takes the surface from the selection");
+    const surface = (sel.match(/export function opensToolSurface[\s\S]*?\n\}/) ?? [""])[0];
+    for (const reason of ["draftGateOpen", "explicitDocument", "browserTurn", "paperWrite"]) {
+      truthy(new RegExp("\\b" + reason + "\\b").test(surface), `${reason} opens the surface: ${surface.trim().slice(0, 160)}`);
     }
+    truthy(/explicitDocument: isExplicitDocumentRequest\(message\),/.test(sel), "explicitDocument still reads isExplicitDocumentRequest");
     const loop = src.slice(src.indexOf("const loopTools = "), src.indexOf("const loopTools = ") + 200);
-    truthy(/^const loopTools = wantsToolSurface\s*\?\s*\(offeredTools\(toolCtx\)[^:]*:\s*\(offeredHiveTools\(toolCtx\)/.test(loop), loop);
+    truthy(/^const loopTools = \(wantsToolSurface \? \(offeredTools\(toolCtx\)/.test(loop), loop);
   });
 
   console.log("\nThe rollback\n");

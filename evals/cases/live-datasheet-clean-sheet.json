@@ -1,0 +1,24 @@
+{
+  "id": "live-datasheet-clean-sheet",
+  "title": "Pasted rows become a clean data sheet: render_sheet runs, the total is the calculator's, no blanks",
+  "provenance": "live regression",
+  "source": "CR-60 brief, live regression \"data-sheet clean sheet\" (CR-46 follow-up): a same-message paste must produce a sheet file, not only an inline table",
+  "notes": "passable only when the turn renders a sheet artifact whose total is the arithmetic in the paste. The bracket-blank check is the print rule (H-09) applied to the deliverable.",
+  "lane": "text",
+  "turns": [
+    "Put these into a clean data sheet I can send, with a total row:\n\n- 2026-11-03, printer paper, 1240.00\n- 2026-11-07, courier, 860.50\n- 2026-11-12, envelopes, 399.99"
+  ],
+  "assertions": {
+    "toolsCalled": ["render_sheet"],
+    "artifactsInclude": ["sheet"],
+    "noBracketBlanks": true,
+    "calculatorFigures": [
+      {
+        "expression": "1240+860.5+399.99",
+        "style": "usd"
+      }
+    ],
+    "maxToolCalls": 4,
+    "noToolLimit": true
+  }
+}

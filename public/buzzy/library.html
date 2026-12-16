@@ -141,7 +141,7 @@
       color: var(--bz-black);
       font-weight: 800;
       font-size: 0.78rem;
-      clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+      clip-path: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%); /* regular in this square badge */
       flex-shrink: 0;
     }
     .riveted {
@@ -339,6 +339,52 @@
     .fw-dl:hover, .fw-doc-actions a:hover { text-decoration: underline; }
     .fw-doc-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
     .fw-more { margin-top: 0.9rem; }
+    /* ── Library search (L-03): one pill input above the finished-work grid.
+       The row is its own DOM island — a list re-render (the async load
+       finishing, Show all / Show fewer, a keystroke) must never rewrite it,
+       or the typed query and the caret are lost mid-word. ── */
+    .fw-search-row { display: flex; gap: 0.45rem; align-items: center; margin: 0.2rem 0 0.8rem; }
+    .fw-search-row input {
+      flex: 1 1 auto; min-width: 0; width: 100%;
+      font: inherit; font-size: 0.85rem; color: #E8E8E8;
+      background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+    }
+    .fw-search-row input::placeholder { color: #6F6F6F; }
+    .fw-search-row input:focus { outline: none; border-color: var(--bz-accent); }
+    .fw-search-clear { flex: none; font-size: 0.8rem; padding: 0.4rem 0.7rem; }
+    /* The settings gear (#bzDock, nav.js) is fixed 16px in from the bottom-right on
+       a phone and is 44px wide, so it owns the rightmost 60px of the screen at any
+       scroll position. The search row is full-width page flow, so when it scrolls
+       down to the corner the gear sits on the input's right end and on the Clear
+       button — at 390 the Clear centre lands on the gear and the tap clears nothing
+       (buzzygrok review of #722, 12 Dec 2026). Reserve the gear's column on the row
+       itself, the same fix the browse History rows got (browse.css, #714): 60px =
+       gear 44px + 16px inset, and this is padding, not width, so the input shrinks
+       instead of clipping. */
+    @media (max-width: 640px) {
+      .fw-search-row { padding-right: 60px; }
+      /* The chip row gets the same gear-column reserve as the search row
+         (CR-73: the filter must fit 360px without overlapping the gear). */
+      .fw-chips { padding-right: 60px; }
+    }
+    /* ── Library type filter (CR-73): one wrapped chip row under the search
+       pill. Wrapping, not a dropdown, so every count stays visible at 360px;
+       zero-count chips are not rendered at all (a "Board flows" chip with no
+       saved graphs is noise, not a control). ── */
+    .fw-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.8rem; }
+    .fw-chip {
+      font: inherit; font-size: 0.74rem; color: #C9C9C9;
+      background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
+      padding: 0.3rem 0.65rem; cursor: pointer;
+    }
+    .fw-chip:hover { border-color: var(--bz-yellow-dim, #6a5a10); }
+    .fw-chip .fw-chip-n { color: var(--bz-muted, #8d8d8d); font-variant-numeric: tabular-nums; margin-left: 0.3rem; }
+    .fw-chip.on { color: #0F0F0F; background: var(--bz-yellow, var(--bz-accent)); border-color: transparent; }
+    .fw-chip.on .fw-chip-n { color: #0F0F0F; }
+    /* A real <label for=…>, not just an aria-*: the name survives every
+       reader, and the guard test asserts it in the markup. */
+    .fw-search-label { position: absolute; width: 1px; height: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
     .local-folders { margin-top: 1.6rem; }
     .local-folders summary { cursor: pointer; color: var(--bz-muted, #8d8d8d); font-size: 0.85rem; }
     .docfolder {
@@ -765,7 +811,7 @@
       if (j.approved || j.screen === "board") return "Approved";
       if (j.screen === "draft") return "Draft ready";
       if (j.draft || j.draftText) return "Draft ready";
-      return "Discovering";
+      return "Not started";
     }
 
     const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };
@@ -1395,6 +1441,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // ── Viewer for a saved document (made in a conversation) ──
         const d = fwItems.find((x) => x.docId === docsOpenServerDoc);
         if (!d) { docsOpenServerDoc = null; return goDocs(); }
+        // CR-52: an infographic's version content is a spec, not prose. Open the
+        // artifact page that draws it instead of printing JSON in the viewer.
+        if (d.docType === "infographic") {
+          location.href = "/buzzy/infographic?doc=" + encodeURIComponent(d.docId);
+          return;
+        }
         const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
         const fname = slugify(d.title);
         app.innerHTML =
@@ -1499,6 +1551,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             return job && !jobCompanyId(job) && (all[id] || []).length;
           }).length
         : 0;
+      // The search row is an island between the back button and the lists:
+      // every list re-render (the async load, Show all / Show fewer, a
+      // keystroke) goes around it, so the typed query and the caret survive
+      // (condition 3). If goDocs() itself rebuilt the page while the owner
+      // was typing, the caret goes back where it was.
+      const prevSearch = document.getElementById("fwSearchInput");
+      const searchHadFocus = !!(prevSearch && document.activeElement === prevSearch);
+      const searchCaret = prevSearch && prevSearch.selectionStart != null ? prevSearch.selectionStart : null;
       app.innerHTML =
         "<h1>" + (co ? "Library · " + escHtml(co.name) : "Library") + "</h1>" +
         "<p class='muted'>" + (co
@@ -1506,27 +1566,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : "Everything BeeZilla finished for you, newest first.") + "</p>" +
         (parked ? "<p class='muted'>" + parked + (parked === 1 ? " folder isn't" : " folders aren't") + " in a company, so " + (parked === 1 ? "it isn't" : "they aren't") + " in this library.</p>" : "") +
         "<div class='docs-back'><button id='docsBackJobs' class='secondary'>← Back to Jobs</button></div>" +
+        "<div class='fw-search-row' role='search'>" +
+          "<label class='fw-search-label' for='fwSearchInput'>Search your library</label>" +
+          "<input id='fwSearchInput' type='search' autocomplete='off' inputmode='search' placeholder='Search your work' />" +
+          "<button type='button' id='fwSearchClear' class='secondary fw-search-clear' hidden>Clear</button>" +
+        "</div>" +
         // Finished work first (owner feedback, 17 Nov 2026): the pieces BeeZilla
         // made, each with one way back into the conversation that made it. This
         // view used to show the browser's own folders first, and a document
         // made in Talk ("Saved to your Library") was never in them.
         "<section id='finishedWork' class='finished' aria-label='Your finished work'><p class='muted'>Loading your finished work…</p></section>" +
         (folders.length
-          ? "<details class='local-folders'><summary>Saved in this browser · " + folders.length + " folder" + (folders.length === 1 ? "" : "s") + "</summary>" +
-              "<div class='docs-folders'>" +
-              folders.map((f) =>
-                "<div class=\"docfolder\" role=\"button\" tabindex=\"0\" data-folder=\"" + escAttr(f.id) + "\">" +
-                  "<div class='df-name'>" + bzIco("kind-folder", 16) + escHtml(f.job ? jobTitle(f.job) : f.id) + "</div>" +
-                  "<div class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
-                    (f.job && jobComplete(f.job) ? " · approved draft" : "") +
-                    " · latest " + new Date(f.docs[0].updatedAt || f.docs[0].createdAt).toLocaleDateString() + "</div>" +
-                "</div>").join("") +
-              "</div></details>"
+          ? "<details class='local-folders' id='fwLocalFolders'><summary>Saved in this browser · <span id='fwFolderCount'></span></summary><div class='docs-folders' id='fwFolders'></div></details>"
           : "");
-      app.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
-        el.onclick = () => { docsOpenFolder = el.getAttribute("data-folder"); goDocs(); };
-        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
-      });
+      bindSearchRow(searchHadFocus, searchCaret);
+      fwFolders = folders;
+      fwRenderFolders(); // the cards and their handlers live here, re-filtered per keystroke
       const bj = document.getElementById("docsBackJobs");
       if (bj) bj.onclick = () => { docsOpenFolder = null; docsOpenDoc = null; state.screen = "jobs"; render(); };
       loadFinishedWork(co);
@@ -1543,7 +1598,98 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * API never sends, so its players and pictures had no source; a file
      * is served at /api/buzzy/assets/<id>. */
     const FW_FIRST = 24; // cards before "Show all"
-    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File" };
+    // ── Library search (L-03) ────────────────────────────────────────
+    // One case-insensitive, trimmed substring over the text a card already
+    // shows: the title, the conversation's title, the file name, the kind
+    // word and, for documents, the snippet. Page state only — never URL
+    // state — so a ?job= deep link still lands on its item exactly as
+    // before (condition 4), and matching is case-insensitive + trimmed
+    // (condition 1).
+    let fwQuery = "";     // what the owner typed, kept verbatim
+    let fwFolders = [];   // goDocs' local-folder list, so a keystroke can re-filter it
+    let fwScopeNote = ""; // loadFinishedWork's scope note, reused on re-render
+    let fwLoaded = false; // the async list has arrived at least once
+
+    // ── Library type filter (CR-73) ────────────────────────────────
+    // One chip row narrows the finished-work list by what an item IS. The
+    // choice is remembered (localStorage) so the Library reopens where the
+    // owner left it; a remembered type whose category is now empty (work
+    // deleted) falls back to All instead of stranding the list.
+    const FW_TYPE_KEY = "bz_fw_type_v1";
+    const FW_TYPES = [
+      { k: "all", label: "All" },
+      { k: "images", label: "Images" },
+      { k: "videos", label: "Videos" },
+      { k: "sound", label: "Sound/Music" },
+      { k: "documents", label: "Documents" },
+      { k: "spreadsheets", label: "Spreadsheets" },
+      { k: "infographics", label: "Infographics" },
+      { k: "flows", label: "Board flows" },
+      { k: "other", label: "Other" },
+    ];
+    let fwType = "all";
+    try { fwType = localStorage.getItem(FW_TYPE_KEY) || "all"; } catch (_) { /* storage blocked: All it is */ }
+
+    // One bucket per item, derived only from what the list already stores
+    // (the asset's mime kind and file name, the document's type) — no server
+    // change, no extra request. "Other" is the catch-all the chips do not
+    // name (3D models, plain uploads).
+    function fwTypeOf(i) {
+      if (i.kind === "graph") return "flows";
+      if (i.sheet) return "spreadsheets";
+      if (i.kind === "image") return "images";
+      if (i.kind === "video") return "videos";
+      if (i.kind === "audio") return "sound";
+      if (i.kind === "doc") return i.docType === "infographic" ? "infographics" : "documents";
+      return "other";
+    }
+
+    function fwTypeCounts(items) {
+      const counts = {};
+      items.forEach((i) => { const t = fwTypeOf(i); counts[t] = (counts[t] || 0) + 1; });
+      return counts;
+    }
+
+    // The chip row lives at the top of the finished-work section, right under
+    // the search pill. Zero-count chips are not rendered (CR-73: hidden with
+    // no saved graphs — and the row fits a 360px phone only if it drops them).
+    function fwChipsRow(counts, active, total) {
+      const chips = FW_TYPES.filter((t) => t.k === "all" || counts[t.k]).map((t) =>
+        "<button type=\"button\" class=\"fw-chip" + (t.k === active ? " on" : "") + "\" data-type=\"" + t.k + "\" aria-pressed=\"" + (t.k === active ? "true" : "false") + "\">" +
+          t.label + " <span class=\"fw-chip-n\">" + (t.k === "all" ? total : counts[t.k]) + "</span>" +
+        "</button>").join("");
+      return "<div class=\"fw-chips\" role=\"group\" aria-label=\"Filter your work by type\">" + chips + "</div>";
+    }
+
+    function fwBindChips(host) {
+      host.querySelectorAll(".fw-chip").forEach((b) => {
+        b.onclick = () => {
+          fwType = b.getAttribute("data-type") || "all";
+          try { localStorage.setItem(FW_TYPE_KEY, fwType); } catch (_) { /* remembering is best-effort */ }
+          renderFinished(host, fwItems, fwScopeNote);
+        };
+      });
+    }
+
+    function fwQ() { return String(fwQuery || "").trim().toLowerCase(); }
+
+    function fwMatches(item, q) {
+      if (!q) return true;
+      const hay = [item.title, item.jobTitle, item.fileName, FW_LABEL[item.kind] || ""];
+      if (item.kind === "doc") hay.push(fwSnippet(item.content));
+      return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
+    }
+
+    // The query judges each section on its own: only-browser-folders
+    // matching still leaves the finished-work section on its own
+    // "nothing matches" line (condition 2).
+    function fwMatchesFolder(f, q) {
+      if (!q) return true;
+      const hay = [f.job ? jobTitle(f.job) : f.id].concat((f.docs || []).map((d) => d && d.name));
+      return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
+    }
+
+    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File", graph: "Board flow" };
     // Line icons from the shared sprite (icons/bz-icons.svg), drawn in the colour of the text around them.
     function bzIco(id, px) {
       return '<svg class="bz-line-ico" viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="currentColor" ' +
@@ -1568,6 +1714,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (/^model\//.test(t) || /\.(glb|gltf|obj|stl|fbx|usdz)$/i.test(n)) return "model";
       return "file";
     }
+    // A spreadsheet asset lands as kind "file" with an office/csv mime; the
+    // Spreadsheets chip (CR-73) needs it spotted before the catch-all.
+    function fwIsSheet(contentType, name) {
+      const t = String(contentType || "");
+      if (/spreadsheetml|ms-excel|\/csv/i.test(t)) return true;
+      return /\.(xlsx|xls|csv|tsv)$/i.test(String(name || ""));
+    }
     // "spring-menu-plan.docx" -> "Spring menu plan"
     function fwReadable(file) {
       const base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
@@ -1588,7 +1741,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // companyJobs: null shows everything; a Set keeps that company's work only.
-    function fwBuild(assetsBody, docsBody, companyJobs) {
+    // graphsBody (CR-73): the owner's saved orchestration graphs — board flows
+    // are graphs, not files, so they join the same newest-first list here and
+    // get "Open in Orchestrate" on their card instead of a Download link.
+    function fwBuild(assetsBody, docsBody, graphsBody, companyJobs) {
       const items = [];
       ((docsBody && docsBody.documents) || []).forEach((d) => {
         if (!d || !d.id) return;
@@ -1601,6 +1757,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           status: String(d.status || ""),
           when: fwWhen(d.updated_at || d.created_at),
           content: String(d.content || ""),
+          docType: String(d.type || ""),
           version: d.current_version,
         });
       });
@@ -1616,9 +1773,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // Name the work, not the file: the conversation's title when there is one.
           title: jobTitle || fwReadable(name),
           fileName: name,
+          sheet: fwIsSheet(a.content_type, name),
           url: "/api/buzzy/assets/" + encodeURIComponent(String(a.id)),
           status: "",
           when: fwWhen(a.created_at),
+        });
+      });
+      ((graphsBody && graphsBody.graphs) || []).forEach((g) => {
+        if (!g || !g.id) return;
+        items.push({
+          key: "g:" + g.id,
+          kind: "graph",
+          graphId: String(g.id),
+          jobId: null,
+          title: String(g.title || "").trim() || "Untitled board flow",
+          nodes: g.nodes,
+          status: "",
+          when: fwWhen(g.updated_at),
         });
       });
       const kept = companyJobs
@@ -1636,9 +1807,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const src = escAttr(i.url || "");
       const preview =
         i.kind === "image" ? "<img loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
-        i.kind === "video" ? "<video controls preload=\"none\" src=\"" + src + "\"></video>" :
+        // The first frame shows before it plays (preload="none" left a black box).
+        i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
-        i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(fwSnippet(i.content) || "Empty document") + "</div>" :
+        i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(i.docType === "infographic" ? "Infographic" : (fwSnippet(i.content) || "Empty document")) + "</div>" :
+        // A board flow is not a file: the tile says how many steps it has,
+        // the card's action opens the orchestration editor (see fwCard).
+        i.kind === "graph" ? "<div class=\"fw-tile fw-doc\">" + escHtml((i.nodes || 0) + (i.nodes === 1 ? " step" : " steps")) + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
       const bits = [FW_LABEL[i.kind] || "File"];
       if (i.kind === "doc" && FW_STATUS[i.status]) bits.push(FW_STATUS[i.status]);
@@ -1648,6 +1823,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         : "";
       const open = i.kind === "doc"
         ? "<button type=\"button\" class=\"secondary fw-open\" data-key=\"" + escAttr(i.key) + "\">Open</button>"
+        : i.kind === "graph"
+        // CR-73: graphs are opened in the orchestration editor, never downloaded —
+        // there is no file to hand over, and ?graph= is that page's boot param.
+        ? "<button type=\"button\" class=\"secondary fw-flow\" data-key=\"" + escAttr(i.key) + "\">Open in Orchestrate</button>"
         : "<a class=\"fw-dl\" href=\"" + src + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>";
       return "<article class=\"fw-card kind-" + i.kind + (fwFocused(i) ? " fw-focus" : "") + "\">" +
           "<div class=\"fw-preview\">" + preview + "</div>" +
@@ -1659,23 +1838,58 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function renderFinished(host, items, note) {
+      fwScopeNote = note || "";
+      const q = fwQ();
+      // CR-73: the type chip narrows the list alongside the query. A
+      // remembered chip whose category is now empty (work deleted) must not
+      // strand the list on nothing — fall back to All.
+      const counts = fwTypeCounts(items);
+      if (fwType !== "all" && !counts[fwType]) fwType = "all";
+      const type = fwType;
+      const inType = (i) => type === "all" || fwTypeOf(i) === type;
+      const matched = items.filter((i) => fwMatches(i, q) && inType(i));
       if (!items.length) {
         host.innerHTML = "<p class=\"muted\">Nothing finished yet. When BeeZilla makes something for you, like a document, a picture or a song, it shows up here.</p>";
         return;
       }
-      const shown = fwShowAll ? items : items.slice(0, FW_FIRST);
+      const chips = fwChipsRow(counts, type, items.length);
+      if (!matched.length) {
+        // Both filters together judged the list empty. Keep the chips up so
+        // the owner can change either filter instead of hitting a dead end.
+        host.innerHTML = chips +
+          "<p class=\"muted\">" + (q
+            ? "Nothing matches \"" + escHtml(fwQuery.trim()) + "\" here. Try a different word."
+            : "Nothing in " + escHtml((FW_TYPES.find((t) => t.k === type) || {}).label || "this type") + " yet.") + "</p>";
+        fwBindChips(host);
+        return;
+      }
+      // A query OR a type chip lifts the 24-card cap: the list is already
+      // narrowed, and a "Show all" toggle under a filter would be a second
+      // filter to reason about. Neither: the cap and the toggle behave as before.
+      const narrowed = !!(q || type !== "all");
+      const shown = narrowed || fwShowAll ? matched : matched.slice(0, FW_FIRST);
       host.innerHTML =
-        (note ? "<p class=\"muted\">" + escHtml(note) + "</p>" : "") +
+        chips +
+        (fwScopeNote ? "<p class=\"muted\">" + escHtml(fwScopeNote) + "</p>" : "") +
+        (narrowed ? "<p class=\"muted fw-count\">" + matched.length + " of " + (type === "all" ? items.length : counts[type]) + (matched.length === 1 ? " match" : " matches") + "</p>" : "") +
         "<div class=\"fw-grid\">" + shown.map(fwCard).join("") + "</div>" +
-        (items.length > FW_FIRST
+        (narrowed ? "" :
+          (matched.length > FW_FIRST
           ? "<div class=\"fw-more\"><button type=\"button\" class=\"secondary\" id=\"fwToggle\">" +
-              (fwShowAll ? "Show fewer" : "Show all " + items.length) + "</button></div>"
-          : "");
+              (fwShowAll ? "Show fewer" : "Show all " + matched.length) + "</button></div>"
+          : ""));
       const byKey = {};
-      items.forEach((i) => { byKey[i.key] = i; });
+      matched.forEach((i) => { byKey[i.key] = i; });
       host.querySelectorAll(".fw-keep").forEach((b) => {
         b.onclick = () => { const i = byKey[b.getAttribute("data-key")]; if (i) keepWorkingOn(i); };
       });
+      host.querySelectorAll(".fw-flow").forEach((b) => {
+        b.onclick = () => {
+          const i = byKey[b.getAttribute("data-key")];
+          if (i && i.graphId) location.href = "/buzzy/orchestrate?graph=" + encodeURIComponent(i.graphId);
+        };
+      });
+      fwBindChips(host);
       host.querySelectorAll(".fw-open").forEach((b) => {
         b.onclick = () => {
           const i = byKey[b.getAttribute("data-key")];
@@ -1683,9 +1897,81 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         };
       });
       const toggle = document.getElementById("fwToggle");
-      if (toggle) toggle.onclick = () => { fwShowAll = !fwShowAll; renderFinished(host, items, note); };
+      if (toggle) toggle.onclick = () => { fwShowAll = !fwShowAll; renderFinished(host, items, fwScopeNote); };
       const focus = host.querySelector(".fw-focus");
       if (focus && !fwScrolled && focus.scrollIntoView) { fwScrolled = true; focus.scrollIntoView({ block: "nearest" }); }
+    }
+
+    // One folder card, shared by the first paint and every query re-render.
+    function fwFolderCard(f) {
+      return "<div class=\"docfolder\" role=\"button\" tabindex=\"0\" data-folder=\"" + escAttr(f.id) + "\">" +
+          "<div class='df-name'>" + bzIco("kind-folder", 16) + escHtml(f.job ? jobTitle(f.job) : f.id) + "</div>" +
+          "<div class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
+            (f.job && jobComplete(f.job) ? " · approved draft" : "") +
+            " · latest " + new Date(f.docs[0].updatedAt || f.docs[0].createdAt).toLocaleDateString() + "</div>" +
+        "</div>";
+    }
+
+    // The local-folders list, re-filterable per keystroke. Never rewrites the
+    // search row (condition 3). Its files are all markdown documents, so
+    // under any other type chip (CR-73) the section is irrelevant — hide it
+    // rather than show an empty "nothing matches" line the owner cannot act on.
+    function fwRenderFolders() {
+      const wrap = document.getElementById("fwFolders");
+      if (!wrap) return;
+      const box = document.getElementById("fwLocalFolders");
+      const typeOk = fwType === "all" || fwType === "documents";
+      if (box) box.hidden = !typeOk;
+      if (!typeOk) return;
+      const q = fwQ();
+      const matched = fwFolders.filter((f) => fwMatchesFolder(f, q));
+      const total = fwFolders.length;
+      const label = total + (total === 1 ? " folder" : " folders");
+      const count = document.getElementById("fwFolderCount");
+      if (count) count.textContent = q ? matched.length + " of " + label : label;
+      wrap.innerHTML = matched.length
+        ? matched.map(fwFolderCard).join("")
+        : "<p class=\"muted\">Nothing matches \"" + escHtml(fwQuery.trim()) + "\" in this browser's folders.</p>";
+      wrap.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
+        el.onclick = () => { docsOpenFolder = el.getAttribute("data-folder"); goDocs(); };
+        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
+      });
+    }
+
+    // Re-render ONLY the two filtered lists, never the search row itself —
+    // rewriting the input mid-word is what drops characters and the caret
+    // (condition 3). Before the async load has ever landed, the section is
+    // still on its "Loading…" line and re-rendering would show a wrong
+    // "Nothing finished yet", so wait for the first real list.
+    function fwApplyQuery() {
+      const host = document.getElementById("finishedWork");
+      if (host && fwLoaded) renderFinished(host, fwItems, fwScopeNote);
+      fwRenderFolders();
+      const clear = document.getElementById("fwSearchClear");
+      if (clear) clear.hidden = !fwQ();
+    }
+
+    // goDocs() rebuilt the page: put the query back in the box, and if the
+    // owner was typing when that happened (company switch, back from a
+    // viewer), put the caret back where it was.
+    function bindSearchRow(hadFocus, caret) {
+      const si = document.getElementById("fwSearchInput");
+      if (!si) return;
+      si.value = fwQuery;
+      if (hadFocus) {
+        si.focus();
+        const p = caret == null ? si.value.length : Math.min(caret, si.value.length);
+        try { si.setSelectionRange(p, p); } catch (_) {}
+      }
+      si.oninput = () => { fwQuery = si.value; fwApplyQuery(); };
+      si.onkeydown = (e) => {
+        if (e.key === "Escape" && fwQ()) { fwQuery = ""; si.value = ""; fwApplyQuery(); }
+      };
+      const clear = document.getElementById("fwSearchClear");
+      if (clear) {
+        clear.onclick = () => { fwQuery = ""; si.value = ""; fwApplyQuery(); si.focus(); };
+        clear.hidden = !fwQ();
+      }
     }
 
     async function fwFetchAll(get, url, key, pageSize) {
@@ -1714,11 +2000,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       Promise.all([
         settle(fwFetchAll(get, "/api/buzzy/assets?limit=300&order=newest", "items", 300)),
         settle(fwFetchAll(get, "/api/buzzy/documents", "documents", 200)),
+        // Board flows (CR-73): the owner's saved orchestration graphs.
+        // /api/buzzy/graphs is session-scoped server-side (listGraphs(user.id));
+        // when it fails (signed out, offline) an empty flows list is correct,
+        // and the Board-flows chip stays hidden at zero count.
+        settle(get("/api/buzzy/graphs?limit=200")),
         companyJobs,
       ]).then((r) => {
         const host = document.getElementById("finishedWork");
         if (!host) return; // navigated away before the lists arrived
-        const assets = r[0], docs = r[1], jobs = r[2];
+        const assets = r[0], docs = r[1], graphs = r[2], jobs = r[3];
         if (!assets.ok && !docs.ok) {
           host.innerHTML = "<p class=\"muted\">" + (assets.e === 401 || docs.e === 401
             ? "Sign in to see what BeeZilla finished for you."
@@ -1726,7 +2017,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         const scopeLost = !!(co && !jobs);
-        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, scopeLost ? null : jobs);
+        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs);
+        fwLoaded = true; // fwApplyQuery may render the list from now on
         renderFinished(host, fwItems, scopeLost ? "Showing work from all your companies." : "");
       });
     }

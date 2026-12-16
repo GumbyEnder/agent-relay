@@ -17,11 +17,16 @@ import vm from 'node:vm';
   const end = s.indexOf('window.BeeZillaPanels.register("feedback", fold);', start);
   assert.ok(start > 0 && end > start, 'feedback registers fold, not shut');
   const cls = new Set(['open']);
-  const ctx = vm.createContext({ panel: { classList: { contains: (c) => cls.has(c), add: (c) => cls.add(c) } }, min: {}, btn: { setAttribute() {} } });
+  // Folding also finishes a recording in progress (2026-12-07): its words still land in the
+  // box and the microphone goes off, instead of listening behind the folded pill.
+  const stops = [];
+  const ctx = vm.createContext({ panel: { classList: { contains: (c) => cls.has(c), add: (c) => cls.add(c) } }, min: {}, btn: { setAttribute() {} }, stopRecording: (discard) => stops.push(discard) });
   vm.runInContext(s.slice(start, end), ctx);
   vm.runInContext('fold()', ctx);
   assert.ok(cls.has('open') && cls.has('min'), 'an open Feedback panel is folded, still present');
+  assert.deepEqual(stops, [undefined], 'folding finishes a recording (keeps its words), never discards it');
   vm.runInContext('fold()', ctx);
   assert.ok(cls.has('open') && cls.has('min'), 'a folded pill stays');
-  console.log('feedback folds instead of closing when another panel opens');
+  assert.equal(stops.length, 1, 'a folded pill is left alone');
+  console.log('feedback folds instead of closing when another panel opens, and the microphone goes off');
 }

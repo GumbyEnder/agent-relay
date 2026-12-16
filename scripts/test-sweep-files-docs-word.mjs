@@ -18,7 +18,16 @@ assert.ok(artifact.includes("const titleLine = (line: string) => isDocumentTitle
 // heading is de-marked first, an all-markers line is dropped, and the title
 // test runs on the stripped words. The guard follows that order — a title
 // written as `**Meeting Minutes**` is still the title, not a second heading.
-assert.ok(artifact.includes("const heading = stripInlineMarkup(h[1]).trim()"));
+// #658: shaping keeps the backticks (`code: "keep"`) so the Word renderer can
+// turn a span into a real mono run; stripping them here is exactly what made the
+// export print plain text for a command. The guard follows the shaping, and the
+// run-side assertions below are what stop the shaping reverting alone.
+assert.ok(artifact.includes('const heading = stripInlineMarkup(h[1], { code: "keep" }).trim()'));
+assert.ok(artifact.includes('const paragraph = stripInlineMarkup(raw, { code: "keep" }).trim()'));
+assert.ok(artifact.includes("function printedRuns(line: string): TextRun[]"));
+assert.ok(artifact.includes("new TextRun(run.code ? { text: run.text, font: MONO_FONT }"));
+assert.ok(artifact.includes("children: printedRuns(s.heading)"));
+assert.ok(artifact.includes("children: printedRuns(p)"));
 assert.ok(artifact.includes("if (!heading) continue"));
 assert.ok(artifact.includes("if (titleLine(heading))"));
 assert.ok(artifact.includes("export function isDocumentTitleLine"));

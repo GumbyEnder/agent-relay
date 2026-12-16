@@ -299,6 +299,22 @@ export function asksToManageSchedule(message: string): boolean {
   if (/\b(?:set\s+up|create|add|make|start|schedule)\b[^.!?\n]{0,40}\b(?:scheduled\s+job|recurring\s+(?:job|task)|repeating\s+(?:job|task))\b/i.test(m)) {
     return true;
   }
+  // C-04 (room 15576, door b): a one-off "make/write/draft a payment reminder"
+  // with NO cadence anywhere in the message is a document ask, not a schedule
+  // create. On main this turn got the repeating guidance, the model called
+  // schedule_job, and a REAL weekly recurring job was created off a one-off
+  // ask ("Can you make a payment reminder for invoice 1042?" → weekly row). The
+  // document verbs + "reminder" with no cadence stand down; a cadence anywhere
+  // ("make a reminder every Monday"), a reminder-to-do ("remind me to…"), a
+  // "set up a reminder" (a scheduling verb) and the recurring-job nouns keep
+  // their schedule doors below.
+  if (
+    /\b(?:write|draft|compose|prepare|produce|make)\b[^.!?\n]{0,30}\breminders?\b/i.test(m) &&
+    !interval &&
+    !REMINDER_ARTIFACT.test(m)
+  ) {
+    return false;
+  }
   // "set up a reminder to check invoices" — but NOT "write a reminder letter",
   // which names a document to draft, not a schedule to keep.
   if (/\b(?:set\s+up|create|add|make|start|schedule)\b[^.!?\n]{0,30}\breminders?\b/i.test(m) && !REMINDER_ARTIFACT.test(m)) {
@@ -1041,6 +1057,8 @@ export interface ManageScheduleOptions {
   timeZone?: string | null;
   /** The day and time read from the person's own sentence — authoritative. */
   anchor?: ScheduleAnchorAsk | null;
+  /** The Zilla agent the turn is with: a job it sets up is that agent's (null = BeeZilla). */
+  agentId?: string | null;
 }
 
 export interface ScheduledJobView {
@@ -1237,6 +1255,7 @@ export async function manageSchedule(
           prompt: input.prompt,
           cadence: effectiveCadence ?? input.cadence,
           anchor: { dayOfWeek: plan.dayOfWeek, ...anchorTime },
+          agentId: opts.agentId ?? null,
         });
         if (!created.ok) {
           // Part of a multi-day ask may already exist. Report the rows that do,

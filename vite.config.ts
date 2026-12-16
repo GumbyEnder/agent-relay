@@ -458,6 +458,10 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/inference-token.nitro.ts",
               },
               {
+                route: "/api/device/**",
+                handler: "./src/lib/device-grants.nitro.ts",
+              },
+              {
                 route: "/api/music-token",
                 handler: "./src/lib/music-token.nitro.ts",
               },
@@ -580,6 +584,16 @@ export default defineConfig(({ command }) => ({
               {
                 route: "/api/buzzy/sync/**",
                 handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                // CR-67 (#745): the person's own usage history and its CSV export. Before
+                // the /api/buzzy/** wildcard, so chat.nitro never sees it.
+                route: "/api/buzzy/usage",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/usage/**",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
               },
               {
                 route: "/api/buzzy/**",

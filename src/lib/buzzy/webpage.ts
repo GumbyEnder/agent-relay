@@ -27,6 +27,11 @@ export interface PageText {
   title?: string;
   /** Up to 80 http(s) links on the page, absolute, for a reader view. */
   links?: Array<{ href: string; text: string }>;
+  /**
+   * The page's own HTML, for a reader that needs the structure and not the prose
+   * (CR-41 part 2: tables). Absent for a `text/plain` body.
+   */
+  html?: string;
   error?: string;
   code?: "blocked" | "unread" | "not_html" | "too_big" | "bad_url";
 }
@@ -170,7 +175,7 @@ export async function fetchPageText(rawUrl: string, timeoutMs = 8000, fetcher = 
     if (!text) return { ok: false, error: "That page had no readable text.", code: "not_html" };
     return isPlain
       ? { ok: true, text, finalUrl: current }
-      : { ok: true, text, finalUrl: current, title: pageTitle(raw), links: pageLinks(raw, current) };
+      : { ok: true, text, finalUrl: current, title: pageTitle(raw), links: pageLinks(raw, current), html: raw };
   }
   return { ok: false, error: "That link redirects in a loop.", code: "unread" };
 }

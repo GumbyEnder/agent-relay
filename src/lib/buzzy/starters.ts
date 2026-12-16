@@ -14,6 +14,9 @@ import { PROPOSAL_DISCOVERY } from "./customerProposal";
 import { HANDOVER_DISCOVERY } from "./teamHandover";
 import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
+import { RESEARCH_DISCOVERY } from "./researchBrief";
+import { DATA_SHEET_DISCOVERY } from "./dataSheet";
+import { COMPLAINT_DISCOVERY } from "./complaintResolution";
 
 export interface Starter {
   id: string;
@@ -55,6 +58,20 @@ export function discoveryFor(id: string | null | undefined): JourneyDiscoveryQue
   // CR-47 (#601): the meeting journey arrives through either door and persists
   // its answers under the same five ids.
   if (id === "meeting-capture") return MEETING_DISCOVERY;
+  // CR-46 (#600): the data-sheet journey arrives through either door and
+  // persists its answers under the same three ids.
+  if (id === "data-sheet") return DATA_SHEET_DISCOVERY;
+  // CR-44 (#598): research-brief shipped in #697 and registered its discovery
+  // questions on BOTH the recipe and the starter, but this lookup never learned
+  // the id — so the journey started with no questions through either door while
+  // its own recipe declared four. Found by the #203 starter test, which asserts
+  // the three views of the ids agree.
+  if (id === "research-brief") return RESEARCH_DISCOVERY;
+  // #203 (BZ-J05): the complaint journey arrives through either door — the
+  // browse pane's Start posts to /api/buzzy/recipes/complaint-resolution/start
+  // and the starter door posts to /api/buzzy/starters/complaint-resolution/start
+  // — and both must persist answers under the same five ids.
+  if (id === "complaint-resolution") return COMPLAINT_DISCOVERY;
   return [];
 }
 
@@ -177,6 +194,71 @@ export const STARTERS: Starter[] = [
     boundary:
       "Never infers who attended, never invents a decision or an action nobody recorded, and never presents an action without its stated owner.",
     firstQuestion: "Whose notes are these, and what was decided?",
+  },
+  // CR-44 (#598): the same journey through the starter door.
+  {
+    id: "research-brief",
+    name: "Research brief",
+    outcome: "Search the web, read what you cite, and get a brief whose sources you can open.",
+    playbook: "research",
+    discovery: RESEARCH_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A short brief: what is settled, what is contested, what the sources say",
+      "A source list, each link read this turn",
+    ],
+    requiredChecks: [
+      "Every cited link was read in this turn",
+      "No placeholder host stands in for a source",
+      "Search unavailable is stated, not papered over",
+    ],
+    boundary:
+      "Never invents a URL or a figure, never presents a snippet as evidence, and never sends the brief anywhere.",
+    firstQuestion: "What should the brief be about, and who is going to check it?",
+  },
+  // CR-46 (#600): the same journey through the starter door.
+  {
+    id: "data-sheet",
+    name: "Spreadsheet and data",
+    outcome: "Ask questions about your own CSV or Excel file and get answers from its cells — plus an optional clean sheet built from the same rows.",
+    playbook: "data_sheet",
+    discovery: DATA_SHEET_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "Answers from the parsed cells, or from calculate when the table does not hold the figure",
+      "An optional .xlsx sheet built from the same rows",
+    ],
+    requiredChecks: [
+      "Every figure comes from a cell of the table read this turn, or from the calculator — never from memory",
+      "A figure the table does not hold is dropped before the owner sees it, not softened into a range",
+      "Row and column limits are reported from the parse, never estimated",
+      "Another account's file is refused, not read around",
+    ],
+    boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
+    firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
+  },
+  // #203 (BZ-J05): the complaint journey through the starter door. Same id and
+  // the same five discovery ids as the recipe, so either door persists one
+  // answer set. The four checks are executable in complaintResolution.ts.
+  {
+    id: "complaint-resolution",
+    name: "Customer complaint resolution",
+    outcome:
+      "Answer a complaint with the facts you can support and the options you actually have — no promise you have not authorised.",
+    playbook: "complaint_resolution",
+    discovery: COMPLAINT_DISCOVERY.map((q) => q.prompt),
+    outputs: [
+      "A response draft you can edit, in your voice",
+      "An issue timeline with every date sourced",
+      "A proposed-options list, each with what it requires of you",
+    ],
+    requiredChecks: [
+      "Facts and suggestions are labelled separately — a proposed remedy is never written as a decision",
+      "Every refund, credit or compensation amount traces to the authority you stated",
+      "Every date traces to the history you supplied",
+      "The draft never claims the reply was sent and never admits liability on your behalf",
+    ],
+    boundary:
+      "Draft only — sending it, and granting any refund or credit, are separate, separately approved actions. No invented admission, promise or compensation. Not legal advice.",
+    firstQuestion: "What did the customer say, and what are you willing to offer?",
   },
 ];
 

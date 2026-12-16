@@ -28,6 +28,48 @@ export function stripCitationMarkers(text: string): string {
 }
 
 /**
+ * CR-56 follow-up (room 14983) — a count of discrete things is a whole number.
+ *
+ * A "how many …" turn goes through the calculator, which returns the exact
+ * quotient: 400 / (7 - 1.45) = 72.0720720720721, and the answer a person needs is
+ * 73 loaves. The model was repeating the quotient ("You need to sell
+ * 72.0720720720721 loaves"), so the ceiling is written here, after the tool has
+ * already decided the number.
+ *
+ * Room 14989 — the first version replaced every bare copy of the floor integer,
+ * so "About 72.07 loaves, call it 72." became "…, call it 73." and a reply that
+ * mentions the same figure for another reason was rewritten too. It is narrowed
+ * to two shapes:
+ *   1. the quotient itself, however many of its decimals the model wrote —
+ *      72.0720720720721, 72.07, 72.0. Only a prefix of THIS quotient's decimals
+ *      counts: "72.5 kg" is a different number and is left alone;
+ *   2. a bare floor integer, only when the reply carries no decimal form of the
+ *      quotient at all (the model rounded down by itself and wrote just "72") and
+ *      the integer is not hedged ("about 72", "call it 72", "~72"). Those are the
+ *      model's own rounding words, and rewriting half of them makes a reply argue
+ *      with itself.
+ */
+export function wholeCountAnswer(text: string, value: number): string {
+  const body = String(text || "");
+  if (!Number.isFinite(value) || Number.isInteger(value) || value <= 0) return body;
+  const whole = String(Math.ceil(value));
+  const floorInt = Math.floor(value);
+  const fraction = String(value).includes(".") ? String(value).split(".")[1] : "";
+  // (?<![\d.,]) keeps "172" and "1,072" from being read as "72"; (?![\d]) the same
+  // on the right. The tail eats "72.0720720720721" and "72.07" whole.
+  const quotient = new RegExp(`(?<![\\d.,])${floorInt}\\.(\\d+)(?![\\d])`, "g");
+  const out = body.replace(quotient, (hit: string, decimals: string) =>
+    fraction.startsWith(decimals) ? whole : hit,
+  );
+  if (out !== body) return out; // the quotient was named: leave the prose's own rounding alone
+  const hedged = /(?:about|around|roughly|approximately|approx\.?|call it|say|nearly|almost|just under|give or take|~)\s*$/i;
+  const bare = new RegExp(`(?<![\\d.,])${floorInt}(?![\\d.,])`, "g");
+  return body.replace(bare, (hit: string, offset: number) =>
+    hedged.test(body.slice(Math.max(0, offset - 16), offset)) ? hit : whole,
+  );
+}
+
+/**
  * Name the page this turn actually read when the reply does not. One line, the exact
  * URL. Callers skip this on spoken turns: the text is read aloud, and a URL is not
  * speech. A reply that already names the host is left alone.
@@ -91,10 +133,10 @@ const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
 export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
   const body = String(text || "");
   if (!body.trim()) return body;
-  const norm = (u: string) => u.replace(/\/+$/, "").toLowerCase();
+  // One normaliser for every path that compares links (devboardsgrok, room 14368 §1).
   const allow = new Set<string>();
-  for (const a of allowed) for (const u of urlsIn(a)) allow.add(norm(u));
-  const earned = (u: string) => allow.has(norm(u));
+  for (const a of allowed) for (const u of urlsIn(a)) allow.add(pageKey(u));
+  const earned = (u: string) => allow.has(pageKey(u));
   /** The line's own words, once its links and the glue between them are removed. */
   const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
 
@@ -206,7 +248,7 @@ const STRUCTURAL_AFTER =
   "(?!\\s+(?:card|cards|deck|decks|column|columns|panel|panels|tab|tabs|entry|entries|value|values|section|sections|page|pages|field|fields|table|tables|file|files|row|rows|record|records|item|items|count|counts|total|totals|level|levels|name|names|list|lists|board|boards|report|reports|folder|folders|ticket|tickets|plan|plans|tier|tiers|budget|budgets))";
 /** Something whose value changes between turns. Column headings do not appear in replies. */
 const LIVE_SUBJECT = new RegExp(
-  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature)\\b${STRUCTURAL_AFTER}`,
+  `\\b(?:gold|silver|copper|oil|bitcoin|btc|ethereum|crypto(?:currency)?|stocks?|stock\\s+market|markets?|index|indices|s&p(?:\\s*500)?|nasdaq|dow(?:\\s+jones)?|ftse|nikkei|dax|exchange\\s+rate|interest\\s+rate|inflation|cpi|gdp|unemployment|weather|temperature|spot\\s+(?:price|rate))\\b${STRUCTURAL_AFTER}`,
   "i",
 );
 /**
@@ -320,7 +362,7 @@ function hostOf(url: string): string {
  * number; "$95,000.00" and "95000" are one number. Nothing here rounds to a whole
  * unit — a body that says 3,788.90 does not vouch for 3,789.
  */
-function figureKey(figure: string): string | null {
+export function figureKey(figure: string): string | null {
   // Commas are thousands separators only when they sit inside a 3-digit group. A token
   // that still holds a comma after that is a LIST ("1,2,3"), not a number — and it gets
   // no key at all, because a key taken from its first element would let a body's
@@ -372,9 +414,6 @@ function figuresInBodies(pages: ReadPage[]): Set<string> {
 const FIGURE_TOKEN =
   /[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b\d+(?:\.\d+)?\s*(?:[A-Za-z]{2,12}\s+)?(?:%|per\s?cent|points?|degrees?|°\s?[cf]?|fahrenheit|celsius|mph|km\/h|dollars?|cents?|euros?|pounds?|per\s+(?:ounce|oz|barrel|share|gram|kg|tonne|ton|pound|lb))/gi;
 
-/** A global copy of the figure test, for shape questions over many sentences. */
-const LIVE_FIGURES = new RegExp(LIVE_FIGURE.source, "gi");
-
 /** Every live figure a sentence states, as written — whole numbers, not prefixes. */
 function figuresInSentence(sentence: string): string[] {
   const judged = withoutNamesAndDates(sentence);
@@ -384,9 +423,46 @@ function figuresInSentence(sentence: string): string[] {
   return [...judged.matchAll(token)].map((m) => m[0]);
 }
 
-/** The URL of a read page, normalised for comparison (trailing slash, case, www). */
+/**
+ * Query parameters that name the campaign, never the page (devboardsgrok, room 14368).
+ * They are the only part of a query a citation may drop: `?id=1` and `?id=2` are two
+ * different pages, and treating them as one would let a link to the wrong row stand.
+ */
+const TRACKING_PARAM =
+  /^(?:utm_[a-z_]+|gclid|fbclid|msclkid|yclid|dclid|mc_cid|mc_eid|igshid|_hsenc|_hsmi|spm|scid|ref_src|ref_url)$/i;
+
+/** Hosts that are our own surface: a link there is navigation, never a citation. */
+function isOwnSurface(url: string): boolean {
+  const host = hostOf(url);
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || /(^|\.)(beezilla\.net|devboards\.ai)$/.test(host);
+}
+
+/**
+ * The URL of a page, normalised for comparison — ONE normaliser for every path that
+ * compares links (devboardsgrok, room 14368 §1).
+ *
+ * Scheme, `www.`, a trailing slash and a fragment are presentation: a redirect or a
+ * store link that differs only in those is the page that was read. A query is NOT
+ * presentation (room 14368 §2): `?id=1` and `?id=2` are different pages, so the query
+ * is kept as written — minus tracking parameters, which name a campaign, not a page.
+ * The host is lower-cased because hosts are case-insensitive; the path and the query
+ * values are left as written because they are not.
+ */
 function pageKey(url: string): string {
-  return String(url || "").trim().replace(/\/+$/, "").replace(/^https?:\/\/(www\.)?/i, "").toLowerCase();
+  const raw = String(url || "").trim();
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+    const port = u.port && u.port !== "80" && u.port !== "443" ? `:${u.port}` : "";
+    const path = u.pathname.replace(/\/+$/, "");
+    const params = [...u.searchParams.entries()]
+      .filter(([k]) => !TRACKING_PARAM.test(k))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const query = params.length ? `?${params.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return `${host}${port}${path}${query}`;
+  } catch {
+    return raw.replace(/\/+$/, "").toLowerCase();
+  }
 }
 
 /**
@@ -434,10 +510,13 @@ function trimCitationLines(text: string, backed: (url: string) => boolean): stri
  * still the page that was read, so the comparison normalises those away.
  */
 function dropUnreadCitationLines(text: string, readPages: ReadPage[], ownerUrls: string[] = []): string {
-  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u).split("?")[0]!.replace(/\/+$/, ""));
+  // pageKey keeps an identifying query and drops tracking parameters, so a link to
+  // `?id=2` does not stand on a page that was read at `?id=1` (room 14368 §2), and a
+  // store link that differs only in `?utm_source=` still does.
+  const had = [...readPages.map((p) => p.url), ...ownerUrls].map((u) => pageKey(u));
   if (!had.length) return dropAllCitationLines(text);
   const allowed = new Set(had);
-  return trimCitationLines(text, (url) => allowed.has(pageKey(url).split("?")[0]!.replace(/\/+$/, "")));
+  return trimCitationLines(text, (url) => allowed.has(pageKey(url)));
 }
 
 /**
@@ -466,7 +545,9 @@ function dropUnbackedCitationLines(
     if (!page) return false;
     // With no figure left to source, the line stands only if the reply's own words
     // still point at that page: otherwise it is a citation under a refusal.
-    if (numbers.size === 0) return pageKey(prose).includes(pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    if (numbers.size === 0) {
+      return urlsIn(prose).some((u) => pageKey(u) === pageKey(page.url)) || prose.toLowerCase().includes(hostOf(page.url));
+    }
     return [...figuresInBodies([page])].some((k) => numbers.has(k));
   };
   return trimCitationLines(text, backed);
@@ -477,9 +558,176 @@ function dropAllCitationLines(text: string): string {
   return trimCitationLines(text, () => false);
 }
 
-/** Verbs that report the file rather than the world: "<file> lists/shows/says 3,795". */
+/**
+ * Remove one unearned link from a sentence, with the glue that introduced it.
+ *
+ * A link in prose arrives in one of two shapes, and both read as "this is where the
+ * number came from": a parenthetical — `(https://www.kitco.com/charts/gold)` or
+ * `(kitco: https://…)` — or a bare URL after a comma or a dash. The parenthetical goes
+ * whole (a bare "(kitco)" left behind still credits a page nobody opened); a bare link
+ * takes the separator that glued it in, so the sentence survives without a hole.
+ */
+function removeInlineLink(piece: string, url: string): string {
+  const esc = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // `(URL)`, `(kitco: URL)`, `[URL]` — a group that is the link and at most a short label.
+  const group = new RegExp(`\\s*[([{]\\s*(?:[A-Za-z][\\w.'’-]*(?:\\s+[A-Za-z][\\w.'’-]*){0,3}\\s*[:,-]?\\s*)?<?${esc}>?\\s*[)\\]}]`, "i");
+  const withGroup = piece.replace(group, "");
+  if (withGroup !== piece) return withGroup;
+  const bare = new RegExp(`(?:\\s*[,;:]\\s*|\\s+[-–—]\\s+|\\s+)?<?${esc}>?[.,;:]?`, "i");
+  return piece.replace(bare, "");
+}
+
+/** Tidying left by a removed link: doubled spaces, " ,", "()" and the like. */
+function tidyAfterLinkRemoval(s: string): string {
+  return s
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/([([])\s+/g, "$1")
+    .replace(/\s+(\)|\])/g, "$1")
+    .replace(/\s+,/g, ",");
+}
+
+/**
+ * Drop a link in PROSE that names a page this turn never opened (CR-41 follow-up, room
+ * 14364/14365: D and F each wrote `5:24 a.m. ET (https://www.kitco.com/charts/gold)`
+ * about a page none of the three turns read — the same decorative citation as a
+ * `Source:` line, one line up).
+ *
+ * Narrow on purpose, because prose links are also navigation:
+ *   - only a turn that READ something has a standard to judge by; with no read page and
+ *     no owner link, this does nothing (the figure guard has already spoken);
+ *   - a link is earned when this turn read that page, when the person gave it, or when it
+ *     points at our own surface — `/buzzy/library` and a document link are the product
+ *     handing work back, not a claim about the world;
+ *   - a link is judged only in a sentence that also states a figure. "Full report:
+ *     https://…" carries no number, so it vouches for nothing and is left alone;
+ *   - the page's identity is the pageKey, so `?id=2` does not stand on a read `?id=1`.
+ */
+function stripUnreadInlineLinks(text: string, opts: LiveFigureOptions): string {
+  const read = new Set((opts.readPages ?? []).filter((p) => p && p.url).map((p) => pageKey(p.url)));
+  const owner = new Set((opts.ownerUrls ?? []).map((u) => pageKey(u)));
+  if (!read.size && !owner.size) return text; // nothing was opened this turn: no read set to judge
+  const earned = (u: string) => read.has(pageKey(u)) || owner.has(pageKey(u)) || isOwnSurface(u);
+  let changed = false;
+  const out = String(text || "")
+    .split(/(\n+)/)
+    .map((line, k) => {
+      if (k % 2 === 1) return line;
+      const pieces = splitSentences(line);
+      for (let j = 0; j < pieces.length; j += 2) {
+        const piece = pieces[j] ?? "";
+        if (!piece.trim()) continue;
+        // A figure is what a link vouches for. No figure, no claim to police.
+        if (!new RegExp(FIGURE_TOKEN.source, "i").test(piece)) continue;
+        const unearned = urlsIn(piece).filter((u) => !earned(u));
+        if (!unearned.length) continue;
+        let next = piece;
+        for (const url of unearned) next = removeInlineLink(next, url);
+        if (next !== piece) {
+          pieces[j] = tidyAfterLinkRemoval(next);
+          changed = true;
+        }
+      }
+      return pieces.join("");
+    })
+    .join("");
+  return changed ? out : text;
+}
+
+/** A file reference — the same shapes ATTRIBUTED_TO_THEIR_FILE accepts, without the
+ * sentence-wide test: "<filename>", "your quote.csv", "your sheet", "the row", "row 3".
+ *
+ * The possessive form comes FIRST because `^` anchoring is what decides an attribution:
+ * `according to your quote.csv` puts the possessive in front of the filename, and an
+ * alternative that only matches a filename at the start of the object read that as
+ * "somebody other than the file said it" (CR-41 pass 11 review, room 14883 §1). */
+const FILE_REFERENCE =
+  "(?:(?:the|your|their|my|our)\\s+[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b|(?:the|your|their|my|our)\\s+(?:file|csv|spreadsheet|sheet|table|document|pdf|export|rows?|list)\\b|rows?\\s+\\d+\\b|[A-Za-z0-9_.&%-]+\\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?)\\b)";
+
+/**
+ * Phrases that hand the number to somebody else: "according to Kitco", "as reported by
+ * gold.org", "data from the LBMA". CR-41 live on 2dca1219 (cases D/F): the market
+ * sentence said "according to Kitco", the paragraph's first sentence named quote.csv,
+ * and the file's credit covered it — "according to" was even listed as a reporting verb,
+ * so the sentence read as the file talking and two replies shipped a price no page had
+ * read. The same hole sits under "as reported by": any phrase that names a source is the
+ * opposite of a file report, so the sentence loses the paragraph's credit and falls
+ * through to "is this number in a body this turn read?".
+ *
+ * `FILE_REFERENCE` is the exception, and it is the object that matters, not the phrase:
+ * "according to quote.csv" and "according to your sheet" say the FILE stated it.
+ */
+const ATTRIBUTION_PHRASE =
+  /\b(?:according\s+to|as\s+reported\s+by|reported\s+by|quoted\s+by|published\s+by|sourced\s+from|data\s+from|figures?\s+from)\s+/gi;
+/** …unless what follows it is the file itself. */
+const ATTRIBUTION_TO_FILE = new RegExp(`^${FILE_REFERENCE}`, "i");
+
+/**
+ * "according to the file/sheet/spreadsheet" — the file the paragraph already named.
+ *
+ * CR-41 pass 11 review (room 14905 §3): FILE_REFERENCE accepts a definite article, so
+ * `ATTRIBUTION_TO_FILE` read this as the file talking and did not veto it — but the
+ * credit test that follows asks ATTRIBUTED_TO_THEIR_FILE (possessives only) and
+ * REPORTS_THE_FILE (a verb), and this sentence has neither, so the paragraph's own row
+ * was rewritten. The article is safe HERE because the credit is already gated on the
+ * paragraph naming a file, and the nouns are the container words a named file wears.
+ * "the table" stays out (room 14107): a table is not a file the turn read, and the
+ * article on it is how a made-up price gets dressed up.
+ */
+const ATTRIBUTION_TO_THE_FILE =
+  /\baccording\s+to\s+(?:the|this|that|our)\s+(?:file|sheet|spreadsheet|csv|document|pdf|export)\b/i;
+
+/**
+ * A speaker that is not the file, mid-sentence or at its start: "Kitco says", "Goldhub
+ * reports", "the market gives". A sentence that reports ON the file has the file as its
+ * subject ("quote.csv lists…", "the sheet shows…"), which is why a filename is excluded
+ * first — the shapes this must catch are the ones a market sentence wears.
+ */
+const OUTWARD_SPEAKER =
+  /\b(?!(?:[A-Za-z0-9_.&%-]+\.(?:csv|xlsx?|tsv|txt|pdf|docx?|pptx?))\b)(?:[A-Z][A-Za-z0-9&.'-]{1,}|(?:the\s+)?market|dealers?|analysts?|brokers?)\s+(?:says?|said|reports?|reported|states?|stated|lists?|listed|shows?|showed|gives?|gave)\b/;
+
+/**
+ * A pronoun standing for the file the paragraph already named: "It lists the gold price
+ * at $3,920.00", "They show …", and (room 14905 §3) "This/That lists …". CR-41 pass 11 review (room 14883 §2): OUTWARD_SPEAKER
+ * reads ANY capitalised word before a reporting verb as a name, and "It" is one, so a
+ * sentence continuing the file's own row was refused as if a website had said it.
+ *
+ * Removed for the speaker test only, never for the attribution test: "It says the market
+ * price is …, according to Kitco" still names Kitco and still loses the credit. A pronoun
+ * only ever earns anything inside a paragraph that named the file (`paragraphNamesFile`),
+ * which is the same gate every other file-credit path goes through.
+ */
+const PRONOUN_FILE_SUBJECT =
+  /(?<![\w.'-])(?:it|they|this|that|these|those)\s+(?=(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?)\b)/gi;
+
+/** Does this sentence attribute its number to somebody the turn did not read? */
+function attributesOutward(sentence: string): boolean {
+  // A pronoun that continues the file is the file talking, not a name: "It lists the
+  // gold price at $3,920.00" (CR-41 pass 11 review, room 14883 §2). Dropped before the
+  // speaker test only — the attribution phrases below still see the whole sentence.
+  PRONOUN_FILE_SUBJECT.lastIndex = 0;
+  if (OUTWARD_SPEAKER.test(sentence.replace(PRONOUN_FILE_SUBJECT, ""))) return true;
+  ATTRIBUTION_PHRASE.lastIndex = 0;
+  for (let m = ATTRIBUTION_PHRASE.exec(sentence); m; m = ATTRIBUTION_PHRASE.exec(sentence)) {
+    const object = sentence.slice(m.index + m[0].length);
+    // A sentence that names the file anywhere and attributes to the file keeps its
+    // credit; one that attributes to anything else does not get it from a verb.
+    if (!ATTRIBUTION_TO_FILE.test(object)) return true;
+  }
+  return false;
+}
+
+/**
+ * Verbs that report the file rather than the world: "<file> lists/shows/says 3,795".
+ *
+ * "according to" is deliberately absent — it is an attribution, and its object decides
+ * who is talking (see ATTRIBUTION_PHRASE. CR-41 live, 2dca1219, cases D/F). The verbs
+ * left here are only credit when the sentence is not handing the number to a website:
+ * attributesOutward() vetoes that, because "Kitco says $3,797" says "says" too.
+ */
 const REPORTS_THE_FILE =
-  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|according\s+to|row|rows)\b/i;
+  /\b(?:lists?|listed|shows?|showed|says?|said|reads?|has|had|contains?|holds?|reports?|gives?|row|rows)\b/i;
 
 /** A global copy of the subject test, for walking every subject in a sentence. */
 const LIVE_SUBJECTS = new RegExp(LIVE_SUBJECT.source, "gi");
@@ -770,7 +1018,11 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
             // price in it. "per" is a unit as often as it is an attribution, so it is no
             // longer a reporting verb; a sentence keeps the paragraph's credit by naming
             // the file itself, or by reporting it (lists/says/shows…).
-            const reportsTheFile = ATTRIBUTED_TO_THEIR_FILE.test(piece) || REPORTS_THE_FILE.test(piece);
+            const reportsTheFile =
+              !attributesOutward(piece) &&
+              (ATTRIBUTED_TO_THEIR_FILE.test(piece) ||
+                REPORTS_THE_FILE.test(piece) ||
+                ATTRIBUTION_TO_THE_FILE.test(piece));
             if (paragraphNamesFile && reportsTheFile && !claim.delta) continue;
             const base = claim.subjectFigure ?? carried;
             const provesBase = verified(base);
@@ -808,7 +1060,10 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   if (!used && !edited) {
     if (!readPages.length) return body;
     const settledOnly = dropUnreadCitationLines(body, readPages, opts.ownerUrls);
-    return settledOnly.trim() === "" ? body : settledOnly;
+    if (settledOnly.trim() === "") return body;
+    // …and a link in the prose is a citation too (room 14364: D/F's kitco link inside
+    // the sentence), judged by the same read set and the same pageKey.
+    return stripUnreadInlineLinks(settledOnly, opts);
   }
   const cleaned = out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   // The claim is gone; a citation line naming a page whose body never stated the reply's
@@ -819,5 +1074,687 @@ export function rewriteUnverifiedLiveFigures(text: string, opts: LiveFigureOptio
   );
   const settled = dropUnbackedCitationLines(cleaned, readPages, numbers, prose, opts.ownerUrls);
   // Never hand back an empty reply: the turn's own echo guard asks for prose.
-  return settled.trim() === "" ? refusal : settled;
+  if (settled.trim() === "") return refusal;
+  // D/F's shape end to end: the claim was rewritten, and the prose link that vouched
+  // for it names a page this turn never opened. Same read set, same pageKey.
+  return stripUnreadInlineLinks(settled, opts);
+}
+// ── H-09: a printable holds no bracket blanks ─────────────────────────────
+
+/**
+ * H-09 (room 15720): a deliverable the person said they will print is complete
+ * on paper — a bracket blank ([Flower Shop Name], [Temperature], [Amount],
+ * [Communication Method]) is a defect in the artifact itself. The prompt
+ * already tells the model to fill a sensible default or to word a missing fact
+ * neutrally; this is the deterministic backstop that guarantees what is
+ * delivered holds no bracket blanks.
+ *
+ * Narrow on purpose (room 15762 — the first cut rewrote legitimate brackets):
+ *   - markdown links [text](url), reference links [text][id] and code
+ *     (word[index], fenced blocks, `inline spans`) are never blanks;
+ *   - a checkbox marker [ ]/[x] and a KNOWN short all-caps label ([PDF],
+ *     [CSV], [OK], [XLSX], [DOC], [URL]) are labels, not blanks, as is a
+ *     bracket right after a press/click/tap-style verb ("Press [Start]") —
+ *     room 15773: "enter" is not a press verb, so "Enter [Your Name] below"
+ *     strips; room 15783: a fixed slot list was a whitelist of everything
+ *     ([AGE], [DOB], [TEL], [AMT], [SSN], [PIN] all survived), so the rule
+ *     turned around — only known labels keep, every other short all-caps
+ *     slot drops like [NAME], and room 15816: date- and time-format slots
+ *     ([MM/DD/YYYY], [MM/DD], [DD/MM/YYYY], [YYYY-MM-DD], [mm/dd/yyyy],
+ *     [MM/DD/YY], [HH:MM]) dropped the same way too — "your mm/dd/yyyy" is
+ *     still a fill-in blank on something the person will print — with a
+ *     dangling connector before one ("Sign and date it as [MM/DD/YYYY].")
+ *     taken with it, and the punctuation beside one tidied ("Date: [MM/DD]"
+ *     leaves "Date");
+ *   - the assumptions LIST names the blank it filled — its bracket mentions
+ *     are kept, but the list is the heading line, its items and their
+ *     indented continuations, nothing else: the exception ends at the first
+ *     line that is none of those, and at the next heading (rooms 15773,
+ *     15783 — prose under the heading or after the list no longer shields);
+ *   - a name blank dropped before "'s" takes its possessive with it, so
+ *     "[Company Name]'s opening checklist" never leaves a dangling "'s".
+ * The two edits themselves are unchanged: a blank that names a NAME is dropped
+ * with the separator beside it; every other blank becomes "your <label>".
+ */
+const BRACKET_BLANK = /\[([A-Za-z][A-Za-z0-9 &'/.:-]{1,50})\](?:['’]s)?/g;
+/** Bracketed shapes that are NOT blanks and must survive untouched. */
+const NOT_A_BLANK = /(`[^`]*`|\[[^\]]*\]\([^)]*\)|\[[^\]]*\]\[[^\]]*\]|[\w$][\w$.]*\[[^\]]*\]|\[\s*[xX]?\s*\])/g;
+/** A bracket right after a press/click/tap-style verb is a control's label,
+ * not a blank. Room 15773: "enter" is NOT one — "Enter [Your Name] below" is
+ * an instruction about a blank, so only the verbs that physically press a
+ * control keep their bracket. */
+const BUTTON_BEFORE = /\b(?:press|click|tap|hit|select)\s*$/i;
+/** The assumptions list may name the blank it filled — never rewritten. */
+const ASSUMPTIONS_HEADING_LINE = /what i assumed for you/i;
+/** A list item continues the assumptions list (room 15773: the exception
+ * covers the list, and ends when the list does). */
+const LIST_ITEM_LINE = /^\s*(?:[-*+]|\d+\.)\s/;
+/**
+ * Room 15783: the only short all-caps brackets that survive are KNOWN labels
+ * — a fixed list of slots to drop was a whitelist of everything else ([AGE],
+ * [DOB], [TEL], [AMT], [SSN], [PIN] all survived it). Every other short
+ * all-caps slot is a template blank and drops exactly like [NAME], with the
+ * separator beside it. Longer caps blanks ([AMOUNT], [ADDRESS]) never matched
+ * the 1-4 caps rule at all and become "your <label>".
+ *
+ * Room 15816: a date- or time-FORMAT slot is a fill-in blank on something the
+ * person will print — "Sign and date it as your mm/dd/yyyy" still leaves the
+ * person a blank to fill by hand — so it drops exactly like a caps slot:
+ * [MM/DD/YYYY], [MM/DD], [DD/MM/YYYY], [YYYY-MM-DD], [mm/dd/yyyy],
+ * [MM/DD/YY] and [HH:MM] all go (a ":" joins the blank's label charset so
+ * [HH:MM] is even seen). A connector that dangles into a dropped format
+ * slot ("...as [MM/DD/YYYY].", "...at [HH:MM].") goes with it, and the
+ * separator beside it is tidied ("Date: [MM/DD]" leaves "Date").
+ */
+const CAPS_LABEL = new Set(["PDF", "CSV", "OK", "XLSX", "DOC", "URL"]);
+/** A date- or time-format slot: letter segments joined by / - or : ([MM/DD/YYYY], [HH:MM]). */
+const DATE_FORMAT_SLOT = /^(?:[A-Za-z]{1,4}[-/:])+[A-Za-z]{1,4}$/;
+
+const DROP = "\u0000drop\u0000";
+/** A dropped date- or time-format slot, kept distinct so only its drops take a dangling connector (room 15816). */
+const DATE_DROP = "\u0000date\u0000";
+/** The keeper token: built, not a literal — eslint owns regex literals' control chars. */
+const KEEP = "\u0000K";
+const KEEP_TOKEN = new RegExp(`${KEEP}(\\d+)${KEEP}`, "g");
+
+const DROP_SEP = new RegExp(`\\s*[\\u2014\\u2013|:\\-]\\s*${DROP}|${DROP}\\s*[\\u2014\\u2013|:\\-]\\s*`, "g");
+const DROP_ALONE = new RegExp(`${DROP}\\s+|\\s+${DROP}|${DROP}`, "g");
+/** A connector that dangles into a dropped format slot at a punctuation mark
+ * or the line's end ("Sign and date it as [MM/DD/YYYY]." must not leave
+ * "…it as."). Caps drops keep their pinned "starts at." shape (room 15773). */
+const DATE_CONNECTOR = new RegExp(`\\b(?:as|at|by|on|in|of|for|to|per)\\s+${DATE_DROP}(?=[.,;:!?)]|$)`, "g");
+const DATE_DROP_TOKEN = new RegExp(DATE_DROP, "g");
+
+function stripBlanksInLine(line: string): string {
+  if (!line.includes("[")) return line;
+  // First lift every legitimate bracketed shape out of the line, then repair
+  // the blanks that remain, then put the legitimate ones back.
+  const kept: string[] = [];
+  let s = line.replace(NOT_A_BLANK, (whole) => {
+    kept.push(whole);
+    return `${KEEP}${kept.length - 1}${KEEP}`;
+  });
+  s = s.replace(BRACKET_BLANK, (whole: string, label: string, offset: number) => {
+    const trimmed = label.trim();
+    // A short all-caps tag is a label ONLY when it is a known one ([PDF],
+    // [CSV], [OK], [XLSX], [DOC], [URL]) — room 15783 turned the old rule
+    // around: every other short all-caps slot is a form-field blank.
+    if (/^[A-Z0-9]{1,4}$/.test(trimmed) && CAPS_LABEL.has(trimmed)) return whole;
+    // A bracket the person presses ("Press [Start]") is a control, not a blank.
+    if (BUTTON_BEFORE.test(s.slice(Math.max(0, offset - 16), offset))) return whole;
+    // Room 15816: a date- or time-format slot is a fill-in blank — it drops
+    // like a caps slot; "your mm/dd/yyyy" would still be one.
+    if (DATE_FORMAT_SLOT.test(trimmed)) return DATE_DROP;
+    // Any other short all-caps slot ([NAME], [DATE], [AGE], [PIN]) is a
+    // template blank: it drops with the separator beside it, exactly like a
+    // name blank (rooms 15773, 15783).
+    if (/^[A-Z0-9]{1,4}$/.test(trimmed)) return DROP;
+    // A name blank is dropped — with a possessive "'s" it swallowed (room 15762).
+    if (/\bname\b/i.test(trimmed)) return DROP;
+    return whole.endsWith("'s") ? `your ${trimmed.toLowerCase()}'s` : `your ${trimmed.toLowerCase()}`;
+  });
+  // Room 15816: a dropped format slot takes a dangling connector with it, then
+  // gets the same separator/alone cleanup a caps drop gets.
+  s = s.replace(DATE_CONNECTOR, "").replace(DATE_DROP_TOKEN, DROP);
+  s = s.replace(DROP_SEP, "").replace(DROP_ALONE, "").replace(/ {2,}/g, " ").replace(/ +([.,;:!?)])/g, "$1");
+  return s.replace(KEEP_TOKEN, (_w, i: string) => kept[Number(i)] ?? "");
+}
+
+export function stripBracketBlanks(text: string): string {
+  const src = String(text || "");
+  if (!src.includes("[")) return src;
+  // Room 15773: the exception covers the assumptions LIST, not everything
+  // after its heading. Room 15783: the list is the heading line (prose on it
+  // is allowed), its items, and their indented continuations — the exception
+  // ends at the FIRST line that is none of those, so prose under the heading
+  // or after the list is stripped like any other section, and the list before
+  // it keeps naming its blanks.
+  let inAssumptions = false;
+  let blankBefore = false;
+  let lastWasItem = false;
+  let inCode = false;
+  return src
+    .split("\n")
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inCode = !inCode;
+        return line;
+      }
+      if (inCode) return line; // code is never a blank
+      if (ASSUMPTIONS_HEADING_LINE.test(line)) {
+        inAssumptions = true;
+        blankBefore = false;
+        lastWasItem = false;
+        return line; // prose on the heading line itself is allowed (15783)
+      }
+      if (inAssumptions) {
+        if (/^#{1,6}\s/.test(line)) {
+          inAssumptions = false; // a new section ends the list
+          blankBefore = false;
+        } else if (!line.trim()) {
+          blankBefore = true; // maybe the list is over — the next line decides
+          return line;
+        } else if (LIST_ITEM_LINE.test(line)) {
+          blankBefore = false;
+          lastWasItem = true;
+          return line; // the list may name the blank it filled
+        } else if (blankBefore) {
+          // A blank line followed by a non-list line: the list has ended, and
+          // this line (a plain section title, a Steps list, a table) is stripped.
+          inAssumptions = false;
+          blankBefore = false;
+        } else if (lastWasItem && /^\s+\S/.test(line)) {
+          return line; // an indented continuation of the list item above
+        } else {
+          // Room 15783: prose (under the heading or after the list) is not
+          // the list — the exception ends and this line is stripped.
+          inAssumptions = false;
+        }
+      }
+      return stripBlanksInLine(line);
+    })
+    .join("\n");
+}
+
+/** The same guarantee for a rendered document's content object (H-09): every
+ * string value in the tree loses its bracket blanks before it is rendered. */
+export function stripBracketBlanksDeep<T>(value: T): T {
+  if (typeof value === "string") return stripBracketBlanks(value) as unknown as T;
+  if (Array.isArray(value)) return value.map((v) => stripBracketBlanksDeep(v)) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = stripBracketBlanksDeep(v);
+    return out as unknown as T;
+  }
+  return value;
+}
+
+// ── H-10: the reply's figures are the calculator's figures ─────────────────
+
+/**
+ * H-10 (room 15720, flaky 2 of 5): the calculator fired, but toolChoice forces
+ * exactly one call — "$720 x 60" was computed while the buy leg stayed in
+ * prose and drifted: one reply said leasing costs $43,000 (the calculator said
+ * $43,200) while giving the gap as $10,200. Nothing pinned the reply's stated
+ * totals to the calculator's results, and nothing checked the reply's own
+ * figures against each other.
+ *
+ * This guard rewrites figures ONLY from the calculator's results for the turn:
+ *
+ *   - a money figure that is a near-match of exactly ONE calculator result AND
+ *     is presented as that calculation's own result ("Leasing costs $43,000",
+ *     "the total came to $43,000") — and not a deliberate rounding of it — is
+ *     pinned to that exact result. The owner's own inputs and other stated
+ *     amounts ("The budget is $42,000", "Revenue was $10,000 last year") are
+ *     not results and are never rewritten (room 15762 — the first cut pinned
+ *     them from the near-match window alone). Room 15783: an input cue BEFORE
+ *     the figure counts only within its own segment — from the nearest clause
+ *     boundary (a comma that joins two clauses is one) or the previous figure,
+ *     whichever is nearer — and a cue AFTER the figure counts only when it
+ *     DIRECTLY names it an input ("in the quote", "quoted", "budgeted"), so
+ *     "The total came to $43,000 before tax" and "…, which is under budget"
+ *     still pin;
+ *   - when the reply states exactly two totals that each equal a distinct
+ *     calculator result, a stated difference that is not |A − B| is rewritten
+ *     to |A − B| — derived from the calculator's own two results, never
+ *     invented.
+ *
+ * Ambiguity leaves the text alone: a figure near two results, a reply with
+ * more than two exact totals, no unique pair — all untouched. Figures with no
+ * calculator result behind them are never rewritten.
+ */
+export interface CalculatorFigure {
+  expression: string;
+  value: number;
+}
+
+// The digit run stops at a trailing comma: "…costs $43,000, so…" must not
+// swallow the sentence's comma into the figure (room 15762).
+const MONEY_FIGURE = /\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/g;
+/** How a reply presents a figure as the calculation's own outcome. */
+const RESULT_CUE =
+  /\b(?:total(?:s|led| comes| came)?|comes? to|came to|works? out(?: to| at)?|adds? up(?: to)?|amounts? to|equals?|costs?|is|was|are|were|all in|altogether|in all|that is|it'd be|it would be)\s*(?:about|roughly|around|just|only|nearly)?\s*$/i;
+/** How a reply presents a figure as an input or another stated amount, never the result. */
+const INPUT_CUE =
+  /\b(?:budget|revenue|earn(?:ings|ed|s)?|income|make|makes|made|salary|deposit|spent|spend|paid|pay|charge[ds]?|last year|previous(?:ly)?|before|originally|quoted?|worth|priced at|budgeted|allocated|set aside|earns?)\b/i;
+const DIFFERENCE_WORDS = /\b(?:difference|gap|cheaper by|more expensive by|less by|save[sd]? (?:you|us)?)\b/i;
+/**
+ * Room 15773: a figure's cue words are the words ATTACHED to it — within its
+ * own clause, from the nearest boundary before it to the nearest one after
+ * it. The first cut read a fixed 64 characters before the figure, which cut
+ * both ways: a "budget" in an earlier clause shielded a misquoted total that
+ * followed it ("The budget is $42,000 and the total came to $42,000."), and
+ * an input named AFTER its figure was invisible ("The price was $43,000 in
+ * the quote" pinned to the calculator's result). Boundaries are sentence and
+ * clause punctuation plus the coordinating conjunctions, so "and" separates
+ * "The budget is $42,000" from "the total came to $42,000" — the misquoted
+ * total after an input is still pinned, the input is not.
+ *
+ * Room 15783: a comma that joins two clauses is a boundary too ("The budget
+ * is $42,000, the total came to…"), and when there is no boundary at all the
+ * previous figure is one ("With a budget of $42,000 the total came to…" — a
+ * cue attached to an EARLIER figure does not shield a later one).
+ */
+const CLAUSE_BREAK = /\r?\n|[.;:!?…|—–,]|\b(?:and|but|or|nor|yet|so|because|while|whereas|although|though|if|then)\b/gi;
+/**
+ * Room 15783: a cue AFTER the figure counts only when it DIRECTLY names that
+ * figure as an input — "in the quote", "quoted", "budgeted". The blanket
+ * window-after reading regressed 0403f947's pins: "before tax", "before
+ * discounts", "which is under budget", "to make" and "worth knowing" do not
+ * name the figure as an input, they merely follow it.
+ */
+const DIRECT_INPUT_LABEL = /\b(?:in the quote|quoted|budgeted)\b/i;
+/**
+ * Room 15783: the direct-label window AFTER a figure is wider than a clause —
+ * a comma directly after the figure does not cut it off, because
+ * "$43,000, quoted in the offer" still has the participle labelling THAT
+ * figure. A conjunction or real sentence punctuation does end it: a label
+ * after "and" belongs to the next clause's subject, not to this figure.
+ *
+ * Room 15816: a label inside that window shields the figure only when it
+ * labels THAT figure and not a later one — when another figure follows inside
+ * the same window ("$43,000, budgeted at $50,000", "…, which is under the
+ * $44,000 budgeted"), the label belongs to the later figure and must not
+ * shield the earlier one.
+ */
+const DIRECT_BREAK = /\r?\n|[.;:!?…|—–]|\b(?:and|but|or|nor|yet|so|because|while|whereas|although|though|if|then)\b/gi;
+
+function formatMoney(value: number, withCommas: boolean): string {
+  const n = Number.isInteger(value) ? value : Number(value.toFixed(2));
+  const s = withCommas || Math.abs(n) >= 1000
+    ? n.toLocaleString("en-US", { useGrouping: true, maximumFractionDigits: Number.isInteger(n) ? 0 : 2 })
+    : String(n);
+  return `$${s}`;
+}
+
+export function pinCalculatorFigures(text: string, results: CalculatorFigure[]): string {
+  const src = String(text || "");
+  const vals = (results || []).map((r) => r.value).filter((v) => Number.isFinite(v));
+  if (!vals.length || !src.includes("$")) return src;
+
+  // Room 15773: each figure is judged within its own clause — the words
+  // attached to it, before AND after it, not a fixed window before it.
+  // Room 15783: the before-window starts at the nearest clause boundary OR
+  // the end of the previous figure, whichever is nearer — so a comma that
+  // joins two clauses, and even no boundary at all, no longer lets an input
+  // cue shield the result figure that follows it.
+  const breaks: number[] = [];
+  for (const m of src.matchAll(CLAUSE_BREAK)) breaks.push(m.index!, m.index! + m[0].length);
+  let prevFigureEnd = 0;
+
+  // 1. Pin a misquoted total to the calculator's exact result — but only a
+  // figure the reply itself presents as the calculation's outcome. A near
+  // match alone is not enough (room 15762: "The budget is $42,000 and the
+  // total came to $42,300" pinned the budget, an input, to the result).
+  const out = src.replace(MONEY_FIGURE, (whole, digits: string, offset: number) => {
+    const judged = (() => {
+      const f = Number(digits.replace(/,/g, ""));
+      if (!Number.isFinite(f)) return whole;
+      const end = offset + whole.length;
+      // The figure's own segment: from the nearest break (or the previous
+      // figure's end) up to the figure, and from the figure to the nearest
+      // break after it. A break inside the figure's own digits ("$42,300")
+      // is a thousands separator, not a boundary.
+      let from = prevFigureEnd;
+      for (let i = 0; i < breaks.length; i += 2) if (breaks[i + 1]! <= offset && breaks[i + 1]! > from) from = breaks[i + 1]!;
+      let to = src.length;
+      for (let i = 0; i < breaks.length; i += 2) if (breaks[i]! >= end && breaks[i]! < to) to = breaks[i]!;
+      // Room 15783: the direct-label window reaches past a comma right after
+      // the figure ("$43,000, quoted in the offer") but not past a
+      // conjunction or sentence punctuation.
+      let directTo = src.length;
+      for (const m of src.matchAll(DIRECT_BREAK)) {
+        if (m.index! >= end && m.index! < directTo) directTo = m.index!;
+      }
+      // Room 15816: when nothing separates this figure from the previous one,
+      // the word right after that previous figure labels IT ("a $42,000
+      // budget", "the $43,000 quote") — it is not a cue for this figure.
+      let cueScope = src.slice(from, offset);
+      if (from === prevFigureEnd && prevFigureEnd > 0) {
+        const attached = cueScope.match(/^\s*([A-Za-z']+)/);
+        if (attached && INPUT_CUE.test(attached[1]!)) cueScope = cueScope.slice(attached[0].length);
+      }
+      // Room 15783: a cue before the figure counts within its segment; a cue
+      // after it only when it directly names the figure an input.
+      if (INPUT_CUE.test(cueScope)) return whole;
+      // Room 15816: a direct label after the figure shields it only when it
+      // labels THAT figure — when another figure follows inside the same
+      // direct window, the label belongs to that later one and must not
+      // shield this one.
+      const directWindow = src.slice(end, directTo);
+      if (!directWindow.match(MONEY_FIGURE) && DIRECT_INPUT_LABEL.test(directWindow)) return whole;
+      const before = src.slice(Math.max(0, offset - 64), offset);
+      if (!RESULT_CUE.test(before)) return whole; // not presented as the result
+      const near = vals.filter((v) => Math.abs(f - v) <= Math.max(Math.abs(v) * 0.01, 1));
+      if (near.length !== 1) return whole; // none or ambiguous → leave alone
+      const v = near[0]!;
+      if (f === v) return whole; // already the calculator's figure
+      // A deliberate rounding or the count's ceiling is the tool's own answer.
+      if (f === Math.round(v) || f === Math.ceil(v) || f === Math.floor(v)) return whole;
+      console.warn(`[buzzy/calc] pinned ${whole} to the calculator's ${formatMoney(v, digits.includes(","))}`);
+      return formatMoney(v, digits.includes(","));
+    })();
+    prevFigureEnd = offset + whole.length;
+    return judged;
+  });
+
+  // 2. The difference check, only when the pair is unambiguous: exactly two
+  // distinct figures in the reply equal two distinct calculator results, and a
+  // sentence names a difference that is not |A − B|.
+  const exact = [...new Set((out.match(MONEY_FIGURE) ?? [])
+    .map((f) => Number(f.replace(/^\$\s?/, "").replace(/,/g, "")))
+    .filter((f) => vals.some((v) => v === f)))];
+  if (exact.length !== 2) return out;
+  const [a, b] = exact as [number, number];
+  const realDiff = Math.abs(a - b);
+  // The calculator already produced the difference: step 1 pinned it.
+  if (vals.some((v) => v === realDiff)) return out;
+  const sentences = out.split(/(?<=[.!?])\s+/);
+  let fixed = false;
+  const repaired = sentences.map((sentence) => {
+    if (!DIFFERENCE_WORDS.test(sentence) || !/\$\s?[\d,]/.test(sentence)) return sentence;
+    const stated = [...sentence.matchAll(MONEY_FIGURE)].map((m) => Number(m[1]!.replace(/,/g, "")));
+    // The sentence's difference figure: the one that is neither total.
+    const diffFigs = stated.filter((f) => f !== a && f !== b && Number.isFinite(f));
+    if (diffFigs.length !== 1) return sentence;
+    if (diffFigs[0] === realDiff) return sentence;
+    console.warn(`[buzzy/calc] rewrote a stated difference of ${formatMoney(diffFigs[0]!, true)} to |${formatMoney(a, true)} − ${formatMoney(b, true)}| = ${formatMoney(realDiff, true)}`);
+    fixed = true;
+    return sentence.replace(MONEY_FIGURE, (whole, digits: string) =>
+      Number(digits.replace(/,/g, "")) === diffFigs[0] ? formatMoney(realDiff, digits.includes(",")) : whole);
+  });
+  return fixed ? repaired.join(" ") : out;
+}
+
+// ── H-06: a weekday beside a date is its own, or it is gone ────────────────
+
+/**
+ * H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
+ * invented "Tuesday, December 24th" — a Thursday in 2026. The quote-journey
+ * interview block has the date rule ("by Friday" is "Friday"); a general
+ * draft-edit turn carries none, and nothing anywhere checked a written weekday
+ * against its own date.
+ *
+ * The guard is deliberately the narrow half: it only DROPS a weekday that does
+ * not match the calendar date it stands beside — it never computes or
+ * substitutes a date. When the year is explicit, the check is exact. When it is
+ * not, an implicit year is any of the three around today (last, this, next):
+ * a date that reads correctly in any of them is left alone, and only a weekday
+ * that matches none of them is dropped. A weekday without a full date
+ * ("Tuesday the 24th") cannot be checked and is left alone.
+ */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAY_BESIDE_DATE =
+  /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b,?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/g;
+
+function weekdayOfMonth(year: number, month: number, day: number): string | null {
+  // A day the month does not have (February 30th) is not checkable: Date would
+  // roll it over silently, and the guard must never judge a rolled-over date.
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) return null;
+  return WEEKDAYS[new Date(Date.UTC(year, month, day)).getUTCDay()];
+}
+
+export function fixWeekdayDateMismatches(text: string, todayYear: number): string {
+  const src = String(text || "");
+  if (!/Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday/.test(src)) return src;
+  return src.replace(WEEKDAY_BESIDE_DATE, (whole, weekday: string, month: string, dayRaw: string, yearRaw?: string) => {
+    const monthIndex = MONTHS.indexOf(month);
+    const day = Number(dayRaw);
+    if (monthIndex < 0 || !Number.isInteger(day)) return whole;
+    const years = yearRaw ? [Number(yearRaw)] : [todayYear - 1, todayYear, todayYear + 1];
+    // Correct in ANY plausible year → not ours to judge (an implicit year).
+    for (const y of years) {
+      const real = weekdayOfMonth(y, monthIndex, day);
+      if (real === null || real === weekday) return whole;
+    }
+    // The weekday matches no year it could be: drop it, keep the date as written.
+    console.warn(`[buzzy/dates] dropped weekday "${weekday}" from "${whole}" — it does not match the date`);
+    return whole.slice(whole.indexOf(month));
+  });
+}
+
+// ── W2/W3/W4: prose about an artifact is checked against the artifact ─────
+//
+// Queue item 6 from room 15953 (brief 15988). Three defects, all surface prose,
+// one root: the model narrated a place, a link or a file NAME it never chose, and
+// nothing compared the sentence with the thing the server actually made.
+//
+//   W2 (issue 719): "ready in your drafts folder" / "set the status to Draft in
+//      your email client". BeeZilla has no email client and no drafts folder — the
+//      draft is the chat bubble plus a Library document. The persona line says so;
+//      this is the deterministic half, because a prompt line is a hope.
+//   W3 (calendar replies printed a raw /api/buzzy/documents/…?format=ics path):
+//      the tool message now hands back labelled links, and this rewrites any bare
+//      same-origin document URL that still reaches the reply into a labelled
+//      markdown link — the chip renderer (talk.html, documentLinkChips) keeps the
+//      .ics download working signed in, because the href is the same-origin route.
+//   W4 (issue 731, run 3): the reply said "saved as holiday-closure-notice.docx"
+//      over an artifact named "Holiday Closure Notice.md". The saved name is known
+//      server-side, so the reply is corrected to it.
+//
+// The rule that bounds all three: text the PERSON typed is never rewritten. A
+// sentence that is quoted from their own message is left exactly as written, and a
+// filename they wrote is never replaced.
+
+/**
+ * The reply split into [sentence, separator, sentence, …] — the separator is the
+ * whitespace the model wrote, kept so a rewrite can never reflow the reply.
+ *
+ * Issue 747 review: the first cut split the WHOLE reply on whitespace and joined it
+ * back with a single space, so the moment one sentence needed a repair a draft letter
+ * in the bubble lost every paragraph break ("Here is your draft.\n\nDear Acme," came
+ * back as "Here is your draft. Dear Acme,"). A guard repairs a sentence; the layout is
+ * the model's and the person's, not the guard's.
+ */
+function sentencesOf(text: string): string[] {
+  return String(text || "").split(/(?<=[.!?…])(\s+)/);
+}
+
+/**
+ * Apply a per-sentence rewrite, keeping every separator verbatim. Odd entries of
+ * `sentencesOf` are the separators and are never shown to the rewrite. A rewrite that
+ * changes nothing hands back the original body byte for byte.
+ */
+function rewriteSentences(text: string, rewrite: (sentence: string) => string): string {
+  const body = String(text || "");
+  const pieces = sentencesOf(body);
+  let changed = false;
+  const out = pieces.map((piece, i) => {
+    if (i % 2 === 1 || !piece) return piece; // the whitespace between two sentences
+    const next = rewrite(piece);
+    if (next !== piece) changed = true;
+    return next;
+  });
+  return changed ? out.join("") : body;
+}
+
+/** The comparison key for quoted text: no quotes, no runs of whitespace, lower case. */
+function quoteKey(text: string | null | undefined): string {
+  return String(text || "").replace(/[\u201c\u201d\u2018\u2019"']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A sentence that is (part of) the owner's own words — never ours to rewrite. */
+function quotedFromOwner(sentence: string, ownerText: string | null | undefined): boolean {
+  const owner = quoteKey(ownerText);
+  const core = quoteKey(sentence).replace(/[.!?…]+$/, "");
+  // Issue 747 review, room 16094: a one-word owner reply ("it", "draft", "ready")
+  // is not a quotation — found inside the sentence it skipped repairs that had
+  // nothing to do with it. Only a substantial owner message can be a quote.
+  if (!owner || owner.length < 8 || core.length < 8) return false;
+  // Either direction: the reply may quote the whole sentence, or only the part of it
+  // the person actually wrote ("leave it in your drafts folder").
+  return owner.includes(core) || core.includes(owner) || (/^["\u201c]/.test(String(sentence).trim()) && owner.includes(core.slice(0, 40)));
+}
+
+/**
+ * W2 — a draft lives in this chat and in the Library. It does not live in a drafts
+ * folder, and there is no Draft status to set in an email client.
+ *
+ * Rewrites are narrow and per-sentence: only the shapes QA produced, and a sentence
+ * quoted from the person is skipped untouched.
+ *
+ * Issue 747 review, two shapes the first cut got wrong:
+ *   1. a sentence naming BOTH places — "You can find it in the drafts folder of your
+ *      email client" — was rewritten twice and read "in your Library of your Library".
+ *      The compound place is now matched first and rewritten once, and a place two
+ *      rewrites both produced is written once (REPEATED_PLACE, for the shapes the
+ *      compound patterns do not enumerate);
+ *   2. the whole reply was split and re-joined with single spaces, so a draft letter
+ *      lost its paragraph breaks. The rewrite now sees one sentence and the reply's
+ *      own whitespace is put back verbatim.
+ */
+const NO_DRAFTS_FOLDER: Array<[RegExp, string]> = [
+  // "in the drafts folder of your email client" is ONE place: one rewrite, once.
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\s+(?:of|in|on)\s+(?:your|the)\s+email\s+client\b/gi, "in your Library"],
+  [/\b(?:in|to|into)\s+(?:your|the)\s+email\s+client(?:'s)?\s+drafts?\s+folder\b/gi, "in your Library"],
+  // "I've set the status to Draft in your email client." → "I've saved it to your Library."
+  [/\b(?:set|change|mark|switch)\s+(?:its\s+|the\s+|your\s+)?status\s+to\s+["\u201c]?draft["\u201d]?(?:\s+in\s+(?:your|the)\s+email\s+client)?/gi, "saved it to your Library"],
+  // "It is ready in your drafts folder." / "…to the drafts folder"
+  [/\b(?:in|to|into)\s+(?:your|the)\s+drafts?\s+folder\b/gi, "in your Library"],
+  // "open your email client" / "check your email client"
+  [/\b(?:open|check|go\s+to)\s+(?:your|the)\s+email\s+client\b/gi, "open it from your Library"],
+  // anything left naming the client itself
+  [/\b(?:your|the)\s+email\s+client\b/gi, "your Library"],
+];
+
+/**
+ * The place two rewrites both produced is one place (issue 747 review): "in your
+ * Library of your Library", "saved it to your Library in your Library". Only an
+ * adjacent repeat joined by a preposition or a comma collapses, so a reply that says
+ * "your Library … your Library" about two different things is left alone.
+ */
+const REPEATED_PLACE = /\b(your\s+Library)\b(?:\s*,?\s*(?:of|in|on|to|and|from|inside|or)\s+\1\b)+/gi;
+
+export function draftsFolderProse(text: string, ownerText?: string | null): string {
+  const body = String(text || "");
+  if (!body || !/drafts?\s+folder|email\s+client|status\s+to\s+["\u201c]?draft/i.test(body)) return body;
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    let out = sentence;
+    for (const [pattern, replacement] of NO_DRAFTS_FOLDER) out = out.replace(pattern, replacement);
+    out = out.replace(REPEATED_PLACE, "$1");
+    if (out !== sentence) console.warn("[buzzy/drafts] repaired a drafts-folder sentence: no email client, no Draft status");
+    return out;
+  });
+}
+
+/** A bare same-origin document route, as prose prints it (or as an absolute URL). */
+const BARE_DOCUMENT_URL = /(?<![\w/"'`\]=(])(?:(https?:\/\/[^\s<>"')\]]+)?(\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s<>"')\]]*)?))/g;
+/**
+ * The same route inside an inline-code span or a pair of quotes (issue 747 review):
+ * `` `/api/buzzy/documents/…?format=ics` `` was left as written, so the bubble still
+ * showed a path instead of a chip. Code formatting does not make a route a citation —
+ * it is the same artifact, so the wrapper goes with the path it held.
+ */
+const WRAPPED_DOCUMENT_URL = /[`"']((?:https?:\/\/[^\s`"'<>]+)?\/api\/buzzy\/documents\/[A-Za-z0-9%._~-]+(?:\?[^\s`"'<>]*)?)[`"']/g;
+
+/**
+ * The label a document route deserves. Issue 747 review: the single-event label read
+ * "Event 2. .ics" — the item's number and its format, in that order, with one full
+ * stop per idea ("Event 2 (.ics)").
+ */
+function documentLabel(path: string): string {
+  const event = path.match(/[?&]event=(\d+)/);
+  const ics = /[?&]format=ics\b/.test(path);
+  if (event && ics) return `Event ${event[1]} (.ics)`;
+  return ics ? "Download the calendar (.ics)" : "Download the file";
+}
+
+/**
+ * Sentence punctuation that can trail a printed route (issue 747 review, room
+ * 16094): the query capture takes any non-space run, so the sentence's own full
+ * stop, comma or semicolon ended up inside the href (…?format=ics.) and the
+ * route rejected the format. The tail is stripped from the href and put back
+ * after the closing paren.
+ */
+const SENTENCE_TAIL = /[.,;:!?]+$/;
+/** The hosts this app is served from — an absolute URL on one of them is ours. */
+const OUR_HOST = /(?:^|\.)(?:beezilla\.net|devboards\.ai)(?::\d+)?$/i;
+
+function splitSentenceTail(url: string): [string, string] {
+  const tail = url.match(SENTENCE_TAIL)?.[0] ?? "";
+  return [tail ? url.slice(0, -tail.length) : url, tail];
+}
+
+/**
+ * The href a chip can actually use. The chat's chip renderer only matches
+ * hrefs that start with /api/ and the bubble linkifies nothing, so an absolute
+ * href would show literal markdown nobody can click. An absolute URL on our
+ * own host is rewritten to its same-origin path (that keeps the signed-in
+ * session); a URL on a foreign host is left as written rather than made worse.
+ */
+function chipHref(url: string): string | null {
+  const m = url.match(/^(https?:\/\/)([^/]+)(\/api\/buzzy\/documents\/.*)$/);
+  if (!m) return url; // already a same-origin path
+  return OUR_HOST.test(m[2]) ? m[3] : null;
+}
+
+/**
+ * W3 — a document link is a label and a link, never a path in a sentence. The tool
+ * message no longer asks for a raw path, so this is the backstop for the model that
+ * prints one anyway: it becomes a labelled markdown link, which the chat's chip
+ * renderer turns into a download chip (a same-origin href keeps the signed-in
+ * session, which is what makes a calendar .ics actually download).
+ */
+export function labelledDocumentLinks(text: string): string {
+  const body = String(text || "");
+  if (!body.includes("/api/buzzy/documents/")) return body;
+  const chip = (url: string): string => {
+    const [clean, tail] = splitSentenceTail(url);
+    const href = chipHref(clean);
+    if (href === null) return url; // a foreign absolute URL stays as printed
+    const label = documentLabel(href);
+    console.warn(`[buzzy/links] a document path became a labelled link: ${label}`);
+    return `[${label}](${href})${tail}`;
+  };
+  let out = body.replace(WRAPPED_DOCUMENT_URL, (whole, url: string) => {
+    const link = chip(url);
+    return link === url ? whole : link;
+  });
+  out = out.replace(BARE_DOCUMENT_URL, (_whole, origin: string | undefined, path: string) => chip(origin ? `${origin}${path}` : path));
+  return out;
+}
+
+/** A filename as prose writes it: one token, one of the extensions the app makes. */
+const NARRATED_FILENAME = /^[^\s`"'*<>]+?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov)$/i;
+/**
+ * "saved as X", "stored it as X", "named X", "exported to X" — with the wrappers prose
+ * puts around a filename. Issue 747 review: a name in quotes, in a code span or in
+ * bold was left as written because the wrapper sat between the verb and the name; the
+ * wrapper is captured here and put back around whatever the name becomes.
+ */
+// The name is taken as "…<dot><a known extension>", so the sentence's own full stop
+// stays outside the capture: "saved as holiday-closure-notice.docx." is a .docx.
+const SAVED_AS =
+  /\b(saved|saves|saving|stored|storing|exported|exporting|written|writing|created|creating|named|naming|downloaded|downloading)(\s+it)?(\s+(?:as|to))([\s:]+)([`"'\u201c\u2018]|\*\*)?([^\s`"'*<>\u201c\u201d\u2018\u2019]*?\.(?:md|markdown|docx?|pdf|csv|xlsx?|tsv|txt|rtf|pptx?|ics|json|png|jpe?g|gif|webp|svg|mp3|wav|mp4|mov))(?![A-Za-z0-9])([`"'\u201d\u2019]|\*\*)?/gi;
+
+function sameFilename(a: string, b: string): boolean {
+  const norm = (v: string) => v.trim().replace(/^[`"'*]+|[`"'*]+$/g, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * W4 — the server chose the saved name, so the reply may not narrate a different
+ * one. Only a filename that differs from the artifact's is rewritten, and a name
+ * the person wrote (in this turn's message) is left exactly as they typed it.
+ *
+ * Issue 747 review: the reply's layout is not the rewrite's to change — the sentence
+ * walk keeps the whitespace between sentences, so a draft letter in the bubble keeps
+ * its paragraph breaks when a name is corrected.
+ */
+export function narratedFilenameMatchesArtifact(text: string, artifactFilename: string | null | undefined, ownerText?: string | null): string {
+  const body = String(text || "");
+  const real = String(artifactFilename || "").trim();
+  if (!body || !real) return body;
+  return rewriteSentences(body, (sentence) => {
+    if (quotedFromOwner(sentence, ownerText)) return sentence;
+    return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string | undefined, name: string, t2: string | undefined) => {
+      if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
+      if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
+      console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
+      return `${verb}${it ?? ""}${prep}${space}${t1 ?? ""}${real}${t2 ?? ""}`;
+    });
+  });
 }

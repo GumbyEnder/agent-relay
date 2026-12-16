@@ -552,6 +552,9 @@
 .wb-side-slot .bubble { font-size: 0.9rem; }
 .wb-side-slot .bz-what { opacity: 0; transition: opacity 0.15s; }
 .wb-side-slot .bz-what:hover { opacity: 0.85; }
+/* ...but a job in progress (a 3D model, a video) is never hidden: waiting on nothing
+   visible is how a 12-minute video looked like nothing was happening (2026-12-07). */
+.wb-side-slot .bz-what.bz-live { opacity: 1; }
 
 /* Files in the conversation panel: the name, the waveform or picture, then the
    links — stacked, because the panel is narrow. No emoji badge (they don't draw
@@ -1176,4 +1179,121 @@
   .wb-fly { width: auto; }
   .wb-areabar { left: 8px !important; right: 8px; max-width: none; }
   .wb-tool[aria-haspopup="menu"]::after { right: 6px; bottom: 7px; border-left-width: 4px; border-bottom-width: 4px; }
+}
+
+/* ── A chat on the board (kind "ask"; owner, 2026-12-07: "chat as the default") ──────────
+   A question about whatever is joined to it with a line, answered in the card. */
+.wb-card.wb-k-ask { width: 300px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--ob-yellow); }
+.wb-card.wb-k-ask .wb-ctop { margin-bottom: 0; }
+.wb-ask-about { margin: 0; font-size: 0.8rem; line-height: 1.35; color: var(--ob-muted); word-break: break-word; }
+.wb-ask-log { display: flex; flex-direction: column; gap: 10px; max-height: 240px; overflow-y: auto; padding-right: 2px; user-select: text; cursor: text; }
+.wb-ask-log[hidden] { display: none; }
+.wb-card.wb-k-ask[data-bz-resize][style*="height"] .wb-ask-log { max-height: none; flex: 1 1 auto; min-height: 0; }
+.wb-ask-turn { display: flex; flex-direction: column; }
+.wb-ask-q { align-self: flex-end; max-width: 92%; margin: 0; padding: 6px 10px; border-radius: 12px 12px 4px 12px; background: #2a2f37; color: #f2f2f2; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.wb-ask-a { margin: 6px 0 0; font-size: 0.86rem; line-height: 1.5; color: #d9dde3; white-space: pre-wrap; word-break: break-word; }
+.wb-ask-a.wb-ask-wait { color: var(--ob-muted); font-style: italic; }
+.wb-ask-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wb-ask-file { color: var(--bzag-text, var(--bz-accent)); font-size: 0.8rem; }
+.wb-ask-pic img { display: block; width: 88px; height: 66px; object-fit: cover; border-radius: 6px; background: #0e0f12; }
+.wb-ask-form { display: flex; flex-direction: column; gap: 6px; }
+.wb-ask-in { width: 100%; box-sizing: border-box; min-height: 2.7em; max-height: 9em; resize: none; padding: 7px 9px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; line-height: 1.4; user-select: text; }
+.wb-ask-in:focus { outline: none; border-color: var(--ob-yellow); }
+.wb-ask-row { display: flex; align-items: center; gap: 6px; }
+.wb-ask-row .wb-selbtn { height: 30px; font-size: 0.82rem; }
+.wb-ask-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 0.78rem; color: var(--ob-muted); }
+.wb-ask-turninto, .wb-fr-old { min-height: 0; height: 24px; padding: 0 6px; border: 0; background: transparent; color: var(--ob-muted); font: inherit; font-size: 0.78rem; text-decoration: underline; cursor: pointer; }
+.wb-ask-turninto:hover, .wb-ask-turninto:focus-visible, .wb-fr-old:hover, .wb-fr-old:focus-visible { color: #fff; outline: none; }
+
+/* ── An animation from frames (kind "frames"; owner, 2026-12-07: "before and after … add a step
+   midway through"). Before → After, a + between two frames, each drawn or uploaded. */
+.wb-card.wb-k-frames { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--ob-out); }
+.wb-card.wb-k-frames .wb-ctop { margin-bottom: 0; }
+.wb-fr-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.wb-fr-slot { position: relative; flex: 0 0 140px; width: 140px; display: flex; flex-direction: column; gap: 4px; }
+.wb-fr-name { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ob-muted); }
+.wb-fr-face { position: relative; height: 104px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; border: 1px dashed #4a505a; background: #0d0f12; }
+.wb-fr-full .wb-fr-face { border-style: solid; border-color: #3a3f47; background: #fff; }
+.wb-fr-img { width: 100%; height: 100%; object-fit: contain; }
+.wb-fr-tag { position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.66); color: #fff; font-size: 0.64rem; }
+.wb-fr-busy, .wb-fr-bad { position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 0.7rem; line-height: 1.3; }
+.wb-fr-bad { color: #ffc2c2; }
+.wb-fr-working .wb-fr-face { border-color: var(--ob-yellow); animation: wbFrPulse 1.4s ease-in-out infinite; }
+@keyframes wbFrPulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .wb-fr-working .wb-fr-face { animation: none; } }
+.wb-fr-over .wb-fr-face { border-style: solid; border-color: var(--ob-yellow); }
+.wb-fr-tools { display: flex; flex-wrap: wrap; gap: 3px; }
+.wb-fr-btn, .wb-fr-chip, .wb-fr-add {
+  min-height: 0; height: 24px; padding: 0 8px; border: 1px solid #3a3f47; background: #1c2026; color: #e6e9ed;
+  font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer;
+}
+.wb-fr-btn:hover, .wb-fr-btn:focus-visible, .wb-fr-chip:hover, .wb-fr-chip:focus-visible, .wb-fr-add:hover, .wb-fr-add:focus-visible { border-color: var(--ob-yellow); color: #fff; outline: none; }
+.wb-fr-btn:disabled, .wb-fr-chip:disabled, .wb-fr-add:disabled { opacity: 0.5; cursor: default; }
+.wb-fr-btn.wb-fr-make { border-color: var(--ob-yellow); background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-fr-add { flex: 0 0 28px; width: 28px; height: 28px; padding: 0; margin-top: 52px; display: inline-flex; align-items: center; justify-content: center; }
+.wb-fr-add .wb-ico { width: 14px; height: 14px; }
+.wb-fr-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-fr-chip { height: 26px; padding: 0 10px; background: transparent; color: #c4c9d0; font-weight: 500; }
+.wb-fr-chip.on { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 22%, #1c2026); color: #fff; }
+.wb-fr-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wb-fr-say { font-size: 0.8rem; color: var(--ob-muted); }
+
+/* The drawing pad for one frame: a big sheet over the board, the frame before showing faintly under it. */
+.wb-fpad {
+  position: absolute; z-index: 60; left: 66px; right: 12px; top: 10px; bottom: 10px;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px;
+  background: #121418; border: 1px solid #3a3f47; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6); outline: none;
+}
+.wb-fpad-head { display: flex; align-items: center; gap: 10px; color: #eef1f4; }
+.wb-fpad-head strong { flex: 0 0 auto; }
+.wb-fpad-warn { flex: 1 1 auto; font-size: 0.82rem; color: var(--bzag-text, var(--bz-accent)); }
+.wb-fpad-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.wb-fpad-room { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.wb-fpad-stage { position: relative; background: #fff; border-radius: 8px; overflow: hidden; touch-action: none; box-shadow: 0 0 0 1px #3a3f47; }
+.wb-fpad-onion, .wb-fpad-cv, .wb-fpad-live { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wb-fpad-onion { object-fit: contain; opacity: 0.3; pointer-events: none; }
+.wb-fpad-onion[hidden] { display: none; }
+.wb-fpad-live { cursor: crosshair; }
+.wb-fpad-foot { display: flex; align-items: center; gap: 8px; }
+.wb-fpad-words { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; }
+.wb-fpad-words:focus { outline: none; border-color: var(--ob-yellow); }
+.wb-fpad-onionbtn.on { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
+@media (max-width: 760px) { .wb-fpad { left: 8px; right: 8px; top: 8px; bottom: 8px; } }
+
+/* The right-click menu: what can be done there (a plain menu, nothing typed in it). */
+.wb-menu {
+  position: absolute; z-index: 62; min-width: 220px; padding: 6px; display: flex; flex-direction: column;
+  border-radius: 12px; background: #121418; border: 1px solid #3a3f47; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+.wb-menu[hidden] { display: none; }
+.wb-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 0; height: 32px; padding: 0 10px;
+  border: 0; background: transparent; color: #e6e9ed; font: inherit; font-size: 0.86rem; text-align: left; cursor: pointer;
+}
+.wb-menu-item:hover, .wb-menu-item:focus-visible { background: #262b33; color: #fff; outline: none; }
+.wb-menu-item kbd { font: 600 11px/1.6 system-ui, sans-serif; color: var(--ob-muted); }
+.wb-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 4px 10px; color: var(--ob-muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.wb-menu-x { width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; background: transparent; color: #d9dde3; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.wb-menu-x .wb-ico { width: 14px; height: 14px; stroke-width: 2.4; }
+.wb-menu-x:hover, .wb-menu-x:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); outline: none; }
+.wb-menu-item:disabled { opacity: 0.45; cursor: default; }
+
+/* Undo and Redo at the front of the zoom bar. */
+.wb-zbtn.wb-zsep { margin-right: 6px; }
+.wb-zbtn:disabled { opacity: 0.4; cursor: default; }
+.wb-zbtn:disabled:hover { background: transparent; color: #d9dde3; }
+.wb-keylist { width: 340px; }
+
+/* Undo and Redo on a phone: at the end of the tool row (the zoom bar there has no room for them). */
+/* Its look is set at every size: shapes.js reads a button's border once, when it appears. */
+.wb-railundo {
+  display: none; align-items: center; justify-content: center; width: 32px; height: 32px;
+  min-height: 0; padding: 0; border: 0; background: transparent; color: #d9dde3; cursor: pointer;
+}
+.wb-railundo .wb-ico { width: 18px; height: 18px; }
+.wb-railundo:hover, .wb-railundo:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #121418); color: #fff; outline: none; }
+.wb-railundo:disabled { opacity: 0.4; cursor: default; background: transparent; }
+@media (max-width: 760px) {
+  .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"] { display: none; }
+  .wb-railundo { display: inline-flex; }
 }

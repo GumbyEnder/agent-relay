@@ -16,12 +16,15 @@
  */
 
 import { chatCompletion } from "./llm";
+import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 const MAX_WORDS = 30;
-/** Regenerate only after this many new messages — summaries are a list label,
- *  not a per-turn artifact, and each refresh is a model call. */
-const REFRESH_EVERY = 6;
+/** Regenerate after this many new messages (one exchange). The owner asked on 2026-12-08 that the
+ *  title follow what the conversation is about now, so it is refreshed after every question and
+ *  answer. Each refresh is one call to a cheap, fast model (SUMMARY_MODEL), run off the reply's
+ *  critical path. */
+const REFRESH_EVERY = 2;
 /** How much transcript the summariser sees (tail-weighted). */
 const TRANSCRIPT_CHARS = 8000;
 
@@ -43,8 +46,23 @@ function clipWords(text: string, words = MAX_WORDS): string {
 }
 
 /**
- * Generate and store a fresh one-line summary. Returns the stored text, or null
- * when the session has nothing to summarise.
+ * The line that asks the summariser to keep the name a conversation already has (empty when it
+ * has none yet), so the History row keeps one stable name until the topic really changes.
+ */
+export function keepTitleLine(currentTitle: string): string {
+  const t = String(currentTitle ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!t || t === "New session") return "";
+  return (
+    `The conversation is called ${JSON.stringify(t)} now. If that name still fits and is 2 to 6 words, ` +
+    `return it exactly; change it only when the conversation has clearly moved to a different topic, ` +
+    `never just to reword it.\n`
+  );
+}
+
+/**
+ * Generate and store a fresh one-line summary, with the conversation's category and (unless a
+ * person named it) its title. Returns the stored summary, or null when the session has nothing
+ * to summarise.
  */
 export async function summarizeSessionNow(
   sql: any,
@@ -68,32 +86,58 @@ export async function summarizeSessionNow(
     .join("\n")
     .slice(-TRANSCRIPT_CHARS);
 
-  let summary = "";
+  // The name the row shows now. The model keeps it unless the talk has clearly moved on, so a
+  // person who finds a conversation by its name is not met with a reworded one after every reply.
+  let currentTitle = "";
+  try {
+    const cur = (await sql`
+      SELECT title FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}
+    `) as Array<{ title: string | null }>;
+    currentTitle = String(cur[0]?.title ?? "");
+  } catch {
+    currentTitle = "";
+  }
+  const keepTitle = keepTitleLine(currentTitle);
+
+  const keys = SESSION_CATEGORIES.map((c) => `${c.key} (${c.label})`).join(", ");
+  let parsed: ReturnType<typeof parseSummaryReply> = { title: null, summary: null, category: null };
   try {
     const raw = await chatCompletion(
       [
         {
           role: "system",
           content:
-            `Write ONE line describing this conversation: what it is about and what was decided or produced. ` +
-            `${MAX_WORDS} words maximum, plain language, no preamble ("The conversation is about…" is banned), ` +
-            `no quotes, no exclamation marks. Write it as a label a person would scan in a list.`,
+            `Reply with ONLY a JSON object: {"title": "...", "summary": "...", "category": "..."}.\n` +
+            `title: a short name for the conversation as it stands NOW, 2 to 6 words, like a file name a person scans in a list; ` +
+            `no quotes, no trailing period.\n` +
+            keepTitle +
+            `summary: ONE line describing what it is about and what was decided or produced. ${MAX_WORDS} words maximum, ` +
+            `plain language, no preamble ("The conversation is about…" is banned), no quotes, no exclamation marks.\n` +
+            `category: exactly one key from this list: ${keys}.`,
         },
         { role: "user", content: transcript },
       ],
-      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 160 },
+      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 240 },
     );
-    summary = clipWords(raw);
+    parsed = parseSummaryReply(raw);
   } catch {
-    summary = "";
+    parsed = { title: null, summary: null, category: null };
   }
+  const summary = clipWords(parsed.summary ?? "");
 
   const value = summary || fallback;
   if (!value) return null;
 
-  // Give an unnamed conversation a real name. A row called "New session" is
-  // unreadable in a list; the owner's opening words are the honest label.
-  // Never overwrites a rename (only the literal default is replaced).
+  // The category: the model's pick, else the keywords in what the person said plus the summary.
+  const category =
+    parsed.category ||
+    categorize(
+      chronological.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n") + "\n" + value,
+    );
+
+  // The title follows the conversation: the model's short name for it as it stands now. Without
+  // one, an unnamed conversation gets the owner's opening words (a row called "New session" is
+  // unreadable in a list). Never touches a title a person typed (title_custom).
   const derivedTitle = (() => {
     const firstClause = String(firstUser || "")
       .split(/[.?!\n]/)[0]
@@ -108,16 +152,26 @@ export async function summarizeSessionNow(
       WHERE session_id = ${sessionId} AND user_id = ${userId}
     `) as Array<{ n: number }>;
     // NOTE: writing a summary is NOT activity — updated_at is deliberately left
-    // alone here so "Active 2h ago" keeps meaning "the owner last spoke".
+    // alone here so "Active 2h ago" keeps meaning "the owner last spoke". Each write
+    // moves meta_changed_at instead: cloud sync reads it, so the new title, summary
+    // and category still reach a linked computer (migration 0093).
     await sql`
       UPDATE buzzy_sessions
-      SET summary = ${value}, summary_at = now(), summary_messages = ${Number(count[0]?.n ?? 0)}
+      SET summary = ${value}, category = ${category}, summary_at = now(), summary_messages = ${Number(count[0]?.n ?? 0)},
+          meta_changed_at = now()
       WHERE id = ${sessionId} AND user_id = ${userId}
     `;
-    if (derivedTitle.length > 2) {
+    if (parsed.title) {
       await sql`
-        UPDATE buzzy_sessions SET title = ${derivedTitle}
+        UPDATE buzzy_sessions SET title = ${parsed.title}, meta_changed_at = now()
         WHERE id = ${sessionId} AND user_id = ${userId}
+          AND NOT title_custom AND title IS DISTINCT FROM ${parsed.title}
+      `;
+    } else if (derivedTitle.length > 2) {
+      await sql`
+        UPDATE buzzy_sessions SET title = ${derivedTitle}, meta_changed_at = now()
+        WHERE id = ${sessionId} AND user_id = ${userId}
+          AND NOT title_custom
           AND (title IS NULL OR btrim(title) = '' OR title = 'New session')
       `;
     }

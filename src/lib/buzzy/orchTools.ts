@@ -85,7 +85,7 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     name: "read_table",
     scope: "read",
     runnable: false,
-    withheldReason: "it reads a spreadsheet the person uploaded, and a run has no file chosen yet.",
+    withheldReason: "it reads a spreadsheet the person uploaded or a table on a page, and a run has neither a file nor a page chosen yet.",
   },
   {
     // CR-39: outbound by the table's own definition — it "starts work" and spends the
@@ -194,6 +194,16 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     withheldReason: "rendering a deliverable is not a Phase 1 step; it lands with the runner's deliverable work.",
   },
   {
+    // CR-52: it draws the infographic from a typed spec the model writes, through the
+    // same renderer the artifact page uses. A pre-approved flow step has no draft open
+    // for the owner to look at and no conversation for the picture to land in, so it
+    // is listed (a flow naming it is refused in words), not run.
+    name: "render_infographic",
+    scope: "internal-write",
+    runnable: false,
+    withheldReason: "it draws a picture from a typed spec, and a run has no draft open to approve it.",
+  },
+  {
     name: "render_presentation",
     scope: "internal-write",
     runnable: false,
@@ -226,6 +236,16 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     scope: "internal-write",
     runnable: false,
     withheldReason: "it sets up a repeating job from a conversation, and a run has no one to confirm the cadence with.",
+  },
+  {
+    // calendar-dates (stamped, room 15326): it stages .ics files out of an APPROVED
+    // job's own text. A flow run has no approved version to read and no conversation
+    // for the files to land in — listed so a flow naming it is refused in words,
+    // never run. Nothing outbound lives here: no compose link, no calendar connect.
+    name: "calendar_dates",
+    scope: "internal-write",
+    runnable: false,
+    withheldReason: "it takes dates from an approved job in a conversation, and a run has no approved version and no chat to hand files to.",
   },
 
   // ── outbound — declared now, executable never in Phase 1 ─────────────

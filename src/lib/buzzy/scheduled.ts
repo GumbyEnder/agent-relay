@@ -111,6 +111,18 @@ export interface ScheduledJobRow {
   day_of_month?: number | null;
   at_minute?: number | null;
   time_zone?: string | null;
+  /** The Zilla agent the job belongs to (migration 0091); null = BeeZilla. */
+  agent_id?: string | null;
+}
+
+/** BeeZilla's own id (agents.ts BZILLA.id): a job with no agent is BeeZilla's. */
+export const SCHEDULE_OWNER_BZILLA = "bzilla";
+
+/** An agent id fit to keep on a job: the shape agents.ts gives ids, BeeZilla kept as null. */
+export function scheduleAgentId(raw: unknown): string | null {
+  const id = typeof raw === "string" ? raw.trim() : "";
+  if (!id || id === SCHEDULE_OWNER_BZILLA) return null;
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
 }
 
 /** The person's own words for a cadence, or null when we cannot tell — never a default. */
@@ -403,6 +415,8 @@ export async function createScheduledJob(
     companyId?: string | null;
     /** The day and time the person named, if any (see `resolveAnchor`). */
     anchor?: ScheduleAnchor | null;
+    /** The Zilla agent it belongs to (checked by the caller as the person's own); null = BeeZilla. */
+    agentId?: string | null;
   },
 ): Promise<CreateScheduleResult> {
   const name = normalizeScheduleName(input.name);
@@ -433,20 +447,21 @@ export async function createScheduledJob(
   // written exactly as before, so no existing shape changes.
   const anchor = resolveAnchor(cadence, input.anchor);
   const nextRunAt = anchor ? nextAnchoredRun(cadence, anchor) : null;
+  const agentId = scheduleAgentId(input.agentId);
   const rows = nextRunAt
     ? await sql`
         INSERT INTO buzzy_scheduled_jobs
           (id, user_id, company_id, name, prompt, cadence, next_run_at,
-           day_of_week, day_of_month, at_minute, time_zone)
+           day_of_week, day_of_month, at_minute, time_zone, agent_id)
         VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
                 ${nextRunAt.toISOString()}::timestamptz,
-                ${anchor!.dayOfWeek}, ${anchor!.dayOfMonth}, ${anchor!.atMinute}, ${anchor!.timeZone})
+                ${anchor!.dayOfWeek}, ${anchor!.dayOfMonth}, ${anchor!.atMinute}, ${anchor!.timeZone}, ${agentId})
         RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
       `
     : await sql`
-        INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
+        INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at, agent_id)
         VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
-                now() + (${firstRunDays(cadence)} || ' days')::interval)
+                now() + (${firstRunDays(cadence)} || ' days')::interval, ${agentId})
         RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
       `;
   const row = rows[0];
@@ -468,7 +483,7 @@ export async function createScheduledJob(
 export async function listScheduledJobs(sql: any, userId: string): Promise<ScheduledJobRow[]> {
   return (await sql`
     SELECT id, name, prompt, cadence, next_run_at, last_result, enabled,
-           day_of_week, day_of_month, at_minute, time_zone
+           day_of_week, day_of_month, at_minute, time_zone, agent_id
     FROM buzzy_scheduled_jobs WHERE user_id = ${userId}
     ORDER BY created_at DESC LIMIT ${SCHEDULE_LIST_MAX}
   `) as ScheduledJobRow[];

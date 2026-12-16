@@ -9,7 +9,7 @@
  * "That's right" confirm, and the card landing on the job's board.
  *
  * What it asserts:
- *   1. starting the meeting-capture recipe creates a Discovering job;
+ *   1. starting the meeting-capture recipe creates a Not started job;
  *   2. pasting meeting notes reads them as a meeting paper with the stated
  *      lines proposed (attendees, decision, action) — and nothing else;
  *   3. confirming ONE action, then the tap, puts exactly one card on the
@@ -227,7 +227,7 @@ async function suite() {
   check("the meeting-capture recipe starts", r.status === 201 && r.json?.job?.recipe === "meeting-capture",
     `${r.status} ${r.text.slice(0, 200)}`);
   const jobId = r.json?.job?.id;
-  check("the job is Discovering", r.json?.job?.status === "Discovering");
+  check("the job is Not started", r.json?.job?.status === "Not started");
 
   // ── paste the notes: the paper is read as meeting notes ────────────────
   r = await api(a.cookie, "POST", "/api/buzzy/papers", { companyId, jobId, text: TRANSCRIPT, fileKind: "paste" });

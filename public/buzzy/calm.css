@@ -20,6 +20,15 @@
 .chat-header-row { padding: 0; min-height: 0; }
 .chat-header-row:has(#backToRecent.hidden) { display: none; }
 
+/* ── MK-04 / M-17 / M-18: a mic failure must not be silent on the calm page ──
+   The hide above was aimed at idle chatter ("Listening — speak, then tap
+   Send."), but it is the same element every failure writes to, so a blocked
+   microphone looked exactly like voice being off. id+class outspecifies the
+   bare-id hide even under !important, so ONLY the error line (bz-err, set by
+   paintVoice while the error note itself is the text on the line) comes back,
+   in red. Idle, listening, speaking and tool-progress lines stay hidden. */
+#voiceStatus.bz-err { display: block !important; color: var(--bz-status-red, #C45B5B); }
+
 /* ── The bar: one button, one box, one More ── */
 /* Owner, 2026-12-01: "the Talk to Zilla button is lost its randomness, like the Talk to
    Code Monkey button has a randomness still". BeeZilla's own button wears what an agent's
@@ -195,6 +204,7 @@
 /* The numbers under a reply (model, time, tools): there when you look, quiet otherwise. */
 .talk-ws .bz-what { opacity: 0; transition: opacity 0.15s; }
 .talk-ws .bz-what:hover { opacity: 0.85; }
+.talk-ws .bz-what.bz-live { opacity: 1; }
 /* "Copy page link" is back beside the QR code (owner, 2026-11-20: "the search, or enter
    a URL with the QR code and the copy button"). */
 

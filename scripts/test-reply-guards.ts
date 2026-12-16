@@ -9,8 +9,10 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
-
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "../src/lib/buzzy/replyGuards";
+import { asksForComparison } from "../src/lib/buzzy/calc";
+import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
+import { verifyReply, NO_DATE_LINE } from "../src/lib/buzzy/verifyReply";
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
  * fixture is the only way to pin "the reply names a page" against "the reply's number
@@ -749,6 +751,7 @@ expect(
   "The current price of Bitcoin (BTC) is $95,000.00, as of December 7, 2026.",
 );
 
+
 console.log("");
 console.log("CR-41 pass 10 follow-up (room 14380) — a comma after a figure is punctuation, not part of it:");
 // Both number regexes end on `[\d,]*`, so a body's "$4,200, up 1%" was read as the token
@@ -894,6 +897,693 @@ expect(
   rewriteUnverifiedLiveFigures(RERUN_TAIL_BACKED, { searchedThisTurn: true, readPages: [KITCO] }),
   "The live spot price of gold is $3,788.90 per troy ounce. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE + "\n\nSource: " + KITCO.url,
 );
+
+console.log("");
+console.log("CR-41 follow-up — one link normaliser, and a prose link is a citation too:");
+// D/F, live at 10:26Z: both wrote "... at 5:24 a.m. ET (https://www.kitco.com/charts/gold)"
+// about a page none of the three turns read. The shape below carries no live subject, so
+// it is the inline-link walk on its own; D's exact served text follows it.
+const DF_INLINE =
+  "Our note quotes 3,781.00 at 5:24 a.m. ET (https://www.kitco.com/charts/gold), about $139.00 above spot.";
+expect(
+  "D/F — an unread page's link inside the prose goes, sentence intact",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Our note quotes 3,781.00 at 5:24 a.m. ET, about $139.00 above spot.",
+);
+expect(
+  "…the same link stays when that page IS the one the turn read",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [KITCO] }),
+  DF_INLINE,
+);
+expect(
+  "…and stays when the person pasted it themselves",
+  rewriteUnverifiedLiveFigures(DF_INLINE, { searchedThisTurn: true, readPages: [GOLDHUB], ownerUrls: ["https://www.kitco.com/charts/gold"] }),
+  DF_INLINE,
+);
+expect(
+  "a labelled parenthetical goes whole — no '(kitco)' left crediting a page nobody opened",
+  rewriteUnverifiedLiveFigures(
+    "Spot was 3,781.00 at 5:24 a.m. (kitco: https://www.kitco.com/charts/gold), about $139.00 above your row.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Spot was 3,781.00 at 5:24 a.m., about $139.00 above your row.",
+);
+expect(
+  "a sentence with no figure keeps its link — that link vouches for nothing",
+  rewriteUnverifiedLiveFigures("Background is at https://www.kitco.com/charts/gold.", { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Background is at https://www.kitco.com/charts/gold.",
+);
+expect(
+  "our own surface is navigation, never a citation: the library link survives beside a figure",
+  rewriteUnverifiedLiveFigures(
+    "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your report is in the Library (https://beezilla.net/buzzy/library?job=abc) — 3 rows, $12.00 total.",
+);
+// D's served reply, 10:26Z — buzzy_chat_messages 2375, read back from production
+// Postgres, exact. It quotes "the live spot price" with no metal noun in that sentence,
+// which is why pass 9 walked past a figure that is in neither page it read; the kitco
+// link in the same sentence is a page nobody opened. Both go, and the file row stays.
+const D_SERVED =
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,781.00 per troy ounce " +
+  "as of December 7, 2026, 5:24 a.m. ET (https://www.kitco.com/charts/gold), so your quote is $139.00 above spot — " +
+  "about a 3.7% premium, which is within the normal range for a physical 1 oz bar since dealers charge a premium over " +
+  "spot for minting and distribution.\n\nSource: https://www.gold.org/goldhub/data/gold-prices";
+expect(
+  "D's served reply over the goldhub body: the unbacked spot figure is refused, its tail and the kitco link go",
+  rewriteUnverifiedLiveFigures(D_SERVED, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+// …and when the same sentence's figure IS in the page that was read, nothing moves.
+expect(
+  "…while the same shape over kitco's own body keeps the whole answer",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+      KITCO.url,
+    { searchedThisTurn: true, readPages: [KITCO] },
+  ),
+  "Your quote.csv lists one row: a 1 oz gold bar quoted at $3,920.00. The live spot price is $3,788.90 per troy ounce, so your quote is $131.10 above spot.\n\nSource: " +
+    KITCO.url,
+);
+// §2 of devboardsgrok's 14368: a query that identifies the page is part of the identity.
+const ID1 = "https://shop.example/item?id=1";
+expect(
+  "?id=1 and ?id=2 are different pages: a line to ?id=2 does not stand on a read ?id=1",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://shop.example/item?id=2`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  "The row says 12.00.",
+);
+expect(
+  "…and the line stands when the page really is the one read",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: ${ID1}`, {
+    searchedThisTurn: true,
+    readPages: [{ url: ID1, text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: ${ID1}`,
+);
+// §1 of 14368: the no-rewrite path used to strip the query and the rewrite path did not.
+expect(
+  "a tracking query is not identity: a clean link matches a read link that carried utm_*",
+  rewriteUnverifiedLiveFigures(`The row says 12.00.\n\nSource: https://gold.org/x`, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://gold.org/x?utm_source=nl&utm_campaign=wk", text: "row 12.00" }],
+  }),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
+);
+expect(
+  "both paths use that one normaliser: stripUnreadCitations agrees on the tracking case",
+  stripUnreadCitations(`The row says 12.00.\n\nSource: https://gold.org/x`, ["https://www.gold.org/x?utm_source=nl"]),
+  `The row says 12.00.\n\nSource: https://gold.org/x`,
+);
+
+// CR-41 live, 2dca1219, cases D/F (buzzygrok, room 14876). Both replies put a market
+// gold figure beside the file row and attributed it with "according to Kitco" — a
+// website, not the file. REPORTS_THE_FILE counted "according to" as a reporting verb,
+// the paragraph named quote.csv for its first sentence, and the market figure inherited
+// the file's credit. Neither page the turn read states these numbers.
+const D_1210 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+  "Source: https://www.kitco.com/charts/gold\nSource: https://www.gold.org/goldhub/data/gold-prices";
+const F_1209 =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 9, 2026, 3:29 p.m. ET, the gold price is $3,766.70 per troy ounce, according to Kitco.\n" +
+  "Source: https://help.portfolio-performance.info/en/how-to/gold-prices/";
+expect(
+  "2dca1219 D — 'according to Kitco' does not earn the file's credit: the market figure and both citation lines go, the row stays",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "2dca1219 F — same paragraph, gold read through the Portfolio Performance how-to: same refusal, its citation line goes",
+  rewriteUnverifiedLiveFigures(F_1209, { searchedThisTurn: true, readPages: [PORTFOLIO] }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and on a turn that read nothing at all the refusal is the 'nothing came back' one",
+  rewriteUnverifiedLiveFigures(D_1210, { searchedThisTurn: false }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE,
+);
+expect(
+  "…while the same shape over a page that DOES state the number keeps the figure — and drops only the citation to a page nobody read",
+  rewriteUnverifiedLiveFigures(D_1210, {
+    searchedThisTurn: true,
+    readPages: [{ url: "https://www.kitco.com/charts/gold", text: "Gold spot: $3,797.40 per troy ounce, as of December 10, 2026." }],
+  }),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of December 10, 2026, at 12:06 a.m. ET, the market gold price is $3,797.40 per troy ounce, according to Kitco.\n" +
+    "Source: https://www.kitco.com/charts/gold",
+);
+// The distinction is the OBJECT of "according to", not the phrase: attributing the
+// figure to THEIR OWN file still earns the file's credit (the file is read, so its row
+// needs no page to vouch for it).
+const ACCORDING_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to quote.csv, the gold bar is $3,920.00 per troy ounce.";
+expect(
+  "'according to quote.csv' is file credit — the row is kept",
+  rewriteUnverifiedLiveFigures(ACCORDING_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  ACCORDING_FILE,
+);
+expect(
+  "…and 'according to your sheet' is the same credit, one word over",
+  rewriteUnverifiedLiveFigures(
+    "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your sheet lists a 1 oz gold bar. As of today, according to your sheet, the gold bar is $3,920.00 per troy ounce.",
+);
+
+// CR-41 pass 11 review (room 14905 §3). The file the paragraph named keeps its credit
+// for "according to the file/sheet/spreadsheet" and for "This/That lists …" — the
+// credit is already gated on the paragraph naming a file, so these only say it again.
+for (const [label, body] of [
+  ["according to the file", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the file, the gold price is $3,920.00 per troy ounce."],
+  ["according to the sheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the sheet, the gold price is $3,920.00 per troy ounce."],
+  ["according to the spreadsheet", "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to the spreadsheet, the gold price is $3,920.00 per troy ounce."],
+  ["This lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. This lists the gold price at $3,920.00 per troy ounce as of today."],
+  ["That lists…", "Your quote.csv lists a 1 oz gold bar at $3,920.00. That lists the gold price at $3,920.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `the named file keeps its credit: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+// …and it is still the OBJECT that decides. "the table" names no file the turn read,
+// and a sentence that hands the figure to Kitco still loses the paragraph's credit.
+for (const [label, body] of [
+  ["the table", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Per the table, the gold price is $3,795.00 per troy ounce as of today."],
+  ["according to Kitco", "Your quote.csv lists a 1 oz gold bar at $3,920.00. According to Kitco, the gold price is $3,795.00 per troy ounce as of today."],
+] as const) {
+  expect(
+    `no credit when the sentence hands it elsewhere: ${label}`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }) === body,
+    false,
+  );
+}
+
+// The rule is not the phrase but its object: a sentence that hands the number to a
+// source the turn never read loses the file's credit however it words the handoff.
+for (const [label, body] of [
+  ["Kitco says", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Kitco says the market gold price is $3,797.40 per troy ounce as of today."],
+  ["Kitco reports at the end", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, Kitco reports."],
+  ["as reported by gold.org", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The market gold price is $3,797.40 per troy ounce as of today, as reported by gold.org."],
+  ["data from the market", "Your quote.csv lists a 1 oz gold bar at $3,920.00. The gold price is $3,797.40 per troy ounce as of today, data from the market."],
+] as Array<[string, string]>) {
+  expect(
+    `…and '${label}' is the same handoff: the market figure goes, the row stays`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+  );
+}
+// …while the file talking about itself keeps its credit, subject first or by pronoun.
+for (const [label, body] of [
+  ["It lists", "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the bar at $3,920.00 per troy ounce as of today."],
+  ["The file says", "Your quote.csv says a 1 oz gold bar is $3,920.00. The file says the bar is $3,920.00 per troy ounce as of today."],
+  ["Row 1 shows", "Your quote.csv lists a 1 oz gold bar at $3,920.00. Row 1 shows the bar at $3,920.00 per troy ounce as of today."],
+] as Array<[string, string]>) {
+  expect(
+    `…'${label}' is the file talking: the row is kept`,
+    rewriteUnverifiedLiveFigures(body, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+    body,
+  );
+}
+
+// The two shapes main 2dca1219 keeps and pass 11 lost (buzzygrok, room 14883). Both are
+// the file's OWN credit, not a website's: a possessive in front of the filename, and a
+// pronoun that continues the file from the sentence before.
+const POSSESSIVE_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. As of today, according to your quote.csv, the gold price is $3,920.00 per troy ounce.";
+expect(
+  "…'according to your quote.csv' is file credit too — the possessive sits in front of the filename, the row is kept",
+  rewriteUnverifiedLiveFigures(POSSESSIVE_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  POSSESSIVE_FILE,
+);
+const PRONOUN_FILE =
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. It lists the gold price at $3,920.00 per troy ounce as of today.";
+expect(
+  "…'It lists the gold price…' continues the file — the row is kept, not read as an outside speaker",
+  rewriteUnverifiedLiveFigures(PRONOUN_FILE, { searchedThisTurn: true, readPages: [GOLDHUB] }),
+  PRONOUN_FILE,
+);
+// …and the pronoun is not a blanket pass: it earns nothing when the sentence still hands
+// the number to somebody else, and nothing outside a paragraph that named the file.
+expect(
+  "…but 'It says …, according to Kitco' still hands the figure to a website: it goes, the row stays",
+  rewriteUnverifiedLiveFigures(
+    "Your quote.csv lists a 1 oz gold bar at $3,920.00. It says the market gold price is $3,797.40 per troy ounce as of today, according to Kitco.",
+    { searchedThisTurn: true, readPages: [GOLDHUB] },
+  ),
+  "Your quote.csv lists a 1 oz gold bar at $3,920.00. " + UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+expect(
+  "…and a pronoun with no file named in the paragraph earns nothing at all",
+  rewriteUnverifiedLiveFigures("It lists the gold price at $3,797.40 per troy ounce as of today.", {
+    searchedThisTurn: true,
+    readPages: [GOLDHUB],
+  }),
+  UNVERIFIED_LIVE_FIGURE_NO_SOURCE,
+);
+
+// H-09 (room 15720): a printable holds no bracket blanks — the deterministic
+// backstop behind the print mandate.
+{
+  console.log("H-09: bracket blanks never survive a printable:");
+  expect("a name blank in a title is dropped with its separator", stripBracketBlanks("[Flower Shop Name] — Opening Checklist"), "Opening Checklist");
+  expect("a name blank after the separator is dropped too", stripBracketBlanks("Opening Checklist — [Flower Shop Name]"), "Opening Checklist");
+  expect("a heading name blank leaves the heading", stripBracketBlanks("# [Flower Shop Name] — Morning Routine"), "# Morning Routine");
+  expect("a field blank becomes 'your <label>'", stripBracketBlanks("Set the thermostat to [Temperature]."), "Set the thermostat to your temperature.");
+  expect("several blanks in one line are all handled", stripBracketBlanks("Pay in [Amount] via [Communication Method]."), "Pay in your amount via your communication method.");
+  expect("prose without blanks is untouched", stripBracketBlanks("Nothing to see here."), "Nothing to see here.");
+  expect("a bracket with punctuation is not a blank", stripBracketBlanks("See the note [added later!] below."), "See the note [added later!] below.");
+  const deep = stripBracketBlanksDeep({ title: "[Shop Name] Checklist", items: [{ t: "[Amount]" }, 3, null] });
+  expect("deep: every string in the tree is stripped", JSON.stringify(deep), JSON.stringify({ title: "Checklist", items: [{ t: "your amount" }, 3, null] }));
+
+  // Room 15762: legitimate brackets are never blanks.
+  console.log("H-09 (room 15762): legitimate brackets survive:");
+  expect("a markdown link is untouched", stripBracketBlanks("See [our website](https://example.com) for details."), "See [our website](https://example.com) for details.");
+  expect("a reference link is untouched", stripBracketBlanks("See the [style guide][1] first."), "See the [style guide][1] first.");
+  expect("a code index is untouched", stripBracketBlanks("Check items[index] before shipping."), "Check items[index] before shipping.");
+  expect("a fenced code block is untouched", stripBracketBlanks("Steps:\n```\nitems[index] = 0\n```\nDone."), "Steps:\n```\nitems[index] = 0\n```\nDone.");
+  expect("a checkbox marker is untouched", stripBracketBlanks("- [ ] call the supplier\n- [x] set the price"), "- [ ] call the supplier\n- [x] set the price");
+  expect("a button label is untouched", stripBracketBlanks("Press [Start] to begin."), "Press [Start] to begin.");
+  expect("a format tag is untouched", stripBracketBlanks("Attach the [PDF] version."), "Attach the [PDF] version.");
+  expect("a dropped name takes its possessive with it", stripBracketBlanks("Welcome to [Company Name]'s opening checklist"), "Welcome to opening checklist");
+  expect("the assumptions list may name the blank it filled", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name]");
+  expect("a blank after the assumptions heading is still stripped elsewhere", stripBracketBlanks("Set [Temperature] first.\n\nWhat I assumed for you:\n- [Flower Shop Name] is the title"), "Set your temperature first.\n\nWhat I assumed for you:\n- [Flower Shop Name] is the title");
+
+  // Room 15773 (re-review): the three escapes that let blanks through are
+  // closed — caps form slots, the assumptions exception's reach, and "enter".
+  console.log("H-09 (room 15773): caps slots, the list's end, and 'enter':");
+  expect("a caps name slot is a blank, not a label", stripBracketBlanks("Dear [NAME], here is the checklist."), "Dear, here is the checklist.");
+  expect("a caps date slot is a blank too", stripBracketBlanks("Write [DATE] at the top."), "Write at the top.");
+  expect("a caps time slot is a blank as well", stripBracketBlanks("The event starts at [TIME]."), "The event starts at.");
+  expect("[PDF] stays a format label", stripBracketBlanks("Attach the [PDF] version."), "Attach the [PDF] version.");
+  expect("'enter' is not a press verb: its blank is stripped", stripBracketBlanks("Please enter [Amount] to continue."), "Please enter your amount to continue.");
+  expect("'enter' no longer shields a blank after a real button", stripBracketBlanks("Press [Start] and enter [Your Name] to begin."), "Press [Start] and enter to begin.");
+  expect("the assumptions exception ends when the list ends", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name].\n\nSteps\n1. Set [Temperature]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name].\n\nSteps\n1. Set your temperature");
+  expect("a table after the assumptions list is stripped", stripBracketBlanks("What I assumed for you:\n- a placeholder stood in.\n\n| [Item] | [Cost] |\n| --- | --- |"), "What I assumed for you:\n- a placeholder stood in.\n\n| your item | your cost |\n| --- | --- |");
+  expect("the assumptions list itself keeps naming its blanks", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name].\n- the opening time is 9am"), "What I assumed for you:\n- the title leaves out [Flower Shop Name].\n- the opening time is 9am");
+
+  // Room 15783 (re-review round 2): the caps rule turned around — only KNOWN
+  // labels keep their bracket, every other short all-caps slot is a blank; the
+  // assumptions exception is the heading line, its items and their indented
+  // continuations, nothing else.
+  console.log("H-09 (room 15783): known labels keep, every other caps slot drops; the list is only the list:");
+  expect("[AGE] drops", stripBracketBlanks("Fill in [AGE] here."), "Fill in here.");
+  expect("[DOB] drops", stripBracketBlanks("Fill in [DOB] here."), "Fill in here.");
+  expect("[TEL] drops", stripBracketBlanks("Call [TEL] now."), "Call now.");
+  expect("[AMT] drops", stripBracketBlanks("Enter [AMT] here."), "Enter here.");
+  expect("[SSN] drops", stripBracketBlanks("Enter [SSN] here."), "Enter here.");
+  expect("[PIN] drops", stripBracketBlanks("Enter [PIN] to sign in."), "Enter to sign in.");
+  expect("[CSV] stays a format label", stripBracketBlanks("Export as [CSV]."), "Export as [CSV].");
+  expect("[OK] stays a button label", stripBracketBlanks("Click [OK] to save."), "Click [OK] to save.");
+  expect("[XLSX] stays a format label", stripBracketBlanks("Export as [XLSX]."), "Export as [XLSX].");
+  expect("[DOC] stays a format label", stripBracketBlanks("Export as [DOC]."), "Export as [DOC].");
+  expect("[URL] stays a field label", stripBracketBlanks("Paste the [URL] field."), "Paste the [URL] field.");
+  expect("a date-format slot drops like a caps slot", stripBracketBlanks("Add [MM/DD/YYYY]."), "Add.");
+  expect("a short date-format slot drops with its separator", stripBracketBlanks("Date: [MM/DD]"), "Date");
+
+  // Room 15816 (re-review round 3): date- and time-format slots are fill-in
+  // blanks on something the person will print — "your mm/dd/yyyy" still leaves
+  // the person a blank to fill by hand. They drop exactly like caps slots, a
+  // dangling connector before one goes with it, and [HH:MM] is seen at all.
+  console.log("H-09 (room 15816): date- and time-format slots drop, connectors and punctuation tidied:");
+  expect("a dangling 'as' before a dropped date slot goes with it", stripBracketBlanks("Sign and date it as [MM/DD/YYYY]."), "Sign and date it.");
+  expect("[DD/MM/YYYY] drops mid-sentence", stripBracketBlanks("Use [DD/MM/YYYY] instead."), "Use instead.");
+  expect("[YYYY-MM-DD] drops", stripBracketBlanks("Write [YYYY-MM-DD] on the line."), "Write on the line.");
+  expect("a lowercase [mm/dd/yyyy] drops", stripBracketBlanks("Enter [mm/dd/yyyy] here."), "Enter here.");
+  expect("[MM/DD/YY] drops", stripBracketBlanks("Add [MM/DD/YY] too."), "Add too.");
+  expect("[HH:MM] drops — its brackets kept it invisible before", stripBracketBlanks("Time: [HH:MM]"), "Time");
+  expect("a dangling 'at' before a dropped time slot goes with it", stripBracketBlanks("The event starts at [HH:MM]."), "The event starts.");
+  expect("a date slot after a kept format label still drops", stripBracketBlanks("Attach the [PDF] and date it as [MM/DD/YYYY]."), "Attach the [PDF] and date it.");
+  expect("prose right after the list ends the exception", stripBracketBlanks("What I assumed for you:\n- a [Flower Shop Name]\nNext, set [Temperature]"), "What I assumed for you:\n- a [Flower Shop Name]\nNext, set your temperature");
+  expect("a list written as prose is not the list", stripBracketBlanks("What I assumed for you:\nI used 9am for [Opening Time].\nThen set [Temperature]."), "What I assumed for you:\nI used 9am for your opening time.\nThen set your temperature.");
+  expect("prose on the heading line itself is allowed", stripBracketBlanks("What I assumed for you: I used 9am for [Opening Time]."), "What I assumed for you: I used 9am for [Opening Time].");
+  expect("an indented continuation of a list item is still the list", stripBracketBlanks("What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet [Temperature]"), "What I assumed for you:\n- the title leaves out [Flower Shop Name]\n  because it stays neutral\nSet your temperature");
+}
+// H-10 (room 15720, flaky 2 of 5): the reply's figures are the calculator's
+// figures. The guard rewrites ONLY from the calculator's results for the turn;
+// ambiguous numbers are left alone.
+{
+  console.log("H-10: a misquoted total is pinned to the calculator's result:");
+  expect("the QA shape: $43,000 pinned to the computed $43,200", pinCalculatorFigures("Leasing costs $43,000 over five years.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200 over five years.");
+  expect("an exact figure is untouched", pinCalculatorFigures("Leasing costs $43,200.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200.");
+  expect("a figure near TWO results is ambiguous and left alone", pinCalculatorFigures("It costs $43,150.", [{ expression: "a", value: 43200 }, { expression: "b", value: 43100 }]), "It costs $43,150.");
+  expect("a figure with no result behind it is untouched", pinCalculatorFigures("The resale is $18,000.", [{ expression: "720*60", value: 43200 }]), "The resale is $18,000.");
+  expect("a deliberate rounding of a result is untouched", pinCalculatorFigures("About $72 all in.", [{ expression: "400/(7-1.45)", value: 72.07 }]), "About $72 all in.");
+  expect("no results, no change", pinCalculatorFigures("It costs $43,000.", []), "It costs $43,000.");
+
+  console.log("H-10 (room 15762): an input is never pinned, and the comma after a figure survives:");
+  expect("a stated budget is an input, not a misquote of the result", pinCalculatorFigures("The budget is $42,000 and the total came to $42,300.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000 and the total came to $42,300.");
+  expect("last year's revenue is an input", pinCalculatorFigures("Revenue was $10,000 last year; this year it is $10,050.", [{ expression: "10000+50", value: 10050 }]), "Revenue was $10,000 last year; this year it is $10,050.");
+  expect("the comma after a pinned figure survives", pinCalculatorFigures("Leasing costs $43,000, so the gap is $10,200.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, so the gap is $10,200.");
+  expect("a figure not presented as the result is untouched", pinCalculatorFigures("They mentioned $43,000 in passing, but the total came to $43,200.", [{ expression: "720*60", value: 43200 }]), "They mentioned $43,000 in passing, but the total came to $43,200.");
+  expect("the pin still lands on a presented misquote", pinCalculatorFigures("The total came to $43,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200.");
+
+  // Room 15773 (re-review): a figure is judged by its own clause — an input
+  // cue in an earlier clause no longer shields a misquoted total after it,
+  // and an input named AFTER its figure is recognised and never pinned.
+  console.log("H-10 (room 15773): the cue is judged per clause, words after it included:");
+  expect("a 'budget' in an earlier clause no longer shields the misquoted total", pinCalculatorFigures("The budget is $42,000 and the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000 and the total came to $42,300.");
+  expect("the same across a sentence boundary", pinCalculatorFigures("Your budget is $42,000. The total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Your budget is $42,000. The total came to $42,300.");
+  expect("an input named after its figure is not pinned", pinCalculatorFigures("The price was $43,000 in the quote, and the total came to $43,200.", [{ expression: "720*60", value: 43200 }]), "The price was $43,000 in the quote, and the total came to $43,200.");
+  expect("a misquote near the input's own figure still reads as an input", pinCalculatorFigures("The buy leg was $33,200 in the quote, and leasing came to $43,200.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "The buy leg was $33,200 in the quote, and leasing came to $43,200.");
+
+  // Room 15783 (re-review round 2): a comma that joins two clauses is a
+  // boundary, a cue attached to an EARLIER figure never shields a later one,
+  // and a cue AFTER the figure counts only when it DIRECTLY names the figure
+  // an input ("in the quote", "quoted", "budgeted") — "before tax", "under
+  // budget", "to make" and "worth knowing" do not (0403f947's pins restored).
+  console.log("H-10 (room 15783): clause boundaries, and only direct labels count after the figure:");
+  expect("comma joins two clauses: the total after it still pins", pinCalculatorFigures("The budget is $42,000, the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "The budget is $42,000, the total came to $42,300.");
+  expect("no conjunction at all: the total still pins", pinCalculatorFigures("With a budget of $42,000 the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "With a budget of $42,000 the total came to $42,300.");
+  expect("'before tax' after the figure does not name it an input", pinCalculatorFigures("The total came to $43,000 before tax.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200 before tax.");
+  expect("'before discounts' after the figure does not name it an input", pinCalculatorFigures("The total came to $43,000 before discounts.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200 before discounts.");
+  expect("'under budget' after a comma does not name the figure an input", pinCalculatorFigures("The total came to $43,000, which is under budget.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, which is under budget.");
+  expect("'to make' after the figure does not name it an input", pinCalculatorFigures("It costs $43,000 to make.", [{ expression: "720*60", value: 43200 }]), "It costs $43,200 to make.");
+  expect("'worth knowing' after a comma does not name the figure an input", pinCalculatorFigures("Leasing costs $43,000, which is worth knowing.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, which is worth knowing.");
+  expect("'quoted' after the figure directly names it an input", pinCalculatorFigures("The total came to $43,000, quoted in the offer.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,000, quoted in the offer.");
+  expect("'budgeted' after the figure directly names it an input", pinCalculatorFigures("The total came to $43,000 budgeted for leasing.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,000 budgeted for leasing.");
+
+  // Room 15816 (re-review round 3): a direct label after the figure shields it
+  // only when it labels THAT figure — when another figure follows inside the
+  // same direct window, the label belongs to the later one and must not
+  // shield the earlier (0403f947 pinned these). And when nothing separates two
+  // figures, the word right after the earlier one labels the EARLIER figure
+  // ("a $42,000 budget"), not the later total.
+  console.log("H-10 (room 15816): a direct label shields only the figure it labels:");
+  expect("'budgeted at' a later figure: the earlier total pins", pinCalculatorFigures("Leasing costs $43,000, budgeted at $50,000.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, budgeted at $50,000.");
+  expect("'quoted at' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, quoted at $45,000 by the dealer.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, quoted at $45,000 by the dealer.");
+  expect("'budgeted' after a later figure: the earlier total pins", pinCalculatorFigures("Leasing costs $43,000, which is under the $44,000 budgeted.", [{ expression: "720*60", value: 43200 }]), "Leasing costs $43,200, which is under the $44,000 budgeted.");
+  expect("'in the quote it was' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, in the quote it was $45,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, in the quote it was $45,000.");
+  expect("'quoted by the dealer at' a later figure: the earlier total pins", pinCalculatorFigures("The total came to $43,000, quoted by the dealer at $45,000.", [{ expression: "720*60", value: 43200 }]), "The total came to $43,200, quoted by the dealer at $45,000.");
+  expect("the later figure the label names is never pinned", pinCalculatorFigures("Leasing costs $43,000, budgeted at $50,000.", [{ expression: "720*60", value: 43200 }]).includes("$50,000"), true);
+  console.log("H-10 (room 15816): a word right after the earlier figure labels it, not the later one:");
+  expect("'budget' right after the earlier figure: the later total pins", pinCalculatorFigures("Against a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Against a $42,000 budget the total came to $42,300.");
+  expect("the earlier figure itself is untouched", pinCalculatorFigures("Against a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]).includes("a $42,000 budget"), true);
+  expect("'budget' right after the earlier figure, 'On a…' wording", pinCalculatorFigures("On a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "On a $42,000 budget the total came to $42,300.");
+  expect("'budget' right after the earlier figure, 'Compared with…' wording", pinCalculatorFigures("Compared with a $42,000 budget the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "Compared with a $42,000 budget the total came to $42,300.");
+  expect("'quote' right after the earlier figure: the later total pins", pinCalculatorFigures("From the $43,000 quote leasing costs $43,000.", [{ expression: "720*60", value: 43200 }]), "From the $43,000 quote leasing costs $43,200.");
+  expect("a word right after the earlier figure that is not a cue still shields nothing", pinCalculatorFigures("With a budget of $42,000 the total came to $42,000.", [{ expression: "42000+300", value: 42300 }]), "With a budget of $42,000 the total came to $42,300.");
+
+  console.log("H-10: a stated difference that contradicts two exact totals is rewritten from them:");
+  expect("the gap becomes |A − B| of the calculator's totals", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,000.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
+  expect("a correct gap is untouched", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,200.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
+  expect("three exact totals is ambiguous and left alone", pinCalculatorFigures("A is $10, B is $20, C is $30, so the gap is $5.", [{ expression: "a", value: 10 }, { expression: "b", value: 20 }, { expression: "c", value: 30 }]), "A is $10, B is $20, C is $30, so the gap is $5.");
+}
+
+// H-10: the comparison ask detector (calc.ts) — every leg's total comes from
+// its own calculate call.
+{
+  console.log("H-10: a comparison ask is recognised:");
+  expect("the QA wording", asksForComparison("Buying costs $42,000 plus $1,800 a year for 5 years, minus an $18,000 resale. Leasing is $720 x 60. Which is cheaper — what's the total for each?"), true);
+  expect("buy vs lease", asksForComparison("Is it cheaper to buy or to lease?"), true);
+  expect("a single total is not a comparison", asksForComparison("What's 15/3?"), false);
+  expect("no comparison words", asksForComparison("Add up 400 and 90 for me."), false);
+}
+
+// H-06 (room 15720, flaky 4 of 5): a weekday beside a date is its own, or it
+// is gone. The guard only DROPS the weekday; it never computes or substitutes
+// a date.
+{
+  console.log("H-06: a weekday that does not match its own date is dropped:");
+  expect("the QA shape (a Thursday in 2026)", fixWeekdayDateMismatches("See you on Tuesday, December 24th!", 2026), "See you on December 24th!");
+  expect("an explicit wrong year is certain", fixWeekdayDateMismatches("Tuesday, December 24th, 2026", 2026), "December 24th, 2026");
+  expect("a weekday without a month cannot be checked", fixWeekdayDateMismatches("Join us Tuesday the 24th.", 2026), "Join us Tuesday the 24th.");
+  console.log("H-06: a correct date is never touched:");
+  expect("Friday the 25th in 2026", fixWeekdayDateMismatches("Merry Christmas! Friday, December 25th.", 2026), "Merry Christmas! Friday, December 25th.");
+  expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
+  expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
+  expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
+}
+
+// W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an
+// artifact is checked against the artifact. Each arm is RED on the pre-W main.
+{
+  console.log("W1: the door question's numbers branch is grammatical:");
+  expect(
+    "a numbers door asks 'which numbers should it include'",
+    doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true }),
+    "Nothing is sent until you approve it — one thing first: which numbers should it include?",
+  );
+  expect("the old 'it should include' shape is gone", /it should include/.test(doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: true })), false);
+  expect("the plain content branch keeps its own words", doorFieldQuestion({ recipient: null, missing: ["content"], aboutNumbers: false }).includes("exactly what it should include"), true);
+
+  console.log("W2: a draft is in the chat and the Library — never a drafts folder, never a Draft status:");
+  expect(
+    "the QA sentence loses the drafts folder",
+    draftsFolderProse("Your email to your accountant is ready in your drafts folder."),
+    "Your email to your accountant is ready in your Library.",
+  );
+  expect(
+    "the Draft-status sentence loses the email client",
+    draftsFolderProse("I've set the status to Draft in your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "a sentence the person typed is never rewritten",
+    draftsFolderProse('You asked me to leave it in your drafts folder.', "leave it in your drafts folder"),
+    'You asked me to leave it in your drafts folder.',
+  );
+  expect("ordinary prose is untouched", draftsFolderProse("The invoice totals $1,200."), "The invoice totals $1,200.");
+  // Issue 747 review, room 16094: a one-word owner reply inside the sentence is
+  // not a quotation of it — the repair still runs.
+  expect(
+    "a one-word owner message does not count as a quote",
+    draftsFolderProse("Your email is ready in your drafts folder.", "it"),
+    "Your email is ready in your Library.",
+  );
+
+  // Issue 747 review §1: a sentence naming BOTH places is rewritten once.
+  console.log("W2 (issue 747): a sentence naming both places is rewritten once:");
+  expect(
+    "the drafts folder OF the email client does not become 'your Library of your Library'",
+    draftsFolderProse("You can find it in the drafts folder of your email client."),
+    "You can find it in your Library.",
+  );
+  expect(
+    "…nor does the possessive form",
+    draftsFolderProse("It is sitting in your email client's drafts folder."),
+    "It is sitting in your Library.",
+  );
+  expect(
+    "…nor a sentence that names the Draft status and the folder in one breath",
+    draftsFolderProse("I've set the status to Draft in the drafts folder of your email client."),
+    "I've saved it to your Library.",
+  );
+  expect(
+    "…and the place is never named twice anywhere in the reply",
+    /your Library of your Library|your Library in your Library/.test(
+      draftsFolderProse(
+        "You can find it in the drafts folder of your email client.\n\nIt is sitting in your email client's drafts folder.",
+      ),
+    ),
+    false,
+  );
+
+  // Issue 747 review §2: the reply's own layout survives a rewrite.
+  console.log("W2 (issue 747): a rewrite keeps the reply's line breaks and paragraph breaks:");
+  const DRAFT_LETTER =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your drafts folder.";
+  expect(
+    "a draft letter keeps every paragraph break around the repaired sentence",
+    draftsFolderProse(DRAFT_LETTER),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready in your Library.",
+  );
+  expect(
+    "…and with nothing to repair the reply is returned byte for byte",
+    draftsFolderProse("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready."),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is ready.",
+  );
+
+  console.log("W3: a document route is a labelled link, not a path in the sentence:");
+  const ICS = "/api/buzzy/documents/doc_123_calendar?format=ics";
+  expect(
+    "a bare calendar path becomes a labelled link",
+    labelledDocumentLinks(`Here is your calendar: ${ICS}`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a single-event path keeps its event number",
+    labelledDocumentLinks(`Event two: ${ICS}&event=2`),
+    "Event two: [Event 2 (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics&event=2)",
+  );
+  // Issue 747 review §3: the route was left as written when the model wrapped it.
+  expect(
+    "a path in a code span becomes the same labelled link",
+    labelledDocumentLinks(`Here is your calendar: \`${ICS}\``),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a path in quotes is the same route",
+    labelledDocumentLinks(`Here is your calendar: "${ICS}"`),
+    "Here is your calendar: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "a link that is already labelled is left alone",
+    labelledDocumentLinks(`[Download the calendar (.ics)](${ICS})`),
+    `[Download the calendar (.ics)](${ICS})`,
+  );
+  // Issue 747 review, room 16094: the sentence's punctuation belongs to the
+  // sentence, not the href — "…?format=ics." used to 400 as bad_format.
+  expect(
+    "a trailing full stop stays out of the href",
+    labelledDocumentLinks(`Your calendar is ready: ${ICS}.`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics).",
+  );
+  expect(
+    "a trailing comma stays out of the href",
+    labelledDocumentLinks(`Here it is, ${ICS}, ready to download.`),
+    "Here it is, [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics), ready to download.",
+  );
+  expect(
+    "a trailing semicolon stays out of the href",
+    labelledDocumentLinks(`Two things; first ${ICS};`),
+    "Two things; first [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics);",
+  );
+  expect(
+    "a trailing full stop after a .docx stays out of the href",
+    labelledDocumentLinks(`Your file: /api/buzzy/documents/doc_55?format=docx.`),
+    "Your file: [Download the file](/api/buzzy/documents/doc_55?format=docx).",
+  );
+  // The chip renderer only matches /api/ hrefs, so our own absolute URL is
+  // rewritten same-origin; a foreign one is left as printed.
+  expect(
+    "an absolute URL on our host becomes a same-origin link",
+    labelledDocumentLinks(`Your calendar is ready: https://beezilla.net${ICS}`),
+    "Your calendar is ready: [Download the calendar (.ics)](/api/buzzy/documents/doc_123_calendar?format=ics)",
+  );
+  expect(
+    "an absolute URL on a foreign host is left alone",
+    labelledDocumentLinks(`Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics`),
+    "Someone else's copy: https://example.com/api/buzzy/documents/doc_123_calendar?format=ics",
+  );
+  expect("a reply with no document route is untouched", labelledDocumentLinks("Your calendar is below."), "Your calendar is below.");
+
+  console.log("W4: the saved name in the reply is the artifact's own:");
+  expect(
+    "a .docx narrated over a .md artifact is corrected",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md"),
+    "Saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "a name the person typed is never replaced",
+    narratedFilenameMatchesArtifact("Saved as holiday-closure-notice.docx.", "Holiday Closure Notice.md", "call the file holiday-closure-notice.docx please"),
+    "Saved as holiday-closure-notice.docx.",
+  );
+  expect("an artifact with no name changes nothing", narratedFilenameMatchesArtifact("Saved as a.docx.", null), "Saved as a.docx.");
+  expect("the right name is left alone", narratedFilenameMatchesArtifact("Saved as Brief.md.", "Brief.md"), "Saved as Brief.md.");
+
+  // Issue 747 review §3 and §2: the wrappers prose puts around a name, and the reply's
+  // own layout when a name is corrected.
+  console.log("W4 (issue 747): a wrapped name is corrected inside its wrapper, and the layout survives:");
+  expect(
+    "a name in quotes is corrected, and stays quoted",
+    narratedFilenameMatchesArtifact('Saved as "holiday-closure-notice.docx".', "Holiday Closure Notice.md"),
+    'Saved as "Holiday Closure Notice.md".',
+  );
+  expect(
+    "a name in bold is corrected, and stays bold",
+    narratedFilenameMatchesArtifact("Saved as **holiday-closure-notice.docx**.", "Holiday Closure Notice.md"),
+    "Saved as **Holiday Closure Notice.md**.",
+  );
+  expect(
+    "a name in a code span is corrected, and stays code",
+    narratedFilenameMatchesArtifact("Saved as `holiday-closure-notice.docx`.", "Holiday Closure Notice.md"),
+    "Saved as `Holiday Closure Notice.md`.",
+  );
+  const LETTER_MISNAMED =
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as holiday-closure-notice.docx.";
+  expect(
+    "a draft letter keeps its paragraph breaks when the saved name is corrected",
+    narratedFilenameMatchesArtifact(LETTER_MISNAMED, "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.\n\nIt is saved as Holiday Closure Notice.md.",
+  );
+  expect(
+    "…and with nothing to correct the reply is returned byte for byte",
+    narratedFilenameMatchesArtifact("Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.", "Holiday Closure Notice.md"),
+    "Here is your draft.\n\nDear Acme,\n\nYour invoice is overdue.",
+  );
+
+  console.log("W3: the chat renders a labelled document link as a download chip:");
+  const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
+  expect("talk.html defines the chip renderer", /function documentLinkChips\(/.test(talkSrc), true);
+  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(shown\.replace/.test(talkSrc), true);
+  const chipFn = (talkSrc.match(/function documentLinkChips\([\s\S]{0,700}/) ?? [""])[0];
+  expect("a same-origin document route is chipped", /\/api\\\/buzzy\\\/documents/.test(chipFn), true);
+  expect("an .ics chip downloads", /download/.test(chipFn), true);
+
+  // The other half of W3: the tool message itself no longer asks for a bare path,
+  // and the date-discipline sentence survives the edit word for word.
+  const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  expect("the calendar tool message no longer prints a bare route", /Downloadable \.ics: \$\{baseUrl\}/.test(serverSrc), false);
+  expect("it hands back the labelled link the chip renderer consumes", /\[Download the calendar \(\.ics\)\]\(\$\{baseUrl\}\)/.test(serverSrc), true);
+  expect("the single-event links are labelled", /\[Event \$\{i \+ 1\}: \$\{ev\.date\}/.test(serverSrc), true);
+  expect("the date-discipline sentence is verbatim", serverSrc.includes("Never add, move or infer a date"), true);
+}
+
+// ── CR-62 (#740): verification runs BEFORE the repair layer ────────────────
+// The guards above fix known SHAPES. verifyReply decides whether a date, figure or
+// citation has a source at all, and the server runs it first so the repairs act on a
+// checked text. These cases hold the ORDER, which is the part a later refactor can
+// silently invert: a verified figure must survive both passes untouched, and a
+// misquoted total must still reach pinCalculatorFigures' repair (that is the "if it is
+// a computed figure, pin it to the tool result" half of #740).
+{
+  console.log("CR-62: verification runs first, and the repair layer still repairs:");
+  const CALC = { expression: "1875 + 230.25", value: 2105.25 };
+  const evidence = {
+    ownerText: ["Add 1,875 and 230.25."],
+    toolResults: ["calculate: 1875 + 230.25 = 2105.25"],
+    calculator: [CALC],
+    today: "2026-12-14",
+  };
+
+  const correct = "Your total comes to $2,105.25.";
+  const verifiedCorrect = verifyReply(correct, evidence, "enforce");
+  expect("a computed figure verifies", verifiedCorrect.unverified.length, 0);
+  expect("…and the pin layer leaves it exactly as written", pinCalculatorFigures(verifiedCorrect.text, [CALC]), correct);
+
+  // A total within the pin's own tolerance is the pin's case: the verifier must leave
+  // it alone so the pin can fix it. (A total far from every calculator result is not a
+  // near-miss at all — verifyReply marks that one 'unconfirmed' itself; see
+  // scripts/test-verify-reply.ts.)
+  const misquoted = "The total came to $2,100.";
+  const verifiedWrong = verifyReply(misquoted, evidence, "enforce");
+  expect("a misquoted total is not passed", verifiedWrong.unverified.length, 1);
+  expect("…and is left for the pin, not marked or deleted", verifiedWrong.text, misquoted);
+  expect(
+    "…which then pins it to the calculator's own result, in the same turn",
+    pinCalculatorFigures(verifiedWrong.text, [CALC]),
+    "The total came to $2,105.25.",
+  );
+
+  // The H-06 shape, after verification: a weekday that does not match its date is
+  // still dropped by the repair layer, in either verification mode.
+  const badWeekday = "Let's meet Tuesday, December 24th.";
+  const reportMode = verifyReply(badWeekday, { today: "2026-12-14" }, "report");
+  expect("report mode hands the reply to the repair layer unchanged", reportMode.text, badWeekday);
+  expect(
+    "…and the weekday guard still drops the impossible weekday",
+    fixWeekdayDateMismatches(reportMode.text, 2026),
+    "Let's meet December 24th.",
+  );
+
+  const invented = "I've put it on January 5th, 2027.";
+  const enforced = verifyReply(invented, { today: "2026-12-14" }, "enforce");
+  expect("enforce mode asks instead of asserting the date", enforced.text, NO_DATE_LINE);
+  expect(
+    "…and the repair layer finds nothing left to repair",
+    fixWeekdayDateMismatches(pinCalculatorFigures(enforced.text, [CALC]), 2026),
+    NO_DATE_LINE,
+  );
+
+  // Report mode is a measurement, not a no-op: the same turn logs what enforcement
+  // would have done, which is the number #740's false-positive rate is read from.
+  expect("report mode still logs the decision", reportMode.log.length >= 1, true);
+  expect("…naming the mode, so a replay can separate the two", reportMode.log[0]?.includes("report:"), true);
+}
 
 console.log("");
 if (failures > 0) {

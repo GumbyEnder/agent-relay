@@ -6,12 +6,11 @@
  * BYOK clients never call this — their own key is their business.
  */
 import { defineEventHandler } from "h3";
-import { handleCapabilityToken } from "./capability-token.server";
-
-const gateway = (process.env.BZ_MUSIC_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
+import { handleCapabilityToken, musicTarget } from "./capability-token.server";
 
 export default defineEventHandler((event) => {
-  if (!gateway) {
+  const target = musicTarget();
+  if (!target) {
     return new Response(
       JSON.stringify({
         ok: false,
@@ -21,5 +20,5 @@ export default defineEventHandler((event) => {
       { status: 503, headers: { "content-type": "application/json" } },
     );
   }
-  return handleCapabilityToken(event.req as Request, "music", () => ({ url: `${gateway}/music` }), "music");
+  return handleCapabilityToken(event.req as Request, "music", () => target, "music");
 });

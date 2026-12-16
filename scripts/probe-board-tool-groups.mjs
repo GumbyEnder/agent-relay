@@ -156,8 +156,9 @@ const rail = () => page.evaluate(() => [...document.querySelectorAll(".wb-toolba
   return { g: b.getAttribute("data-group"), key: (b.querySelector(".wb-key") || {}).textContent, popup: b.getAttribute("aria-haspopup"), top: r.top, bottom: r.bottom, left: Math.round(r.left), w: r.width };
 }));
 let r0 = await rail();
-check("seven group buttons: Select, Move the board, Text, Agent, Draw, Video, Attach", r0.map((b) => b.g).join() === "select,hand,text,agent,draw,video,upload", r0.map((b) => b.g).join());
-check("their letters are V, H, N, A, D, F, U", r0.map((b) => b.key).join() === "V,H,N,A,D,F,U", r0.map((b) => b.key).join());
+// Chat and writing comes third, on C (owner, 2026-12-07: "just under that as chat … just have it with C").
+check("seven group buttons: Select, Move the board, Chat and writing, Agent, Draw, Video, Attach", r0.map((b) => b.g).join() === "select,hand,chat,agent,draw,video,upload", r0.map((b) => b.g).join());
+check("their letters are V, H, C, A, D, F, U", r0.map((b) => b.key).join() === "V,H,C,A,D,F,U", r0.map((b) => b.key).join());
 check("each group with more tools says so (a menu); Attach opens its card", r0.every((b) => b.popup === (b.g === "upload" ? "dialog" : "menu")), r0.map((b) => b.popup).join());
 for (const [w, h] of [[1280, 620], [1366, 768], [1920, 1080], [1280, 470]]) {
   await page.setViewportSize({ width: w, height: h });
@@ -183,12 +184,12 @@ console.log("\nB. Each group's options");
 const EXPECT = {
   select: ["Select", "Rectangle area", "Ellipse area", "Lasso area"],
   hand: ["Hand", "Zoom", "Fit everything"],
-  text: ["Note", "Text", "Heading"],
+  chat: ["Chat", "Note", "Text", "Heading"],
   agent: ["Core identity", "Who it serves", "Skill", "Browser skill", "API skill", "End result"],
   draw: ["Pen", "Marker", "Eraser", "Line", "Arrow", "Rectangle", "Ellipse", "Words on the drawing"],
-  video: ["Make a video", "Animate a picture", "Add a video file"],
+  video: ["Make a video", "Animate", "Add a video file"],
 };
-const NAME = { select: "Select", hand: "Move the board", text: "Text", agent: "Agent", draw: "Draw", video: "Video" };
+const NAME = { select: "Select", hand: "Move the board", chat: "Chat and writing", agent: "Agent", draw: "Draw", video: "Video" };
 for (const g of Object.keys(EXPECT)) {
   await page.locator(`.wb-tool[data-group="${g}"]`).click();
   await page.waitForTimeout(200);
@@ -219,7 +220,7 @@ for (const g of Object.keys(EXPECT)) {
     await page.waitForTimeout(150);
     const xb = await page.locator(".wb-fly-x").boundingBox().catch(() => null);
     check("  its X closes it", !(await flyOpen()), JSON.stringify(xb));
-  } else if (g === "text") {
+  } else if (g === "chat") {
     await page.locator(`.wb-tool[data-group="${g}"]`).click();
     await page.waitForTimeout(150);
     check("  pressing the group's button again closes it", !(await flyOpen()));
@@ -256,7 +257,7 @@ await page.waitForTimeout(120);
 check("B, the browser skill (under Agent), without opening the options", /Browser skill \(B\)/.test(await railLabel("agent")) && !(await flyOpen()), await railLabel("agent"));
 await onBoard().press("t");
 await page.waitForTimeout(120);
-check("T, text (under Text)", /Text \(T\)/.test(await railLabel("text")), await railLabel("text"));
+check("T, text (under Chat and writing)", /Text \(T\)/.test(await railLabel("chat")), await railLabel("chat"));
 await onBoard().press("f");
 await page.waitForTimeout(150);
 check("F opens the Video options", (await flyOpen()) && (await page.locator(".wb-fly").getAttribute("aria-label")) === "Video tools");
@@ -540,7 +541,7 @@ await page.setViewportSize({ width: 1280, height: 620 });
 await page.waitForTimeout(400);
 await page.evaluate(() => window.BeeZillaWhiteboard.current().fit());
 await page.waitForTimeout(500);
-await pick("text", "text");
+await pick("chat", "text");
 let spot = await emptySpot();
 await page.mouse.click(spot[0], spot[1]);
 await page.waitForTimeout(250);
