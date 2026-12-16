@@ -13,8 +13,106 @@
   --cm-soft: color-mix(in srgb, var(--bz-accent) 12%, #101010) !important;
 }
 :root[data-theme="light"] { color-scheme: light; }
-html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto; }
+/* Scroll bars stay dark, quiet and visible (2026-11-30). Chrome, Brave, Edge and Safari draw a
+   scrollbar-color thumb as a rounded pill, so they get a square thumb through their own scroll-bar
+   parts instead (2026-12-16). Those parts are ignored on any element that sets scrollbar-color, so
+   scrollbar-color is set only where they do not exist (Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto; }
+}
+@supports selector(::-webkit-scrollbar) {
+  @media not all and (forced-colors: active) {
+    ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #6e6e76; border: 3px solid transparent; background-clip: padding-box; }
+    ::-webkit-scrollbar-thumb:hover { background-color: #8a8a92; }
+    ::-webkit-scrollbar-corner { background: transparent; }
+  }
+}
 @media (forced-colors: active) { html, body, body * { scrollbar-color: auto; } }
+
+/* Nothing in BeeZilla has rounded corners (owner, 2026-12-16: "Make sure nothing has rounded edges
+   in the whole UI from end to end"). This one rule outranks every border-radius a page or script
+   sets, so the old values left in the pages are inert. Pictures and board drawings are not boxes:
+   board shapes, brushes and Memory's branch shapes are drawn on canvas or in SVG and keep theirs. */
+*, *::before, *::after { border-radius: 0 !important; }
+/* The browser's own parts of a control, which "*" does not reach. One pseudo-element per rule: a
+   browser drops a whole rule when it does not know one of its selectors. */
+::file-selector-button { border-radius: 0 !important; }
+::-webkit-scrollbar-thumb { border-radius: 0 !important; }
+::-webkit-color-swatch { border-radius: 0 !important; }
+::-moz-color-swatch { border-radius: 0 !important; }
+::-webkit-media-controls-enclosure { border-radius: 0 !important; }
+::-webkit-media-controls-panel { border-radius: 0 !important; }
+::-webkit-media-controls-timeline { border-radius: 0 !important; }
+/* The browser's own keyboard focus ring has round corners: keep its colour, square its corners.
+   Zero specificity, so any focus style a page sets still wins. */
+:where(:focus-visible) { outline-style: solid; outline-width: 2px; }
+
+/* Tick boxes and choice dots: the browser draws a rounded box and a circle, so draw them here. A tick
+   box is a square; a choice dot is a small hexagon, so "pick one" still looks unlike "tick any".
+   data-bz-native keeps the browser's own drawing for a control that needs it. */
+input:is([type="checkbox"], [type="radio"]):not([data-bz-native]) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  box-sizing: border-box !important;
+  inline-size: 16px !important; block-size: 16px !important;
+  min-inline-size: 16px !important; min-block-size: 16px !important;
+  max-inline-size: 16px !important; max-block-size: 16px !important;
+  padding: 0 !important;
+  border: 1.5px solid #8a8a8a !important;
+  background: #121212 !important;
+  color: var(--bz-accent-ink);
+}
+/* Where the box sits stays the page's call (zero specificity); display is never set, so a hidden
+   tick box stays hidden. */
+:where(input:is([type="checkbox"], [type="radio"]):not([data-bz-native])) {
+  position: relative; vertical-align: -.2em; flex: 0 0 auto; cursor: pointer;
+}
+input[type="checkbox"]:not([data-bz-native])::before {
+  content: "";
+  position: absolute; inset: 0; margin: auto;
+  inline-size: 10px; block-size: 10px;
+  background: currentColor;
+  clip-path: polygon(0 55%, 14% 41%, 38% 64%, 86% 12%, 100% 26%, 38% 92%);
+  transform: scale(0);
+}
+input[type="checkbox"]:not([data-bz-native]):checked { background: var(--bz-accent) !important; border-color: var(--bz-accent) !important; }
+input[type="checkbox"]:not([data-bz-native]):checked::before { transform: scale(1); }
+input[type="checkbox"]:not([data-bz-native]):focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+/* The hexagon's outline is its background showing round an inset fill (a border would be cut off
+   the slants); a focused dot turns its outline white, since a clip hides any outer ring. */
+input[type="radio"]:not([data-bz-native]) {
+  clip-path: polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%) !important;
+  border: 0 !important;
+  background: #8a8a8a !important;
+}
+input[type="radio"]:not([data-bz-native])::before {
+  content: ""; position: absolute; inset: 1.5px; clip-path: inherit; background: #121212;
+}
+input[type="radio"]:not([data-bz-native])::after {
+  content: ""; position: absolute; inset: 4px; clip-path: inherit; background: var(--bz-accent); transform: scale(0);
+}
+input[type="radio"]:not([data-bz-native]):checked { background: var(--bz-accent) !important; }
+input[type="radio"]:not([data-bz-native]):checked::after { transform: scale(1); }
+input[type="radio"]:not([data-bz-native]):focus-visible { outline: none; background: #fff !important; }
+/* The dot's own edge can blend into a light panel, so the option it sits in shows the focus too. */
+:where(label):has(> input[type="radio"]:not([data-bz-native]):focus-visible) { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+input:is([type="checkbox"], [type="radio"]):not([data-bz-native]):disabled { opacity: .45; cursor: default; }
+/* High-contrast (forced colours) mode repaints backgrounds, which is how these are drawn: hand the
+   controls back to the browser there. */
+@media (forced-colors: active) {
+  input:is([type="checkbox"], [type="radio"], [type="range"]):not([data-bz-native]) { appearance: auto !important; -webkit-appearance: auto !important; clip-path: none !important; }
+}
+
+/* Sliders: a square knob on a square-ended bar, in the page's accent. */
+input[type="range"]:not([data-bz-native]) { -webkit-appearance: none; appearance: none; background: transparent; block-size: 18px; cursor: pointer; }
+input[type="range"]:not([data-bz-native])::-webkit-slider-runnable-track { block-size: 4px; background: color-mix(in srgb, currentColor 35%, transparent); }
+input[type="range"]:not([data-bz-native])::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: 10px; block-size: 18px; margin-block-start: -7px; border: 0; background: var(--bz-accent); }
+input[type="range"]:not([data-bz-native])::-moz-range-track { block-size: 4px; background: color-mix(in srgb, currentColor 35%, transparent); }
+input[type="range"]:not([data-bz-native])::-moz-range-progress { block-size: 4px; background: var(--bz-accent); }
+input[type="range"]:not([data-bz-native])::-moz-range-thumb { inline-size: 10px; block-size: 18px; border: 0; background: var(--bz-accent); }
+input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+
 /* Buttons and explicit button-like links; document links and canvas shapes remain untouched. */
 :where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
   a[class*="btn"], a[class*="button"], a[class*="chip"], select) {
@@ -22,6 +120,22 @@ html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto
   --bz-control-padding: .6em;
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
   border-radius: 0 !important;
+}
+/* Search boxes take the same elongated hexagon (owner, 2026-12-16: "make it so that the search box
+   is the same shape as one of those buttons with the square edges"). A clip cuts a CSS border off
+   the slants, so shapes.js draws their outline (outlineField). The header search is as tall as the
+   Talk button above it, so it takes that button's 14px points. */
+:where(.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]) {
+  --bz-tip: .7em;
+  clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+}
+.bz-search { --bz-tip: 14px; }
+@media (max-width: 640px) { .bz-search { --bz-tip: 12px; } }
+/* High-contrast mode drops the drawn outline, and the boxes hide the browser's focus ring: there they
+   stay plain boxes with their border and a system-colour focus ring. */
+@media (forced-colors: active) {
+  :where(.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]) { clip-path: none !important; }
+  :where(.bz-search:focus-within, #fwSearchInput:focus-visible, #aoQ:focus-visible, #rwSearch:focus-visible, [data-bz-shaped-field]:focus-within) { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
 /* A regular hexagon is as wide as the box is tall times sqrt(3)/2 (owner, 2026-12-08: "some of your
    hexagons are wider than they are tall"). The old 100%/25% points were regular only in a box 1.155x
