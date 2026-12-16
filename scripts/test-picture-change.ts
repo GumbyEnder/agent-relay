@@ -145,8 +145,8 @@ const sec = boardArtifactsSection([
   { id: 90, kind: "model", label: "bee.glb" },
 ]);
 expect("newest last, named by kind", /- a picture “Garden” \(id 12\)\n- a video “NYC helicopter clip” \(id 8562\)\n- a 3D model “bee\.glb” \(id 90\)/.test(sec), true);
-expect("\"the video\" resolves to the newest video", /The person can mean any of these/.test(sec) && /\"The video\" means the newest video/.test(sec), true);
-expect("the video honesty rule is baked in", /You cannot watch a video/.test(sec) && /\"Grab a frame\"/.test(sec), true);
+expect("\"the video\" resolves to the newest video", /The person can mean any of these/.test(sec) && /"The video" means the newest video/.test(sec), true);
+expect("the video honesty rule is baked in", /You cannot watch a video/.test(sec) && /"Grab a frame"/.test(sec), true);
 expect("nothing on the board, no section", boardArtifactsSection([]), "");
 
 console.log("what a stored row is, shortly:");
