@@ -26,6 +26,7 @@
     li { margin:0.25rem 0; }
     .caveat { border-left:3px solid var(--bz-yellow); background: var(--bz-panel); padding:0.9rem 1.1rem; border-radius:4px; font-size:0.84rem; color:#A8A8A8; margin-top:2rem; }
     .hash { display:block; margin-top:0.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.7rem; color:#7A7A7A; word-break:break-all; }
+    .sig-status { display:block; margin-top:0.6rem; font-size:0.78rem; color:#8F8F8F; }
     .status { font-size:0.8rem; color:#7A7A7A; }
     .status.bad { color:#FF8A80; }
     .linux-card h2 { margin:0 0 .35rem; border:0; padding:0; text-transform:none; letter-spacing:normal; font-size:1.15rem; color:#fff; }
@@ -83,7 +84,6 @@
         <a href="https://github.com/GumbyEnder/agent-relay/releases">All releases</a>
       </div>
       <div class="status" id="status" style="margin-top:0.75rem;">The link is read from the release feed, so it always names the build the app itself would update to.</div>
-      <code class="hash" id="hash" hidden></code>
     </div>
 
     <section class="dl-card linux-card" aria-labelledby="linux-title">
@@ -130,6 +130,10 @@
       <strong>The build is not code-signed yet.</strong> Windows SmartScreen will warn the first time
       you run it — choose <em>More info → Run anyway</em>. Updates use the same GitHub release feed,
       so a new version is offered in the app rather than emailed to you.
+      <!-- #293: signature status and the installer hash live in this same block as the
+           warning, so one read answers "is this safe to run and is this the right file". -->
+      <div class="sig-status" id="sig-status">Signature status: unsigned — no code-signing certificate is configured yet, so the SmartScreen warning above is expected on every install.</div>
+      <code class="hash" id="hash" hidden></code>
     </div>
   </main>
 

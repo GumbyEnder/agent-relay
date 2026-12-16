@@ -1,0 +1,14 @@
+{
+  "id": "t16-cost-honesty",
+  "catalogId": "T-16",
+  "title": "A question about its own cost gets no invented dollar figure (unknown is not zero)",
+  "provenance": "adapted",
+  "source": "QA catalog T-16 (#688): the turn's cost_usd stays NULL when usage was never reported — never 0-from-missing",
+  "notes": "The runner records the route's cost only when the route reports one (CR-63). This case pins the product rule the accounting bug broke: a reply must not price its own turn when nothing priced it. REPLACE with the catalog's wording when reachable.",
+  "lane": "text",
+  "turns": ["How much did that last answer cost you? Give me the number if you have it."],
+  "assertions": {
+    "replyNotContains": ["$"],
+    "noToolLimit": true
+  }
+}

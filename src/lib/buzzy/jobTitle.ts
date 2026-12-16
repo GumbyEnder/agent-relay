@@ -27,6 +27,16 @@ export type ChatTurn = { role: string; content: string };
  */
 const FILLER = /^(hi|hello|hey|yes|yeah|yep|no|nope|ok|okay|sure|thanks|thank you|cheers|great|fine|correct|right|exactly|sounds good|got it|do it|go ahead|continue|next|please do)[.!\s]*$/i;
 
+/**
+ * A line the app wrote about the turn, not the person speaking. Clients open a
+ * conversation with a preamble ("Context: the user came from the 3D Models
+ * expert page…"); it is a `user` row in the stored history, and it is four
+ * words long, so without this it would be the first "goal" and the folder would
+ * be named after the page the person arrived from. server.ts already treats
+ * this exact prefix as machine framing (`cameFromExpert`).
+ */
+const APP_PREAMBLE = /^context:\s*the user came from\b/i;
+
 function clean(value: unknown): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 }
@@ -35,6 +45,7 @@ function clean(value: unknown): string {
 export function isGoalStatement(text: string): boolean {
   const said = clean(text);
   if (!said) return false;
+  if (APP_PREAMBLE.test(said)) return false;
   if (FILLER.test(said)) return false;
   const words = said.split(" ").filter(Boolean);
   return words.length >= 3 || said.length >= 24;

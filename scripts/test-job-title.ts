@@ -18,7 +18,8 @@
  *   4. a title is never empty, whatever the turn carried;
  *   5. an existing item's title is never rewritten by a follow-up turn, and a
  *      rendered document's own title still wins;
- *   6. a greeting is not a goal, and "skipped" is not a title.
+ *   6. a greeting is not a goal, the app's own context line is not a goal, and
+ *      "skipped" is not a title.
  *
  *   npx tsx scripts/test-job-title.ts
  */
@@ -118,6 +119,19 @@ function main() {
   ]);
   check("the opening goal skips a greeting", afterGreeting === "I need a quote letter for my landlord", afterGreeting);
   check("only owner turns count as the goal", openingGoal([{ role: "assistant", content: Q2 }]) === "");
+  // The app's own preamble is a `user` row in the stored history (server.ts's
+  // `cameFromExpert` reads the same prefix). It must not become the folder name.
+  const afterPreamble = openingGoal([
+    { role: "user", content: "Context: the user came from the 3D Models expert page" },
+    { role: "user", content: GOAL },
+  ]);
+  check("an app preamble is not a goal", afterPreamble === GOAL, afterPreamble);
+  const onlyPreamble = resolveJobTitle({
+    history: [{ role: "user", content: "Context: the user came from the 3D Models expert page" }],
+    message: "make it a low-poly version",
+    endGoal: "A low-poly duck for the garden scene",
+  });
+  check("a preamble-only history falls back to the slot", onlyPreamble === "A low-poly duck for the garden scene", onlyPreamble);
 
   console.log(failures ? `\n${failures} check(s) failed` : "\nall job-title checks passed");
   if (failures) process.exit(1);

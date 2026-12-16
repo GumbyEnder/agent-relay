@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/test-picture-change.ts
  */
-import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection } from "../src/lib/buzzy/pictureChange";
+import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds } from "../src/lib/buzzy/pictureChange";
 
 let failures = 0;
 let passes = 0;
@@ -121,6 +121,47 @@ const songLast = madeThingsSection([
 expect("when the newest is a song, nothing says a picture change draws from it", /draws the new version FROM it/.test(songLast), false);
 const many = madeThingsSection(Array.from({ length: 20 }, (_, i) => ({ id: i, filename: `art-${i}.png`, contentType: "image/png", createdAt: "2026-11-19T17:00:00Z", brief: `picture ${i}` })), now);
 expect("only the last twelve are listed", /^12\. /m.test(many) && !/^13\. /m.test(many) && /picture 19/.test(many) && !/picture 7"/.test(many), true);
+
+console.log("the board's artifacts, not only pictures (CR-75, room 16665 #1):");
+const artText = "[[board-pictures: 12]]\n[[board-seen: 12:Garden]]\n[[board-artifacts: 8562:video:NYC helicopter clip; 8557:image:garden]]\nThis question comes from a chat card.";
+const taken = takeBoardArtifacts(artText);
+expect("the artifacts line is taken off the top", /\[\[board-artifacts/.test(taken.text), false);
+expect("and the pictures lines survive for their own takers", /\[\[board-pictures/.test(taken.text), true);
+expect("each artifact is id, kind and name", JSON.stringify(taken.artifacts), JSON.stringify([
+  { id: 8562, kind: "video", label: "NYC helicopter clip" },
+  { id: 8557, kind: "image", label: "garden" },
+]));
+const noArt = takeBoardArtifacts("No marks at all.\nSecond line.");
+expect("a board with no artifacts line passes through", noArt.text, "No marks at all.\nSecond line.");
+expect("and names none", noArt.artifacts.length, 0);
+const junkArt = takeBoardArtifacts("[[board-artifacts: abc:video:x; -1:video:y; 42:video:z]]\nrest");
+expect("a made-up id is dropped, a real one kept", JSON.stringify(junkArt.artifacts), JSON.stringify([{ id: 42, kind: "video", label: "z" }]));
+expect("the label can hold a colon", takeBoardArtifacts("[[board-artifacts: 7:document:Note: meeting 3]]\nx").artifacts[0].label, "Note: meeting 3");
+
+console.log("the section the model reads about them:");
+const sec = boardArtifactsSection([
+  { id: 12, kind: "image", label: "Garden" },
+  { id: 8562, kind: "video", label: "NYC helicopter clip" },
+  { id: 90, kind: "model", label: "bee.glb" },
+]);
+expect("newest last, named by kind", /- a picture “Garden” \(id 12\)\n- a video “NYC helicopter clip” \(id 8562\)\n- a 3D model “bee\.glb” \(id 90\)/.test(sec), true);
+expect("\"the video\" resolves to the newest video", /The person can mean any of these/.test(sec) && /"The video" means the newest video/.test(sec), true);
+expect("the video honesty rule is baked in", /You cannot watch a video/.test(sec) && /"Grab a frame"/.test(sec), true);
+expect("nothing on the board, no section", boardArtifactsSection([]), "");
+
+console.log("what a stored row is, shortly:");
+expect("a clip is a video", artifactKindOf("video/mp4", "clip-2026-12-15.mp4"), "video");
+expect("a png is a picture", artifactKindOf("image/png", "art-1.png"), "image");
+expect("a glb is a model even with no content type", artifactKindOf(null, "bee.glb"), "model");
+expect("a pdf is a document", artifactKindOf("application/pdf", "x.pdf"), "document");
+expect("an mp3 is a track", artifactKindOf("audio/mpeg", "music-x.mp3"), "track");
+
+console.log("their own links, pasted into the words (CR-75, room 16665 #2):");
+expect("a bare path resolves", JSON.stringify(pastedAssetIds("use the file at /api/buzzy/assets/8562")), "[8562]");
+expect("a full URL resolves too", JSON.stringify(pastedAssetIds("https://beezilla.net/api/buzzy/assets/8562 please")), "[8562]");
+expect("the same id twice is one", JSON.stringify(pastedAssetIds("/api/buzzy/assets/8562 /api/buzzy/assets/8562")), "[8562]");
+expect("several ids, in order, capped at four", JSON.stringify(pastedAssetIds("/api/buzzy/assets/1 /api/buzzy/assets/2 /api/buzzy/assets/3 /api/buzzy/assets/4 /api/buzzy/assets/5")), "[1,2,3,4]");
+expect("a document link is not an asset path", pastedAssetIds("see /api/buzzy/documents/9").length, 0);
 
 console.log(`\n${passes} passed, ${failures} failed\n`);
 process.exit(failures ? 1 : 0);

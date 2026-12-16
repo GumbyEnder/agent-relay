@@ -79,7 +79,9 @@ const CARD_FIELDS: Record<string, Field> = {
   // flow put on the board and opened there again loses nothing. Checked below.
   orch: { kind: "text", max: 4000 },
   // An area (kind "area"): its size, and "Sell this orchestration" (coming soon) —
-  // how it would be shared (drops | honey | open), whether what it made may show as
+  // how it would be shared (open; #604 removed the drops | honey money trades, but
+  // a board saved before the removal may still hold one and must not lose it),
+  // whether what it made may show as
   // examples (yes | no), and when that was chosen.
   w: { kind: "number" },
   h: { kind: "number" },

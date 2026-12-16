@@ -180,6 +180,7 @@ import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
+import { readTurns, type TurnsViewer } from "./turnTrace";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
@@ -447,6 +448,32 @@ function headersFromEvent(event: any): Headers {
     (rawHeaders ?? {}) as Record<string, string | string[] | undefined>,
   ).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")]);
   return new Headers(init);
+}
+
+/**
+ * CR-65 (#743): this request's own signal — it fires when the person leaves (their
+ * socket closes before the response is finished) or when they cancel the send.
+ * h3 hands us the Node request/response, which is the only place a disconnect is
+ * visible, so the signal is built here and handed to chatLoop: every model call and
+ * tool in that turn stops on it instead of spending for nobody.
+ */
+function requestSignal(event: any): AbortSignal {
+  const controller = new AbortController();
+  const res = event?.node?.res;
+  const req = event?.node?.req;
+  // A normal end also closes the response; only an unfinished one is a walk-away.
+  const gone = () => {
+    if (controller.signal.aborted) return;
+    if (res && res.writableFinished) return;
+    controller.abort();
+  };
+  try {
+    res?.on?.("close", gone);
+    req?.on?.("aborted", gone);
+  } catch {
+    /* no socket to watch: the turn simply has no signal */
+  }
+  return controller.signal;
 }
 
 /**
@@ -2101,6 +2128,9 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const userId = user.id;
+    // CR-65 (#743): the person's socket, watched for the whole turn — the signal
+    // stops the model calls and the tools when they leave the page mid-answer.
+    const signal = requestSignal(event);
 
     let body: Record<string, unknown> = {};
     try {
@@ -2379,6 +2409,8 @@ export default defineEventHandler(async (event) => {
         chatPictureIds,
         boardPictures,
         expert,
+        // CR-65 (#743): the request's own signal — the turn stops if they leave.
+        signal,
       })).then(async (result) => {
         try {
           await sql`
@@ -2629,6 +2661,50 @@ export default defineEventHandler(async (event) => {
     const one = queryValue(fullPath, "id");
     if (one) return { ok: true, id: one, screenshot: await feedbackScreenshot(sql, one) };
     return { ok: true, feedback: await listFeedback(sql) };
+  }
+
+  // ── GET /api/buzzy/admin/turns — CR-63: what happened in each turn ──────────
+  // The trace of a turn, without reading a conversation by hand: which prompt version ran,
+  // which models it called, tokens and cost, which tools were offered and which were called
+  // (with the round), why the surface was open, which guards fired, how it finished, whether
+  // the tool budget ran out, and the latency of each stage.
+  //
+  //   GET /api/buzzy/admin/turns                     the account's newest turns
+  //   GET /api/buzzy/admin/turns?session=&day=&tool=&guard=&error=   filtered
+  //   GET /api/buzzy/admin/turns/:turnId             one turn, with its tool calls
+  //
+  // Access: owner or admin OF THE ACCOUNT (team.ts roles). A member or reviewer gets 403 —
+  // a trace names the tools and errors of somebody else's run. Reading across accounts needs
+  // the deployment's admin list (BZ_ADMIN_EMAILS) plus ?account=<id>, never a role on one
+  // account. There is no message text in this table to leak: capturing it is CR-58's scope.
+  const turnOne = path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
+  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnOne)) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const viewer: TurnsViewer = {
+      accountId: acting.accountId,
+      role: acting.role,
+      platformAdmin: isAdminEmail((user as { email?: string | null }).email ?? null),
+      email: user.email ?? null,
+    };
+    const limit = queryValue(fullPath, "limit");
+    const answer = await readTurns(sql, viewer, {
+      sessionId: queryValue(fullPath, "session"),
+      day: queryValue(fullPath, "day"),
+      tool: queryValue(fullPath, "tool"),
+      guard: queryValue(fullPath, "guard"),
+      error: queryValue(fullPath, "error"),
+      account: queryValue(fullPath, "account"),
+      limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
+      turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
+    });
+    setResponseStatus(event, answer.status);
+    return answer.body;
   }
 
   // ── POST /api/buzzy/admin/plan — put an account on a plan (ops or admin) ────

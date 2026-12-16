@@ -47,9 +47,10 @@
  *     docs/decisions/a-line-out-of-a-card-is-a-chat.md). It can still be made a step.
  *   - An area cordons off a piece of the board: select cards, Make an area. Drag its
  *     label to move everything inside; connect it to a step to bring all of it.
- *   - Sell this orchestration (coming soon), on an area or for the whole board: trade
- *     it for Honey Drops or Honey, or open-source it — and say whether what it made can
- *     be shown as examples in Inspiration and Recipes.
+ *   - Sell this orchestration (coming soon), on an area or for the whole board:
+ *     open-source it — and say whether what it made can be shown as examples in
+ *     Inspiration and Recipes. (The money trades were removed; a board that
+ *     saved one keeps it and is told the option is no longer offered.)
  *
  *   var board = BeeZillaWhiteboard.mount(el, { boardId, onFold });
  *   board.flow(step)        // a live step from the chat stream (see FlowStep in server.ts)
@@ -537,6 +538,23 @@
     }
     return t;
   }
+  // The answer that settles a pending question, from the session's real rows
+  // (CR-75, #793 review): an assistant row that comes AFTER the user row matching
+  // the question — never the last assistant row on its own, which after a lost
+  // turn is the PREVIOUS turn's reply and would answer the new question with the
+  // old answer. Nothing matching, or nothing after it: "" (it didn't arrive).
+  function settledAnswer(msgs, q) {
+    var list = Array.isArray(msgs) ? msgs : [];
+    var want = String(q || "");
+    var at = -1;
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] && list[i].role === "user" && String(list[i].content || "") === want) { at = i; break; }
+    }
+    if (at < 0) return "";
+    var last = list[list.length - 1];
+    if (!last || last.role !== "assistant" || list.length - 1 <= at) return "";
+    return String(last.content || "");
+  }
   var FRAME_SPEEDS = { slow: { hold: 700, move: 900 }, normal: { hold: 420, move: 520 }, fast: { hold: 200, move: 260 } };
   function framesOf(c) {
     var j = parseJson(c && c.frames) || {};
@@ -647,16 +665,28 @@
       } else items.push(c);
       Array.prototype.push.apply(queue, into[id] || []);
     }
-    var lines = [], pictures = [], looked = [];
+    var lines = [], pictures = [], looked = [], artifacts = [];
     items.forEach(function (c) {
       lines.push(thingLine(c, kindOf(c) === "ask" ? 2400 : 1500));
-      var m = kindOf(c) === "image" ? ASSET_URL.exec(String(c.url || "")) : null;
+      var k = kindOf(c);
+      var m = k === "image" ? ASSET_URL.exec(String(c.url || "")) : null;
       if (m && pictures.indexOf(m[1]) < 0 && pictures.length < 4) {
         pictures.push(m[1]);
         looked.push(m[1] + ":" + String(c.title || "").replace(/[;:[\]\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 50));
       }
+      // CR-75 (room 16665 #1): every made thing the chat can reach, not only
+      // pictures — the clip two cards away is named for the server, so "the
+      // video" resolves instead of the 3D maker asking for an upload it already
+      // has. Newest last, at most 24; the server checks each id is the person's
+      // own before it is believed.
+      var au = ASSET_URL.exec(String(c.url || ""));
+      if (au && artifacts.length < 24) {
+        var ak = { image: "image", video: "video", model: "model", document: "document", track: "track" }[k];
+        var at = au[1] + ":" + ak + ":" + String(c.title || "").replace(/[;:[\]\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+        if (ak && artifacts.indexOf(at) < 0) artifacts.push(at);
+      }
     });
-    var head = (pictures.length ? "[[board-pictures: " + pictures.join(",") + "]]\n" : "") + (looked.length ? "[[board-seen: " + looked.join("; ") + "]]\n" : "");
+    var head = (pictures.length ? "[[board-pictures: " + pictures.join(",") + "]]\n" : "") + (looked.length ? "[[board-seen: " + looked.join("; ") + "]]\n" : "") + (artifacts.length ? "[[board-artifacts: " + artifacts.join("; ") + "]]\n" : "");
     var text = items.length
       ? "This question comes from a chat card on the person's Idea Board. It is about what is joined to that chat with a line — that is what “this”, “it” and “these” mean here. Answer about it:\n" + lines.join("\n")
       : "This question comes from a chat card on the person's Idea Board that nothing is joined to yet: answer it on its own.";
@@ -3694,6 +3724,15 @@
           v.src = c.url; v.controls = true; v.preload = "metadata";
           v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           n.appendChild(v);
+          // CR-75 (room 16665, fix 4): a video is something to use, not a dead
+          // end — the moment it is paused on can become a picture (grabFrame),
+          // which is the one honest way anything can be made from inside it.
+          var gb = el("button", "wb-open wb-grabframe", "Grab a frame");
+          gb.type = "button";
+          gb.title = "Turn the moment the video is paused on into a picture";
+          gb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+          gb.addEventListener("click", function (e) { e.stopPropagation(); grabFrame(c, v); });
+          n.appendChild(gb);
         } else n.appendChild(el("span", "wb-progress", c.body || "Rendering the video…"));
       } else if (GLYPH[k]) {
         var g = el("span", "wb-glyph wb-g-" + k, GLYPH[k]);
@@ -5120,6 +5159,7 @@
     var ASK_W = 300;
     var askDrafts = {};          // card id → what is typed in its box, not asked yet (kept across redraws)
     var askBusy = {};            // card id → { ctl, turn, live } while BeeZilla answers
+    var reconciled = {};         // card id → a pending turn already fetched back once (CR-75)
     var freshAsk = null;         // a chat just put down: Esc with nothing typed takes it away again
     var freshAskUndo = null;     // …and the undo step taken as it was made
     // Shift, or Ctrl/⌘ (Miro's "select multiple items"), adds a card to the selection.
@@ -5235,6 +5275,97 @@
       }
       return t;
     }
+    // CR-75 (room 16665 #4): a pending turn with no live stream answering it — the
+    // answer never arrived, but the server answered (its rows are authoritative,
+    // every turn lands in 2-6s). Fetch the session's rows back once and settle the
+    // card from them; if the rows have nothing either, say so plainly instead of a
+    // silent empty answer.
+    function reconcileAsk(c) {
+      var ch0 = chatOf(c);
+      if (!ch0.s) {
+        // No session yet (a reload before the ask saved its id): the rows can't be
+        // fetched back, and a silent return here left the pending turn empty on
+        // the card forever — reconciled was already set, so it never retried
+        // (#793 review). Say it didn't arrive; the question stays on the card.
+        setTimeout(function () { noteMissing(c); }, 0);
+        return;
+      }
+      fetch("/api/buzzy/sessions/" + encodeURIComponent(ch0.s) + "/log", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          var msgs = j && Array.isArray(j.messages) ? j.messages : [];
+          var cur = cardById(c.id);
+          if (!cur) return;
+          var cc = chatOf(cur);
+          var l = cc.m[cc.m.length - 1];
+          if (!l || l.a || askBusy[c.id]) return;
+          // Only the session's own answer settles it: an assistant row after the
+          // user row that matches this question (#793 review) — anything else is
+          // the previous turn's reply, and the new question must not wear it.
+          var ans = settledAnswer(msgs, l.q);
+          l.a = ans ? ans.slice(0, CHAT_A_MAX) : "(This answer didn't arrive. The question is kept — ask again.)";
+          cur.chat = chatText(cc);
+          persist();
+          if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+        })
+        .catch(function () { /* offline: the pending turn stays visible, askable again */ });
+    }
+    // A pending turn whose answer is known not to exist in any fetchable row: said
+    // so on the card, once, instead of an empty turn that never resolves.
+    function noteMissing(c) {
+      var cur = cardById(c.id);
+      if (!cur || askBusy[c.id]) return;
+      var cc = chatOf(cur);
+      var l = cc.m[cc.m.length - 1];
+      if (!l || l.a) return;
+      l.a = "(This answer didn't arrive. The question is kept — ask again.)";
+      cur.chat = chatText(cc);
+      persist();
+      if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
+    }
+    // CR-75 (room 16665, fix 4): the frame the video is paused on becomes a
+    // picture card joined to the video — the honest path for "make something from
+    // the helicopter in the video", because nothing here can watch the clip.
+    function grabFrame(c, v) {
+      var t = Math.max(0, Number(v.currentTime) || 0);
+      var cv = document.createElement("canvas");
+      cv.width = v.videoWidth || 1280;
+      cv.height = v.videoHeight || 720;
+      var cx = cv.getContext("2d");
+      if (!cx) return;
+      function upload() {
+        cv.toBlob(function (blob) {
+          if (!blob) return;
+          var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+          var name = "frame-" + stamp + ".png";
+          fetch("/api/buzzy/assets", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "image/png", "x-bz-path": name },
+            body: blob,
+          })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+              if (!j || !j.ok || !j.id) return;
+              var n0 = nodes[c.id];
+              var x = c.x + (n0 ? n0.offsetWidth : 260) + 60, y = c.y;
+              var spot = freeSpot(x, y, 220, 160);
+              var made = addCard({ kind: "image", title: "Frame at " + Math.round(t) + "s", url: "/api/buzzy/assets/" + j.id, contentType: "image/png" }, { x: spot.x, y: spot.y, exact: true }, true);
+              if (made) link(c.id, made.id, null, null, true);
+            })
+            .catch(function () { /* the frame stays unpicked; the person can try again */ });
+        }, "image/png");
+      }
+      function draw() {
+        try { cx.drawImage(v, 0, 0, cv.width, cv.height); } catch (_) { return false; }
+        return true;
+      }
+      if (v.readyState >= 2 && draw()) { upload(); return; }
+      // Not decoded yet (never pressed play): seek to the moment, then draw that.
+      var once = function () { v.removeEventListener("seeked", once); if (draw()) upload(); };
+      v.addEventListener("seeked", once);
+      try { v.currentTime = t || 0.1; } catch (_) { v.removeEventListener("seeked", once); }
+    }
     function fillAsk(n, c) {
       // Typing in its box (a follow-up while the answer arrived): the new box takes the keys.
       var had = document.activeElement && n.contains(document.activeElement) && document.activeElement.classList.contains("wb-ask-in");
@@ -5258,9 +5389,25 @@
       log.setAttribute("role", "log");
       log.setAttribute("aria-label", "This chat");
       log.tabIndex = 0;            // its own keys: arrows and Page Up / Down scroll the answers
-      chat.m.forEach(function (x) { log.appendChild(askTurnEl(x, false)); });
+      chat.m.forEach(function (x, i) {
+        // The live turn is shown by busy.live below; the pending copy on the card
+        // (saved at once, CR-75) must not double it while the answer streams.
+        if (busy && !x.a && x.q === busy.turn.q && i === chat.m.length - 1) return;
+        log.appendChild(askTurnEl(x, false));
+      });
       if (busy) { busy.live = askTurnEl(busy.turn, true); log.appendChild(busy.live); }
       log.hidden = !chat.m.length && !busy;
+      // CR-75 (room 16665 #4): a turn still pending with nobody answering it is a
+      // stream that never arrived — the server answered (its rows are
+      // authoritative), so fetch the answer back once, and say it plainly if the
+      // rows have nothing either.
+      if (!busy && !reconciled[c.id]) {
+        var lastX = chat.m[chat.m.length - 1];
+        if (lastX && lastX.q && !lastX.a) {
+          reconciled[c.id] = true;
+          reconcileAsk(c);
+        }
+      }
       n.appendChild(log);
       var form = el("form", "wb-ask-form");
       var box = el("textarea", "wb-ask-in");
@@ -5423,14 +5570,31 @@
       var before = chatOf(c);
       var turn = { q: text, a: "", f: [] };
       var ctl = typeof AbortController === "function" ? new AbortController() : { signal: undefined, abort: function () {} };
-      var busy = { ctl: ctl, turn: turn, live: null, stopped: false };
+      var busy = { ctl: ctl, turn: turn, live: null, stopped: false, slow: false };
       askBusy[c.id] = busy;
+      // CR-75 (room 16665 #4): the pending turn goes on the card at once, so a
+      // reload restores the question instead of losing it silently (the answer
+      // itself is fetched back from the server's rows — they are authoritative).
+      var pendAt = -1;
+      var pnow = cardById(c.id);
+      if (pnow) {
+        var pch = chatOf(pnow);
+        pch.m.push(turn);
+        pendAt = pch.m.length - 1;
+        pch.m = pch.m.slice(-CHAT_KEEP);
+        pnow.chat = chatText(pch);
+        persist();
+      }
       var typing = !!(document.activeElement && nodes[c.id] && nodes[c.id].contains(document.activeElement));
       if (nodes[c.id]) fillCard(nodes[c.id], c);
       if (typing) focusAsk(c);
-      var timer = 0, started = Date.now();
+      var timer = 0, slowTimer = 0, started = Date.now();
       function quiet() {
         clearTimeout(timer);
+        // CR-75 (room 16665 #4): thirty seconds with no words at all is never a
+        // dead "Thinking…" — it says it is still working, and keeps waiting.
+        clearTimeout(slowTimer);
+        slowTimer = setTimeout(function () { busy.slow = true; paintLive(); }, 30000);
         // Two and a half minutes of silence ends it; a long job (BeeZilla's browser, the animator)
         // keeps talking (the server sends a beat every 15 seconds), up to 15 minutes in all.
         timer = setTimeout(function () { busy.why = "It took too long to answer."; try { ctl.abort(); } catch (_) { /* over */ } }, Math.max(1000, Math.min(150000, 15 * 60000 - (Date.now() - started))));
@@ -5438,9 +5602,15 @@
       function paintLive() {
         if (!busy.live || !busy.live.isConnected) return;
         var a = busy.live.querySelector(".wb-ask-a");
-        if (a) { a.textContent = turn.a || "Thinking…"; a.classList.toggle("wb-ask-wait", !turn.a); }
+        if (a) { a.textContent = turn.a || (busy.slow ? "Still working…" : "Thinking…"); a.classList.toggle("wb-ask-wait", !turn.a); }
         var log = busy.live.parentNode;
         if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
+      }
+      // The answer settles the pending turn put on the card at the start (above),
+      // in place — never a second copy of the same question on the card.
+      function settleTurn(ch) {
+        var at = pendAt >= 0 && ch.m.length > pendAt && ch.m[pendAt] && ch.m[pendAt].q === turn.q && !ch.m[pendAt].a ? pendAt : ch.m.length;
+        ch.m[at] = { q: turn.q, a: turn.a, f: turn.f };
       }
       // When the person had been talking here before but the card lost its conversation (a copy):
       // the exchanges on it go along, so "and the other one?" still makes sense.
@@ -5527,11 +5697,13 @@
         finish();
       });
       function finish() {
+        clearTimeout(timer);
+        clearTimeout(slowTimer);
         delete askBusy[c.id];
         if (gone) {
           // The board was put away while it answered: the answer still goes on the card, in the saved board.
           var kept = chatOf(c);
-          kept.m.push({ q: turn.q, a: turn.a, f: turn.f });
+          settleTurn(kept);
           kept.m = kept.m.slice(-CHAT_KEEP);
           patchCard(boardId, c.id, { chat: chatText(kept) });
           return;
@@ -5539,7 +5711,7 @@
         var cur = cardById(c.id);
         if (!cur) return;                     // removed while it answered: nothing to put back
         var ch = chatOf(cur);
-        ch.m.push({ q: turn.q, a: turn.a, f: turn.f });
+        settleTurn(ch);
         ch.m = ch.m.slice(-CHAT_KEEP);
         cur.chat = chatText(ch);
         if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
@@ -6456,6 +6628,10 @@
       n.style.height = Math.max(140, Number(c.h) || 140) + "px";
     }
     var SHARE_LABEL = { drops: "Honey Drops", honey: "Honey", open: "Open source" };
+    // #604: the money trades (drops | honey) were removed from the store chooser. A
+    // board that already saved one keeps its value and must say the option is no
+    // longer offered — never a blank saved step, and never a promised payout.
+    var RETIRED_SHARE = { drops: true, honey: true };
     var PERSON_WITHHELD = "Left out when shared: whoever uses this fills in who they are.";
     function fillArea(n, c) {
       n.textContent = "";
@@ -6465,7 +6641,7 @@
       barEl.appendChild(el("span", "wb-area-name", c.title || "My orchestration"));
       var count = areaMembers(c, state.cards).length;
       barEl.appendChild(el("span", "wb-area-count", count === 1 ? "1 card" : count + " cards"));
-      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + " · coming soon"));
+      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + (RETIRED_SHARE[c.share] ? " · no longer offered" : " · coming soon")));
       var sb = el("button", "wb-area-sell");
       sb.type = "button";
       sb.appendChild(icon("sell"));
@@ -6567,8 +6743,9 @@
     var sellStep = "choose";
     var sellPick = null;
     var SHARE_OPTIONS = [
-      ["drops", "Trade for Honey Drops", "People pay a few Honey Drops each time they use it."],
-      ["honey", "Trade for Honey", "People pay once in Honey for their own copy to keep."],
+      // #604: "Trade for Honey Drops" and "Trade for Honey" were removed here — the
+      // store offers open-source listings only. RETIRED_SHARE above keeps already
+      // saved money choices visible and honest.
       ["open", "Open source it", "Free for everyone to use, learn from and build on."],
     ];
     function sellCards() {
@@ -6661,9 +6838,14 @@
       }
       // saved
       var opt = SHARE_OPTIONS.filter(function (o) { return o[0] === (area && area.share); })[0];
+      var retired = area && RETIRED_SHARE[area.share];
       sell.appendChild(el("p", "wb-sell-q", "Saved for when the store opens"));
       if (opt && area) {
         sell.appendChild(el("p", "wb-sell-pick", opt[1] + " · " + (area.examples === "yes" ? "examples shown" : "examples kept private")));
+      } else if (retired && area) {
+        // #604: a money trade saved before the removal is kept on the board, shown
+        // as no longer offered (not a blank step) — "Change" below picks again.
+        sell.appendChild(el("p", "wb-sell-pick", SHARE_LABEL[area.share] + " · saved before this option was removed — choose again"));
       }
       sell.appendChild(el("p", "wb-sell-note", "The Orchestration Store is coming soon. When it opens, this one is ready to list, and you'll find what other people built there too, ready to start from."));
       var row2 = el("div", "wb-sell-row");
@@ -9746,8 +9928,8 @@
     settle: settle,
     merge: merge3,
     graft: graft,
-    /** A chat on the board: what it reads (askContext) and its saved details (scripts/test-board-chat.ts). */
-    chat: { context: askContext, parse: chatOf, text: chatText },
+    /** A chat on the board: what it reads (askContext), its saved details, and the answer that settles a pending question (scripts/test-board-chat.ts). */
+    chat: { context: askContext, parse: chatOf, text: chatText, answer: settledAnswer },
     /** An animation from frames: how it plays, what a drawn frame is made from, its saved details. */
     frames: { plan: framePlan, refs: framesRefs, parse: framesOf, text: framesText, name: frameName },
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */

@@ -1363,6 +1363,27 @@ export const durableBoard = {
       };
     }),
 
+  /**
+   * First-run probe: does this user own any live board?
+   *
+   * One indexed row (`ar_projects_owner_idx`, migrations/0006). Deliberately not
+   * listProjects(): that path upserts every SEED_PROJECTS row under the store
+   * lock, which is a write on a page-load read, and it is unbounded.
+   */
+  userOwnsAnyBoard: (userId: string) =>
+    withLock(async () => {
+      const sql = await getSql();
+      const owner = userId.trim();
+      if (!owner) return false;
+      const rows = await sql`
+        select 1 from ar_projects
+        where owner_user_id = ${owner}
+          and archived_at is null
+        limit 1
+      `;
+      return rows.length > 0;
+    }),
+
   listProjects: (opts?: {
     ownerUserId?: string | null;
     includeShared?: boolean;
@@ -2531,6 +2552,22 @@ export const durableBoard = {
     actor = "operator",
     actorKind: LaneActorKind = "human",
   ) => {
+    // Running requires a claim: an unclaimed mission in Running breaks the
+    // claim/heartbeat model and hides work that no one owns.
+    if (column === "running") {
+      const sql = await getSql();
+      const rows = (await sql`select claimed_by from ar_missions where id = ${missionId} limit 1`) as Array<{ claimed_by: unknown }>;
+      const claimedBy = rows[0]?.claimed_by != null ? String(rows[0].claimed_by) : null;
+      if (!claimedBy) {
+        return {
+          ok: false as const,
+          status: 422,
+          error: "Cannot move to Running without a claim; claim the mission first",
+          code: "unclaimed_running",
+          data: { mission_id: missionId },
+        } as unknown as EngineResult<{ mission: ReturnType<typeof engine.missionSummary> }>;
+      }
+    }
     // P3 pre-check — a move may not create a lane violation on an enforced
     // board. Evaluated on the row this move would produce, before the engine
     // runs, so a bad agent move is a 422 instead of a board that reads dirty

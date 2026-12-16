@@ -442,7 +442,7 @@ async function readHtml(res: Response): Promise<string> {
   return new TextDecoder("utf-8", { fatal: false }).decode(buf);
 }
 
-export async function readPublicWebsite(raw: unknown): Promise<WebsiteRead> {
+export async function readPublicWebsite(raw: unknown, signal?: AbortSignal): Promise<WebsiteRead> {
   const first = normalizeWebsiteUrl(raw);
   if (!first) {
     return { ok: false, error: "Paste the website, like yourbusiness.com.", code: "bad_url" };
@@ -464,7 +464,7 @@ export async function readPublicWebsite(raw: unknown): Promise<WebsiteRead> {
           Accept: "text/html,application/xhtml+xml",
           "User-Agent": "BeeZilla company check",
         },
-        signal: AbortSignal.timeout(8000),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(8000), signal]) : AbortSignal.timeout(8000),
       });
     } catch (error) {
       if (error instanceof Error && error.message === "blocked address") return { ok: false, error: "BeeZilla only reads a public website, not a private address.", code: "blocked" };

@@ -109,6 +109,19 @@ jobs:
           NODE_ENV: production
         run: npm run test:quote-comparison-http
 
+      # #764 (room 16484): research-brief shipped with discovery ids but no
+      # interview block and no recipe in the journeyRecipe chain, so a vague
+      # opener wrote a finished .docx with an assumed audience instead of
+      # asking its four questions. Same shape as the journeys above: boots the
+      # built server against a stand-in and walks start → vague opener (the
+      # questions reach the model, no document) → answers persist → draft turn
+      # delivers. Wired here for the same reason as the others: a probe that is
+      # a file and nothing else never fails CI.
+      - name: Probe — research-brief asks its discovery questions (#764)
+        env:
+          NODE_ENV: production
+        run: npm run test:research-brief-http
+
       # The ticket: "Schedule a weekly job every Friday at 9am" created a weekly job
       # seven days after the ask (Saturday 19:11 HKT) and the reply never mentioned
       # losing Friday 9am. The stand-in model calls `schedule_job` with a cadence and
@@ -711,6 +724,19 @@ jobs:
           set -e
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/board-phone-server.log; fi
           exit "$probe_rc"
+
+      # CR-60 (#738): the real-model eval runner itself cannot run in CI — no QA
+      # password, no budget, and a provider outage would read as a regression.
+      # What runs here is its smoke: the built server against an in-process
+      # stand-in model, the runner driven over HTTP exactly as the nightly job
+      # drives it, and the assertions proved to bite (a forbidden tool and a
+      # planted-content case fail while the arithmetic case passes; the gate
+      # holds at 33%; no password reaches the output). A runner that is a file
+      # and nothing else never fails CI, which is why this is wired here.
+      - name: Probe — the CR-60 eval runner signs in, runs cases and gates (#738)
+        env:
+          NODE_ENV: production
+        run: npm run test:eval-live
 
       - name: Upload build output on failure
         if: failure()

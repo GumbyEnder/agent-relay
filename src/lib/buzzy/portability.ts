@@ -98,6 +98,18 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
     colonies.set(s.colony_id, c);
   }
 
+  // CR-67 (#745): what their turns spent — the same numbers the Usage screen and its CSV
+  // export show, and numbers only: this table has no column that could hold a message.
+  // An older database without the table exports no file at all, rather than an empty one
+  // that would read as "you spent nothing".
+  let usage: any[] = [];
+  try {
+    usage = await sql`
+      SELECT occurred_at, kind, model, scope, status, attempt,
+             prompt_tokens, completion_tokens, cost_usd, turn_id, session_id, job_id
+      FROM bz_usage_ledger WHERE user_id = ${userId} ORDER BY occurred_at DESC LIMIT 50000`;
+  } catch { usage = []; }
+
   const zip = new JSZip();
   const stamp = new Date().toISOString().slice(0, 10);
 
@@ -136,6 +148,16 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
       from: m.from_name, to: m.to_name, kind: m.kind, text: m.body,
     }))));
   }
+  if (usage.length) {
+    zip.file("usage.csv", toCsv(usage.map((u: any) => ({
+      time: u.occurred_at instanceof Date ? u.occurred_at.toISOString() : u.occurred_at,
+      kind: u.kind, model: u.model ?? "", scope: u.scope ?? "", status: u.status,
+      attempt: u.attempt,
+      prompt_tokens: u.prompt_tokens ?? "", completion_tokens: u.completion_tokens ?? "",
+      cost_usd: u.cost_usd ?? "",
+      turn: u.turn_id ?? "", conversation: u.session_id ?? "", job: u.job_id ?? "",
+    }))));
+  }
 
   // Approved documents as markdown files
   const docs = zip.folder("approved-documents");
@@ -157,6 +179,7 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
     `Approved documents: ${docCount}`,
     `Templates: ${templates.length}`,
     `3D model steps: ${models3d.length}`,
+    `Model calls (usage.csv): ${usage.length}`,
     "",
     "Data files are CSV (opens in any spreadsheet). Documents are Markdown",
     "(opens in any text editor or Word). Nothing here is a special format.",
@@ -178,6 +201,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_turn_log: "DELETE FROM buzzy_turn_log WHERE user_id = $1 RETURNING 1",
   buzzy_voice_metrics: "DELETE FROM buzzy_voice_metrics WHERE user_id = $1 RETURNING 1",
   buzzy_tool_calls: "DELETE FROM buzzy_tool_calls WHERE user_id = $1 RETURNING 1",
+  // CR-63: the turn trace. After its tool calls, which point at it (FK, ON DELETE SET NULL).
+  buzzy_turns: "DELETE FROM buzzy_turns WHERE user_id = $1 RETURNING 1",
   buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
   buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
   buzzy_graph_revisions: "DELETE FROM buzzy_graph_revisions WHERE user_id = $1 RETURNING 1",
@@ -188,6 +213,11 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_delegations: "DELETE FROM buzzy_delegations WHERE owner_user_id = $1 RETURNING 1",
   buzzy_team_members: "DELETE FROM buzzy_team_members WHERE owner_user_id = $1 OR member_user_id = $1 RETURNING 1",
   bz_usage: "DELETE FROM bz_usage WHERE user_id = $1 RETURNING 1",
+  // CR-67 (#745): the usage ledger — every model call this account made, numbers only.
+  // It goes with the account, on the same path as bz_usage, because "the owner owns the
+  // data" includes the record of what their own turns spent. Nothing here is an
+  // accounting record for anyone else: no balance, no purchase, no other person's row.
+  bz_usage_ledger: "DELETE FROM bz_usage_ledger WHERE user_id = $1 RETURNING 1",
   bz_entitlements: "DELETE FROM bz_entitlements WHERE user_id = $1 RETURNING 1",
   // Keep the shared Honey Drops money ledger and purchases: they are the
   // accounting record for transactions and refunds involving other people.

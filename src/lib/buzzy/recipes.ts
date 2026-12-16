@@ -18,6 +18,7 @@ import { QUOTE_DISCOVERY } from "./quoteComparison";
 import { MEETING_DISCOVERY } from "./meetingCapture";
 import { RESEARCH_DISCOVERY } from "./researchBrief";
 import { DATA_SHEET_DISCOVERY } from "./dataSheet";
+import { COMPLAINT_DISCOVERY } from "./complaintResolution";
 
 export interface RecipeChecklist {
   output: string;
@@ -114,13 +115,14 @@ export const RECIPES: Recipe[] = [
     id: "complaint-resolution",
     name: "Customer complaint resolution",
     outcome: "Answer the complaint with facts, options and no invented commitments.",
-    playbook: "letter",
-    discovery: [
-      "What the customer actually said or wrote",
-      "What happened, as far as you know it",
-      "What your policy or authority allows you to offer",
-      "What outcome you want: keep the customer, close it cleanly, or both",
-    ],
+    // #203 (BZ-J05): the complaint's OWN playbook. `letter` is a
+    // recipient-register letter with a length check; a complaint reply needs
+    // facts separated from offers, every amount traced to the owner's refund
+    // authority and every date traced to their history — the same split #201
+    // made for `handover` and #202 for `quote_comparison`.
+    playbook: "complaint_resolution",
+    discovery: COMPLAINT_DISCOVERY.map((q) => q.prompt),
+    discoveryIds: COMPLAINT_DISCOVERY.map((q) => q.id),
     checklist: {
       output: "Response draft, issue timeline, proposed options",
       audience: "The customer, in your voice",
@@ -128,8 +130,18 @@ export const RECIPES: Recipe[] = [
     },
     permittedSources: ["the complaint text", "the owner's account of events", "the owner's policy/refund authority"],
     tools: ["render_document", "render_text_pdf"],
-    outputContract: ["response draft", "issue timeline with dates sourced", "options list with what each requires"],
-    domainChecks: ["facts vs suggestions labelled", "refund/credit amounts trace to stated authority", "dates trace to the supplied history"],
+    outputContract: [
+      "response draft",
+      "issue timeline with dates sourced",
+      "options list with what each requires",
+      "facts, options and open questions labelled as such — a suggestion is never written as a fact",
+    ],
+    domainChecks: [
+      "facts vs suggestions labelled",
+      "refund/credit amounts trace to stated authority",
+      "dates trace to the supplied history",
+      "the draft never claims the reply was sent and never admits liability on the owner's behalf",
+    ],
     boundary: "No invented admission, promise, refund or compensation. Sending needs separate approval.",
     forbiddenClaims: [/\b(we (apologise|apologize) and (will|shall) (refund|compensate)|guaranteed refund|on behalf of legal)\b/i],
     firstQuestion: "What did the customer say, and what are you willing to offer?",

@@ -396,3 +396,145 @@ export function money(cents: number): string {
     ? "$" + (c / 100).toLocaleString("en-US")
     : "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+// ── A turn's tool budget (CR-66, #744) ───────────────────────────────
+/**
+ * How much tool work ONE turn may do, in one object.
+ *
+ * The loop used to run a fixed number of rounds — three, or six for a browser or
+ * comparison turn, raised case by case after #732 and #737 (a comparison needing
+ * seven rounds still died on the cap). A round count is a guess about how much
+ * work a question needs; what actually bounds a turn is time and money. So the
+ * loop is bounded by a BUDGET: a wall clock, an estimated cost, and a high
+ * safety ceiling on rounds that no real question should ever reach.
+ *
+ * When the budget runs out the model is asked ONCE to answer with what it has
+ * and to say what is missing. It is never told there is a "tool limit", and the
+ * person is never shown that phrase: a partial answer that names its gap is the
+ * product behaviour, a limit message is not.
+ *
+ * Browser turns wait on other people's websites and comparison turns carry one
+ * calculate call per leg, so both get their own longer numbers here — not a
+ * second constant somewhere else.
+ */
+export const TOOL_BUDGET = {
+  /** Wall clock for one ordinary turn's whole tool loop. */
+  wallClockMs: 60_000,
+  /** A browser turn waits on pages being rendered by someone else's site. */
+  browserWallClockMs: 240_000,
+  /** A comparison turn carries one call per leg (H-10: 8 legs is a real ask). */
+  comparisonWallClockMs: 120_000,
+  /** The safety ceiling on rounds. A stop, never the plan. */
+  maxRounds: 12,
+  /** Estimated spend for one turn's tool work, in cents (T-16 / #726 owns the real cost). */
+  costCents: 40,
+  browserCostCents: 200,
+  /** What one metered call is estimated at, in cents. Free tools cost nothing. */
+  meteredCallCents: 4,
+  /** How many independent calls from one assistant message may run at once. */
+  maxConcurrentCalls: 4,
+  /** Repair rounds the model gets for one tool's malformed arguments, per turn. */
+  repairRounds: 1,
+} as const;
+
+/** One turn's numbers, settled once at the top of the loop. */
+export interface TurnBudget {
+  startedAt: number;
+  wallClockMs: number;
+  maxRounds: number;
+  costCents: number;
+  /** The turn's shape, for the trace. */
+  kind: "chat" | "browser" | "comparison";
+}
+
+/** Why the loop stopped early — null when it was the model that finished. */
+export type BudgetStop = "wall-clock" | "cost" | "rounds" | null;
+
+export function turnBudgetFor(
+  kind: { browser?: boolean; comparison?: boolean } = {},
+  now = Date.now(),
+): TurnBudget {
+  const shape: TurnBudget["kind"] = kind.browser ? "browser" : kind.comparison ? "comparison" : "chat";
+  return {
+    startedAt: now,
+    // A browser turn is also the longest wait a person has agreed to; a comparison
+    // turn is arithmetic, which needs rounds rather than minutes.
+    wallClockMs:
+      shape === "browser" ? TOOL_BUDGET.browserWallClockMs
+      : shape === "comparison" ? TOOL_BUDGET.comparisonWallClockMs
+      : TOOL_BUDGET.wallClockMs,
+    maxRounds: TOOL_BUDGET.maxRounds,
+    costCents: shape === "browser" ? TOOL_BUDGET.browserCostCents : TOOL_BUDGET.costCents,
+    kind: shape,
+  };
+}
+
+/** What one call is estimated to cost before it runs. `free` spends nothing. */
+export function estimatedCallCents(cost: "free" | "metered" | undefined): number {
+  return cost === "metered" ? TOOL_BUDGET.meteredCallCents : 0;
+}
+
+/**
+ * Has this turn used its budget? Called before each round and between batches,
+ * so a slow or expensive round stops the loop rather than adding another.
+ */
+export function budgetStopFor(
+  budget: TurnBudget,
+  now: number,
+  rounds: number,
+  estimatedCents: number,
+): BudgetStop {
+  if (now - budget.startedAt >= budget.wallClockMs) return "wall-clock";
+  if (estimatedCents >= budget.costCents) return "cost";
+  if (rounds >= budget.maxRounds) return "rounds";
+  return null;
+}
+
+/**
+ * The one instruction that closes a turn whose budget ran out. It says what to
+ * do with what is already in hand; it does not name a limit, because "I reached
+ * the tool limit" is the sentence this card exists to delete.
+ */
+export function budgetCloseOutNote(stop: BudgetStop): string {
+  const why =
+    stop === "cost" ? "This turn's tool work has reached its estimated cost."
+    : stop === "rounds" ? "This turn has done as much tool work as one reply should."
+    : "This turn's tool work has taken as long as one reply should.";
+  return (
+    `${why} Do not call a tool again — every call now will be refused. ` +
+    "Answer the person now, in plain words, using ONLY what the tool results above already say: " +
+    "give them the part you can stand behind, and add one sentence naming what is still missing or unverified. " +
+    "Never guess to fill the gap, never mention a limit, cap, budget or round number, and never say you cannot continue."
+  );
+}
+
+/**
+ * What the person reads when even the closing answer comes back empty. Plain,
+ * honest, and about the work — never about a mechanism they cannot see.
+ */
+export function budgetPartialAnswer(): string {
+  return (
+    "I've used up this turn's time before I could finish that properly. " +
+    "I stopped there rather than guess at the rest — ask me again and I'll pick up where I left off."
+  );
+}
+
+/** The budget line the turn's trace carries (CR-63 reads this). */
+export function budgetTrace(
+  budget: TurnBudget,
+  used: { rounds: number; calls: number; parallelCalls?: number; estimatedCents: number; stop: BudgetStop; repairedCalls?: number },
+): Record<string, unknown> {
+  return {
+    kind: budget.kind,
+    wallClockMs: budget.wallClockMs,
+    wallClockUsedMs: Math.max(0, Date.now() - budget.startedAt),
+    maxRounds: budget.maxRounds,
+    rounds: used.rounds,
+    costCents: budget.costCents,
+    estimatedCents: used.estimatedCents,
+    calls: used.calls,
+    parallelCalls: used.parallelCalls ?? 0,
+    repairedCalls: used.repairedCalls ?? 0,
+    stop: used.stop,
+  };
+}

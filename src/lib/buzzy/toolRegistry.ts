@@ -655,6 +655,13 @@ export interface ToolContext {
   /** A paper is on this job, so the confirmed-lines check (CR-21) is on the table. */
   paper?: boolean;
   /**
+   * CR-61's hard rule fired this turn (#772, room 16613): material in hand and
+   * no web ask, so the web tools were withheld from the tool list. A call the
+   * model forces anyway is refused by name with the reason — before this, the
+   * refusal gate did not know the rule and the call would have run.
+   */
+  webBarred?: boolean;
+  /**
    * The turn's words ask to create, list or cancel a scheduled job
    * (scheduleJob.asksToManageSchedule). Without it `schedule_job` is not offered at
    * all — not even on a turn whose surface is open for another reason — because it
@@ -720,11 +727,24 @@ export function policyFor(name: string): ToolPolicy | undefined {
  * Why a tool the model asked for is not available — in words a civilian can
  * read. Returns null when the tool is actually allowed right now.
  */
+/**
+ * The web tools CR-61's hard rule withholds on a material-in-hand turn. Kept in
+ * step with chatToolFollowup's private WEB_TOOLS (same four) — if a name is ever
+ * added there, it belongs here too, or refusalFor would let it run.
+ */
+const WEB_REFUSAL_TOOLS = new Set(["web_search", "read_web_page", "lookup_market_rate", "fetch_website"]);
+
 export function refusalFor(name: string, ctx: ToolContext): string | null {
   const policy = policyFor(name);
   if (!policy) return `${name} is not a tool BeeZilla has.`;
   if (!policy.offered) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "it has been retired."}`;
+  }
+  // #772 (room 16613): CR-61's hard rule withheld the web this turn; a web call
+  // the model forces anyway is refused with the reason, not run. The four names
+  // are the same set chatToolFollowup.WEB_TOOLS strips from the follow-up list.
+  if (ctx.webBarred && WEB_REFUSAL_TOOLS.has(name)) {
+    return `${name} is not offered in this turn — the material in hand is the subject and the words never asked for the web. Ask for the web in words and it comes back.`;
   }
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
@@ -855,4 +875,83 @@ export function refusalWithData(
       : "") +
     ` ${instruction}`
   );
+}
+
+// ── Running independent calls together (CR-66, #744) ──────────────────
+/**
+ * Tools whose calls must not overlap, whatever their declared side effects say.
+ *
+ * The list is deliberately blunt. Anything that writes, spends plan minutes,
+ * starts work, or answers as another bot keeps its own turn order: two writes
+ * racing can land in either order on the owner's board, and a bot asking another
+ * bot twice at once makes the conversation's own record depend on who replied
+ * first. `read-only` is the only class that gains from overlap.
+ */
+const ALWAYS_SERIAL = new Set([
+  "ask_bzilla",
+  "ask_agent",
+  "make_agent",
+  "use_browser",
+  "run_orchestration",
+  "start_code_project",
+  "generate_music",
+  "generate_video",
+  "schedule_job",
+  "calendar_dates",
+  "write_paper_cards",
+  "draw_board",
+  "render_document",
+  "render_presentation",
+  "render_sheet",
+  "render_infographic",
+  "save_draft",
+  "add_idea_board_card",
+]);
+
+/**
+ * May this call run at the same time as another call from the same assistant
+ * message? Only a read-only tool with no order of its own — and an unknown name
+ * is never safe, because nothing here can vouch for it.
+ */
+export function isParallelSafe(name: string): boolean {
+  if (ALWAYS_SERIAL.has(name)) return false;
+  return policyFor(name)?.sideEffects === "read-only";
+}
+
+/**
+ * How one assistant message's calls are run: consecutive independent calls are
+ * grouped (at most `limit` at a time), and a call with side effects or ordering
+ * gets a batch of its own so nothing overlaps it.
+ *
+ * Returns indices into the calls array, so the caller keeps the model's own
+ * order for the results it feeds back.
+ */
+export function toolCallBatches(names: readonly string[], limit: number): number[][] {
+  const cap = Math.max(1, Math.floor(limit) || 1);
+  const batches: number[][] = [];
+  let open: number[] | null = null;
+  names.forEach((name, index) => {
+    if (!isParallelSafe(name)) {
+      open = null;
+      batches.push([index]);
+      return;
+    }
+    if (!open || open.length >= cap) {
+      open = [];
+      batches.push(open);
+    }
+    open.push(index);
+  });
+  return batches;
+}
+
+/**
+ * Run one batch at once. Results come back tagged with their index, so the
+ * caller can restore the model's order however the finishes interleave.
+ */
+export async function runToolCallBatch<T>(
+  batch: readonly number[],
+  run: (index: number) => Promise<T>,
+): Promise<Array<{ index: number; value: T }>> {
+  return Promise.all(batch.map(async (index) => ({ index, value: await run(index) })));
 }

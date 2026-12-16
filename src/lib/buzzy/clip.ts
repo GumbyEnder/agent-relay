@@ -148,10 +148,27 @@ const DRAWN_LOOK =
   /\b(cartoon|anime|animated|animation|pixar|disney|3d render|cgi|clay(?:mation)?|stop[-\s]?motion|drawing|drawn|sketch|illustrat\w*|water ?colou?r|oil painting|painting|painted|pixel art|lego|comic|manga|low[-\s]?poly|vector|paper[-\s]?cut)\b/i;
 
 /**
+ * Looks that have to be DRAWN, not merely "not photographic" (review 16725).
+ *
+ * A named illustration style used to be kept and then never enforced: "cartoon" sat
+ * inside the sentence as one adjective, the realistic line was correctly dropped, and
+ * the provider still filmed the bee. A style the person named is an instruction, so
+ * it is stated as one before their words — which are not reordered.
+ *
+ * Deliberately NOT here: the 3D and puppeted looks (cgi, 3d render, pixar, disney,
+ * lego, claymation, stop-motion). Those are rendered or shot frame by frame, and
+ * "draw every frame" would be wrong for them; they keep the older behaviour — the
+ * realistic line is dropped and nothing is added.
+ */
+const ILLUSTRATED_LOOK =
+  /\b(oil painting|water ?colou?r|pixel art|paper[-\s]?cut|illustrat\w*|cartoon|anime|animated|animation|drawing|drawn|sketch|painting|painted|comic|manga|low[-\s]?poly|vector)\b/i;
+
+/**
  * The prompt the model is given. The person's own words lead; one line after them
  * says what a clip is NOT, because the failures the owner saw were exactly those:
  * text cards and a voice reading lines ("it also had speak clearly"). A look the
  * person named (cartoon, watercolour …) is kept; otherwise it is filmed footage.
+ * An illustration style also LEADS, as an instruction (#784).
  */
 export function clipPrompt(scene: string, opts?: { fromPicture?: boolean }): string {
   const words = String(scene || "").replace(/\s+/g, " ").trim().slice(0, 1500);
@@ -161,7 +178,11 @@ export function clipPrompt(scene: string, opts?: { fromPicture?: boolean }): str
     const what = words || "gentle, natural movement in the scene";
     return `Bring this picture to life: ${what}. Keep the picture's own look, colours and subjects. ${tail}`;
   }
-  return `${words.replace(/[.!?]+$/, "")}. ${look}${tail}`;
+  const drawn = words.match(ILLUSTRATED_LOOK);
+  const lead = drawn
+    ? `Style: ${drawn[0].toLowerCase()} — draw every frame as ${drawn[0].toLowerCase()} artwork. No photographic realism, no real-camera footage. `
+    : "";
+  return `${lead}${words.replace(/[.!?]+$/, "")}. ${look}${tail}`;
 }
 
 /** What a model can do. OpenRouter lists it; for other providers a few known names. */
