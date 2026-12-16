@@ -3474,7 +3474,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var size = doc.bytes ? " · " + Math.max(1, Math.round(doc.bytes / 1024)) + " KB" : "";
       var icon = /\.pdf$/i.test(name) ? "\uD83D\uDCC4"
         : /\.(docx|doc)$/i.test(name) ? "\uD83D\uDCDD"
-        : /\.csv$/i.test(name) ? "\uD83D\uDCCA"
+        : /\.(csv|xlsx|xls)$/i.test(name) ? "\uD83D\uDCCA"
         : "\uD83D\uDCCE";
       var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var dl = doc.downloadUrl.indexOf("/api/") === 0 ? doc.downloadUrl : esc(doc.downloadUrl);
