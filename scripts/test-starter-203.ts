@@ -308,5 +308,23 @@ check(
   j(recipe && boundaryViolations(recipe, BAD_DRAFT)),
 );
 
+// 7. the four checks REACH response.review (#762 hold fix, room 16613). They
+//    are registered on the complaint_resolution playbook, but
+//    playbookChecks(jobType) is keyed by the CLASSIFIER type (letter, legal,
+//    …), so the checks would sit on the playbook and never render — exactly the
+//    hold. The server must judge them the way reminder/proposal/handover/quote
+//    are judged, and spread them into the review the client renders.
+{
+  const srvSrc = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  check(
+    "the complaint checks are judged on the journey's deliverable",
+    /complaintJob\s*\n?\s*\?\s*complaintChecks\(journeyReviewText, ownerReviewText\)/.test(srvSrc),
+  );
+  check(
+    "they are spread into the review the client renders",
+    /\.\.\.quoteChecks, \.\.\.complaintChecksList\]/.test(srvSrc),
+  );
+}
+
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);
 if (failures > 0) process.exit(1);

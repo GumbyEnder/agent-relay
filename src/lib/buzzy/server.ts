@@ -45,6 +45,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
+import { complaintChecks } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -6228,7 +6229,20 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
           detail: c.detail,
         }))
       : [];
-    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks, ...quoteChecks];
+    // BZ-J05 (#203, room 16613): the complaint's four executable checks. They
+    // are registered on the playbook under `complaint_resolution`, but
+    // playbookChecks(jobType) is keyed by the CLASSIFIER type (letter, legal,
+    // …) — never the journey — so the checks existed and never reached
+    // response.review. Judged here the way reminder/proposal/handover/quote
+    // are, on the journey's deliverable. Warnings only — never block.
+    const complaintChecksList = complaintJob
+      ? complaintChecks(journeyReviewText, ownerReviewText).map((c) => ({
+          label: c.label,
+          verdict: c.verdict,
+          detail: c.detail,
+        }))
+      : [];
+    response.review = [...universalChecks, ...typeChecks, ...reminderChecks, ...proposalChecks, ...handoverChecks, ...quoteChecks, ...complaintChecksList];
     // Self-check: a draft must not invent a dollar amount the owner never gave.
     const ownerText = [message, ...history.filter((h) => h.role === "user").map((h) => h.content)].join(" ");
     // C-04 follow-up (defects 2+3): the warning must judge the SAME body the
