@@ -36,7 +36,7 @@ import {
   tableFigureKeys,
   type TablePayload,
 } from "../src/lib/buzzy/dataSheet";
-import { renderSheet } from "../src/lib/buzzy/artifact";
+import { artifactExportFormat, renderPresentation, renderSheet } from "../src/lib/buzzy/artifact";
 import { parseTableBytes, readTable } from "../src/lib/buzzy/tableRead";
 import { getSql } from "../src/lib/db";
 
@@ -292,6 +292,30 @@ async function main() {
     mixed.text.includes("842") && !mixed.text.includes("77,777") && mixed.stripped.includes("77,777"),
     mixed.text,
   );
+
+  // ── FIXTURE E: the card's name and the bytes behind its link agree (#783) ──
+  // The chat card takes its NAME from the render (quibbleflux-orders.xlsx) and the
+  // format in its LINK from that same render's content type. The old mapping tested
+  // /word|officedocument/, which the spreadsheet subtype carries too — so a card
+  // named for a workbook linked to the turn's Word document. These checks pin the
+  // mapping to the exact subtype, from the real renderers' own output rather than
+  // from strings typed here.
+  const sheetRender = await renderSheet({ title: "Orders", rows: [{ label: "Pad", amount: 4130 }] });
+  check("FIXTURE E: the sheet renders", sheetRender.ok === true, sheetRender.ok ? "" : sheetRender.error);
+  const sheetCt = String(sheetRender.contentType ?? "");
+  check("…named as a workbook", /\.xlsx$/i.test(String(sheetRender.filename ?? "")), String(sheetRender.filename ?? ""));
+  check("…served as a workbook", artifactExportFormat(sheetCt) === "xlsx", `${sheetCt} -> ${artifactExportFormat(sheetCt)}`);
+  // The trap itself, pinned: the family test the old code used cannot tell a sheet
+  // from a document, which is exactly how the mismatch got through review.
+  check("…and the old /word|officedocument/ test misreads that type as Word", /word|officedocument/i.test(sheetCt), sheetCt);
+
+  const deckRender = await renderPresentation({ title: "Deck", slides: [{ title: "One", bullets: ["A"] }] });
+  check("FIXTURE E: the deck renders", deckRender.ok === true, deckRender.ok ? "" : deckRender.error);
+  check("…served as a deck, not as a Word file", artifactExportFormat(deckRender.contentType) === "pptx", String(deckRender.contentType ?? ""));
+  check("…a Word document is still a .docx", artifactExportFormat("application/vnd.openxmlformats-officedocument.wordprocessingml.document") === "docx");
+  check("…a PDF stays a .pdf", artifactExportFormat("application/pdf") === "pdf");
+  check("…a calendar stays .ics", artifactExportFormat("text/calendar; charset=utf-8") === "ics");
+  check("…and an unknown type falls back to the Markdown text export", artifactExportFormat(undefined) === "md");
 
   console.log(failures === 0 ? "\ndata-sheet: all checks passed" : `\ndata-sheet: ${failures} failed`);
   process.exit(failures === 0 ? 0 : 1);

@@ -25,8 +25,10 @@
  *      file invites: 8,320 (a reader that skipped the first row), 12,451 (off by one) or
  *      24,900 (the file's own TOTAL row counted twice);
  *   7. looks for the downloadable sheet the journey offers, and if a card is present
- *      fetches its link and requires a 2xx. If no card is offered the report SAYS SO —
- *      it does not invent an affordance;
+ *      fetches its link and requires the bytes to BE the file the card named — the
+ *      spreadsheet Content-Type, the extension the card shows, and an .xlsx inside
+ *      (a ZIP carrying xl/workbook.xml) — not merely a 2xx (#783). If no card is
+ *      offered the report SAYS SO — it does not invent an affordance;
  *   8. asserts nothing was sent (the run's only mail is the sign-in link; no sending tool
  *      was offered or called; the reply claims no send) and no Honey was spent (the
  *      account's own usage ledger holds no capability use and no wallet movement);
@@ -578,28 +580,51 @@ async function checkJourney(browser, cookie, origin, vp, ctx, standInUrl) {
         const link = sheetLinks[0];
         const url = link.href.startsWith("http") ? link.href : `${origin}${link.href}`;
         const dl = await fetch(url, { headers: { cookie, origin }, redirect: "manual" });
-        const bytes = (await dl.arrayBuffer()).byteLength;
+        const body = new Uint8Array(await dl.arrayBuffer());
+        const bytes = body.byteLength;
         const cardName = (link.card.match(/([\w-]+\.(?:xlsx|xls|csv))\b/i) || [])[1] || null;
+        const contentType = String(dl.headers.get("content-type") || "");
         const delivered = (String(dl.headers.get("content-disposition") || "").match(/filename="([^"]+)"/) || [])[1] || null;
+        const extOf = (n) => (/\.([A-Za-z0-9]{2,5})$/.exec(String(n || "")) || [])[1]?.toLowerCase() || null;
+        const cardExt = extOf(cardName);
+        const deliveredExt = extOf(delivered);
+        // What the bytes ARE, read from the bytes. An Office file is a ZIP whose own
+        // entries name its parts: an .xlsx carries xl/workbook.xml, a .docx carries
+        // word/document.xml, a .pptx carries ppt/presentation.xml. A 2xx with the wrong
+        // file inside cannot pass this — which is the whole point of #783 (#600 recorded
+        // the mismatch as a note and still reported PASS).
+        const zip = body[0] === 0x50 && body[1] === 0x4b && body[2] === 0x03 && body[3] === 0x04;
+        const zipText = zip ? Buffer.from(body).toString("latin1") : "";
+        const bytesAre = !zip
+          ? "not-an-office-zip"
+          : zipText.includes("xl/workbook.xml")
+            ? "xlsx"
+            : zipText.includes("word/document.xml")
+              ? "docx"
+              : zipText.includes("ppt/presentation.xml")
+                ? "pptx"
+                : "zip";
         sheet = {
           offered: true,
           href: link.href,
           label: link.label,
           card: excerpt(link.card, 200),
           cardName,
+          cardExt,
           status: dl.status,
           resolves: dl.status >= 200 && dl.status < 300,
-          contentType: dl.headers.get("content-type"),
+          contentType,
           contentDisposition: dl.headers.get("content-disposition"),
           delivered,
+          deliveredExt,
           bytes,
-          // Said plainly, never hidden: the card names the .xlsx, and this link is the
-          // turn's document export route, which converts the text to Word. A 2xx here
-          // proves the card's link delivers a file; it does not prove it is the sheet.
-          sameFormatAsCard: cardName && delivered ? new RegExp(`\\.${cardName.split(".").pop()}$`, "i").test(delivered) : null,
+          bytesAre,
+          // The claim the card makes and the file it hands back, side by side.
+          sameFormatAsCard:
+            cardExt && (deliveredExt || bytesAre) ? deliveredExt === cardExt && bytesAre === cardExt : null,
         };
         if (sheet.sameFormatAsCard === false) {
-          sheet.warning = `the card names ${cardName}, but the link hands back ${delivered} (${sheet.contentType}) — the sheet is in the Library; this card's export route converts the document to Word`;
+          sheet.warning = `the card names ${cardName}, but the link hands back ${delivered ?? bytesAre} (${contentType || "no content type"}), whose bytes read as ${bytesAre}`;
         }
         ok(
           sheet.resolves,
@@ -607,6 +632,31 @@ async function checkJourney(browser, cookie, origin, vp, ctx, standInUrl) {
           { sheet },
         );
         ok(bytes > 0, "the sheet's download link answered 2xx with no body", { sheet });
+        // ── #783: the card's name and the bytes behind its link must agree ──
+        // A 2xx only proves a file arrived. These three checks decide that the file is
+        // the one the card named: the served type, the delivered extension, and the
+        // bytes' own identity. Any one of them is enough to fail the row.
+        ok(cardName, "the sheet card is present but names no file type, so its name cannot be checked", { sheet });
+        // A .csv is text, not an Office zip; everything else must be the Office type
+        // the card's extension names.
+        const expectedBytes = cardExt === "csv" ? "not-an-office-zip" : cardExt;
+        ok(
+          cardExt !== "csv"
+            ? /spreadsheetml\.sheet/i.test(contentType)
+            : /text\/csv/i.test(contentType),
+          `the sheet's link served "${contentType || "no content type"}" — a card naming ${cardName} must serve a spreadsheet (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet) (#783)`,
+          { sheet },
+        );
+        ok(
+          deliveredExt === cardExt,
+          `the card names ${cardName} but the link hands back ${delivered || "a file with no name"} — the name and the bytes must agree (#783)`,
+          { sheet },
+        );
+        ok(
+          bytesAre === expectedBytes,
+          `the bytes behind the card's link read as ${bytesAre}, not the ${cardExt} the card names (#783)`,
+          { sheet },
+        );
       }
 
       // ── Nothing sent ────────────────────────────────────────────────────
@@ -672,7 +722,7 @@ async function checkJourney(browser, cookie, origin, vp, ctx, standInUrl) {
         ms: Date.now() - started,
         assertion: `the reply in Talk carries ${FIGURE}, the total of the amount column (4130+3800+2420+2100), and none of the misreads (${DECOYS.map((d) => d.figure).join(", ")})${
           sheet.offered
-            ? `; the sheet card is present and its download link answered HTTP ${sheet.status}`
+            ? `; the sheet card is present and its download link answered HTTP ${sheet.status} with ${sheet.contentType}, ${sheet.bytesAre} bytes named ${sheet.delivered ?? "?"} — the card's name and the bytes agree`
             : "; no sheet card was offered, reported as such"
         }`,
         replyExcerpt: excerpt(reply),
@@ -682,6 +732,11 @@ async function checkJourney(browser, cookie, origin, vp, ctx, standInUrl) {
           decoysAbsent: true,
           sheetOffered: sheet.offered,
           sheetDownloadResolves: sheet.offered ? sheet.resolves : "not-offered",
+          // #783: a 2xx is not delivery. These are the checks that make the card's name
+          // and the file behind its link one claim.
+          sheetFormatMatchesCard: sheet.offered ? sheet.sameFormatAsCard : "not-offered",
+          sheetServedContentType: sheet.offered ? sheet.contentType : "not-offered",
+          sheetBytesAre: sheet.offered ? sheet.bytesAre : "not-offered",
           readTableResultReachedModel: readResult ? true : "not observable (real model)",
           calculateResultReachedModel: calcResult ? true : "not observable (real model)",
           strayToolRan: strayRan.length > 0, ranTools,
@@ -828,7 +883,7 @@ function renderMarkdown(report) {
     ? sheets
         .map(
           (r) =>
-            `- ${r.viewport}: card \`${r.sheet.cardName || "file"}\` → \`${r.sheet.href}\` → HTTP ${r.sheet.status} (${r.sheet.contentType || "no type"}, ${r.sheet.bytes} bytes)${r.sheet.contentDisposition ? `, ${r.sheet.contentDisposition}` : ""}${r.sheet.warning ? `\n  - **Note:** ${r.sheet.warning}` : ""}`,
+            `- ${r.viewport}: card \`${r.sheet.cardName || "file"}\` → \`${r.sheet.href}\` → HTTP ${r.sheet.status} (${r.sheet.contentType || "no type"}, ${r.sheet.bytes} bytes)${r.sheet.contentDisposition ? `, ${r.sheet.contentDisposition}` : ""}${r.sheet.bytesAre ? ` — bytes: ${r.sheet.bytesAre}` : ""}${r.sheet.warning ? `\n  - **Note:** ${r.sheet.warning}` : ""}`,
         )
         .join("\n")
     : "- No file card was rendered in any conversation, so no download link existed to check. The journey offered **no** downloadable sheet in this run — that is what the report says, and nothing here invents one.";
@@ -1166,7 +1221,7 @@ function finish(ctx, started) {
           "The phrasing is the deployment's own model's; another model may answer the same cells in different words.",
         ]),
     sheetOffered
-      ? "The sheet card is real and its link answers 2xx — but the link is the turn's own document export route (/api/buzzy/documents/<id>?format=docx), so what it hands back is the document converted to Word, not the .xlsx the card names (see the content-type on each row). The sheet itself is in the person's Library. A 2xx here proves the card delivers a file; it does not prove the file is the sheet, and this report does not claim it does."
+      ? "The sheet card's name and the bytes behind its link are checked against each other (#783): the served Content-Type must be the spreadsheet type, the delivered filename must carry the extension the card names, and the bytes themselves must be an .xlsx (a ZIP carrying xl/workbook.xml). What is proven is that the file the card offers IS the sheet it names — not merely that the link answered 2xx, which is all #600's report could say. The sheet is also in the person's Library."
       : "No sheet card was rendered by the interface in this run, so the report states that plainly instead of asserting an affordance that was not there. The journey's playbook says charts are out of scope for this slice, so no chart was expected.",
     "This branch widens the follow-up tool list for the data-sheet journey's own read_table turn (src/lib/buzzy/chatToolFollowup.ts + server.ts: calculate and render_sheet stay offered for the round after the read). Without that gate the same probe fails at every width with dataSheet.ts's guard answering instead of the total — 'That figure isn't in the cells of the table I read, and the calculator didn't produce it — I won't quote a number I can't source.' — because every tool but use_browser/read_web_page is withdrawn after a tool result, so the calculator the journey depends on could never run.",
     "Only this one CSV and these four widths were driven. XLSX, pasted tables, cut-off tables and a real model's arithmetic choices are covered by scripts/test-data-sheet.ts, not here.",
