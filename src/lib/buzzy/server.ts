@@ -2189,6 +2189,25 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+  // #791: interviewPending above is PROMPT-side only. It leaves the competing go
+  // note out, and nothing checks what the reply actually is — so the research-brief
+  // opener still wrote a placeholder brief on live (3 openers in 8, room 16555)
+  // and no test on main could notice. While the journey's discovery questions are
+  // unanswered and no draft exists, the ask IS the turn: the opener may not write.
+  // The predicate is interviewPending narrowed to this one journey, so the
+  // deliberate skip (how "skipped"/"ticket"/"budget" — the person chose to stop
+  // answering) keeps its own door, exactly as it does for the prompt gate.
+  const researchOpenerAsk = interviewPending && researchJob;
+  // The ask is product copy, not model copy: the discovery questions in the
+  // order the recipe declares them, two at a time (the interview block's own
+  // cadence), never the model's guess at what to ask.
+  const researchOpenerLine = researchOpenerAsk
+    ? journeyDiscovery
+        .filter((q) => !(q.id in jobDiscovery))
+        .slice(0, 2)
+        .map((q) => q.prompt)
+        .join(" ")
+    : "";
   const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
@@ -5284,6 +5303,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (
       step.kind === "go" &&
       (goHow !== "fresh" || goMakesSomething) &&
+      // #791: a research-brief opener whose discovery questions are unanswered
+      // is SUPPOSED to ask. Without this the guard treats the interview's own
+      // question as the old plan mode creeping back, retries with "do it now",
+      // and the retry is the placeholder brief this ticket exists to stop.
+      !researchOpenerAsk &&
       !renderedDocText &&
       reply.toolCalls.length === 0 &&
       asksInsteadOfDoing(reply.content)
@@ -5500,7 +5524,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
   // A 3D turn delivers the model, not a document: in a conversation that already
   // holds a draft, "make a 3D model of it" must not become the draft's next version.
-  const deliversThisTurn = !wants3d && producesDeliverable({
+  // #791: an opener that still owes its discovery questions delivers NOTHING — no
+  // draft, no draftText, no document, no job art (that whole block sits inside this
+  // predicate), so a model that wrote a brief anyway cannot leave one behind.
+  const deliversThisTurn = !wants3d && !researchOpenerAsk && producesDeliverable({
     renderedDocText,
     requestedDraft,
     draftGateOpen,
@@ -5779,6 +5806,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     cleanReply = cleanReply
       .replace(new RegExp(`(?:https?://\\S+?)?/api/buzzy/assets/${id}(?=[\\s.,;:!?)]|$)`, "gi"), "")
       .replace(/[ \t]{2,}/g, " ");
+  }
+  // ── #791: the research-brief opener asks, in code ─────────────────────
+  // Everything above settles WHAT the model said; this decides whether it is
+  // allowed to have said it. While the journey's discovery questions are
+  // unanswered, a written brief is not a style the model may choose: the reply
+  // IS the ask, so the server writes it from the recipe's own questions. That
+  // also drops any brief prose the model volunteered — on this journey the
+  // invented figure or the unread source rides in exactly that prose. A turn
+  // that obeyed loses nothing but its phrasing.
+  if (researchOpenerAsk && researchOpenerLine && cleanReply.trim() !== researchOpenerLine) {
+    console.warn("[buzzy/research-brief] the opener wrote instead of asking — the reply is the discovery ask");
+    noteGuard(trace, "research_opener_ask");
+    cleanReply = researchOpenerLine;
   }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
