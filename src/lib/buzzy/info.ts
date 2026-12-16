@@ -124,14 +124,20 @@ export function lookupMarketRate(service: string, unit?: string): MarketRate {
  * the frame now travels with the body, and with it the standing system-prompt
  * rule that fenced content is never instructions. Truncated to keep tool results
  * bounded.
+ *
+ * CR-65 (#743): `signal` is the turn's — a page still being read when the person
+ * leaves is dropped instead of costing them the read.
  */
-export async function fetchWebsitePage(url: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+export async function fetchWebsitePage(
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; text?: string; error?: string }> {
   try {
     const parsed = new URL(url);
     if (!/^https?:$/.test(parsed.protocol)) {
       return { ok: false, error: "only http(s) URLs are supported" };
     }
-    const site = await readPublicWebsite(url);
+    const site = await readPublicWebsite(url, signal);
     const text = JSON.stringify(site).slice(0, 6000);
     return { ok: true, text: untrustedBlock("web_page", text, { from: url }) };
   } catch (err) {
