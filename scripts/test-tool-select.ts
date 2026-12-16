@@ -32,7 +32,7 @@ process.env.BZ_BRAVE_KEY = "test-key-not-real";
 // toolRegistry first: its sheet of policies is initialized before the modules that
 // read it (runOrchestration -> runner -> toolRegistry is a cycle server.ts survives
 // by importing the registry first, and this test has to do the same).
-const { offeredToolNames, offeredHiveTools } = (await import("../src/lib/buzzy/toolRegistry")) as typeof import("../src/lib/buzzy/toolRegistry");
+const { offeredToolNames, offeredHiveTools, refusalFor } = (await import("../src/lib/buzzy/toolRegistry")) as typeof import("../src/lib/buzzy/toolRegistry");
 const { selectTools, readAsks, webToolsRanThisTurn } = (await import("../src/lib/buzzy/toolSelect")) as typeof import("../src/lib/buzzy/toolSelect");
 const { needsWebPrepass } = (await import("../src/lib/buzzy/webPrepass")) as typeof import("../src/lib/buzzy/webPrepass");
 const { stripUnreadCitations } = (await import("../src/lib/buzzy/replyGuards")) as typeof import("../src/lib/buzzy/replyGuards");
@@ -170,6 +170,42 @@ console.log("CR-61: material in hand and a web ask in words — the web tools st
   check("read_web_page is offered", s.toolsOffered.includes("read_web_page"));
   eq("the hard rule does not fire", s.webBarred, false);
   eq("the web pre-pass runs", s.webPrepass, true);
+}
+
+// ── 2b. H-01b: the look-up ask is its OWN paragraph (review 16613) ───────
+// The defect: the web ask was read only from paragraphs carrying a make verb, so
+// "Also, check online whether … is still trading" in its own paragraph was never
+// read, the turn was judged web-barred, and an explicit look-up lost the web tools.
+console.log("CR-61: an explicit look-up in a trailing paragraph keeps the web tools:");
+{
+  // The exact text of evals/cases/h01b-pasted-plus-look-up.json.
+  const LOOKUP = "\n\n\nAlso, check online whether autoaction.app is still trading and say so next to the invoice item.";
+  const H01B =
+    "Here are the notes from our sales sync — turn them into an action list with an owner and a due date for each item:\n\n" +
+    "- the Chinon quote still hasn't gone out, Raj is chasing it, it was due last Wednesday\n" +
+    "- the autoaction.app invoice is unpaid, Dana owns it, it needs paying before Friday\n" +
+    "- new-hire onboarding has no owner yet\n" +
+    "- Q4 numbers need checking against the ledger, Maria said she'd do it next week\n" +
+    "- the website refresh brief is stuck with the agency and nobody has looked at it" +
+    LOOKUP;
+  const s = selectTools(turn(H01B, {}, { pastedMaterial: true }));
+  eq("the hard rule does not fire on H-01b", s.webBarred, false);
+  check("web_search is offered", s.toolsOffered.includes("web_search"), JSON.stringify(s.toolsOffered));
+  check("read_web_page is offered", s.toolsOffered.includes("read_web_page"), JSON.stringify(s.toolsOffered));
+  eq("the web pre-pass runs", s.webPrepass, true);
+
+  // The same paste with the look-up removed is still barred: the fix must not
+  // switch the hard rule off for every paste.
+  const barred = selectTools(turn(H01B.replace(LOOKUP, ""), {}, { pastedMaterial: true }));
+  eq("the same paste without the look-up is still barred", barred.webBarred, true);
+  check("and offers no web tool", !hasWeb(barred.toolsOffered), JSON.stringify(barred.toolsOffered));
+  eq("and the pre-pass is off", barred.webPrepass, false);
+
+  // The registry is the last gate: a web call the model emits anyway is refused.
+  const refused = refusalFor("web_search", { draftGateOpen: false, webBarred: true });
+  check("a barred turn refuses web_search by name", !!refused && /not offered on this turn/.test(refused), String(refused));
+  const notBarred = refusalFor("web_search", { draftGateOpen: false, webBarred: false });
+  eq("an unbarred turn does not refuse it", notBarred, null);
 }
 
 // ── 3. a URL in the message ──────────────────────────────────────────────

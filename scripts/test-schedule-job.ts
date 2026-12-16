@@ -620,7 +620,11 @@ async function main() {
   // turn facts (schedule: scheduleJobAsk, asserted above) and the schedule_job
   // rule fires on it, guarded the way the old !explicitDocumentRequest was.
   const selSrc = src("src/lib/buzzy/toolSelect.ts");
-  check("the ask is a way onto the tool surface", /scheduleJob: boolean/.test(selSrc) && /tool: "schedule_job"/.test(selSrc));
+  check(
+    "the ask is a way onto the tool surface",
+    /scheduleJob: boolean/.test(selSrc) &&
+      /a\.scheduleJob \|\|/.test((selSrc.match(/function opensToolSurface[\s\S]{0,1200}/) ?? [""])[0]),
+  );
   // …and it is the ONLY way the tool is offered: the turn context carries the ask,
   // and the registry's schedule gate reads it. Without this wiring the gate is shut
   // on every turn, including a real one.

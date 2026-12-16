@@ -53,7 +53,7 @@ import { asksToManageSchedule } from "./scheduleJob";
 import { asksToSearchWork } from "./searchWork";
 import { asksToReadTable } from "./tableRead";
 import { asksForPaperDates } from "./timeCheck";
-import { askOverPastedContent, asksForTheWeb, needsWebPrepass } from "./webPrepass";
+import { askOutsidePaste, askOverPastedContent, asksForTheWeb, needsWebPrepass } from "./webPrepass";
 
 /**
  * The tools that reach the live web from a chat turn. Kept in step with
@@ -394,7 +394,12 @@ export function selectTools(turn: ToolSelectTurn): ToolSelection {
   // the notes the person pasted would count as "they asked for the web".
   const pasteAsk = askOverPastedContent(str(turn.message));
   const material = materialInHand(turn, pasteAsk);
-  const webAsk = asksForTheWeb(pasteAsk ?? str(turn.message));
+  // H-01b (review 16613): on a paste-shaped turn the web ask is read from the
+  // make-request paragraph AND from every paragraph outside the paste. Judging only
+  // make-verb paragraphs missed "Also, check online whether … is still trading" in
+  // its own paragraph, and an explicit look-up lost the web tools.
+  const outsideAsk = pasteAsk != null ? askOutsidePaste(str(turn.message)) : null;
+  const webAsk = asksForTheWeb([pasteAsk, outsideAsk].filter(Boolean).join("\n") || str(turn.message));
   const webBarred = material && !webAsk;
   if (material) {
     reasons.push(

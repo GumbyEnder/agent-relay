@@ -631,6 +631,12 @@ export const TOOL_POLICIES: ToolPolicy[] = [
 ];
 
 export interface ToolContext {
+  /**
+   * CR-61 (review 16613): the surface withdrew the web tools because the person's
+   * own material is in hand and the turn never asked for the web. A call the model
+   * emits anyway is refused here — the registry is the last gate, not the list.
+   */
+  webBarred?: boolean;
   /** True once the brief is complete or the owner asked for the deliverable. */
   draftGateOpen: boolean;
   /** The owner chose Lockdown: nothing that leaves BeeZilla is offered. */
@@ -712,6 +718,9 @@ export function offeredToolNames(ctx: ToolContext): string[] {
   return TOOL_POLICIES.filter((p) => allowed(p, ctx)).map((p) => p.name);
 }
 
+/** The tools the CR-61 hard rule withdraws when the material is in hand. */
+const WEB_TOOL_NAMES = new Set(["web_search", "read_web_page", "fetch_website", "lookup_market_rate"]);
+
 export function policyFor(name: string): ToolPolicy | undefined {
   return TOOL_POLICIES.find((p) => p.name === name);
 }
@@ -728,6 +737,12 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   }
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
+  }
+  // CR-61 (review 16613): material in hand and no web ask in words. The tool list is
+  // the gate, but a model can still emit a call for a name it knows; running it would
+  // make the hard rule advisory.
+  if (ctx.webBarred && policy.egress && WEB_TOOL_NAMES.has(name)) {
+    return `${name} is not offered on this turn — what the person gave you is the material to work from, and they did not ask for the web. Work from their material; do not claim you cannot browse.`;
   }
   if (policy.gate === "hive" && !allowed(policy, ctx)) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "this conversation is not one that may ask."}`;

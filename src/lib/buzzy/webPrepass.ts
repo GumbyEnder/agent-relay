@@ -282,6 +282,37 @@ export function askOverPastedContent(message: string): string | null {
   return askText;
 }
 
+/**
+ * The paragraphs of a paste-shaped message that are NOT the paste (review 16613,
+ * H-01b). `askOverPastedContent` keeps only paragraphs carrying a make verb, so
+ * "Also, check online whether autoaction.app is still trading." — its own
+ * paragraph, no make verb — was never read, the turn was judged web-barred, and
+ * an explicit look-up ask lost the web tools.
+ *
+ * A paragraph is the paste when at least half its lines carry a paste cue (a
+ * bullet, a numbered item, a heading, a bracket, a "Name: task" label) or when it
+ * is a long blob. Everything else is something the person said to BeeZilla, and
+ * the web ask is judged on all of it. Null when the message is not paste-shaped,
+ * so ordinary turns are untouched.
+ */
+export function askOutsidePaste(message: string): string | null {
+  const m = String(message || "").trim();
+  if (!m) return null;
+  const lines = m.split("\n");
+  if (lines.length < 5) return null;
+  const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+  if (cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
+  const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  if (paragraphs.length < 2) return null;
+  const spoken = paragraphs.filter((p) => {
+    if (p.length > 400) return false; // a blob, whatever it says
+    const pl = p.split("\n").filter((l) => l.trim());
+    const cues = pl.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+    return cues * 2 < pl.length;
+  });
+  return spoken.length ? spoken.join("\n") : null;
+}
+
 export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (opts.lockdown || opts.orchestrating) return false;
   // The spoken lane has no tools: the pre-pass is its only way to look anything up,
@@ -296,8 +327,12 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   // two tests, so a lookup ask over pasted content keeps its pre-pass.
   const pasteAsk = askOverPastedContent(opts.message);
   if (pasteAsk != null) {
-    if (asksTheLiveWorldThisTurn(pasteAsk)) return true;
-    return needsWebLookup(pasteAsk, opts.earlierAsks ?? []);
+    // H-01b (review 16613): the ask is the make-request paragraph AND every
+    // paragraph outside the paste — an explicit "check online" in its own
+    // paragraph is an ask, not material.
+    const askText = [pasteAsk, askOutsidePaste(opts.message)].filter(Boolean).join("\n");
+    if (asksTheLiveWorldThisTurn(askText)) return true;
+    return needsWebLookup(askText, opts.earlierAsks ?? []);
   }
   // A world ask is a lookup on its own, whatever `needsWebLookup` thinks of the
   // wording. Fifth pass (room 14060): "Read my quote.csv and compare it against BTC

@@ -145,9 +145,12 @@ async function main() {
   const selSrc = src("src/lib/buzzy/toolSelect.ts");
   const srvSrc2 = src("src/lib/buzzy/server.ts");
   const openRule = (selSrc.match(/tool: "open_item"[\s\S]{0,200}/) ?? [""])[0];
-  check("server.ts imports the module", /openItem\(/.test(srvSrc2));
+  check("server.ts imports the module", /import \{ asksToOpenItem, openItem \} from "\.\/openItem"/.test(srvSrc2));
   check("the ask is computed once", /openItem: asksToOpenItem\(message\)/.test(selSrc));
-  check("the ask is a way onto the tool surface", /surfaceOpen/.test(selSrc) && /openItem/.test(selSrc));
+  check(
+    "the ask is a way onto the tool surface",
+    /a\.openItem \|\|/.test((selSrc.match(/function opensToolSurface[\s\S]{0,1200}/) ?? [""])[0]),
+  );
   check("the read is forced on that turn", /when: \(a, f\) => a\.openItem && notBeatenBy\(a, f\)/.test(openRule));
   check("the executor runs openItem", /if \(tc\.name === "open_item"\)/.test(serverSrc) && /openItem\(sql, userId, \{/.test(serverSrc));
   const branch = (serverSrc.match(/tc\.name === "open_item"[\s\S]{0,1400}/) ?? [""])[0];

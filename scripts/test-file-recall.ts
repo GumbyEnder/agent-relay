@@ -126,9 +126,12 @@ async function main() {
   // searchWork ask (CR-37 comment: "search or recall their own past work"),
   // and the search_my_work rule fires when the ask is set and open_item is not.
   const selSrc = src("src/lib/buzzy/toolSelect.ts");
+  // The surface fact, pinned to the line it moved to (review 16613): asserting the
+  // word "surfaceOpen" exists in the file would pass with the wiring deleted.
+  const surfaceFn = (selSrc.match(/function opensToolSurface[\s\S]{0,1200}/) ?? [""])[0];
   check(
     "the recall ask opens the tool surface",
-    /surfaceOpen/.test(selSrc) && /searchWork/.test(selSrc),
+    /searchWork: asksToSearchWork\(message\)/.test(selSrc) && /a\.searchWork \|\|/.test(surfaceFn),
   );
   check(
     "the read is forced on a recall turn",

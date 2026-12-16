@@ -3698,7 +3698,10 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
         // A declared-but-withheld tool gets a REASON, never the dead phrase
         // "not available" — that phrase is what made the model invent a
         // limitation the product does not have.
-        const refusal = refusalFor(tc.name, toolCtx);
+        // The selection already decided whether this turn may reach the web; the
+        // registry gets that fact so a call the model emits anyway is refused
+        // (review 16613) rather than run behind a list it never saw.
+        const refusal = refusalFor(tc.name, { ...toolCtx, webBarred: selection.webBarred });
         if (refusal) {
           followUpMessages.push({
             role: "user",
