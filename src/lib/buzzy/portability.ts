@@ -205,6 +205,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_turns: "DELETE FROM buzzy_turns WHERE user_id = $1 RETURNING 1",
   buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
   buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
+  // CR-9: a deal memo run is the owner's financial work product, same as a video.
+  // Stages and files cascade on the job delete; their bytes live in buzzy_assets.
+  buzzy_deal_memo_jobs: "DELETE FROM buzzy_deal_memo_jobs WHERE user_id = $1 RETURNING 1",
   buzzy_graph_revisions: "DELETE FROM buzzy_graph_revisions WHERE user_id = $1 RETURNING 1",
   buzzy_graph_runs: "DELETE FROM buzzy_graph_runs WHERE user_id = $1 RETURNING 1",
   buzzy_graphs: "DELETE FROM buzzy_graphs WHERE user_id = $1 RETURNING 1",
