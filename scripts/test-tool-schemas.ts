@@ -14,6 +14,8 @@
  *      call, while side-effect tools stay serial.
  *   5. Budget exhaustion asks the model ONCE for a partial answer that names
  *      what is missing.
+ *   6. A round stopped BETWEEN batches keeps the results that already ran —
+ *      the close-out answers from them (#776 review).
  *
  * Pure: no DB, no network, no model. Run: npx tsx scripts/test-tool-schemas.ts
  */
@@ -38,6 +40,7 @@ import {
   budgetTrace,
   estimatedCallCents,
 } from "../src/lib/buzzy/budget";
+import { runToolRound, closeOutMessages } from "../src/lib/buzzy/toolLoop";
 import { pendingToolError } from "../src/lib/buzzy/chatToolFollowup";
 
 let failures = 0;
@@ -268,6 +271,78 @@ check(
   JSON.stringify(trace),
 );
 check("the trace says which ceiling stopped the turn", trace.stop === "cost", String(trace.stop));
+
+console.log("\n6. a round stopped BETWEEN batches keeps the results that ran (#776 review):");
+// The review's scenario, made deterministic: two metered searches share a batch
+// (read-only calls batch together), and the side-effect call after them keeps a
+// batch of its own. A budget whose cost ceiling is exactly two metered calls
+// stops the round between those batches — after the searches already ran.
+const roundBudget = { ...turnBudgetFor({}), wallClockMs: 1e9, costCents: estimatedCallCents("metered") * 2 };
+const roundCalls = [{ name: "web_search" }, { name: "web_search" }, { name: "schedule_job" }];
+check(
+  "the fixture really is two batches",
+  toolCallBatches(roundCalls.map((c) => c.name), TOOL_BUDGET.maxConcurrentCalls).length === 2,
+  JSON.stringify(toolCallBatches(roundCalls.map((c) => c.name), TOOL_BUDGET.maxConcurrentCalls)),
+);
+const ranInRound: string[] = [];
+const midRound = await runToolRound({
+  messages: [{ role: "user", content: "find me the lease deadlines" }],
+  carried: [],
+  reply: { content: "Looking those up.", toolCalls: roundCalls },
+  budget: roundBudget,
+  iteration: 0,
+  toolCents: 0,
+  callsRun: 0,
+  callsInParallel: 0,
+  runToolCall: async (call, index) => {
+    ranInRound.push(`${call.name}#${index}`);
+    return [{ role: "user", content: `RESULT ${call.name} #${index}: the lease deadlines` }];
+  },
+});
+check("the round stopped between batches, not after them", midRound.stopped === "cost", String(midRound.stopped));
+check(
+  "the batches before the stop ran — and only those",
+  ranInRound.length === 2 && ranInRound.includes("web_search#0") && ranInRound.includes("web_search#1"),
+  ranInRound.join(","),
+);
+check(
+  "the round's counters count the calls that ran",
+  midRound.callsRun === 2 && midRound.toolCents === estimatedCallCents("metered") * 2,
+  `${midRound.callsRun} calls ${midRound.toolCents}c`,
+);
+const roundText = midRound.followUpMessages.map((m) => m.content).join("\n");
+check("the round's follow-up keeps the assistant message that made the calls", roundText.includes("Looking those up."));
+check(
+  "the round's follow-up keeps every completed result",
+  roundText.includes("RESULT web_search #0") && roundText.includes("RESULT web_search #1"),
+  roundText.slice(0, 120),
+);
+check("the follow-up never shows a result for a call that did not run", !roundText.includes("schedule_job"));
+// What the person's turn actually sends the model: the close-out is built from
+// the round's own follow-up messages, so the results that already ran are in
+// front of the model when it is told to answer from them.
+const closing = closeOutMessages(midRound.followUpMessages, midRound.stopped);
+check(
+  "the close-out is the round's follow-up plus one instruction",
+  closing.length === midRound.followUpMessages.length + 1 && /using ONLY what the tool results above already say/.test(closing[closing.length - 1]!.content),
+);
+check(
+  "the completed results reach the close-out",
+  closing.some((m) => m.content.includes("RESULT web_search #0")) && closing.some((m) => m.content.includes("RESULT web_search #1")),
+);
+// And the same round with room to breathe completes: every batch runs, no stop.
+const openRound = await runToolRound({
+  messages: [{ role: "user", content: "find me the lease deadlines" }],
+  carried: [],
+  reply: { content: "Looking those up.", toolCalls: roundCalls },
+  budget: { ...roundBudget, costCents: 1e9 },
+  iteration: 0,
+  toolCents: 0,
+  callsRun: 0,
+  callsInParallel: 0,
+  runToolCall: async (call, index) => [{ role: "user", content: `RESULT ${call.name} #${index}` }],
+});
+check("a round inside its budget runs every batch and does not stop", openRound.stopped === null && openRound.callsRun === 3, `${openRound.stopped} ${openRound.callsRun}`);
 
 console.log(failures === 0 ? "\nPASS tool-schemas" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -131,7 +131,7 @@ import {
 } from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
-import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData, toolCallBatches, runToolCallBatch } from "./toolRegistry";
+import { offeredTools, offeredHiveTools, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
 import {
@@ -147,7 +147,8 @@ import {
   requestStakes,
   openingStakes,
 } from "./codeMonkey";
-import { askedForBudget, money, TOOL_BUDGET, turnBudgetFor, budgetStopFor, budgetTrace, budgetCloseOutNote, budgetPartialAnswer, estimatedCallCents, type BudgetStop } from "./budget";
+import { askedForBudget, money, TOOL_BUDGET, turnBudgetFor, budgetStopFor, budgetTrace, budgetPartialAnswer, type BudgetStop } from "./budget";
+import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
@@ -5012,35 +5013,31 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
       const stop = budgetStopFor(turnBudget, Date.now(), iteration, toolCents);
       if (stop) { budgetStop = stop; break; }
       roundsRun = iteration + 1;
-      const followUpMessages: Array<{ role: string; content: string }> = [...messages, ...carried];
-      followUpMessages.push({ role: "assistant", content: reply.content || "" });
-      const calls = reply.toolCalls;
-      // CR-66: independent calls from one assistant message run together (TOOL_BUDGET
-      // .maxConcurrentCalls at a time); a call with side effects, or one whose order
-      // matters, keeps a batch of its own. Results are appended in the model's own
-      // call order, so the follow-up prompt never depends on who finished first.
-      const batches = toolCallBatches(calls.map((c) => c.name), TOOL_BUDGET.maxConcurrentCalls);
-      let outOfBudget: BudgetStop = null;
-      for (const batch of batches) {
-        // Checked between batches as well as between rounds: a slow batch must stop
-        // the loop, not queue the rest of the round behind it.
-        outOfBudget = budgetStopFor(turnBudget, Date.now(), iteration, toolCents);
-        if (outOfBudget) break;
-        toolCents += batch.reduce((cents, i) => cents + estimatedCallCents(policyFor(calls[i]!.name)?.cost), 0);
-        callsRun += batch.length;
-        if (batch.length > 1) callsInParallel += batch.length;
-        const done = await runToolCallBatch(batch, (i) => runToolCall(calls[i]!, iteration));
-        for (const r of done) followUpMessages.push(...r.value);
-      }
-      if (outOfBudget) { budgetStop = outOfBudget; break; }
+      // CR-66 (#776 review): the round runs in toolLoop.ts now. It used to be
+      // inline, and a budget stop BETWEEN batches broke out before the round's
+      // bookkeeping (carried / lastFollowUpMessages), so the batches that had
+      // already run never reached the close-out — which asks the model to answer
+      // "using ONLY what the tool results above already say". Keeping that
+      // bookkeeping inside the round is the fix: the caller saves the round's
+      // follow-up messages BEFORE acting on the stop, whether it stopped or not.
+      const round = await runToolRound({
+        messages, carried, reply, budget: turnBudget, iteration,
+        toolCents, callsRun, callsInParallel,
+        runToolCall: (call, _index, it) => runToolCall(call, it),
+      });
+      toolCents = round.toolCents;
+      callsRun = round.callsRun;
+      callsInParallel = round.callsInParallel;
       // A board's work can reach one browser node after another (make the song, then post it): on a
       // browser turn BeeZilla's browser stays on hand after a result — and only it: a website's words
       // are in the conversation now, so nothing that reads or searches the web is offered, and only
       // the board's own globes can run (useBrowserTool `later`).
-      carried = followUpMessages.slice(messages.length);
-      lastFollowUpMessages = followUpMessages;
+      carried = round.followUpMessages.slice(messages.length);
+      lastFollowUpMessages = round.followUpMessages;
+      if (round.stopped) { budgetStop = round.stopped; break; }
+      const calls = reply.toolCalls;
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, calls.map((tc) => tc.name), compareLegs && calcCalls < 8);
-      reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined });
+      reply = await chatCompletionFull(round.followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
       // lands on the turn as it happens.
@@ -5125,7 +5122,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     }
     if (reply.toolCalls.length > 0 || budgetStop) {
       const closing = await chatCompletionFull(
-        [...lastFollowUpMessages, { role: "user", content: budgetCloseOutNote(budgetStop ?? "rounds") }],
+        closeOutMessages(lastFollowUpMessages, budgetStop ?? "rounds"),
         { model: routedModel, maxTokens: 1600 },
       );
       // T-16: the close-out is a real model call, so its spend lands on the turn.
