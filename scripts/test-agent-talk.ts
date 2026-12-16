@@ -1055,17 +1055,22 @@ const model = http.createServer((req, res) => {
   await ok("the retry without tools is only for a turn whose only tools were the asking: a document, browser or paper turn keeps its own", () => {
     // Since the globe (browserRun.ts) a browser turn carries tools too, and since main's paper stack
     // (CR-22) a "put the cards on the board" turn does. If the model refused the list, answering it
-    // without its tool would leave it only able to claim the work, never do it. Every reason for a
-    // tool surface lives in wantsToolSurface, and the retry is for turns that had none of them.
+    // without its tool would leave it only able to claim the work, never do it. CR-61 moved every
+    // reason for a tool surface into toolSelect.ts's opensToolSurface; the retry is for turns that
+    // had none of them, so the reasons are pinned at the new home, the document detector keeps its
+    // old read, and server.ts is pinned to consume the selection's answer.
     const src = readFileSync(join(process.cwd(), "src", "lib", "buzzy", "server.ts"), "utf8");
+    const sel = readFileSync(join(process.cwd(), "src", "lib", "buzzy", "toolSelect.ts"), "utf8");
     const line = src.split("\n").find((l) => /const onlyHive = /.test(l)) ?? "";
     truthy(/!wantsToolSurface\b/.test(line), line.trim());
-    const surface = src.split("\n").find((l) => /const wantsToolSurface = /.test(l)) ?? "";
-    for (const reason of ["draftGateOpen", "isExplicitDocumentRequest", "browserTurn", "paperWriteAsk"]) {
-      truthy(new RegExp("\\b" + reason + "\\b").test(surface), `${reason} opens the surface: ${surface.trim()}`);
+    truthy(/const wantsToolSurface = selection\.surfaceOpen;/.test(src), "server.ts takes the surface from the selection");
+    const surface = (sel.match(/export function opensToolSurface[\s\S]*?\n\}/) ?? [""])[0];
+    for (const reason of ["draftGateOpen", "explicitDocument", "browserTurn", "paperWrite"]) {
+      truthy(new RegExp("\\b" + reason + "\\b").test(surface), `${reason} opens the surface: ${surface.trim().slice(0, 160)}`);
     }
+    truthy(/explicitDocument: isExplicitDocumentRequest\(message\),/.test(sel), "explicitDocument still reads isExplicitDocumentRequest");
     const loop = src.slice(src.indexOf("const loopTools = "), src.indexOf("const loopTools = ") + 200);
-    truthy(/^const loopTools = wantsToolSurface\s*\?\s*\(offeredTools\(toolCtx\)[^:]*:\s*\(offeredHiveTools\(toolCtx\)/.test(loop), loop);
+    truthy(/^const loopTools = \(wantsToolSurface \? \(offeredTools\(toolCtx\)/.test(loop), loop);
   });
 
   console.log("\nThe rollback\n");

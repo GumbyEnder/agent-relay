@@ -71,17 +71,20 @@ function main() {
   ];
   for (const m of notAsks) check(`no ask: ${JSON.stringify(m)}`, !asksForArithmetic(m), "returned true");
 
-  // ── 4. the routing is the symbol path's own (server wiring unchanged) ──
-  const serverSrc = readFileSync("src/lib/buzzy/server.ts", "utf8");
-  check("the detector is still the one door (arithmeticTool wiring)", /const arithmeticAsk = asksForArithmetic\(message\)/.test(serverSrc), "detector moved");
+  // ── 4. the routing is the symbol path's own — CR-61 moved the wiring into
+  // toolSelect.ts: the detector feeds the asks object, the stand-down rule
+  // rides it (a browser or schedule turn still wins), and the calculate rule
+  // fires on it. Guarantees unchanged, pinned at the new home.
+  const selSrc = readFileSync("src/lib/buzzy/toolSelect.ts", "utf8");
+  check("the detector is still the one door (arithmeticTool wiring)", /const arithmetic = asksForArithmetic\(message\)/.test(selSrc), "detector moved");
   check(
     "the stand-down rule is unchanged (a browser or schedule turn wins)",
-    /const arithmeticTool = arithmeticAsk && !browserTurn && !scheduleJobAsk;/.test(serverSrc),
+    /arithmeticTool: arithmetic && !facts\.browserTurn && !scheduleJob,/.test(selSrc),
     "arithmeticTool changed",
   );
   check(
     "the forced call is unchanged",
-    /: arithmeticTool\s*\n?\s*\? \{ type: "function", function: \{ name: "calculate" \} \}/.test(serverSrc),
+    /tool: "calculate",\s*\n\s*why: [^\n]*\n\s*when: \(a\) => a\.arithmeticTool,/.test(selSrc),
     "toolChoice changed",
   );
   check(
