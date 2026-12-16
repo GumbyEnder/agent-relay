@@ -282,6 +282,33 @@ export function askOverPastedContent(message: string): string | null {
   return askText;
 }
 
+/**
+ * The person's own words on a paste turn, for judging a web ask (#772 fix,
+ * room 16613): `askOverPastedContent` returns only the make-verb paragraphs,
+ * so an explicit "Also, check online whether…" in its own prose paragraph was
+ * never read — the eval h01b (pasted-plus-look-up) came out webBarred. The
+ * pasted block is the note-shaped majority (bullets, numbers, headings,
+ * labelled lines) plus long blobs; H-01's lesson stands: a link or a price
+ * word inside the paste never arms the web. Returns null when the message is
+ * not a paste turn, so the caller reads the whole message as before.
+ */
+export function personWordsOutsidePaste(message: string): string | null {
+  const m = String(message || "").trim();
+  if (!m) return null;
+  const pasteAsk = askOverPastedContent(m);
+  if (pasteAsk == null) return null;
+  const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const own = paragraphs.filter((p) => {
+    const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
+    const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+    // A paragraph whose lines are mostly paste-shaped, or a long blob, is the
+    // material; short prose around it is the person asking.
+    const isPaste = cued >= Math.ceil(lines.length / 2) || p.replace(/\s+/g, " ").length > 400;
+    return !isPaste;
+  });
+  return [pasteAsk, ...own].join("\n");
+}
+
 export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (opts.lockdown || opts.orchestrating) return false;
   // The spoken lane has no tools: the pre-pass is its only way to look anything up,
@@ -292,12 +319,13 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   if (readsOwnFileThisTurn(opts.message)) return false;
   // H-01 (room 15720): a make-request over pasted content is judged on its ask.
   // The notes are material to organise; a link, a name or a price word inside
-  // them is not a question about the world. The ask is still judged by the same
-  // two tests, so a lookup ask over pasted content keeps its pre-pass.
-  const pasteAsk = askOverPastedContent(opts.message);
-  if (pasteAsk != null) {
-    if (asksTheLiveWorldThisTurn(pasteAsk)) return true;
-    return needsWebLookup(pasteAsk, opts.earlierAsks ?? []);
+  // them is not a question about the world. #772 (room 16613): the judged text
+  // is every paragraph OUTSIDE the paste, not only the make-verb ones — the
+  // eval h01b's "Also, check online whether…" keeps its pre-pass this way.
+  const pasteJudged = personWordsOutsidePaste(opts.message);
+  if (pasteJudged != null) {
+    if (asksTheLiveWorldThisTurn(pasteJudged)) return true;
+    return needsWebLookup(pasteJudged, opts.earlierAsks ?? []);
   }
   // A world ask is a lookup on its own, whatever `needsWebLookup` thinks of the
   // wording. Fifth pass (room 14060): "Read my quote.csv and compare it against BTC

@@ -3197,6 +3197,7 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
     draftGateOpen,
     lockdown,
     codeRequest,
+    webBarred: false,
     documentsOnly: goMakesSomething && !(wereAllFilled || requestedDraft || hasExistingDraft),
     browser: browserTurn,
     diagram: diagramIntent,
@@ -3227,6 +3228,11 @@ async function chatLoopTurn(req: ChatRequest): Promise<ChatResponse> {
   // stores the compact form in its `gate` column, so a wrong tool choice can be
   // read off the telemetry instead of guessed at.
   if (selection.webBarred) console.info("[buzzy/tool-select]", selection.reasons.join("; "));
+  // #772 (room 16613): the refusal gate now knows the hard rule — a web call
+  // the model forces on a web-barred turn is refused with the reason instead
+  // of running. toolCtx is read again at the loop below, so setting it here
+  // covers every later reader.
+  toolCtx.webBarred = selection.webBarred;
   // The web pre-pass: when the hard rule fires the chat's web tools are gone, so
   // the harness must not search behind them either.
   const runWebPrepass = selection.webPrepass;

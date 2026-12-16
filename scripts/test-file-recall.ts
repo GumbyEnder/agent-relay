@@ -128,7 +128,9 @@ async function main() {
   const selSrc = src("src/lib/buzzy/toolSelect.ts");
   check(
     "the recall ask opens the tool surface",
-    /surfaceOpen/.test(selSrc) && /searchWork/.test(selSrc),
+    // #772 (16613): tightened to the moved line — the generic /searchWork/
+    // matched any mention anywhere in the file.
+    /a\.searchWork \|\|/.test(selSrc),
   );
   check(
     "the read is forced on a recall turn",

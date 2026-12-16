@@ -147,7 +147,7 @@ async function main() {
   const searchRule = (selSrc.match(/tool: "search_my_work"[\s\S]{0,200}/) ?? [""])[0];
   check("server.ts imports the module", /searchMyWork\(/.test(srvSrc2));
   check("the ask is computed once", /searchWork: asksToSearchWork\(message\)/.test(selSrc));
-  check("the ask is a way onto the tool surface", /surfaceOpen/.test(selSrc) && /searchWork/.test(selSrc));
+  check("the ask is a way onto the tool surface", /a\.searchWork \|\|/.test(selSrc));
   check(
     "the read is forced on that turn",
     /when: \(a, f\) => a\.searchWork && !a\.openItem && notBeatenBy\(a, f\)/.test(searchRule),

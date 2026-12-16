@@ -53,7 +53,7 @@ import { asksToManageSchedule } from "./scheduleJob";
 import { asksToSearchWork } from "./searchWork";
 import { asksToReadTable } from "./tableRead";
 import { asksForPaperDates } from "./timeCheck";
-import { askOverPastedContent, asksForTheWeb, needsWebPrepass } from "./webPrepass";
+import { askOverPastedContent, asksForTheWeb, needsWebPrepass, personWordsOutsidePaste } from "./webPrepass";
 
 /**
  * The tools that reach the live web from a chat turn. Kept in step with
@@ -394,7 +394,11 @@ export function selectTools(turn: ToolSelectTurn): ToolSelection {
   // the notes the person pasted would count as "they asked for the web".
   const pasteAsk = askOverPastedContent(str(turn.message));
   const material = materialInHand(turn, pasteAsk);
-  const webAsk = asksForTheWeb(pasteAsk ?? str(turn.message));
+  // #772 (room 16613): judge the web ask on every paragraph OUTSIDE the paste,
+  // not only the make-verb ones — the eval h01b's trailing "Also, check online
+  // whether…" is the person's own words and keeps the web. H-01's lesson stands:
+  // the note-shaped paste itself is never read for a web ask.
+  const webAsk = asksForTheWeb(personWordsOutsidePaste(str(turn.message)) ?? str(turn.message));
   const webBarred = material && !webAsk;
   if (material) {
     reasons.push(

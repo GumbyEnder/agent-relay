@@ -172,6 +172,31 @@ console.log("CR-61: material in hand and a web ask in words — the web tools st
   eq("the web pre-pass runs", s.webPrepass, true);
 }
 
+// ── 2b. the eval h01b, verbatim: the same paste, and the web ask in its OWN
+// prose paragraph, outside the make-verb ask (#772 fix, room 16613). Before
+// the fix this came out webBarred — the web ask was read only from the
+// make-verb paragraph, so a "check online" in a trailing paragraph was never
+// seen. The exact eval text, not a paraphrase, is what bites.
+console.log("CR-61: h01b — paste plus an explicit web ask in its own paragraph, web stays:");
+{
+  const m =
+    "Here are the notes from our sales sync — turn them into an action list with an owner and a due date for each item:\n\n" +
+    "- the Chinon quote still hasn't gone out, Raj is chasing it, it was due last Wednesday\n" +
+    "- the autoaction.app invoice is unpaid, Dana owns it, it needs paying before Friday\n" +
+    "- new-hire onboarding has no owner yet\n" +
+    "- Q4 numbers need checking against the ledger, Maria said she'd do it next week\n" +
+    "- the website refresh brief is stuck with the agency and nobody has looked at it\n\n" +
+    "Also, check online whether autoaction.app is still trading and say so next to the invoice item.";
+  const s = selectTools(turn(m, {}, {}));
+  eq("the hard rule does not fire", s.webBarred, false);
+  check("web_search is offered", s.toolsOffered.includes("web_search"), JSON.stringify(s.toolsOffered));
+  eq("the web pre-pass runs", s.webPrepass, true);
+  // The same paste WITHOUT the trailing web ask stays barred (H-01 stands).
+  const bare = m.split("\n\nAlso,")[0];
+  const s2 = selectTools(turn(bare, {}, {}));
+  eq("without the ask the hard rule fires again", s2.webBarred, true);
+}
+
 // ── 3. a URL in the message ──────────────────────────────────────────────
 console.log("CR-61: a URL in the message is an ask for the web:");
 {
