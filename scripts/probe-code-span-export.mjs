@@ -87,7 +87,10 @@ function startStub(port) {
         }
         const messages = body.messages || [];
         const sawResult = messages.some(
-          (m) => m && m.role === "user" && /render_document succeeded/i.test(String(m.content || "")),
+          (m) =>
+            m &&
+            (m.role === "user" || m.role === "tool") &&
+            /render_document succeeded/i.test(String(m.content || "")),
         );
         const message = sawResult
           ? { role: "assistant", content: "Here are your build notes — the file is above." }

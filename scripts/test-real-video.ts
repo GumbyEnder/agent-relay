@@ -71,6 +71,9 @@ for (const [m, scene] of [
   ["make a video about squirrels", "squirrels"],
   ["make a funny video of my cat", "my cat, funny"],
   ["create a cartoon video of a dragon flying over a castle", "a dragon flying over a castle, cartoon"],
+  // #784: the style word modifies the SUBJECT here, so it stays inline — the check is
+  // that the app never strips it on the way to the prompt.
+  ["Make a short video of a cartoon bee flying over a field of sunflowers", "a cartoon bee flying over a field of sunflowers"],
   ["video of a fox in the snow, please", "a fox in the snow"],
   ["a squirrel running up a tree — make it a video", "squirrel running up a tree"],
 ] as const) {
@@ -162,14 +165,56 @@ for (const m of ["how do I make a video of my cat?", "what is a good video camer
 // ── 2. The prompt ──────────────────────────────────────────────────────────
 console.log("the prompt the video model gets:");
 {
+  const TAIL = "Natural movement and natural sound. No on-screen text, captions, titles, logos or voice-over.";
+  const LEAD = "Style: cartoon — draw every frame as cartoon artwork. No photographic realism, no real-camera footage. ";
+
+  // Pinned as ONE full string (review 16725): a piecemeal assertion cannot see the
+  // order of the clauses, and the order is the whole point.
   const p = clipPrompt("a squirrel running up a tree");
-  ok("leads with the person's words", p.startsWith("a squirrel running up a tree."), p);
-  ok("filmed, not drawn", /Realistic video footage/.test(p), p);
-  ok("no text, captions or voice-over (the owner's 'speak clearly')", /No on-screen text, captions, titles, logos or voice-over/.test(p), p);
+  ok(
+    "squirrel — words first, then filmed, then the tail, byte for byte",
+    p === `a squirrel running up a tree. Realistic video footage, as if filmed with a real camera. ${TAIL}`,
+    p,
+  );
+  ok("leads with the person's words when nothing is styled", p.startsWith("a squirrel running up a tree."), p);
+  ok("no text, captions or voice-over (the owner's 'speak clearly')", p.includes("No on-screen text, captions, titles, logos or voice-over"), p);
+
+  // #784: a named illustration style is an INSTRUCTION, and the person's words are not moved.
   const cartoon = clipPrompt("a dragon flying over a castle, cartoon");
+  ok(
+    "dragon — the style leads as an instruction, the words are untouched",
+    cartoon === `${LEAD}a dragon flying over a castle, cartoon. ${TAIL}`,
+    cartoon,
+  );
   ok("a look they named is kept (no 'realistic')", !/Realistic/.test(cartoon), cartoon);
+
+  const bee = videoAsk("Make a short video of a cartoon bee flying over a field of sunflowers");
+  const beePrompt = clipPrompt(String(bee?.topic ?? ""));
+  ok(
+    "bee — the live failure (#784): a cartoon bee, described as a cartoon and not filmed",
+    beePrompt === `${LEAD}a cartoon bee flying over a field of sunflowers. ${TAIL}`,
+    beePrompt,
+  );
+
+  // The 3D / puppeted looks keep the older behaviour on purpose: drop the realistic
+  // line, add nothing. "Draw every frame" is wrong for a rendered or stop-motion clip.
+  for (const scene of ["a lego bee on a windowsill", "a claymation fox in the snow", "a 3d render of a chair", "a pixar-style robot"]) {
+    const got = clipPrompt(scene);
+    ok(`${JSON.stringify(scene)} — no drawn-artwork instruction, and no 'realistic' either`, !got.includes("Style:") && !/Realistic/.test(got) && got === `${scene}. ${TAIL}`, got);
+  }
+
   const pic = clipPrompt("it waving", { fromPicture: true });
-  ok("from a picture: bring it to life, keep its look", /^Bring this picture to life: it waving\./.test(pic) && /Keep the picture's own look/.test(pic), pic);
+  ok(
+    "from a picture: byte-identical (review 16725 — this return must not move)",
+    pic === `Bring this picture to life: it waving. Keep the picture's own look, colours and subjects. ${TAIL}`,
+    pic,
+  );
+  const picStyled = clipPrompt("a cartoon bee waving", { fromPicture: true });
+  ok(
+    "from a picture: the style lead does NOT apply to the picture path",
+    picStyled === `Bring this picture to life: a cartoon bee waving. Keep the picture's own look, colours and subjects. ${TAIL}`,
+    picStyled,
+  );
   const bare = clipPrompt("", { fromPicture: true });
   ok("from a picture with no words: gentle natural movement", /gentle, natural movement/.test(bare), bare);
 }

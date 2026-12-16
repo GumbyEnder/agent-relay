@@ -150,7 +150,9 @@ async function main() {
   check("the ask is a way onto the tool surface", /a\.openItem \|\|/.test(selSrc));
   check("the read is forced on that turn", /when: \(a, f\) => a\.openItem && notBeatenBy\(a, f\)/.test(openRule));
   check("the executor runs openItem", /if \(tc\.name === "open_item"\)/.test(serverSrc) && /openItem\(sql, userId, \{/.test(serverSrc));
-  const branch = (serverSrc.match(/tc\.name === "open_item"[\s\S]{0,1400}/) ?? [""])[0];
+  // CR-64 (#742): the branch grew (the search-ref resolution above the call), so the
+  // scan window grows with it. The assertions below are unchanged.
+  const branch = (serverSrc.match(/tc\.name === "open_item"[\s\S]{0,3000}/) ?? [""])[0];
   check("the person comes from the session, never the model", /userId/.test(branch) && !/content\.user/.test(branch));
   check("the board is this conversation's and the scratch board", /boardIds: \[turnSessionId, SCRATCH_BOARD\]/.test(branch));
   check("the turn's own board description is handed over", /view: req\.boardView \?\? null/.test(branch));

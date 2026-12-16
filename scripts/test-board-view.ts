@@ -272,14 +272,15 @@ ok("the route reads it for the turn; the turn puts it in its instructions and ne
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/boardViewBlock\(req\.boardView \?\? null, BOARD_VIEW_BUDGET_CHARS\)/.test(server));
   // What the pictures show (vision.ts) sits just before it; the view stays last.
-  truthy(/madeThingsSection\(madeThings\) \+ picturesSection \+ boardViewSection;/.test(server), "in this turn's instructions, last");
+  truthy(/madeThingsSection\(madeThings\) \+ picturesSection \+ boardViewSection \+/.test(server) && /UNTRUSTED_RULE/.test(server), "in this turn's instructions, last");
   for (const insert of server.match(/INSERT INTO buzzy_chat_messages[\s\S]{0,400}?`/g) ?? []) {
     truthy(!/boardView/.test(insert), "never stored with the conversation");
   }
   truthy(/const pointedPictureId = pointedPicture\(req\.boardView \?\? null\);/.test(server), "a picture change is to the picture they point at");
   truthy(/const focusNote = boardViewFocusNote\(req\.boardView \?\? null, message\);/.test(server) &&
-    // (what the pictures show, vision.ts, rides on the same copy of the message, after it)
-    /\{ role: "user", content: \(focusNote \? `\$\{message\}\\n\\n\$\{focusNote\}` : message\) \+ /.test(server), "the line on the message the model reads");
+    // (what the pictures show, vision.ts, rides on the same copy of the message, after it;
+    //  CR-64 fences a pasted email into pasted.text — identical when nothing was pasted)
+    /\{ role: "user", content: pasted\.text \+ \(focusNote \? `\\n\\n\$\{focusNote\}` : ""\) \+ /.test(server), "the line on the message the model reads");
   truthy(!/afterNotes\.push\(focusNote\)/.test(server), "never a second system message (some models refuse one)");
 });
 
