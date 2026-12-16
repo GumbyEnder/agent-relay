@@ -43,13 +43,57 @@ export function withdrawWebTools<T extends Tool>(tools: T[]): T[] {
   return tools.filter((tool) => !WEB_TOOLS.has(String(tool.function?.name ?? '')));
 }
 
-export function followUpTools<T extends Tool>(tools: T[], browserTurn: boolean, calls: string[], keepCalculate = false): T[] {
+export function followUpTools<T extends Tool>(
+  tools: T[],
+  browserTurn: boolean,
+  calls: string[],
+  keepCalculate = false,
+  /** Tools a specific journey still needs after its result (see the CR-46 note below). */
+  keepNames: readonly string[] = [],
+): T[] {
   const allowed = browserTurn ? 'use_browser' : calls.includes('web_search') ? 'read_web_page' : '';
   // H-10 (room 15720): a comparison ask computes every leg in the same turn —
   // "one call per leg" is the note's instruction, so the calculator stays on
   // the table for the follow-up rounds. Only when the turn asks for it: an
   // ordinary sum is one call and needs no second round.
-  return tools.filter((tool) => tool.function?.name === allowed || (keepCalculate && tool.function?.name === 'calculate'));
+  //
+  // CR-46 (#600): the spreadsheet journey is read → compute → deliver, and only the
+  // second step needs no rows of its own. A total is NOT a cell, so the calculator has
+  // to survive the round that read the table, and a sheet built from "the same rows"
+  // has to be renderable after the rows arrive. With every tool withdrawn after a
+  // tool result (the rule above), the correct total could never be computed and
+  // dataSheet.ts's own guard then stripped it as unsourced — the journey's answer was
+  // unreachable by construction. Exactly one turn is widened: the data-sheet journey's
+  // own read_table turn, and only for calculate + render_sheet.
+  return tools.filter((tool) => {
+    const name = String(tool.function?.name ?? '');
+    return (
+      name === allowed ||
+      (keepCalculate && name === 'calculate') ||
+      (name !== '' && keepNames.includes(name))
+    );
+  });
+}
+
+/**
+ * CR-46 (#600), review 16728: once a data-sheet turn has read a table, the
+ * calculator and the renderer stay on the table for the REST of that turn.
+ *
+ * Gating on the current round's calls alone withdrew them one round too early.
+ * The sequence that broke: round 1 calls read_table (keep on), round 2 calls
+ * calculate and returns no tool result (keep off), round 3 wants render_sheet
+ * and it is gone — so a sheet built from "the same rows" could never be built
+ * at all, and the journey's own answer was unreachable by construction. The
+ * flag is per turn, never persisted: an unrelated turn, or the next turn, gets
+ * the ordinary narrowing back.
+ */
+export function keepSheetTools(
+  dataSheetJob: boolean,
+  alreadyKept: boolean,
+  callsThisRound: readonly string[],
+): boolean {
+  if (!dataSheetJob) return false;
+  return alreadyKept || callsThisRound.includes('read_table');
 }
 
 export function echoRetryMessages(messages: Message[], echo: string): Message[] {
