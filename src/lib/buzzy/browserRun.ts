@@ -408,6 +408,11 @@ export async function useBrowserTool(o: {
   later?: boolean;
   onFlow?: (f: BoardFlow) => void;
   waitSeconds?: number;
+  /**
+   * CR-65 (#743): the turn's signal. The person leaving stops the WAIT at once
+   * (the job keeps its own life server-side); nothing new is started after it.
+   */
+  signal?: AbortSignal;
 }): Promise<{
   message: string;
   errorCode?: string;
@@ -424,6 +429,11 @@ export async function useBrowserTool(o: {
   // owner's own globes run, never a new job made up from words (a page can't start one).
   if (o.later && !node) {
     return { message: "use_browser failed: after the first round of this turn only the browser nodes on the board can run. Tell the owner what you would do and let them ask for it.", errorCode: "later_round", files: [] };
+  }
+  // CR-65 (#743): the person has left. Opening their browser (metered by the
+  // second) for a turn nobody is waiting on is spend with no answer at the end.
+  if (o.signal?.aborted) {
+    return { message: "use_browser stopped: the person left before the browser started, so nothing was run.", errorCode: "aborted", files: [] };
   }
   let spec: unknown;
   let title = "Browser job";
@@ -485,11 +495,26 @@ export async function useBrowserTool(o: {
   });
   const waitMs = Math.max(20, o.waitSeconds ?? 240) * 1000;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const outcome = await Promise.race([
     job.then((res) => ({ res }), (e: unknown) => ({ err: e })),
     new Promise<{ late: true }>((r) => { timer = setTimeout(() => r({ late: true }), waitMs); }),
+    // CR-65 (#743): the person left. Stop the wait at once instead of holding a
+    // turn nobody is reading; the job itself keeps its own life server-side.
+    new Promise<{ gone: true }>((r) => {
+      onAbort = () => r({ gone: true });
+      if (o.signal) {
+        if (o.signal.aborted) onAbort();
+        else o.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }),
   ]);
   if (timer) clearTimeout(timer);
+  if (onAbort) o.signal?.removeEventListener("abort", onAbort);
+  if ("gone" in outcome) {
+    unsub();
+    return { message: "use_browser stopped: the person left while it was running, so this turn no longer waits for it.", errorCode: "aborted", files: [] };
+  }
   const finish = (res: RunResult) => {
     unsub();
     flow({ state: res.ok ? "done" : "failed", detail: tidy(res.note, 200), run: runForCard(res) });
