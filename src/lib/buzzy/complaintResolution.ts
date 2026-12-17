@@ -250,6 +250,69 @@ export function hasComplaintWarning(checks: ComplaintCheck[]): boolean {
   return checks.some((c) => c.verdict === "warning");
 }
 
+/**
+ * Does this message ask for the complaint deliverable itself?
+ *
+ * QA bug 1 (room 16851 item 1): the C-04 gate arms only on a written-message
+ * ask (reminder/notice/letter/email nouns), so a go turn that delivers the
+ * journey's own output — "label the facts, the options and the timeline
+ * separately" — left the deliverable gate closed and shipped an unreviewed
+ * Case Summary (hermetic replay: scripts/test-bug1-review-replay.mjs). The
+ * date detection probed clean; the gate never ran.
+ *
+ * This is the journey's own delivery signal, and it arms the gate so the
+ * complaint checks (and the review banner) run on the turn that delivers.
+ *
+ * Grammar over vocabulary (the deliveryClaims lesson): a production verb must
+ * sit in an ASK position — sentence-initial imperative, after a polite
+ * prefix, or after "I want/need/would like" — so a question ("Can you explain
+ * the options?") or past-tense narration ("the customer wrote on Dec 2")
+ * never matches. Known limitation: an explicit negation ("don't write the
+ * letter yet") still matches the loose branch; a false arm only surfaces
+ * review warnings, which never block, while a missed arm is the QA bug.
+ */
+const DELIVERY_PRODUCTION_VERB =
+  String.raw`label|labelling|labeling|summarise|summarize|draft|write|compose|produce|prepare|list|outline|set\s+out|lay\s+out|put\s+together|break\s+down|spell\s+out`;
+const DELIVERY_NOUN =
+  String.raw`case\s+summar(?:y|ies)|summar(?:y|ies)|timeline|facts?|options?|remedies|choices?|reply|letter|document`;
+
+export function asksForComplaintDeliverable(message: string): boolean {
+  const m = String(message || "").toLowerCase();
+  if (!m.trim()) return false;
+
+  // 1. Imperative / polite request: the production verb sits right after the
+  //    (optional) prefix — "label the facts…", "please summarise…",
+  //    "can you write the reply…". A question word or a different verb after
+  //    the prefix does not match.
+  const imperative = new RegExp(
+    String.raw`^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  if (imperative.test(m)) return true;
+
+  // 2. First-person want + the deliverable, allowing articles/pronouns between
+  //    ("I want a case summary", "I need you to write the reply"). "I want to
+  //    know what the options are" does NOT match: after "to" the next word
+  //    must be a production verb or the deliverable, and "know" is neither.
+  const want = new RegExp(
+    String.raw`\bi\s+(?:want|need|would\s+like)\s+(?:(?:to|a|an|the|my|you\s+to)\s+)*(?:${DELIVERY_PRODUCTION_VERB}|${DELIVERY_NOUN})\b`,
+  );
+  if (want.test(m)) return true;
+
+  // 3. A production verb anywhere PLUS the deliverable named in the same
+  //    message ("put together a case summary from what I told you"). The verb
+  //    must be a real production verb — "can you" alone is not one, so
+  //    "can you explain the options?" stays a question. An explicit
+  //    "don't produce" negation is a hold, not an ask, and skips this branch.
+  const negated = new RegExp(
+    String.raw`\b(?:don't|do\s+not|doesn't|didn't|won't|will\s+not)\s+(?:you\s+)?(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const verb = new RegExp(String.raw`\b(?:${DELIVERY_PRODUCTION_VERB})\b`);
+  const noun = new RegExp(String.raw`\b(?:${DELIVERY_NOUN})\b`);
+  if (verb.test(m) && noun.test(m) && !negated.test(m)) return true;
+
+  return false;
+}
+
 /** The rule, in the owner's words, for the artifact hint. */
 export const COMPLAINT_RULE =
   "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability.";
