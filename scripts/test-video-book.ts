@@ -476,6 +476,20 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("longer names outrank nested cast names without swallowing distinct group members",
     namedLines[0]?.who === "mary-magdalene" && namedLines[1]?.speakers?.slice().sort().join("+") === "mary-jane+ruth" && namedLines[2]?.who === "jane", namedLines);
 
+  for (const { text, who, count } of [
+    { text: '“Go,” said Naomi, “for I will return.”', who: "naomi", count: 2 },
+    { text: 'Jonah said, “Listen.” “Go,” he said, “for I will return.”', who: "jonah", count: 3 },
+    { text: '“Go,” Naomi said, “for I will return,” and she wept.', who: "naomi", count: 2 },
+  ]) {
+    const speech = VB.splitSpeechBeats([beat(text, VB.NARRATOR, 24)], { exact: true, cast: [
+      {id:"naomi",name:"Naomi",gender:"female",speaks:true},
+      {id:"jonah",name:"Jonah",gender:"male",speaks:true},
+    ] });
+    const quotes = speech.filter(line => line.say.startsWith("“"));
+    ok("both halves keep the source speaker: " + text,
+      quotes.length === count && quotes.every(line => line.who === who) &&
+      speech.filter(line => !line.say.startsWith("“")).every(line => line.who === VB.NARRATOR));
+  }
   const postTag = VB.splitSpeechBeats([beat('“We will go,”', VB.NARRATOR, 24), beat("said Orpah and Ruth.", VB.NARRATOR, 25)],
     { exact: true, cast: ruthCast });
   ok("a following inverted reporting tag names both shared speakers without model hints, and the tag stays narration",

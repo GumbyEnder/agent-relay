@@ -1655,10 +1655,24 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     return found && (!sceneCast || sceneCast.has(id)) && !isDivine(id) ? [found] : [];
   };
   const trailing = new Map<number, string>();
-  let prior = -1;
+  const bridges = new Map<number, { next: number; tag: ReportingSubject }>();
+  let prior = -1, lastQuoted = "";
   for (const part of parts) {
-    if (part.quote >= 0) prior = part.quote;
-    else if (prior >= 0) trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
+    if (part.quote >= 0) {
+      if (prior >= 0 && part.quote !== prior && /(?:,["”]|["”],)$/.test(lastQuoted)) {
+        const middle = (trailing.get(prior) ?? "").trim();
+        // A comma on both sides joins speech across its reporting tag.
+        // A full stop instead leaves the next quotation independent.
+        if (/^[^.!?;:,]+,$/.test(middle) && [...middle.matchAll(REPORT_VERBS)].length === 1) {
+          const tag = reportingSubject(middle.slice(0, -1) + ".", true, roles);
+          if (tag) bridges.set(prior, { next: part.quote, tag });
+        }
+      }
+      prior = part.quote;
+      lastQuoted = part.say;
+    } else if (prior >= 0) {
+      trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
+    }
   }
   // Without an earlier speaker, a singular pronoun may use the model’s hint.
   // Once any speaker has been established, do not introduce a divine voice by guesswork.
@@ -1675,7 +1689,8 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     const after = reportingSubject(trailing.get(part.quote) ?? "", true, roles);
     const lead = reportingSubject(tag, false, roles);
     const prev = previousWho;
-    const pred = after ?? lead;
+    const bridge = bridges.get(part.quote);
+    const pred = bridge?.tag ?? after ?? lead;
     const subject = pred?.subject ?? "";
     const pronoun = /^(he|she)$/i.exec(subject)?.[1]?.toLowerCase();
     const model = aligned.get(part.quote);
@@ -1740,6 +1755,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
         (!cast.length ? ids.find(id => !isDivine(id) && !isNarratorAlias(id)) : undefined) ?? NARRATOR };
     }
     choices.set(part.quote, choice);
+    for (let join = bridge; join; join = bridges.get(join.next)) choices.set(join.next, choice);
     if (choice.who !== NARRATOR || choice.speakers?.length) hadSpeaker = true;
     if (choice.speakers || choice.who === NEUTRAL_CROWD || byId(choice.who)?.group) {
       previousWho = listener = undefined;
