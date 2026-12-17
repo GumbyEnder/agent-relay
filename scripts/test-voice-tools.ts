@@ -97,6 +97,12 @@ for (const m of [
   "margin vs markup",
   "what is the difference between margin and markup on a 40 dollar item sold for 60 dollars?",
   "what's the total cost of 3 rooms at 50 dollars each?",
+  // The 17272 hold's own computing examples: a handed-over price inside an ask that
+  // computes from the person's figures stays arithmetic — "margin" via
+  // FULLY_SPECIFIED_MATH, "total … costs 40 and parking costs 15" via COMPUTES_FROM +
+  // STATED_PRICE.
+  "what margin if it costs 40 and sells for 60",
+  "what's the total if the ticket costs 40 and parking costs 15",
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
 
 console.log("a real price lookup keeps its search, figures or no figures:");
@@ -116,6 +122,16 @@ for (const m of [
   "average cost of 2 plane tickets from 3 airlines?",
   "what is the average cost of braces for a 12 year old, 2 years of treatment?",
   "what is the total cost of owning 2 dogs over 10 years?",
+  // The 17272 hold (3:10 PM ET): these six real lookups went true -> false on 324364d8,
+  // because the handed-over-price arms treated any "costs N" / "priced at N" as an
+  // operand. A quoted price is context, not a handed-over figure: those arms count only
+  // when the ask computes (COMPUTES_FROM). Narrowed per 17272; these keep their search.
+  "compare the price of 2 laptops, one costs 800 and one costs 1200",
+  "which is cheaper, a phone that costs 800 or one that costs 600?",
+  "is a car that costs 30000 a good deal if it has 50000 miles?",
+  "how much does a flight cost from 2 cities, one costs 300 the other?",
+  "how much does it cost to insure a house priced at 400000, 2 stories?",
+  "what's the difference between 2 plans, one costs 10 a month and one costs 20?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), true);
 
 console.log("a follow-up to a lookup is a lookup:");
