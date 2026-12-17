@@ -72,6 +72,10 @@
   var SVGNS = "http://www.w3.org/2000/svg";
   var MAX_CARDS = 160;
   var ZMIN = 0.2, ZMAX = 3;
+  // The readability floor for "fit everything": a board wider than this fits at ZMIN (20%),
+  // where card text is unreadable (room 17135 minor, bundled with video-book bug E). fit()
+  // lands here instead and anchors the board's top-left, so the opening cards stay legible.
+  var FIT_FLOOR = 0.5;
   var CORNERS = ["nw", "ne", "sw", "se"];
   var COL_GAP = 120;
 
@@ -287,6 +291,7 @@
     if (/^https?:\/\//i.test(url)) { try { bits.push("a link to " + new URL(url).host); } catch (_) { /* not a link after all */ } }
     if (c.state === "running") bits.push("still being made");
     else if (c.state === "failed") bits.push("didn't work" + (c.err ? ": " + String(c.err).slice(0, 80) : ""));
+    else if (c.state === "waiting") bits.push("waiting — made next when the book goes again");
     return bits.join(" · ").slice(0, 160);
   }
 
@@ -3450,10 +3455,21 @@
       var r = canvas.getBoundingClientRect();
       if (!b || !r.width) { view.x = 80; view.y = 40; view.z = 1; applyView(); persist(); return; }
       var a = openArea();
-      var z = clamp(Math.min((a.w - 40) / Math.max(1, b.x2 - b.x1), (a.h - 40) / Math.max(1, b.y2 - b.y1)), ZMIN, maxZ);
-      view.z = z;
-      view.x = a.x + (a.w - (b.x2 - b.x1) * z) / 2 - b.x1 * z;
-      view.y = a.y + (a.h - (b.y2 - b.y1) * z) / 2 - b.y1 * z;
+      var raw = Math.min((a.w - 40) / Math.max(1, b.x2 - b.x1), (a.h - 40) / Math.max(1, b.y2 - b.y1));
+      var z = clamp(raw, ZMIN, maxZ);
+      if (raw < FIT_FLOOR) {
+        // The board is wider than a readable fit — a video-book storyboard at phone width comes
+        // out near 20%, where card text is an unreadable smear (room 17135 minor, bundled with
+        // bug E). Land at the readable floor anchored at the board's top-left, so the opening
+        // cards are legible and the person pans for the rest, instead of shrinking to nothing.
+        view.z = z = clamp(FIT_FLOOR, ZMIN, maxZ);
+        view.x = a.x + 20 - b.x1 * z;
+        view.y = a.y + 20 - b.y1 * z;
+      } else {
+        view.z = z;
+        view.x = a.x + (a.w - (b.x2 - b.x1) * z) / 2 - b.x1 * z;
+        view.y = a.y + (a.h - (b.y2 - b.y1) * z) / 2 - b.y1 * z;
+      }
       applyView();
       persist();
     }
@@ -3671,6 +3687,7 @@
       if (reg) { var dot = el("span", "wb-regdot"); dot.title = (reg === "red" ? "Red" : "Blue") + " brush"; dot.setAttribute("aria-hidden", "true"); top.appendChild(dot); }
       if (c.state === "running") top.appendChild(el("span", "wb-badge wb-badge-run", "Working"));
       else if (c.state === "failed") top.appendChild(el("span", "wb-badge wb-badge-fail", "Didn't work"));
+      else if (c.state === "waiting") top.appendChild(el("span", "wb-badge wb-badge-wait", "Waiting"));
       n.appendChild(top);
       // An orchestration card shows its own type's icon.
       if (FLOW[k] && top.firstChild) top.replaceChild(icon(k, "wb-cico"), top.firstChild);
