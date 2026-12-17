@@ -94,7 +94,7 @@ import {
 } from "./oneMode";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, keepSheetTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
@@ -5659,25 +5659,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
   const bookProgress = separateBookProgress(finalReply, bookOwnsTurn ? bookResult?.mediaProgress : undefined);
   finalReply = bookProgress.check;
-  // The same lie, one medium over: "I have created an image and attached it below"
-  // with no image in the envelope (claimsImage, artReply.ts). When the turn delivered
-  // a document, the sentence is about the document's content ("a banner with your
-  // logo"): only the claiming sentences go, and the rest of the reply stays.
-  if (!renderedImage && claimsImage(finalReply)) {
-    const kept = renderedDocText && !artRefusal ? withoutImageClaims(finalReply) : "";
-    finalReply = kept
-      ? kept
-      : artRefusal
-      ? `I tried to draw that and it failed: ${artRefusal.error}.`
-      : "I did not produce an image on that turn — nothing was rendered and nothing was saved. " +
-        "Ask me to draw it and I will.";
-  }
+  // A book with real picture work reports its own progress, not attachments
+  // on this reply. Its facts must survive the standalone image disclaimer.
+  const bookPictures = bookOwnsTurn && bookResult?.mediaProgress?.pictures === true;
+  finalReply = guardImageDelivery(finalReply, {
+    renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+  });
   // The mirror of the refusals: claimsImage deliberately skips a sentence that says
   // "can't", because "I can't see the file" is not a claim. But when the harness
   // DID try to draw and the provider said why, "I can't create images" is the wrong
   // sentence in the other direction — it hides a real error behind a missing
   // capability. Say the provider's reason instead.
-  if (!renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
+  if (!bookPictures && !renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
     console.warn("[buzzy] reply denied a capability that was attempted and failed — naming the real error");
     finalReply =
       `I tried to draw that and it failed: ${artRefusal.error}. ` +

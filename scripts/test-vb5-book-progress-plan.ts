@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { claimsAudio } from "../src/lib/buzzy/audioClaim";
-import { claimsImage } from "../src/lib/buzzy/artReply";
+import { claimsImage, guardImageDelivery } from "../src/lib/buzzy/artReply";
 import { claimsDelivery } from "../src/lib/buzzy/deliveryClaims";
-import { separateBookProgress } from "../src/lib/buzzy/videoBookGuard";
+import { bookMediaProgress, separateBookProgress } from "../src/lib/buzzy/videoBookGuard";
 import { compactExactScenes } from "../src/lib/buzzy/videoBookExactPlan";
 
 const picture = "The pictures for scenes 2 to 12 are being made now.";
@@ -27,7 +27,9 @@ test("own running book keeps its exact status; unrelated standalone claims remai
   assert.equal(claimsImage(mixed.check), true);
   assert.equal(mixed.restore("The standalone claim was not verified."), `${reply} The standalone claim was not verified.`);
   assert.match(source, /separateBookProgress\(finalReply, bookOwnsTurn \? bookResult\?\.mediaProgress : undefined\)/);
-  assert.ok(source.indexOf("const bookProgress = separateBookProgress") < source.indexOf("if (!renderedImage && claimsImage(finalReply))"));
+  assert.ok(source.indexOf("const bookProgress = separateBookProgress") < source.indexOf("finalReply = guardImageDelivery("));
+  assert.match(source, /bookOwnsTurn && bookResult\?\.mediaProgress\?\.pictures === true/);
+  assert.match(source, /guardImageDelivery\(finalReply, \{[\s\S]*?artRefusal, bookPictures,/);
   assert.match(source, /finalReply = bookProgress\.restore\(finalReply\)/);
 });
 
@@ -37,6 +39,53 @@ test("non-book and invented progress, and claims pasted onto the same clause, st
   assert.equal(separateBookProgress(picture.replace("12", "13"), progress).check, picture.replace("12", "13"));
   const invented = picture.slice(0, -1) + " and in your Library.";
   assert.equal(separateBookProgress(invented, progress).check, invented);
+});
+
+const realBookReplies = [
+  "Budget’s set at $5. Scene 1 is ready on your board, and its picture slowly pans across the hills; the rest is being made now.",
+  "Your $5 is set. The first scene is made — voice, picture and music — and scenes 2 to 12 follow.",
+  "Budget’s set at $5, so the rest is being made now; each new picture appears on your Idea Board as it’s drawn.",
+  "Got it. The character sheet image for the shepherd is ready, and the rest of the scenes follow.",
+];
+const evidence = { renderedImage: false, renderedDocText: false, bookPictures: false };
+
+test("the owner's four exact book replies survive word for word, including audio and Library checks", () => {
+  for (const reply of realBookReplies) {
+    const own = separateBookProgress(reply, progress);
+    const kept = guardImageDelivery(own.check, { ...evidence, bookPictures: true });
+    assert.equal(claimsAudio(kept), false, reply);
+    assert.equal(claimsDelivery(kept), false, reply);
+    assert.equal(own.restore(kept), reply);
+    assert.equal(guardImageDelivery(reply, { ...evidence, bookPictures: true }), reply);
+  }
+});
+
+test("book image guard removes only a claimed message attachment, not other sentences", () => {
+  for (const attachment of ["Here's the picture.", "I've attached the pictures below.", "The image is attached to this message."]) {
+    const reply = `${realBookReplies[0]} ${attachment}`;
+    const own = separateBookProgress(reply, progress);
+    assert.equal(own.restore(guardImageDelivery(own.check, { ...evidence, bookPictures: true })), realBookReplies[0]);
+  }
+  assert.equal(guardImageDelivery("The picture is attached to the scene card.", { ...evidence, bookPictures: true }), "The picture is attached to the scene card.");
+  const summary = "Here is a summary of the picture’s framing.";
+  assert.equal(guardImageDelivery(summary, { ...evidence, bookPictures: true }), summary);
+});
+
+test("a non-book turn without an image still receives the exact standalone disclaimer", () => {
+  assert.equal(guardImageDelivery("Here is the picture I made for you.", evidence),
+    "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
+  assert.equal(guardImageDelivery("Here is the picture I made for you.", { ...evidence, artRefusal: { error: "provider refused" } }),
+    "I tried to draw that and it failed: provider refused.");
+});
+
+test("picture state comes from persisted book work, including held and finished books", () => {
+  const live = { status: "running", stage: "scene:1:picture", data: { brief: { format: "videobook" }, cast: [], scenes: [{ n: 1, state: "written", shots: [] }] } };
+  assert.deepEqual(bookMediaProgress(live), { pictures: true, pendingScenes: [1] });
+  assert.equal(bookMediaProgress({ ...live, status: "held" }).pictures, false);
+  assert.equal(bookMediaProgress({ ...live, status: "held", data: { ...live.data, cast: [{ sheet: { assetId: 12 } }] } }).pictures, true);
+  assert.equal(bookMediaProgress({ ...live, status: "done", data: { ...live.data, scenes: [{ n: 1, state: "done", shots: [{ picture: { assetId: 13 } }] }] } }).pictures, true);
+  assert.equal(bookMediaProgress({ ...live, stage: "finish", data: { ...live.data, scenes: [{ n: 1, state: "done", shots: [] }] } }).pictures, false);
+  assert.equal(bookMediaProgress({ ...live, data: { ...live.data, brief: { format: "audiobook" } } }).pictures, false);
 });
 
 const fixture = JSON.parse(readFileSync("scripts/fixtures/vb5-jonah1-web.json", "utf8")) as { jonah1: string[]; psalm23: string[] };

@@ -19,7 +19,7 @@ import {
 } from "./videoBookJob";
 import type { ChoiceOption } from "./oneMode";
 
-import type { BookMediaProgress } from "./videoBookGuard";
+import { bookMediaProgress, type BookMediaProgress } from "./videoBookGuard";
 
 export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
 
@@ -198,7 +198,10 @@ export async function runBookTurn(opts: {
       };
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }
-    return { note, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice };
+    return {
+      note, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
+      mediaProgress: { pictures: started.pictures && (started.budget ?? started.starter) > 0, pendingScenes: [] },
+    };
   }
   // A note for the book this conversation is making.
   const sql = await getSql();
@@ -213,9 +216,6 @@ export async function runBookTurn(opts: {
   return {
     note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}`,
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
-    mediaProgress: row.status === "running" ? {
-      pictures: row.data.brief.format !== "audiobook",
-      pendingScenes: row.data.scenes.filter((scene) => scene.state !== "done").map((scene) => scene.n),
-    } : undefined,
+    mediaProgress: bookMediaProgress(row),
   };
 }
