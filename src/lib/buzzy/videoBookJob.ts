@@ -50,7 +50,7 @@ import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExact
 import type { SourceSpeechContext } from "./videoBook";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
-  NARRATOR, NEUTRAL_CROWD, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, NEUTRAL_CROWD, SOURCE_DIVINE_SPEAKER, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
@@ -1527,6 +1527,24 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     const cast = d.cast;
     // Even if the model preserves words, its quotation marks do not set scene state or voice.
     beats = passageBeats(sc.passage!, beats, { source, cast, sceneCast: new Set(sc.cast) });
+    // An explicit source quotation can establish this voice even when the
+    // planner omitted it. Do not add an illustrated character or change
+    // already assigned voices; only supply a voice for the newly written line.
+    if (beats.some(beat => beat.who === SOURCE_DIVINE_SPEAKER)) {
+      let speaker = cast.find(c => c.id === SOURCE_DIVINE_SPEAKER);
+      if (!speaker) {
+        speaker = { id: SOURCE_DIVINE_SPEAKER, name: "The LORD", kind: "person",
+          look: "Never shown", head: "", age: "", gender: "male", speaks: true,
+          direction: "a steady, resonant voice" };
+        cast.push(speaker);
+      }
+      speaker.speaks = true;
+      if (!speaker.voice) {
+        const reserved = new Set([d.narratorVoice, ...cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])]
+          .filter((voice): voice is string => !!voice));
+        speaker.voice = resolveRoleVoice(speaker, voiceList(), reserved, "character", speaker.gender);
+      }
+    }
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
     }
