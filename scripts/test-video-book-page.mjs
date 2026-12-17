@@ -30,7 +30,7 @@ catch (e) { check('the inline script parses', false, e.message); }
 check('get() carries the HTTP status on the error', /e\.status\s*=\s*r\.status/.test(js), 'no "e.status = r.status"');
 
 // C — the 404 branch: stop the loop, take the saves away, and return BEFORE the retry line.
-const branch = /if \(e\.status === 404\) \{([\s\S]*?)\n        \}/.exec(js);
+const branch = /if \(e\.status === 404\) \{([\s\S]*?)\n\s{8}\}/.exec(js);
 check('poll() catch has a 404 branch', !!branch, 'no "if (e.status === 404) {"');
 if (branch) {
   const body = branch[1];
