@@ -170,7 +170,8 @@ export interface QuickBrief {
 }
 
 const QUICK_SYSTEM = `You size up a request for a video book (a narrated video of pictures that slowly pan and zoom, with character voices, music and captions) or an audiobook. Reply with ONLY one JSON object, no other words:
-{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["rules this subject needs, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions)}`;
+{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
+Keep every value short. Reply with the JSON object only.`;
 
 export async function quickBrief(words: string, opts: { signal?: AbortSignal } = {}): Promise<QuickBrief> {
   const fallback: QuickBrief = {
@@ -192,7 +193,8 @@ export async function quickBrief(words: string, opts: { signal?: AbortSignal } =
   try {
     const answer = await chatCompletion(
       [{ role: "system", content: QUICK_SYSTEM }, { role: "user", content: words.slice(0, 3000) }],
-      { maxTokens: 700, temperature: 0.4, timeoutMs: 12_000, retry: false, signal: opts.signal },
+      // Room for a model that thinks before it answers (a reasoning model spends tokens first).
+      { maxTokens: 2500, temperature: 0.4, timeoutMs: 20_000, retry: false, signal: opts.signal },
     );
     const j = firstJson(answer);
     if (!j) return fallback;
@@ -241,7 +243,9 @@ export interface Started {
 
 /** Can books be made here at all? (pictures need the picture maker; voices need the voice lane). */
 export function videoBooksConfigured(): boolean {
-  return voiceAvailable() || artConfigured();
+  // Every book speaks, so the voice lane is required; pictures only for the formats that show them
+  // (startVideoBook makes an audiobook when the picture maker is off).
+  return voiceAvailable();
 }
 
 /** Every amount the person has chosen for a book before (their own words only), oldest first. */
@@ -415,9 +419,11 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
   const said = budgetInWords(words);
   if (said != null) {
-    row.budget_cents = Math.round(said * 100);
-    out.budget = said;
-    log(row.data, `Budget set by the person: ${dollars(said)}.`);
+    // "Add $10 more" adds to what is there; "spend up to $20" sets it (their words either way).
+    const adds = /\b(?:add|another|more|extra|increase|raise|top\s*up|on top)\b/i.test(words) && row.budget_cents != null;
+    row.budget_cents = adds ? (row.budget_cents ?? 0) + Math.round(said * 100) : Math.round(said * 100);
+    out.budget = row.budget_cents / 100;
+    log(row.data, adds ? `The person added ${dollars(said)}: the budget is ${dollars(out.budget)}.` : `Budget set by the person: ${dollars(said)}.`);
   }
   if (STOP_WORDS.test(words)) {
     if (row.status === "running" || row.status === "held") {
@@ -601,15 +607,21 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     d.researched = true;
     return false;
   }
+  const scene = d.scenes.find((s) => s.state !== "done");
   if (d.brief.format !== "audiobook") {
-    const needSheet = d.cast.find((c) => !c.sheet && !c.sheetFailed);
-    if (needSheet) {
+    // Every sheet is made before the first scene it is in (owner: "Generate the character sheets before
+    // you begin"), the next scene's first, so the first scene plays sooner; the rest follow scene by
+    // scene, and once every scene is made any sheet still missing is made too.
+    const wanted = scene ? new Set(scene.cast) : null;
+    // A figure that is never shown (the divine voice) gets no sheet: there is nothing to picture.
+    for (const c of d.cast) if (!c.sheet && !c.sheetFailed && NEVER_SHOWN.test(c.look)) c.sheetFailed = true;
+    const needSheet = d.cast.find((c) => !c.sheet && !c.sheetFailed && (!wanted || wanted.has(c.id)));
+    if (needSheet && !(scene && scene.state !== "planned" && scene.state !== "written" && !wanted?.has(needSheet.id))) {
       row.stage = "sheets";
       await makeSheet(sql, row, needSheet);
       return true;
     }
   }
-  const scene = d.scenes.find((s) => s.state !== "done");
   if (scene) {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
@@ -625,9 +637,23 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   return true;
 }
 
+/** "never shown — light, cloud and fire only": a cast entry with a voice and no picture. */
+const NEVER_SHOWN = /\bnever (?:shown|pictured|depicted)\b/i;
+
 // ── Model calls ───────────────────────────────────────────────────────────────────────────────
 
 async function think(row: BookRow, system: string, user: string, maxTokens: number): Promise<Record<string, unknown> | null> {
+  const first = await thinkOnce(row, system, user, maxTokens);
+  if (first) return first;
+  // Cut off, or not JSON: once more, asking for less (a long plan from a model that writes at length).
+  return thinkOnce(row, system, `${user}\n\nYour last answer was cut off or was not one valid JSON object. Answer again with a SHORTER JSON object: fewer items, shorter values, nothing else.`, maxTokens);
+}
+
+async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: number): Promise<Record<string, unknown> | null> {
+  // Writing costs money too: never past the ceiling, even by a cent.
+  if (!canSpend(budgetOf(row), priceTable().planningPerMinute / 2)) {
+    throw new Hold("budget", 0, `The budget is used up (${dollars(budgetOf(row).spent)}). The rest would cost about ${dollars(restCost(row))}.`);
+  }
   const verdict = await checkQuota({ userId: row.user_id, scope: "inference", units: 1 });
   if (!verdict.ok) throw new Hold("quota", 30 * 60_000, "The day's AI use is used up; carrying on when it resets.");
   const started = Date.now();
@@ -654,6 +680,7 @@ const PLAN_SYSTEM = `You plan a video book for BeeZilla: a narrated video of pic
  "questions": [{"ask": "", "why": "I'm going with: <your guess>", "options": ["2-4 short answers"]}],
  "research": ["web searches that would make this book more accurate or better made (facts, the period's clothing and buildings, references); at most 8"]
 }
+Keep it compact: every text field under 30 words (a cast "look" under 50), at most 12 cast entries, at most 16 scenes, at most 6 rules. Reply with the JSON object only, nothing before or after it.
 Rules: scenes of 30–90 seconds of narration each (about 150 spoken words a minute), together about the minutes asked. Recurring characters, creatures, important objects and places each get a cast entry (they get a sheet); a one-off figure does not. The narrator is not in the cast. Never put God in the cast as a person to be pictured; if the divine voice speaks, add a cast entry with kind "person", speaks true, look "never shown — light, cloud and fire only" and the rule. Look first at what the person already has (their earlier books' characters and voices are given): reuse a character instead of inventing a new one. Keep every rule the subject needs (sacred texts, children, history) in pillars.rules.`;
 
 async function planBook(sql: Sql, row: BookRow): Promise<void> {
@@ -682,7 +709,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     source ? `The existing text to read word for word (${source.edition}). Split ALL of it into scenes in order; each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
     notes ? `What's current in how people make these (keep to it):\n${notes}` : "",
   ].filter(Boolean).join("\n\n");
-  const j = await think(row, PLAN_SYSTEM, user, 4000);
+  const j = await think(row, PLAN_SYSTEM, user, 12_000);
   const plan = cleanPlan(j, d.brief.idea, d.brief.title);
   if (!plan.scenes.length) {
     plan.scenes = [{ n: 1, id: "s1", title: plan.brief.title, summary: d.brief.idea.slice(0, 300), emotion: "", cast: [], beats: [], shots: [], state: "planned" }];
@@ -810,6 +837,7 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   let ran = 0;
   const techniqueHits: string[] = [];
   for (const q of queries) {
+    if (!canSpend(budgetOf(row), prices.search + prices.planningPerMinute)) break;   // keep enough for the notes call
     const r = await webSearch(q, { count: 5 });
     if (!r.ok) {
       if (/not configured/.test(r.error ?? "")) break;
@@ -932,6 +960,7 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
     const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
+    await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
@@ -1042,7 +1071,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
       : `About ${Math.round(((d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
     d.inboxApplied?.length ? `The person asked: ${d.inboxApplied.slice(-3).join(" / ")}` : "",
   ].filter(Boolean).join("\n\n");
-  let beats = cleanBeats(await think(row, SCENE_SYSTEM, user, 3500), castIds);
+  let beats = cleanBeats(await think(row, SCENE_SYSTEM, user, 8000), castIds);
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
     if (!beats.length || missingShare(sc.passage!, said) > 0.02 || missingShare(said, sc.passage!) > 0.02) {
@@ -1060,6 +1089,19 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
 /** A passage split at sentence ends into beats of about 12–25 words, keeping every word. */
 export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
   const sentences = passage.replace(/\s+/g, " ").trim().match(/[^.!?;:]+[.!?;:]+["'’”)]*\s*|[^.!?;:]+$/g) ?? [passage];
+  // Who said which words, as the model's own split had it: each new beat keeps the speaker most of its
+  // words came from, so a character's quoted words stay in their voice (never the narrator's).
+  const wordsOf = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
+  const voiceOf = new Map<string, string>();
+  for (const b of model) for (const w of wordsOf(b.say)) if (b.who !== NARRATOR) voiceOf.set(w, b.who);
+  const speakerFor = (t: string): string => {
+    const tally = new Map<string, number>();
+    const ws = wordsOf(t);
+    for (const w of ws) { const who = voiceOf.get(w); if (who) tally.set(who, (tally.get(who) ?? 0) + 1); }
+    const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+    // Quoted words with a clear speaker go to them; plain narration stays the narrator's.
+    return best && best[1] >= Math.max(3, ws.length * 0.5) && /["“”‘’']/.test(t) ? best[0] : NARRATOR;
+  };
   const out: Beat[] = [];
   let cur = "";
   const flush = () => {
@@ -1069,7 +1111,7 @@ export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
     out.push({
       id: `b${i + 1}`,
       say: cur.trim(),
-      who: NARRATOR,
+      who: speakerFor(cur),
       picture: hint?.picture || `Show: ${cur.trim()}`,
       cast: hint?.cast ?? [],
       focus: hint?.focus ?? "",
@@ -1105,7 +1147,13 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
         throw new Hold("budget", 0, `The budget is used up. The rest would cost about ${dollars(restCost(row))}.`);
       }
       const who = d.cast.find((c) => c.id === b.who);
+      if (who && !who.voice) recast(d);
+      // One voice per character, never the narrator's: a character still without a voice (more speakers
+      // than voices) has their words read as narration, and the book says so once.
       const voice = who?.voice ?? narratorVoice;
+      if (who && !who.voice && !d.log.some((l) => l.text.includes(`no voice of their own: ${who.name}`))) {
+        log(d, `More speakers than voices — no voice of their own: ${who.name}; their lines are narrated.`);
+      }
       const direction = who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
       try {
         const got = await speak(row, b.say, voice, direction);
@@ -1114,6 +1162,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
         const seconds = round2(got.pcm.length / 2 / 24_000);
         b.voice = { ...kept, seconds, transcript: got.transcript.slice(0, 600), incomplete: missingShare(b.say, got.transcript) > 0.125 };
         d.spend.voiceSeconds += seconds;
+        await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
         if (e instanceof Hold) throw e;
         throw new Hold("provider", 5 * 60_000, `The voice didn't come out for scene ${sc.n} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); trying again in a few minutes.`);
@@ -1171,6 +1220,7 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
     const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles, words), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
+    await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     const focus = await findFocus(sql, row, kept.assetId, shot.focusWords);
     shot.move = { ...shot.move, focus };
   } catch (e) {
@@ -1209,8 +1259,9 @@ Only include what the note changes; leave everything else out. "redo" means make
 
 async function foldInbox(row: BookRow): Promise<void> {
   const d = row.data;
-  const notes = d.inbox.splice(0, d.inbox.length);
-  d.handled = [...(d.handled ?? []), ...notes.map((n) => n.at)].slice(-200);
+  // The notes leave the inbox only once a change list came back: a model that fails (or a hold) keeps
+  // them for the next try, so a change the person asked for is never lost.
+  const notes = d.inbox.slice();
   const plan = {
     brief: { audience: d.brief.audience, minutes: d.brief.minutes, format: d.brief.format },
     pillars: d.pillars,
@@ -1218,8 +1269,15 @@ async function foldInbox(row: BookRow): Promise<void> {
     scenes: d.scenes.map((s) => ({ n: s.n, title: s.title, summary: s.summary, state: s.state })),
     questions: d.questions.map((q) => ({ id: q.id, ask: q.ask, answer: q.answer ?? null })),
   };
-  const j = await think(row, FOLD_SYSTEM, `The book now:\n${JSON.stringify(plan).slice(0, 9000)}\n\nThe person's note:\n${notes.map((n) => n.words).join("\n")}`, 1500);
-  if (!j) return;
+  const j = await think(row, FOLD_SYSTEM.replace("Reply with ONLY one JSON object:", "Reply with ONLY one short JSON object:"), `The book now:\n${JSON.stringify(plan).slice(0, 9000)}\n\nThe person's note:\n${notes.map((n) => n.words).join("\n")}`, 1500);
+  const taken = new Set(notes.map((n) => n.at + n.words));
+  d.inbox = d.inbox.filter((n) => !taken.has(n.at + n.words));
+  d.handled = [...(d.handled ?? []), ...notes.map((n) => n.at)].slice(-200);
+  if (!j) {
+    log(d, "Couldn't read the person's note into changes; it's kept in their words for the scenes still to write.");
+    d.inboxApplied = [...(d.inboxApplied ?? []), ...notes.map((n) => n.words.slice(0, 300))].slice(-10);
+    return;
+  }
   const changes: string[] = [];
   for (const a of Array.isArray(j.answers) ? j.answers : []) {
     const o = (a ?? {}) as Record<string, unknown>;
@@ -1458,4 +1516,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease };
+export const __test = { foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

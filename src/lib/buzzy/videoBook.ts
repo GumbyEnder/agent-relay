@@ -704,7 +704,7 @@ export function castVoices(
     const v = (exact[0] ?? fits[0]) ?? null;
     return v ? v.name : null;
   };
-  const nv = pick(narrator.gender ?? "male", narrator.voice ?? preferred[NARRATOR]) ?? voices[0]!.name;
+  const nv = pick(narrator.gender ?? "male", narrator.voice ?? preferred[NARRATOR]) ?? pick("any") ?? voices[0]!.name;
   taken.add(nv);
   // Characters who already have a voice keep it first, so a new one can't take it.
   const speakers = cast.filter((c) => c.speaks);
@@ -1012,14 +1012,15 @@ export function layoutBoard(
   cards.push({ id: `${p}-questions`, kind: "note", title: "Questions while I work", body: questionsText(data), x: x0 + 830, y: y0 + 90 });
   data.cast.forEach((c, i) => {
     const id = `${p}-cast-${slug(c.id, 16)}`;
+    const noPicture = !c.sheet && c.sheetFailed;
     cards.push({
       id,
       kind: c.sheet ? "image" : "note",
-      title: `${c.kind === "object" || c.kind === "place" ? "Object sheet" : "Character sheet"} · ${c.name}`,
-      body: c.sheet ? undefined : `Making the sheet…\n${c.look}`,
+      title: `${c.kind === "object" || c.kind === "place" ? "Object sheet" : noPicture && c.speaks ? "Voice" : "Character sheet"} · ${c.name}`,
+      body: c.sheet ? undefined : noPicture ? `${c.look}${c.voice ? `\nVoice: ${c.voice}${c.direction ? ` — ${c.direction}` : ""}` : ""}` : `Making the sheet…\n${c.look}`,
       url: c.sheet?.url,
       contentType: c.sheet ? "image/jpeg" : undefined,
-      state: c.sheet ? undefined : "running",
+      state: c.sheet || noPicture ? undefined : "running",
       x: x0 + 30 + i * (SHEET_W + 20),
       y: sheetsY,
       w: c.sheet ? SHEET_W : undefined,

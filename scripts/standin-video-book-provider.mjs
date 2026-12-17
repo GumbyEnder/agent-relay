@@ -135,6 +135,7 @@ function chatAnswer(body) {
     return { kind: "scene", text: JSON.stringify({ beats: beats(n ? Number(n[1]) : 1) }) };
   }
   if (/You apply a person's note to their video book/.test(sys)) {
+    if (/FAILFOLD/.test(user)) return { kind: "fold", text: "I could not work that out, sorry." };
     const older = /older/i.test(user);
     return { kind: "fold", text: JSON.stringify(older
       ? { cast: [{ id: "ezekiel", look: "a priest of about 60, grey beard, cream linen robe with a blue border", redo: true }], say: "Ezekiel is older now; his pictures are being remade." }
@@ -177,7 +178,8 @@ const server = createServer((req, res) => {
         pictureCount++;
         const refs = msgs.reduce((t, m) => t + imagesIn(m), 0);
         const prompt = msgs.map(textOf).join(" ");
-        note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: /Character sheet|Reference sheet/.test(prompt), prompt: prompt.slice(0, 300) });
+        const sheetFor = (/^(?:Character|Reference) sheet for ([^,.\n]+)/.exec(prompt.trim()) || [])[1] || "";
+        note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: Boolean(sheetFor), sheetFor, scene: (/Scene: ([^.\n]+)/.exec(prompt) || [])[1] || "", prompt: prompt.slice(0, 300) });
         return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "", images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${picture(pictureCount)}` } }] }, finish_reason: "stop" }] });
       }
       if (modalities.includes("audio")) {

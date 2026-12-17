@@ -250,6 +250,14 @@ console.log("the timeline, the captions, the storyboard on the board:");
   const pb = passageBeats(passage);
   ok("a passage split into beats keeps every word, in order", pb.map((b) => b.say).join(" ").replace(/\s+/g, " ") === passage && pb.every((b) => b.say.split(/\s+/).length <= 40), pb.map((b) => b.say));
   ok("words spoken vs meant: what's missing is measured", VB.missingShare("a b c d", "a b c d") === 0 && VB.missingShare("a b c d", "a b") === 0.5);
+  const spoken = "And he said to me, “Son of man, stand on your feet, and I will speak with you.” The Spirit entered into me when he spoke to me, and set me on my feet.";
+  const modelSplit = [
+    { id: "b1", say: "And he said to me,", who: "narrator", picture: "p", cast: [], focus: "" },
+    { id: "b2", say: "“Son of man, stand on your feet, and I will speak with you.”", who: "the-lord", picture: "p", cast: [], focus: "" },
+    { id: "b3", say: "The Spirit entered into me", who: "narrator", picture: "p", cast: [], focus: "" },
+  ];
+  const kept = passageBeats(spoken, modelSplit);
+  ok("the sentence split keeps a quoted speaker's words in their voice, narration in the narrator's", kept.some((b) => b.who === "the-lord" && /Son of man/.test(b.say)) && kept.some((b) => b.who === "narrator" && /Spirit entered/.test(b.say)), kept.map((b) => [b.who, b.say]));
 }
 
 // ── 8b. A "video about …": a book only for a subject of some size ─────────────────────────────
@@ -286,7 +294,8 @@ ok("spent within the starter amount", VB.spentDollars(row.data.spend) <= 3, row.
   const images = c.filter((x) => x.kind === "image");
   const sheets = images.filter((x) => x.sheet);
   const firstScene = images.findIndex((x) => !x.sheet);
-  ok(`both sheets made, before any scene picture (${sheets.length} sheets)`, sheets.length === 2 && firstScene > images.findIndex((x) => x.sheet) && images.slice(0, 2).every((x) => x.sheet), images.map((x) => x.sheet));
+  ok(`Ezekiel's sheet came first, before any scene picture (sheets just in time: ${images.map((x) => (x.sheet ? `sheet:${x.sheetFor}` : `pic:${x.scene}`)).join(", ")})`, images[0]?.sheet === true && /Ezekiel/.test(String(images[0]?.sheetFor)) && firstScene > 0, images.map((x) => x.sheet));
+  ok("the wheels' sheet is made before any picture of the scene they are in", images.findIndex((x) => /wheels/i.test(String(x.sheetFor))) < (images.findIndex((x) => /wheels/i.test(String(x.scene))) === -1 ? Infinity : images.findIndex((x) => /wheels/i.test(String(x.scene)))) && sheets.length >= 1, images.map((x) => x.sheetFor || x.scene));
   ok("every picture asked for 16:9", images.every((x) => (x.imageConfig as { aspect_ratio?: string } | null)?.aspect_ratio === "16:9"), images.map((x) => x.imageConfig));
   const scenePics = images.filter((x) => !x.sheet);
   ok("scene pictures carry the sheet and the previous picture (2nd picture on: 2 references)", scenePics.length >= 2 && Number(scenePics[0]!.refs) >= 1 && scenePics.slice(1).every((x) => Number(x.refs) >= 1) && Number(scenePics[2]?.refs ?? 2) >= 2, scenePics.map((x) => x.refs));
@@ -340,6 +349,10 @@ ok("their rewrite of scene 2's card reached the book as their words", row.data.i
   ok("the card they moved stayed where they put it", Number(pillars.x) - Number(area.x) > 800, { pillars: pillars.x, area: area.x });
   const tl = VB.buildTimeline(row.id, row.data);
   ok("the whole book plays now", tl.complete && tl.chapters.length === 2 && tl.shots.length >= 4, { complete: tl.complete, chapters: tl.chapters });
+  const imgs = calls().filter((x) => x.kind === "image");
+  const wheelsSheet = imgs.findIndex((x) => /wheels/i.test(String(x.sheetFor)));
+  const wheelsPic = imgs.findIndex((x) => /wheels/i.test(String(x.scene)));
+  ok(`every sheet before the scene that needs it (wheels sheet #${wheelsSheet}, first wheels picture #${wheelsPic})`, wheelsSheet >= 0 && wheelsPic > wheelsSheet, imgs.map((x) => x.sheetFor || x.scene));
 }
 
 // A change of character: only that character's pictures are made again.
@@ -357,6 +370,21 @@ row = (await job.getBook(sql, started.id))!;
   const wheelPicsAfter = row.data.scenes.flatMap((s) => s.shots.filter((x) => !x.cast.includes("ezekiel")).map((x) => x.picture?.assetId));
   ok("pictures without him were kept (never paid for twice)", JSON.stringify(wheelPicsBefore) === JSON.stringify(wheelPicsAfter), { wheelPicsBefore, wheelPicsAfter });
   ok(`done again (${row.status})`, row.status === "done", row.error);
+}
+
+// "Add 5 dollars more" adds to their budget; a note the model can't read is kept in their words.
+{
+  const before = (await job.getBook(sql, started.id))!;
+  const was = before.budget_cents ?? 0;
+  const added = await job.noteFromPerson(sql, before, "add 5 dollars more please");
+  ok(`"add 5 dollars more" adds to their budget (${was / 100} → ${added.budget})`, added.budget === was / 100 + 5, added);
+  await job.settled(started.id);
+  const r = (await job.getBook(sql, started.id))!;
+  await job.noteFromPerson(sql, r, "FAILFOLD make the sky purple");
+  await job.settled(started.id);
+  const after = (await job.getBook(sql, started.id))!;
+  ok("a note the model couldn't read into changes is kept in their words for later scenes (never lost)", after.data.inbox.length === 0 && (after.data.inboxApplied ?? []).some((w) => /sky purple/.test(w)), { inbox: after.data.inbox, applied: after.data.inboxApplied });
+  ok("a book needs the voice lane (it is on here)", job.videoBooksConfigured() === true);
 }
 
 // Stop, and the ceiling.
