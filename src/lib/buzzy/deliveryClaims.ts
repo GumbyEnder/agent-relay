@@ -116,7 +116,16 @@ function stripClaimsFromLine(line: string): string {
         continue;
       }
       const clauses = sentence.split(CLAUSE).filter((clause) => clause.trim() && !claimsDelivery(clause));
-      if (clauses.length) kept.push(clauses.join(" and "));
+      if (clauses.length) {
+        let keptSentence = clauses.join(" and ").trimEnd();
+        // The claiming clause sometimes owned the sentence's punctuation.
+        // Restore it here before joining with the next honest sentence.
+        const terminator = /[.!?]+$/.exec(sentence.trimEnd())?.[0];
+        if (terminator && !/[.!?]$/.test(keptSentence)) {
+          keptSentence = keptSentence.replace(/[,;:]$/, "") + terminator;
+        }
+        kept.push(keptSentence);
+      }
     }
     const next = kept.join(" ").replace(/\s+/g, " ").trim();
     if (next === current) break;
@@ -128,10 +137,7 @@ function stripClaimsFromLine(line: string): string {
   if (!joined) return "";
   // A clause lifted from mid-sentence starts lower-case; the line still starts a
   // sentence, so put the capital back rather than handing the person "the budget…".
-  const sentence = /^[A-Z]/.test(line.trim()) ? joined.charAt(0).toUpperCase() + joined.slice(1) : joined;
-  // The dropped clause may have carried the full stop ("…and I've saved it.").
-  const terminator = /[.!?]$/.exec(line.trim())?.[0] ?? "";
-  return terminator && !/[.!?]$/.test(sentence) ? sentence + terminator : sentence;
+  return /^[A-Z]/.test(line.trim()) ? joined.charAt(0).toUpperCase() + joined.slice(1) : joined;
 }
 
 /**

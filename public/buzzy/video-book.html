@@ -18,7 +18,7 @@
     in with textContent.
   -->
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:var(--bz-accent); --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     html { scrollbar-color: #333 #0A0A0A; }
     body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
@@ -26,6 +26,8 @@
     .header-inner { max-width: 1280px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
     .brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; color: inherit; }
     .brand strong { letter-spacing: .06em; font-size: 1.05rem; color: var(--bz-yellow); text-transform: uppercase; font-weight: 800; }
+    .brand-link { text-decoration: none; }
+    .brand .mascot-mark { width: 32px; height: 32px; object-fit: contain; }
     header nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
     header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
     header nav a:hover { color: var(--bz-yellow); }
@@ -49,17 +51,24 @@
     ul.books a { color: #fff; font-weight: 650; text-decoration: none; }
     ul.books a:hover { color: var(--bz-yellow); }
   </style>
+<link rel="stylesheet" href="/buzzy/nav.css" />
 <link rel="stylesheet" href="/buzzy/shapes.css" />
 <script src="/buzzy/shapes.js" defer></script>
 </head>
 <body>
   <header>
     <div class="header-inner">
-      <a class="brand" href="/buzzy/talk"><strong>BeeZilla</strong></a>
-      <nav aria-label="Places">
-        <a href="/buzzy/talk">Talk</a>
-        <a href="/buzzy/library">Library</a>
-        <a href="/buzzy/video-book">Video books</a>
+      <a class="brand-link" href="/buzzy/talk"><div class="brand">
+        <img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" />
+        <strong>BeeZilla</strong>
+      </div></a>
+      <nav id="bzNav" aria-label="Places">
+        <a href="/buzzy/talk" data-nav="talk">Talk</a>
+        <a href="/buzzy/library" data-nav="library">Library</a>
+        <a href="/buzzy/memory" data-nav="memory">Memory</a>
+        <a href="/buzzy/experts" data-nav="experts">Experts</a>
+        <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
+        <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
       </nav>
     </div>
   </header>
@@ -135,19 +144,25 @@
       $("saveMp4").textContent = "Save as MP4" + part;
       $("saveAudio").textContent = "Save the audiobook" + part;
     }
-    function showSummary(b) {
+    function showSummary(b, t) {
       $("title").textContent = b.title || "Video book";
       document.title = "BeeZilla — " + (b.title || "Video book");
-      $("sub").textContent = (b.format === "audiobook" ? "Audiobook" : "Video book") + " · about " + b.minutes + " min · " + (b.scenesDone || 0) + " of " + (b.scenes || 0) + " scenes made";
+      var length = t && t.complete && Number.isFinite(t.duration) ? minutes(t.duration)
+        : b.status === "done" ? "" : "about " + b.minutes + " min";
+      $("sub").textContent = [
+        b.format === "audiobook" ? "Audiobook" : "Video book", length,
+        (b.scenesDone || 0) + " of " + (b.scenes || 0) + " scenes made"
+      ].filter(Boolean).join(" · ");
       $("line").textContent = b.line || "";
       $("money").textContent = money(b.spent) + " of " + money(b.ceiling) + (b.budgetIsTheirs ? "" : " (the starter amount, until you say a budget)");
     }
     function poll() {
       get("/api/buzzy/video-books/" + encodeURIComponent(id)).then(function (j) {
-        showSummary(j.book);
+        showSummary(j.book, timeline);
         return BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(id) + "/timeline").then(function (t) {
           var grew = !timeline || t.madeUntil !== timeline.madeUntil || t.complete !== timeline.complete;
           timeline = t;
+          showSummary(j.book, t);
           if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false });
           else if (grew) player.refresh(t);
           label();

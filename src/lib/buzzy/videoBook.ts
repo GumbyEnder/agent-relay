@@ -173,10 +173,11 @@ export function round2(n: number): number {
 
 /** What each way of making it would cost, for a book this long with this many recurring characters. */
 export function estimateFormats(
-  spec: { minutes: number; characters?: number; objects?: number },
+  spec: { minutes: number; characters?: number; objects?: number; fixedLength?: boolean },
   prices: PriceTable = priceTable(),
 ): FormatEstimate[] {
-  const minutes = clampMinutes(spec.minutes);
+  const minutes = spec.fixedLength && Number.isFinite(spec.minutes) && spec.minutes > 0
+    ? spec.minutes : clampMinutes(spec.minutes);
   const seconds = minutes * 60;
   const shots = Math.ceil(seconds / SECONDS_PER_PICTURE);
   const sheets = Math.min(14, Math.max(1, Math.round(spec.characters ?? 3)) + Math.max(0, Math.round(spec.objects ?? 1)));
@@ -274,15 +275,22 @@ export function emptySpend(): SpendLine {
 
 /** Dollars spent so far, from what was made (each piece counted once, at the table's price). */
 export function spentDollars(s: SpendLine, prices: PriceTable = priceTable()): number {
-  return round2(
-    s.pictures * prices.picture +
+  return round2(committedDollars(s, prices));
+}
+
+/** A planning call is priced as half a minute in every quote and spend check. */
+export function planningCallCost(prices: PriceTable): number {
+  return prices.planningPerMinute / 2;
+}
+
+function committedDollars(s: SpendLine, prices: PriceTable): number {
+  return s.pictures * prices.picture +
       s.looks * prices.look +
       (s.voiceSeconds / 60) * prices.voicePerMinute +
       (s.musicSeconds / 60) * prices.musicPerMinute +
       s.clipSeconds * prices.clipPerSecond +
       s.searches * prices.search +
-      s.planningCalls * (prices.planningPerMinute / 2),
-  );
+      s.planningCalls * planningCallCost(prices);
 }
 
 export interface BudgetView {
@@ -297,8 +305,9 @@ export interface BudgetView {
 
 export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env): BudgetView {
   const ceiling = budget != null && budget > 0 ? budget : starterBudget(env);
-  const spent = spentDollars(spend, prices);
-  const left = round2(Math.max(0, ceiling - spent));
+  const charged = committedDollars(spend, prices);
+  const spent = round2(charged);
+  const left = Math.max(0, ceiling - charged);
   return { ceiling, theirs: budget != null && budget > 0, spent, left, held: left <= 0 };
 }
 
@@ -362,6 +371,9 @@ export interface CastMember {
   sheetFailed?: boolean;
   /** Their voice: one of the voice list, never shared with anyone else in the book. */
   voice?: string;
+  group?: boolean;
+  /** Additional exclusive voices for a speaking group; the first is still voice. */
+  groupVoices?: string[];
   /** How they speak, pasted into every line they say: "slow, weighty, warm authority". */
   direction?: string;
   sheet?: MadeFile & { w?: number; h?: number; prompt?: string; version: number };
@@ -375,6 +387,14 @@ export interface Beat {
   say: string;
   /** Who says them: "narrator" or a cast id. */
   who: string;
+  /** Model-only cast hints, one for each new double quote in this beat. */
+  quoteSpeakers?: string[];
+  /** Model-only list of all actors for each new quotation. */
+  quoteMembers?: string[][];
+  /** Individuals speaking one line together, when no cast ensemble owns it. */
+  speakers?: string[];
+  /** All speech fragments of one visual beat keep the same shot. */
+  visualBeat?: string;
   /** What the picture for these words shows (the subject first, an action from the words). */
   picture: string;
   /** Cast ids in the picture. */
@@ -382,7 +402,7 @@ export interface Beat {
   /** Where the camera should look: "Ezekiel's face", "the wheel's rim". */
   focus: string;
   move?: MovePlan["type"];
-  voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean };
+  voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean; spokenBy?: string[] };
 }
 
 export interface Shot {
@@ -417,6 +437,10 @@ export interface Scene {
   shots: Shot[];
   music?: MadeFile & { seconds: number; prompt: string };
   state: SceneState;
+  /** Return here after replacing speech; keep this scene's existing pictures and music. */
+  afterVoiceEdit?: "voiced" | "pictured" | "done";
+  /** Estimate assigned to a merged scene before its lines are written. */
+  plannedSeconds?: number;
   /** When it starts in the finished book (seconds), once its voices are made. */
   start?: number;
   seconds?: number;
@@ -485,13 +509,34 @@ export interface BookData {
   researched?: boolean;
   /** The deeper research once the person's own budget is there (sized by it, up to a thousand searches). */
   deepResearched?: boolean;
+  /** A public-domain passage already fetched before the first quote. */
+  sourceText?: string;
+  /** Persisted across worker retries/restarts; absent on older rows. */
+  /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
+  pictureFailures?: number;
+  /** A quote still open at the end of the last written scene, and who was speaking it: the next
+   * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
+   * Null when the last scene ended closed; absent on older rows. */
+  quoteCarry?: QuoteCarry | null;
+  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
 }
 
 export const NARRATOR = "narrator";
+export const NEUTRAL_CROWD = "neutral-crowd";
+export const SOURCE_DIVINE_SPEAKER = "the-lord";
+export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
+  return [role.id, role.name ?? ""].some(v => /^(?:the )?(?:lord(?: god(?: almighty)?)?|yahweh|jehovah|god(?: almighty)?|almighty|divine(?: voice)?)$/i.test(v.replace(/[-_]+/g," ").trim()));
+}
 
 export function slug(s: string, max = 24): string {
   const t = String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
   return (t || "x").slice(0, max);
+}
+
+/** Reserved narration role, including aliases emitted by older model prompts. */
+export function isNarratorAlias(value: unknown): boolean {
+  const id = slug(String(value ?? ""), 60).replace(/^(?:the-)/, "").replace(/-\d+$/, "");
+  return /^(?:narrators?(?:-voice|-role)?|voice-of-(?:the-)?narrator)$/.test(id);
 }
 
 // ── Beats become shots ────────────────────────────────────────────────────────────────────────
@@ -509,20 +554,41 @@ export const LEAD_IN = 0.4;
  */
 /** Two beats may share a picture up to this long: past 9 seconds the closer second picture splits it. */
 export const MERGE_MAX_SECONDS = 2 * SHOT_MAX_SECONDS;
-export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = []): Shot[] {
+function shotSubject(shot: Shot): string {
+  return (shot.focusWords || shot.prompt).toLowerCase().normalize("NFKD").replace(/['’]s\b/g, "")
+    .replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function distinctShot(shot: Shot, previous?: Shot): Shot {
+  if (!previous) return shot;
+  const a = shotSubject(shot), b = shotSubject(previous);
+  const repeatedCast = shot.cast.length === 1 && previous.cast.length === 1 && shot.cast[0] === previous.cast[0];
+  const plannedFocus = shot.focusWords || "the main subject";
+  const repeats = a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) || repeatedCast;
+  if (!repeats) return shot;
+  const focusWords = b.includes("setting and atmosphere") ? "an incidental background detail" : "the setting and atmosphere";
+  return { ...shot, focusWords, cast: [], prompt: "A cutaway to " + focusWords + " from this same moment. Keep the setting and action faithful to the narration. Do not center the prior subject (" + (previous.focusWords || plannedFocus) + ") or repeat its portrait." };
+}
+
+export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = [], previousSceneShot?: Shot): Shot[] {
   const kept = new Map(keep.map((s) => [s.id, s]));
-  const drafts: Beat[][] = scene.beats.map((b) => [b]);
+  const drafts: Beat[][] = [];
+  for (const b of scene.beats) {
+    const prior = drafts.at(-1);
+    if (b.visualBeat && prior?.[0]?.visualBeat === b.visualBeat) prior.push(b);
+    else drafts.push([b]);
+  }
   const secsOf = (d: Beat[]) => d.reduce((t, b) => t + beatSeconds(b), 0) + LINE_GAP * Math.max(0, d.length - 1);
   for (let i = 0; i < drafts.length && drafts.length > 1; i++) {
     const d = drafts[i]!;
-    if (secsOf(d) >= SHOT_MIN_SECONDS) continue;
+    if (secsOf(d) >= SHOT_MIN_SECONDS || d[0]?.visualBeat) continue;
     const prev = drafts[i - 1];
     const next = drafts[i + 1];
-    if (prev && secsOf(prev) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+    if (prev && !prev[0]?.visualBeat && secsOf(prev) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
       prev.push(...d);
       drafts.splice(i, 1);
       i--;
-    } else if (next && secsOf(next) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+    } else if (next && !next[0]?.visualBeat && secsOf(next) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
       next.unshift(...d);
       drafts.splice(i, 1);
       i--;
@@ -532,18 +598,18 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
   for (const d of drafts) {
     // The picture is the one planned for the beat that is on screen longest.
     const main = d.reduce((a, b) => (beatSeconds(b) > beatSeconds(a) ? b : a), d[0]!);
-    const id = `${scene.id}-${main.id}`;
-    out.push(withKept(kept.get(id), {
+    const id = `${scene.id}-${main.visualBeat ?? main.id}`;
+    out.push(withKept(kept.get(id), distinctShot({
       id,
       beats: d.map((b) => b.id),
       prompt: main.picture,
       cast: main.cast,
       focusWords: main.focus,
       move: { type: main.move ?? "push" },
-    }));
+    }, out.at(-1) ?? previousSceneShot)));
     if (secsOf(d) > SHOT_MAX_SECONDS) {
       const cid = `${id}-c`;
-      out.push(withKept(kept.get(cid), {
+      out.push(withKept(kept.get(cid), distinctShot({
         id: cid,
         beats: [],
         prompt: main.picture,
@@ -551,7 +617,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
         focusWords: main.focus,
         move: { type: "push" },
         closer: true,
-      }));
+      }, out.at(-1) ?? previousSceneShot)));
     }
   }
   return out;
@@ -684,6 +750,47 @@ export function voiceList(env: Record<string, string | undefined> = process.env)
   return DEFAULT_VOICES;
 }
 
+/** Unique provider voices available to characters after the actual narrator is reserved. */
+export function bookVoiceCapacity(voices: VoiceOption[], preferred: Record<string, string> = {}) {
+  const narrator = castVoices([], { gender: "male" }, voices, preferred).narrator;
+  const available = [...new Map(voices.filter((v) => v.name !== narrator).map((v) => [v.name, v])).values()];
+  return {
+    narrator,
+    total: available.length,
+    male: available.filter((v) => v.gender === "male").length,
+    female: available.filter((v) => v.gender === "female").length,
+    any: available.filter((v) => v.gender === "any").length,
+  };
+}
+
+/** Preserve visual cast and quoted text. Only characters with a distinct voice speak as themselves. */
+export function enforceBookVoiceCapacity(
+  cast: CastMember[],
+  scenes: Array<Pick<Scene, "cast">>,
+  voices: VoiceOption[],
+  preferred: Record<string, string> = {},
+): { narrator: string; demoted: string[]; shortGroups: string[] } {
+  const score = (id: string) => scenes.filter((s) => s.cast.includes(id)).length;
+  const importantFirst = [...cast].sort((a, b) => score(b.id) - score(a.id));
+  const assigned = castVoices(importantFirst, { gender: "male" }, voices, preferred);
+  // Groups use the same inventory; keep primary casts before optional extra voices.
+  const groups = assigned.groupById;
+  const demoted: string[] = [];
+  for (const c of cast) {
+    if (assigned.byId[c.id]) {
+      c.voice = assigned.byId[c.id];
+      if (groups?.[c.id]) c.groupVoices = groups[c.id];
+      else delete c.groupVoices;
+    } else {
+      if (c.speaks) demoted.push(c.id);
+      c.speaks = false;
+      delete c.voice;
+      delete c.groupVoices;
+    }
+  }
+  return { narrator: assigned.narrator, demoted, shortGroups: assigned.short.filter((id) => !demoted.includes(id)) };
+}
+
 /**
  * A voice for the narrator and for every character who speaks: the same voice everywhere, never one
  * voice for two characters, a woman never voiced by a man's voice nor a man by a woman's, and the
@@ -691,45 +798,102 @@ export function voiceList(env: Record<string, string | undefined> = process.env)
  * is kept. When there are more speakers than voices, the ones left are cast but flagged, never
  * silently doubled.
  */
+const TONE_FAMILIES = [
+  ["deep", "resonant", "majestic", "weighty", "authoritative", "authority", "firm", "confident"],
+  ["gentle", "soft", "tender", "warm", "comforting"],
+  ["calm", "smooth", "measured", "steady", "deliberate"],
+  ["dramatic", "dynamic", "expressive", "urgent", "forceful", "energetic"],
+  ["light", "bright", "friendly", "young", "cheerful"],
+  ["clear", "plain", "neutral", "balanced", "even"],
+];
+function toneFit(direction: string, tone: string): number {
+  const wanted = new Set(direction.toLowerCase().match(/[a-z]+/g) ?? []);
+  const offers = new Set(tone.toLowerCase().match(/[a-z]+/g) ?? []);
+  let score = [...wanted].filter((w) => offers.has(w)).length * 4;
+  for (const family of TONE_FAMILIES) {
+    if (family.some((w) => wanted.has(w)) && family.some((w) => offers.has(w))) score += 2;
+  }
+  return score;
+}
+type VoiceGender = CastMember["gender"];
+export interface VoiceEdit { voice?: unknown; gender?: unknown; direction?: unknown }
+
+/** Resolve provider IDs or ordinary casting directions; descriptors never become stored IDs. */
+export function resolveRoleVoice(edit: VoiceEdit, voices: VoiceOption[], unavailable: Set<string>, role: "narrator" | "character", fallbackGender: VoiceGender = "any"): string | undefined {
+  const request = String(edit.voice ?? "").trim();
+  const direction = [edit.direction, request].filter(Boolean).join(" ");
+  const described = direction.toLowerCase();
+  const gender = edit.gender === "female" || edit.gender === "male" || edit.gender === "any" ? edit.gender
+    : /\b(?:female|woman|women|feminine)\b/.test(described) ? "female"
+    : /\b(?:male|man|men|masculine)\b/.test(described) ? "male" : fallbackGender;
+  const named = voices.find((v) => v.name.toLowerCase() === request.toLowerCase() && !unavailable.has(v.name));
+  // A real voice name is an explicit choice; a gender descriptor instead requires a matching voice.
+  if (named && (edit.gender !== "female" && edit.gender !== "male" || named.gender === edit.gender)) return named.name;
+  return voices.filter((v) => !unavailable.has(v.name) && (gender === "any" || v.gender === gender))
+    .sort((a, b) =>
+      (role === "character" ? Number(/steady narrator/i.test(a.tone)) - Number(/steady narrator/i.test(b.tone)) : 0) ||
+      toneFit(direction, b.tone) - toneFit(direction, a.tone) ||
+      (role === "narrator" ? Number(/steady narrator/i.test(b.tone)) - Number(/steady narrator/i.test(a.tone)) : 0))[0]?.name;
+}
+
 export function castVoices(
-  cast: Array<Pick<CastMember, "id" | "speaks" | "gender" | "voice">>,
+  cast: Array<Pick<CastMember, "id" | "speaks" | "gender" | "voice" | "direction" | "group" | "groupVoices">>,
   narrator: { voice?: string; gender?: "male" | "female" | "any" },
   voices: VoiceOption[] = voiceList(),
   preferred: Record<string, string> = {},
-): { narrator: string; byId: Record<string, string>; short: string[] } {
+): { narrator: string; byId: Record<string, string>; groupById: Record<string, string[]>; short: string[] } {
   const taken = new Set<string>();
   const byId: Record<string, string> = {};
+  const groupById: Record<string, string[]> = {};
   const short: string[] = [];
   const known = new Set(voices.map((v) => v.name));
-  const pick = (gender: "male" | "female" | "any", want?: string): string | null => {
-    if (want && known.has(want) && !taken.has(want)) return want;
-    const fits = voices.filter((v) => !taken.has(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
-    const exact = fits.filter((v) => gender === "any" || v.gender === gender);
-    const v = (exact[0] ?? fits[0]) ?? null;
-    return v ? v.name : null;
+  const matches = (name: string, gender: "male" | "female" | "any") => voices.some((v) =>
+    v.name === name && (gender === "any" || v.gender === gender || v.gender === "any"));
+  const free = (name: string | undefined): name is string => !!name && known.has(name) && !taken.has(name);
+  const pick = (gender: CastMember["gender"], direction?: string, character = false): string | null => {
+    const fits = voices.filter((v) => free(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
+    const ranked = fits.sort((a, b) =>
+      (character ? Number(/steady narrator/i.test(a.tone)) - Number(/steady narrator/i.test(b.tone)) : 0) ||
+      toneFit(direction ?? "", b.tone) - toneFit(direction ?? "", a.tone) ||
+      Number(b.gender === gender) - Number(a.gender === gender));
+    return ranked[0]?.name ?? null;
   };
-  const nv = pick(narrator.gender ?? "male", narrator.voice ?? preferred[NARRATOR]) ?? pick("any") ?? voices[0]!.name;
+  const wanted = narrator.voice ?? preferred[NARRATOR];
+  const nv = free(wanted) ? wanted : pick(narrator.gender ?? "male") ?? pick("any") ?? voices[0]!.name;
   taken.add(nv);
-  // Characters who already have a voice keep it first, so a new one can't take it.
-  const speakers = cast.filter((c) => c.speaks);
+  const speakers = cast.filter((c) => c.speaks && !isNarratorAlias(c.id));
+  // Reserve explicit voices before automatic casting. Never let a group displace a soloist.
   for (const c of speakers) {
     const want = c.voice ?? preferred[c.id];
-    if (want && known.has(want) && !taken.has(want)) {
-      byId[c.id] = want;
-      taken.add(want);
+    if (free(want) && matches(want, c.gender)) { byId[c.id] = want; taken.add(want); }
+  }
+  for (const c of speakers) {
+    if (!byId[c.id]) {
+      const v = c.voice && !known.has(c.voice)
+        ? resolveRoleVoice({ voice: c.voice, direction: c.direction }, voices, taken, "character", c.gender)
+        : pick(c.gender, c.direction, true);
+      if (v) { byId[c.id] = v; taken.add(v); }
+      else short.push(c.id);
     }
   }
   for (const c of speakers) {
-    if (byId[c.id]) continue;
-    const v = pick(c.gender);
-    if (v) {
-      byId[c.id] = v;
-      taken.add(v);
-    } else {
-      short.push(c.id);
+    if (!c.group || !byId[c.id]) continue;
+    const group = [byId[c.id]!];
+    for (const want of c.groupVoices ?? []) {
+      if (group.length === 3) break;
+      if (free(want)) { group.push(want); taken.add(want); }
     }
+    groupById[c.id] = group;
   }
-  return { narrator: nv, byId, short };
+  // Each group gets a second distinct voice before any group takes a third.
+  for (const count of [2, 3]) for (const c of speakers) {
+    const group = groupById[c.id];
+    if (!group || group.length >= count) continue;
+    const v = pick(c.gender, c.direction, true);
+    if (v) { group.push(v); taken.add(v); }
+  }
+  for (const [id, group] of Object.entries(groupById)) if (group.length < 2) short.push(id);
+  return { narrator: nv, byId, groupById, short };
 }
 
 /** Two speakers on one voice is a mistake the book must not ship with. */
@@ -798,7 +962,7 @@ export function shotPrompt(
     if (r.role === "sheet") lines.push(`Image ${i + 1} is the reference sheet for ${r.name}: use ${r.name} exactly as on it — same face, ${/object|place/.test(r.name ?? "") ? "" : "hair, "}clothes and colours.`);
     else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change the camera angle and the action.`);
   });
-  if (shot.closer) lines.push(`A closer view of the same moment as the previous picture, nearer to ${shot.focusWords || "the subject"}.`);
+  if (shot.closer) lines.push(`A detail from this same moment; focus on ${shot.focusWords || "a different subject"}, not the previous picture's subject.`);
   lines.push(
     `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
     `The words being spoken while it shows: "${words.slice(0, 600)}". Show exactly what these words say at this moment.`,
@@ -850,7 +1014,7 @@ export interface Timeline {
   complete: boolean;
   palette: { bg: string; text: string; accent: string };
   font: string;
-  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  shots: Array<{ id: string; scene: number; start: number; end: number; motionEnd?: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
   voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
   music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
   captions: Array<{ start: number; end: number; text: string }>;
@@ -884,7 +1048,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     for (const b of sc.beats) {
       const secs = beatSeconds(b);
       if (b.voice) {
-        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: names.get(b.who) ?? b.who, text: b.say });
+        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: b.voice.spokenBy?.map(id => names.get(id) ?? id).join(" and ") || (b.who === NEUTRAL_CROWD ? "Crowd" : names.get(b.who) ?? b.who), text: b.say });
         for (const cue of captionCues(b.say, t, secs)) captions.push(cue);
       }
       t += secs + LINE_GAP;
@@ -898,7 +1062,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       shots.push({
         id: s.id,
         scene: sc.n,
-        start: first ? 0 : round2(s.start ?? scStart),
+        start: first && sc.n === 1 && i === 0 ? 0 : round2(s.start ?? scStart),
         end: round2(s.end ?? scEnd),
         fade: CROSSFADE,
         url: s.picture.url,
@@ -912,6 +1076,15 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       music.push({ id: `m-${sc.id}`, start: round2(Math.max(0, scStart - 0.4)), end: round2(scEnd + SCENE_GAP), url: sc.music.url, gain: MUSIC_GAIN, fadeIn: 2, fadeOut: 3 });
     }
     madeUntil = scEnd + SCENE_GAP;
+  }
+  // Keep a good frame through missing shots or scenes without stretching its camera move.
+  for (let i = 0; i < shots.length; i++) {
+    const shot = shots[i]!;
+    const coverUntil = shots[i + 1]?.start ?? round2(madeUntil);
+    if (coverUntil > shot.end) {
+      shot.motionEnd = shot.end;
+      shot.end = coverUntil;
+    }
   }
   const complete = data.scenes.length > 0 && data.scenes.every((s) => s.state === "done");
   return {
@@ -1211,13 +1384,17 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
     rules: arr(pr.rules).map((x) => str(x, 200)).filter(Boolean).slice(0, 10),
   };
   const ids = new Set<string>();
-  const cast: CastMember[] = arr(r.cast).slice(0, 14).map((x) => {
-    const c = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const voices = voiceList();
+  const rawCast = arr(r.cast).map((x) => (x && typeof x === "object" ? x : {}) as Record<string, unknown>);
+  const narratorEntry = rawCast.find((x) => isNarratorAlias(x.id) || isNarratorAlias(x.name));
+  const cast: CastMember[] = rawCast.filter((x) => !isNarratorAlias(x.id) && !isNarratorAlias(x.name)).slice(0, 14).map((c) => {
     let id = slug(str(c.id, 40) || str(c.name, 40), 24);
     while (ids.has(id) || id === NARRATOR) id = `${id}-2`;
     ids.add(id);
     const kind = (["person", "creature", "object", "place"] as const).find((k) => k === c.kind) ?? "person";
     const gender = c.gender === "female" ? "female" : c.gender === "male" ? "male" : "any";
+    const request = str(c.voice, 40);
+    const voice = voices.find((v) => v.name.toLowerCase() === request.toLowerCase())?.name;
     return {
       id,
       name: str(c.name, 80) || id,
@@ -1225,10 +1402,11 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
       look: str(c.look, 700),
       head: str(c.head, 400),
       speaks: c.speaks === true && (kind === "person" || kind === "creature"),
+      group: c.group === true && c.speaks === true && (kind === "person" || kind === "creature") || undefined,
       gender,
       age: str(c.age, 60),
-      voice: str(c.voice, 40) || undefined,
-      direction: str(c.direction, 300) || undefined,
+      voice,
+      direction: str(c.direction, 300) || (!voice ? request || undefined : undefined),
     } as CastMember;
   });
   const castIds = new Set(cast.map((c) => c.id));
@@ -1240,7 +1418,7 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
       title: str(s.title, 120) || `Scene ${i + 1}`,
       summary: str(s.summary, 600),
       emotion: str(s.emotion, 160),
-      cast: arr(s.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)),
+      cast: arr(s.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)),
       passage: str(s.passage, 4000) || undefined,
       beats: [],
       shots: [],
@@ -1251,7 +1429,10 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
     const q = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
     return { id: `q${i + 1}`, ask: str(q.ask, 200), why: str(q.why, 200), options: arr(q.options).map((o) => str(o, 60)).filter(Boolean).slice(0, 4) };
   }).filter((q) => q.ask);
-  return { v: 1, brief, pillars, cast, scenes, questions };
+  const narrator = r.narrator && typeof r.narrator === "object" ? r.narrator as Record<string, unknown> : narratorEntry;
+  const narratorVoice = narrator && (narrator.voice || narrator.gender === "male" || narrator.gender === "female")
+    ? resolveRoleVoice(narrator, voices, new Set(cast.flatMap((c) => c.voice ? [c.voice] : [])), "narrator") : undefined;
+  return { v: 1, brief, pillars, cast, scenes, questions, narratorVoice };
 }
 
 /** A scene's beats as a model wrote them, kept to the cast and the limits. */
@@ -1265,13 +1446,413 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
     return {
       id: `b${i + 1}`,
       say: String(b.say ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
-      who: castIds.has(who) ? who : NARRATOR,
+      who: !isNarratorAlias(b.who) && castIds.has(who) ? who : NARRATOR,
+      quoteSpeakers: Array.isArray(b.quoteSpeakers) ? b.quoteSpeakers.slice(0, 20).map((id) => {
+        const clean = slug(str(id, 40), 24);
+        return !isNarratorAlias(id) && castIds.has(clean) ? clean : NARRATOR;
+      }) : undefined,
+      quoteMembers: Array.isArray(b.quoteMembers) ? b.quoteMembers.slice(0, 20).map(ids =>
+        Array.isArray(ids) ? [...new Set(ids.slice(0, 12).map(id => slug(str(id, 40), 24)).filter(id => castIds.has(id) && !isNarratorAlias(id)))] : []) : undefined,
       picture: str(b.picture, 900),
-      cast: arr(b.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
+      cast: arr(b.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
       focus: str(b.focus, 120),
       move,
     };
   }).filter((b) => b.say && b.picture);
+}
+
+/** A quote still open at the end of a scene, and who was speaking it. The next scene's quote
+ * walk starts from it, so a quote that crosses a scene boundary keeps its voice (QA of #810,
+ * the Ruth 1 run: 4 of 46 lines read in the wrong voice — the continuation went to the
+ * narrator, and the closing mark then opened a phantom quote that shifted the scene's
+ * quoteSpeakers hints). */
+export interface QuoteCarry {
+  speaker: string;
+}
+
+/** Walk only double quotation marks. Across beat boundaries the quote and its opener stay open.
+ * `carry` seeds the walk with the state the previous scene ended in; `end`, when given, receives
+ * the state this walk ends in, so the job can hand it to the next scene. */
+function quotedParts(beats: Beat[], plainNarration: boolean, carry?: QuoteCarry | null, end?: { open: boolean; speaker: string }) {
+  const usesQuotes = beats.some((b) => /["“”]/.test(b.say)) || Boolean(carry);
+  const parts: Array<{ beat: Beat; say: string; quote: number; who: string }> = [];
+  let quote = carry ? 0 : -1, count = carry ? 1 : 0, speaker = carry?.speaker ?? NARRATOR;
+  for (const beat of beats) {
+    let start = 0, hint = 0;
+    const emit = (end2: number) => {
+      const say = beat.say.slice(start, end2).trim();
+      if (say) parts.push({ beat, say, quote, who: usesQuotes ? (quote >= 0 ? speaker : NARRATOR) : plainNarration ? NARRATOR : beat.who });
+    };
+    for (const mark of beat.say.matchAll(/["“”]/g)) {
+      const index = mark.index!;
+      emit(index);
+      if (mark[0] === "”" || (mark[0] === '"' && quote >= 0)) {
+        quote = -1;
+      } else if (quote < 0) {
+        quote = count++;
+        speaker = beat.quoteSpeakers?.[hint++] ?? beat.who;
+      }
+      start = index + 1;
+    }
+    emit(beat.say.length);
+  }
+  if (end) { end.open = quote >= 0; end.speaker = speaker; }
+  return parts;
+}
+
+type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks"> & Partial<Pick<CastMember, "gender" | "kind">>;
+
+export interface SourceSpeechContext {
+  prefix?: string;
+  previousWho?: string;
+  continuation?: { tag: string; who?: string; speakers?: string[] };
+}
+
+type ExactQuotePart = { beat: Beat; say: string; quote: number; who: string; tag?: string; before?: string };
+
+/** This scanner only reads the source. Keep its punctuation, including double quote marks. */
+function sourceQuotedParts(beats: Beat[], context: SourceSpeechContext): ExactQuotePart[] {
+  const out: ExactQuotePart[] = [];
+  let quote = context.continuation ? 0 : -1, count = context.continuation ? 1 : 0;
+  let narrative = "", before = (context.prefix ?? "").slice(-520);
+  let tag = context.continuation?.tag ?? "";
+  for (const beat of beats) {
+    let start = 0;
+    const emit = (end: number) => {
+      const say = beat.say.slice(start, end).trim();
+      if (!say) return;
+      out.push({ beat, say, quote, who: NARRATOR, tag, before });
+      if (quote < 0) { narrative = (narrative + " " + say).slice(-260); before = (before + " " + say).slice(-520); }
+    };
+    for (const mark of beat.say.matchAll(/["“”]/g)) {
+      const i = mark.index!;
+      if (i < start) continue;
+      const closes = quote >= 0 && mark[0] !== "“";
+      const opens = quote < 0 && mark[0] !== "”" && !(mark[0] === '"' && /\d/.test(beat.say[i - 1] ?? ""));
+      if (opens) {
+        emit(i);
+        quote = count++;
+        tag = narrative.trim();
+        start = i;
+      } else if (closes) {
+        let end = i + 1;
+        while (/^[,.;:!?]$/.test(beat.say[end] ?? "")) end++;
+        emit(end);
+        quote = -1;
+        narrative = tag = "";
+        start = end;
+      }
+    }
+    emit(beat.say.length);
+  }
+  return out;
+}
+
+
+/** A speech tag is a small clause, not a bag of words. Match the complete subject first;
+ * don't let a name in a listener, modifier, or earlier clause become the speaker. */
+const REPORT_VERBS = /\b(?:said|says|spoke|declared|commanded|proclaimed|responded|warned|called|cried|asked|answered|replied|told|prayed|shouted|sang|added|whispered|exclaimed|saying)\b/gi;
+const DIVINE_TITLE = /^(?:the )?(?:lord(?: god(?: almighty)?)?|yahweh|jehovah|god(?: almighty)?|almighty)$/i;
+const cleanSubject = (text: string) => text.trim()
+  .replace(/^(?:(?:and|but|for|so|then|now|yet|therefore|nevertheless|moreover|afterwards|again)\s+)+/i, "")
+  .replace(/(?:\s+(?:then|now|again|also|finally|quietly|loudly|softly|solemnly|and))+$/i, "").trim();
+
+/** Ignore articles; a possessive identifying a person is equivalent to its "of" form.
+ * The whole title remains intact, so neither form can be mistaken for the possessor. */
+function subjectKeys(text: string): string[] {
+  const key = speechWords(text).join(" ").replace(/^the /, "").replace(/ of the /g, " of ");
+  const poss = /^(.+)'s (.+)$/.exec(key);
+  return poss ? [key, poss[2] + " of " + poss[1]] : [key];
+}
+
+type ReportingSubject = { subject: string; listener: string };
+
+const reportListener = (s: string) => /^\s*to\s+([^.,;:!?]+?)(?=\s+\b(?:out of|from|with|in|at|on)\b|[.,;:!?]|$)/i.exec(s)?.[1] ?? "";
+
+function reportingSubject(text: string, after: boolean, roles: readonly SpeechRole[]): ReportingSubject | undefined {
+  const sentence = after
+    ? text.trim().split(/(?<=[.!?;])\s+/, 1)[0] ?? ""
+    : text.trim().split(/[.!?;]\s+/).at(-1) ?? "";
+  const words = [...sentence.matchAll(REPORT_VERBS)];
+  // The initial report in a postposed tag belongs to the preceding quote. If it
+  // ends in a comma/colon introducing the next quotation, don't attach it twice.
+  if (after && !/[.!?;]$/.test(sentence)) return undefined;
+  if (after) words.reverse();
+  for (const mark of [...words].reverse()) {
+    const i = mark.index!;
+    const before = sentence.slice(0, i);
+    const tail = sentence.slice(i + mark[0].length).trim();
+    // "the book which Moses spoke about" is not the main reporting clause.
+    if (/\b(?:who|whom|whose|which|that)\b[^,;]*$/i.test(before)) continue;
+    let listener = reportListener(tail);
+    if (!i && after) {
+      const subject = cleanSubject(tail.split(/[.,;:!?]|\s+to\s+/i, 1)[0] ?? "");
+      if (subject) return { subject, listener };
+    }
+    if (!i) continue;
+    const segments = before.split(",");
+    const last = segments.at(-1)!.trim();
+    let subject = cleanSubject(last.replace(/^(?:(?:and|but|then|so)\b\s*)+$/i, ""));
+    // "They cried to X, and said": the non-finite or coordinated tail
+    // has no subject of its own. Recover it from the earlier clause.
+    const inherited = !subject || /\band\s*$/i.test(last);
+    if (!subject) subject = cleanSubject(segments.slice(0, -1).reverse().find(s => s.trim()) ?? "");
+    if (!subject || /^(?:when|while|if|as|because|although|since|after|before|when at last)\b/i.test(subject)) continue;
+    // A later sentence that merely mentions speaking is not a trailing tag.
+    if (after && /\b(?:when|while|because|although|since|after|before)\b/i.test(subject)) continue;
+    // "the speaker lifted ... and said" / "Naomi saw Ruth and said":
+    // only the subject at the start of the clause can carry into the next verb.
+    if (inherited || /\band\s*$/i.test(before)) {
+      const pronoun = /^(he|she|they|we|i|you)\b/i.exec(subject)?.[1];
+      const named = roles
+        .flatMap(v => [v.name, v.id.replace(/-/g, " ")])
+        .sort((a, b) => speechWords(b).length - speechWords(a).length)
+        .find(name => subjectKeys(subject).some(key => subjectKeys(name).some(n => n && (key === n || key.startsWith(n + " ")))));
+      const earlierReport = [...subject.matchAll(REPORT_VERBS)][0];
+      if (!listener && earlierReport) listener = reportListener(subject.slice(earlierReport.index! + earlierReport[0].length));
+      const predicate = /\s+(?:was|were|is|are|had|have|has|went|came|took|saw|heard|looked|sent|lifted|turned|rose|stood|came|did)\b/i.exec(subject);
+      if (pronoun) subject = pronoun;
+      else if (earlierReport && (!predicate || earlierReport.index! < predicate.index!)) subject = subject.slice(0, earlierReport.index!).trim();
+      else if (predicate) subject = subject.slice(0, predicate.index).trim();
+      else if (named) subject = named;
+    }
+    const topical = /^(?:the|this|that)\s+[\p{L} -]+?\s+(he|she)$/iu.exec(subject);
+    if (topical && /^called$/i.test(mark[0])) subject = topical[1]!;
+    if (subject) return { subject, listener };
+  }
+  return undefined;
+}
+
+// A quotation introduced as someone’s word belongs to the quoted sender, not
+// its recipient. Match the whole reporting clause, never an angel/man/Son title.
+const DIVINE_MESSAGE_TITLE = String.raw`(?:the\s+)?(?:lord(?:\s+god(?:\s+almighty)?)?|yahweh|jehovah|god(?:\s+almighty)?|almighty)`;
+const DIVINE_WORD = String.raw`(?:(?:the\s+)?(?:word|message)\s+of\s+${DIVINE_MESSAGE_TITLE}|${DIVINE_MESSAGE_TITLE}['’]s\s+(?:word|message))`;
+const DIVINE_WORD_SUBJECT = new RegExp("^" + DIVINE_WORD + "$", "iu");
+const DIVINE_MESSAGE = new RegExp(
+  String.raw`^${DIVINE_WORD}\s+(?:came|went)\s+(?:to|unto)\s+[^.!?;]+?\s+saying[,:]?$`,
+  "iu",
+);
+function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>, hints: Map<number, string[]>, cast: SpeechRole[], source: SourceSpeechContext, sceneCast?: ReadonlySet<string>) {
+  const roles = cast.filter(v => !isNarratorAlias(v.id) && (!v.kind || v.kind === "person" || v.kind === "creature"));
+  const choices = new Map<number, { who: string; speakers?: string[] }>();
+  const byId = (id: string | undefined) => roles.find(v => v.id === id);
+  const isDivine = (id: string | undefined) => Boolean(id && isDivineSpeaker(byId(id) ?? { id }));
+  const divineRole = roles.find(v => v.speaks && isDivineSpeaker(v));
+  const role = (text: string) => {
+    if (DIVINE_TITLE.test(speechWords(text).join(" "))) return divineRole;
+    const keys = subjectKeys(text);
+    return roles.find(v => subjectKeys(v.name).concat(subjectKeys(v.id.replace(/-/g, " "))).some(key => key && keys.includes(key)));
+  };
+  const groupChoice = (members: SpeechRole[]) => {
+    const distinct = [...new Map(members.filter(v => !isDivineSpeaker(v)).map(v => [v.id, v])).values()];
+    const people = distinct.filter(v => !v.group);
+    if (people.length >= 2) return { who: NARRATOR, speakers: people.map(v => v.id) };
+    if (distinct.length === 1 && distinct[0]!.group) return { who: distinct[0]!.id };
+    return { who: NEUTRAL_CROWD };
+  };
+  const allowedHint = (id: string) => {
+    const found = byId(id);
+    return found && (!sceneCast || sceneCast.has(id)) && !isDivine(id) ? [found] : [];
+  };
+  const trailing = new Map<number, string>();
+  const bridges = new Map<number, { next: number; tag: ReportingSubject }>();
+  let prior = -1, lastQuoted = "";
+  for (const part of parts) {
+    if (part.quote >= 0) {
+      if (prior >= 0 && part.quote !== prior && /(?:,["”]|["”],)$/.test(lastQuoted)) {
+        const middle = (trailing.get(prior) ?? "").trim();
+        // A comma on both sides joins speech across its reporting tag.
+        // A full stop instead leaves the next quotation independent.
+        if (/^[^.!?;:,]+,$/.test(middle) && [...middle.matchAll(REPORT_VERBS)].length === 1) {
+          const tag = reportingSubject(middle.slice(0, -1) + ".", true, roles);
+          if (tag) bridges.set(prior, { next: part.quote, tag });
+        }
+      }
+      prior = part.quote;
+      lastQuoted = part.say;
+    } else if (prior >= 0) {
+      trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
+    }
+  }
+  // Without an earlier speaker, a singular pronoun may use the model’s hint.
+  // Once any speaker has been established, do not introduce a divine voice by guesswork.
+  // The listener is useful for a true call and response ("X spoke to him ... He replied").
+  let previousWho = source.previousWho;
+  let hadSpeaker = Boolean(previousWho && previousWho !== NARRATOR);
+  let previousFromSource = Boolean(source.previousWho);
+  let listener: string | undefined;
+  let exchange: { first: string; second: string } | undefined;
+  for (const part of parts) {
+    if (part.quote < 0 || choices.has(part.quote)) continue;
+    const continuation = part.quote === 0 ? source.continuation : undefined;
+    const tag = part.tag ?? "";
+    const after = reportingSubject(trailing.get(part.quote) ?? "", true, roles);
+    const lead = reportingSubject(tag, false, roles);
+    const prev = previousWho;
+    const bridge = bridges.get(part.quote);
+    const pred = bridge?.tag ?? after ?? lead;
+    const subject = pred?.subject ?? "";
+    const pronoun = /^(he|she)$/i.exec(subject)?.[1]?.toLowerCase();
+    const model = aligned.get(part.quote);
+    const ids = hints.get(part.quote) ?? (model ? [model] : []);
+    const proposed = ids.flatMap(allowedHint);
+    const named = role(subject);
+    const names = subject.split(/\s+(?:and|&)\s+/i).map(role);
+    const coordinated = names.length > 1 && names.every((r): r is SpeechRole => Boolean(r));
+    const directDivine = DIVINE_TITLE.test(speechWords(subject).join(" "));
+    // A possessive message-introduction explicitly attributes its quoted words
+    // to the sender. This is distinct from a character whose title merely ends in "of God".
+    const message = DIVINE_WORD_SUBJECT.test(subject) || DIVINE_MESSAGE.test(cleanSubject(tag.split(/[.!?;]\s+/).at(-1) ?? ""));
+    const plural = /^(?:they|we|both|all)(?:\b|$)/i.test(subject) || names.length > 1 ||
+      /^(?:the|these|those|some|many|several|all)\s+(?:[\p{L}-]+\s+)*(?:[\p{L}-]+s|people|men|women|children|folk)$/iu.test(subject);
+    let choice: { who: string; speakers?: string[] };
+    let fromSource = false;
+    const genderFits = (id: string | undefined, pronoun: string) => {
+      if (!id || id === NARRATOR || id === NEUTRAL_CROWD || byId(id)?.group) return false;
+      if (isDivine(id)) return true;
+      const gender = byId(id)?.gender;
+      return gender === (pronoun === "she" ? "female" : "male");
+    };
+    if (continuation?.speakers?.length) {
+      choice = groupChoice(continuation.speakers.flatMap(id => byId(id) ?? []));
+      fromSource = true;
+    } else if (continuation?.who && continuation.who !== NARRATOR) {
+      choice = { who: continuation.who };
+      fromSource = previousFromSource;
+    } else if (directDivine || message) {
+      choice = { who: divineRole?.id ?? (message ? SOURCE_DIVINE_SPEAKER : ids.find(isDivine) ?? NARRATOR) };
+      fromSource = choice.who !== NARRATOR;
+    } else if (named && !isDivineSpeaker(named)) {
+      choice = { who: named.id };
+      fromSource = true;
+    } else if (coordinated) {
+      const ids = names.filter((v): v is SpeechRole => Boolean(v));
+      choice = groupChoice(ids);
+      fromSource = true;
+    } else if (pronoun) {
+      // Explicit addressees can answer an initial call. Inside that already
+      // anchored exchange a proposal may disambiguate the two known voices.
+      const hint = ids.find(v => genderFits(v, pronoun) && (v === exchange?.first || v === exchange?.second));
+      const known = genderFits(listener, pronoun) ? listener
+        : hint && exchange && (prev === exchange.first || prev === exchange.second) ? hint
+          : genderFits(prev, pronoun) ? prev : undefined;
+      // Keep the model’s order, but relax divine eligibility solely for an
+      // unanchored singular pronoun. Named and plural subjects never use this.
+      const fallback = ids.find(id => {
+        const candidate = byId(id);
+        if (isNarratorAlias(id) || (hadSpeaker && isDivine(id))) return false;
+        if (!cast.length) return true;
+        return !!candidate && candidate.speaks && !candidate.group &&
+          (!sceneCast || sceneCast.has(id)) &&
+          (!candidate.gender || candidate.gender === "any" || genderFits(id, pronoun));
+      });
+      choice = { who: known ?? fallback ?? NARRATOR };
+      fromSource = Boolean(known && (!isDivine(known) || previousFromSource || exchange && [exchange.first, exchange.second].includes(known)));
+    } else if (plural || proposed.length > 1 || proposed.some(v => v.group)) {
+      choice = groupChoice(proposed);
+    } else {
+      choice = { who: proposed.find(v => v.speaks)?.id ??
+        (!cast.length ? ids.find(id => !isDivine(id) && !isNarratorAlias(id)) : undefined) ?? NARRATOR };
+    }
+    choices.set(part.quote, choice);
+    for (let join = bridge; join; join = bridges.get(join.next)) choices.set(join.next, choice);
+    if (choice.who !== NARRATOR || choice.speakers?.length) hadSpeaker = true;
+    if (choice.speakers || choice.who === NEUTRAL_CROWD || byId(choice.who)?.group) {
+      previousWho = listener = undefined;
+      previousFromSource = false;
+      exchange = undefined;
+    } else if (choice.who !== NARRATOR) {
+      previousWho = choice.who;
+      previousFromSource = fromSource;
+      const to = pred?.listener.trim() ?? "";
+      listener = role(to)?.id;
+      if (!listener && fromSource && prev && prev !== choice.who && /^(him|her)$/i.test(to) &&
+        genderFits(prev, to.toLowerCase() === "her" ? "she" : "he")) listener = prev;
+      if (listener && listener !== choice.who && fromSource) exchange = { first: choice.who, second: listener };
+    } else {
+      previousWho = listener = undefined;
+      previousFromSource = false;
+      exchange = undefined;
+    }
+  }
+  return choices;
+}
+
+function speechWords(text: string): string[] {
+  return text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
+}
+
+/** Fallback quotes borrow their cue by word position, not from a dictionary of common words.
+ * Maximum scene/model size is bounded before this alignment (600 chars x 40 model beats). */
+function alignedQuoteSpeakers(
+  parts: Array<{ say: string; quote: number }>, model: Beat[], continuing = false, groups = new Map<number,string[]>(),
+): Map<number, string> {
+  const exact = parts.flatMap((part) => speechWords(part.say).map((word) => ({ word, quote: part.quote })));
+  // Model text is useful for alignment and candidate voices only. Only source words can open a quote.
+  const cues = model.flatMap(beat => speechWords(beat.say).map(word => ({ word, beat })));
+  const modelHints = new Map<Beat, Map<number, string>>();
+  const modelOpeners = new Map<Beat, number>();
+  const seenSourceQuotes = new Set<number>();
+  const votes = new Map<number, Map<string, number>>();
+  const n = exact.length, m = cues.length;
+  if (!n || !m) return new Map();
+  const width = m + 1;
+  const lcs = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const k = i * width + j;
+    lcs[k] = exact[i]!.word === cues[j]!.word ? 1 + lcs[k + width + 1]! : Math.max(lcs[k + 1]!, lcs[k + width]!);
+  }
+  for (let i = 0, j = 0; i < n && j < m;) {
+    const a = exact[i]!, b = cues[j]!, k = i * width + j;
+    if (a.word === b.word) {
+      if (a.quote >= 0) {
+        const hints = modelHints.get(b.beat) ?? new Map<number, string>();
+        if (!hints.has(a.quote)) {
+          const opens = !(continuing && a.quote === 0) && !seenSourceQuotes.has(a.quote);
+          const opener = modelOpeners.get(b.beat) ?? 0;
+          const members = opens ? b.beat.quoteMembers?.[opener] : undefined;
+          if (members !== undefined) groups.set(a.quote, members);
+          hints.set(a.quote, (opens ? b.beat.quoteSpeakers?.[opener] : undefined) ?? b.beat.who);
+          if (opens) modelOpeners.set(b.beat, opener + 1);
+        }
+        seenSourceQuotes.add(a.quote);
+        modelHints.set(b.beat, hints);
+        const who = hints.get(a.quote) ?? NARRATOR;
+        if (who !== NARRATOR) {
+          const tally = votes.get(a.quote) ?? new Map<string, number>();
+          tally.set(who, (tally.get(who) ?? 0) + 1);
+          votes.set(a.quote, tally);
+        }
+      }
+      i++; j++;
+    } else if (lcs[k + 1]! > lcs[k + width]!) j++;
+    else i++;
+  }
+  return new Map([...votes].map(([i, count]) => [i, [...count].sort((a, b) => b[1] - a[1])[0]![0]]));
+}
+
+/** Separate narration and speech once, after visual beats are chosen. Original-script speakers
+ * from older plans without any quote markup still retain their explicitly assigned lines. */
+export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[]; source?: SourceSpeechContext; cast?: SpeechRole[]; sceneCast?: ReadonlySet<string>; carry?: QuoteCarry | null; carryOut?: { open: boolean; speaker: string } } = {}): Beat[] {
+  const source = options.source ?? {};
+  // A text read word for word takes its quote state from the source passage itself; a written
+  // script threads a quote that crosses a scene boundary from the scene before (carry).
+  const parts = options.exact ? sourceQuotedParts(beats, source) : quotedParts(beats, false, options.carry, options.carryOut);
+  const cues = options.model ?? (options.exact ? beats : []);
+  const groups = new Map<number, string[]>();
+  const aligned = cues.length ? alignedQuoteSpeakers(parts, cues, !!(options.exact && source.continuation), groups) : new Map<number, string>();
+  const attributed = options.exact ? sourceQuoteRoles(parts, aligned, groups, options.cast ?? [], source, options.sceneCast) : new Map();
+  const ids = new Map<string, number>();
+  for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);
+  const sequence = new Map<string, number>();
+  return parts.map(({ beat, say, who, quote }) => {
+    const { quoteSpeakers: _hints, quoteMembers: _members, ...clean } = beat;
+    const role = attributed.get(quote) ?? { who: aligned.get(quote) ?? who };
+    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, ...role };
+    const i = (sequence.get(beat.id) ?? 0) + 1;
+    sequence.set(beat.id, i);
+    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, ...role };
+  });
 }
 
 /** The face box a picture-looker reported, if it is a sensible box. */

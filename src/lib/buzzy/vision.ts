@@ -249,7 +249,7 @@ export async function lookAtPicture(
   sql: Sql,
   userId: string,
   pick: LookPick,
-  opts: { question?: string | null; cachedOnly?: boolean; blocked?: LookBlock; fetchImpl?: FetchLike; timeoutMs?: number } = {},
+  opts: { question?: string | null; cachedOnly?: boolean; blocked?: LookBlock; fetchImpl?: FetchLike; timeoutMs?: number; onProviderAnswer?: () => void } = {},
 ): Promise<PictureLook | LookFailure> {
   if (opts.question || opts.cachedOnly) return lookOnce(sql, userId, pick, opts);
   const key = `${userId}:${pick.id}`;
@@ -267,7 +267,7 @@ async function lookOnce(
   sql: Sql,
   userId: string,
   pick: LookPick,
-  opts: { question?: string | null; cachedOnly?: boolean; blocked?: LookBlock; fetchImpl?: FetchLike; timeoutMs?: number },
+  opts: { question?: string | null; cachedOnly?: boolean; blocked?: LookBlock; fetchImpl?: FetchLike; timeoutMs?: number; onProviderAnswer?: () => void },
 ): Promise<PictureLook | LookFailure> {
   const label = pick.label || "";
   const fail = (code: string, error: string): LookFailure => ({ id: pick.id, label, why: pick.why, code, error });
@@ -315,12 +315,14 @@ async function lookOnce(
   const timeoutMs = opts.timeoutMs ?? 25_000;
   let model = VISION_MODEL;
   let got = await askModel(model, dataUrl, question, fetchImpl, timeoutMs);
+  if (got.ok || got.code === "no_text") opts.onProviderAnswer?.();
   // The deployment's vision model is not there (renamed, or not on this provider):
   // the picture maker's own model reads pictures too.
   const fallback = env("BZ_VISION_FALLBACK_MODEL") || imageModel();
   if (!got.ok && got.code !== "unreachable" && fallback && fallback !== model) {
     model = fallback;
     got = await askModel(model, dataUrl, question, fetchImpl, timeoutMs);
+    if (got.ok || got.code === "no_text") opts.onProviderAnswer?.();
   }
   if (!got.ok) {
     if (!kept) noteLookFailed(userId, pick.id, true);
