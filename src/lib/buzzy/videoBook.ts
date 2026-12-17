@@ -481,6 +481,8 @@ export interface BookData {
   /** Searches the plan asked for, run in the research step. */
   queries?: string[];
   researched?: boolean;
+  /** The deeper research once the person's own budget is there (sized by it, up to a thousand searches). */
+  deepResearched?: boolean;
 }
 
 export const NARRATOR = "narrator";
@@ -1095,6 +1097,43 @@ export function sceneText(sc: Scene, d: BookData): string {
   const beats = sc.beats.slice(0, 14).map((b, i) => `${i + 1}. ${b.who === NARRATOR ? "" : `${d.cast.find((c) => c.id === b.who)?.name ?? b.who}: `}${b.say}`);
   const state = sc.state === "done" ? "Made." : sc.state === "planned" ? "Planned — I'll write it soon." : "Making it now…";
   return [head, "", ...beats, beats.length < sc.beats.length ? `… and ${sc.beats.length - beats.length} more lines` : "", "", state].filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n").slice(0, 3900);
+}
+
+// ── A website's colours ───────────────────────────────────────────────────────────────────────
+
+/** A website or domain named in their words ("for greenacres.org", "https://shop.example.com"), never an email. */
+export function domainIn(words: string): string | null {
+  const t = String(words ?? "").replace(/\S+@\S+/g, " ");
+  const m = /\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|ai|app|dev|edu|gov|church|shop|store|us|uk|ca|au|de|fr|nl|info|biz|me|tv)(?:\/[^\s)]*)?)/i.exec(t);
+  return m ? m[1]!.replace(/[.,;:!?)]+$/, "") : null;
+}
+
+/**
+ * The colours a page is dressed in: its declared theme colour first, then the hex colours its own styles
+ * use most, leaving out near-white, near-black and greys (unless the page is nothing but those).
+ * Owner: "let's say it's a green and white domain. Everything should absorb that feel."
+ */
+export function coloursFromHtml(html: string, max = 4): string[] {
+  const h = String(html ?? "").slice(0, 600_000);
+  const out: string[] = [];
+  const theme = /<meta[^>]+name=["']theme-color["'][^>]*content=["'](#[0-9a-f]{3,8})["']/i.exec(h) || /<meta[^>]+content=["'](#[0-9a-f]{3,8})["'][^>]*name=["']theme-color["']/i.exec(h);
+  const norm = (c: string) => {
+    let x = c.toLowerCase().replace(/^#/, "");
+    if (x.length === 3 || x.length === 4) x = x.slice(0, 3).split("").map((d) => d + d).join("");
+    return x.length >= 6 ? `#${x.slice(0, 6)}` : "";
+  };
+  if (theme) { const t = norm(theme[1]!); if (t) out.push(t); }
+  const styles = [...h.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n") + "\n" + [...h.matchAll(/style=["']([^"']+)["']/gi)].map((m) => m[1]).join("\n");
+  const count = new Map<string, number>();
+  for (const m of styles.matchAll(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi)) { const c = norm(m[0]); if (c) count.set(c, (count.get(c) ?? 0) + 1); }
+  const grey = (c: string) => {
+    const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+    return Math.max(r, g, b) - Math.min(r, g, b) < 18;
+  };
+  const ranked = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  for (const c of ranked) { if (!grey(c) && !out.includes(c)) out.push(c); if (out.length >= max) break; }
+  if (!out.length) for (const c of ranked.slice(0, 2)) out.push(c);
+  return out.slice(0, max);
 }
 
 // ── Cleaning what a model wrote ───────────────────────────────────────────────────────────────

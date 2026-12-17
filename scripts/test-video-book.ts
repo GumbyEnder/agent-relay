@@ -260,6 +260,15 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("the sentence split keeps a quoted speaker's words in their voice, narration in the narrator's", kept.some((b) => b.who === "the-lord" && /Son of man/.test(b.say)) && kept.some((b) => b.who === "narrator" && /Spirit entered/.test(b.say)), kept.map((b) => [b.who, b.say]));
 }
 
+// ── 8a. A website's colours ───────────────────────────────────────────────────────────────────
+console.log("a website named in their words dresses the book:");
+{
+  ok("the domain is found, an email is not", VB.domainIn("make a video book for greenacres.org about our farm") === "greenacres.org" && VB.domainIn("email me at sam@farm.com") === null && VB.domainIn("see https://shop.example.com/about.") === "https://shop.example.com/about");
+  const page = '<html><head><meta name="theme-color" content="#2E7D32"><style>body{background:#ffffff;color:#222222} .btn{background:#2e7d32} .hi{color:#A5D6A7} a{color:#2e7d32} .x{border-color:#cccccc}</style></head><body style="color:#1b5e20">hi</body></html>';
+  const cols = VB.coloursFromHtml(page);
+  ok(`a green-and-white site gives its greens, not its greys (${cols.join(", ")})`, cols[0] === "#2e7d32" && cols.includes("#a5d6a7") && !cols.includes("#cccccc") && !cols.includes("#ffffff"), cols);
+}
+
 // ── 8b. A "video about …": a book only for a subject of some size ─────────────────────────────
 console.log('"a video about …": footage for a small subject, a book for a big one:');
 {
@@ -340,6 +349,7 @@ ok("their $10 is the budget, and the book goes again", noted.budget === 10 && no
 await job.settled(started.id);
 row = (await job.getBook(sql, started.id))!;
 ok(`finished after their budget (${row.status})`, row.status === "done" && row.data.scenes.every((s) => s.state === "done"), { status: row.status, error: row.error, log: row.data.log.slice(-5) });
+ok("the deeper research ran on their budget (or said plainly that there is no web search here)", row.data.deepResearched === true && row.data.log.some((l) => /deeper research|No web search here/i.test(l.text)), row.data.log.map((l) => l.text).slice(-8));
 ok("their rewrite of scene 2's card reached the book as their words", row.data.inboxApplied?.some((w) => /at night, under the stars/.test(w)) === true || (row.data.handled?.length ?? 0) > 0, { applied: row.data.inboxApplied, handled: row.data.handled });
 {
   const board = (await getWhiteboard(sql, userId, sessionId))!;

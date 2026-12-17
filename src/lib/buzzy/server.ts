@@ -2712,7 +2712,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && !bookOwnsTurn && isMusicRequest(message) && musicConfigured()) {
+  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full

@@ -43,6 +43,7 @@ import { checkQuota, recordUsage, getEntitlement, PLANS } from "./entitlements";
 import { lookAtPicture } from "./vision";
 import { webSearch } from "./search";
 import { getBrandKit } from "./profile";
+import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
 import {
@@ -50,6 +51,7 @@ import {
   NARRATOR, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
+  coloursFromHtml, domainIn,
   type FormatEstimate, type Pillars,
 } from "./videoBook";
 
@@ -77,8 +79,12 @@ export interface BookRow {
 const env = (k: string) => (process.env[k] ?? "").trim();
 const LEASE_SECONDS = 180;
 const MAX_LIVE = Math.max(1, Math.min(6, Number(env("BZ_VB_CONCURRENCY")) || 2));
-/** Research searches for one book, at most (the budget may allow fewer). */
-const MAX_SEARCHES = Math.max(0, Math.min(1000, Number(env("BZ_VB_MAX_SEARCHES")) || 24));
+/**
+ * Research searches for one book, at most. The money sizes it (a fifth of what is left, in searches):
+ * the owner's "1,000 searches first ... where that's clear to the user that it's going to cost them
+ * that and they're okay with that" — so the deep round runs only on the person's own budget.
+ */
+const MAX_SEARCHES = Math.max(0, Math.min(1000, Number(env("BZ_VB_MAX_SEARCHES")) || 1000));
 /** While only the starter amount is there, research stays small: the first minute comes first. */
 const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
@@ -629,6 +635,13 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     if (firstDone && row.budget_cents == null) {
       throw new Hold("budget", 0, `The first scene is ready to watch. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
     }
+    // Their own budget is there now: the deep round of research, sized by it, before the rest is written.
+    if (firstDone && !d.deepResearched && scene.state === "planned") {
+      row.stage = "research";
+      d.deepResearched = true;
+      await deepResearch(sql, row);
+      return true;
+    }
     return sceneStep(sql, row, scene);
   }
   row.stage = "finish";
@@ -700,12 +713,18 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     log(d, `Reading ${source.name} word for word (${source.edition}).`);
   }
   const notes = await currentTechniques(sql);
+  const site = await websiteColours(d.brief.idea);
+  if (site) log(d, `Took the colours of ${site.host}: ${site.colours.join(", ")}.`);
+  const earlierWorlds = earlier.map((e) => parseData(e.data)).filter((e) => e.pillars?.music || e.pillars?.look)
+    .map((e) => `"${e.brief.title}": look ${e.pillars.look}; music ${e.pillars.music}`).slice(0, 3);
   const user = [
     `The person's words: "${d.brief.idea}"`,
     `Quick read of it: title "${d.brief.title}", for ${d.brief.audience}, look: ${d.pillars.look}, about ${d.brief.minutes} minutes, format ${d.brief.format}.`,
     d.pillars.rules.length ? `Rules already noted: ${d.pillars.rules.join(" ")}` : "",
     kit && kit.colors.length ? `Their brand kit: colours ${kit.colors.join(", ")}${kit.headingFont ? `, fonts ${kit.headingFont}/${kit.bodyFont ?? ""}` : ""}${kit.voice ? `, voice "${kit.voice}"` : ""}. Let everything absorb it.` : "They have no brand kit; take the colours and feel from the subject and its audience.",
     earlierCast.length ? `Characters from their earlier video books (reuse when the same character appears):\n${earlierCast.join("\n")}` : "",
+    earlierWorlds.length ? `Their earlier video books looked and sounded like this (keep a series consistent unless this one is different):\n${earlierWorlds.join("\n")}` : "",
+    site ? `Their website ${site.host} is dressed in these colours: ${site.colours.join(", ")}. Let the whole book absorb that feel (palette, light, title colours).` : "",
     source ? `The existing text to read word for word (${source.edition}). Split ALL of it into scenes in order; each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
     notes ? `What's current in how people make these (keep to it):\n${notes}` : "",
   ].filter(Boolean).join("\n\n");
@@ -734,6 +753,22 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   if (d.brief.format !== "audiobook" && !artConfigured()) d.brief.format = "audiobook";
   if (d.research.searches === 0 && Array.isArray(j?.research)) d.queries = (j!.research as unknown[]).map((q) => String(q).slice(0, 200)).filter(Boolean).slice(0, 8);
   log(d, `Planned: ${d.scenes.length} scenes, ${d.cast.length} characters and objects, about ${d.brief.minutes} minutes.`);
+}
+
+/** The colours of a website named in their words, read through the public-address guard. */
+async function websiteColours(words: string): Promise<{ host: string; colours: string[] } | null> {
+  const raw = domainIn(words);
+  const url = raw ? normalizeWebsiteUrl(raw) : null;
+  if (!url) return null;
+  try {
+    const res = await guardedPublicFetch(url, { signal: AbortSignal.timeout(8000), headers: { accept: "text/html" } });
+    if (!res.ok) return null;
+    const html = (await res.text()).slice(0, 600_000);
+    const colours = coloursFromHtml(html);
+    return colours.length ? { host: new URL(url).hostname, colours } : null;
+  } catch {
+    return null;
+  }
 }
 
 function preferredVoices(earlier: BookData[]): Record<string, string> {
@@ -825,7 +860,8 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   // The effort follows the money (budget-before-going): a fifth of what is left, in searches, never
   // more than the book's cap; small while only the starter amount is there.
   const affordable = Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search));
-  const cap = b.theirs ? MAX_SEARCHES : Math.min(MAX_SEARCHES, STARTER_SEARCHES);
+  // The first round stays small (the first scene comes first); the deep round follows on their budget.
+  const cap = Math.min(MAX_SEARCHES, b.theirs ? 24 : STARTER_SEARCHES);
   let allowed = Math.max(0, Math.min(cap, affordable));
   const sources: string[] = [];
   const snippets: string[] = [];
@@ -870,6 +906,54 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   }
   d.research.sources = [...new Set([...d.research.sources, ...sources])].slice(0, 30);
   log(d, ran ? `Looked things up: ${ran} searches.` : "No web search here; going on what I know.");
+}
+
+/**
+ * The deep round: many categorically different searches (facts, the period's clothes and buildings,
+ * names, how others told this story, references), as many as a fifth of what is left of their budget
+ * buys, up to BZ_VB_MAX_SEARCHES (1,000). Four at a time; the two best results of each are read into
+ * notes for the scenes still to write. Without a search provider it says so and goes on.
+ */
+async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
+  const d = row.data;
+  const prices = priceTable();
+  const b = budgetOf(row);
+  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search))));
+  if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
+  const probe = await webSearch(`${d.brief.title} history`, { count: 1 });
+  if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
+  const queries: string[] = [];
+  const asked = Math.min(17, Math.ceil(want / 60));
+  for (let i = 0; i < asked && queries.length < want; i++) {
+    const j = await think(row, `You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, want - queries.length)} searches.`,
+      `The book: "${d.brief.title}" for ${d.brief.audience}. Scenes: ${d.scenes.map((s) => s.title).join("; ")}.${queries.length ? `\nAlready planned (don't repeat): ${queries.slice(-60).join(" | ").slice(0, 3000)}` : ""}`, 3000);
+    for (const q of (Array.isArray(j?.queries) ? j!.queries : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
+      if (!queries.includes(q) && queries.length < want) queries.push(q);
+    }
+  }
+  const snippets: string[] = [];
+  const sources: string[] = [];
+  let ran = probe.ok ? 1 : 0;
+  for (let i = 0; i < queries.length; i += 4) {
+    if (!canSpend(budgetOf(row), prices.search * 4 + prices.planningPerMinute)) break;
+    const batch = await Promise.all(queries.slice(i, i + 4).map((q) => webSearch(q, { count: 3 })));
+    for (const r of batch) {
+      if (!r.ok) continue;
+      ran++;
+      d.spend.searches++;
+      for (const h of r.results.slice(0, 2)) { snippets.push(`${h.title}: ${h.snippet} (${h.url})`); sources.push(h.url); }
+    }
+  }
+  d.research.searches += ran;
+  const notes: string[] = [...d.research.notes];
+  for (let i = 0; i < snippets.length && notes.length < 40; i += 120) {
+    const j = await think(row, `You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
+      `The book: "${d.brief.title}" — ${d.scenes.map((s) => s.title).join("; ")}\n\nSearch results:\n${snippets.slice(i, i + 120).join("\n").slice(0, 14_000)}`, 1500);
+    for (const n of (Array.isArray(j?.notes) ? j!.notes : []).map((x) => String(x).slice(0, 240)).filter(Boolean)) if (!notes.includes(n)) notes.push(n);
+  }
+  d.research.notes = notes.slice(0, 40);
+  d.research.sources = [...new Set([...d.research.sources, ...sources])].slice(0, 60);
+  log(d, `Deeper research on your budget: ${ran} searches, ${d.research.notes.length} notes for the scenes still to write.`);
 }
 
 // ── Pictures ──────────────────────────────────────────────────────────────────────────────────

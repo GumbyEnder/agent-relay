@@ -75,6 +75,17 @@ sets `BZ_VB_VOICES` (JSON list of `{ name, gender, tone }`).
 the scene's feelings and the book's musical world, never the same as the scene before; about 20 dB
 under the voice, a little higher in pauses (the mix lives in `videobook.js`).
 
+**Brand and look first**: the person's brand kit colours and fonts; a website or domain named in
+their words is read through the public-address guard and its theme and most-used colours go into the
+pillars (`domainIn`, `coloursFromHtml`); their earlier video books' characters, voices, look and music
+are offered to the planner so a series stays one.
+
+**Research in two rounds**: a small first round (at most 8 searches on the starter amount, 24 on their
+budget) so the first scene comes quickly, plus the shared technique notes (refreshed weekly); then,
+once their own budget is there, a deep round before the rest is written — as many categorically
+different searches as a fifth of what is left buys, up to `BZ_VB_MAX_SEARCHES` (1,000), four at a time,
+read into notes for the later scenes. Without a search provider (no Brave key) it says so and goes on.
+
 **Existing texts**: Scripture comes word for word from the World English Bible (bible-api.com,
 public domain), "Yahweh" said as "the LORD" (`divineName`); a passage the model splits wrongly is
 split by sentence instead (`passageBeats`). Any other named text is retold originally, and the
@@ -91,7 +102,7 @@ book says so. Copyrighted books are never read out.
 | `BZ_VB_PRICE_SEARCH` | 0.005 | one web search |
 | `BZ_VB_PRICE_PLANNING_MINUTE` | 0.02 | writing and planning, per finished minute |
 | `BZ_VB_STARTER_BUDGET` | 3 | what may be spent before the person says a budget |
-| `BZ_VB_MAX_SEARCHES` | 24 | research searches for one book at most (the budget may allow fewer) |
+| `BZ_VB_MAX_SEARCHES` | 1000 | the deep research round's ceiling (a fifth of the budget left decides, up to this) |
 
 A 10-minute video book is about 92 pictures and costs about $15; the full movie about $45.
 
@@ -124,7 +135,7 @@ lessons repo. What it changed:
 - `npx tsx scripts/test-video-book.ts` (in `test:video`): words, prices and formats, money, shots,
   300 camera moves (none bounces, no face cut), voices, timeline and captions, Scripture, the board
   layout, and the whole job against `scripts/standin-video-book-provider.mjs` with an in-memory
-  database — 95 checks.
+  database — 98 checks.
 - `node scripts/probe-video-book.mjs <origin>` drives a real browser against a production build with
   the stand-in: Talk → the board fills by itself → the player card plays → "Add $10" → the book
   finishes → the page plays → Save as MP4 (checked: an H.264 + sound MP4 the browser opens, 1920×1080,
