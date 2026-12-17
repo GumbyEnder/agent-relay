@@ -154,6 +154,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
+import { captureInterviewAnswer } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -2165,6 +2166,46 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+
+  // QA bug 2 (room 17049): deterministic capture. The interview asks its
+  // discovery questions in order and tracks what it already has, so the first
+  // question with no value is the one the owner is answering RIGHT NOW. Until
+  // this fix the only path from an answer to a stored value was the model
+  // extractor, and a paraphrase of a dated, sequence-heavy answer fails the
+  // discoveryTokensOwned gate — what_happened lost 4 of 5 in QA, and the
+  // turn-4 repair could not cite the owner's account afterwards. Now the
+  // owner's own words go straight into the first empty slot, verbatim and
+  // owner-stated by construction (jobDiscoveryForm, so the repair can cite
+  // it); the extractor keeps every slot it fills first — capture only fills
+  // what it missed. NOTE: interviewPending above deliberately omits
+  // complaintJob — flagging, not fixing, per the 17049 scope call (adjacent
+  // to #764).
+  const journeyInterviewOn =
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
+    !hasExistingDraft &&
+    goHow === "fresh";
+  const capture = captureInterviewAnswer(
+    journeyDiscovery,
+    { ...jobDiscovery, ...discoveryValues },
+    message,
+    {
+      interviewActive: journeyInterviewOn,
+      answerTurn:
+        !requestedDraft &&
+        !wantsLibraryFile &&
+        !asksForPaperCards(message) &&
+        !wantsVideo &&
+        !wants3d &&
+        !animateAsk &&
+        !isCommandAnswer(message),
+    },
+  );
+  if (capture.askedId && capture.value) {
+    discoveryValues[capture.askedId] = capture.value;
+    jobDiscoveryForm.add(capture.askedId);
+    await persistJourneyData();
+  }
+
   const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
