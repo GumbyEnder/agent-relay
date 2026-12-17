@@ -1,0 +1,18 @@
+# Install in /etc/containers/systemd/ for a system service.
+# For rootless use, put it in ~/.config/containers/systemd/, run
+# loginctl enable-linger "$USER", and publish only host ports >= 1024.
+[Container]
+Image=ghcr.io/gumbyender/beezilla:latest
+Volume=beezilla-data:/var/lib/beezilla:Z
+PublishPort=7331:7331
+AutoUpdate=registry
+# Set this to your server's public URL if the startup link reports a container IP.
+# Environment=BZ_PUBLIC_URL=https://beezilla.example.org:7331
+StopTimeout=45
+
+[Service]
+Restart=on-failure
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target default.target

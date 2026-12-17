@@ -1,0 +1,11 @@
+[beezilla]
+enabled = true
+filter = beezilla
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=beezilla.service
+port = 7331
+protocol = tcp
+usedns = no
+maxretry = 8
+findtime = 10m
+bantime = 1h
