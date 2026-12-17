@@ -153,6 +153,56 @@ expect(
   stripUnreadCitations(`Rows are in order.\n\nSource: q3.csv and https://made.up`, []) ,
   `Rows are in order.\n\nSource: q3.csv and https://made.up`,
 );
+// (d) room 17260 / GAP-30: a model-written Source on a turn that read no page.
+// The trailing markdown link left "[x]()" behind URL removal and read as prose;
+// the inline "(Source: …)" is not a line the scanner can ever see. Both go when
+// nothing is earned, and both stay when the turn really read the page.
+const GAP30 = "https://www.marketingmargin.com/cost-profit-margin-markup-calculator/";
+expect(
+  "a trailing markdown link in a Source line is a citation, not prose",
+  stripUnreadCitations(`The margin is 33.3%.\n\nSource: [marketingmargin.com](${GAP30})`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the bold bullet form of the same line goes too",
+  stripUnreadCitations(`The margin is 33.3%.\n\n- **Source:** [marketingmargin.com](${GAP30})`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "an inline (Source: domain) note goes when nothing is earned",
+  stripUnreadCitations("The margin is 33.3% (Source: marketingmargin.com).", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "prose around an unearned inline note keeps its words",
+  stripUnreadCitations("Cost 40, sell 60, so the margin is 33.3% (Source: marketingmargin.com). Want the markup too?", []),
+  "Cost 40, sell 60, so the margin is 33.3%. Want the markup too?",
+);
+expect(
+  "a standalone (Source: domain) line goes when nothing is earned",
+  stripUnreadCitations("The margin is 33.3%.\n\n(Source: marketingmargin.com)", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the same markdown link stays when the turn read the page",
+  stripUnreadCitations(`Here is the page.\n\nSource: [marketingmargin.com](${GAP30})`, [`read ${GAP30} body`]),
+  `Here is the page.\n\nSource: [marketingmargin.com](${GAP30})`,
+);
+expect(
+  "an inline note stays when the turn read a page",
+  stripUnreadCitations("The margin is 33.3% (Source: marketingmargin.com).", [`read ${GAP30} body`]),
+  "The margin is 33.3% (Source: marketingmargin.com).",
+);
+expect(
+  "an inline note that is the whole reply never empties it",
+  stripUnreadCitations("(Source: marketingmargin.com)", []),
+  "(Source: marketingmargin.com)",
+);
+expect(
+  "a parenthetical that is not a source note is left alone",
+  stripUnreadCitations("The margin is 33.3% (which is one third).", []),
+  "The margin is 33.3% (which is one third).",
+);
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 
 console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");

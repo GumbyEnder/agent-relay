@@ -106,6 +106,11 @@ const URL_LINE = /^\s*(?:[-*]\s+)?<?(https?:\/\/[^\s<>"']+)>?\s*$/i;
 /** Punctuation and glue that carry no meaning of their own between links. */
 const LIST_GLUE = /[\s,;]|\band\b|\bor\b/gi;
 const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
+/** A markdown link `[…](…)`: the label is the link's own text, never answer prose. */
+const MARKDOWN_LINK = /\[[^\]]*\]\([^)]*\)/g;
+/** Bold markers. A Source label is often bolded (`**Source:**`); once the link is
+ *  gone the leftover `**` must not read as prose, or the line survives (room 17260). */
+const MARKDOWN_EMPHASIS = /\*\*|__/g;
 
 /**
  * Drop a citation LINE that names a page this turn never had (CR-41, room 13696: a
@@ -131,14 +136,29 @@ const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
  *     have invented it then, and repeating it is the same claim made twice.
  */
 export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
-  const body = String(text || "");
-  if (!body.trim()) return body;
+  const bodyIn = String(text || "");
+  if (!bodyIn.trim()) return bodyIn;
   // One normaliser for every path that compares links (devboardsgrok, room 14368 §1).
   const allow = new Set<string>();
   for (const a of allowed) for (const u of urlsIn(a)) allow.add(pageKey(u));
   const earned = (u: string) => allow.has(pageKey(u));
-  /** The line's own words, once its links and the glue between them are removed. */
-  const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+  // GAP-30 follow-up (room 17260): on a turn that read no page, an inline
+  // "(Source: domain)" note is narration the line scanner can never see — mid-
+  // sentence it is not a line, and behind a leading "(" it fails SOURCE_LINE, so
+  // the shape never reaches the prose check below. Drop it, and the whitespace
+  // before it, only when no link could be earned at all; a turn with evidence
+  // keeps its notes for the line logic. Stripping must not empty the reply —
+  // the same rule as the citation-only guard at the end of this function.
+  const withoutNotes = allow.size === 0
+    ? bodyIn.replace(/[ \t\r\n]*\(\s*(?:\*\*|__)?sources?(?:\*\*|__)?\s*:\s*[^()]*\)/gi, "")
+    : bodyIn;
+  const body = withoutNotes.trim() ? withoutNotes : bodyIn;
+  /** The line's own words, once its links and the glue between them are removed.
+   *  A markdown link `[…](…)` is link content, label and target both: URL_IN_LINE
+   *  stops at the closing paren and left `[label]()` behind, which read as prose
+   *  and kept GAP-30's model-written `Source: [marketingmargin.com](https://…)`
+   *  verbatim on a turn that read no page (room 17260). */
+  const proseOf = (s: string) => s.replace(MARKDOWN_LINK, "").replace(MARKDOWN_EMPHASIS, "").replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
 
   // Work on the last paragraph only: a Source line is an ending, never a middle.
   const split = body.lastIndexOf("\n\n");
