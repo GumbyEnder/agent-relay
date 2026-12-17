@@ -3449,7 +3449,7 @@
       var right = r.width - (sideOpen && sideWrap.offsetWidth ? sideWrap.offsetWidth + 24 : 16);
       return { x: left, y: seen.top + 16, w: Math.max(120, right - left), h: Math.max(120, seen.bottom - seen.top - 16 - foot) };
     }
-    function frame(list, maxZ) {
+    function frame(list, maxZ, opening) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
       var b = bounds(list);
       var r = canvas.getBoundingClientRect();
@@ -3457,11 +3457,14 @@
       var a = openArea();
       var raw = Math.min((a.w - 40) / Math.max(1, b.x2 - b.x1), (a.h - 40) / Math.max(1, b.y2 - b.y1));
       var z = clamp(raw, ZMIN, maxZ);
-      if (raw < FIT_FLOOR) {
-        // The board is wider than a readable fit — a video-book storyboard at phone width comes
-        // out near 20%, where card text is an unreadable smear (room 17135 minor, bundled with
-        // bug E). Land at the readable floor anchored at the board's top-left, so the opening
-        // cards are legible and the person pans for the rest, instead of shrinking to nothing.
+      if (opening && raw < FIT_FLOOR) {
+        // The readable floor is for the OPENING view of a wide storyboard only: a video-book
+        // storyboard at phone width comes out near 20%, where card text is an unreadable smear
+        // (room 17135 minor, bundled with bug E). Land at the floor anchored at the board's
+        // top-left, so the opening cards are legible and the person pans for the rest.
+        // "Fit everything" and "Show them" never take this branch — they put every card in
+        // sight and centred (probe-board-tool-groups section H) — so the floor stays a flag
+        // on the opening fit and never shrinks a board the person asked to fit.
         view.z = z = clamp(FIT_FLOOR, ZMIN, maxZ);
         view.x = a.x + 20 - b.x1 * z;
         view.y = a.y + 20 - b.y1 * z;
@@ -3474,6 +3477,8 @@
       persist();
     }
     function fit() { frame(state.cards, 1); }
+    // The board opening on this screen: the only fit that keeps the readability floor.
+    function openFit() { frame(state.cards, 1, true); }
     function zoomToSelection() {
       var list = state.cards.filter(function (c) { return selected[c.id]; });
       if (!list.length) { fit(); return; }
@@ -9760,8 +9765,9 @@
       clearTimeout(saveTimer);
       saveTimer = 0;
       save(key, state);
-      // A board that arrives on an empty screen (another computer's, say) is framed to fit.
-      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { fit(); state.viewSet = true; });
+      // A board that arrives on an empty screen (another computer's, say) is framed to
+      // fit, not left in a corner: openFit keeps a wide storyboard legible on arrival.
+      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; });
     }
 
     // ── Start ────────────────────────────────────────────────────────────
@@ -9784,7 +9790,12 @@
     applyView();
     requestAnimationFrame(function () {
       drawLinks();
-      if (state.cards.length && (!state.viewSet || back.length || !anyInView())) { fit(); state.viewSet = true; }
+      // The readability floor is for a board this screen has never seen; a board being
+      // brought back into sight is fitted whole, like Fit everything and Show them.
+      if (state.cards.length && (!state.viewSet || back.length || !anyInView())) {
+        if (!state.viewSet) openFit(); else fit();
+        state.viewSet = true;
+      }
     });
     // The room the board has on screen changed (the window, or the page scrolled under it):
     // the rail, what opens beside it, and the bars over the board stay where they can be seen.
