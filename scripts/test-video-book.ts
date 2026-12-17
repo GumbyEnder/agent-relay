@@ -79,6 +79,15 @@ delete process.env.DATABASE_URL;
 delete process.env.BRAVE_API_KEY;
 delete process.env.BZ_VB_VOICES;
 
+// Only the local stand-in may receive a request. Chapter scenarios below replace this guard
+// temporarily with their in-memory WEB responses, falling back to the same offline allowlist.
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin === base || url.protocol === "data:") return nativeFetch(input, init);
+  throw new Error(`Blocked non-fixture URL in the offline video-book suite: ${url.origin}`);
+};
+
 const VB = await import("../src/lib/buzzy/videoBook");
 await import("../public/buzzy/videobook-motion.js");
 type Crop = { x: number; y: number; w: number; h: number };
@@ -248,6 +257,10 @@ console.log("the timeline, the captions, the storyboard on the board:");
   const { divineName, bibleRef, passageBeats } = await import("../src/lib/buzzy/videoBookJob");
   ok('"the LORD", never Yahweh', divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand.") === "The LORD spoke. The word of the LORD came. O LORD, hear! Thus says the Lord GOD. The LORD's hand.", divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand."));
   ok("Scripture references are found", bibleRef("Ezekiel 1 (World English Bible)") === "ezekiel 1" && bibleRef("the book of Jonah") === "jonah 1" && bibleRef("Psalm 23") === "psalms 23" && bibleRef("a book about cats") === null);
+  ok("a video book about a person's vision is not an exact chapter request",
+    bibleRef("Make me a video book of Ezekiel's vision by the river", true) === null
+    && bibleRef("Make the book of Ezekiel as a video", true) === "ezekiel 1"
+    && bibleRef("Make a video book of Ezekiel chapter 1", true) === "ezekiel 1");
   const passage = "Now it happened in the thirtieth year, in the fourth month, in the fifth of the month, as I was among the captives by the river Kebar, that the heavens were opened, and I saw visions of God. In the fifth of the month, which was the fifth year of king Jehoiachin's captivity, the word of the LORD came expressly to Ezekiel the priest.";
   const pb = passageBeats(passage);
   ok("a passage split into beats keeps every word, in order", pb.map((b) => b.say).join(" ").replace(/\s+/g, " ") === passage && pb.every((b) => b.say.split(/\s+/).length <= 40), pb.map((b) => b.say));
@@ -451,6 +464,8 @@ ok("started: a video book, no budget yet, the starter amount", started.format ==
 await job.settled(started.id);
 let row = (await job.getBook(sql, started.id))!;
 ok(`held after the first scene, waiting for their budget (${row.status}/${row.held_for})`, row.status === "held" && row.held_for === "budget", { status: row.status, held: row.held_for, error: row.error, log: row.data.log.slice(-4) });
+ok("the vision retelling keeps both planned chapters and original narration",
+  row.data.brief.source.kind === "original" && JSON.stringify(row.data.scenes.map(s => s.title)) === JSON.stringify(["By the river", "The wheels"]));
 ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data.scenes[1]?.state !== "done", row.data.scenes.map((s) => s.state));
 
 {
@@ -469,7 +484,28 @@ ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data
   await sql`UPDATE buzzy_video_books SET status = 'held' WHERE id = ${started.id}`;
   const continued = await bookTurnKind({ ...opts, message: "keep going", otherMaker: true, continuationOnly: true });
   const stopped = await bookTurnKind({ ...opts, message: "Stop it.", otherMaker: true, continuationOnly: true });
-  ok("active-book control wins a different maker fallback for continue and stop", continued?.kind === "note" && stopped?.kind === "note");
+  ok("bare animation continuation and stop do not go to a held book", continued === null && stopped === null);
+  const heldBudget = await bookTurnKind({ ...opts, message, otherMaker: true, continuationOnly: true });
+  const named = await bookTurnKind({ ...opts, message: "Continue the video book", otherMaker: true, continuationOnly: true });
+  ok("explicit budget and a named book still reach the held book during animation continuation",
+    heldBudget?.kind === "note" && heldBudget.row.status === "held" && heldBudget.row.id === started.id && named?.kind === "note");
+  for (const offline of [false, true]) {
+    let questions = 0;
+    const classifyEdit = async () => { questions++; if (offline) throw new Error("stand-in model unavailable"); return true; };
+    const mode = { ...opts, classifyEdit, lockdown: !offline };
+    const media = ["Make me a video about volcanoes", "Create a short clip of birds", "Make me an animation of waves",
+      "Generate a GIF of a lighthouse", "Make a 3D model of a race car", "Make a song about autumn", "Make a picture of the moon"];
+    await sql`UPDATE buzzy_video_books SET status = 'running' WHERE id = ${started.id}`;
+    for (const words of media) {
+      const action = await bookTurnKind({ ...mode, message: words });
+      ok((offline ? "model unavailable" : "Lockdown") + ": explicit standalone request stays separate: " + words, action === null);
+    }
+    const modeled = await bookTurnKind({ ...mode, message: "Make a 3D model of a race car", continuationOnly: true });
+    const clip = await bookTurnKind({ ...mode, message: media[0]!, clipAsked: true });
+    const edit = await bookTurnKind({ ...mode, message: "Make the music in scene 2 darker" });
+    ok("standalone routing does not ask the model; scene edits remain with the book", modeled === null && clip === null && questions === 0 && edit?.kind === "note");
+    await sql`UPDATE buzzy_video_books SET status = 'held' WHERE id = ${started.id}`;
+  }
   const unrelated = await bookTurnKind({ ...opts, message: "Go ahead and make a picture of the moon with $10", otherMaker: true });
   const noBook = await bookTurnKind({ ...opts, sessionId: opts.sessionId + "-missing", message, otherMaker });
   ok("an explicitly different maker or a conversation without a book is not stolen", unrelated === null && noBook === null);
@@ -690,6 +726,177 @@ row = (await job.getBook(sql, started.id))!;
     JSON.stringify(made.map((c) => c.voice)) === JSON.stringify(group.groupVoices) &&
     files.length === 1 && files[0]?.content_type === "audio/wav" && pcm.toString("ascii", 0, 4) === "RIFF" &&
     !!voice && voice.seconds * 1.5 < ensemble.data.spend.voiceSeconds - beforeSeconds, { voices: made, voice });
+}
+
+/** VB2: the real reply instructions and verifier, with the public text fetch
+ * mocked and the same stand-in providers used by the rest of this file. */
+{
+  const { runBookTurn } = await import("../src/lib/buzzy/videoBookTurn");
+  const { verifyReply } = await import("../src/lib/buzzy/verifyReply");
+  const request = "Make me a video book of Jonah chapter 1 for kids";
+  const ask = VB.videoBookAsk(request)!;
+  const originalFetch = globalThis.fetch;
+  const web = JSON.parse(readFileSync(new URL("./fixtures/video-book-web.json", import.meta.url), "utf8")) as { jonah1: string[] };
+  const text = web.jonah1.join(" ");
+  let requested = 0;
+  try {
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).startsWith("https://bible-api.com/")) return originalFetch(input, init);
+      requested++;
+      ok("the first reply fetches the requested chapter in WEB", String(input).includes("jonah%201?translation=web") && !!init?.signal);
+      return Response.json({ reference: "Jonah 1", verses: [{ text }] });
+    };
+    const sent = await runBookTurn({ userId, sessionId: sessionId + "-fixed", message: request, turn: { kind: "start", ask }, lockdown: false });
+    const prices = VB.estimateFormats({ minutes: 209 / 60, characters: 1, objects: 1, fixedLength: true });
+    const quote = VB.dollars(prices.find((e) => e.format === "videobook")!.dollars);
+    const movie = VB.dollars(prices.find((e) => e.format === "movie")!.dollars);
+    ok("fixed chapter is quoted at 3 minutes 29 seconds from 491 WEB words and realistic pauses, not the fallback", !!sent?.note.includes("3 minutes 29 seconds") && !!sent.note.includes(quote) && requested === 1, sent?.quoteEvidence);
+    ok("fixed-text runtime is not a follow-up question", !!sent && !sent.note.includes("How long should it be?") && sent.note.includes("Who is it for?"));
+    const first = "The video book costs about " + quote + " for 3 minutes 29 seconds. A movie would cost " + movie + ". The starter amount is $3.";
+    const verified = verifyReply(first, { toolResults: [sent?.quoteEvidence] }, "enforce");
+    ok("the real first turn's duration and prices are confirmed unchanged in enforce mode", verified.text === first && verified.items.length >= 4 && !verified.unverified.length, verified);
+    if (sent?.videoBook) await job.settled(sent.videoBook.id);
+    ok("the worker reuses the fetched chapter instead of fetching it again", requested === 1);
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).startsWith("https://bible-api.com/")) return originalFetch(input, init);
+      throw new Error("fixture timeout");
+    };
+    const fallback = await runBookTurn({ userId, sessionId: sessionId + "-fallback", message: request, turn: { kind: "start", ask }, lockdown: false });
+    ok("the first reply keeps the ordinary quote and length question when scripture is unavailable", !!fallback?.note.includes("about 2 minutes") && fallback.note.includes("How long should it be?"));
+    if (fallback?.videoBook) await job.settled(fallback.videoBook.id);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  ok("a raw title needs a real passage, and numbered book names are not shortened", job.bibleRef("Make Mark a video book about his job", true) === null && job.bibleRef("Read 1 John 1", true) === "1 john 1");
+}
+
+{
+  const local = (stage = "plan") => ({
+    ...structuredClone(row), id: "vb-worker-fixture-not-in-db", stage, status: "running" as const,
+    held_for: null, resume_at: null, error: null,
+  }) as NonNullable<Awaited<ReturnType<typeof job.getBook>>>;
+  let stuck = local();
+  for (let i = 1; i <= 6; i++) {
+    await job.__test.attemptStep(sql, stuck, async () => { throw job.__test.providerHold("writing"); });
+    if (i < 6) {
+      ok("writing attempt " + i + " holds for about five minutes and names writing only",
+        stuck.status === "held" && stuck.held_for === "provider" &&
+        Date.parse(stuck.resume_at!) - Date.now() >= 299_000 &&
+        /writing model/.test(job.statusLine(stuck)) && !/picture|voice/.test(job.statusLine(stuck)));
+      // Simulate reloading the persisted JSON after an automatic retry became due.
+      stuck = { ...structuredClone(stuck), status: "running", held_for: null, resume_at: null };
+    }
+  }
+  ok("attempt six fails without an automatic resume and tells the person how to try again",
+    stuck.status === "failed" && stuck.resume_at === null && stuck.held_for === null &&
+    !!stuck.error?.includes("6 tries") && stuck.error.includes("say keep going"));
+  const budget = await job.noteFromPerson(sql, stuck, "Let's use $10 for it");
+  ok("a budget-only message changes the ceiling but cannot restart an exhausted maker or queue a paid change",
+    budget.budget === 10 && !budget.queued && !budget.resumed && stuck.status === "failed");
+  const resumed = await job.noteFromPerson(sql, stuck, "keep going");
+  await job.settled(stuck.id);
+  ok("explicit keep going starts a new retry sequence without change-folding",
+    !!resumed.resumed && !resumed.queued && !stuck.data.providerFailure);
+
+  for (const maker of ["pictures", "voice", "music"] as const) {
+    const testRow = local("scene:2:" + maker);
+    await job.__test.attemptStep(sql, testRow, async () => { throw job.__test.providerHold(maker); });
+    ok("the " + maker + " hold identifies only its maker",
+      job.statusLine(testRow).includes(maker === "pictures" ? "picture maker" : maker + " maker"));
+    await job.__test.attemptStep(sql, testRow, async () => true);
+    ok("a successful " + maker + " step clears its failure streak", !testRow.data.providerFailure);
+  }
+  stuck = local("scene:1:pictures");
+  job.__test.applyHold(stuck, job.__test.providerHold("pictures"));
+  job.__test.applyHold(stuck, job.__test.providerHold("pictures"));
+  stuck.stage = "scene:2:pictures";
+  job.__test.applyHold(stuck, job.__test.providerHold("pictures"));
+  ok("a different scene stage has a fresh retry count", stuck.data.providerFailure?.count === 1);
+
+  for (const words of ["add 5 dollars more please", "Spend up to $10 on the video book.", "stop", "please stop", "please keep going"]) {
+    const r = local();
+    const applied = await job.noteFromPerson(sql, r, words);
+    await job.settled(r.id);
+    ok("operational text is not added to the change inbox: " + words, !applied.queued);
+  }
+  const combined = local();
+  const applied = await job.noteFromPerson(sql, combined, "Use $10, and make scene 2 darker.");
+  await job.settled(combined.id);
+  ok("a budget-plus-edit preserves the edit", applied.budget === 10 && applied.queued && !!combined.data.inbox.find((n) => n.words.includes("darker")));
+}
+
+{
+  const { runBookTurn } = await import("../src/lib/buzzy/videoBookTurn");
+  const request = "Make me an audiobook of Ruth chapter 1, just audio, no video";
+  const oldFetch = globalThis.fetch;
+  const began = calls().length;
+  try {
+    globalThis.fetch = async (input, init) => String(input).startsWith("https://bible-api.com/")
+      ? Response.json({ reference: "Ruth 1", verses: [{ text: "A locally supplied account of a family leaving their home at the start of the story." }] })
+      : oldFetch(input, init);
+    const started = await runBookTurn({ userId, sessionId: sessionId + "-ruth", message: request, turn: { kind: "start", ask: VB.videoBookAsk(request)! }, lockdown: false });
+    ok("Ruth's first reply uses the requested audiobook format and says the starter covers the first scene", !!started?.note.includes("AN AUDIOBOOK") && !!started.note.includes("covers the first scene") && !/sheet|full movie/i.test(started.note));
+    ok("Ruth's first reply never asks against the recipe but includes the music question and actual default",
+      !!started && !/Narrator only|separate voices|prefer audiobook or video|How long should it be/.test(started.note) && started.note.includes("What music should accompany it?") && started.note.includes("quiet acoustic harp"));
+    ok("Ruth's budget choices do not promise sheets", !!started?.choice?.note?.includes("first scene") && !/sheet/i.test(started.choice.note));
+    if (started?.videoBook) await job.settled(started.videoBook.id);
+    const ruth = started?.videoBook ? await job.getBook(sql, started.videoBook.id) : null;
+    ok("Ruth's planner uses the stated default and produces no pictures, without asking the person to wait",
+      ruth?.data.brief.format === "audiobook" && ruth.data.pillars.music === "quiet acoustic harp" &&
+      ruth.data.questions.length === 1 && !calls().slice(began).some((x) => x.kind === "image"),
+      { format: ruth?.data.brief.format, music: ruth?.data.pillars.music, questions: ruth?.data.questions });
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+}
+
+{
+  const prices = { ...VB.priceTable(), look: 0.004 };
+  const spend = { ...VB.emptySpend(), looks: 1 };
+  ok("fractional accumulated cost is checked before another provider authorization", !VB.canSpend(VB.budgetView(0.01, spend, prices), 0.007));
+}
+
+// The original $10 continuation finishes its actual ending rather than part-way through the outline.
+{
+  const w = "Make a video book on the end of the Roman Republic";
+  const sid = `${sessionId}roman`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({userId, sessionId:sid, words:w, ask:VB.videoBookAsk(w)!, brief:{...brief, title:"The End of the Roman Republic", minutes:14, text:"", wants:null,
+    questions:brief.questions.filter((q)=>!/how long|duration|length/i.test(q.ask))}});
+  await job.settled(start.id);
+  const before = (await job.getBook(sql,start.id))!;
+  ok("Roman Republic: fourteen planned, starter opening ready and held", before.data.brief.minutes === 14 && before.data.scenes.length === 14 && before.data.scenes[0]?.state === "done" && before.held_for === "budget", before.data.log.slice(-4));
+  const pre = structuredClone(before);
+  pre.budget_cents = 1000;
+  const note = job.continuationBudgetNote(pre);
+  const { quoteRemaining } = await import("../src/lib/buzzy/videoBookRefit");
+  const quote = quoteRemaining(pre.data, 10 - VB.spentDollars(pre.data.spend), VB.priceTable());
+  const unfit = quoteRemaining(pre.data, 0.001, VB.priceTable());
+  const exact = structuredClone(pre.data);
+  exact.brief.source.kind = "text";
+  const exactQuote = quoteRemaining(exact, 0.001, VB.priceTable());
+  ok("Roman Republic: planning keeps the cap, rejects an impossible cap and never cuts exact-source text",
+    quote.remaining + VB.spentDollars(pre.data.spend) <= 10 && quote.scenes.at(-1)?.title === "The Ides of March" &&
+    !unfit.fits && unfit.scenes === pre.data.scenes && !exactQuote.fits && exactQuote.scenes === exact.scenes,
+    {full:quote.fullRemaining,remaining:quote.remaining,minutes:quote.minutes});
+
+  ok("Roman Republic: quote explains both lengths, both costs and the ending before any continuation", /estimated to make a [\d.]+-minute book with its ending.*full 14 minutes.*cost about/.test(note), note);
+  await job.noteFromPerson(sql,before,"$10");
+  await job.settled(start.id);
+  const after = (await job.getBook(sql,start.id))!;
+  const last = after.data.scenes.at(-1);
+  ok("Roman Republic: $10 finishes the ending and every retained scene, without remaking the opener",
+    after.status === "done" && after.data.scenes.length < 14 && after.data.scenes.every((s)=>s.state === "done") &&
+    last?.title === "The Ides of March" && last.beats.some((b)=>b.say.includes("failed to restore")) &&
+    after.data.scenes[0]?.beats[0]?.voice?.assetId === before.data.scenes[0]?.beats[0]?.voice?.assetId &&
+    VB.spentDollars(after.data.spend) <= 10, {spent:VB.spentDollars(after.data.spend),log:after.data.log.slice(-9)});
+  ok("Roman Republic: actual cast ID is retained and voiced separately from narrator",
+    after.data.scenes.every((s)=>s.beats.filter((b)=>b.who === "caesar" && b.voice).length === 1) &&
+    after.data.cast.find((c)=>c.id === "caesar")?.voice !== after.data.narratorVoice, after.data.scenes.map((s)=>s.beats.map((b)=>b.who)));
+  ok("Roman Republic: rejects an invented speaker and retries the Rubicon quote with Caesar's own voice",
+    after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
+  console.log(`Roman Republic quote: ${note}`);
+  console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
 }
 
 standin.kill();

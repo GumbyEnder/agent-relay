@@ -109,9 +109,19 @@ for (const [name, min, max] of [["psalm23", 1, 2], ["jonah1", 4, 6]] as const) {
     // Proposed fragments include fabricated speech; only the actual source may be read.
     const plan = compactExactScenes(text, scenes([passages[0]!, "wrong inserted line.", ...passages.slice(1, -1)]));
     assert.ok(plan.length >= min && plan.length <= max, String(plan.length));
-    assert.match(jobSource, /if \(source\) \{\s*plan\.brief\.source = d\.brief\.source;\s*plan\.scenes = compactExactScenes\(source\.text, plan\.scenes\)/);
+    assert.match(jobSource, /if \(source\) \{\s*plan\.brief\.source = d\.brief\.source;\s*plan\.scenes = compactExactScenes\(source\.text, plan\.scenes, source\.name\)/);
     assert.equal(plan.map(s => s.passage).join(" "), text.replace(/\s+/g, " ").trim());
     assert.deepEqual(plan.map(s => s.n), plan.map((_, i) => i + 1));
     assert.ok(plan.every(s => wordCount(s.passage!) >= Math.min(60, wordCount(text))));
   });
 }
+
+test("compacted gaps keep an actual plan title, not a generated scene number", () => {
+  const chapter = fixture.jonah1.join(" ");
+  const plan = scenes([fixture.jonah1[0]!, "this sentence is not present in the source"]);
+  plan[0]!.title = "Jonah heads for the port";
+  const compacted = compactExactScenes(chapter, plan, "Jonah 1");
+  assert.ok(compacted.length > 1);
+  assert.ok(compacted.every(scene => scene.title === "Jonah heads for the port"));
+  assert.ok(compactExactScenes(chapter, scenes(["no exact match"]), "Jonah 1").every(scene => scene.title === "Jonah 1"));
+});

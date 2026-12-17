@@ -4,7 +4,12 @@ type ExactScene = {
   id: string; n: number; title: string; summary: string; emotion: string; cast: string[]; passage?: string;
 };
 
-export function compactExactScenes<T extends ExactScene>(source: string, proposed: T[]): T[] {
+function plannedTitle(title: string): string | undefined {
+  const clean = title.trim();
+  return clean && !/^(?:scene|chapter\s+part|part)\s*\d+(?:\s*[.:·–—-]\s*(?:scene|chapter\s+part|part)\s*\d+)*[.!]?$/i.test(clean) ? clean : undefined;
+}
+
+export function compactExactScenes<T extends ExactScene>(source: string, proposed: T[], sourceTitle = "Source reading"): T[] {
   const first = proposed[0];
   const words = source.trim().split(/\s+/).filter(Boolean);
   if (!first || !words.length) return proposed;
@@ -46,10 +51,17 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
     }
     const relevant = metadata.filter(m => m.start < end && m.end > start);
     const scene = relevant[0]?.scene ?? first;
+    const middle = (start + end) / 2;
+    const nearestTitle = () => metadata.filter(({ scene }) => plannedTitle(scene.title))
+      .sort((a, b) => Math.abs((a.start + a.end) / 2 - middle) - Math.abs((b.start + b.end) / 2 - middle))[0]?.scene.title;
+    const title = relevant.map(({ scene }) => plannedTitle(scene.title)).find(Boolean)
+      ?? nearestTitle()
+      ?? proposed.map(scene => plannedTitle(scene.title)).find(Boolean)
+      ?? plannedTitle(sourceTitle) ?? "Source reading";
     output.push({
       ...scene,
       n: i + 1, id: `s${i + 1}`,
-      title: relevant.length ? scene.title : count === 1 ? first.title : `Scene ${i + 1}`,
+      title,
       summary: [...new Set(relevant.map(m => m.scene.summary))].join(" ").slice(0, 600) || scene.summary,
       cast: [...new Set((relevant.length ? relevant.map(m => m.scene) : proposed).flatMap(s => s.cast))],
       passage: words.slice(start, end).join(" "),

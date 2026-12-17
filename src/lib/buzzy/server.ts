@@ -1354,9 +1354,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
   const bookTurn = await bookTurnKind({
         continuationOnly: animateAsk || continuingAsk || wants3d,
-        classifyEdit: req.privacy === "lockdown" ? async () => true : undefined,
+        lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
-        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        clipAsked: Boolean(videoRequest),
         otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
       }).catch((e) => {
         console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
@@ -3442,7 +3442,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // results the prompt tells the model to cite), and each tool result as it lands.
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
-  const turnEvidenceText: string[] = [];
+  const turnEvidenceText: string[] = bookResult?.quoteEvidence ? [bookResult.quoteEvidence] : [];
   // H-10 (room 15720): the calculator's results for this turn. The consistency
   // guard (replyGuards.ts) pins the reply's stated figures to these — a reply
   // that misquotes a total the calculator computed ($43,000 for $43,200) is
