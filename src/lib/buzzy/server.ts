@@ -1353,7 +1353,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
   const bookTurn = animateAsk || continuingAsk || wants3d
     ? null
-    : await bookTurnKind({ userId, sessionId: turnSessionId ?? null, message, clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message) }).catch((e) => {
+    : await bookTurnKind({
+        userId, sessionId: turnSessionId ?? null, message,
+        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
+      }).catch((e) => {
         console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
         return null;
       });

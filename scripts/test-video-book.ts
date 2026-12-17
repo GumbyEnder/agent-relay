@@ -397,6 +397,17 @@ row = (await job.getBook(sql, started.id))!;
   ok("a book needs the voice lane (it is on here)", job.videoBooksConfigured() === true);
 }
 
+// In a conversation with a book: a plain picture request stays a picture; words about the book go to it.
+{
+  const { bookTurnKind } = await import("../src/lib/buzzy/videoBookTurn");
+  const cat = await bookTurnKind({ userId, sessionId, message: "make a picture of a cat", clipAsked: false, otherMaker: true });
+  const darker = await bookTurnKind({ userId, sessionId, message: "make the music in scene 2 darker", clipAsked: false, otherMaker: true });
+  const answer = await bookTurnKind({ userId, sessionId, message: "it's for my grandchildren, keep the narrator gentle", clipAsked: false, otherMaker: false });
+  ok("in the book's conversation, 'make a picture of a cat' is still just a picture", cat === null, cat);
+  ok("…'make the music in scene 2 darker' goes to the book", darker?.kind === "note", darker?.kind);
+  ok("…and an answer about the book goes to it", answer?.kind === "note", answer?.kind);
+}
+
 // Stop, and the ceiling.
 {
   const w2 = "Make an audiobook about stoic philosophy";

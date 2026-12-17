@@ -135,7 +135,7 @@ lessons repo. What it changed:
 - `npx tsx scripts/test-video-book.ts` (in `test:video`): words, prices and formats, money, shots,
   300 camera moves (none bounces, no face cut), voices, timeline and captions, Scripture, the board
   layout, and the whole job against `scripts/standin-video-book-provider.mjs` with an in-memory
-  database — 98 checks.
+  database — 101 checks.
 - `node scripts/probe-video-book.mjs <origin>` drives a real browser against a production build with
   the stand-in: Talk → the board fills by itself → the player card plays → "Add $10" → the book
   finishes → the page plays → Save as MP4 (checked: an H.264 + sound MP4 the browser opens, 1920×1080,

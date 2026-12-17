@@ -51,7 +51,10 @@ export async function bookOrClip(topic: string, message: string): Promise<"book"
 /** Words that are about a book already under way (asked only when it has finished). */
 const ABOUT_THE_BOOK = /\b(?:video ?book|audio ?book|the book|scene|chapter|character|sheet|narrat\w*|voice|music|picture|images?|longer|shorter|redo|again|remake|budget|\$\d|keep going|continue|finish|stop|pause|watch|mp4|captions?)\b/i;
 
-export async function bookTurnKind(opts: { userId: string; sessionId: string | null; message: string; clipAsked: boolean }): Promise<BookTurnKind> {
+/** Words that point at the book itself, not just at a picture or a song in general. */
+const BOOK_REFERENCE = /\b(?:video ?book|audio ?book|the book|this book|scene|chapter|character|sheet|narrat\w*|storyboard|the video)\b/i;
+
+export async function bookTurnKind(opts: { userId: string; sessionId: string | null; message: string; clipAsked: boolean; otherMaker?: boolean }): Promise<BookTurnKind> {
   resumeOnce();
   const ask = videoBookAsk(opts.message);
   if (ask?.sure) return { kind: "start", ask };
@@ -63,8 +66,10 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   const sql = await getSql();
   const row = await bookInSession(sql, opts.userId, opts.sessionId).catch(() => null);
   if (!row) return null;
-  // A clip asked for in so many words stays a clip, even here.
+  // A clip, a picture or a song asked for in so many words stays that, even here — unless the words
+  // point at the book ("make the music in scene 2 darker").
   if (opts.clipAsked && !ABOUT_THE_BOOK.test(opts.message)) return null;
+  if (opts.otherMaker && !BOOK_REFERENCE.test(opts.message)) return null;
   const live = row.status === "running" || row.status === "held";
   if (live || ABOUT_THE_BOOK.test(opts.message)) return { kind: "note", row };
   return null;
