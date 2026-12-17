@@ -62,7 +62,7 @@ import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
-import { displayJobStatus } from "./jobLifecycle";
+import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
@@ -3997,7 +3997,7 @@ export default defineEventHandler(async (event) => {
       ? await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id} AND company_id = ${companyFilter}
@@ -4008,7 +4008,7 @@ export default defineEventHandler(async (event) => {
       : await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id}
@@ -4050,7 +4050,7 @@ export default defineEventHandler(async (event) => {
       const rows = await sql`
         SELECT id, template, title, status, company_id, data, created_at, updated_at,
           (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
            OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
         FROM buzzy_jobs
         WHERE id = ${id} AND user_id = ${user.id}
@@ -5667,6 +5667,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: starter.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: starter.id, playbook: starter.playbook } });
     setResponseStatus(event, 201);
@@ -5722,11 +5731,20 @@ export default defineEventHandler(async (event) => {
                 approved: false,
               })}::jsonb, now())
     `;
+    // QA bug 3: same seeding as the start route — a reload after Repeat must
+    // show the same opener the person saw at creation. The string below is
+    // the single source for both the seed and the response body.
+    const firstQuestion = "Same kind of job as before — what time period is this for, who is it for, and what's changed?";
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId: newId, content: firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId: newId, err });
+    }
     setResponseStatus(event, 201);
     return {
       ok: true,
       job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
-      firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
+      firstQuestion,
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
   }

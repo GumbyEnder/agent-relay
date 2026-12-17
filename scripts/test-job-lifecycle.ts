@@ -7,7 +7,7 @@
  *   2. a finished job is never demoted by a later turn;
  *   3. another owner's job cannot be moved by a guessed id;
  *   4. a start with no turn is 'Abandoned' after the age, and only then;
- *   5. a job with a message or an event is never reaped, however old;
+ *   5. a job with a USER message or an event is never reaped, however old;
  *   6. the reap does not touch `updated_at` (these rows are old, and bumping the
  *      timestamp would sort them to the top of the Library);
  *   7. the boot sweep in scripts/retention.mjs and the app's reap agree;
@@ -15,11 +15,14 @@
  *      dropped with no job and no turn is a filed document, not an abandoned start.
  *   9. a legacy 'Discovering' row is labelled from its own evidence on the way
  *      out ('In progress' with a turn, 'Not started' without), never printed raw.
+ *  10. the seeded first question (QA bug 3) comes back as the first transcript
+ *      row on reload, and does not shield an abandoned start — the reap and the
+ *      has_started evidence key on role = 'user'; BeeZilla talking is not a turn.
  *
  *   npx tsx scripts/test-job-lifecycle.ts
  */
 import { PGlite } from "@electric-sql/pglite";
-import { displayJobStatus, markJobStarted, reapAbandonedJobs } from "../src/lib/buzzy/jobLifecycle";
+import { displayJobStatus, markJobStarted, reapAbandonedJobs, seedFirstQuestion } from "../src/lib/buzzy/jobLifecycle";
 import { sweepAbandonedJobs } from "./retention.mjs";
 import type { Sql } from "../src/lib/db";
 
@@ -54,7 +57,17 @@ async function main() {
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now()
       );
-      CREATE TABLE buzzy_chat_messages (id text PRIMARY KEY, job_id text, role text);
+      -- Shape of migrations/0016 + 0017, only the columns these checks touch.
+      -- id defaults so seedFirstQuestion (which lets the store assign the
+      -- primary key) runs against it verbatim.
+      CREATE TABLE buzzy_chat_messages (
+        id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        user_id text,
+        job_id text,
+        role text,
+        content text,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
       CREATE TABLE buzzy_job_events (id text PRIMARY KEY, job_id text, action text);
       -- Shape of migrations/0022_buzzy_papers.sql, only the columns this test reads.
       CREATE TABLE buzzy_papers (
@@ -150,6 +163,36 @@ async function main() {
     check("with the paper row gone the same job is reaped (the paper row is the only guard)", withoutPaper === 1, String(withoutPaper));
     const paperGone = (await db.query(`SELECT status FROM buzzy_jobs WHERE id = 'old-paper'`)).rows[0] as { status: string };
     check("…and it then reads 'Abandoned'", paperGone.status === "Abandoned", paperGone.status);
+
+    // 10 — QA bug 3: the seeded first question survives a reload, and does
+    // not shield an abandoned start (the reap keys on role = 'user') --------
+    await db.query(`INSERT INTO buzzy_jobs (id, user_id, status, created_at) VALUES ('old-seeded','alice','Not started', now() - interval '15 days')`);
+    const question = "Who is this handover for, and what are they taking over?";
+    check("the seed helper writes the opening assistant row", (await seedFirstQuestion(sql, { userId: "alice", jobId: "old-seeded", content: question })) === true);
+    // (a) the reload fix: the jobId branch of GET /api/buzzy/transcript, run
+    // verbatim, returns the first question as the first row.
+    const transcript = ((await db.query(
+      `SELECT job_id, role, content, created_at FROM buzzy_chat_messages
+        WHERE user_id = 'alice' AND job_id = 'old-seeded'
+        ORDER BY created_at ASC LIMIT 50`,
+    )).rows) as Array<{ job_id: string; role: string; content: string }>;
+    check(
+      "a reload sees the first question as the first transcript row",
+      transcript.length === 1 && transcript[0].role === "assistant" && transcript[0].content === question,
+      JSON.stringify(transcript),
+    );
+    // (b) a seeded job WITH a user turn is never reaped…
+    await db.query(`INSERT INTO buzzy_chat_messages (user_id, job_id, role, content) VALUES ('alice','old-seeded','user','The handover is for the night shift.')`);
+    // …while a seeded job with no turn still is, however old.
+    await db.query(`INSERT INTO buzzy_jobs (id, user_id, status, created_at) VALUES ('young-seeded','alice','Not started', now() - interval '15 days')`);
+    await seedFirstQuestion(sql, { userId: "alice", jobId: "young-seeded", content: "What's the invoice — who's it from and to, the amount, and when was it due?" });
+    const reapedSeeded = await reapAbandonedJobs(sql, 14);
+    check("the reap still takes a seeded start that never got a turn", reapedSeeded === 1, String(reapedSeeded));
+    const seeded = Object.fromEntries(
+      ((await db.query(`SELECT id, status FROM buzzy_jobs WHERE id IN ('old-seeded','young-seeded')`)).rows as Array<{ id: string; status: string }>).map((r) => [r.id, r.status]),
+    );
+    check("…a seeded job WITH a user message is left alone", seeded["old-seeded"] === "Not started", seeded["old-seeded"]);
+    check("…and a seeded job without one is 'Abandoned'", seeded["young-seeded"] === "Abandoned", seeded["young-seeded"]);
   } finally {
     await db.close();
   }
