@@ -1,0 +1,157 @@
+/**
+ * A Talk turn and its video book: starting one, or passing the person's words to the one this
+ * conversation is making. server.ts calls `bookTurnKind` early (so a book is never mistaken for a
+ * short clip and one mode doesn't stop to interview) and `runBookTurn` in the pre-passes, where the
+ * reply's instructions get what happened.
+ *
+ * Owner, 2026-12-16: "Let's say I want a video book or a video on the end of the Roman Republic.
+ * Okay? It would ask, beezilla would ask, hey, this sounds like a big project. I think what you're
+ * looking for is a book that is a video. Or are you looking for like a full movie? A movie is going
+ * to be really expensive, but I can create essentially a series of images which pan and zoom on one
+ * another with good audio. That would be a reasonable stand-in for that."
+ */
+import { getSql } from "@/lib/db";
+import { chatCompletion } from "./llm";
+import { videoBookAsk, dollars, budgetChoices, type BookAsk, type FormatEstimate } from "./videoBook";
+import { videoBookSkillBlock } from "./videoBookSkill";
+import {
+  bookContextBlock, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, startVideoBook, videoBooksConfigured, type BookRow,
+} from "./videoBookJob";
+import type { ChoiceOption } from "./oneMode";
+
+export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
+
+/** A subject, not a scene: "a video on the end of the Roman Republic" reads as minutes of narration. */
+const SUBJECT_WORDS = /\b(?:history|story|stories|life of|lives of|end of|rise|fall|war|wars|empire|republic|revolution|dynasty|book|chapter|bible|gospel|biography|explained|everything about|the age of|civili[sz]ation|ancient|myth|legend|saga|journey)\b/i;
+
+/**
+ * Is a "video on <subject>" a book, or a clip? The model judges (owner, 2026-12-16: "It's got to have
+ * the intelligence built in"), within one wall from the earlier decision (docs/decisions/
+ * a-video-is-a-video.md): a plain "video about squirrels" is footage, so a book needs a subject of
+ * some size — three words or more, or a word like history, war, empire, book — whatever the model says.
+ */
+export async function bookOrClip(topic: string, message: string): Promise<"book" | "clip"> {
+  const sizeable = topic.split(/\s+/).filter(Boolean).length >= 3 || SUBJECT_WORDS.test(topic);
+  if (!sizeable) return "clip";
+  const byWords = SUBJECT_WORDS.test(topic) ? "book" : "clip";
+  try {
+    const a = await chatCompletion([
+      { role: "system", content: "Someone asked for a video. Is it a short clip of a scene or action (answer: clip), or a long narrated video about a subject that needs minutes of narration — history, a book, a story, a big topic (answer: book)? Examples: 'a video of a squirrel running up a tree' → clip; 'a video about my dog surfing' → clip; 'a video on the end of the Roman Republic' → book; 'a video about the life of Abraham Lincoln' → book. Reply with one word: clip or book." },
+      { role: "user", content: message.slice(0, 600) },
+    ], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
+    const w = a.trim().toLowerCase();
+    if (/^book/.test(w)) return "book";
+    if (/^clip/.test(w)) return "clip";
+  } catch {
+    /* the word rule decides */
+  }
+  return byWords;
+}
+
+/** Words that are about a book already under way (asked only when it has finished). */
+const ABOUT_THE_BOOK = /\b(?:video ?book|audio ?book|the book|scene|chapter|character|sheet|narrat\w*|voice|music|picture|images?|longer|shorter|redo|again|remake|budget|\$\d|keep going|continue|finish|stop|pause|watch|mp4|captions?)\b/i;
+
+export async function bookTurnKind(opts: { userId: string; sessionId: string | null; message: string; clipAsked: boolean }): Promise<BookTurnKind> {
+  resumeOnce();
+  const ask = videoBookAsk(opts.message);
+  if (ask?.sure) return { kind: "start", ask };
+  if (ask && !ask.sure) {
+    const said = await bookOrClip(ask.topic, opts.message);
+    if (said === "book") return { kind: "start", ask: { ...ask, sure: true } };
+  }
+  if (!opts.sessionId) return null;
+  const sql = await getSql();
+  const row = await bookInSession(sql, opts.userId, opts.sessionId).catch(() => null);
+  if (!row) return null;
+  // A clip asked for in so many words stays a clip, even here.
+  if (opts.clipAsked && !ABOUT_THE_BOOK.test(opts.message)) return null;
+  const live = row.status === "running" || row.status === "held";
+  if (live || ABOUT_THE_BOOK.test(opts.message)) return { kind: "note", row };
+  return null;
+}
+
+export interface BookTurnResult {
+  /** Added to the reply's instructions. */
+  note: string;
+  videoBook?: { id: string; title: string; status: string; started: boolean };
+  refusal?: { code: string; error: string };
+  /** Budget answers to tap under the reply. */
+  choice?: { kind: "question"; options: ChoiceOption[]; note?: string };
+}
+
+function estimatesLine(estimates: FormatEstimate[], minutes: number): string {
+  return estimates.map((e) => `${e.label} (${e.what}): about ${dollars(e.dollars)} for ${minutes} minutes`).join("; ");
+}
+
+export async function runBookTurn(opts: {
+  userId: string;
+  sessionId: string | null;
+  message: string;
+  turn: BookTurnKind;
+  lockdown: boolean;
+  onFlow?: (step: { kind: "skill"; id: string; title: string; parent: string; state: "running" | "done" | "failed"; detail?: string }) => void;
+}): Promise<BookTurnResult | null> {
+  const t = opts.turn;
+  if (!t) return null;
+  const skill = videoBookSkillBlock(true);
+  if (t.kind === "start") {
+    if (opts.lockdown) {
+      return {
+        note: "\n\nThe person asked for a video book, but they chose Lockdown, so nothing leaves BeeZilla and no pictures, voices or music can be made. Say it is off in Lockdown and that the privacy control on the Talk bar switches it back. Do not describe a book.",
+        refusal: { code: "lockdown", error: "Video books are off in Lockdown" },
+      };
+    }
+    if (!videoBooksConfigured() || !opts.sessionId) {
+      return {
+        note: "\n\nThe person asked for a video book, but the picture and voice makers are not switched on in this deployment, so none can be made. Say exactly that in one sentence; do not describe a book or offer something else in its place.",
+        refusal: { code: "not_configured", error: "Video books aren't switched on here yet." },
+      };
+    }
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "running", detail: "starting your video book — the storyboard goes up here" });
+    const brief = await quickBrief(opts.message);
+    const started = await startVideoBook({ userId: opts.userId, sessionId: opts.sessionId, words: opts.message, ask: t.ask, brief });
+    const chosen = started.estimates.find((e) => e.format === started.format)!;
+    const chosenCost = chosen.dollars;
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${started.minutes} min — the storyboard is going up on the Idea Board` });
+    const questions = brief.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
+    const money = started.budget != null
+      ? `Their budget, in their own words: ${dollars(started.budget)} — the book is sized to fit it (${started.minutes} minutes); it stops at that amount.`
+      : `They haven't said a budget. The starter ${dollars(started.starter)} covers the character sheets and the first scene so they have something to watch; after that it waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`;
+    const note = [
+      skill,
+      "",
+      `A VIDEO BOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own from here; the storyboard (pillars, character sheets, Scene 1, Scene 2 …, joined with lines) is going up on their Idea Board, and the first scene will be ready to watch in a few minutes on the board's player card and at /buzzy/video-book?id=${started.id}.`,
+      `Chosen: ${chosen.label}, about ${started.minutes} minutes${started.pictures ? "" : " (pictures aren't part of their plan, so it's an audiobook — voices and music)"}.`,
+      `What each way would cost (BeeZilla's own estimate at today's prices): ${estimatesLine(started.estimates, started.minutes)}.`,
+      started.canMove ? "" : "Moving video inside a book (the full movie, or moving moments) isn't switched on yet: mention the movie's cost so they know, recommend the video book, and say plainly the movie can't be made here yet if they ask for it.",
+      money,
+      questions ? `Ask these (at most four), each with the guess you're going with, and say you're going ahead anyway:\n${questions}` : "",
+      "Write the reply as section 2 of the video-book skill says: short, warm, plain; never claim anything is made yet.",
+    ].filter(Boolean).join("\n");
+    let choice: BookTurnResult["choice"];
+    if (started.budget == null) {
+      const amounts = budgetChoices(chosenCost, started.suggested);
+      choice = {
+        kind: "question",
+        options: amounts.map((a) => ({ label: dollars(a), send: `Spend up to ${dollars(a)} on the video book.`, value: "amount" as const, suggested: a === started.suggested || undefined })),
+        note: "I'm making the sheets and the first scene meanwhile.",
+      };
+      if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
+    }
+    return { note, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice };
+  }
+  // A note for the book this conversation is making.
+  const sql = await getSql();
+  const applied = await noteFromPerson(sql, t.row, opts.message);
+  const row = (await getBook(sql, t.row.id)) ?? t.row;
+  const what = [
+    applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words); the rest is being made up to that amount.` : "",
+    applied.stopped ? "They asked to stop: the book is stopped. Say so; it continues when they say keep going." : "",
+    applied.resumed ? "The book is going again." : "",
+    applied.queued ? "Their words were passed to the book; it folds them in at its next step (a change to a character remakes the pictures with that character in them)." : "",
+  ].filter(Boolean).join(" ");
+  return {
+    note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}`,
+    videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
+  };
+}
