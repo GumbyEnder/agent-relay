@@ -260,8 +260,10 @@ export function clampMinutes(m: unknown): number {
  * rest be made, and it is a hard ceiling.
  */
 export function starterBudget(env: Record<string, string | undefined> = process.env): number {
-  const n = Number(env.BZ_VB_STARTER_BUDGET);
-  return Number.isFinite(n) && n > 0 && n <= 50 ? n : 3;
+  // 0 turns the starter off: nothing is made until the person says an amount.
+  const raw = env.BZ_VB_STARTER_BUDGET;
+  const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 3;
 }
 
 export interface SpendLine { pictures: number; looks: number; voiceSeconds: number; musicSeconds: number; clipSeconds: number; searches: number; planningCalls: number }

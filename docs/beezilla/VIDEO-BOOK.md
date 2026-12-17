@@ -101,7 +101,7 @@ book says so. Copyrighted books are never read out.
 | `BZ_VB_PRICE_CLIP_SECOND` | 0.05 | one second of moving video (Veo 3.1 Lite with sound) |
 | `BZ_VB_PRICE_SEARCH` | 0.005 | one web search |
 | `BZ_VB_PRICE_PLANNING_MINUTE` | 0.02 | writing and planning, per finished minute |
-| `BZ_VB_STARTER_BUDGET` | 3 | what may be spent before the person says a budget |
+| `BZ_VB_STARTER_BUDGET` | 3 | what may be spent before the person says a budget; 0 makes nothing until they do |
 | `BZ_VB_MAX_SEARCHES` | 1000 | the deep research round's ceiling (a fifth of the budget left decides, up to this) |
 
 A 10-minute video book is about 92 pictures and costs about $15; the full movie about $45.
@@ -135,7 +135,7 @@ lessons repo. What it changed:
 - `npx tsx scripts/test-video-book.ts` (in `test:video`): words, prices and formats, money, shots,
   300 camera moves (none bounces, no face cut), voices, timeline and captions, Scripture, the board
   layout, and the whole job against `scripts/standin-video-book-provider.mjs` with an in-memory
-  database — 101 checks.
+  database — 102 checks.
 - `node scripts/probe-video-book.mjs <origin>` drives a real browser against a production build with
   the stand-in: Talk → the board fills by itself → the player card plays → "Add $10" → the book
   finishes → the page plays → Save as MP4 (checked: an H.264 + sound MP4 the browser opens, 1920×1080,

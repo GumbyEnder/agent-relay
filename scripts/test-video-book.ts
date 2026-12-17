@@ -150,6 +150,8 @@ console.log("the money:");
   const s = VB.emptySpend();
   const v0 = VB.budgetView(null, s, prices, { BZ_VB_STARTER_BUDGET: "3" });
   ok("no budget: the starter $3 is the ceiling, and it isn't theirs", v0.ceiling === 3 && !v0.theirs && !v0.held, v0);
+  const off = VB.budgetView(null, VB.emptySpend(), prices, { BZ_VB_STARTER_BUDGET: "0" });
+  ok("a deployment can turn the starter off (0): held before anything is made", off.ceiling === 0 && off.held && !VB.canSpend(off, prices.planningPerMinute / 2), off);
   s.pictures = 25;
   const v1 = VB.budgetView(null, s, prices, { BZ_VB_STARTER_BUDGET: "3" });
   ok("25 pictures later the starter is used up: held", v1.held && !VB.canSpend(v1, prices.picture), v1);

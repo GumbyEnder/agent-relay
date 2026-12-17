@@ -121,7 +121,9 @@ export async function runBookTurn(opts: {
     const questions = brief.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
     const money = started.budget != null
       ? `Their budget, in their own words: ${dollars(started.budget)} — the book is sized to fit it (${started.minutes} minutes); it stops at that amount.`
-      : `They haven't said a budget. The starter ${dollars(started.starter)} covers the character sheets and the first scene so they have something to watch; after that it waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`;
+      : started.starter > 0
+        ? `They haven't said a budget. The starter ${dollars(started.starter)} covers the character sheets and the first scene so they have something to watch; after that it waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`
+        : `They haven't said a budget, and this deployment makes nothing before one: the plan waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`;
     const note = [
       skill,
       "",
@@ -139,7 +141,7 @@ export async function runBookTurn(opts: {
       choice = {
         kind: "question",
         options: amounts.map((a) => ({ label: dollars(a), send: `Spend up to ${dollars(a)} on the video book.`, value: "amount" as const, suggested: a === started.suggested || undefined })),
-        note: "I'm making the sheets and the first scene meanwhile.",
+        note: started.starter > 0 ? "I'm making the sheets and the first scene meanwhile." : "Nothing is made until you pick an amount.",
       };
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }

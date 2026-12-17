@@ -13,8 +13,9 @@
     the browser can't encode AAC) and the captions (WebVTT, a separate track, never burned in: the owner's
     rule). Without ?id it lists the person's video books.
 
-    Square corners everywhere and one accent colour (the owner's design rules); closing is only by an X
-    or Esc. Everything a book says is put in with textContent.
+    Square corners come from the shared shapes.css (the one place that rule lives, #797), linked below like
+    every other page; one accent colour; closing is only by an X or Esc. Everything a book says is put
+    in with textContent.
   -->
   <style>
     :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
@@ -48,6 +49,8 @@
     ul.books a { color: #fff; font-weight: 650; text-decoration: none; }
     ul.books a:hover { color: var(--bz-yellow); }
   </style>
+<link rel="stylesheet" href="/buzzy/shapes.css" />
+<script src="/buzzy/shapes.js" defer></script>
 </head>
 <body>
   <header>
