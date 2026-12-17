@@ -3668,6 +3668,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             ? window.BeeZillaCodeMonkey.cardHtml(m.codeProject)
             : '<a class="bz-what" href="#code=' + encodeURIComponent(m.codeProject.jobId) + '">Open Code Monkey\'s workshop</a>';
         }
+        // A video book: it is made on its own, drawn on the Idea Board as it goes, and played here.
+        if (m.videoBook && m.videoBook.id) {
+          var vbId = encodeURIComponent(String(m.videoBook.id));
+          bubble += '<div class="bz-what bz-live bz-videobook">' +
+            '<a href="/buzzy/video-book?id=' + vbId + '" target="_blank" rel="noopener">Watch “' +
+            String(m.videoBook.title || "your video book").replace(/&/g, "&amp;").replace(/</g, "&lt;") + '”</a>' +
+            ' · the storyboard is on your Idea Board' + (m.videoBook.started ? ' · the first scene is on its way' : '') + '</div>';
+        }
         if (m.timings) bubble += renderWhatHappened(m);
         // CR-48: a reply that read their scheduled jobs opens the Planner.
         if (m.planner) bubble += '<a class="bz-what" href="/buzzy/planner">Open your Planner</a>';
@@ -8527,6 +8535,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           artifacts: data.artifacts || null,
           // A coding project Code Monkey started this turn (code-monkey.js opens it).
           codeProject: data.codeProject || null,
+          // A video book this turn started or spoke about (videoBookTurn.ts): its card opens the player.
+          videoBook: data.videoBook || null,
           timings: data.timings || null,
           tools: data.tools || null,
           // What the bots said to each other on the way to this reply (agentTalk.ts).
@@ -9562,6 +9572,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/page-share.js"></script>
 <script src="/buzzy/waveform.js"></script>
 <script src="/buzzy/orchestration.js"></script>
+<script src="/buzzy/videobook-motion.js"></script>
+<script src="/buzzy/videobook.js"></script>
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>

@@ -41,9 +41,9 @@ export default defineEventHandler(async (event) => {
     return json(401, { ok: false, code: "invalid_token", error: "this music token is not valid" });
   }
 
-  let body: { prompt?: string; seconds?: number } = {};
+  let body: { prompt?: string; seconds?: number; instrumental?: boolean } = {};
   try {
-    body = (await event.req.json()) as { prompt?: string; seconds?: number };
+    body = (await event.req.json()) as { prompt?: string; seconds?: number; instrumental?: boolean };
   } catch {
     return json(400, { ok: false, code: "bad_json", error: "send { prompt, seconds }" });
   }
@@ -54,7 +54,8 @@ export default defineEventHandler(async (event) => {
   const started = Date.now();
   // A token must not be a way around the plan: the same quota check the web UI
   // enforces runs here, keyed to the account the token was minted for.
-  const made = await gatedMusic(String(verified.claims?.sub ?? ""), prompt, seconds * 1000);
+  // A video book's score asks for no voice at all (the desktop app's books come through here).
+  const made = await gatedMusic(String(verified.claims?.sub ?? ""), prompt, seconds * 1000, { instrumental: body.instrumental === true });
   if (!made.ok || !made.bytes) {
     // 402 is the provider telling us the plan is wrong; plan_required is US saying it.
     // Both must read as "pay", never as "server broke".

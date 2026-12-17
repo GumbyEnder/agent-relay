@@ -468,7 +468,7 @@
   // What a card is, from whatever the source called it.
   function kindOf(c) {
     var k = String(c.kind || "").toLowerCase();
-    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames") return k;
+    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "videobook") return k;
     if (k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "chat") return k;
     if (FLOW[k]) return k;
     var name = String(c.title || c.url || "").toLowerCase();
@@ -711,7 +711,7 @@
     agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Conversation", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
     area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
-    ask: "Chat", frames: "Animation",
+    ask: "Chat", frames: "Animation", videobook: "Video book",
   };
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
@@ -3652,6 +3652,7 @@
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
       if (kindOf(c) === "ask") { fillAsk(n, c); return; }
       if (kindOf(c) === "frames") { fillFrames(n, c); return; }
+      if (kindOf(c) === "videobook") { fillVideoBook(n, c); return; }
       // Was a chat, an animation or a drawing (turned into a step or a note): none of their own bits stay.
       if (n.hasAttribute("data-bz-resize")) { n.removeAttribute("data-bz-resize"); n.style.height = ""; }
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
@@ -5859,6 +5860,142 @@
         "Draw or upload the Before and the After. The + between them adds a step in the middle.", 6000);
       return c;
     }
+    // ── A video book's player (kind "videobook", videoBookJob.ts) ──────────────────
+    // Owner, 2026-12-16: "Show the storyboard on the actual whiteboard, step by step as you build
+    // it." The book is made on the server; its storyboard cards are saved into this board as they
+    // are made, and this card plays what is made so far (videobook.js). While the book is being made,
+    // the card asks how it stands every few seconds and, when the server has drawn more on the board,
+    // takes the board in (the same merge as two computers: nothing the person did is lost) and keeps
+    // the newest card in sight unless they are steering the board themselves.
+    var vbPlayers = {};          // card id → { el, ctl, book }
+    var vbSeen = null;           // the book cards already on the board (to notice new ones)
+    var vbTimer = 0;
+    function vbStatusText(c, b) {
+      if (!b) return c.body || "Making your video book…";
+      return b.line || c.body || "";
+    }
+    function fillVideoBook(n, c) {
+      n.textContent = "";
+      n.className = "wb-card wb-k-videobook wb-r-output" + (selected[c.id] ? " wb-on" : "");
+      n.style.width = Math.round(clamp(Number(c.w) || 520, 360, 960)) + "px";
+      var top = el("div", "wb-ctop");
+      top.appendChild(icon("video", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", "Video book"));
+      var book = String(c.book || "");
+      var hold = vbPlayers[c.id];
+      var making = hold && hold.summary ? (hold.summary.status === "running") : true;
+      if (making) top.appendChild(el("span", "wb-badge wb-badge-run", "Making it"));
+      else if (hold && hold.summary && hold.summary.status === "done") top.appendChild(el("span", "wb-badge", "Finished"));
+      n.appendChild(top);
+      n.appendChild(el("span", "wb-name", c.title || "Video book"));
+      if (!hold || hold.book !== book) {
+        if (hold && hold.ctl && hold.ctl.destroy) { try { hold.ctl.destroy(); } catch (_) { /* gone already */ } }
+        var box = el("div", "wb-vb-player");
+        hold = vbPlayers[c.id] = { el: box, ctl: null, book: book, summary: null };
+        if (book && window.BeeZillaVideoBook) {
+          try { hold.ctl = window.BeeZillaVideoBook.mount(box, { id: book, compact: true }); } catch (_) { box.appendChild(el("p", "wb-vb-note", "The player couldn't start here.")); }
+        } else {
+          box.appendChild(el("p", "wb-vb-note", "The player appears when the first scene is made."));
+        }
+        // Inside the player the pointer plays and scrubs; the board moves only from the card's edges.
+        box.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        box.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      }
+      n.appendChild(hold.el);
+      var status = el("p", "wb-vb-status", vbStatusText(c, hold.summary));
+      status.setAttribute("aria-live", "polite");
+      n.appendChild(status);
+      var acts = el("div", "wb-vb-acts");
+      var open = el("a", "wb-open", "Open the player");
+      open.href = "/buzzy/video-book?id=" + encodeURIComponent(book);
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      acts.appendChild(open);
+      var b = hold.summary;
+      function act(label, title, body) {
+        var x = el("button", "wb-open", label);
+        x.type = "button";
+        x.title = title;
+        x.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        x.addEventListener("click", function (e) {
+          e.stopPropagation();
+          x.disabled = true;
+          request("POST", "/api/buzzy/video-books/" + encodeURIComponent(book), body).then(function (res) {
+            var j = res.json || {};
+            if (j.book) hold.summary = j.book;   // how it stands lives in the summary, never on the card
+            fillVideoBook(n, c);
+            vbKick();
+          }).catch(function () { x.disabled = false; });
+        });
+        acts.appendChild(x);
+      }
+      if (b && (b.status === "running")) act("Stop", "Stop making the book (what is made stays)", { action: "stop" });
+      if (b && (b.status === "stopped" || b.status === "failed" || (b.status === "held" && b.heldFor !== "budget"))) act("Keep going", "Carry on making the book", { action: "keep-going" });
+      if (b && b.status === "held" && b.heldFor === "budget") {
+        var more = Math.max(2, Math.ceil(Number(b.rest) || 5));
+        act("Add $" + more + " more", "Raise this book's budget by $" + more + " so the rest is made", { action: "add", dollars: more });
+      }
+      n.appendChild(acts);
+      n.setAttribute("aria-label", "Video book: " + (c.title || ""));
+    }
+    function vbCards() { return state.cards.filter(function (c) { return kindOf(c) === "videobook" && c.book; }); }
+    function vbKick() {
+      clearTimeout(vbTimer);
+      vbTimer = setTimeout(vbWatch, 300);
+    }
+    function vbWatch() {
+      vbTimer = 0;
+      if (gone) return;
+      var list = vbCards();
+      if (!list.length) return;
+      var asks = list.map(function (c) {
+        return request("GET", "/api/buzzy/video-books/" + encodeURIComponent(c.book)).then(function (res) {
+          var j = res.json || {};
+          if (res.status !== 200 || !j.book) return null;
+          var hold = vbPlayers[c.id];
+          var was = hold && hold.summary;
+          if (hold) hold.summary = j.book;
+          var n = nodes[c.id];
+          var line = n && n.querySelector(".wb-vb-status");
+          if (line) line.textContent = vbStatusText(c, j.book);
+          // A scene finished (or the book did): the player takes in what is new.
+          if (hold && hold.ctl && hold.ctl.refresh && (!was || was.scenesDone !== j.book.scenesDone || was.status !== j.book.status)) {
+            window.BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(c.book) + "/timeline").then(function (t) { hold.ctl.refresh(t); }).catch(function () {});
+          }
+          if (n && (!was || was.status !== j.book.status || was.heldFor !== j.book.heldFor)) fillVideoBook(n, c);
+          return j.book;
+        }).catch(function () { return null; });
+      });
+      Promise.all(asks).then(function (books) {
+        if (gone) return;
+        var newer = books.some(function (b) { return b && b.boardRev != null && state.sync && state.sync.rev != null && b.boardRev > state.sync.rev; });
+        var first = books.some(function (b) { return b && b.boardRev != null && state.sync && state.sync.rev == null; });
+        var busyNow = pointerBusy || !!editor;
+        var pulled = (newer || first) && !busyNow ? pull(eng) : Promise.resolve();
+        return Promise.resolve(pulled).then(function () {
+          vbFollow();
+          var working = books.some(function (b) { return b && (b.status === "running" || (b.status === "held" && b.heldFor !== "budget")); });
+          vbTimer = setTimeout(vbWatch, working ? 3500 : 30000);
+        });
+      });
+    }
+    // New storyboard cards from the server: keep the newest one in sight — never while they steer,
+    // and never within a few seconds of them touching the board (a press on Play must not be chased
+    // away by the view gliding to a new picture).
+    var vbTouchedAt = 0;
+    root.addEventListener("pointerdown", function () { vbTouchedAt = Date.now(); }, true);
+    function vbFollow() {
+      var now = {};
+      state.cards.forEach(function (c) { if (/^vb[A-Za-z0-9]{1,8}-/.test(String(c.id))) now[c.id] = c; });
+      if (vbSeen && Date.now() - vbTouchedAt > 8000) {
+        var fresh = Object.keys(now).filter(function (id) { return !vbSeen[id] && now[id].kind !== "area"; });
+        if (fresh.length) reveal(now[fresh[fresh.length - 1]], true);
+      }
+      vbSeen = now;
+    }
+    vbKick();
+
     function fillFrames(n, c) {
       var fr = framesOf(c);
       var job = frameJob[c.id];
@@ -9808,6 +9945,8 @@
         window.removeEventListener("pagehide", leaving);
         window.removeEventListener("pointerup", pointerDone, true);
         window.removeEventListener("pointercancel", pointerDone, true);
+        clearTimeout(vbTimer);
+        Object.keys(vbPlayers).forEach(function (id) { var h = vbPlayers[id]; if (h && h.ctl && h.ctl.destroy) { try { h.ctl.destroy(); } catch (_) { /* gone already */ } } });
         stopBuild();   // folded away mid-build: what is up is saved now, nothing more arrives
         stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
         writeNow();
