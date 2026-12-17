@@ -857,11 +857,16 @@ async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: 
   } catch (e) {
     const status = (e as { status?: unknown } | null)?.status;
     const rejected = typeof status === "number" && status >= 400 && status <= 599;
-    if (!providerAnswered && (rejected || transportKind(e) != null)) row.data.spend.planningCalls--;
-    await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan" });
+    const givenBack = !providerAnswered && (rejected || transportKind(e) != null);
+    if (givenBack) row.data.spend.planningCalls--;
+    // QA bug G (room 17139): the ledger records what the meter kept for this attempt: 0 when the
+    // reservation was given back, the call's price when the provider answered and it still counts.
+    await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan", costUsd: givenBack ? 0 : planningCallCost(priceTable()) });
     throw providerHold("writing");
   }
-  await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok" });
+  // The meter counted this planning call at planningPerMinute / 2 (spentDollars) before it ran;
+  // the ledger records exactly that amount, whatever the price table's source.
+  await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok", costUsd: planningCallCost(priceTable()) });
   return firstJson(text);
 }
 
@@ -1088,12 +1093,17 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   for (const q of queries) {
     if (!canSpend(budgetOf(row), prices.search + prices.planningPerMinute)) break;   // keep enough for the notes call
     const r = await webSearch(q, { count: 5 });
-    if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
+    const counted = r.ok || !/not configured/.test(r.error ?? "");
+    if (counted) d.spend.searches++;
     if (!r.ok) {
+      // QA bug G (room 17139): the ledger records what the meter counted for this search.
+      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "search", costUsd: counted ? prices.search : 0 });
       if (/not configured/.test(r.error ?? "")) break;
       continue;
     }
     ran++;
+    // The meter counts each search at the table's search price; the ledger gets it.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "search", costUsd: prices.search });
     const lines = r.results.map((h) => `${h.title}: ${h.snippet} (${h.url})`);
     if (refresh && TECHNIQUE_QUERIES().includes(q)) techniqueHits.push(...lines);
     else snippets.push(...lines);
@@ -1151,7 +1161,11 @@ async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise
   if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
   if (!canResearch(prices.search)) return;
   const probe = await search(`${d.brief.title} history`, { count: 1 });
-  if (probe.ok || !/not configured/.test(probe.error ?? "")) d.spend.searches++;
+  if (probe.ok || !/not configured/.test(probe.error ?? "")) {
+    d.spend.searches++;
+    // QA bug G (room 17139): the probe is a counted search, so the ledger gets its price.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: probe.ok ? "ok" : "failed", code: "search", costUsd: prices.search });
+  }
   if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
   const queries: string[] = [];
   const maxQueries = fixed ? want - 1 : want; // The successful or rejected probe counts toward the fixed-book cap.
@@ -1172,7 +1186,10 @@ async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise
     if (batchSize < 1 || !canResearch(prices.search * batchSize + (fixed ? planningCallCost(prices) : prices.planningPerMinute))) break;
     const batch = await Promise.all(queries.slice(i, i + batchSize).map((q) => search(q, { count: 3 })));
     for (const r of batch) {
-      if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
+      const counted = r.ok || !/not configured/.test(r.error ?? "");
+      if (counted) d.spend.searches++;
+      // QA bug G (room 17139): the ledger gets exactly what the meter counted for this search.
+      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: r.ok ? "ok" : "failed", code: "search", costUsd: counted ? prices.search : 0 });
       if (!r.ok) continue;
       ran++;
       for (const h of r.results.slice(0, 2)) { snippets.push(`${h.title}: ${h.snippet} (${h.url})`); sources.push(h.url); }
@@ -1252,7 +1269,7 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
   }
   const verdict = await checkQuota({ userId: row.user_id, scope: "image", units: 1 });
   if (!verdict.ok) {
-    await recordUsage({ userId: row.user_id, scope: "image", units: 0, ms: 0, status: "refused", code: verdict.code ?? "quota", model: imageModel() });
+    await recordUsage({ userId: row.user_id, scope: "image", units: 0, ms: 0, status: "refused", code: verdict.code ?? "quota", model: imageModel(), costUsd: 0 });
     if (verdict.code === "plan_required") throw new Hold("quota", 0, "Pictures aren't part of this plan, so the book can only be an audiobook here.");
     throw new Hold("quota", 45 * 60_000, `Today's pictures are used up (${verdict.used ?? "?"} of ${verdict.limit ?? "?"}); I'll carry on when the limit resets.`);
   }
@@ -1261,12 +1278,15 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     row.data.spend.pictures++;
     const started = Date.now();
     const made = await generateImage(prompt, { referenceImages: refs, aspect: "16:9", size: "2K" });
-    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel() });
+    // A rejected request is not part of the budget; an accepted but unusable result is.
+    const givenBack = !made.ok && ["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "");
+    // QA bug G (room 17139): the ledger records the picture at the meter's own price whenever the
+    // meter keeps it (made, or accepted but unusable), and at 0 when the reservation is given back.
+    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(), costUsd: givenBack ? 0 : prices.picture });
     if (made.ok && made.bytes) {
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
-    // A rejected request is not part of the budget; an accepted but unusable result is.
-    if (["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "")) row.data.spend.pictures--;
+    if (givenBack) row.data.spend.pictures--;
     row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
     if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
       throw new FailedPictureAttempt(made.code === "response_error" ? made.error
@@ -1310,6 +1330,9 @@ async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, 
     /* The camera falls back to the upper middle. */
   } finally {
     if (!providerAnswered) row.data.spend.looks--;
+    // QA bug G (room 17139): the ledger gets what the meter kept for this look: the table's
+    // price when the provider answered, 0 when the reservation was given back.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: providerAnswered ? "ok" : "failed", code: "look", costUsd: providerAnswered ? prices.look : 0 });
   }
   return null;
 }
@@ -1400,7 +1423,12 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
           bytes += audio.length;
           got.push(audio);
         } },
-      ).finally(() => { row.data.spend.voiceSeconds += bytes / 48_000; });
+      ).finally(async () => {
+        const seconds = bytes / 48_000;
+        row.data.spend.voiceSeconds += seconds;
+        // QA bug G (room 17139): the ledger records exactly what the meter counted for this take.
+        await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: bytes > 0 ? "ok" : "failed", code: "voice", costUsd: (seconds / 60) * prices.voicePerMinute });
+      });
       if (cap.signal.aborted) throw cap.signal.reason;
       said = r.transcript || r.text;
       // Every word spoken, nothing left out: a take that drops more than an eighth of the words is made again.
@@ -1692,6 +1720,9 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
     if (made.uncharged) d.spend.musicSeconds -= seconds;
+    // QA bug G (room 17139): the ledger records what the meter kept for this attempt: 0 when the
+    // reservation was given back, the music's price when the provider charged for an unusable result.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: made.uncharged ? 0 : (seconds / 60) * prices.musicPerMinute });
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
     else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
       log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
@@ -1700,6 +1731,8 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   }
   const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - music.mp3`, made.contentType ?? "audio/mpeg");
   sc.music = { ...kept, seconds, prompt: `${sc.emotion}; ${d.pillars.music}`.slice(0, 200) };
+  // The meter counted these seconds at musicPerMinute before the call; the ledger records exactly that.
+  await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "music", costUsd: (seconds / 60) * prices.musicPerMinute });
 }
 
 // ── The person's changes ──────────────────────────────────────────────────────────────────────

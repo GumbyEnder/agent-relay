@@ -113,6 +113,7 @@ process.env.BZ_CHAT_MODELS = JSON.stringify([
 
 const { recordModelCall, withUsageTurn, currentUsageTurn, myUsageHistory, myUsageCsv } =
   await import("../src/lib/buzzy/usageLedger");
+const { recordUsage } = await import("../src/lib/buzzy/entitlements");
 const llm = await import("../src/lib/buzzy/llm");
 const server = await import("../src/lib/buzzy/server");
 const portability = await import("../src/lib/buzzy/portability");
@@ -278,6 +279,29 @@ check(cap[0]!.scope === "music" && cap[0]!.units === 3, "with its scope and unit
 check(cap[0]!.prompt_tokens === null || cap[0]!.prompt_tokens === undefined, "a capability use has no tokens to claim");
 check(historyA.totals.capability_uses === 1, "counted separately in the totals");
 check(historyA.totals.model_calls >= 5, "the model calls are counted too (" + historyA.totals.model_calls + ")");
+
+// 8b. QA bug G (room 17139): bz_usage carries the price the meter counted (0099),
+// and the capability half of the union reads it instead of hard-coding NULL.
+await recordUsage({ userId: "u_a", scope: "videobook", units: 0, ms: 0, status: "ok", code: "voice", costUsd: 0.015 });
+await recordUsage({ userId: "u_a", scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: 0 });
+await recordUsage({ userId: "u_a", scope: "inference", units: 1, ms: 0, status: "ok" });
+const historyB = await myUsageHistory(sql, "u_a");
+const capB = historyB.entries.filter((e) => e.kind === "capability_use");
+check(capB.length === 4, "the priced and unpriced uses are all in the history");
+const pricedB = capB.filter((e) => e.scope === "videobook" && e.cost_usd !== null);
+check(pricedB.length === 2, "the video-book pieces show what they cost");
+check(pricedB.some((e) => Math.abs((e.cost_usd ?? -1) - 0.015) < 1e-12 && e.units === 0), "…a priced piece carries its cost and stays units 0");
+check(pricedB.some((e) => e.cost_usd === 0 && e.status === "error"), "…a failed attempt is a row at 0, visible and never free");
+const unpricedB = capB.find((e) => e.scope === "inference" && e.units === 1 && e.status === "ok");
+check(unpricedB?.cost_usd === null, "a use written without a price reads NULL — unknown, never assumed free");
+check(historyB.totals.cost_usd !== null && historyA.totals.cost_usd !== null &&
+  Math.abs((historyB.totals.cost_usd - historyA.totals.cost_usd) - 0.015) < 1e-9,
+  "the day totals moved by exactly the one priced row");
+let negativeRefused = false;
+try {
+  await sql.query("INSERT INTO bz_usage (user_id, scope, units, ms, status, cost_usd) VALUES ($1, $2, $3, $4, $5, $6)", ["u_a", "videobook", 0, 0, "ok", -1]);
+} catch { negativeRefused = true; }
+check(negativeRefused, "a negative price is refused by the column's CHECK");
 
 // ── 9. the endpoint: the caller's own rows, and nobody else's ───────────────
 console.log("\n/api/buzzy/usage");
