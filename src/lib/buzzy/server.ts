@@ -235,6 +235,7 @@ import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
+import { separateBookProgress } from "./videoBookGuard";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
@@ -5656,6 +5657,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         : `I tried to make that audio and the provider refused: ${musicRefusal.error}. That is the real reason — not a missing capability.`
       : "I can make music here. Ask for a track and I will generate the audio and attach it to my reply.";
   }
+  const bookProgress = separateBookProgress(finalReply, bookOwnsTurn ? bookResult?.mediaProgress : undefined);
+  finalReply = bookProgress.check;
   // The same lie, one medium over: "I have created an image and attached it below"
   // with no image in the envelope (claimsImage, artReply.ts). When the turn delivered
   // a document, the sentence is about the document's content ("a banner with your
@@ -5754,6 +5757,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       finalReply = kept || deliveryDisclaimer(reason);
     }
   }
+  finalReply = bookProgress.restore(finalReply);
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
   // of them rewrote it, say the one sentence that is true instead.

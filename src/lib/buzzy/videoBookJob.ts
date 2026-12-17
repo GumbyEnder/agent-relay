@@ -46,6 +46,7 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
+import { compactExactScenes } from "./videoBookExactPlan";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
   NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
@@ -738,7 +739,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     earlierCast.length ? `Characters from their earlier video books (reuse when the same character appears):\n${earlierCast.join("\n")}` : "",
     earlierWorlds.length ? `Their earlier video books looked and sounded like this (keep a series consistent unless this one is different):\n${earlierWorlds.join("\n")}` : "",
     site ? `Their website ${site.host} is dressed in these colours: ${site.colours.join(", ")}. Let the whole book absorb that feel (palette, light, title colours).` : "",
-    source ? `The existing text to read word for word (${source.edition}). Split ALL of it into scenes in order; each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
+    source ? `The existing text to read word for word (${source.edition}). Group ALL of it into substantial scenes in order (roughly 85 words each, usually at least 60 words); each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
     notes ? `What's current in how people make these (keep to it):\n${notes}` : "",
   ].filter(Boolean).join("\n\n");
   const j = await think(row, PLAN_SYSTEM, user, 12_000);
@@ -749,7 +750,10 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   // The format and length were settled with the person's money in mind; the plan keeps them.
   plan.brief.format = d.brief.format;
   plan.brief.idea = d.brief.idea;
-  if (source) plan.brief.source = d.brief.source;
+  if (source) {
+    plan.brief.source = d.brief.source;
+    plan.scenes = compactExactScenes(source.text, plan.scenes);
+  }
   plan.brief.minutes = d.brief.minutes;
   const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, plan.narratorVoice ? { ...preferred, [NARRATOR]: plan.narratorVoice } : preferred);
   if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);

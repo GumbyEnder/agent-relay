@@ -19,6 +19,8 @@ import {
 } from "./videoBookJob";
 import type { ChoiceOption } from "./oneMode";
 
+import type { BookMediaProgress } from "./videoBookGuard";
+
 export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
 
 /** A subject, not a scene: "a video on the end of the Roman Republic" reads as minutes of narration. */
@@ -130,6 +132,7 @@ export interface BookTurnResult {
   note: string;
   videoBook?: { id: string; title: string; status: string; started: boolean };
   refusal?: { code: string; error: string };
+  mediaProgress?: BookMediaProgress;
   /** Budget answers to tap under the reply. */
   choice?: { kind: "question"; options: ChoiceOption[]; note?: string };
 }
@@ -210,5 +213,9 @@ export async function runBookTurn(opts: {
   return {
     note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}`,
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
+    mediaProgress: row.status === "running" ? {
+      pictures: row.data.brief.format !== "audiobook",
+      pendingScenes: row.data.scenes.filter((scene) => scene.state !== "done").map((scene) => scene.n),
+    } : undefined,
   };
 }
