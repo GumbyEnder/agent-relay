@@ -117,7 +117,36 @@ async function run(base, closed) {
         input: Math.round(message.width), header: Math.round(head.width), visible, overlap,
         ...(overlap ? { bounds: buttons.map(r => [r.x, r.y, r.width, r.height].map(Math.round)) } : {}),
         below: buttons.every(r => r.top >= bar.bottom - 1),
-        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 40,
+        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 44,
+        // "Fold away" stays on one line: a wrapped label grows the button past
+        // the 44px touch target (review 17019/17023). A Range's client rects
+        // are one per line fragment, so 1 rect == one rendered line.
+        foldLines: (() => {
+          const r = document.createRange();
+          r.selectNodeContents(document.querySelector(".wb-fold .wb-btn-label"));
+          return r.getClientRects().length;
+        })(),
+        // sell / privacy / extras must stay inside their grid cells: no
+        // horizontal content overflow, and every visible child inside the
+        // element box. Hidden children (.wb-soon <=760px, .pv-icons <=640px)
+        // report 0x0 and are skipped. Review 17023.
+        cellFit: (() => {
+          const out = {};
+          for (const [name, sel] of [["sell", ".wb-sell-btn"], ["privacy", ".privacy-btn"], ["extras", ".talk-extras"]]) {
+            const el = document.querySelector(sel);
+            if (!el) { out[name] = false; continue; }
+            const er = el.getBoundingClientRect();
+            let fits = el.scrollWidth <= el.clientWidth + 1;
+            for (const kid of el.querySelectorAll("button, span, svg")) {
+              const kr = kid.getBoundingClientRect();
+              if (kr.width === 0 && kr.height === 0) continue;
+              if (kr.left < er.left - 1 || kr.right > er.right + 1 ||
+                  kr.top < er.top - 1 || kr.bottom > er.bottom + 1) { fits = false; break; }
+            }
+            out[name] = fits;
+          }
+          return out;
+        })(),
         spills: document.querySelector(".wb-head").scrollWidth > head.width + 1,
       };
     }, controls);
@@ -137,6 +166,12 @@ async function run(base, closed) {
     assert.ok(ph.text <= ph.usable, `placeholder fits at ${width}: ${ph.text}px text in ${ph.usable}px`);
     if (agents) assert.ok(ph.whiteSpace === "nowrap", `rail placeholder stays one line at ${width}: ${ph.whiteSpace}`);
     assert.ok(metrics.visible && metrics.below && metrics.fold && !metrics.overlap && !metrics.spills, "controls at " + width);
+    // Review 17023: the fold label stays on one line (a wrap grows the button
+    // past the 44px touch target) and sell/privacy/extras hold their content
+    // inside their cells — at every width and both rail states.
+    assert.ok(metrics.foldLines === 1, `fold label on one line at ${width}${agents ? " + rail" : ""}: ${metrics.foldLines} line rects`);
+    assert.ok(metrics.cellFit.sell && metrics.cellFit.privacy && metrics.cellFit.extras,
+      `cells hold their content at ${width}${agents ? " + rail" : ""}: ${JSON.stringify(metrics.cellFit)}`);
     await input.fill("Long message\n".repeat(10));
     await settle();
     assert.ok(await page.evaluate(() => document.querySelector(".wb-tools").getBoundingClientRect().top >=
