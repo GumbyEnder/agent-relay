@@ -48,7 +48,7 @@ import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, ty
 import { amountsIn } from "./budget";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
-  NARRATOR, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn,
@@ -415,6 +415,15 @@ export function bookContextBlock(row: BookRow): string {
 const STOP_WORDS = /^\s*(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
 
+/** Bare control turns stand alone; a budget on a new maker request is not a book instruction. */
+export function isBookControl(words: string): boolean {
+  if (STOP_WORDS.test(words)) return true;
+  const text = words.trim().replace(/[.!?]+$/, "").trim();
+  if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:please|with (?:it|the book|the video book)))?$/i.test(text)) return true;
+  if (budgetInWords(text) == null) return false;
+  return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
+}
+
 /**
  * Something the person said in a conversation that has a book: a budget in their own words is applied
  * at once (only their words raise or set it); stop and keep going are applied at once; everything else
@@ -439,7 +448,7 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
   } else {
     const trimmed = words.trim();
-    if (trimmed && !(said != null && trimmed.replace(/[$\d.,\s]|dollars?|bucks|usd|budget|spend|up to|at most|max(?:imum)?/gi, "").length < 3)) {
+    if (trimmed && !isBookControl(trimmed) && !(said != null && trimmed.replace(/[$\d.,\s]|dollars?|bucks|usd|budget|spend|up to|at most|max(?:imum)?/gi, "").length < 3)) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;
     }
@@ -717,8 +726,12 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   if (site) log(d, `Took the colours of ${site.host}: ${site.colours.join(", ")}.`);
   const earlierWorlds = earlier.map((e) => parseData(e.data)).filter((e) => e.pillars?.music || e.pillars?.look)
     .map((e) => `"${e.brief.title}": look ${e.pillars.look}; music ${e.pillars.music}`).slice(0, 3);
+  const availableVoices = voiceList();
+  const preferred = preferredVoices(earlier.map((e) => parseData(e.data)));
+  const caps = bookVoiceCapacity(availableVoices, preferred);
   const user = [
     `The person's words: "${d.brief.idea}"`,
+    `Voice capacity after reserving the narrator: ${caps.total} unique character voices, with ${caps.male} male-only, ${caps.female} female-only and ${caps.any} shared neutral. Neutral voices can be used only once across all groups. Multiple voices for a speaking group consume that same inventory. Make only the most important characters speak; keep other people, objects and places visual-only, and have the narrator read their words. Never plan more speaking characters than this inventory.`,
     `Quick read of it: title "${d.brief.title}", for ${d.brief.audience}, look: ${d.pillars.look}, about ${d.brief.minutes} minutes, format ${d.brief.format}.`,
     d.pillars.rules.length ? `Rules already noted: ${d.pillars.rules.join(" ")}` : "",
     kit && kit.colors.length ? `Their brand kit: colours ${kit.colors.join(", ")}${kit.headingFont ? `, fonts ${kit.headingFont}/${kit.bodyFont ?? ""}` : ""}${kit.voice ? `, voice "${kit.voice}"` : ""}. Let everything absorb it.` : "They have no brand kit; take the colours and feel from the subject and its audience.",
@@ -738,9 +751,8 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   plan.brief.idea = d.brief.idea;
   if (source) plan.brief.source = d.brief.source;
   plan.brief.minutes = d.brief.minutes;
-  const voices = castVoices(plan.cast, { gender: "male" }, voiceList(), preferredVoices(earlier.map((e) => parseData(e.data))));
-  for (const c of plan.cast) if (voices.byId[c.id]) c.voice = voices.byId[c.id];
-    if (voices.short.length) log(d, `More speakers than voices: ${voices.short.join(", ")} share the narrator's lane — tell me if you want fewer speaking parts.`);
+  const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, preferred);
+  if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);
   const keepQuestions = d.questions.length ? d.questions : plan.questions;
   Object.assign(d, {
     brief: plan.brief,
@@ -1140,7 +1152,8 @@ Each beat is one picture, so the picture must show what its words say at that mo
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
   const castIds = new Set(d.cast.map((c) => c.id));
-  const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${c.speaks ? ", speaks" : ""}) — ${c.look.slice(0, 200)}`).join("\n");
+  const speakingIds = new Set(d.cast.filter((c) => c.speaks && c.voice).map((c) => c.id));
+  const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${speakingIds.has(c.id) ? ", has a speaking voice" : ", visual only"}) — ${c.look.slice(0, 200)}`).join("\n");
   const prev = d.scenes.filter((s) => s.n < sc.n && s.beats.length).slice(-1)[0];
   const exact = Boolean(sc.passage) && d.brief.source.kind === "text";
   const user = [
@@ -1151,7 +1164,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     prev ? `The scene before ended: "${prev.beats.slice(-2).map((b) => b.say).join(" ")}"` : "This is the opening scene: begin with a hook — a moment of action or a question — in the first beat.",
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
-      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character (the divine voice included); the rest is "narrator". Passage:\n${sc.passage}`
+      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character only when the cast says they have a speaking voice (including the divine voice if assigned); for everyone else use "narrator". Passage:\n${sc.passage}`
       : `About ${Math.round(((d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
     d.inboxApplied?.length ? `The person asked: ${d.inboxApplied.slice(-3).join(" / ")}` : "",
   ].filter(Boolean).join("\n\n");
@@ -1164,6 +1177,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
     }
   }
+  for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
   sc.state = "written";

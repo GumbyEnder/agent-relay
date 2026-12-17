@@ -262,6 +262,34 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("the sentence split keeps a quoted speaker's words in their voice, narration in the narrator's", kept.some((b) => b.who === "the-lord" && /Son of man/.test(b.say)) && kept.some((b) => b.who === "narrator" && /Spirit entered/.test(b.say)), kept.map((b) => [b.who, b.say]));
 }
 
+// VB3: the real provider inventory, not a static character count.
+{
+  const inventory = [
+    { name: "reader", gender: "male", tone: "" },
+    { name: "second-man", gender: "male", tone: "" },
+    { name: "woman", gender: "female", tone: "" },
+    { name: "flex", gender: "any", tone: "" },
+    { name: "flex", gender: "any", tone: "" },
+  ] as const;
+  const cast = VB.cleanPlan({
+    cast: [
+      { id: "minor", speaks: true, gender: "male" },
+      { id: "hero", speaks: true, gender: "male" },
+      { id: "guide", speaks: true, gender: "female" },
+      { id: "extra", speaks: true, gender: "female" },
+      { id: "extra2", speaks: true, gender: "female" },
+    ],
+    scenes: [{ cast: ["hero", "guide"] }, { cast: ["hero", "extra"] }],
+  }, "idea", "book");
+  const caps = typeof VB.bookVoiceCapacity === "function" ? VB.bookVoiceCapacity([...inventory]) : null;
+  ok("available voice groups count distinct names and reserve the narrator", JSON.stringify(caps) === JSON.stringify({ narrator: "reader", total: 3, male: 1, female: 1, any: 1 }), caps);
+  const r = typeof VB.enforceBookVoiceCapacity === "function" ? VB.enforceBookVoiceCapacity(cast.cast, cast.scenes, [...inventory]) : null;
+  const speakerIds = cast.cast.filter((c) => c.speaks).map((c) => c.id);
+  ok("over-cap plan gives the hero a voice before a one-off and keeps the latter visual-only", r?.narrator === "reader" &&
+    speakerIds.length === 3 && speakerIds.includes("hero") && speakerIds.includes("guide") && !speakerIds.includes("minor") &&
+    cast.cast.length === 5 && new Set(cast.cast.filter((c) => c.speaks).map((c) => c.voice)).size === 3, { r, speakerIds });
+}
+
 // ── 8a. A website's colours ───────────────────────────────────────────────────────────────────
 console.log("a website named in their words dresses the book:");
 {
@@ -299,6 +327,52 @@ await job.settled(started.id);
 let row = (await job.getBook(sql, started.id))!;
 ok(`held after the first scene, waiting for their budget (${row.status}/${row.held_for})`, row.status === "held" && row.held_for === "budget", { status: row.status, held: row.held_for, error: row.error, log: row.data.log.slice(-4) });
 ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data.scenes[1]?.state !== "done", row.data.scenes.map((s) => s.state));
+
+{
+  const { bookTurnKind } = await import("../src/lib/buzzy/videoBookTurn");
+  const { isImageRequest } = await import("../src/lib/buzzy/intent");
+  const message = "Go ahead with $10";
+  const history = [{ role: "assistant", content: "I could make a picture for that first scene." }];
+  const otherMaker = isImageRequest(message, { history });
+  const opts = { userId, sessionId, clipAsked: false };
+  const amount = await bookTurnKind({ ...opts, message, otherMaker });
+  ok('a held book owns exact "Go ahead with $10" even after picture-capable history', otherMaker && amount?.kind === "note" && amount.row.id === started.id && amount.row.status === "held", amount?.kind);
+  await sql`UPDATE buzzy_video_books SET status = 'running' WHERE id = ${started.id}`;
+  const activeAmount = await bookTurnKind({ ...opts, message, otherMaker, continuationOnly: true });
+  ok('a running book owns the same bare budget even if another maker would otherwise skip the book check',
+    activeAmount?.kind === "note" && activeAmount.row.id === started.id && activeAmount.row.status === "running");
+  await sql`UPDATE buzzy_video_books SET status = 'held' WHERE id = ${started.id}`;
+  const continued = await bookTurnKind({ ...opts, message: "keep going", otherMaker: true, continuationOnly: true });
+  const stopped = await bookTurnKind({ ...opts, message: "Stop it.", otherMaker: true, continuationOnly: true });
+  ok("active-book control wins a different maker fallback for continue and stop", continued?.kind === "note" && stopped?.kind === "note");
+  const unrelated = await bookTurnKind({ ...opts, message: "Go ahead and make a picture of the moon with $10", otherMaker: true });
+  const noBook = await bookTurnKind({ ...opts, sessionId: opts.sessionId + "-missing", message, otherMaker });
+  ok("an explicitly different maker or a conversation without a book is not stolen", unrelated === null && noBook === null);
+  // Exactly the owner’s edits after the first video-book reply, with
+  // photo-capable prior text. Save the original cast/status and restore it.
+  const firstReply = [{ role: "assistant", content: "Your video book about the Roman Republic, including Caesar, is underway; I can show its pictures." }];
+  const exampleRow = structuredClone(amount?.kind === "note" ? amount.row.data : row.data);
+  exampleRow.cast.push({ id: "caesar", name: "Julius Caesar", kind: "person", look: "", head: "", age: "", speaks: false, gender: "male" });
+  await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(exampleRow)}::jsonb, status = 'done', updated_at = NOW() WHERE id = ${started.id}`;
+  let judgeCalls = 0;
+  const noModel = async () => { judgeCalls++; return false; };
+  for (const edit of ["Give Caesar a laurel wreath", "Can you make the music more dramatic?", "Use a deeper voice for Caesar", "Add a part about Spartacus"]) {
+    const result = await bookTurnKind({ ...opts, message: edit, otherMaker: isImageRequest(edit, { history: firstReply }), classifyEdit: noModel });
+    ok(`recent book owns exact edit: "${edit}"`, result?.kind === "note" && result.row.id === started.id, result?.kind);
+  }
+  for (const request of ["Draw me a cat for my shop sign", "Make a separate picture for my shop", "Make a new song for my shop"]) {
+    const result = await bookTurnKind({ ...opts, message: request, otherMaker: true, classifyEdit: noModel });
+    ok(`separate maker keeps exact request: "${request}"`, result === null);
+  }
+  ok("deterministic book edits and clear standalone requests never call a model", judgeCalls === 0, judgeCalls);
+  const ambiguity = await bookTurnKind({ ...opts, message: "Could you adjust the balance?", otherMaker: true, classifyEdit: async (message, context) =>
+    message === "Could you adjust the balance?" && context.cast.includes("Julius Caesar") });
+  ok("only ambiguous edits consult the tiny judge with the actual cast", ambiguity?.kind === "note");
+  const expired = await bookTurnKind({ ...opts, message: "Can you make the music more dramatic?", classifyEdit: noModel, now: Date.now() + 86_500_000 });
+  ok("a completed book outside the one-day window no longer owns generic music edits", expired === null);
+  await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(row.data)}::jsonb, status = 'held' WHERE id = ${started.id}`;
+
+}
 ok("spent within the starter amount", VB.spentDollars(row.data.spend) <= 3, row.data.spend);
 {
   const c = calls();

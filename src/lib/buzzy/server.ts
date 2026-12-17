@@ -1331,14 +1331,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // animations, shown in the holder (never a new picture from the picture maker).
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
-  const animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  let animateAsk = wantsAnimation(message) || stageOnlyAsk;
   /** The words that asked for the animations a "keep going" would carry on with. */
   const lastAnimationAsk = !animateAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
-  const continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
+  let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
@@ -1351,9 +1351,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
-  const bookTurn = animateAsk || continuingAsk || wants3d
-    ? null
-    : await bookTurnKind({
+  const bookTurn = await bookTurnKind({
+        continuationOnly: animateAsk || continuingAsk || wants3d,
+        classifyEdit: req.privacy === "lockdown" ? async () => true : undefined,
         userId, sessionId: turnSessionId ?? null, message,
         clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
         otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
@@ -1361,7 +1361,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
         return null;
       });
-  if (bookTurn?.kind === "start") videoRequest = null;
+  if (bookTurn) {
+    videoRequest = null;
+    animateAsk = false;
+    continuingAsk = false;
+  }
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";

@@ -684,6 +684,49 @@ export function voiceList(env: Record<string, string | undefined> = process.env)
   return DEFAULT_VOICES;
 }
 
+/** Unique provider voices available to characters after the actual narrator is reserved. */
+export function bookVoiceCapacity(voices: VoiceOption[], preferred: Record<string, string> = {}) {
+  const narrator = castVoices([], { gender: "male" }, voices, preferred).narrator;
+  const available = [...new Map(voices.filter((v) => v.name !== narrator).map((v) => [v.name, v])).values()];
+  return {
+    narrator,
+    total: available.length,
+    male: available.filter((v) => v.gender === "male").length,
+    female: available.filter((v) => v.gender === "female").length,
+    any: available.filter((v) => v.gender === "any").length,
+  };
+}
+
+/** Preserve visual cast and quoted text. Only characters with a distinct voice speak as themselves. */
+export function enforceBookVoiceCapacity(
+  cast: CastMember[],
+  scenes: Array<Pick<Scene, "cast">>,
+  voices: VoiceOption[],
+  preferred: Record<string, string> = {},
+): { narrator: string; demoted: string[] } {
+  const score = (id: string) => scenes.filter((s) => s.cast.includes(id)).length;
+  const importantFirst = [...cast].sort((a, b) => score(b.id) - score(a.id));
+  const assigned = castVoices(importantFirst, { gender: "male" }, voices, preferred);
+  // VB1 supports group casting. A group uses the same unique inventory; extras
+  // are allocated after primary voices and a one-voice group speaks as one.
+  const groups = (assigned as { groupById?: Record<string, string[]> }).groupById;
+  const demoted: string[] = [];
+  for (const c of cast) {
+    const member = c as CastMember & { groupVoices?: string[] };
+    if (assigned.byId[c.id]) {
+      c.voice = assigned.byId[c.id];
+      if (groups?.[c.id]) member.groupVoices = groups[c.id];
+      else delete member.groupVoices;
+    } else {
+      if (c.speaks) demoted.push(c.id);
+      c.speaks = false;
+      delete c.voice;
+      delete member.groupVoices;
+    }
+  }
+  return { narrator: assigned.narrator, demoted };
+}
+
 /**
  * A voice for the narrator and for every character who speaks: the same voice everywhere, never one
  * voice for two characters, a woman never voiced by a man's voice nor a man by a woman's, and the
@@ -701,6 +744,8 @@ export function castVoices(
   const byId: Record<string, string> = {};
   const short: string[] = [];
   const known = new Set(voices.map((v) => v.name));
+  const matches = (name: string, gender: "male" | "female" | "any") => voices.some((v) =>
+    v.name === name && (gender === "any" || v.gender === gender || v.gender === "any"));
   const pick = (gender: "male" | "female" | "any", want?: string): string | null => {
     if (want && known.has(want) && !taken.has(want)) return want;
     const fits = voices.filter((v) => !taken.has(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
@@ -714,7 +759,7 @@ export function castVoices(
   const speakers = cast.filter((c) => c.speaks);
   for (const c of speakers) {
     const want = c.voice ?? preferred[c.id];
-    if (want && known.has(want) && !taken.has(want)) {
+    if (want && known.has(want) && !taken.has(want) && matches(want, c.gender)) {
       byId[c.id] = want;
       taken.add(want);
     }

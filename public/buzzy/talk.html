@@ -6162,6 +6162,37 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // then), kept once that speech's words reach the box (a cough keeps nothing), and
     // sent with the turn; a typed turn sends the view as it is sent (whiteboard.js).
     function bzBoard() { return window.BeeZillaWhiteboard || null; }
+    // The server can draw the board well after the reply. Don't wait for a
+    // player card to exist before asking the book what has been drawn.
+    var talkBookWatches = new Map();
+    function watchTalkVideoBook(videoBook, sessionId, restored) {
+      if (!videoBook || !videoBook.id || !sessionId) return;
+      var id = String(videoBook.id), key = sessionId + ":" + id;
+      if (talkBookWatches.has(key)) return;
+      var watch = { framed: !!restored };
+      talkBookWatches.set(key, watch);
+      function poll() {
+        if (chatState.sessionId !== sessionId) { talkBookWatches.delete(key); return; }
+        fetch("/api/buzzy/video-books/" + encodeURIComponent(id), { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(15000) })
+          .then(function (r) {
+            if (r.status === 401 || r.status === 403 || r.status === 404) return { missing: true };
+            if (!r.ok) throw new Error("video book status " + r.status);
+            return r.json();
+          }).then(async function (reply) {
+            if (chatState.sessionId !== sessionId || reply.missing) { talkBookWatches.delete(key); return; }
+            var book = reply.book, W = bzBoard(), b = W && W.current();
+            var applied = b && b.syncVideoBook ? await b.syncVideoBook(sessionId, book, !watch.framed) : null;
+            if (applied && applied.seen) watch.framed = true;
+            if (book && /^(done|failed|stopped)$/.test(book.status) && (!applied || applied.current)) {
+              talkBookWatches.delete(key);
+              return;
+            }
+            setTimeout(poll, book && book.status === "running" ? 3500 : 30000);
+          }).catch(function () { setTimeout(poll, 3500); });
+      }
+      poll();
+    }
+
     function bzSpeechHeard() {
       // CR-53: words are being heard again, so the last failure's line is
       // stale — the status goes back to the live state.
@@ -8548,6 +8579,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           planner: data.openPlanner === true,
         };
         chatState.messages.push(replyMsg);
+        watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
         else announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
@@ -9281,6 +9313,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // job in the address with no sheet under it.
         if (chatState.jobId) loadCompanyPaper(chatState.boundCompanyId || activeCompanyId());
         chatState.messages = msgs;
+        // History can reopen a board while its original book is still running.
+        // The transcript doesn't retain player-card metadata; ask for this session's books only.
+        fetch("/api/buzzy/video-books?session=" + encodeURIComponent(s.id), { credentials: "same-origin", cache: "no-store" })
+          .then(function (res) { return res.ok ? res.json() : null; })
+          .then(function (data) {
+            if (!data || chatState.sessionId !== s.id || !Array.isArray(data.books)) return;
+            data.books.forEach(function (book) {
+              if (book.status === "running" || book.status === "held") watchTalkVideoBook(book, s.id, true);
+            });
+          }).catch(function () {});
         // BZ-F004: restore structured Decisions from the server instead of
         // blanking the box until the next turn.
         chatState.slots = (data.slots && typeof data.slots === "object") ? data.slots : {};

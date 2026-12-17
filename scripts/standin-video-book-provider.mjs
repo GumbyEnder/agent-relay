@@ -159,8 +159,9 @@ const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
   req.on("end", async () => {
-    if (DELAY) await new Promise((r) => setTimeout(r, DELAY));
     const url = req.url || "";
+    if (req.method === "GET" && url === "/probe-config") return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
+    if (DELAY) await new Promise((r) => setTimeout(r, DELAY));
     if (req.method === "GET" && /\/models$/.test(url)) return sendJson(res, 200, { data: [{ id: "stand-in" }] });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
