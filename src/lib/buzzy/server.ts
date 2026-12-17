@@ -1395,17 +1395,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const q of journeyDiscovery) {
         if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
       }
-      // QA bug 2 review item 4 (room 17066): the "owner said this" mark has to
-      // survive the turn. jobDiscoveryForm is rebuilt from data.discovery_form
-      // on every job read, so without this write the capture's mark dies with
-      // the turn and the repair path can re-ask a question the owner already
-      // answered. Written only when non-empty, so a legacy form value is never
-      // clobbered with [].
-      const payload: Record<string, unknown> = { discovery, statements };
-      if (jobDiscoveryForm.size > 0) payload.discovery_form = [...jobDiscoveryForm];
+      // QA bug 2 review item 4 (room 17066): the capture's "owner said this"
+      // mark must NOT be persisted. The VALUE it marks lands in `discovery`
+      // above and survives; the tag lives for the turn only. The repair path
+      // treats every persisted discovery_form tag as owner evidence on later
+      // turns (BRIEF 2), so a persisted capture tag made the previous turn's
+      // verbatim value count as owner evidence there — a date the owner stated
+      // on an earlier turn then survived the strip on a later draft turn (the
+      // BRIEF2 probe failed with this write in place). Same-turn repair still
+      // cites the tag in memory (jobDiscoveryForm, capture block below).
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify(payload)}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
@@ -2193,8 +2194,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // discoveryTokensOwned gate — what_happened lost 4 of 5 in QA, and the
   // turn-4 repair could not cite the owner's account afterwards. Now the
   // owner's own words go straight into the first empty slot, verbatim and
-  // owner-stated by construction (jobDiscoveryForm, persisted with
-  // discovery_form so the mark survives the turn, so the repair can cite it);
+  // owner-stated by construction — the VALUE persists in data.discovery, the
+  // jobDiscoveryForm tag lives for this turn only (persisting the tag would
+  // make it owner evidence on later turns: the BRIEF2 stored-date trap);
   // the extractor keeps every slot it fills first — capture only fills what it
   // missed. The asked slot is decided from preTurnDiscovery (the state BEFORE
   // this turn's extractor merge — over the merged state "first empty" names the

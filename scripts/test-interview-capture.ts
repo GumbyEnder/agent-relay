@@ -16,8 +16,11 @@
  *    landed in parties. The fill re-checks the slot is still empty.
  *  - item 2 (non-answers): questions back, skips, corrections and small talk
  *    are not answers and are never stored verbatim (isNonAnswer).
- *  - item 4 (provenance): the "owner said this" mark is persisted
- *    (discovery_form), so it survives the turn instead of dying with it.
+ *  - item 4 (provenance): the "owner said this" mark is NOT persisted. The
+ *    value it marks lands in data.discovery; the tag lives for the turn only,
+ *    because the repair path treats a persisted discovery_form tag as owner
+ *    evidence on later turns (BRIEF 2) — a date stated on an earlier turn then
+ *    survived the strip on a later draft turn (BRIEF2 probe, red first).
  *
  * run: npx tsx scripts/test-interview-capture.ts
  */
@@ -133,14 +136,15 @@ for (const a of answers) {
 }
 check("full interview: all five slots filled in order", complete && Object.keys(filled).length === 5, JSON.stringify(filled));
 
-// 13. Wiring: the turn handler captures from the PRE-TURN snapshot, persists,
-//     and records owner provenance that SURVIVES the turn (review 17066).
+// 13. Wiring: the turn handler captures from the PRE-TURN snapshot, persists
+//     the VALUE, and keeps the owner-stated tag in memory for this turn only
+//     (review 17066 — persisting the tag is the BRIEF2 stored-date trap).
 check("wiring: captureInterviewAnswer is called", src.includes("captureInterviewAnswer("));
 check("wiring: the asked slot is decided from the pre-merge snapshot", /captureInterviewAnswer\(\s*journeyDiscovery,\s*preTurnDiscovery,\s*discoveryValues,/.test(src));
 check("wiring: the pre-merge snapshot exists", /const preTurnDiscovery/.test(src));
 check("wiring: the captured answer is persisted", /captureInterviewAnswer[\s\S]{0,900}persistJourneyData\(\)/.test(src));
 check("wiring: the captured id is owner-stated (jobDiscoveryForm)", /jobDiscoveryForm\.add\(capture\.askedId\)/.test(src));
-check("wiring: the owner-stated mark is persisted (discovery_form)", /discovery_form\s*=\s*\[\.\.\.jobDiscoveryForm\]/.test(src));
+check("wiring: the owner-stated mark is NOT persisted (BRIEF2 stored-date trap)", !/discovery_form\s*=\s*\[\.\.\.jobDiscoveryForm\]/.test(src) && !/payload\.discovery_form/.test(src));
 check("wiring: the capture gate includes the complaint journey", /journeyInterviewOn[\s\S]{0,300}complaintJob/.test(src));
 
 // 14. Review item 3 (17066): the interview asks ONE question per turn, so the
