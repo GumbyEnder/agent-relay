@@ -1,0 +1,1312 @@
+/**
+ * Video books — the pure half: no database, no providers, nothing that waits.
+ *
+ * Owner, 2026-12-16 (the whole message, word for word: docs/decisions/a-video-book-from-an-idea.md):
+ * "Your goal. Is to create a skill or recipe within beezilla, which allows anyone to put in an idea
+ * and get out a fully functioning audiobook. Audio, visual, complete."
+ *
+ * A video book is a narrated video made of pictures that move slowly — one pan or zoom per picture,
+ * a new picture every 6 to 8 seconds — with a voice for every character, music shaped to each scene's
+ * emotion, and captions. This file holds the parts that must never depend on a model's mood:
+ *
+ *  - which words ask for one (`videoBookAsk`),
+ *  - what each way of making it costs and which one fits the money (`estimateFormats`, `chooseFormat`):
+ *    the prices are a table, not a rule, so the day full video is cheap the same code picks it
+ *    ("at some point it's going to be viable to do a whole video for cheap"),
+ *  - how the spoken beats become shots of 6–8 seconds (`shotsFromBeats`),
+ *  - one move per picture and never the same move twice running (`planMoves`; the camera itself is
+ *    public/buzzy/videobook-motion.js, shared with the player),
+ *  - who speaks with which voice, never two characters on one voice (`castVoices`),
+ *  - the money: a starter amount while the person hasn't answered, a hard ceiling after (`budgetView`),
+ *  - where everything sits on the Idea Board (`layoutBoard`), and the timeline the player plays
+ *    (`buildTimeline`) with its captions (`toVtt`).
+ *
+ * The durable job that calls the models and makers is videoBookJob.ts; the skill BeeZilla reads while
+ * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
+ */
+
+// ── Words that ask for one ────────────────────────────────────────────────────────────────────
+
+export type BookFormat = "audiobook" | "videobook" | "mixed" | "movie";
+
+export interface BookAsk {
+  /** True when the words name the thing ("video book", "audiobook", "the book of Ezekiel as a video"). */
+  sure: boolean;
+  /** What it is about, in their words (the request with the asking words taken off). */
+  topic: string;
+  /** The form their words lean to, when they say one. */
+  wants: BookFormat | null;
+}
+
+const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
+  [/\bvideo[\s-]?books?\b/i, "videobook"],
+  [/\b(?:audio[\s-]?books?|audio\s+drama|radio\s+drama)\b/i, "audiobook"],
+  [/\b(?:narrated|illustrated|animated)\s+(?:book|story|stories|history|chapter|bible)\b/i, "videobook"],
+  [/\b(?:full|whole|entire|feature)[\s-]+(?:length\s+)?(?:movie|film)\b/i, "movie"],
+  [/\b(?:documentary|docu-?series|mini-?series)\b/i, "videobook"],
+];
+
+/** "the book of Ezekiel", "Ezekiel chapter 1", "Psalm 23" made into something to watch or hear. */
+const NAMED_TEXT = /\b(?:the\s+(?:whole\s+|entire\s+)?book\s+of\s+[A-Z][a-z]+|(?:psalms?|proverbs|genesis|exodus|isaiah|jeremiah|ezekiel|daniel|revelation|john|luke|mark|matthew|acts|romans)\s+(?:chapter\s+)?\d{1,3})\b/i;
+const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|i want|i'd like|we need|can you|could you|let'?s)\b/i;
+const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?:\s+it)?\s+aloud|voice[sd]?|pictures?|images?)\b/i;
+/** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
+const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
+
+/** Does this message ask for a video book (or an audiobook, or a movie) — sure, or maybe? */
+export function videoBookAsk(message: string): BookAsk | null {
+  const text = String(message ?? "").replace(/\s+/g, " ").trim();
+  if (!text || text.length > 4000) return null;
+  // A question about them ("how do audiobooks work?", "what is a video book?") is a conversation,
+  // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
+  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
+      /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
+  for (const [re, wants] of SURE_WORDS) {
+    if (re.test(text)) return { sure: true, topic: topicOf(text), wants };
+  }
+  if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
+    return { sure: true, topic: topicOf(text), wants: /\b(?:audio|listen)\b/i.test(text) && !/\bvideo|watch\b/i.test(text) ? "audiobook" : "videobook" };
+  }
+  const on = VIDEO_ON.exec(text);
+  if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
+  return null;
+}
+
+function topicOf(text: string): string {
+  return text
+    .replace(/^(?:hey|hi|ok(?:ay)?|so|please|beezilla)[,!\s]+/i, "")
+    .replace(/\b(?:can|could|would)\s+you\b|\bplease\b|\bi\s+(?:want|need|would\s+like)\b|\bi'd\s+like\b|\b(?:make|create|produce|build|do|generate|give)\s+(?:me\s+)?/gi, "")
+    .replace(/\b(?:a|an)\s+(?:full\s+|whole\s+)?(?:video[\s-]?book|audio[\s-]?book|audio\s+drama|documentary|movie|film|video)\s*(?:on|about|of|for)?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,.:;-]+|[\s?.!]+$/g, "")
+    .trim()
+    .slice(0, 300);
+}
+
+// ── Prices, formats, and which one fits ────────────────────────────────────────────────────────
+
+/**
+ * What each piece costs, in dollars. Defaults are December 2026 list prices from the research behind
+ * this feature (docs/beezilla/VIDEO-BOOK.md, "Prices"); every one can be changed without a code
+ * change, and the format choice follows: when clips get cheap, the movie wins on the same budget.
+ */
+export interface PriceTable {
+  /** One picture (Gemini 3 Pro Image at 2K: about $0.134). */
+  picture: number;
+  /** One minute of a character's voice. */
+  voicePerMinute: number;
+  /** One minute of original music. */
+  musicPerMinute: number;
+  /** One second of real (moving) video, for the movie and mixed formats. */
+  clipPerSecond: number;
+  /** One web search. */
+  search: number;
+  /** Planning and writing, per minute of the finished book (the chat model's tokens). */
+  planningPerMinute: number;
+  /** One look at a picture (where the face is). */
+  look: number;
+}
+
+const PRICE_DEFAULTS: PriceTable = {
+  picture: 0.14,
+  voicePerMinute: 0.03,
+  musicPerMinute: 0.2,
+  clipPerSecond: 0.05,
+  search: 0.005,
+  planningPerMinute: 0.02,
+  look: 0.001,
+};
+
+const PRICE_ENV: Record<keyof PriceTable, string> = {
+  picture: "BZ_VB_PRICE_PICTURE",
+  voicePerMinute: "BZ_VB_PRICE_VOICE_MINUTE",
+  musicPerMinute: "BZ_VB_PRICE_MUSIC_MINUTE",
+  clipPerSecond: "BZ_VB_PRICE_CLIP_SECOND",
+  search: "BZ_VB_PRICE_SEARCH",
+  planningPerMinute: "BZ_VB_PRICE_PLANNING_MINUTE",
+  look: "BZ_VB_PRICE_LOOK",
+};
+
+export function priceTable(env: Record<string, string | undefined> = process.env): PriceTable {
+  const out = { ...PRICE_DEFAULTS };
+  for (const key of Object.keys(PRICE_ENV) as Array<keyof PriceTable>) {
+    const raw = env[PRICE_ENV[key]];
+    const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
+    if (Number.isFinite(n) && n >= 0 && n < 100) out[key] = n;
+  }
+  return out;
+}
+
+/** About 150 spoken words a minute (audiobook narration runs 150–160). */
+export const WORDS_PER_MINUTE = 150;
+/** A new picture every 6 to 8 seconds; 7 is the planning figure. */
+export const SECONDS_PER_PICTURE = 7;
+export const SHOT_MIN_SECONDS = 4.5;
+export const SHOT_MAX_SECONDS = 9;
+/** One video book is one sitting; a longer work is a series of them (chapters). */
+export const MAX_MINUTES = 20;
+export const MIN_MINUTES = 1;
+
+export interface FormatEstimate {
+  format: BookFormat;
+  /** The name a person reads. */
+  label: string;
+  /** What it is, in one line. */
+  what: string;
+  dollars: number;
+  pictures: number;
+  clipSeconds: number;
+  minutes: number;
+}
+
+const FORMAT_ORDER: BookFormat[] = ["audiobook", "videobook", "mixed", "movie"];
+const FORMAT_LABEL: Record<BookFormat, { label: string; what: string }> = {
+  audiobook: { label: "Audiobook", what: "voices and music, no pictures" },
+  videobook: { label: "Video book", what: "a picture every 6–8 seconds that slowly pans or zooms, with voices, music and captions" },
+  mixed: { label: "Video book with moving moments", what: "the video book, with the biggest moments as real moving video" },
+  movie: { label: "Full movie", what: "real moving video for every shot, with voices and music" },
+};
+
+export function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/** What each way of making it would cost, for a book this long with this many recurring characters. */
+export function estimateFormats(
+  spec: { minutes: number; characters?: number; objects?: number },
+  prices: PriceTable = priceTable(),
+): FormatEstimate[] {
+  const minutes = clampMinutes(spec.minutes);
+  const seconds = minutes * 60;
+  const shots = Math.ceil(seconds / SECONDS_PER_PICTURE);
+  const sheets = Math.min(14, Math.max(1, Math.round(spec.characters ?? 3)) + Math.max(0, Math.round(spec.objects ?? 1)));
+  const sound = minutes * (prices.voicePerMinute + prices.musicPerMinute) + minutes * prices.planningPerMinute;
+  const pictures = (n: number) => n * prices.picture + n * prices.look;
+  const mixedClipSeconds = Math.round(shots * 0.15) * 8;
+  const rows: Record<BookFormat, { dollars: number; pictures: number; clipSeconds: number }> = {
+    audiobook: { dollars: sound, pictures: 0, clipSeconds: 0 },
+    videobook: { dollars: sound + pictures(shots + sheets), pictures: shots + sheets, clipSeconds: 0 },
+    mixed: { dollars: sound + pictures(shots + sheets) + mixedClipSeconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: mixedClipSeconds },
+    // Every shot is still pictured first (the character sheets keep faces the same; the picture is the
+    // clip's first frame), then moved.
+    movie: { dollars: sound + pictures(shots + sheets) + seconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: seconds },
+  };
+  return FORMAT_ORDER.map((format) => ({
+    format,
+    label: FORMAT_LABEL[format].label,
+    what: FORMAT_LABEL[format].what,
+    dollars: round2(rows[format].dollars),
+    pictures: rows[format].pictures,
+    clipSeconds: rows[format].clipSeconds,
+    minutes,
+  }));
+}
+
+/**
+ * Which format to make. Their own word wins when the money allows it; otherwise the richest format
+ * that fits their budget; with no budget yet, a video book (the best result for the money today,
+ * and the owner's choice for the case: "I can create essentially a series of images which pan and
+ * zoom on one another with good audio. That would be a reasonable stand-in"). A movie or moving
+ * moments are never started on a guess: they need a budget that covers them.
+ */
+export function chooseFormat(
+  estimates: FormatEstimate[],
+  budget: number | null,
+  wants: BookFormat | null,
+  canMove = true,
+): BookFormat {
+  const fits = (f: BookFormat) => {
+    const e = estimates.find((x) => x.format === f);
+    return Boolean(e) && budget != null && e!.dollars <= budget;
+  };
+  const moving = (f: BookFormat) => f === "movie" || f === "mixed";
+  if (wants === "audiobook") return "audiobook";
+  if (wants && wants !== "videobook" && canMove && fits(wants)) return wants;
+  if (budget == null) return "videobook";
+  for (const f of [...FORMAT_ORDER].reverse()) {
+    if (moving(f) && !canMove) continue;
+    if (fits(f)) return f;
+  }
+  // Nothing fits the whole length: still a video book, made as far as the money goes (fitMinutes
+  // shortens it, and the reply says so); never a movie on a guess.
+  return "videobook";
+}
+
+/** The longest book (in half minutes, at least one minute) whose estimate fits the budget. */
+export function fitMinutes(format: BookFormat, budget: number, spec: { minutes: number; characters?: number; objects?: number }, prices: PriceTable = priceTable()): number {
+  let m = clampMinutes(spec.minutes);
+  while (m > MIN_MINUTES) {
+    const e = estimateFormats({ ...spec, minutes: m }, prices).find((x) => x.format === format)!;
+    if (e.dollars <= budget) break;
+    m = Math.max(MIN_MINUTES, m - 0.5);
+  }
+  return m;
+}
+
+export function clampMinutes(m: unknown): number {
+  const n = Number(m);
+  if (!Number.isFinite(n) || n <= 0) return 6;
+  return Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, Math.round(n * 2) / 2));
+}
+
+// ── The money ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What BeeZilla may spend before the person has said a budget: enough for the character sheets and
+ * the first scene, so there is something real to look at ("Once the pillars are laid, you're to do
+ * the first deliverables, creating the actual first few seconds, seeing if you can get feedback, but
+ * then just continuing anyway"), and never more. The budget decision (docs/decisions/
+ * budget-before-going.md) still holds for everything after: only the person's own amount lets the
+ * rest be made, and it is a hard ceiling.
+ */
+export function starterBudget(env: Record<string, string | undefined> = process.env): number {
+  // 0 turns the starter off: nothing is made until the person says an amount.
+  const raw = env.BZ_VB_STARTER_BUDGET;
+  const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 3;
+}
+
+export interface SpendLine { pictures: number; looks: number; voiceSeconds: number; musicSeconds: number; clipSeconds: number; searches: number; planningCalls: number }
+
+export function emptySpend(): SpendLine {
+  return { pictures: 0, looks: 0, voiceSeconds: 0, musicSeconds: 0, clipSeconds: 0, searches: 0, planningCalls: 0 };
+}
+
+/** Dollars spent so far, from what was made (each piece counted once, at the table's price). */
+export function spentDollars(s: SpendLine, prices: PriceTable = priceTable()): number {
+  return round2(
+    s.pictures * prices.picture +
+      s.looks * prices.look +
+      (s.voiceSeconds / 60) * prices.voicePerMinute +
+      (s.musicSeconds / 60) * prices.musicPerMinute +
+      s.clipSeconds * prices.clipPerSecond +
+      s.searches * prices.search +
+      s.planningCalls * (prices.planningPerMinute / 2),
+  );
+}
+
+export interface BudgetView {
+  /** The ceiling now: theirs, or the starter amount while they haven't said one. */
+  ceiling: number;
+  theirs: boolean;
+  spent: number;
+  left: number;
+  /** Nothing new that costs money starts. */
+  held: boolean;
+}
+
+export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env): BudgetView {
+  const ceiling = budget != null && budget > 0 ? budget : starterBudget(env);
+  const spent = spentDollars(spend, prices);
+  const left = round2(Math.max(0, ceiling - spent));
+  return { ceiling, theirs: budget != null && budget > 0, spent, left, held: left <= 0 };
+}
+
+/** May the next piece (costing `cost`) start? Never past the ceiling. */
+export function canSpend(view: BudgetView, cost: number): boolean {
+  return cost <= view.left + 1e-9;
+}
+
+/**
+ * A budget the person would likely pick, from their own earlier answers — never shown to a model,
+ * never shared, kept in their own account (owner: "trying to understand where the person that they're
+ * serving is at financially ... We definitely don't want to do that in an invasive way ... Even if it's
+ * on the cloud, ... that shouldn't be shared anywhere"). Only amounts they chose themselves count.
+ */
+export function suggestedBudget(earlier: number[], estimate: number): number {
+  const theirs = earlier.filter((n) => Number.isFinite(n) && n > 0).slice(-5).sort((a, b) => a - b);
+  if (!theirs.length) return niceAmount(Math.max(5, estimate));
+  const median = theirs[Math.floor(theirs.length / 2)]!;
+  return niceAmount(median);
+}
+
+/** $2, $5, $10, $20, $50, $100, $200, $500, $1,000 — the amounts a person picks. */
+export function niceAmount(n: number): number {
+  const steps = [2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  for (const s of steps) if (n <= s) return s;
+  return 1000;
+}
+
+/** Three budget answers to tap, around what this book would cost, the likely one in the middle. */
+export function budgetChoices(estimate: number, likely: number): number[] {
+  const mid = niceAmount(Math.max(likely, 2));
+  const low = niceAmount(Math.max(2, mid / 3));
+  const high = niceAmount(Math.max(mid * 2.5, estimate * 1.2));
+  return [...new Set([low < mid ? low : Math.max(2, Math.floor(mid / 2)), mid, high > mid ? high : mid * 2])].sort((a, b) => a - b);
+}
+
+export function dollars(n: number): string {
+  if (!Number.isFinite(n)) return "$0";
+  return n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : `$${n.toFixed(2).replace(/\.00$/, "")}`;
+}
+
+// ── The book's own record ─────────────────────────────────────────────────────────────────────
+
+export interface Focus { x: number; y: number; w: number; h: number }
+export interface MovePlan { type: "push" | "pull" | "pan"; dir?: "left" | "right"; focus?: Focus | null }
+export interface MadeFile { assetId: number; url: string }
+
+export interface CastMember {
+  /** Stable across scenes and chapters: "ezekiel", "the-wheels". */
+  id: string;
+  name: string;
+  kind: "person" | "creature" | "object" | "place";
+  /** Everything that must stay the same: age, build, skin, hair, clothing colours, the one detail. */
+  look: string;
+  /** For a person or creature: the face and head in detail (the sheet's enlarged head section). */
+  head: string;
+  speaks: boolean;
+  gender: "male" | "female" | "any";
+  age: string;
+  /** The sheet couldn't be made; scenes describe them in words instead. */
+  sheetFailed?: boolean;
+  /** Their voice: one of the voice list, never shared with anyone else in the book. */
+  voice?: string;
+  /** How they speak, pasted into every line they say: "slow, weighty, warm authority". */
+  direction?: string;
+  sheet?: MadeFile & { w?: number; h?: number; prompt?: string; version: number };
+  /** The person changed it on the board: their picture or words win. */
+  edited?: boolean;
+}
+
+export interface Beat {
+  id: string;
+  /** The words spoken, exactly as they will be said. */
+  say: string;
+  /** Who says them: "narrator" or a cast id. */
+  who: string;
+  /** What the picture for these words shows (the subject first, an action from the words). */
+  picture: string;
+  /** Cast ids in the picture. */
+  cast: string[];
+  /** Where the camera should look: "Ezekiel's face", "the wheel's rim". */
+  focus: string;
+  move?: MovePlan["type"];
+  voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean };
+}
+
+export interface Shot {
+  id: string;
+  beats: string[];
+  prompt: string;
+  cast: string[];
+  focusWords: string;
+  move: MovePlan;
+  /** A second picture of one long beat: the same moment, closer. */
+  closer?: boolean;
+  start?: number;
+  end?: number;
+  picture?: MadeFile & { w?: number; h?: number };
+  failed?: string;
+}
+
+export type SceneState = "planned" | "written" | "voiced" | "pictured" | "done";
+
+export interface Scene {
+  n: number;
+  id: string;
+  title: string;
+  /** What happens, in a sentence or two (the board card shows it; the person may change it). */
+  summary: string;
+  /** The two or three feelings this scene carries; the music is shaped to them. */
+  emotion: string;
+  cast: string[];
+  /** For a book read word for word: the exact passage this scene covers. */
+  passage?: string;
+  beats: Beat[];
+  shots: Shot[];
+  music?: MadeFile & { seconds: number; prompt: string };
+  state: SceneState;
+  /** When it starts in the finished book (seconds), once its voices are made. */
+  start?: number;
+  seconds?: number;
+}
+
+export interface Pillars {
+  /** Brand: colours and feel taken from their brand kit, a site they named, or the subject. */
+  brand: string;
+  palette: string[];
+  /** The look of every picture: "realistic cinematic photographs, natural light". */
+  look: string;
+  /** The feel: "reverent, awe-struck, never frightening". */
+  feel: string;
+  /** The emotions the book moves through. */
+  emotion: string;
+  /** How the narration is written: "spoken to one person, plain words, short sentences". */
+  writing: string;
+  /** The music's world: "ancient Near Eastern: lyre, harp, frame drum, low strings". */
+  music: string;
+  /** Time and place, for clothes, buildings and objects. */
+  era: string;
+  /** Rules this book keeps (a domain's or the person's), each one line. */
+  rules: string[];
+}
+
+export interface Question { id: string; ask: string; why: string; options: string[]; answer?: string }
+
+export interface BookBrief {
+  /** The person's own words that started it, unchanged. */
+  idea: string;
+  title: string;
+  subtitle: string;
+  audience: string;
+  purpose: string;
+  minutes: number;
+  format: BookFormat;
+  language: string;
+  /** An existing text read word for word (a public-domain book, their own document), or an original script. */
+  source: { kind: "original" | "text"; name: string; url?: string; edition?: string };
+}
+
+export interface BookData {
+  v: 1;
+  brief: BookBrief;
+  pillars: Pillars;
+  cast: CastMember[];
+  scenes: Scene[];
+  questions: Question[];
+  research: { notes: string[]; sources: string[]; searches: number };
+  spend: SpendLine;
+  /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */
+  written: Record<string, string>;
+  log: Array<{ at: string; text: string }>;
+  /** A note from the person (an answer, a change) not yet folded in. */
+  inbox: Array<{ at: string; words: string }>;
+  /** Inbox notes already folded in (their times), so a note is never applied twice. */
+  handled?: string[];
+  /** The person's changes folded in so far (their words), for the writer of later scenes. */
+  inboxApplied?: string[];
+  /** Board cards the person removed: never drawn again. */
+  removed?: string[];
+  /** The narrator's voice (never anyone else's). */
+  narratorVoice?: string;
+  /** Searches the plan asked for, run in the research step. */
+  queries?: string[];
+  researched?: boolean;
+  /** The deeper research once the person's own budget is there (sized by it, up to a thousand searches). */
+  deepResearched?: boolean;
+}
+
+export const NARRATOR = "narrator";
+
+export function slug(s: string, max = 24): string {
+  const t = String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  return (t || "x").slice(0, max);
+}
+
+// ── Beats become shots ────────────────────────────────────────────────────────────────────────
+
+/** The quiet between two lines, and the longer one between scenes. */
+export const LINE_GAP = 0.18;
+export const SCENE_GAP = 0.8;
+export const LEAD_IN = 0.4;
+
+/**
+ * Shots from a scene's spoken beats: one picture for each beat, so the picture always shows what
+ * the words say at that moment. A beat shorter than 4.5 seconds shares a neighbour's picture (the one
+ * before when the two fit in 18 seconds, else the one after), so no picture flashes by; a picture
+ * that would stay up longer than 9 seconds gets a second, closer picture of the same moment.
+ */
+/** Two beats may share a picture up to this long: past 9 seconds the closer second picture splits it. */
+export const MERGE_MAX_SECONDS = 2 * SHOT_MAX_SECONDS;
+export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = []): Shot[] {
+  const kept = new Map(keep.map((s) => [s.id, s]));
+  const drafts: Beat[][] = scene.beats.map((b) => [b]);
+  const secsOf = (d: Beat[]) => d.reduce((t, b) => t + beatSeconds(b), 0) + LINE_GAP * Math.max(0, d.length - 1);
+  for (let i = 0; i < drafts.length && drafts.length > 1; i++) {
+    const d = drafts[i]!;
+    if (secsOf(d) >= SHOT_MIN_SECONDS) continue;
+    const prev = drafts[i - 1];
+    const next = drafts[i + 1];
+    if (prev && secsOf(prev) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+      prev.push(...d);
+      drafts.splice(i, 1);
+      i--;
+    } else if (next && secsOf(next) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+      next.unshift(...d);
+      drafts.splice(i, 1);
+      i--;
+    }
+  }
+  const out: Shot[] = [];
+  for (const d of drafts) {
+    // The picture is the one planned for the beat that is on screen longest.
+    const main = d.reduce((a, b) => (beatSeconds(b) > beatSeconds(a) ? b : a), d[0]!);
+    const id = `${scene.id}-${main.id}`;
+    out.push(withKept(kept.get(id), {
+      id,
+      beats: d.map((b) => b.id),
+      prompt: main.picture,
+      cast: main.cast,
+      focusWords: main.focus,
+      move: { type: main.move ?? "push" },
+    }));
+    if (secsOf(d) > SHOT_MAX_SECONDS) {
+      const cid = `${id}-c`;
+      out.push(withKept(kept.get(cid), {
+        id: cid,
+        beats: [],
+        prompt: main.picture,
+        cast: main.cast,
+        focusWords: main.focus,
+        move: { type: "push" },
+        closer: true,
+      }));
+    }
+  }
+  return out;
+}
+
+function withKept(old: Shot | undefined, fresh: Shot): Shot {
+  if (!old) return fresh;
+  // A picture already made for the same words is kept (never paid for twice).
+  return old.prompt === fresh.prompt ? { ...fresh, picture: old.picture, move: { ...fresh.move, focus: old.move.focus ?? null } } : fresh;
+}
+
+export function beatSeconds(b: Beat | undefined): number {
+  if (!b) return 0;
+  if (b.voice && b.voice.seconds > 0) return b.voice.seconds;
+  const words = String(b.say ?? "").trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1.2, (words / WORDS_PER_MINUTE) * 60);
+}
+
+/**
+ * When every beat and shot plays, from the start of the book: a short lead-in, the quiet between lines,
+ * a longer one between scenes. A closer picture takes the second half of its beat.
+ */
+export function timeScenes(scenes: Scene[]): void {
+  let t = LEAD_IN;
+  for (const sc of scenes) {
+    sc.start = t;
+    const beatStart = new Map<string, number>();
+    for (const b of sc.beats) {
+      beatStart.set(b.id, t);
+      t += beatSeconds(b) + LINE_GAP;
+    }
+    const end = t - LINE_GAP;
+    sc.seconds = Math.max(0, end - sc.start);
+    const spokenFor = (s: Shot) => s.beats.reduce((n, id) => n + beatSeconds(sc.beats.find((x) => x.id === id)), 0) + LINE_GAP * Math.max(0, s.beats.length - 1);
+    for (let i = 0; i < sc.shots.length; i++) {
+      const s = sc.shots[i]!;
+      if (s.closer) {
+        // The second half of the picture before it: the same moment, closer.
+        const prev = sc.shots[i - 1];
+        s.start = prev ? (prev.start ?? sc.start) + spokenFor(prev) / 2 : sc.start;
+      } else {
+        s.start = beatStart.get(s.beats[0]!) ?? sc.start;
+      }
+      if (i === 0) s.start = sc.start;
+    }
+    for (let i = 0; i < sc.shots.length; i++) {
+      const s = sc.shots[i]!;
+      const next = sc.shots[i + 1];
+      s.end = next ? next.start! : end + SCENE_GAP;
+    }
+    t = end + SCENE_GAP;
+  }
+}
+
+// ── One move per picture ──────────────────────────────────────────────────────────────────────
+
+/**
+ * The moves for a scene's shots: a scene opens on its subject and pulls back to reveal; after that
+ * the planned move is kept unless it repeats the one before, which then turns the other way. The
+ * same rule as BeeZillaMotion.planMoves in the browser (scripts/test-video-book.ts checks they agree).
+ */
+export function planMoves(shots: Array<{ scene?: number | string; move?: MovePlan | null }>): MovePlan[] {
+  const out: MovePlan[] = [];
+  let prev: MovePlan | null = null;
+  shots.forEach((s, i) => {
+    const want = s.move?.type;
+    const firstOfScene = i === 0 || shots[i - 1]!.scene !== s.scene;
+    let type: MovePlan["type"];
+    if (firstOfScene && !want) type = "pull";
+    else if (want === "push" || want === "pull" || want === "pan") type = want;
+    else type = prev?.type === "push" ? "pull" : "push";
+    let dir: "left" | "right" = s.move?.dir === "left" ? "left" : "right";
+    if (prev && type === prev.type) {
+      if (type === "pan") dir = prev.dir === "left" ? "right" : "left";
+      else type = type === "push" ? "pull" : "push";
+    }
+    const m: MovePlan = { type, focus: s.move?.focus ?? null };
+    if (type === "pan") m.dir = dir;
+    out.push(m);
+    prev = m;
+  });
+  return out;
+}
+
+// ── Voices ────────────────────────────────────────────────────────────────────────────────────
+
+export interface VoiceOption { name: string; gender: "male" | "female" | "any"; tone: string }
+
+/**
+ * The voices the speech model offers. The default list is OpenAI's gpt-audio voices (BeeZilla's
+ * voice lane, voice.ts); a deployment on another speech model sets BZ_VB_VOICES to its own list
+ * (JSON: [{ "name": "Orus", "gender": "male", "tone": "firm, warm narrator" }, …]).
+ * The tone words come from the providers' own descriptions and reviews — BeeZilla can't hear them,
+ * so it casts from what listeners report and records why (owner: "you can't hear the voices
+ * yourself ... look at different reviews for different voices online").
+ */
+export const DEFAULT_VOICES: VoiceOption[] = [
+  { name: "cedar", gender: "male", tone: "natural, deep and warm; steady narrator" },
+  { name: "marin", gender: "female", tone: "natural, clear and warm; steady narrator" },
+  { name: "ash", gender: "male", tone: "clear, firm, confident" },
+  { name: "ballad", gender: "male", tone: "warm, expressive, gentle" },
+  { name: "echo", gender: "male", tone: "smooth, calm, measured" },
+  { name: "verse", gender: "male", tone: "expressive, dynamic, dramatic" },
+  { name: "coral", gender: "female", tone: "warm, friendly, bright" },
+  { name: "sage", gender: "female", tone: "calm, wise, soft" },
+  { name: "shimmer", gender: "female", tone: "light, bright, young" },
+  { name: "alloy", gender: "any", tone: "neutral, even, balanced" },
+];
+
+export function voiceList(env: Record<string, string | undefined> = process.env): VoiceOption[] {
+  const raw = env.BZ_VB_VOICES;
+  if (raw && raw.trim()) {
+    try {
+      const list = JSON.parse(raw) as unknown;
+      if (Array.isArray(list)) {
+        const clean = list
+          .map((v) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {}))
+          .filter((v) => typeof v.name === "string" && /^[\w.-]{1,40}$/.test(String(v.name)))
+          .map((v) => ({
+            name: String(v.name),
+            gender: v.gender === "male" || v.gender === "female" ? (v.gender as "male" | "female") : ("any" as const),
+            tone: String(v.tone ?? "").slice(0, 120),
+          }));
+        if (clean.length >= 2) return clean;
+      }
+    } catch {
+      /* fall through to the default list */
+    }
+  }
+  return DEFAULT_VOICES;
+}
+
+/**
+ * A voice for the narrator and for every character who speaks: the same voice everywhere, never one
+ * voice for two characters, a woman never voiced by a man's voice nor a man by a woman's, and the
+ * narrator only ever the narrator. A voice the person (or an earlier book) already gave a character
+ * is kept. When there are more speakers than voices, the ones left are cast but flagged, never
+ * silently doubled.
+ */
+export function castVoices(
+  cast: Array<Pick<CastMember, "id" | "speaks" | "gender" | "voice">>,
+  narrator: { voice?: string; gender?: "male" | "female" | "any" },
+  voices: VoiceOption[] = voiceList(),
+  preferred: Record<string, string> = {},
+): { narrator: string; byId: Record<string, string>; short: string[] } {
+  const taken = new Set<string>();
+  const byId: Record<string, string> = {};
+  const short: string[] = [];
+  const known = new Set(voices.map((v) => v.name));
+  const pick = (gender: "male" | "female" | "any", want?: string): string | null => {
+    if (want && known.has(want) && !taken.has(want)) return want;
+    const fits = voices.filter((v) => !taken.has(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
+    const exact = fits.filter((v) => gender === "any" || v.gender === gender);
+    const v = (exact[0] ?? fits[0]) ?? null;
+    return v ? v.name : null;
+  };
+  const nv = pick(narrator.gender ?? "male", narrator.voice ?? preferred[NARRATOR]) ?? pick("any") ?? voices[0]!.name;
+  taken.add(nv);
+  // Characters who already have a voice keep it first, so a new one can't take it.
+  const speakers = cast.filter((c) => c.speaks);
+  for (const c of speakers) {
+    const want = c.voice ?? preferred[c.id];
+    if (want && known.has(want) && !taken.has(want)) {
+      byId[c.id] = want;
+      taken.add(want);
+    }
+  }
+  for (const c of speakers) {
+    if (byId[c.id]) continue;
+    const v = pick(c.gender);
+    if (v) {
+      byId[c.id] = v;
+      taken.add(v);
+    } else {
+      short.push(c.id);
+    }
+  }
+  return { narrator: nv, byId, short };
+}
+
+/** Two speakers on one voice is a mistake the book must not ship with. */
+export function voiceCollisions(byId: Record<string, string>, narrator: string): string[] {
+  const seen = new Map<string, string>([[narrator, NARRATOR]]);
+  const out: string[] = [];
+  for (const [id, v] of Object.entries(byId)) {
+    if (seen.has(v)) out.push(`${id} and ${seen.get(v)} share the voice ${v}`);
+    else seen.set(v, id);
+  }
+  return out;
+}
+
+// ── Pictures: the words sent to the picture maker ───────────────────────────────────────────
+
+/**
+ * A character sheet. Owner: "All character sheets should show the body only and have a separate
+ * section for the head enlarged. So you get lots of detail in the head, and it doesn't try to take
+ * that detail from the different bodies." The views and the plain background follow what worked in
+ * the Bible productions (four views and a head close-up, critiqued until right) and the December 2026
+ * practice (one hero, the same single character in every panel, locked colours, nothing in the hands).
+ */
+export function sheetPrompt(c: CastMember, p: Pillars): string {
+  const style = `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim();
+  if (c.kind === "object" || c.kind === "place") {
+    return [
+      `Reference sheet for ${c.name}, to keep it exactly the same in every later picture.`,
+      `Wide landscape image, 16:9, plain light-grey background, even soft light.`,
+      `Left two-thirds: ${c.name} shown whole from four angles (front, three-quarter, side, from above), at the same scale, nothing cut off at the edges.`,
+      `Right third: one large close-up of its most distinctive detail, showing every material and marking clearly.`,
+      `What it is: ${c.look}.`,
+      style,
+      rulesLine(p),
+      `No words, letters, numbers or labels anywhere in the image.`,
+    ].filter(Boolean).join("\n");
+  }
+  return [
+    `Character sheet for ${c.name}, to keep this exact ${c.kind === "creature" ? "creature" : "person"} the same in every later picture.`,
+    `Wide landscape image, 16:9, plain light-grey background, even soft studio light.`,
+    `Left two-thirds — THE BODY: the same single ${c.kind === "creature" ? "creature" : "person"} full length in four views side by side (front, three-quarter, side, back), at the same scale, standing relaxed, feet visible, hands empty and relaxed, nothing cut off at the edges. Same clothes and colours in every view.`,
+    `Right third — THE HEAD, ENLARGED: a large head-and-shoulders close-up from the front, and a smaller three-quarter head view, showing every detail of the face, eyes, ${c.kind === "creature" ? "features" : "hair and beard"} sharply. All the face detail lives here, so the small bodies need none of it.`,
+    `Who: ${c.look}.`,
+    c.head ? `Face and head: ${c.head}.` : "",
+    c.age ? `Age: ${c.age}.` : "",
+    style,
+    `Correct anatomy: ${c.kind === "creature" ? "exactly the limbs, wings and faces described, counted twice" : "two arms, two hands, five fingers on each hand, joints bending the right way"}.`,
+    rulesLine(p),
+    `No words, letters, numbers or labels anywhere in the image.`,
+  ].filter(Boolean).join("\n");
+}
+
+/**
+ * One scene picture. Each attached picture is named for what it gives (December 2026 practice:
+ * "Image 1 supplies the face, hair and clothing…"), the subject comes first with an action from the
+ * words, and there is room around the subject because the camera will move.
+ */
+export function shotPrompt(
+  shot: Shot,
+  scene: Scene,
+  p: Pillars,
+  refs: Array<{ role: "sheet" | "previous"; name?: string }>,
+  words: string,
+): string {
+  const lines: string[] = [];
+  refs.forEach((r, i) => {
+    if (r.role === "sheet") lines.push(`Image ${i + 1} is the reference sheet for ${r.name}: use ${r.name} exactly as on it — same face, ${/object|place/.test(r.name ?? "") ? "" : "hair, "}clothes and colours.`);
+    else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change the camera angle and the action.`);
+  });
+  if (shot.closer) lines.push(`A closer view of the same moment as the previous picture, nearer to ${shot.focusWords || "the subject"}.`);
+  lines.push(
+    `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
+    `The words being spoken while it shows: "${words.slice(0, 600)}". Show exactly what these words say at this moment.`,
+    `Scene: ${scene.title}. Feeling: ${scene.emotion}.`,
+    `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim(),
+    p.palette.length ? `Colour feel: ${p.palette.join(", ")}.` : "",
+    `Keep the main subject (${shot.focusWords || "the subject"}) fully in frame with space around it — the camera will slowly zoom or pan. At most two main subjects.`,
+    rulesLine(p),
+    `No words, letters, numbers, captions or watermarks in the image.`,
+  );
+  return lines.filter(Boolean).join("\n").slice(0, 3900);
+}
+
+function rulesLine(p: Pillars): string {
+  return p.rules.length ? `Rules: ${p.rules.slice(0, 8).join(" ")}` : "";
+}
+
+// ── Music ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Words for one scene's music: original, instrumental, the scene's own feelings, the book's musical
+ * world (the instruments of the time and place when nothing else is known), and never the same
+ * piece twice (the earlier scenes' cues are named so this one differs).
+ */
+export function musicPrompt(scene: Scene, p: Pillars, seconds: number, earlier: string[]): string {
+  return [
+    `Original instrumental underscore for a narrated scene, about ${Math.round(seconds)} seconds. No vocals, no singing, no lyrics.`,
+    `Feeling: ${scene.emotion}. ${p.feel ? `The whole book feels ${p.feel}.` : ""}`,
+    `Musical world: ${p.music}.`,
+    `It sits under a voice: sparse, warm, restrained, leaving space for the words; no sudden hits, no creepy sounds, no static.`,
+    `Change with the feeling: darker, slower and lower where the words are hard; lighter where they lift.`,
+    earlier.length ? `Different from the earlier scenes' music (${earlier.slice(-3).join("; ")}): another lead instrument or tempo.` : "",
+    `A gentle start and a real ending or fade.`,
+  ].filter(Boolean).join(" ").slice(0, 1900);
+}
+
+// ── The timeline the player plays ───────────────────────────────────────────────────────────
+
+export interface Timeline {
+  v: 1;
+  id: string;
+  title: string;
+  subtitle: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  madeUntil: number;
+  complete: boolean;
+  palette: { bg: string; text: string; accent: string };
+  font: string;
+  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
+  music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
+  captions: Array<{ start: number; end: number; text: string }>;
+  chapters: Array<{ start: number; title: string }>;
+}
+
+export const CROSSFADE = 0.6;
+/** Music about 20 dB under the voice (the owner's "about 20 LU under the voice"). */
+export const MUSIC_GAIN = 0.1;
+
+/**
+ * The timeline: every made scene in order, up to the first scene not yet finished. The player plays
+ * what's made while the rest is still being made.
+ */
+export function buildTimeline(id: string, data: BookData, colours: { bg?: string; text?: string; accent?: string } = {}, font = "Inter"): Timeline {
+  timeScenes(data.scenes);
+  const names = new Map<string, string>([[NARRATOR, "Narrator"], ...data.cast.map((c) => [c.id, c.name] as [string, string])]);
+  const shots: Timeline["shots"] = [];
+  const voice: Timeline["voice"] = [];
+  const music: Timeline["music"] = [];
+  const captions: Timeline["captions"] = [];
+  const chapters: Timeline["chapters"] = [];
+  let madeUntil = 0;
+  let ended = false;
+  for (const sc of data.scenes) {
+    if (sc.state !== "done" || ended) { ended = true; continue; }
+    const scStart = sc.start ?? 0;
+    const scEnd = scStart + (sc.seconds ?? 0);
+    chapters.push({ start: round2(scStart), title: `Scene ${sc.n} · ${sc.title}` });
+    let t = scStart;
+    for (const b of sc.beats) {
+      const secs = beatSeconds(b);
+      if (b.voice) {
+        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: names.get(b.who) ?? b.who, text: b.say });
+        for (const cue of captionCues(b.say, t, secs)) captions.push(cue);
+      }
+      t += secs + LINE_GAP;
+    }
+    const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: s.move })));
+    sc.shots.forEach((s, i) => {
+      if (!s.picture) return;
+      // The very first picture is up from the first frame (the voice starts a moment later), so a
+      // paused player shows it, never a black screen.
+      const first = shots.length === 0;
+      shots.push({
+        id: s.id,
+        scene: sc.n,
+        start: first ? 0 : round2(s.start ?? scStart),
+        end: round2(s.end ?? scEnd),
+        fade: CROSSFADE,
+        url: s.picture.url,
+        w: s.picture.w ?? 1920,
+        h: s.picture.h ?? 1080,
+        move: { ...moves[i]!, focus: s.move.focus ?? null },
+        title: s.focusWords || sc.title,
+      });
+    });
+    if (sc.music) {
+      music.push({ id: `m-${sc.id}`, start: round2(Math.max(0, scStart - 0.4)), end: round2(scEnd + SCENE_GAP), url: sc.music.url, gain: MUSIC_GAIN, fadeIn: 2, fadeOut: 3 });
+    }
+    madeUntil = scEnd + SCENE_GAP;
+  }
+  const complete = data.scenes.length > 0 && data.scenes.every((s) => s.state === "done");
+  return {
+    v: 1,
+    id,
+    title: data.brief.title,
+    subtitle: data.brief.subtitle,
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    duration: round2(madeUntil),
+    madeUntil: round2(madeUntil),
+    complete,
+    palette: { bg: colours.bg || "#0A0A0A", text: colours.text || "#FFFFFF", accent: colours.accent || "#FFC107" },
+    font,
+    shots,
+    voice,
+    music,
+    captions,
+    chapters,
+  };
+}
+
+/** Caption cues for one spoken beat: short pieces of about 12 words, timed by their share of the words. */
+export function captionCues(text: string, start: number, seconds: number): Array<{ start: number; end: number; text: string }> {
+  const words = String(text ?? "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (!words.length || seconds <= 0) return [];
+  const pieces: string[][] = [];
+  let cur: string[] = [];
+  for (const w of words) {
+    cur.push(w);
+    const len = cur.join(" ").length;
+    if (len >= 70 || (len >= 38 && /[.,;:!?]$/.test(w))) { pieces.push(cur); cur = []; }
+  }
+  if (cur.length) pieces.push(cur);
+  const total = words.length;
+  let at = start;
+  return pieces.map((p) => {
+    const d = (p.length / total) * seconds;
+    const cue = { start: round2(at), end: round2(at + d), text: p.join(" ") };
+    at += d;
+    return cue;
+  });
+}
+
+export function toVtt(captions: Timeline["captions"]): string {
+  const stamp = (s: number) => {
+    const ms = Math.max(0, Math.round(s * 1000));
+    const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), sec = Math.floor((ms % 60000) / 1000), r = ms % 1000;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(r).padStart(3, "0")}`;
+  };
+  const body = captions.map((c, i) => `${i + 1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text.replace(/-->/g, "→")}`).join("\n\n");
+  return `WEBVTT\n\n${body}${body ? "\n" : ""}`;
+}
+
+// ── The Idea Board ───────────────────────────────────────────────────────────────────────────
+
+export interface BoardCard { id: string; kind: string; title: string; body?: string; url?: string; contentType?: string; x: number; y: number; w?: number; h?: number; state?: string; book?: string; style?: string }
+export interface BoardLink { id: string; from: string; to: string; label?: string }
+
+/** A short, stable prefix for this book's cards (board card ids are at most 40 characters). */
+export function cardPrefix(bookId: string): string {
+  return `vb${bookId.replace(/[^A-Za-z0-9]/g, "").slice(-8)}`;
+}
+
+const COL = 300;          // a scene column
+const SHEET_W = 300;
+const SHOT_W = 240;
+
+/**
+ * Where the storyboard sits: a heading and the player on top, then the pillars and questions, the
+ * character and object sheets in a row, the scenes left to right under them (Scene 1, Scene 2, …),
+ * and each scene's pictures under its card. A line runs from every sheet to every scene the
+ * character is in, like a mind map, so the person sees what feeds what and can change it. Placed
+ * from `origin` (to the right of anything already on the board); ids are stable, so drawing it again
+ * moves nothing the person moved and never duplicates a card.
+ */
+export function layoutBoard(
+  bookId: string,
+  data: BookData,
+  origin: { x: number; y: number },
+  opts: { playerState?: string; status?: string } = {},
+): { cards: BoardCard[]; links: BoardLink[]; area: string } {
+  const p = cardPrefix(bookId);
+  const cards: BoardCard[] = [];
+  const links: BoardLink[] = [];
+  const x0 = origin.x, y0 = origin.y;
+  const sceneCount = Math.max(1, data.scenes.length);
+  const width = Math.max(1100, 60 + sceneCount * COL + 40);
+  // The player card is about 470 px tall (its picture is 16:9 at 520 wide, plus its controls): the
+  // sheets start below it so nothing covers its Play button.
+  const sheetsY = y0 + 640;
+  const scenesY = sheetsY + 330;
+  cards.push({ id: `${p}-title`, kind: "note", style: "heading", title: data.brief.title || "Video book", x: x0 + 30, y: y0 + 24 });
+  // The player is never marked "running": a running card is drawn dimmed and pulsing, and the first
+  // scene must be watchable (and its Play button still) while the rest is made.
+  cards.push({
+    id: `${p}-play`, kind: "videobook", book: bookId, title: `${data.brief.title || "Video book"} — watch`,
+    body: opts.status ?? "", x: x0 + 30, y: y0 + 90, w: 520,
+  });
+  cards.push({ id: `${p}-pillars`, kind: "note", title: "Pillars: look, feel, voice", body: pillarsText(data), x: x0 + 590, y: y0 + 90 });
+  cards.push({ id: `${p}-questions`, kind: "note", title: "Questions while I work", body: questionsText(data), x: x0 + 830, y: y0 + 90 });
+  data.cast.forEach((c, i) => {
+    const id = `${p}-cast-${slug(c.id, 16)}`;
+    const noPicture = !c.sheet && c.sheetFailed;
+    cards.push({
+      id,
+      kind: c.sheet ? "image" : "note",
+      title: `${c.kind === "object" || c.kind === "place" ? "Object sheet" : noPicture && c.speaks ? "Voice" : "Character sheet"} · ${c.name}`,
+      body: c.sheet ? undefined : noPicture ? `${c.look}${c.voice ? `\nVoice: ${c.voice}${c.direction ? ` — ${c.direction}` : ""}` : ""}` : `Making the sheet…\n${c.look}`,
+      url: c.sheet?.url,
+      contentType: c.sheet ? "image/jpeg" : undefined,
+      state: c.sheet || noPicture ? undefined : "running",
+      x: x0 + 30 + i * (SHEET_W + 20),
+      y: sheetsY,
+      w: c.sheet ? SHEET_W : undefined,
+    });
+  });
+  data.scenes.forEach((sc, i) => {
+    const sid = `${p}-scene-${sc.n}`;
+    const sx = x0 + 30 + i * COL;
+    // Only the scene being made now shows as working; planned and made ones stay plain.
+    const making = sc.state === "written" || sc.state === "voiced" || sc.state === "pictured";
+    cards.push({ id: sid, kind: "note", title: `Scene ${sc.n} · ${sc.title}`, body: sceneText(sc, data), x: sx, y: scenesY, state: making ? "running" : undefined });
+    for (const castId of sc.cast) {
+      const cid = `${p}-cast-${slug(castId, 16)}`;
+      if (data.cast.some((c) => c.id === castId)) links.push({ id: `${p}-l-${slug(castId, 12)}-${sc.n}`, from: cid, to: sid });
+    }
+    let y = scenesY + 260;
+    sc.shots.forEach((s, j) => {
+      if (!s.picture && !s.failed) return;
+      const id = `${p}-shot-${sc.n}-${j}`;
+      cards.push({
+        id,
+        kind: s.picture ? "image" : "note",
+        title: s.focusWords ? `${sc.n}.${j + 1} · ${s.focusWords}`.slice(0, 120) : `Shot ${sc.n}.${j + 1}`,
+        url: s.picture?.url,
+        contentType: s.picture ? "image/jpeg" : undefined,
+        body: s.picture ? undefined : `This picture didn't work: ${s.failed}`,
+        state: s.picture ? undefined : "failed",
+        x: sx,
+        y,
+        w: s.picture ? SHOT_W : undefined,
+      });
+      y += 190;
+    });
+  });
+  const lowest = Math.max(scenesY + 300, ...cards.map((c) => c.y + (c.kind === "image" ? 220 : 160)));
+  const area = `${p}-area`;
+  cards.unshift({ id: area, kind: "area", title: `Video book · ${data.brief.title || ""}`.slice(0, 200), x: x0, y: y0, w: width, h: lowest - y0 + 60 });
+  return { cards, links, area };
+}
+
+export function pillarsText(d: BookData): string {
+  const p = d.pillars;
+  return [
+    `For: ${d.brief.audience}`,
+    `Look: ${p.look}`,
+    p.era ? `Time and place: ${p.era}` : "",
+    `Feel: ${p.feel}`,
+    `Emotion: ${p.emotion}`,
+    `Writing: ${p.writing}`,
+    `Music: ${p.music}`,
+    p.palette.length ? `Colours: ${p.palette.join(", ")}` : "",
+    p.brand ? `Brand: ${p.brand}` : "",
+    p.rules.length ? `Rules: ${p.rules.join(" · ")}` : "",
+    "",
+    "Change anything here and I'll follow it from the next picture on.",
+  ].filter((l) => l !== "").join("\n").slice(0, 3900);
+}
+
+export function questionsText(d: BookData): string {
+  const open = d.questions.filter((q) => !q.answer);
+  if (!open.length) return "All answered — thank you. Tell me anytime if you want something different.";
+  return [
+    "I'm going ahead with my best guess for each; answer any in Talk and I'll follow it.",
+    "",
+    ...open.slice(0, 6).map((q, i) => `${i + 1}. ${q.ask}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`),
+  ].join("\n").slice(0, 3900);
+}
+
+export function sceneText(sc: Scene, d: BookData): string {
+  const who = sc.cast.map((id) => d.cast.find((c) => c.id === id)?.name ?? id).join(", ");
+  const head = [sc.summary, sc.emotion ? `Feeling: ${sc.emotion}` : "", who ? `With: ${who}` : ""].filter(Boolean).join("\n");
+  const beats = sc.beats.slice(0, 14).map((b, i) => `${i + 1}. ${b.who === NARRATOR ? "" : `${d.cast.find((c) => c.id === b.who)?.name ?? b.who}: `}${b.say}`);
+  const state = sc.state === "done" ? "Made." : sc.state === "planned" ? "Planned — I'll write it soon." : "Making it now…";
+  return [head, "", ...beats, beats.length < sc.beats.length ? `… and ${sc.beats.length - beats.length} more lines` : "", "", state].filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n").slice(0, 3900);
+}
+
+// ── A website's colours ───────────────────────────────────────────────────────────────────────
+
+/** A website or domain named in their words ("for greenacres.org", "https://shop.example.com"), never an email. */
+export function domainIn(words: string): string | null {
+  const t = String(words ?? "").replace(/\S+@\S+/g, " ");
+  const m = /\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|ai|app|dev|edu|gov|church|shop|store|us|uk|ca|au|de|fr|nl|info|biz|me|tv)(?:\/[^\s)]*)?)/i.exec(t);
+  return m ? m[1]!.replace(/[.,;:!?)]+$/, "") : null;
+}
+
+/**
+ * The colours a page is dressed in: its declared theme colour first, then the hex colours its own styles
+ * use most, leaving out near-white, near-black and greys (unless the page is nothing but those).
+ * Owner: "let's say it's a green and white domain. Everything should absorb that feel."
+ */
+export function coloursFromHtml(html: string, max = 4): string[] {
+  const h = String(html ?? "").slice(0, 600_000);
+  const out: string[] = [];
+  const theme = /<meta[^>]+name=["']theme-color["'][^>]*content=["'](#[0-9a-f]{3,8})["']/i.exec(h) || /<meta[^>]+content=["'](#[0-9a-f]{3,8})["'][^>]*name=["']theme-color["']/i.exec(h);
+  const norm = (c: string) => {
+    let x = c.toLowerCase().replace(/^#/, "");
+    if (x.length === 3 || x.length === 4) x = x.slice(0, 3).split("").map((d) => d + d).join("");
+    return x.length >= 6 ? `#${x.slice(0, 6)}` : "";
+  };
+  if (theme) { const t = norm(theme[1]!); if (t) out.push(t); }
+  const styles = [...h.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n") + "\n" + [...h.matchAll(/style=["']([^"']+)["']/gi)].map((m) => m[1]).join("\n");
+  const count = new Map<string, number>();
+  for (const m of styles.matchAll(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi)) { const c = norm(m[0]); if (c) count.set(c, (count.get(c) ?? 0) + 1); }
+  const grey = (c: string) => {
+    const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+    return Math.max(r, g, b) - Math.min(r, g, b) < 18;
+  };
+  const ranked = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  for (const c of ranked) { if (!grey(c) && !out.includes(c)) out.push(c); if (out.length >= max) break; }
+  if (!out.length) for (const c of ranked.slice(0, 2)) out.push(c);
+  return out.slice(0, max);
+}
+
+// ── Cleaning what a model wrote ───────────────────────────────────────────────────────────────
+
+/** The first JSON object in a model's answer, or null. */
+export function firstJson(text: string): Record<string, unknown> | null {
+  const s = String(text ?? "");
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+  const body = fenced ? fenced[1]! : s;
+  const start = body.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < body.length; i++) {
+    const ch = body[i]!;
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          const v = JSON.parse(body.slice(start, i + 1)) as unknown;
+          return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+const str = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** The plan a model wrote (brief, pillars, cast, scenes, questions), kept to what the book can use. */
+export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fallbackTitle: string): Omit<BookData, "research" | "spend" | "written" | "log" | "inbox"> {
+  const r = raw ?? {};
+  const b = (r.brief && typeof r.brief === "object" ? r.brief : r) as Record<string, unknown>;
+  const pr = (r.pillars && typeof r.pillars === "object" ? r.pillars : {}) as Record<string, unknown>;
+  const format = (["audiobook", "videobook", "mixed", "movie"] as const).find((f) => f === b.format) ?? "videobook";
+  const sourceRaw = (b.source && typeof b.source === "object" ? b.source : {}) as Record<string, unknown>;
+  const brief: BookBrief = {
+    idea: idea.slice(0, 4000),
+    title: str(b.title, 120) || fallbackTitle.slice(0, 120) || "Video book",
+    subtitle: str(b.subtitle, 160),
+    audience: str(b.audience, 160) || "everyone",
+    purpose: str(b.purpose, 300),
+    minutes: clampMinutes(b.minutes),
+    format,
+    language: str(b.language, 40) || "English",
+    source: {
+      kind: sourceRaw.kind === "text" ? "text" : "original",
+      name: str(sourceRaw.name, 200),
+      url: /^https:\/\/[^\s]+$/i.test(String(sourceRaw.url ?? "")) ? String(sourceRaw.url).slice(0, 500) : undefined,
+      edition: str(sourceRaw.edition, 120) || undefined,
+    },
+  };
+  const pillars: Pillars = {
+    brand: str(pr.brand, 300),
+    palette: arr(pr.palette).map((c) => str(c, 40)).filter(Boolean).slice(0, 6),
+    look: str(pr.look, 300) || "cinematic, high-resolution pictures with natural light",
+    feel: str(pr.feel, 200),
+    emotion: str(pr.emotion, 200),
+    writing: str(pr.writing, 300) || "spoken to one person, plain words, short sentences",
+    music: str(pr.music, 300) || "warm acoustic instruments that suit the time and place",
+    era: str(pr.era, 200),
+    rules: arr(pr.rules).map((x) => str(x, 200)).filter(Boolean).slice(0, 10),
+  };
+  const ids = new Set<string>();
+  const cast: CastMember[] = arr(r.cast).slice(0, 14).map((x) => {
+    const c = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    let id = slug(str(c.id, 40) || str(c.name, 40), 24);
+    while (ids.has(id) || id === NARRATOR) id = `${id}-2`;
+    ids.add(id);
+    const kind = (["person", "creature", "object", "place"] as const).find((k) => k === c.kind) ?? "person";
+    const gender = c.gender === "female" ? "female" : c.gender === "male" ? "male" : "any";
+    return {
+      id,
+      name: str(c.name, 80) || id,
+      kind,
+      look: str(c.look, 700),
+      head: str(c.head, 400),
+      speaks: c.speaks === true && (kind === "person" || kind === "creature"),
+      gender,
+      age: str(c.age, 60),
+      voice: str(c.voice, 40) || undefined,
+      direction: str(c.direction, 300) || undefined,
+    } as CastMember;
+  });
+  const castIds = new Set(cast.map((c) => c.id));
+  const scenes: Scene[] = arr(r.scenes).slice(0, 24).map((x, i) => {
+    const s = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    return {
+      n: i + 1,
+      id: `s${i + 1}`,
+      title: str(s.title, 120) || `Scene ${i + 1}`,
+      summary: str(s.summary, 600),
+      emotion: str(s.emotion, 160),
+      cast: arr(s.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)),
+      passage: str(s.passage, 4000) || undefined,
+      beats: [],
+      shots: [],
+      state: "planned" as SceneState,
+    };
+  });
+  const questions: Question[] = arr(r.questions).slice(0, 6).map((x, i) => {
+    const q = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    return { id: `q${i + 1}`, ask: str(q.ask, 200), why: str(q.why, 200), options: arr(q.options).map((o) => str(o, 60)).filter(Boolean).slice(0, 4) };
+  }).filter((q) => q.ask);
+  return { v: 1, brief, pillars, cast, scenes, questions };
+}
+
+/** A scene's beats as a model wrote them, kept to the cast and the limits. */
+export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<string>, max = 40): Beat[] {
+  const r = raw ?? {};
+  const list = arr(r.beats).slice(0, max);
+  return list.map((x, i) => {
+    const b = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const who = slug(str(b.who, 40), 24);
+    const move = b.move === "pull" || b.move === "pan" || b.move === "push" ? (b.move as MovePlan["type"]) : undefined;
+    return {
+      id: `b${i + 1}`,
+      say: String(b.say ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
+      who: castIds.has(who) ? who : NARRATOR,
+      picture: str(b.picture, 900),
+      cast: arr(b.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
+      focus: str(b.focus, 120),
+      move,
+    };
+  }).filter((b) => b.say && b.picture);
+}
+
+/** The face box a picture-looker reported, if it is a sensible box. */
+export function cleanFocus(raw: Record<string, unknown> | null): Focus | null {
+  if (!raw) return null;
+  const f = (raw.focus && typeof raw.focus === "object" ? raw.focus : raw) as Record<string, unknown>;
+  const n = (v: unknown) => Number(v);
+  let w = n(f.w ?? f.width), h = n(f.h ?? f.height);
+  // A top-left box instead of a centre: the looker is asked for the centre, but accept either.
+  const corner = f.left !== undefined || f.top !== undefined;
+  let x = corner ? n(f.left) + w / 2 : n(f.x);
+  let y = corner ? n(f.top) + h / 2 : n(f.y);
+  if (![x, y, w, h].every(Number.isFinite)) return null;
+  // Percent instead of fractions: bring it back to 0..1.
+  if ([x, y, w, h].some((v) => v > 1.5)) { x /= 100; y /= 100; w /= 100; h /= 100; }
+  if (w <= 0 || h <= 0 || w > 1 || h > 1 || x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return { x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+/** Spoken words vs what was meant: the share of the meant words the speech left out. */
+export function missingShare(meant: string, said: string): number {
+  const norm = (s: string) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
+  const a = norm(meant);
+  if (!a.length) return 0;
+  const b = new Map<string, number>();
+  for (const w of norm(said)) b.set(w, (b.get(w) ?? 0) + 1);
+  let missing = 0;
+  for (const w of a) {
+    const k = b.get(w) ?? 0;
+    if (k > 0) b.set(w, k - 1);
+    else missing++;
+  }
+  return missing / a.length;
+}

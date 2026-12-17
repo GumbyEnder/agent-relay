@@ -132,6 +132,7 @@ import {
 } from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { readAloud, type Readout } from "./voiceReadout";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -233,6 +234,7 @@ import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
+import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
@@ -333,42 +335,17 @@ function str(v: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Say a settled text aloud in BeeZilla's own voice (the audio model as a reader).
- * AUDIO ONLY: the readout must not emit text deltas, or the spoken words leak into
- * the visible transcript before the real reply lands. `spoken` is true when it
- * was said; the client keeps its own fallback, so a failure never fails the turn.
- *
- * T-16: the readout is a real audio-model call and burns real tokens, so the
- * usage rides back with the boolean (15665 §3). Capture-first: voice.ts sends
- * no include_usage yet, so usage is null today and the turn's row correctly
- * stays unpriced — the plumbing exists so the day a captured stream proves
- * usage frames, the read-aloud lands on the row with no further edits here.
- */
-async function readAloud(
-  speech: VoiceHandlers,
-  text: string,
-): Promise<{ spoken: boolean; usage: CompletionUsage | null; model: string }> {
-  try {
-    const spoken = await voiceCompletion(
-      [
-        {
-          role: "system",
-          content:
-            "You are a reader, not an assistant. Say the last assistant message aloud, word for word, " +
-            "in your normal speaking voice. Never answer it, never add or remove words.",
-        },
-        { role: "assistant", content: text },
-        { role: "user", content: "Now say that message aloud, exactly as written." },
-      ],
-      { maxTokens: 320 },
-      { onAudio: speech.onAudio },
-    );
-    return { spoken: true, usage: spoken.usage, model: spoken.model };
-  } catch (err) {
-    console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    return { spoken: false, usage: null, model: VOICE_MODEL };
+// Quick turns have only the reader to price. As on the main path, any
+// unreported or unpriced call makes the whole turn's cost unknown, not zero.
+async function priceReadout(read: Readout): Promise<number | null> {
+  if (read.unreportedCalls || !read.usageLedger.length) return null;
+  let total = 0;
+  for (const { model, usage } of read.usageLedger) {
+    const cost = await costOf(model, usage.promptTokens, usage.completionTokens).catch(() => null);
+    if (cost === null) return null;
+    total += cost;
   }
+  return total;
 }
 
 // ── Helper: extract slot updates from LLM reply ────────────────────────
@@ -723,6 +700,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** The settled text is intact but its audio readback could not be confirmed complete. */
+  voiceIncomplete?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -769,6 +748,12 @@ export interface ChatResponse {
    * under the reply that announced it. `recipe` names which of the five ran.
    */
   video?: { jobId: string; recipe: string; etaMinutes: number; state: string };
+  /**
+   * A video book this turn started (or the one this conversation is making, when the turn was
+   * about it). It runs for minutes on its own; Talk shows a card that opens its player and the
+   * Idea Board, where the storyboard is drawn as it is made (videoBookJob.ts).
+   */
+  videoBook?: { id: string; title: string; status: string; started: boolean };
   /**
    * Everything this turn actually produced. The renderer draws these cards and
    * only these cards; a sentence claiming a file that is not in this list is a
@@ -1124,11 +1109,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // row when it ran and reported. Capture-first: the read-aloud reports
     // nothing today, so the columns stay NULL, never 0-from-missing. The text
     // is already on screen (onText above) before the audio call starts.
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -1142,6 +1125,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     return {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       // The sessionless turn reports the session it minted (undefined when this
       // turn arrived with one, so those responses stay byte-identical).
       sessionId: mintedSessionId ?? undefined,
@@ -1362,6 +1346,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // two clip jobs nobody asked for (assets 8567/8568).
   const videoSourceAsk = Boolean(videoRequest) && videoSourceReference(message);
   if (videoSourceAsk) videoRequest = null;
+  // A video BOOK (videoBookTurn.ts, docs/beezilla/VIDEO-BOOK.md): an idea made into a narrated video
+  // of slowly moving pictures with voices and music, or the person's words for the book this
+  // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
+  // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
+  // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
+  const bookTurn = animateAsk || continuingAsk || wants3d
+    ? null
+    : await bookTurnKind({
+        userId, sessionId: turnSessionId ?? null, message,
+        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
+      }).catch((e) => {
+        console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
+        return null;
+      });
+  if (bookTurn?.kind === "start") videoRequest = null;
+  const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
@@ -1891,7 +1892,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // and gets the offer like any other thread.
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
-  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
+  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history });
   // CR-61 Bug B (room 16871/16873): the ask-classifiers read the ASK, not the
   // paste. "update the landing page copy" inside pasted notes matched
   // CHANGE_SOFTWARE in handsToAgents, the turn became agent work, and "What did
@@ -2044,11 +2045,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
     // only usage source; NULL while the voice lane is capture-first (15620 §3).
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -2068,6 +2067,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const quick: ChatResponse = {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
@@ -2724,7 +2724,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && musicConfigured()) {
+  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
@@ -2782,6 +2782,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       messages[0]!.content +=
         `\n\nMusic generation was attempted and FAILED (${made.code}): ${made.error}. ` +
         "Tell the owner this exact reason. Do not claim any audio exists.";
+    }
+  }
+
+  // ── Video book pre-pass ───────────────────────────────────────────────
+  // Starting a book (a quick sizing call, then the job runs on its own and draws the storyboard on
+  // the Idea Board) or handing their words to the book under way. The model is told what happened
+  // and how to say it (videoBookSkill.ts section 2); it never decides whether the book exists.
+  let bookResult: BookTurnResult | null = null;
+  if (bookTurn) {
+    try {
+      bookResult = await runBookTurn({
+        userId, sessionId: turnSessionId ?? null, message, turn: bookTurn, lockdown,
+        onFlow: (step) => req.onFlow?.(step),
+      });
+      if (bookResult) messages[0]!.content += bookResult.note;
+    } catch (e) {
+      console.error("[video-book] turn failed:", e instanceof Error ? e.message : e);
+      messages[0]!.content += "\n\nThe person asked about a video book, but starting or updating it failed just now. Say so in one sentence and that they can ask again in a moment; claim nothing was made.";
     }
   }
 
@@ -3056,7 +3074,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3702,6 +3720,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // tool/draft turn, which is why the owner used to hear the browser's robot
   // voice instead of BeeZilla's.
   let spokeThisTurn = false;
+  let voiceIncomplete = false;
   let lane: "audio" | "text" = "text";
   // The words the renderer was given. Persisting these (not the chat reply) is what
   // makes the Library, export and share surfaces show the document the owner asked
@@ -6168,17 +6187,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // so the owner heard a different (robotic) voice mid-conversation. Read the
   // settled reply through the audio model instead, so the voice never changes.
   if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
-    const spokenText = deliversThisTurn
-      ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
-      : cleanReply.slice(0, 900);
-    // T-16: the read-aloud is a real audio-model call on the turn — its usage
-    // (or, capture-first, its silence) lands on the ledger like any other
-    // call (15665 §3). It only runs when the voice lane did not already speak
-    // (spokeThisTurn), so it is never double-counted.
-    const read = await readAloud(req.speech, spokenText);
-    if (read.spoken) spokeThisTurn = true;
-    if (read.usage) turnMainLedger.push({ model: read.model, usage: read.usage });
-    else turnUnreportedCalls += 1;
+    // Show the full, settled answer immediately. Never read a document,
+    // invent an approval prefix, or stream provider text over the real reply.
+    req.speech.onText?.(cleanReply);
+    const read = await readAloud(req.speech, cleanReply, voiceCompletion, req.voiceName);
+    voiceIncomplete = !read.spoken && !req.speech.signal?.aborted;
+    turnMainLedger.push(...read.usageLedger);
+    turnUnreportedCalls += read.unreportedCalls;
   }
 
   if (leaksJargon(sanitizedReply)) {
@@ -6396,6 +6411,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const response: ChatResponse = {
     ok: true,
     reply: cleanReply,
+    ...(voiceIncomplete ? { voiceIncomplete: true } : {}),
     context: ctx,
     timings: {
       extractMs,
@@ -6926,6 +6942,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A video is minutes away: same contract as 3D, plus the recipe and the ETA so
   // the card can say what is being made and how long it has left.
   if (videoJob) response.video = videoJob;
+  // A video book this turn started or spoke about: Talk shows its card (watch it, see the board).
+  if (bookResult?.videoBook) response.videoBook = bookResult.videoBook;
+  if (bookResult?.choice && !response.choice) response.choice = bookResult.choice;
+  if (bookResult?.refusal) response.warning = response.warning || bookResult.refusal.error;
   // A refusal is never silent: the widget shows the reason it could not start.
   if (videoRefusal) response.warning = response.warning || videoRefusal.error;
 
