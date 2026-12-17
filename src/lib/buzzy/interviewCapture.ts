@@ -1,16 +1,16 @@
 /**
- * QA bug 2 (room 17049, review fixes 17066) — deterministic capture of
- * interview answers.
+ * QA bug 2 (room 17049, review fixes 17066, review 17095) — deterministic
+ * capture of interview answers.
  *
  * The discovery journeys (reminder, proposal, handover, quote, research,
- * complaint) ask their questions in order, ONE AT A TIME, and track what they
- * already have. The owner answers in plain words. Until this fix the ONLY path
- * from an answer to a stored value was the model extractor (extractDecisions
- * -> mergeExtracted), and its discoveryTokensOwned gate rejects a paraphrase
- * that drops the owner's tokens: a what_happened answer that names dates and a
- * sequence of events gets compressed, fails the gate, and the value is lost —
- * 4 of 5 in QA — and the turn-4 repair could not cite the owner's account
- * afterwards.
+ * complaint, data sheet) ask their questions in order, ONE AT A TIME, and track
+ * what they already have. The owner answers in plain words. Until this fix the
+ * ONLY path from an answer to a stored value was the model extractor
+ * (extractDecisions -> mergeExtracted), and its discoveryTokensOwned gate
+ * rejects a paraphrase that drops the owner's tokens: a what_happened answer
+ * that names dates and a sequence of events gets compressed, fails the gate,
+ * and the value is lost — 4 of 5 in QA — and the turn-4 repair could not cite
+ * the owner's account afterwards.
  *
  * The fix is structural, not a better prompt: the interview asks in order and
  * knows what it has, so the first question with no value is the one the owner
@@ -34,6 +34,22 @@
  *    snapshot plus the still-empty re-check keeps the damage to at most one
  *    slot and never overwrites the extractor.
  *
+ * Review 17095 re-tuned the guard and added the skip advance:
+ *  - isNonAnswer was rejecting real answers ("I want to keep the customer",
+ *    "I need a refund and an apology", "Who did it was the plumber", bare
+ *    "Yes"/"No"/"None") and still missing question-backs without a "?"
+ *    ("Which one", "Huh", "I don't understand", "Sorry, I meant …", "hello
+ *    there"). The request guard now fires only on a real request shape (a
+ *    greeting, a second-person ask, or a first-person desire naming one of the
+ *    journey DELIVERABLES) — a bare "I want/need/like + goal or outcome" is an
+ *    answer. A wh + auxiliary is a question back only when it is aimed at
+ *    BeeZilla (you/we); a cleft answer that starts the same way ("Who did it
+ *    was the plumber") carries no you/we and passes.
+ *  - item 3 (skip): an explicit skip ("skip", "next", "I don't know") now marks
+ *    the asked slot CONSUMED so the next turn's answer lands in the NEXT slot,
+ *    not the skipped one. Without it the first-empty picker named the skipped
+ *    slot again and the parties answer was stored in what_happened.
+ *
  * run: npx tsx scripts/test-interview-capture.ts
  */
 
@@ -42,17 +58,23 @@ export interface DiscoveryQuestion {
 }
 
 /**
- * The first question with no value yet — the one the interview just asked.
- * A slot counts as answered only when it holds a non-empty string; an empty
- * or missing value is a question still open.
+ * The first question that is still open — the one the interview just asked.
+ * A slot counts as answered only when it holds a non-empty string; an empty or
+ * missing value is a question still open. A slot the owner explicitly SKIPPED
+ * (17095 item 3) is consumed even though it holds no value, so the picker moves
+ * on to the next one instead of naming the skipped slot again.
  */
 export function pickAskedDiscoveryId(
   journeyDiscovery: ReadonlyArray<DiscoveryQuestion>,
   answered: Readonly<Record<string, string>>,
+  skipped?: ReadonlySet<string>,
 ): string | null {
   for (const q of journeyDiscovery) {
     const v = answered[q.id];
-    if (typeof v !== "string" || !v.trim()) return q.id;
+    const hasValue = typeof v === "string" && !!v.trim();
+    if (hasValue) continue;
+    if (skipped && skipped.has(q.id)) continue;
+    return q.id;
   }
   return null;
 }
@@ -65,42 +87,105 @@ export interface CaptureGuards {
 }
 
 /**
- * QA bug 2 review item 2 (room 17066): a turn is not always an answer. These
- * are the non-answers that used to be stored word for word — a question back
- * ("What do you mean by what happened?"), a skip ("skip", "I don't know
- * yet."), a correction of an earlier answer ("Actually, it was Tuesday"), and
- * small talk ("hey", "thanks!"). isCommandAnswer only catches turns that START
- * with a command verb, so it cannot see any of these. Deliberately conservative:
- * only whole-message skips and small talk, clear correction/question openers.
- * An arbitrary off-topic paragraph cannot be caught deterministically — that
- * is the model lane's job; this guard covers the shapes QA actually hit.
+ * The journey DELIVERABLES — the artifacts the journeys exist to produce. A
+ * first-person "I want/need/like" naming one of these is a request to START the
+ * work (the journey opener: "I want a proposal for the Smith job", "I need to
+ * send a proposal…"); the same form naming a goal or an outcome ("I want to
+ * keep the customer", "I need a refund and an apology") is an ANSWER, not a
+ * request (17095 item 1). Kept deliberately tight to the specific artifacts so
+ * a common noun in an answer is not mistaken for a deliverable.
+ */
+const DELIVERABLE = /\b(proposal|proposals|brief|briefs|quote|quotes|quotation|comparisons?|reminders?|handover|data sheets?)\b/i;
+/** A second-person ask — always a request to BeeZilla, never an answer. */
+const SECOND_PERSON_ASK = /^(?:can|could|would|will)\s+you\b|^help me\b|^give me\b/i;
+/** A greeting opening the turn ("Hi, …"), the shape a journey opener takes. */
+const GREETING = /^(?:hi|hey|hello|yo|sup)\b[,!]?\s+/i;
+/** A first-person desire ("I want…", "I'd like…", "I need…", "we'd like…"). */
+const FIRST_PERSON_DESIRE = /\b(?:i'?d like|i would like|i want|i need|we'?d like|we would like|we want)\b/i;
+
+/**
+ * An explicit skip — the whole message is the owner declining to answer the
+ * question now ("skip", "next", "pass", "move on", "I don't know yet", "nothing
+ * to add"). Unlike a question back or a correction, a skip CONSUMES the slot it
+ * was given (17095 item 3): the interview moves on, and so must capture, or the
+ * next turn's answer falls into the skipped slot. Bare "no"/"none"/"yes" are
+ * NOT skips — they are answers to yes/no and existence questions (17095 item 1).
+ */
+export function isExplicitSkip(text: string): boolean {
+  const t = text.trim();
+  return /^(skip( it| this)?|next( question| one)?|pass|move on|nothing( to add| for now)?|n\/?a|idk|i ?don'?t know( yet)?|do ?n'?t know( yet)?|not sure( yet)?|unsure|no idea|haven'?t (got|decided|done|thought about it)( yet)?|maybe later|later|tbd|ask me again)[\s.!]*$/i.test(t);
+}
+
+/**
+ * QA bug 2 review item 2 (room 17066), re-tuned by review 17095: a turn is not
+ * always an answer. These are the non-answers that must never be stored word
+ * for word — a question back ("What do you mean by what happened?", "Which
+ * one"), a skip ("skip", "I don't know yet."), a correction of an earlier
+ * answer ("Actually, it was Tuesday", "Sorry, I meant the tenant only"), a
+ * confusion ("Huh", "I don't understand"), small talk ("hey", "hello there"),
+ * and the journey opener that asks BeeZilla to start the work ("Hi, I'd like a
+ * research brief please."). isCommandAnswer only catches turns that START with
+ * a command verb, so it cannot see any of these.
+ *
+ * Deliberately balanced (17095): the guard must not swallow a real answer. A
+ * bare "I want/need/like + goal" ("I want to keep the customer"), a cleft
+ * answer that opens with a wh word ("Who did it was the plumber"), a "No, …"
+ * that adds information ("No, the roof leaked as well") and a bare "Yes"/"No"/
+ * "None" are all answers. The request guard fires only on a greeting, a
+ * second-person ask, or a first-person desire naming a journey deliverable.
+ * An arbitrary off-topic paragraph cannot be caught deterministically — that is
+ * the model lane's job; this guard covers the shapes QA actually hit.
  */
 export function isNonAnswer(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
-  // A question back to BeeZilla rather than an answer to it.
+
+  // ── A question back to BeeZilla rather than an answer to it ──────────────
+  // A trailing "?" is the clearest case. Without one, a wh + auxiliary aimed
+  // at BeeZilla ("What do you mean…", "Why don't you…") is still a question
+  // back; the you/we it is aimed at is what separates it from a cleft ANSWER
+  // that opens the same way ("Who did it was the plumber", "When did it happen:
+  // Nov 3"), which names the actor or the date and carries no you/we.
   if (t.endsWith("?")) return true;
-  if (/^(what|why|how|who|whom|when|where|which)\s+(do|does|did|is|are|was|were|can|could|would|should|shall|may|might)\b/i.test(t)) return true;
+  if (/^(what|why|how|who|whom|when|where|which)\s+(do|does|did|is|are|was|were|can|could|would|should|shall|may|might)\b/i.test(t)
+    && /\b(you|u|your|yours|we|our|us)\b/i.test(t)) return true;
   if (/^(do|does|did|will)\s+(you|we)\b/i.test(t)) return true;
-  // A request to START the work, not an answer to the interview: the vague
-  // opener that begins a journey ("Hi, I'd like a research brief please.")
-  // was captured verbatim into the first slot on the PR head — the #764 probe
-  // (test-research-brief-http.mjs "the opener persisted no discovery answer")
-  // caught it. The greeting and "please" are optional; the request core is
-  // what matters. isCommandAnswer only catches command-verb starts, so these
-  // polite and first-person forms are this guard's. Trade-off: an answer that
-  // genuinely starts "I need …" is left to the extractor lane — bounded loss,
-  // and the probe's declarative answers ("It's about …", "One screen is
-  // enough.") are never touched.
-  if (/^(?:(?:hi|hey|hello|yo|sup)\b[,!]\s+)?(?:please\s+)?(?:i'?d like|i would like|i want|i need|can you|could you|would you|help me|give me|set up|start (?:a|an|the|my|our)\b|make (?:a|an|the|me)\b|write (?:a|an|the|me|up)\b|create (?:a|an|the)\b|build (?:a|an|the|me)\b|produce (?:a|an|the)\b)/i.test(t)) return true;
-  // A skip — whole message only, so "skip it" is a skip but "no, the roof
-  // leaked" (a correction with content) is not swallowed here.
-  if (/^(skip( it| this)?|next( question| one)?|pass|move on|nothing( to add| for now)?|none|no|nope|n\/?a|idk|i ?don'?t know( yet)?|do ?n'?t know( yet)?|not sure( yet)?|unsure|no idea|haven'?t (got|decided|done|thought about it)( yet)?|maybe later|later|tbd|ask me again)[\s.!]*$/i.test(t)) return true;
-  // A correction of an earlier answer: it belongs to the slot that already
-  // holds a value, never to the slot being asked now.
-  if (/^(actually\b|no,|no —|no -|i meant\b|i correct|correction|that'?s wrong|that is wrong|wrong,|oops\b|scratch that|let me (rephrase|correct|say|redo)\b|not quite|close,? but|hold on|wait\b)/i.test(t)) return true;
-  // Small talk — the off-topic turns an interview actually gets.
-  if (/^(hi|hey|hello|yo|sup|good (morning|afternoon|evening)|thanks|thank you|ty|thx|bye|goodbye|see (ya|you)|ok|okay|k|cool|nice|great|sure|yes|yeah|yep|nope|lol|haha)\b[\s.!]*$/i.test(t)) return true;
+
+  // ── A short clarification or confusion — no "?" but still not an answer ──
+  // (17095 item 2): "Which one", "Huh", "I don't understand". These ask
+  // BeeZilla to re-ask or explain; they carry no facts for the slot.
+  if (/^(huh+|hm+|hmm+|mm+|mph)\b[\s.?]*$/i.test(t)) return true;
+  if (/^(which|what)\s+(one|ones)\b[\s.?]*$/i.test(t)) return true;
+  if (/^(?:i|i'?m|we|i am)\b(?:\s+\w+){0,2}\s*(?:don'?t|do\s+not|dont|am\s+not|'?m\s+not|are\s+not|'?re\s+not)\s*(?:understand|get\s+it|get\b|follow|be\s+following|know\s+what\s+you\s+mean|see\b|catch\b|be\s+sure\b)/i.test(t)) return true;
+  if (/^(?:i'?m\s+lost|we'?re\s+lost)\b/i.test(t)) return true;
+
+  // ── A request to START the work — the journey opener — not an answer ─────
+  // The vague opener that begins a journey ("Hi, I'd like a research brief
+  // please.") was captured verbatim into the first slot on the PR head — the
+  // #764 probe (test-research-brief-http.mjs "the opener persisted no discovery
+  // answer") caught it. It is a request, so it is a non-answer — but only a
+  // real request shape is (17095 item 1): a greeting, a second-person ask, or a
+  // first-person desire naming a journey deliverable. A bare "I want to keep
+  // the customer" (a goal), "I need a refund and an apology" (an outcome) or an
+  // imperative like "Produce a clean sheet" is an ANSWER and is left here.
+  if (SECOND_PERSON_ASK.test(t)) return true;
+  if (GREETING.test(t) && (FIRST_PERSON_DESIRE.test(t) || /\bplease\b/i.test(t) || SECOND_PERSON_ASK.test(t))) return true;
+  if (FIRST_PERSON_DESIRE.test(t) && DELIVERABLE.test(t)) return true;
+
+  // ── A skip — whole message only, and it consumes the slot (item 3) ───────
+  if (isExplicitSkip(t)) return true;
+
+  // ── A correction of an earlier answer: it belongs to the slot that already
+  // holds a value, never to the slot being asked now. An apology interjection
+  // ("Sorry, I meant…") prefixes it. Bare "no," is NOT a marker — "No, the roof
+  // leaked as well" adds information and is an answer (17095 item 1).
+  if (/^(?:(?:sorry|oops|pardon|oh|ah|wait|hold on)[,!]?\s+)?(?:actually\b|i meant\b|i mean\b|i correct|correction\b|that'?s wrong|that is wrong|wrong,|scratch that|let me (?:rephrase|correct|say|redo)\b|not quite|close,? but\b|i take that back\b|no,?\s+(?:actually|i meant|it was|it'?s not|that'?s not|the answer|rather)\b)/i.test(t)) return true;
+
+  // ── Small talk — the off-topic turns an interview actually gets. A trailing
+  // "there"/"my friend" does not make it a greeting plus an answer ("hello
+  // there"); a bare "Yes"/"No" is not small talk — it is an answer (17095).
+  if (/^(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening)|thanks|thank you|ty|thx|bye|goodbye|see (?:ya|you)|ok|okay|k|cool|nice|great|sure|lol|haha)\b(?:\s+(?:there|my friend|buddy|mate))?\b[\s.!]*$/i.test(t)) return true;
+
   return false;
 }
 
@@ -112,14 +197,18 @@ export function isNonAnswer(text: string): boolean {
  * is decided from it, because by capture time the extractor has already merged
  * and "first empty" over the merged state names the NEXT slot, not the one
  * asked (17066 item 1 repro: complaint_text on file, what_happened filled by
- * the extractor, the what_happened answer stored in parties). `currentAnswered`
- * is the state at capture time: if the extractor filled the asked slot during
- * this turn, its value stands and the raw words go nowhere — capture only fills
- * what was missed, never overwrites a gated pass.
+ * the extractor, the what_happened answer stored in parties). `preTurnSkipped`
+ * is the set of slots the owner already skipped on an EARLIER turn (17095
+ * item 3) — those are consumed, so the picker names the next open slot.
+ * `currentAnswered` is the state at capture time: if the extractor filled the
+ * asked slot during this turn, its value stands and the raw words go nowhere —
+ * capture only fills what was missed, never overwrites a gated pass.
  *
  * The value is the owner's raw turn, trimmed and capped at the same 300 chars
  * the extraction path caps at (server.ts answerMap), so a captured slot and an
  * extracted slot are the same shape. Non-answers (isNonAnswer) capture nothing.
+ * An explicit skip returns `skipped: true` with the asked id so the caller can
+ * consume the slot and the next answer lands in the following one.
  */
 export function captureInterviewAnswer(
   journeyDiscovery: ReadonlyArray<DiscoveryQuestion>,
@@ -127,12 +216,22 @@ export function captureInterviewAnswer(
   currentAnswered: Readonly<Record<string, string>>,
   message: string,
   guards: CaptureGuards,
-): { askedId: string | null; value: string | null } {
+  preTurnSkipped?: ReadonlySet<string>,
+): { askedId: string | null; value: string | null; skipped?: boolean } {
   if (!guards.interviewActive || !guards.answerTurn) return { askedId: null, value: null };
-  const askedId = pickAskedDiscoveryId(journeyDiscovery, preTurnAnswered);
+  const askedId = pickAskedDiscoveryId(journeyDiscovery, preTurnAnswered, preTurnSkipped);
   if (!askedId) return { askedId: null, value: null };
   const value = String(message ?? "").trim();
-  if (!value || isNonAnswer(value)) return { askedId: null, value: null };
+  if (!value) return { askedId: null, value: null };
+  // An explicit skip consumes the asked slot (17095 item 3) — unless the
+  // extractor already filled it this turn, in which case there is nothing to
+  // skip and the slot holds the extractor's value.
+  if (isExplicitSkip(value)) {
+    const now = currentAnswered[askedId];
+    if (typeof now === "string" && now.trim()) return { askedId: null, value: null };
+    return { askedId, value: null, skipped: true };
+  }
+  if (isNonAnswer(value)) return { askedId: null, value: null };
   // The extractor may have filled the asked slot during this turn — its value
   // stands; the raw words do not go into the next empty slot instead.
   const now = currentAnswered[askedId];

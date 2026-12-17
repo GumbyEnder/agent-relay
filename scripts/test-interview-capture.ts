@@ -84,7 +84,11 @@ check("non-answer: the probe's declarative answers are never touched", !isNonAns
 const r3 = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, "What do you mean by what happened?", ON);
 check("non-answer: the turn handler captures nothing for a question back", r3.askedId === null && r3.value === null, JSON.stringify(r3));
 const r3b = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, "skip", ON);
-check("non-answer: the turn handler captures nothing for a skip", r3b.askedId === null && r3b.value === null, JSON.stringify(r3b));
+check(
+  "skip: no value stored, but the asked slot is consumed (17095 item 3)",
+  r3b.askedId === "what_happened" && r3b.value === null && r3b.skipped === true,
+  JSON.stringify(r3b),
+);
 
 // 4. In-order: nothing on file → the first question is the one asked.
 check("order: first pending question is asked", pickAskedDiscoveryId(COMPLAINT, {}) === "complaint_text");
@@ -151,6 +155,72 @@ check("wiring: the capture gate includes the complaint journey", /journeyIntervi
 //     first empty slot is unambiguous. "one or two at a time" is gone.
 check("one-at-a-time: no journey prompt asks two questions at once", !src.includes("one or two at a time"));
 check("one-at-a-time: the journey prompts say one at a time", src.includes("one at a time"));
+
+// 15. Review 17095 item 1: the guard was rejecting REAL answers. Each of these
+//     is the owner answering the slot the interview asked; the raw words must
+//     land, not be swallowed by the request/correction/skip/small-talk guards.
+const REAL_ANSWERS_17095 = [
+  "I want to keep the customer",
+  "I'd like to close it cleanly",
+  "I need a refund and an apology",
+  "No, the roof leaked as well",
+  "Yes",
+  "No",
+  "None",
+  "Who did it was the plumber",
+  "When did it happen: Nov 3",
+  "Produce a clean sheet",
+];
+for (const a of REAL_ANSWERS_17095) {
+  check(`17095 item 1: a real answer is not flagged — ${JSON.stringify(a)}`, !isNonAnswer(a), "isNonAnswer rejected it");
+  const r = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, a, ON);
+  check(
+    `17095 item 1: captured verbatim into the asked slot — ${JSON.stringify(a)}`,
+    r.askedId === "what_happened" && r.value === a && r.skipped === undefined,
+    JSON.stringify(r),
+  );
+}
+
+// 16. Review 17095 item 2: question-backs without a "?", corrections and
+//     off-topic small talk were still stored. They must be caught.
+const NON_ANSWERS_17095 = [
+  "Which one",
+  "Huh",
+  "I don't understand",
+  "Sorry, I meant the tenant only",
+  "hello there",
+];
+for (const n of NON_ANSWERS_17095) {
+  check(`17095 item 2: a non-answer is caught — ${JSON.stringify(n)}`, isNonAnswer(n), "isNonAnswer missed it");
+  const r = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, n, ON);
+  check(`17095 item 2: nothing captured for it — ${JSON.stringify(n)}`, r.askedId === null && r.value === null, JSON.stringify(r));
+}
+
+// 17. Review 17095 item 3: a skip CONSUMES the asked slot. After "skip" on
+//     what_happened, the next turn's parties answer lands in parties — not in
+//     the skipped what_happened (the 17095 repro).
+{
+  const onFile2 = { complaint_text: "The customer says the unit leaked." };
+  const skip = captureInterviewAnswer(COMPLAINT, onFile2, { ...onFile2 }, "skip", ON);
+  const afterSkip = new Set([skip.askedId ?? ""]);
+  check("17095 item 3: the skip consumes what_happened", skip.askedId === "what_happened" && skip.skipped === true, JSON.stringify(skip));
+  check("17095 item 3: the picker moves past the skipped slot to parties", pickAskedDiscoveryId(COMPLAINT, onFile2, afterSkip) === "parties", pickAskedDiscoveryId(COMPLAINT, onFile2, afterSkip) ?? "null");
+  const next = captureInterviewAnswer(COMPLAINT, onFile2, { ...onFile2 }, "The tenant and our building manager.", ON, afterSkip);
+  check(
+    "17095 item 3: the next answer lands in parties, never the skipped what_happened",
+    next.askedId === "parties" && next.value === "The tenant and our building manager.",
+    JSON.stringify(next),
+  );
+}
+
+// 18. Review 17095 wiring: the skipped-slot set is loaded, snapshotted pre-turn,
+//     passed to capture, consumed on a skip, and persisted as ids only.
+check("wiring: the skipped set is declared", /const jobDiscoverySkipped = new Set<string>\(\)/.test(src));
+check("wiring: discovery_skipped is read on load", /data\.discovery_skipped/.test(src) && /jobDiscoverySkipped\.add/.test(src));
+check("wiring: the pre-turn skipped snapshot exists", /const preTurnSkipped = new Set\(jobDiscoverySkipped\)/.test(src));
+check("wiring: capture is passed the pre-turn skipped set", /preTurnSkipped,\n\s*\);/.test(src));
+check("wiring: a skip consumes the slot", /capture\.skipped && capture\.askedId/.test(src) && /jobDiscoverySkipped\.add\(capture\.askedId\)/.test(src));
+check("wiring: discovery_skipped is persisted", /JSON\.stringify\(\{ discovery, statements, discovery_skipped \}\)/.test(src));
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

@@ -1191,6 +1191,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
+  // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
+  // picker moves on instead of naming it again and catching the next answer in
+  // the wrong slot (repro: "skip" on what_happened, then the parties answer was
+  // stored in what_happened). Persisted as data.discovery_skipped — an array of
+  // ids, never a value, so it cannot make anything owner evidence (the BRIEF 2
+  // discovery_form stored-date trap does not apply to it).
+  const jobDiscoverySkipped = new Set<string>();
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
@@ -1241,6 +1249,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
         for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+      }
+      // 17095 item 3: read the skipped-slot ids the capture persisted. An array
+      // of ids is the shape persistJourneyData writes; an older row has none.
+      const skippedTag = data.discovery_skipped;
+      if (Array.isArray(skippedTag)) {
+        for (const v of skippedTag) if (typeof v === "string" && v.trim()) jobDiscoverySkipped.add(v.trim());
       }
       // CR-47 B4: a command is not a discovery answer. A job written by the old
       // extractor carries "Put the confirmed actions on the board" as its
@@ -1404,9 +1418,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // on an earlier turn then survived the strip on a later draft turn (the
       // BRIEF2 probe failed with this write in place). Same-turn repair still
       // cites the tag in memory (jobDiscoveryForm, capture block below).
+      // 17095 item 3: the skipped slots ride along as ids only — never a value,
+      // so this write cannot make anything owner evidence (BRIEF 2).
+      const discovery_skipped: string[] = [];
+      for (const q of journeyDiscovery) {
+        if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
+      }
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
@@ -1431,6 +1451,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // answer was stored in parties). The fill itself re-checks the slot is still
   // empty at capture time (interviewCapture.ts).
   const preTurnDiscovery: Record<string, string> = { ...jobDiscovery, ...discoveryValues };
+  // 17095 item 3: the skipped-slot snapshot BEFORE this turn can add to it.
+  // Capture decides the asked slot over the slots open at turn start; a skip
+  // made THIS turn consumes the slot afterwards, not retroactively.
+  const preTurnSkipped = new Set(jobDiscoverySkipped);
 
   // A command turn ("Build the minutes", "Put the cards on the board") is not
   // answering a discovery question; for a meeting job the extractor used to fill
@@ -2225,8 +2249,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         !animateAsk &&
         !isCommandAnswer(message),
     },
+    preTurnSkipped,
   );
-  if (capture.askedId && capture.value) {
+  if (capture.skipped && capture.askedId) {
+    // 17095 item 3: the owner skipped the asked slot — consume it so the NEXT
+    // turn's answer lands in the following slot, not the skipped one. No value
+    // is stored; the id rides in data.discovery_skipped.
+    jobDiscoverySkipped.add(capture.askedId);
+    await persistJourneyData();
+  } else if (capture.askedId && capture.value) {
     discoveryValues[capture.askedId] = capture.value;
     jobDiscoveryForm.add(capture.askedId);
     await persistJourneyData();

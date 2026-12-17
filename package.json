@@ -151,6 +151,7 @@
     "test:quote-comparison": "npx tsx scripts/test-quote-comparison.ts",
     "test:quote-comparison-http": "node scripts/test-quote-comparison-http.mjs",
     "test:research-brief-http": "node scripts/test-research-brief-http.mjs",
+    "test:complaint-capture-http": "node scripts/test-complaint-capture-http.mjs",
     "test:meeting-notes-http": "node scripts/test-meeting-notes-http.mjs",
     "test:wallet": "npx tsx scripts/test-wallet.ts",
     "test:board-orchestrate": "npx tsx scripts/test-board-orchestrate.ts",
