@@ -102,6 +102,12 @@ const MAKE_REQUEST =
 const PRICE_WORDS =
   /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much (?:is|are|does|do|did|will|would|for|to|money))\b/i;
 
+/** Arithmetic on figures the person gave (GAP-30, room 17219): "margin vs markup", "70 cents
+ *  per mile", "3 rooms at 50 dollars each". The answer is math on their own numbers — a
+ *  search only adds Source lines. Counted together with two-or-more figures inside
+ *  needsWebLookup; a year alone never counts as a figure. */
+const FULLY_SPECIFIED_MATH = /\b(?:margin|markup|total|average|percent|cents|times|plus|minus|divide|each)\b|per mile|%/i;
+
 /** With only a capitalised word (Honda, not Sarah): facts about a product, not a person's
  *  diary ("Is Sarah available on Friday?" is not a search). */
 const PRODUCT_FACT_WORDS =
@@ -169,12 +175,23 @@ function namesIn(text: string, loose = true): string[] {
 export function needsWebLookup(message: string, earlier: string[] = []): boolean {
   const text = heard(String(message || ""));
   if (/\bhttps?:\/\/\S+/i.test(text)) return true;
-  if (SEARCH_INTENT.test(text)) return true;
-  const asked = QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text);
   // A known product or company: ChatGPT, Netflix, iPhone, IRS.
   const named = namesIn(text, false).length > 0;
   // Only a capitalised word (Sarah, France, Honda): a name only alongside a fact that changes.
   const maybeNamed = !named && namesIn(text).length > 0;
+  // Fully-specified arithmetic is BeeZilla's to do, not the web's (GAP-30, room 17219): the
+  // person named every figure — "300 miles at 70 cents a mile", "3 rooms at 50 dollars each"
+  // — so the answer is arithmetic on their numbers and a search only adds a Source line.
+  // Two or more figures plus a math word. A year is not a figure: "the average price in
+  // 2024 and 2025" is still a lookup. A named product keeps its search whatever the figures
+  // ("the average price of 3 Honda Civics" is a market ask, not arithmetic). This sits ABOVE
+  // the SEARCH_INTENT gate because the repro's own words — "how much does it cost…", "the
+  // total cost of…" — are search-intent words too; below the named-product lines the
+  // exclusion would never run for them (regex probe on the 17255 nudge thread).
+  const figures = (text.match(/\d+(?:[.,]\d+)?/g) ?? []).filter((n) => !/^(?:19|20)\d{2}$/.test(n));
+  if (figures.length >= 2 && FULLY_SPECIFIED_MATH.test(text) && !named && !maybeNamed) return false;
+  if (SEARCH_INTENT.test(text)) return true;
+  const asked = QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text);
   // A product's name with a fact that changes: its plans, prices, limits, release.
   if (named && WORLD_FACT_WORDS.test(text)) return true;
   if (maybeNamed && asked && (PRODUCT_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;

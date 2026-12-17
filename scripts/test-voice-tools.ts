@@ -85,6 +85,30 @@ for (const m of [
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
 expect("\"Who won the Super Bowl?\" is", needsWebLookup("Who won the Super Bowl?"), true);
 
+// GAP-30 (room 17219, limits 17222): arithmetic on figures the person gave is BeeZilla's
+// to do — a search only adds a Source line. Both GAP utterances and the brief's repro are
+// false; real price lookups keep their search even with figures in them, and a year is not
+// a figure. The named-product carve-out is pinned too: "the average price of 3 Honda
+// Civics" is a market ask, not arithmetic on given figures.
+console.log("fully-specified arithmetic does not:");
+for (const m of [
+  "how much does it cost to drive 300 miles at 70 cents a mile?",
+  "mileage at 70 cents per mile",
+  "margin vs markup",
+  "what is the difference between margin and markup on a 40 dollar item sold for 60 dollars?",
+  "what's the total cost of 3 rooms at 50 dollars each?",
+]) expect(JSON.stringify(m), needsWebLookup(m), false);
+
+console.log("a real price lookup keeps its search, figures or no figures:");
+for (const m of [
+  "how much does a Honda Civic cost",
+  "what's the price of milk today",
+  "how much is gas at 3.50 per gallon in 2026?",
+  "how much does it cost to rent a 2 bedroom apartment at 1500 per month?",
+  "what is the average price in 2024 and 2025?",
+  "the average price of 3 Honda Civics and 5 Accords",
+]) expect(JSON.stringify(m), needsWebLookup(m), true);
+
 console.log("a follow-up to a lookup is a lookup:");
 expect(
   "\"no, I mean the cheapest one\" after a plan question",
