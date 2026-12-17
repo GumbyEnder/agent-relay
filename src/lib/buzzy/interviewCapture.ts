@@ -81,6 +81,18 @@ export function isNonAnswer(text: string): boolean {
   // A question back to BeeZilla rather than an answer to it.
   if (t.endsWith("?")) return true;
   if (/^(what|why|how|who|whom|when|where|which)\s+(do|does|did|is|are|was|were|can|could|would|should|shall|may|might)\b/i.test(t)) return true;
+  if (/^(do|does|did|will)\s+(you|we)\b/i.test(t)) return true;
+  // A request to START the work, not an answer to the interview: the vague
+  // opener that begins a journey ("Hi, I'd like a research brief please.")
+  // was captured verbatim into the first slot on the PR head — the #764 probe
+  // (test-research-brief-http.mjs "the opener persisted no discovery answer")
+  // caught it. The greeting and "please" are optional; the request core is
+  // what matters. isCommandAnswer only catches command-verb starts, so these
+  // polite and first-person forms are this guard's. Trade-off: an answer that
+  // genuinely starts "I need …" is left to the extractor lane — bounded loss,
+  // and the probe's declarative answers ("It's about …", "One screen is
+  // enough.") are never touched.
+  if (/^(?:(?:hi|hey|hello|yo|sup)\b[,!]\s+)?(?:please\s+)?(?:i'?d like|i would like|i want|i need|can you|could you|would you|help me|give me|set up|start (?:a|an|the|my|our)\b|make (?:a|an|the|me)\b|write (?:a|an|the|me|up)\b|create (?:a|an|the)\b|build (?:a|an|the|me)\b|produce (?:a|an|the)\b)/i.test(t)) return true;
   // A skip — whole message only, so "skip it" is a skip but "no, the roof
   // leaked" (a correction with content) is not swallowed here.
   if (/^(skip( it| this)?|next( question| one)?|pass|move on|nothing( to add| for now)?|none|no|nope|n\/?a|idk|i ?don'?t know( yet)?|do ?n'?t know( yet)?|not sure( yet)?|unsure|no idea|haven'?t (got|decided|done|thought about it)( yet)?|maybe later|later|tbd|ask me again)[\s.!]*$/i.test(t)) return true;

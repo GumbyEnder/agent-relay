@@ -75,7 +75,9 @@ check("non-answer: a question back is not an answer", isNonAnswer("What do you m
 check("non-answer: a skip is not an answer", isNonAnswer("skip") && isNonAnswer("I don't know yet.") && isNonAnswer("nothing to add"));
 check("non-answer: a correction of an earlier answer is not a new answer", isNonAnswer("Actually, it was Tuesday, not Wednesday."));
 check("non-answer: small talk is not an answer", isNonAnswer("hey") && isNonAnswer("thanks!"));
+check("non-answer: the vague opener that starts a journey is not an answer (#764 probe)", isNonAnswer("Hi, I'd like a research brief please.") && isNonAnswer("I want a proposal for the Smith job.") && isNonAnswer("Do you mean the timeline"));
 check("non-answer: a real answer is not flagged", !isNonAnswer(ownerAnswer) && !isNonAnswer("The tenant and the landlord."));
+check("non-answer: the probe's declarative answers are never touched", !isNonAnswer("It's about SKYX ceiling-fixture safety.") && !isNonAnswer("Our install team will read it before a fit-out.") && !isNonAnswer("One screen is enough."));
 const r3 = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, "What do you mean by what happened?", ON);
 check("non-answer: the turn handler captures nothing for a question back", r3.askedId === null && r3.value === null, JSON.stringify(r3));
 const r3b = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, "skip", ON);
