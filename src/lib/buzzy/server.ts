@@ -1395,9 +1395,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const q of journeyDiscovery) {
         if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
       }
+      // QA bug 2 review item 4 (room 17066): the "owner said this" mark has to
+      // survive the turn. jobDiscoveryForm is rebuilt from data.discovery_form
+      // on every job read, so without this write the capture's mark dies with
+      // the turn and the repair path can re-ask a question the owner already
+      // answered. Written only when non-empty, so a legacy form value is never
+      // clobbered with [].
+      const payload: Record<string, unknown> = { discovery, statements };
+      if (jobDiscoveryForm.size > 0) payload.discovery_form = [...jobDiscoveryForm];
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify(payload)}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
@@ -1413,6 +1421,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
   }
   await persistJourneyData();
+
+  // QA bug 2 review item 1 (room 17066): snapshot discovery BEFORE the
+  // extractor's results can merge. Capture decides the asked slot from this
+  // pre-turn state — over the merged state "first empty" names the NEXT slot,
+  // not the one the interview asked (repro: complaint_text on file,
+  // what_happened filled by the extractor this turn, and the what_happened
+  // answer was stored in parties). The fill itself re-checks the slot is still
+  // empty at capture time (interviewCapture.ts).
+  const preTurnDiscovery: Record<string, string> = { ...jobDiscovery, ...discoveryValues };
 
   // A command turn ("Build the minutes", "Put the cards on the board") is not
   // answering a discovery question; for a meeting job the extractor used to fill
@@ -2167,26 +2184,33 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
 
-  // QA bug 2 (room 17049): deterministic capture. The interview asks its
-  // discovery questions in order and tracks what it already has, so the first
-  // question with no value is the one the owner is answering RIGHT NOW. Until
-  // this fix the only path from an answer to a stored value was the model
+  // QA bug 2 (room 17049, review fixes 17066): deterministic capture. The
+  // interview asks its discovery questions in order — ONE AT A TIME, so the
+  // first empty slot is unambiguous — and tracks what it already has, so the
+  // first question with no value is the one the owner is answering RIGHT NOW.
+  // Until this fix the only path from an answer to a stored value was the model
   // extractor, and a paraphrase of a dated, sequence-heavy answer fails the
   // discoveryTokensOwned gate — what_happened lost 4 of 5 in QA, and the
   // turn-4 repair could not cite the owner's account afterwards. Now the
   // owner's own words go straight into the first empty slot, verbatim and
-  // owner-stated by construction (jobDiscoveryForm, so the repair can cite
-  // it); the extractor keeps every slot it fills first — capture only fills
-  // what it missed. NOTE: interviewPending above deliberately omits
-  // complaintJob — flagging, not fixing, per the 17049 scope call (adjacent
-  // to #764).
+  // owner-stated by construction (jobDiscoveryForm, persisted with
+  // discovery_form so the mark survives the turn, so the repair can cite it);
+  // the extractor keeps every slot it fills first — capture only fills what it
+  // missed. The asked slot is decided from preTurnDiscovery (the state BEFORE
+  // this turn's extractor merge — over the merged state "first empty" names the
+  // NEXT slot: 17066 item 1 repro stored a what_happened answer in parties),
+  // and non-answers — questions back, skips, corrections, small talk — are
+  // never stored word for word (isNonAnswer, 17066 item 2). NOTE:
+  // interviewPending above deliberately omits complaintJob — flagging, not
+  // fixing, per the 17049 scope call (adjacent to #764).
   const journeyInterviewOn =
     (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
     !hasExistingDraft &&
     goHow === "fresh";
   const capture = captureInterviewAnswer(
     journeyDiscovery,
-    { ...jobDiscovery, ...discoveryValues },
+    preTurnDiscovery,
+    discoveryValues,
     message,
     {
       interviewActive: journeyInterviewOn,
@@ -2290,7 +2314,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the recipe's five questions — never the invoice playbook's tax/due-date/late-fee
   // set. `late_fee` is the invented-penalty trap; the boundary forbids it by name.
   const reminderInterview = reminderJob && !hasExistingDraft
-    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one or two at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2300,7 +2324,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the requirements themselves — a proposal that never asked for them cannot
   // answer them — and there is deliberately no sixth fence question.
   const proposalInterview = proposalJob && !hasExistingDraft
-    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2310,14 +2334,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // executable (teamHandover.ts); this block is the interview that fills them.
   // No pricing, no offer, no presentation — a handover is an operating document.
   const handoverInterview = handoverJob && !hasExistingDraft
-    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
   const quoteInterview = quoteJob && !hasExistingDraft
-    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2338,7 +2362,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // shape as theirs: the questions in order, the already-answered list, and
   // the journey's own fence (an invented URL is this journey's failure mode).
   const researchInterview = researchJob && !hasExistingDraft
-    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2349,7 +2373,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // them. The remedy question never becomes a permission: an offer stays a
   // labelled option until the owner approves it.
   const complaintInterview = complaintJob && !hasExistingDraft
-    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
