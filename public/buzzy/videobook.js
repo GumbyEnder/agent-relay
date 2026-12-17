@@ -278,7 +278,7 @@
       ".bz-videobook{background:#000;color:#E8E8E8;font:13px/1.4 Inter,system-ui,sans-serif;border-radius:0}" +
       ".bz-videobook canvas{border-radius:0}" +
       ".bz-videobook>div{padding:6px 8px}" +
-      ".bz-videobook button{font:inherit;font-weight:600;color:#E8E8E8;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:0;padding:4px 10px;cursor:pointer;clip-path:none}" +
+      ".bz-videobook button{font:inherit;font-weight:600;color:#E8E8E8;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:0;padding:4px 10px;cursor:pointer}" +
       ".bz-videobook button:hover{border-color:#FFC107;color:#fff}" +
       ".bz-videobook button[aria-pressed=true]{border-color:#FFC107}" +
       ".bz-videobook input[type=range]{accent-color:#FFC107}" +
