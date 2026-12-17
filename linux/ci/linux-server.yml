@@ -30,6 +30,8 @@ jobs:
       - run: npm ci
       - name: Build both Linux architectures
         run: node linux/dist.mjs all
+      - name: Install RPM archive reader
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
       - name: Run Linux suites
         run: |
           for test in scripts/test-linux-*.mjs; do

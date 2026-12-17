@@ -26,8 +26,10 @@ export function loopbackHost(host) {
   return hex === "00000000000000000000000000000001" || /^0{20}ffff7f/.test(hex);
 }
 
-export function interfaceIPs() {
-  return Object.values(networkInterfaces()).flat().filter((entry) => !entry.internal)
+export function interfaceIPs(list = networkInterfaces) {
+  let interfaces;
+  try { interfaces = list(); } catch { return []; }
+  return Object.values(interfaces).flat().filter((entry) => !entry.internal)
     .map(({ address }) => address.split("%", 1)[0]);
 }
 

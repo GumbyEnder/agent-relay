@@ -14,7 +14,7 @@ import { createAcme } from "../linux/gateway/acme.mjs";
 import { certificateSigningRequest, integer, ipBytes, oid, selfSignedCertificate, time } from "../linux/gateway/der.mjs";
 import { redactRuntimeLine, waitForRuntimeExit } from "../linux/gateway/runtime-process.mjs";
 import { createGatewayServer } from "../linux/gateway/server.mjs";
-import { certificateIdentifiers, createTls } from "../linux/gateway/tls.mjs";
+import { certificateIdentifiers, createTls, interfaceIPs } from "../linux/gateway/tls.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(root, "linux/.cache");
@@ -657,6 +657,16 @@ try {
     assert.equal(proxy.enabled, false);
     assert.equal(proxy.trustProxy, true);
     assert.match(createTls({ mode: "off", ...external, allowPlainHttp: true }).notice(), /microphone needs HTTPS/);
+  });
+
+  await check("interface discovery failure leaves configured links and identifiers usable", () => {
+    const ips = interfaceIPs(() => { throw Object.assign(new Error("uv_interface_addresses returned Unknown system error 1"),
+      { errno: 1, code: "Unknown system error 1", syscall: "uv_interface_addresses" }); });
+    assert.deepEqual(ips, []);
+    assert.deepEqual(setupLinks({ secure: true, publicOrigin: "https://bee.example.test",
+      listen: { port: 7331 }, ips }).urls, ["https://bee.example.test/_bz/setup"]);
+    assert.deepEqual(certificateIdentifiers({ hosts: ["bee.example.org"], ips }),
+      [{ type: "dns", value: "bee.example.org" }]);
   });
 
   await check("setup link scope and HTTP-01 listener redirect match the actual listener", async () => {

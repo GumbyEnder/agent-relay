@@ -75,6 +75,12 @@ function archiveReader(path, format, temp) {
     };
   }
   const tar = process.platform === "linux" && format !== "tar" && has("bsdtar") ? "bsdtar" : "tar";
+  const rpm = process.platform === "linux" && format === "rpm" && has("rpm");
+  const cpio = process.platform === "linux" && format === "rpm" && has("rpm2cpio") && has("cpio");
+  // Listing works with rpm, bsdtar or rpm2cpio+cpio, but extracting needs bsdtar or rpm2cpio+cpio.
+  if (process.platform === "linux" && format === "rpm" && tar !== "bsdtar" && !cpio) {
+    throw new Error("Reading .rpm packages needs bsdtar (Debian/Ubuntu: apt-get install libarchive-tools) or rpm2cpio and cpio; GNU tar cannot read RPM files.");
+  }
   let payload = path;
   if (format === "deb") {
     // BSD tar reads the outer ar container. Read the inner data archive as well.
@@ -94,9 +100,15 @@ function archiveReader(path, format, temp) {
       run(tar, ["-xOf", payload, member], { stdio: ["ignore", fd, "inherit"] });
     },
   };
-  if (process.platform === "linux" && format === "rpm" && has("rpm")) {
-    reader.list = () => run("rpm", ["-qpl", path]).trimEnd().split("\n").filter((line) => line.startsWith("/"));
-    if (has("rpm2cpio") && has("cpio")) {
+  if (rpm || (process.platform === "linux" && format === "rpm" && tar !== "bsdtar" && cpio)) {
+    if (rpm) reader.list = () => run("rpm", ["-qpl", path]).trimEnd().split("\n").filter((line) => line.startsWith("/"));
+    else reader.list = async () => {
+      const listing = join(temp, "rpm-listing");
+      const fd = openSync(listing, "w");
+      try { await pipeToFile(["rpm2cpio", path], ["cpio", "-t", "--quiet"], fd); } finally { closeSync(fd); }
+      return readFileSync(listing, "utf8").trimEnd().split("\n");
+    };
+    if (cpio) {
       reader.extract = (member, fd) => {
         const name = member.replace(/^\//, "");
         return pipeToFile(["rpm2cpio", path], ["cpio", "-i", "--quiet", "--to-stdout", name, `./${name}`], fd);
@@ -259,7 +271,7 @@ async function checkArchive(temp, path, arch, format) {
   const archive = archiveReader(path, format, temp);
   const top = `beezilla-${version}-linux-${arch}`;
   const root = format === "tar" ? top + "/" : "";
-  const members = new Map(archive.list().map((name) => [name.replace(/^(\.\/|\/)+/, "").replace(/\/$/, ""), name]));
+  const members = new Map((await archive.list()).map((name) => [name.replace(/^(\.\/|\/)+/, "").replace(/\/$/, ""), name]));
   assert.ok(members.size > 1, `No payload found in ${path}.`);
   for (const name of members.keys()) {
     assert.ok(!name.endsWith(".node"), `${path} contains native addon ${name}.`);
