@@ -66,6 +66,20 @@
  *    repetition / explanation family above, including the apology-prefixed
  *    second-person ask ("Sorry, can you repeat that").
  *
+ * Review 17120 (at c82c168b): the clarification legs matched on a PREFIX and
+ * ate real answers that were stored at 1be49be7 — "Repeat customers", "How so
+ * ever the tenant acted, we refunded them", "How so many complaints piled up
+ * is unclear", "Come again customers are our best", "Tell me what happened is
+ * not what I said; the tenant told me", "How come the refund never arrived is
+ * unclear". Every clarification leg is now anchored to the WHOLE turn or the
+ * clarification shape itself (the way "and then what" is): "repeat" only as
+ * "repeat (that|the question|please|…)", "tell me + wh" only as a whole turn
+ * or with a "you mean" tail, "how so/come", "come/say again", "meaning what"
+ * all end-of-turn. The smaller list — bare "sorry"/"pardon", "Who all is
+ * involved", "what's going on", "which one is it", "please repeat" — is caught
+ * by whole-turn shapes that eat nothing else. The six real answers are pinned
+ * as survivors in scripts/test-interview-capture.ts section 21.
+ *
  * run: npx tsx scripts/test-interview-capture.ts
  */
 
@@ -201,13 +215,19 @@ export function isNonAnswer(text: string): boolean {
   // The echo rule is exact-shape only — a longer sentence that opens the same
   // way ("What happened next was the tenant called") is a narrative answer.
   if (/^(?:what|how|who|when|where|why)\s+(?:happened|go|went)\b[\s.!]*$/i.test(t)) return true;
-  if (/^how come\b/i.test(t)) return true;
+  if (/^how come\b[\s.?]*$/i.test(t)) return true;
+  // 17120 smaller list, whole-turn shapes only: a colloquial question back
+  // ("Who all is involved" — a cleft like "Who all came was the family" has a
+  // verb, not is/are/was/were, and passes) and "what's going on" ("What's
+  // going on with the roof is that it leaks" is an answer and passes).
+  if (/^who\s+all\s+(?:is|are|was|were)\b/i.test(t)) return true;
+  if (/^what'?s\s+going\s+on\b[\s.?]*$/i.test(t)) return true;
 
   // ── A short clarification or confusion — no "?" but still not an answer ──
   // (17095 item 2): "Which one", "Huh", "I don't understand". These ask
   // BeeZilla to re-ask or explain; they carry no facts for the slot.
   if (/^(huh+|hm+|hmm+|mm+|mph)\b[\s.?]*$/i.test(t)) return true;
-  if (/^(which|what)\s+(one|ones)\b[\s.?]*$/i.test(t)) return true;
+  if (/^(?:which|what)\s+(?:one|ones)\b(?:\s+(?:is|was)\s+(?:it|that|this))?\b[\s.?]*$/i.test(t)) return true;
   if (/^(?:i|i'?m|we|i am)\b(?:\s+\w+){0,2}\s*(?:don'?t|do\s+not|dont|am\s+not|'?m\s+not|are\s+not|'?re\s+not)\s*(?:understand|get\s+it|get\b|follow|be\s+following|know\s+what\s+you\s+mean|see\b|catch\b|be\s+sure\b)/i.test(t)) return true;
   if (/^(?:i'?m\s+lost|we'?re\s+lost)\b/i.test(t)) return true;
   // 17102 item 2 — the clarifications QA actually hit, all still stored on the
@@ -215,16 +235,24 @@ export function isNonAnswer(text: string): boolean {
   // you repeat that", "repeat the question"), a request to EXPLAIN ("Tell me
   // what you mean", "Meaning what", "not sure what you mean", "wdym") and the
   // short bounces ("how so", "and then what"). None carries facts for a slot.
-  if (/^(?:come|say)\s+(?:that\s+|it\s+)?again\b/i.test(t)) return true;
+  // 17120: every leg here is anchored to the WHOLE turn or the clarification
+  // shape itself — the unanchored prefix forms ate real answers ("Repeat
+  // customers", "How so ever the tenant acted, we refunded them", "Come again
+  // customers are our best", "Tell me what happened is not what I said; the
+  // tenant told me"). A clarification tail is only words that carry no facts.
+  if (/^(?:come|say)\s+(?:that\s+|it\s+)?again\b[\s.?]*$/i.test(t)) return true;
   if (/^(?:sorry|pardon),?\s+what\b/i.test(t)) return true;
-  if (/^repeat\b/i.test(t)) return true;
-  if (/^meaning what\b/i.test(t)) return true;
-  if (/^how (?:so|come)\b/i.test(t)) return true;
+  // a bare apology is not an answer; "Sorry, I meant …" and "Sorry, can you
+  // repeat that" are not bare and fall through to the rules that own them
+  if (/^(?:sorry|pardon|oops)\b[\s.,!?]*$/i.test(t)) return true;
+  if (/^(?:please\s+)?repeat\b(?:\s+(?:that|this|it|again|please|the\s+question|what\s+you\s+(?:said|meant|mean)))?\b[\s.?]*$/i.test(t)) return true;
+  if (/^meaning what\b[\s.?]*$/i.test(t)) return true;
+  if (/^how (?:so|come)\b[\s.?]*$/i.test(t)) return true;
   // "and then what" as a WHOLE turn is a bounce; "and then what happened was
   // …" is a narrative answer, so the bounce is anchored to the exact shape.
   if (/^(?:and\s+)?then what\b[\s.?]*$/i.test(t)) return true;
   if (/^wdym\b/i.test(t)) return true;
-  if (/^tell me\s+(?:what|who|when|where|why|how)\b/i.test(t)) return true;
+  if (/^tell me\s+(?:what|who|when|where|why|how)\b(?:\s+(?:you|it)\s+(?:mean|meant|say|said))?\b[\s.?]*$/i.test(t)) return true;
   if (/^(?:i'?m\s+|i\s+am\s+|we'?re\s+|we\s+are\s+)?not sure\b\s+(?:what|who|when|where|why|how)\b/i.test(t)) return true;
   if (/^(?:i'?m\s+|i\s+am\s+|we'?re\s+|we\s+are\s+)?not sure\b.*\byou mean\b/i.test(t)) return true;
 

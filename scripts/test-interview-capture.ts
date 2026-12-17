@@ -266,5 +266,35 @@ for (const a of ["Who did it was the plumber", "When did it happen: Nov 3", "No,
   check(`17102: a real answer survives the question-back rule — ${JSON.stringify(a)}`, !isNonAnswer(a), "isNonAnswer rejected it");
 }
 
+// 21. Review 17120 (c82c168b): the clarification legs matched on a PREFIX and
+//     ate real answers that were stored at 1be49be7. buzzygrok's server-path
+//     probes — all six must survive.
+for (const a of [
+  "Repeat customers",
+  "How so ever the tenant acted, we refunded them",
+  "How so many complaints piled up is unclear",
+  "Come again customers are our best",
+  "Tell me what happened is not what I said; the tenant told me",
+  "How come the refund never arrived is unclear",
+]) {
+  check(`17120: a real answer survives the clarification legs — ${JSON.stringify(a)}`, !isNonAnswer(a), "isNonAnswer rejected it");
+}
+
+// 22. Review 17120 smaller list: still stored at c82c168b. The legs are
+//     whole-turn shapes, so catching these eats nothing else.
+const NON_ANSWERS_17120 = [
+  "sorry",
+  "pardon",
+  "Who all is involved",
+  "what's going on",
+  "which one is it",
+  "please repeat",
+];
+for (const n of NON_ANSWERS_17120) {
+  check(`17120: a non-answer is caught — ${JSON.stringify(n)}`, isNonAnswer(n), "isNonAnswer missed it");
+  const r = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, n, ON);
+  check(`17120: nothing captured for it — ${JSON.stringify(n)}`, r.askedId === null && r.value === null, JSON.stringify(r));
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

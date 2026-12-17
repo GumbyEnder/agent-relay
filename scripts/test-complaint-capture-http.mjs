@@ -292,6 +292,15 @@ async function suite() {
       "What happened",
       "Come again",
       "Sorry what",
+      // 17120 smaller list: still stored at c82c168b. The anchored legs catch
+      // them; the six real answers from 17120 are pinned at unit level
+      // (test-interview-capture.ts section 21) so nothing here may eat them.
+      "sorry",
+      "pardon",
+      "Who all is involved",
+      "what's going on",
+      "which one is it",
+      "please repeat",
     ];
     for (const message of nonAnswers) {
       await say(cookie, jobId, message);
