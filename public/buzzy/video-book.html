@@ -151,7 +151,11 @@
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
           if (!t.complete) setTimeout(poll, working ? 10000 : 30000);
         });
-      }).catch(function (e) { if (e.message !== "signed out") setStatus(e.message, true); });
+      }).catch(function (e) {
+        if (e.message === "signed out") return;
+        setStatus(e.message + " Trying again shortly…", true);
+        setTimeout(poll, 20000);   // a hiccup never stops the page following the book
+      });
     }
     poll();
 

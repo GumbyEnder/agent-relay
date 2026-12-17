@@ -5923,7 +5923,7 @@
           x.disabled = true;
           request("POST", "/api/buzzy/video-books/" + encodeURIComponent(book), body).then(function (res) {
             var j = res.json || {};
-            if (j.book) { hold.summary = j.book; settleCard(c.id, { state: j.book.status === "done" ? "done" : "running" }); }
+            if (j.book) hold.summary = j.book;   // how it stands lives in the summary, never on the card
             fillVideoBook(n, c);
             vbKick();
           }).catch(function () { x.disabled = false; });

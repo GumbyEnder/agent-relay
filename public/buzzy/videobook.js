@@ -139,12 +139,25 @@
     });
     return nodes;
   }
-  async function mix(t, signal, progress) {
+  // The sound is mixed a minute at a time (one OfflineAudioContext per minute, the same levels and
+  // ducking as the player), so a long book never needs its whole mix in memory at once.
+  async function mixChunks(t, signal, progress, onChunk) {
+    // A minute a time; a test may ask for shorter pieces (window.BZ_VB_MIX_SECONDS) to prove the joins.
+    var MIX_CHUNK = 48000 * (Number(window.BZ_VB_MIX_SECONDS) > 0 ? Number(window.BZ_VB_MIX_SECONDS) : 60);
     var O = window.OfflineAudioContext || window.webkitOfflineAudioContext, end = duration(t);
     if (!O) throw new Error("This browser cannot prepare the sound.");
-    var ctx = new O(2, Math.max(1, Math.ceil(end * 48000)), 48000);
-    var cache = await sounds(t, ctx, signal, function (p) { progress(p * 0.7); }); abort(signal);
-    schedule(ctx, t, cache, 0, ctx.destination); var result = await ctx.startRendering(); abort(signal); progress(1); return result;
+    var total = Math.max(1, Math.ceil(end * 48000));
+    var first = new O(2, Math.min(total, MIX_CHUNK), 48000);
+    var cache = await sounds(t, first, signal, function (p) { progress(p * 0.5); }); abort(signal);
+    for (var at = 0, k = 0; at < total; at += MIX_CHUNK, k++) {
+      var len = Math.min(MIX_CHUNK, total - at);
+      var ctx = k === 0 ? first : new O(2, len, 48000);
+      schedule(ctx, t, cache, at / 48000, ctx.destination);
+      var buf = await ctx.startRendering(); abort(signal);
+      await onChunk(buf, at, total);
+      progress(0.5 + 0.5 * Math.min(1, (at + len) / total));
+    }
+    return total;
   }
   function reporter(cb) {
     var start = Date.now(), last = {};
@@ -157,41 +170,59 @@
     return null;
   }
   function waitQueue(enc, signal) { return new Promise(function (resolve, reject) { function check() { try { abort(signal); if (enc.encodeQueueSize <= 6) resolve(); else setTimeout(check, 5); } catch (e) { reject(e); } } check(); }); }
-  async function encodeAudio(buffer, config, muxer, signal, progress) {
-    var failure, enc = new AudioEncoder({ output: function (chunk, meta) { try { muxer.addAudioChunk(chunk, meta); } catch (e) { failure = e; } }, error: function (e) { failure = e; } });
-    try {
-      enc.configure(config); var chunkSize = config.codec === "opus" ? 960 : 1024;
-      for (var pos = 0; pos < buffer.length; pos += chunkSize) {
-        abort(signal); if (failure) throw failure;
-        var count = Math.min(chunkSize, buffer.length - pos), data = new Float32Array(count * 2);
-        data.set(buffer.getChannelData(0).subarray(pos, pos + count), 0); data.set(buffer.getChannelData(1).subarray(pos, pos + count), count);
-        var frame = new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: count, numberOfChannels: 2, timestamp: Math.round(pos * 1000000 / 48000), data: data });
-        try { enc.encode(frame); } finally { frame.close(); }
-        if (enc.encodeQueueSize > 6) await waitQueue(enc, signal);
-        if (progress) progress((pos + count) / buffer.length);
-      }
-      await enc.flush(); abort(signal); if (failure) throw failure;
-    } finally { if (enc.state !== "closed") enc.close(); }
+  // One AAC or Opus encoder fed the mix chunk by chunk, with timestamps that run on across chunks.
+  function audioEncoderFor(config, muxer) {
+    var failure = null;
+    var enc = new AudioEncoder({ output: function (chunk, meta) { try { muxer.addAudioChunk(chunk, meta); } catch (e) { failure = e; } }, error: function (e) { failure = e; } });
+    enc.configure(config);
+    var size = config.codec === "opus" ? 960 : 1024;
+    return {
+      push: async function (buffer, startFrame, signal) {
+        for (var pos = 0; pos < buffer.length; pos += size) {
+          abort(signal); if (failure) throw failure;
+          var count = Math.min(size, buffer.length - pos), data = new Float32Array(count * 2);
+          data.set(buffer.getChannelData(0).subarray(pos, pos + count), 0); data.set(buffer.getChannelData(1).subarray(pos, pos + count), count);
+          var frame = new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: count, numberOfChannels: 2, timestamp: Math.round((startFrame + pos) * 1000000 / 48000), data: data });
+          try { enc.encode(frame); } finally { frame.close(); }
+          if (enc.encodeQueueSize > 6) await waitQueue(enc, signal);
+        }
+      },
+      finish: async function () { await enc.flush(); if (failure) throw failure; },
+      close: function () { if (enc.state !== "closed") enc.close(); },
+    };
   }
-  function wav(buffer) {
-    var n = buffer.length, bytes = new ArrayBuffer(44 + n * 4), d = new DataView(bytes);
-    function str(p, s) { for (var i = 0; i < s.length; i++) d.setUint8(p + i, s.charCodeAt(i)); }
-    str(0, "RIFF"); d.setUint32(4, 36 + n * 4, true); str(8, "WAVEfmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 2, true); d.setUint32(24, 48000, true); d.setUint32(28, 192000, true); d.setUint16(32, 4, true); d.setUint16(34, 16, true); str(36, "data"); d.setUint32(40, n * 4, true);
+  // 16-bit PCM WAV, written a chunk at a time (the header knows the whole length up front).
+  function wavHeader(frames) {
+    var bytes = new ArrayBuffer(44), d = new DataView(bytes);
+    function str(p, v) { for (var i = 0; i < v.length; i++) d.setUint8(p + i, v.charCodeAt(i)); }
+    str(0, "RIFF"); d.setUint32(4, 36 + frames * 4, true); str(8, "WAVEfmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 2, true); d.setUint32(24, 48000, true); d.setUint32(28, 192000, true); d.setUint16(32, 4, true); d.setUint16(34, 16, true); str(36, "data"); d.setUint32(40, frames * 4, true);
+    return bytes;
+  }
+  function wavPart(buffer) {
+    var n = buffer.length, bytes = new ArrayBuffer(n * 4), d = new DataView(bytes);
     var l = buffer.getChannelData(0), r = buffer.getChannelData(1);
-    for (var i = 0; i < n; i++) { var x = clamp(l[i], -1, 1), y = clamp(r[i], -1, 1); d.setInt16(44 + i * 4, x < 0 ? x * 32768 : x * 32767, true); d.setInt16(46 + i * 4, y < 0 ? y * 32768 : y * 32767, true); }
-    return new Blob([bytes], { type: "audio/wav" });
+    for (var i = 0; i < n; i++) { var x = clamp(l[i], -1, 1), y = clamp(r[i], -1, 1); d.setInt16(i * 4, x < 0 ? x * 32768 : x * 32767, true); d.setInt16(i * 4 + 2, y < 0 ? y * 32768 : y * 32767, true); }
+    return bytes;
   }
   function filename(t) { return (String(t.title || "Video book").replace(/[^\p{L}\p{N} -]/gu, "").slice(0, 80).trim() || "Video book"); }
   async function exportAudio(t, options) {
     options = options || {}; var report = reporter(options.onProgress), signal = options.signal;
-    var buffer = await mix(t, signal, function (p) { report("sound", p * 0.8); }), config = await audioConfig(); abort(signal);
+    var config = await audioConfig(); abort(signal);
     if (config && config.codec === "mp4a.40.2") {
       var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), target = new lib.ArrayBufferTarget();
       var muxer = new lib.Muxer({ target: target, audio: { codec: "aac", numberOfChannels: 2, sampleRate: 48000 }, fastStart: "in-memory" });
-      await encodeAudio(buffer, config, muxer, signal, function (p) { report("sound", 0.8 + p * 0.2); }); abort(signal); muxer.finalize(); report("finishing", 1);
+      var a = audioEncoderFor(config, muxer);
+      try {
+        await mixChunks(t, signal, function (p) { report("sound", p); }, function (buf, at) { return a.push(buf, at, signal); });
+        await a.finish(); abort(signal);
+      } finally { a.close(); }
+      muxer.finalize(); report("finishing", 1);
       return { blob: new Blob([target.buffer], { type: "audio/mp4" }), type: "audio/mp4", name: filename(t) + ".m4a" };
     }
-    abort(signal); var blob = wav(buffer); report("sound", 1); report("finishing", 1); return { blob: blob, type: "audio/wav", name: filename(t) + ".wav" };
+    var parts = [], frames = 0;
+    frames = await mixChunks(t, signal, function (p) { report("sound", p); }, function (buf) { parts.push(wavPart(buf)); });
+    abort(signal); report("finishing", 1);
+    return { blob: new Blob([wavHeader(frames)].concat(parts), { type: "audio/wav" }), type: "audio/wav", name: filename(t) + ".wav" };
   }
   async function exportMp4(t, options) {
     options = options || {}; var signal = options.signal, report = reporter(options.onProgress);
@@ -203,13 +234,16 @@
     }
     if (!vc) throw new Error("This browser cannot encode this video. Try Chrome, Edge or Brave on a computer.");
     var ac = await audioConfig(); if (!ac) throw new Error("This browser cannot encode the video's sound.");
-    var buffer = await mix(t, signal, function (p) { report("sound", p * 0.8); }); abort(signal);
     var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false;
     try {
       if (options.fileHandle) { writable = await options.fileHandle.createWritable(); target = new lib.FileSystemWritableFileStreamTarget(writable); }
       else target = new lib.ArrayBufferTarget();
       var muxer = new lib.Muxer({ target: target, video: { codec: "avc", width: vc.width, height: vc.height }, audio: { codec: ac.codec === "opus" ? "opus" : "aac", numberOfChannels: 2, sampleRate: 48000 }, fastStart: writable ? false : "in-memory" });
-      await encodeAudio(buffer, ac, muxer, signal, function (p) { report("sound", 0.8 + 0.2 * p); });
+      var a = audioEncoderFor(ac, muxer);
+      try {
+        await mixChunks(t, signal, function (p) { report("sound", p); }, function (buf, at) { return a.push(buf, at, signal); });
+        await a.finish(); abort(signal);
+      } finally { a.close(); }
       var canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(vc.width, vc.height) : document.createElement("canvas"); canvas.width = vc.width; canvas.height = vc.height;
       var ctx = canvas.getContext("2d"), shots = t.shots || [], total = Math.ceil(duration(t) * fps), attempted = {};
       enc = new VideoEncoder({ output: function (chunk, meta) { try { muxer.addVideoChunk(chunk, meta); } catch (e) { failure = e; } }, error: function (e) { failure = e; } }); enc.configure(vc);

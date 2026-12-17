@@ -190,6 +190,8 @@ try {
   await vp.locator("#player button", { hasText: "Pause" }).first().click().catch(() => {});
 
   const made = await vp.evaluate(async () => {
+    // The sound is mixed in pieces; 10-second pieces here prove the joins (a real export uses a minute).
+    window.BZ_VB_MIX_SECONDS = 10;
     const t = await window.BeeZillaVideoBook.load(new URLSearchParams(location.search).get("id") ? "/api/buzzy/video-books/" + new URLSearchParams(location.search).get("id") + "/timeline" : "");
     const started = performance.now();
     const r = await window.BeeZillaVideoBook.exportMp4(t, {});
@@ -213,11 +215,14 @@ try {
   check(`5. …the browser opens it, 1920×1080, as long as the book (${made.duration?.toFixed?.(1)} s of ${made.bookSeconds} s)`, made.videoWidth === 1920 && made.videoHeight === 1080 && Math.abs(made.duration - made.bookSeconds) < 1, JSON.stringify({ duration: made.duration, book: made.bookSeconds, w: made.videoWidth }));
   if (KEEP) writeFileSync(`${KEEP}/video-book-probe.mp4`, Buffer.from(made.b64, "base64"));
   const audio = await vp.evaluate(async () => {
+    window.BZ_VB_MIX_SECONDS = 10;
     const t = await window.BeeZillaVideoBook.load("/api/buzzy/video-books/" + new URLSearchParams(location.search).get("id") + "/timeline");
     const r = await window.BeeZillaVideoBook.exportAudio(t, {});
-    return { type: r.type, name: r.name, bytes: r.blob.size };
+    const ctx = new AudioContext();
+    const decoded = await ctx.decodeAudioData(await r.blob.arrayBuffer());
+    return { type: r.type, name: r.name, bytes: r.blob.size, seconds: decoded.duration, book: t.duration };
   });
-  check(`5. Save the audiobook: ${audio.name} (${audio.type}, ${(audio.bytes / 1024).toFixed(0)} KB)`, /audio\/(mp4|wav)/.test(audio.type) && audio.bytes > 10000 && /\.(m4a|wav)$/.test(audio.name), JSON.stringify(audio));
+  check(`5. Save the audiobook: ${audio.name} (${audio.type}, ${(audio.bytes / 1024).toFixed(0)} KB, ${audio.seconds?.toFixed?.(1)} s of ${audio.book} s, mixed in 10-second pieces)`, /audio\/(mp4|wav)/.test(audio.type) && audio.bytes > 10000 && /\.(m4a|wav)$/.test(audio.name) && Math.abs(audio.seconds - audio.book) < 0.5, JSON.stringify(audio));
   const vtt = await vp.evaluate(async () => (await fetch(document.getElementById("saveVtt").href, { credentials: "same-origin" })).text());
   check("5. Save captions: WebVTT", vtt.startsWith("WEBVTT") && /-->/.test(vtt), vtt.slice(0, 80));
   await shot(vp, "5b-video-book-page-saved");
