@@ -20,7 +20,6 @@ import { chromium } from "playwright-core";
 const EXE = execFileSync("bash", ["-c", "find /home/gumbyender/.cache/ms-playwright* -name chrome -type f 2>/dev/null | sort | tail -1"]).toString().trim();
 const WIDTHS = [360, 390, 430, 1280];
 const base = process.env.BASE_URL || "";
-const email = process.env.PROBE_EMAIL || "";
 let server, port = Number(base.match(/:(\d+)/)?.[1] || 0);
 if (!server) for (let i = 0; i < 30 && !port; i++) { try { port = await new Promise((res, rej) => { const s = createServer(); s.on("error", rej); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); }); } catch { await delay(200); } }
 if (!port) throw new Error("no local port could be reserved");
@@ -32,7 +31,7 @@ if (server) { server.stdout.on("data", (d) => { const s = String(d); if (/error|
 let browser;
 const out = { url, widths: {}, ok: false, failures: [] };
 try {
-  if (!base) { for (let i = 0; i < 150; i++) { try { const r = await fetch(url + "/buzzy/video-book", { redirect: "manual" }); if (r.status < 500) break; } catch {} await delay(200); } }
+  if (!base) { for (let i = 0; i < 150; i++) { try { const r = await fetch(url + "/buzzy/video-book", { redirect: "manual" }); if (r.status < 500) break; } catch { /* not serving yet */ } await delay(200); } }
   browser = await chromium.launch({ executablePath: EXE, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
   const ctx = await browser.newContext({ viewport: { width: WIDTHS[0], height: 780 }, locale: "en-US" });
   const page = await ctx.newPage();
@@ -61,7 +60,7 @@ try {
             if (cookie) { const eq = cookie.indexOf("="); return { name: cookie.slice(0, eq), value: cookie.slice(eq + 1) }; }
           }
         }
-      } catch {}
+      } catch { /* the mail log isn't written yet */ }
       await delay(250);
     }
     return null;
