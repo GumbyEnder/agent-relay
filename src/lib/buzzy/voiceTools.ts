@@ -127,6 +127,30 @@ const STATED_PRICE =
  *  a flight cost") are not computation asks and are not in this list (17272). */
 const COMPUTES_FROM = /\b(?:margin|markup|total|profit|loss)\b/i;
 
+/** The 17280 re-review (rule 2): an explicit search request beats the exclusion. "search
+ *  the web for the total if the ticket costs 40 and parking costs 15" and "...at 70 cents
+ *  a mile, look it up" asked for the web, figures or not. The softer search words ("price
+ *  of", "how much does", "today's") stay in SEARCH_INTENT BELOW the exclusion: the GAP-30
+ *  repros are made of those same words, which is why the exclusion sits above that gate. */
+const EXPLICIT_SEARCH =
+  /\b(?:search|google|look ?up|look it up|find online|check online|online|on the web|browse|the internet)\b/i;
+
+/** The 17280 re-review (rule 1): the ask compares things, judges a deal or a price as
+ *  fair, or wants a typical market figure. "compare total cost of ownership for 2 cars",
+ *  "which is the better buy?", "is the total ... reasonable for 100 guests?", "the average
+ *  profit margin for a bakery" — the figures are context and the answer is the web's.
+ *  ("margin vs markup" carries no figures, so the exclusion never runs for it anyway.) */
+const COMPARES_OR_JUDGES =
+  /\b(?:compare|compared|versus|vs|which is the better|better buy|reasonable|good deal|bad deal|fair price|worth|typical(?:ly)?|average)\b/i;
+
+/** The 17280 re-review (rule 3): the answer needs outside data — a currency conversion
+ *  ("in euros today") or a recency the model cannot have. This only guards the exclusion,
+ *  so a bare "today" is safe here: the 14141 false-positive board line ("I moved 3.5
+ *  points of effort into the index card column today") has one figure, and the exclusion
+ *  needs two. */
+const EXTERNAL_DATA =
+  /\b(?:in|into)\s+(?:euros?|pounds?|sterling|yen|rupees?|dollars?|cents?)\b|\btoday\b|\bexchange rate\b|\bconvert(?:ed|ing)?\b/i;
+
 /** Math words that are math in every reading: the narrowed GAP-30 list. The first cut
  *  also carried "average", "total" and "cents"; the 17262 review showed those are
  *  price-lookup words as often as math words — "the average price of eggs, 12 or 18
@@ -225,11 +249,22 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   // This sits ABOVE the SEARCH_INTENT gate because the repro's own words — "how much
   // does it cost…", "the total cost of…" — are search-intent words too; below the
   // named-product lines the exclusion would never run for them (regex probe on the
-  // 17255 nudge thread).
+  // 17255 nudge thread). The 17280 re-review put three yields on it: an explicit search
+  // request (EXPLICIT_SEARCH), a compare/judge/typical-figure ask (COMPARES_OR_JUDGES),
+  // or an answer that needs outside data (EXTERNAL_DATA) each keep the lookup.
   const figures = (text.match(/\d+(?:[.,]\d+)?/g) ?? []).filter((n) => !/^(?:19|20)\d{2}$/.test(n));
   // A handed-over price counts as an operand only inside an ask that computes from it.
   const priceIsOperand = COMPUTES_FROM.test(text) && STATED_PRICE.test(text);
-  if (figures.length >= 2 && (FULLY_SPECIFIED_MATH.test(text) || STATED_RATE.test(text) || priceIsOperand) && !named && !maybeNamed) return false;
+  if (
+    figures.length >= 2 &&
+    (FULLY_SPECIFIED_MATH.test(text) || STATED_RATE.test(text) || priceIsOperand) &&
+    !named &&
+    !maybeNamed &&
+    !EXPLICIT_SEARCH.test(text) &&
+    !COMPARES_OR_JUDGES.test(text) &&
+    !EXTERNAL_DATA.test(text)
+  )
+    return false;
   if (SEARCH_INTENT.test(text)) return true;
   const asked = QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text);
   // A product's name with a fact that changes: its plans, prices, limits, release.

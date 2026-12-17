@@ -132,6 +132,20 @@ for (const m of [
   "how much does a flight cost from 2 cities, one costs 300 the other?",
   "how much does it cost to insure a house priced at 400000, 2 stories?",
   "what's the difference between 2 plans, one costs 10 a month and one costs 20?",
+  // The 17280 re-review (3:35 PM ET): these seven real lookups went true -> false on
+  // bc87f49e, because COMPUTES_FROM ("total", "profit", "margin") plus a handed-over
+  // price still read as arithmetic in compares, deal judgements, market-average asks,
+  // explicit search requests and conversion asks. The exclusion now yields to an
+  // explicit search request, a compare/judge/typical-figure ask, or outside data.
+  // The last one is the false pin above with ", in euros today?" on the end: the
+  // conversion keeps the lookup, the bare computing ask does not.
+  "compare total cost of ownership for 2 cars, one costs 25000 and one costs 35000",
+  "what's the total cost of 2 laptops, one costs 800 and one costs 1200, which is the better buy?",
+  "is the total cost of a wedding that costs 30000 reasonable for 100 guests?",
+  "what's the average profit margin for a bakery that sells cupcakes for 4 dollars and costs 2 to make?",
+  "search the web for the total if the ticket costs 40 and parking costs 15",
+  "what's the total cost to drive 300 miles at 70 cents a mile, look it up",
+  "what's the total if the ticket costs 40 and parking costs 15, in euros today?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), true);
 
 console.log("a follow-up to a lookup is a lookup:");
