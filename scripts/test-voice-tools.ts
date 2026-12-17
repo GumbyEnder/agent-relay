@@ -107,6 +107,15 @@ for (const m of [
   "how much does it cost to rent a 2 bedroom apartment at 1500 per month?",
   "what is the average price in 2024 and 2025?",
   "the average price of 3 Honda Civics and 5 Accords",
+  // The 17262 review (2:10 PM ET): these six real lookups went true -> false on the
+  // first GAP-30 cut, because "average"/"total"/"cents" are price-lookup words as
+  // often as math words and the figures are sizes, counts or options, not operands.
+  "what is the average price of eggs, 12 or 18 count?",
+  "what's the average cost of a 2 bedroom apartment, 1 or 2 bath?",
+  "what's the average price of gas, did it go up 10 cents or 20 cents this week?",
+  "average cost of 2 plane tickets from 3 airlines?",
+  "what is the average cost of braces for a 12 year old, 2 years of treatment?",
+  "what is the total cost of owning 2 dogs over 10 years?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), true);
 
 console.log("a follow-up to a lookup is a lookup:");

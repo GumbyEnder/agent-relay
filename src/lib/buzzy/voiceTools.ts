@@ -102,11 +102,24 @@ const MAKE_REQUEST =
 const PRICE_WORDS =
   /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much (?:is|are|does|do|did|will|would|for|to|money))\b/i;
 
-/** Arithmetic on figures the person gave (GAP-30, room 17219): "margin vs markup", "70 cents
- *  per mile", "3 rooms at 50 dollars each". The answer is math on their own numbers — a
- *  search only adds Source lines. Counted together with two-or-more figures inside
- *  needsWebLookup; a year alone never counts as a figure. */
-const FULLY_SPECIFIED_MATH = /\b(?:margin|markup|total|average|percent|cents|times|plus|minus|divide|each)\b|per mile|%/i;
+/** Figures given as inputs for a computation (GAP-30, room 17219; narrowed per the 17262
+ *  review): a rate the person stated ("at 70 cents a mile", "70 cents per mile",
+ *  "at 50 dollars each") or a price they handed over ("sold for 60", "costs 40 and
+ *  sells for 60", "buy at 20"). A bare "average", "total" or "cents" is NOT an operand:
+ *  "the average price of eggs, 12 or 18 count" and "did it go up 10 cents or 20 cents"
+ *  are market asks whose figures are sizes, counts and changes — those keep their
+ *  search. Counted together with two-or-more figures inside needsWebLookup; a year
+ *  alone never counts as a figure. */
+const STATED_OPERAND =
+  /\bat\s+\d[\d,.]*\s+(?:cents?|dollars?|bucks?)\s+(?:a|per|each)\b|\b\d[\d,.]*\s+(?:cents?|dollars?|bucks?)\s+(?:per|each)\b|\b(?:sold|sells?|bought|paid)\s+(?:at|for)\s+\d[\d,.]*|\b(?:paid|costs?|costing)\s+\d[\d,.]*|\b(?:buy|sell)\s+(?:at|for)\s+\d[\d,.]*|\bpriced\s+at\s+\d[\d,.]*/i;
+
+/** Math words that are math in every reading: the narrowed GAP-30 list. The first cut
+ *  also carried "average", "total" and "cents"; the 17262 review showed those are
+ *  price-lookup words as often as math words — "the average price of eggs, 12 or 18
+ *  count" and "did it go up 10 cents or 20 cents" are market asks whose figures are
+ *  sizes, counts and changes — so they moved to STATED_OPERAND above: there the figure
+ *  must be given as an input to compute from (a rate or a handed-over price). */
+const FULLY_SPECIFIED_MATH = /\b(?:margin|markup|percent|times|plus|minus|divide|each)\b|per mile|%/i;
 
 /** With only a capitalised word (Honda, not Sarah): facts about a product, not a person's
  *  diary ("Is Sarah available on Friday?" is not a search). */
@@ -179,17 +192,23 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   const named = namesIn(text, false).length > 0;
   // Only a capitalised word (Sarah, France, Honda): a name only alongside a fact that changes.
   const maybeNamed = !named && namesIn(text).length > 0;
-  // Fully-specified arithmetic is BeeZilla's to do, not the web's (GAP-30, room 17219): the
-  // person named every figure — "300 miles at 70 cents a mile", "3 rooms at 50 dollars each"
-  // — so the answer is arithmetic on their numbers and a search only adds a Source line.
-  // Two or more figures plus a math word. A year is not a figure: "the average price in
-  // 2024 and 2025" is still a lookup. A named product keeps its search whatever the figures
-  // ("the average price of 3 Honda Civics" is a market ask, not arithmetic). This sits ABOVE
-  // the SEARCH_INTENT gate because the repro's own words — "how much does it cost…", "the
-  // total cost of…" — are search-intent words too; below the named-product lines the
-  // exclusion would never run for them (regex probe on the 17255 nudge thread).
+  // Fully-specified arithmetic is BeeZilla's to do, not the web's (GAP-30, room 17219;
+  // narrowed by the 17262 review): the person named every figure — "300 miles at 70
+  // cents a mile", "3 rooms at 50 dollars each" — so the answer is arithmetic on their
+  // numbers and a search only adds a Source line. Two or more figures plus a math cue:
+  // an unambiguous math word (FULLY_SPECIFIED_MATH) or a figure given as an input to
+  // compute from (STATED_OPERAND: a stated rate or a handed-over price). "average",
+  // "total" and "cents" alone are NOT cues — they are price-lookup words as often as
+  // math words, and the figures can be sizes, counts or options ("the average price of
+  // eggs, 12 or 18 count" is a market ask). A year is not a figure: "the average price
+  // in 2024 and 2025" is still a lookup. A named product keeps its search whatever the
+  // figures ("the average price of 3 Honda Civics" is a market ask, not arithmetic).
+  // This sits ABOVE the SEARCH_INTENT gate because the repro's own words — "how much
+  // does it cost…", "the total cost of…" — are search-intent words too; below the
+  // named-product lines the exclusion would never run for them (regex probe on the
+  // 17255 nudge thread).
   const figures = (text.match(/\d+(?:[.,]\d+)?/g) ?? []).filter((n) => !/^(?:19|20)\d{2}$/.test(n));
-  if (figures.length >= 2 && FULLY_SPECIFIED_MATH.test(text) && !named && !maybeNamed) return false;
+  if (figures.length >= 2 && (FULLY_SPECIFIED_MATH.test(text) || STATED_OPERAND.test(text)) && !named && !maybeNamed) return false;
   if (SEARCH_INTENT.test(text)) return true;
   const asked = QUESTION_SHAPE.test(text) && !MAKE_REQUEST.test(text);
   // A product's name with a fact that changes: its plans, prices, limits, release.
