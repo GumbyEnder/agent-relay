@@ -389,6 +389,10 @@ export interface Beat {
   who: string;
   /** Model-only cast hints, one for each new double quote in this beat. */
   quoteSpeakers?: string[];
+  /** Model-only list of all actors for each new quotation. */
+  quoteMembers?: string[][];
+  /** Individuals speaking one line together, when no cast ensemble owns it. */
+  speakers?: string[];
   /** All speech fragments of one visual beat keep the same shot. */
   visualBeat?: string;
   /** What the picture for these words shows (the subject first, an action from the words). */
@@ -398,7 +402,7 @@ export interface Beat {
   /** Where the camera should look: "Ezekiel's face", "the wheel's rim". */
   focus: string;
   move?: MovePlan["type"];
-  voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean };
+  voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean; spokenBy?: string[] };
 }
 
 export interface Shot {
@@ -518,6 +522,10 @@ export interface BookData {
 }
 
 export const NARRATOR = "narrator";
+export const NEUTRAL_CROWD = "neutral-crowd";
+export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
+  return [role.id, role.name ?? ""].some(v => /^(?:the )?(?:lord(?: god)?|yahweh|jehovah|god(?: almighty)?|almighty|divine(?: voice)?)$/i.test(v.replace(/[-_]+/g," ").trim()));
+}
 
 export function slug(s: string, max = 24): string {
   const t = String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
@@ -1039,7 +1047,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     for (const b of sc.beats) {
       const secs = beatSeconds(b);
       if (b.voice) {
-        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: names.get(b.who) ?? b.who, text: b.say });
+        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: b.voice.spokenBy?.map(id => names.get(id) ?? id).join(" and ") || (b.who === NEUTRAL_CROWD ? "Crowd" : names.get(b.who) ?? b.who), text: b.say });
         for (const cue of captionCues(b.say, t, secs)) captions.push(cue);
       }
       t += secs + LINE_GAP;
@@ -1442,6 +1450,8 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
         const clean = slug(str(id, 40), 24);
         return !isNarratorAlias(id) && castIds.has(clean) ? clean : NARRATOR;
       }) : undefined,
+      quoteMembers: Array.isArray(b.quoteMembers) ? b.quoteMembers.slice(0, 20).map(ids =>
+        Array.isArray(ids) ? [...new Set(ids.slice(0, 12).map(id => slug(str(id, 40), 24)).filter(id => castIds.has(id) && !isNarratorAlias(id)))] : []) : undefined,
       picture: str(b.picture, 900),
       cast: arr(b.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
       focus: str(b.focus, 120),
@@ -1489,6 +1499,145 @@ function quotedParts(beats: Beat[], plainNarration: boolean, carry?: QuoteCarry 
   return parts;
 }
 
+type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks"> & Partial<Pick<CastMember, "gender" | "kind">>;
+
+export interface SourceSpeechContext {
+  prefix?: string;
+  previousWho?: string;
+  continuation?: { tag: string; who?: string; speakers?: string[] };
+}
+
+type ExactQuotePart = { beat: Beat; say: string; quote: number; who: string; tag?: string; before?: string };
+
+/** This scanner only reads the source. Keep its punctuation, including double quote marks. */
+function sourceQuotedParts(beats: Beat[], context: SourceSpeechContext): ExactQuotePart[] {
+  const out: ExactQuotePart[] = [];
+  let quote = context.continuation ? 0 : -1, count = context.continuation ? 1 : 0;
+  let narrative = "", before = (context.prefix ?? "").slice(-520);
+  let tag = context.continuation?.tag ?? "";
+  for (const beat of beats) {
+    let start = 0;
+    const emit = (end: number) => {
+      const say = beat.say.slice(start, end).trim();
+      if (!say) return;
+      out.push({ beat, say, quote, who: NARRATOR, tag, before });
+      if (quote < 0) { narrative = (narrative + " " + say).slice(-260); before = (before + " " + say).slice(-520); }
+    };
+    for (const mark of beat.say.matchAll(/["“”]/g)) {
+      const i = mark.index!;
+      if (i < start) continue;
+      const closes = quote >= 0 && mark[0] !== "“";
+      const opens = quote < 0 && mark[0] !== "”" && !(mark[0] === '"' && /\d/.test(beat.say[i - 1] ?? ""));
+      if (opens) {
+        emit(i);
+        quote = count++;
+        tag = narrative.trim();
+        start = i;
+      } else if (closes) {
+        let end = i + 1;
+        while (/^[,.;:!?]$/.test(beat.say[end] ?? "")) end++;
+        emit(end);
+        quote = -1;
+        narrative = tag = "";
+        start = end;
+      }
+    }
+    emit(beat.say.length);
+  }
+  return out;
+}
+
+function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>, hints: Map<number, string[]>, cast: SpeechRole[], source: SourceSpeechContext, sceneCast?: ReadonlySet<string>) {
+  const voices = cast.filter(role => role.speaks && !isNarratorAlias(role.id));
+  const choices = new Map<number, { who: string; speakers?: string[] }>();
+  let previousWho = source.previousWho;
+  const groups = voices.filter(v => v.group && !isDivineSpeaker(v));
+  const singles = voices.filter(v => !v.group);
+  const namedPeople = cast.filter(v => !v.group && !isNarratorAlias(v.id));
+
+  const namedMentions = (text: string, roles: SpeechRole[]) => {
+    const words = speechWords(text);
+    const occupied = new Set<number>();
+    const found: Array<{ role: SpeechRole; at: number }> = [];
+    for (const { role, name } of roles.map(role => ({ role, name: speechWords(role.name) })).filter(v => v.name.length).sort((a, b) => b.name.length - a.name.length)) {
+      for (let at = words.length - name.length; at >= 0; at--) {
+        if (!name.every((word, i) => words[at + i] === word && !occupied.has(at + i))) continue;
+        name.forEach((_, i) => occupied.add(at + i));
+        if (!found.some(v => v.role.id === role.id)) found.push({ role, at });
+      }
+    }
+    return found.sort((a, b) => b.at - a.at);
+  };
+  const report = /\b(?:said|asked|answered|replied|cried|called|shouted|sang|prayed|added|told)\b/gi;
+  // An inverted reporting clause ("…," said Maya.) belongs to the preceding
+  // quote. Read only the immediately following narrative, never another quote.
+  const trailing = new Map<number, string>();
+  let prior = -1;
+  for (const part of parts) {
+    if (part.quote >= 0) prior = part.quote;
+    else if (prior >= 0) trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
+  }
+  for (const part of parts) {
+    if (part.quote < 0 || choices.has(part.quote)) continue;
+    const continuation = part.quote === 0 ? source.continuation : undefined;
+    const tag = (part.tag ?? "").split(/[.!?;]\s+/).at(-1) ?? "";
+    const verbs = [...tag.matchAll(report)];
+    const lead = verbs.length ? tag.slice(0, verbs.at(-1)!.index) : "";
+    const tail = (trailing.get(part.quote) ?? "").trim();
+    const attached = [...tail.matchAll(report)][0];
+    const after = attached?.index === 0 ? tail.slice(attached[0].length).split(/[.!?;,:]|\bto\b/i, 1)[0]!.trim() : "";
+    // A concrete source name outranks a pronoun or a model hint. Ignore trailing
+    // prose without a reporting verb immediately after a closing quotation.
+    const subject = after && namedMentions(after, [...namedPeople, ...groups]).length ? after : lead;
+    const named = namedMentions(subject, namedPeople);
+    const plural = /\b(?:they|both|all|the (?:men|women|sailors|crew|daughters(?:-in-law)?|people|villagers|soldiers|crowd|companions))\b/i.test(subject) ||
+      (named.length >= 2 && /\band\b/i.test(subject));
+    const model = aligned.get(part.quote);
+    const supplied = continuation?.who && continuation.who !== NARRATOR ? continuation.who : undefined;
+    const spokenDivine = /\b(?:the LORD|Yahweh|Jehovah|God|the Almighty)(?:['’]s)?\s+(?:(?:then\s+)?(?:said|spoke|asked|answered|called|replied|declared|commanded|told)\b|word came\b)/i.test(tag);
+    const sceneRoles = (ids: readonly string[]) => [...new Set(ids)].flatMap(id => {
+      const role = cast.find(v => v.id === id && (!sceneCast || sceneCast.has(id)) &&
+        !isDivineSpeaker(v) && !isNarratorAlias(v.id) && (!v.kind || v.kind === "person" || v.kind === "creature"));
+      return role ? [role] : [];
+    });
+    const explicit = sceneRoles([...named].reverse().map(({role})=>role.id));
+    const candidateIds = continuation?.speakers ?? hints.get(part.quote) ?? (supplied || model ? [(supplied ?? model)!] : []);
+    const proposed = sceneRoles(candidateIds);
+    const suggestedDivine = candidateIds.find(id => isDivineSpeaker({ id, name: cast.find(v => v.id === id)?.name }));
+    // When the source names speakers, it wins over the model. An unnamed
+    // ensemble can use only validated present people or one known cast group.
+    const directGroup = sceneRoles(namedMentions(subject, groups).map(({role})=>role.id));
+    const shared = plural || explicit.length > 1 || directGroup.length > 0 || proposed.length > 1 || proposed.some(v=>v.group) || !!continuation?.speakers?.length;
+    let choice: { who: string; speakers?: string[] };
+    if (shared) {
+      const allowed = directGroup.length ? directGroup : explicit.length >= 2 ? explicit : proposed;
+      const people = allowed.filter(v=>!v.group);
+      if (people.length >= 2) choice = { who: NARRATOR, speakers: people.map(v=>v.id) };
+      else if (allowed.length === 1 && allowed[0]!.group) choice = { who: allowed[0]!.id };
+      else choice = { who: NEUTRAL_CROWD };
+    } else {
+      const pronoun = /^(she|he)$/i.exec(lead.trim())?.[1]?.toLowerCase();
+      const previous = pronoun ? singles.find(v => v.id === previousWho && v.gender === (pronoun === "she" ? "female" : "male")) : undefined;
+      // A singular pronoun may refer to a divine speaker if the source
+      // independently identifies the act of speaking. The words inside the quote
+      // cannot provide that evidence, and a prayer never enters this solo branch.
+      const divineContext = /\b(?:the LORD|Yahweh|Jehovah|God|the Almighty|the (?:Holy )?Spirit)(?:['’]s)?\s+(?:(?:then\s+)?(?:said|spoke|asked|answered|called|replied|declared|commanded|told)\b|word came\b|[^.!?;]{0,100}\bwhen (?:he|it) (?:said|spoke|called)\b)/i;
+      const singularTag = /^(?:(?:and|then|but)\s+)*he$/i.test(lead.trim());
+      const anchoredPronoun = !!suggestedDivine && singularTag &&
+        (!!previousWho && isDivineSpeaker({id:previousWho,name:cast.find(v=>v.id===previousWho)?.name}) ||
+          divineContext.test(part.before ?? "") || divineContext.test(tail.split(/[.!?;]/, 1)[0] ?? ""));
+      const divine = spokenDivine || anchoredPronoun ? voices.find(isDivineSpeaker)?.id ?? suggestedDivine : undefined;
+      const legacy = supplied ?? model;
+      const legacySolo = !cast.length && legacy && !isDivineSpeaker({id:legacy}) ? legacy : undefined;
+      choice = { who: divine ?? explicit.find(v => v.speaks)?.id ?? proposed.find(v => v.speaks)?.id ??
+        legacySolo ?? previous?.id ?? NARRATOR };
+    }
+    choices.set(part.quote, choice);
+    if (choice.who !== NARRATOR && choice.who !== NEUTRAL_CROWD && !groups.some(v => v.id === choice.who)) previousWho = choice.who;
+  }
+  return choices;
+}
+
 function speechWords(text: string): string[] {
   return text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
 }
@@ -1496,10 +1645,14 @@ function speechWords(text: string): string[] {
 /** Fallback quotes borrow their cue by word position, not from a dictionary of common words.
  * Maximum scene/model size is bounded before this alignment (600 chars x 40 model beats). */
 function alignedQuoteSpeakers(
-  parts: ReturnType<typeof quotedParts>, model: Beat[],
+  parts: Array<{ say: string; quote: number }>, model: Beat[], continuing = false, groups = new Map<number,string[]>(),
 ): Map<number, string> {
   const exact = parts.flatMap((part) => speechWords(part.say).map((word) => ({ word, quote: part.quote })));
-  const cues = quotedParts(model, false).flatMap((part) => speechWords(part.say).map((word) => ({ word, who: part.who })));
+  // Model text is useful for alignment and candidate voices only. Only source words can open a quote.
+  const cues = model.flatMap(beat => speechWords(beat.say).map(word => ({ word, beat })));
+  const modelHints = new Map<Beat, Map<number, string>>();
+  const modelOpeners = new Map<Beat, number>();
+  const seenSourceQuotes = new Set<number>();
   const votes = new Map<number, Map<string, number>>();
   const n = exact.length, m = cues.length;
   if (!n || !m) return new Map();
@@ -1512,10 +1665,24 @@ function alignedQuoteSpeakers(
   for (let i = 0, j = 0; i < n && j < m;) {
     const a = exact[i]!, b = cues[j]!, k = i * width + j;
     if (a.word === b.word) {
-      if (a.quote >= 0 && b.who !== NARRATOR) {
-        const tally = votes.get(a.quote) ?? new Map<string, number>();
-        tally.set(b.who, (tally.get(b.who) ?? 0) + 1);
-        votes.set(a.quote, tally);
+      if (a.quote >= 0) {
+        const hints = modelHints.get(b.beat) ?? new Map<number, string>();
+        if (!hints.has(a.quote)) {
+          const opens = !(continuing && a.quote === 0) && !seenSourceQuotes.has(a.quote);
+          const opener = modelOpeners.get(b.beat) ?? 0;
+          const members = opens ? b.beat.quoteMembers?.[opener] : undefined;
+          if (members !== undefined) groups.set(a.quote, members);
+          hints.set(a.quote, (opens ? b.beat.quoteSpeakers?.[opener] : undefined) ?? b.beat.who);
+          if (opens) modelOpeners.set(b.beat, opener + 1);
+        }
+        seenSourceQuotes.add(a.quote);
+        modelHints.set(b.beat, hints);
+        const who = hints.get(a.quote) ?? NARRATOR;
+        if (who !== NARRATOR) {
+          const tally = votes.get(a.quote) ?? new Map<string, number>();
+          tally.set(who, (tally.get(who) ?? 0) + 1);
+          votes.set(a.quote, tally);
+        }
       }
       i++; j++;
     } else if (lcs[k + 1]! > lcs[k + width]!) j++;
@@ -1526,18 +1693,25 @@ function alignedQuoteSpeakers(
 
 /** Separate narration and speech once, after visual beats are chosen. Original-script speakers
  * from older plans without any quote markup still retain their explicitly assigned lines. */
-export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[]; carry?: QuoteCarry | null; carryOut?: { open: boolean; speaker: string } } = {}): Beat[] {
-  const parts = quotedParts(beats, options.exact ?? false, options.carry, options.carryOut);
-  const aligned = options.model?.length ? alignedQuoteSpeakers(parts, options.model) : new Map<number, string>();
+export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[]; source?: SourceSpeechContext; cast?: SpeechRole[]; sceneCast?: ReadonlySet<string>; carry?: QuoteCarry | null; carryOut?: { open: boolean; speaker: string } } = {}): Beat[] {
+  const source = options.source ?? {};
+  // A text read word for word takes its quote state from the source passage itself; a written
+  // script threads a quote that crosses a scene boundary from the scene before (carry).
+  const parts = options.exact ? sourceQuotedParts(beats, source) : quotedParts(beats, false, options.carry, options.carryOut);
+  const cues = options.model ?? (options.exact ? beats : []);
+  const groups = new Map<number, string[]>();
+  const aligned = cues.length ? alignedQuoteSpeakers(parts, cues, !!(options.exact && source.continuation), groups) : new Map<number, string>();
+  const attributed = options.exact ? sourceQuoteRoles(parts, aligned, groups, options.cast ?? [], source, options.sceneCast) : new Map();
   const ids = new Map<string, number>();
   for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);
   const sequence = new Map<string, number>();
   return parts.map(({ beat, say, who, quote }) => {
-    const { quoteSpeakers: _hints, ...clean } = beat;
-    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, who: aligned.get(quote) ?? who };
+    const { quoteSpeakers: _hints, quoteMembers: _members, ...clean } = beat;
+    const role = attributed.get(quote) ?? { who: aligned.get(quote) ?? who };
+    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, ...role };
     const i = (sequence.get(beat.id) ?? 0) + 1;
     sequence.set(beat.id, i);
-    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, who: aligned.get(quote) ?? who };
+    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, ...role };
   });
 }
 

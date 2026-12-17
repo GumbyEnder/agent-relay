@@ -20,6 +20,10 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
   const eligible = data.brief.source.kind === "original" && tailStart > 0 &&
     scenes.slice(tailStart).every((s) => s.state === "planned" && !s.passage && !s.beats.length && !s.shots.length && !s.music);
   const groupCount = new Map(data.cast.map((c) => [c.id, Math.max(1, c.groupVoices?.length ?? 0)]));
+  const ensembleMembers = new Set(data.cast.filter(c => !c.group && (c.kind === "person" || c.kind === "creature")).map(c => c.id));
+  const takesFor = (b: Beat) => b.speakers?.length
+    ? Math.max(1, new Set(b.speakers.filter(id => ensembleMembers.has(id))).size)
+    : groupCount.get(b.who) ?? 1;
   const rawCost = (plan: Scene[], target: number) => {
     const needsSheets = data.brief.format !== "audiobook";
     // The job eventually makes every usable sheet, including ones never selected by a scene.
@@ -29,7 +33,7 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       if (scene.state === "done") continue;
       const minutes = minutesOf(scene, target / Math.max(1, plan.length));
       const spoken = scene.beats.length
-        ? scene.beats.filter((b) => !b.voice).reduce((t, b) => t + beatSeconds(b) * (groupCount.get(b.who) ?? 1), 0) / 60
+        ? scene.beats.filter((b) => !b.voice).reduce((t, b) => t + beatSeconds(b) * takesFor(b), 0) / 60
         : minutes + Math.max(0, ...scene.cast.map((id) => (groupCount.get(id) ?? 1) - 1)) * Math.min(minutes, 24 / 60);
       const pictures = scene.shots.length ? scene.shots : scene.beats.length ? shotsFromBeats(scene) : null;
       const estimatedPictures = pictures ? pictures.filter((s) => !s.picture && !s.failed).length : Math.ceil(minutes * 60 / 7);

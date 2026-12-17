@@ -46,10 +46,11 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
-import { compactExactScenes } from "./videoBookExactPlan";
+import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExactPlan";
+import type { SourceSpeechContext } from "./videoBook";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
-  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, NEUTRAL_CROWD, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
@@ -462,7 +463,7 @@ export function bookContextBlock(row: BookRow): string {
     cast ? `Cast: ${cast}.` : "",
     d.scenes.length ? `Scenes: ${d.scenes.map((s) => `${s.n}. ${s.title} (${s.state})`).join("; ")}.` : "",
     open.length ? `Questions still open (each has a guess BeeZilla is going with):\n${open.join("\n")}` : "",
-    `Watch it: /buzzy/video-book?id=${row.id} (and the player card on their Idea Board).`,
+    d.brief.format === "audiobook" ? `Listen at /buzzy/video-book?id=${row.id}.` : `Watch it: /buzzy/video-book?id=${row.id} (and the player card on their Idea Board).`,
     "Anything the person says about this book (an answer, a change, a budget, stop or keep going) has already been passed to it by the system this turn; say in a sentence or two what changes, what it costs, and that the rest keeps going. Never invent progress the status above doesn't show.",
   ].filter(Boolean).join("\n");
 }
@@ -798,7 +799,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
     if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
-      throw new Hold("budget", 0, `The first scene is ready to watch. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
+      const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
+      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
     }
     // Deep research is optional: preserve the full ending estimate plus already committed work.
     if (firstDone && !d.deepResearched && scene.state === "planned") {
@@ -870,7 +872,7 @@ const PLAN_SYSTEM = `You plan a video book for BeeZilla: a narrated video of pic
  "brief": {"title": "", "subtitle": "one line", "audience": "", "purpose": "what it should do for the people watching", "minutes": number, "language": "English", "source": {"kind": "original" | "text", "name": "", "edition": ""}},
  "pillars": {"brand": "colours and feel taken from their brand or the subject", "palette": ["3-5 colour words or #hex"], "look": "one look for every picture, decided once", "feel": "", "emotion": "the emotions the book moves through", "writing": "how the narration is written", "music": "the musical world: instruments of the time and place when nothing else is known", "era": "exact time and place: clothing, buildings, objects as they were then", "rules": ["rules this book keeps, one line each"]},
  "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "group": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
- "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids in this scene"], "passage": "for an existing text only: the exact words this scene covers"}],
+ "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids present in this scene, including everyone who speaks here whether pictured or not"], "passage": "for an existing text only: the exact words this scene covers"}],
  "questions": [{"ask": "", "why": "I'm going with: <your guess>", "options": ["2-4 short answers"]}],
  "research": ["web searches that would make this book more accurate or better made (facts, the period's clothing and buildings, references); at most 8"]
 }
@@ -1292,21 +1294,22 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
 }
 
 /** Where the face (or the main subject) is, for the camera. */
-async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string): Promise<{ x: number; y: number; w: number; h: number } | null> {
+async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, lookAt = lookAtPicture): Promise<{ x: number; y: number; w: number; h: number } | null> {
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
   row.data.spend.looks++;
   let providerAnswered = false;
   try {
-    const look = await lookAtPicture(sql, row.user_id, { id: assetId, why: "made here" }, {
+    const look = await lookAt(sql, row.user_id, { id: assetId, why: "made here" }, {
       onProviderAnswer: () => { providerAnswered = true; },
       question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
       timeoutMs: 20_000,
     });
-    if (!providerAnswered) row.data.spend.looks--;
     if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
   } catch {
-    /* the camera falls back to the upper middle */
+    /* The camera falls back to the upper middle. */
+  } finally {
+    if (!providerAnswered) row.data.spend.looks--;
   }
   return null;
 }
@@ -1413,9 +1416,37 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
 
 // ── A scene ───────────────────────────────────────────────────────────────────────────────────
 
+/** An older saved scene can start mid-quotation. Recover the open state from
+ * the authoritative prefix and carry over the recorded voice, never model marks. */
+export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeechContext {
+  const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
+  const earlier = data.scenes.filter(s => s.n < scene.n);
+  const full = tidy(data.sourceText ?? "");
+  let cursor = 0;
+  for (const prior of earlier) {
+    const passage = tidy(prior.passage ?? "");
+    const start = passage && full.indexOf(passage, cursor);
+    if (typeof start === "number" && start >= 0) cursor = start + passage.length;
+  }
+  const target = tidy(scene.passage ?? "");
+  const offset = target ? full.indexOf(target, cursor) : -1;
+  const prefix = tidy(offset >= 0 ? full.slice(0, offset) : earlier.map(s => s.passage ?? "").join(" "));
+  const spoken = earlier.flatMap(s => s.beats).filter(beat => beat.who !== NARRATOR || beat.speakers?.length);
+  const last = spoken.at(-1);
+  if (!quoteStateAtWordBoundaries(prefix.split(/\s+/)).at(-1)?.double) return { prefix, previousWho: last?.who };
+  let opener = -1;
+  for (const mark of prefix.matchAll(/["“”]/g)) {
+    const at = mark.index!;
+    if (mark[0] === "”" || (mark[0] === '"' && opener >= 0)) opener = -1;
+    else if (opener < 0 && (mark[0] !== '"' || !/\d/.test(prefix[at - 1] ?? ""))) opener = at;
+  }
+  const tag = opener < 0 ? "" : prefix.slice(Math.max(0, opener - 260), opener).split(/["”]/).at(-1)?.trim() ?? "";
+  return { prefix, previousWho: last?.who, continuation: { tag, who: last?.who, speakers: last?.speakers } };
+}
+
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
-{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteSpeakers": ["one speaking cast id for each NEW double quote opened in this beat, in order"], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Put every character's spoken words in double quotation marks, with narration outside. For text sources keep their quotation marks exactly. If a quote continues into the next beat, do not add quotation marks or another quoteSpeakers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
+{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1437,7 +1468,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     prev ? `The scene before ended: "${prev.beats.slice(-2).map((b) => b.say).join(" ")}"` : "This is the opening scene: begin with a hook — a moment of action or a question — in the first beat.",
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
-      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character only when the cast says they have a speaking voice (including the divine voice if assigned); for everyone else use "narrator". Passage:\n${sc.passage}`
+      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. For each new quotation, quoteMembers lists all actual speakers from this scene’s cast. Never infer a speaker from words inside the quote alone. The source tag controls who speaks. Passage:\n${sc.passage}`
       : `About ${Math.round((sc.plannedSeconds ?? (d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
     dialogue,
     original && sc.n === d.scenes.length ? "This is the final scene. Resolve the story on screen; show the ending from the outline, not a promise of another part." : "",
@@ -1464,25 +1495,29 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const carryEnd = { open: false, speaker: NARRATOR };
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
+    const source = passageSpeechContext(d, sc);
+    const cast = d.cast;
+    // Even if the model preserves words, its quotation marks do not set scene state or voice.
+    beats = passageBeats(sc.passage!, beats, { source, cast, sceneCast: new Set(sc.cast) });
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
-      // The words must be the text's own: when the model's split drifts, split it here instead.
-      beats = passageBeats(sc.passage!, beats, d.quoteCarry, carryEnd);
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
-    } else beats = splitSpeechBeats(beats, { exact: true, carry: d.quoteCarry, carryOut: carryEnd });
+    }
   } else beats = splitSpeechBeats(beats, { carry: d.quoteCarry, carryOut: carryEnd });
-  for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
+  for (const beat of beats) if (beat.who !== NEUTRAL_CROWD && !speakingIds.has(beat.who) && !(exact && d.cast.some(c => c.id === beat.who && c.speaks))) beat.who = NARRATOR;
   // The carried speaker is held to the same rule: a demoted speaker's open quote reads as the narrator's.
+  // A text read word for word takes its quote state from the source itself, so it carries nothing.
   if (carryEnd.open && carryEnd.speaker !== NARRATOR && !speakingIds.has(carryEnd.speaker)) carryEnd.speaker = NARRATOR;
-  d.quoteCarry = carryEnd.open ? { speaker: carryEnd.speaker } : null;
+  d.quoteCarry = !exact && carryEnd.open ? { speaker: carryEnd.speaker } : null;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
   sc.state = "written";
 }
 
 
-/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word.
- * `carry`/`carryOut` thread a quote that crosses a scene boundary, as in writeScene. */
-export function passageBeats(passage: string, model: Beat[] = [], carry?: QuoteCarry | null, carryOut?: { open: boolean; speaker: string }): Beat[] {
+/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
+export function passageBeats(passage: string, model: Beat[] = [], options: {
+  source?: SourceSpeechContext; cast?: CastMember[]; sceneCast?: ReadonlySet<string>;
+} = {}): Beat[] {
   const source = passage.replace(/\s+/g, " ").trim();
   // Split only after an end mark and then whitespace (or end of input), so an ellipsis,
   // initial punctuation or an isolated quotation mark cannot disappear from a regex match.
@@ -1504,13 +1539,19 @@ export function passageBeats(passage: string, model: Beat[] = [], carry?: QuoteC
     });
     cur = "";
   };
-  for (const part of sentences) {
-    if (cur && `${cur} ${part}`.split(/\s+/).length > 25) flush();
-    cur = cur ? `${cur} ${part}` : part;
-    if (cur.split(/\s+/).length >= 12) flush();
+  for (const sentence of sentences) {
+    const words = sentence.split(/\s+/);
+    // Do not add timing breaks to normal sentences. Split only unusually long runs.
+    const max = words.length > 40 ? 24 : words.length;
+    for (let i = 0; i < words.length; i += max) {
+      const part = words.slice(i, i + max).join(" ");
+      if (cur && `${cur} ${part}`.split(/\s+/).length > 25) flush();
+      cur = cur ? `${cur} ${part}` : part;
+      if (cur.split(/\s+/).length >= 12) flush();
+    }
   }
   flush();
-  return splitSpeechBeats(out, { exact: true, model, carry, carryOut });
+  return splitSpeechBeats(out, { exact: true, model, ...options });
 }
 
 async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
@@ -1527,25 +1568,42 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     if (b) {
       const prices = priceTable();
       const secs = beatSeconds(b);
-      const who = d.cast.find((c) => c.id === b.who);
-      if (who && (!who.voice || who.group && !who.groupVoices?.length)) recast(d);
-      // A speaking group is recorded on parallel lanes, but costs one take per voice.
-      const voices = who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
+      const sharedIds = new Set(b.speakers ?? []);
+      const members = d.cast.filter(c => sharedIds.has(c.id) && !isDivineSpeaker(c) && !c.group && (c.kind === "person" || c.kind === "creature"));
+      const who = d.cast.find(c => c.id === b.who);
+      if ((who && (!who.voice || who.group && !who.groupVoices?.length)) || members.some(c => c.speaks && !c.voice)) recast(d);
+      const reserved = new Set<string>([narratorVoice, ...d.cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])].filter((v): v is string => Boolean(v)));
+      const distinctMembers = [...new Map(members.filter(c => c.voice).map(c => [c.voice!, c])).values()];
+      // A minor role may be marked visual-only by the planner even though the source
+      // puts them in this line. Use a free voice for the joint take, never someone else's.
+      for (const member of members.filter(c => !c.voice)) {
+        const voice = resolveRoleVoice(member, voiceList(), reserved, "character", member.gender);
+        if (voice) { reserved.add(voice); distinctMembers.push({ ...member, voice }); }
+      }
+      const mixed = distinctMembers.length >= 2;
+      // A speaking group costs one take per distinct voice. Never turn a shared line into a solo.
+      const crowd = b.who === NEUTRAL_CROWD || (sharedIds.size > 0 && !mixed);
+      const crowdVoice = voiceList().find(v => v.gender === "any" && !reserved.has(v.name)) ??
+        voiceList().find(v => !reserved.has(v.name));
+      const voices = mixed ? distinctMembers.map(c => c.voice!)
+        : crowd ? [crowdVoice?.name ?? narratorVoice] : who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
+      const speakerName = mixed ? distinctMembers.map(c => c.name).join(" and ") : crowd ? "Crowd" : who?.name ?? "Narrator";
       if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute * voices.length)) {
         throw new Hold("budget", 0, `The budget is used up. The rest would cost about ${dollars(restCost(row))}.`);
       }
       if (who && !who.voice && !d.log.some((l) => l.text.includes(`no voice of their own: ${who.name}`))) {
         log(d, `More speakers than voices — no voice of their own: ${who.name}; their lines are narrated.`);
       }
-      const direction = who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
+      const direction = crowd ? "neutral crowd spokesperson, clear and natural, no named character imitation" : who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
       try {
         const takes: Array<Awaited<ReturnType<typeof speak>>> = [];
-        for (const voice of voices) takes.push(await speak(row, b.say, voice, direction));
+        for (const [i, voice] of voices.entries()) takes.push(await speak(row, b.say, voice, mixed ? distinctMembers[i]?.direction ?? direction : direction));
         const pcm = mixGroupPcm16(takes.map((take) => take.pcm));
         const wav = wavFromPcm16(pcm);
-        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${sc.beats.indexOf(b) + 1} - ${who?.name ?? "Narrator"}.wav`, "audio/wav");
+        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${sc.beats.indexOf(b) + 1} - ${speakerName}.wav`, "audio/wav");
         const seconds = round2(pcm.length / 2 / 24_000);
-        b.voice = { ...kept, seconds, transcript: takes[0]!.transcript.slice(0, 600), incomplete: takes.some((take) => missingShare(b.say, take.transcript) > 0.125) };
+        b.voice = { ...kept, seconds, transcript: takes[0]!.transcript.slice(0, 600), incomplete: takes.some((take) => missingShare(b.say, take.transcript) > 0.125),
+          ...(mixed ? { spokenBy: distinctMembers.map(c => c.id) } : {}) };
         await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
         if (e instanceof Hold) throw e;
@@ -1581,7 +1639,8 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     timeScenes(d.scenes);
     if (musicAvailable() && !sc.music) await sceneMusic(sql, row, sc);
     sc.state = "done";
-    log(d, `Scene ${sc.n} is made${sc.n === 1 ? " — the first minute is ready to watch" : ""}.`);
+    const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
+    log(d, `Scene ${sc.n} is made${sc.n === 1 ? ` — the first scene is ready to ${ready}` : ""}.`);
     return true;
   }
   sc.state = "done";
@@ -1992,4 +2051,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { applyHold, attemptStep, providerHold, paidPicture, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, findFocus, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

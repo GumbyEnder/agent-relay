@@ -9,6 +9,33 @@ function plannedTitle(title: string): string | undefined {
   return clean && !/^(?:scene|chapter\s+part|part)\s*\d+(?:\s*[.:·–—-]\s*(?:scene|chapter\s+part|part)\s*\d+)*[.!]?$/i.test(clean) ? clean : undefined;
 }
 
+/** Quote state after each source word; index zero is before any words. */
+export function quoteStateAtWordBoundaries(words: readonly string[]): Array<{ double: boolean; single: boolean }> {
+  let double = false, single = false;
+  const states = [{ double, single }];
+  const isWord = (c: string) => /[\p{L}\p{N}]/u.test(c);
+  for (const word of words) {
+    for (let i = 0; i < word.length; i++) {
+      const mark = word[i];
+      const before = word[i - 1] ?? " ", after = word[i + 1] ?? " ";
+      if (mark === "“") double = true;
+      else if (mark === "”") double = false;
+      else if (mark === '"') {
+        if (double || !/\d/.test(before) || isWord(after)) double = !double;
+      } else if (mark === "‘" || mark === "’" || mark === "'") {
+        if (isWord(before) && isWord(after)) continue;
+        if (mark === "‘") single = true;
+        else if (mark === "’") { if (single && !isWord(after)) single = false; }
+        else if (single && !isWord(after)) single = false;
+        else if (!single && !isWord(before) && (isWord(after) || word.length === 1) &&
+          !/^'(?:tis|twas|twere|twill|em)\b/i.test(word.slice(i))) single = true;
+      }
+    }
+    states.push({ double, single });
+  }
+  return states;
+}
+
 export function compactExactScenes<T extends ExactScene>(source: string, proposed: T[], sourceTitle = "Source reading"): T[] {
   const first = proposed[0];
   const words = source.trim().split(/\s+/).filter(Boolean);
@@ -18,6 +45,8 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
   const count = Math.max(1, Math.min(24, Math.round(words.length / 85)));
   const sentenceEnds = new Set<number>();
   for (let i = 0; i < words.length; i++) if (/[.!?]["”’')\]]*$/.test(words[i]!)) sentenceEnds.add(i + 1);
+  const quoteStates = quoteStateAtWordBoundaries(words);
+  const safe = (p: number) => !quoteStates[p]?.double && !quoteStates[p]?.single;
   const plannerEnds = new Set<number>();
   const metadata: Array<{ start: number; end: number; scene: T }> = [];
   let cursor = 0;
@@ -42,11 +71,17 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
     if (remaining) {
       const max = Math.min(words.length - remaining * min, ideal + 24);
       const low = Math.max(start + min, ideal - 24);
-      end = ideal;
       let best = Number.POSITIVE_INFINITY;
       for (let p = low; p <= max; p++) {
+        if (!safe(p)) continue;
         const score = Math.abs(p - ideal) - (plannerEnds.has(p) ? 18 : sentenceEnds.has(p) ? 12 : 0);
         if (score < best) { best = score; end = p; }
+      }
+      if (!Number.isFinite(best)) {
+        // A long quote overrides the target length. Never end before a quote closes.
+        for (let p = Math.max(start + 1, low); p < words.length; p++) {
+          if (safe(p)) { end = p; break; }
+        }
       }
     }
     const relevant = metadata.filter(m => m.start < end && m.end > start);
@@ -67,6 +102,7 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
       passage: words.slice(start, end).join(" "),
     });
     start = end;
+    if (start >= words.length) break;
   }
   return output;
 }

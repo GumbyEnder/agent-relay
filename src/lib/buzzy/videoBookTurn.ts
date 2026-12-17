@@ -211,7 +211,7 @@ export async function runBookTurn(opts: {
         : `They haven't said a budget, and this deployment makes nothing before one: the plan waits for their amount. The whole ${chosen.label.toLowerCase()} of about ${length} would cost about ${dollars(chosenCost)}.`;
     const note = [
       audioOnly
-        ? `AN AUDIOBOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own; the first scene will be ready to listen to on the board’s player card and at /buzzy/video-book?id=${started.id}.`
+        ? `AN AUDIOBOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own; the first scene is for listening at /buzzy/video-book?id=${started.id}.`
         : `${skill}\n\nA VIDEO BOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own from here; the storyboard (pillars, character sheets, Scene 1, Scene 2 …, joined with lines) is going up on their Idea Board, and the first scene will be ready to watch in a few minutes on the board's player card and at /buzzy/video-book?id=${started.id}.`,
       `Chosen: ${chosen.label}, about ${length}${started.pictures || t.ask.wants === "audiobook" ? "" : " (pictures aren't part of their plan, so it's an audiobook — voices and music)"}.`,
       `BeeZilla's estimate at today's prices: ${estimates}.`,
@@ -247,7 +247,7 @@ export async function runBookTurn(opts: {
     applied.queued ? "Their words were passed to the book; it folds them in at its next step (a change to a character remakes the pictures with that character in them)." : "",
   ].filter(Boolean).join(" ");
   return {
-    note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,
+    note: `${row.data.brief.format === "audiobook" ? "" : skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
     mediaProgress: bookMediaProgress(row),
   };
