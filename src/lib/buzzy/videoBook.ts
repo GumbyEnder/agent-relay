@@ -510,6 +510,10 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** A quote still open at the end of the last written scene, and who was speaking it: the next
+   * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
+   * Null when the last scene ended closed; absent on older rows. */
+  quoteCarry?: QuoteCarry | null;
   providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
 }
 
@@ -1446,15 +1450,26 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
   }).filter((b) => b.say && b.picture);
 }
 
-/** Walk only double quotation marks. Across beat boundaries the quote and its opener stay open. */
-function quotedParts(beats: Beat[], plainNarration: boolean) {
-  const usesQuotes = beats.some((b) => /["“”]/.test(b.say));
+/** A quote still open at the end of a scene, and who was speaking it. The next scene's quote
+ * walk starts from it, so a quote that crosses a scene boundary keeps its voice (QA of #810,
+ * the Ruth 1 run: 4 of 46 lines read in the wrong voice — the continuation went to the
+ * narrator, and the closing mark then opened a phantom quote that shifted the scene's
+ * quoteSpeakers hints). */
+export interface QuoteCarry {
+  speaker: string;
+}
+
+/** Walk only double quotation marks. Across beat boundaries the quote and its opener stay open.
+ * `carry` seeds the walk with the state the previous scene ended in; `end`, when given, receives
+ * the state this walk ends in, so the job can hand it to the next scene. */
+function quotedParts(beats: Beat[], plainNarration: boolean, carry?: QuoteCarry | null, end?: { open: boolean; speaker: string }) {
+  const usesQuotes = beats.some((b) => /["“”]/.test(b.say)) || Boolean(carry);
   const parts: Array<{ beat: Beat; say: string; quote: number; who: string }> = [];
-  let quote = -1, count = 0, speaker = NARRATOR;
+  let quote = carry ? 0 : -1, count = carry ? 1 : 0, speaker = carry?.speaker ?? NARRATOR;
   for (const beat of beats) {
     let start = 0, hint = 0;
-    const emit = (end: number) => {
-      const say = beat.say.slice(start, end).trim();
+    const emit = (end2: number) => {
+      const say = beat.say.slice(start, end2).trim();
       if (say) parts.push({ beat, say, quote, who: usesQuotes ? (quote >= 0 ? speaker : NARRATOR) : plainNarration ? NARRATOR : beat.who });
     };
     for (const mark of beat.say.matchAll(/["“”]/g)) {
@@ -1470,6 +1485,7 @@ function quotedParts(beats: Beat[], plainNarration: boolean) {
     }
     emit(beat.say.length);
   }
+  if (end) { end.open = quote >= 0; end.speaker = speaker; }
   return parts;
 }
 
@@ -1510,8 +1526,8 @@ function alignedQuoteSpeakers(
 
 /** Separate narration and speech once, after visual beats are chosen. Original-script speakers
  * from older plans without any quote markup still retain their explicitly assigned lines. */
-export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[] } = {}): Beat[] {
-  const parts = quotedParts(beats, options.exact ?? false);
+export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[]; carry?: QuoteCarry | null; carryOut?: { open: boolean; speaker: string } } = {}): Beat[] {
+  const parts = quotedParts(beats, options.exact ?? false, options.carry, options.carryOut);
   const aligned = options.model?.length ? alignedQuoteSpeakers(parts, options.model) : new Map<number, string>();
   const ids = new Map<string, number>();
   for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);

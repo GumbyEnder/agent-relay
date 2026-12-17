@@ -363,6 +363,21 @@ console.log("the timeline, the captions, the storyboard on the board:");
     ["narrator", "He said,"], ["captain", "It’s a sailor’s ‘good day.’"], ["captain", "Don't worry."],
     ["narrator", "Jonah answered,"], ["jonah", "I am ready."], ["narrator", "The crew waited."],
   ]), straight);
+  // QA of #810 (buzzygrok, 17080): a quote that crossed a scene boundary lost its voice — the
+  // continuation read as the narrator's, and the closing mark at the scene start opened a phantom
+  // quote that shifted the scene's quoteSpeakers hints. The carry threads the walk between scenes.
+  const sceneOne = [{ ...beat("And Naomi said, “Call me not Naomi,", "narrator", 1), quoteSpeakers: ["naomi"] }];
+  const sceneTwo = [
+    { ...beat("call me Mara; for the Lord has dealt very bitterly with me.”", "narrator", 2), quoteSpeakers: [] },
+    { ...beat("Then she said, “Only return.”", "narrator", 3), quoteSpeakers: ["ruth"] },
+  ];
+  const carryEnd = { open: false, speaker: "" };
+  VB.splitSpeechBeats(sceneOne, { carryOut: carryEnd });
+  ok("a scene that ends mid-quote hands the next scene the open speaker", carryEnd.open && carryEnd.speaker === "naomi", carryEnd);
+  const carried = VB.splitSpeechBeats(sceneTwo, { carry: carryEnd });
+  ok("a quote crossing a scene boundary keeps its speaker", carried.some((b) => b.who === "naomi" && /call me Mara/.test(b.say)) && carried.some((b) => b.who === "ruth" && /Only return/.test(b.say)), carried.map((b) => [b.who, b.say]));
+  const fresh = VB.splitSpeechBeats(sceneTwo);
+  ok("without the carry the continuation read as narration (the bug this pins)", fresh.some((b) => b.who === "narrator" && /call me Mara/.test(b.say)), fresh.map((b) => [b.who, b.say]));
   const join = VB.shotsFromBeats({ id: "s1", beats: straight });
   ok("all fragments keep their original visual beat, even when short", join.filter((s) => !s.closer).length === 2 &&
     join[0]!.prompt === "Shot 1" && join[0]!.beats.length === 2 &&

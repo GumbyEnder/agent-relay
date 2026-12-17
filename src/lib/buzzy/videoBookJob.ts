@@ -48,7 +48,7 @@ import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, ty
 import { amountsIn } from "./budget";
 import { compactExactScenes } from "./videoBookExactPlan";
 import {
-  type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
+  type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
   NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
@@ -1457,23 +1457,32 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   if (!result.allowed) result = await write(`${user}\n\nRewrite: the last scene did not follow the required speaker IDs or the number of character lines. ${dialogue}`);
   if (!result.allowed) throw new Error(`scene ${sc.n} could not produce the requested cast dialogue`);
   let beats = result.beats;
+  // A quote can cross a scene boundary: seed this scene's walk from where the last one ended,
+  // and hand the next scene where this one ends (QA of #810, the Ruth 1 run: 4 of 46 lines read
+  // in the wrong voice — the continuation went to the narrator, and the closing mark then opened
+  // a phantom quote that shifted the scene's quoteSpeakers hints).
+  const carryEnd = { open: false, speaker: NARRATOR };
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       // The words must be the text's own: when the model's split drifts, split it here instead.
-      beats = passageBeats(sc.passage!, beats);
+      beats = passageBeats(sc.passage!, beats, d.quoteCarry, carryEnd);
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
-    } else beats = splitSpeechBeats(beats, { exact: true });
-  } else beats = splitSpeechBeats(beats);
+    } else beats = splitSpeechBeats(beats, { exact: true, carry: d.quoteCarry, carryOut: carryEnd });
+  } else beats = splitSpeechBeats(beats, { carry: d.quoteCarry, carryOut: carryEnd });
   for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
+  // The carried speaker is held to the same rule: a demoted speaker's open quote reads as the narrator's.
+  if (carryEnd.open && carryEnd.speaker !== NARRATOR && !speakingIds.has(carryEnd.speaker)) carryEnd.speaker = NARRATOR;
+  d.quoteCarry = carryEnd.open ? { speaker: carryEnd.speaker } : null;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
   sc.state = "written";
 }
 
 
-/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
-export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
+/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word.
+ * `carry`/`carryOut` thread a quote that crosses a scene boundary, as in writeScene. */
+export function passageBeats(passage: string, model: Beat[] = [], carry?: QuoteCarry | null, carryOut?: { open: boolean; speaker: string }): Beat[] {
   const source = passage.replace(/\s+/g, " ").trim();
   // Split only after an end mark and then whitespace (or end of input), so an ellipsis,
   // initial punctuation or an isolated quotation mark cannot disappear from a regex match.
@@ -1501,7 +1510,7 @@ export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
     if (cur.split(/\s+/).length >= 12) flush();
   }
   flush();
-  return splitSpeechBeats(out, { exact: true, model });
+  return splitSpeechBeats(out, { exact: true, model, carry, carryOut });
 }
 
 async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
