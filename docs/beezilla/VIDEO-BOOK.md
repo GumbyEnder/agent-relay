@@ -31,7 +31,7 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   your own picture on a sheet card. Only what changed is made again (a character's change remakes
   that character's sheet and the pictures they're in; nothing else is paid for twice).
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
-  **Save as MP4** (1920×1080 H.264 with AAC sound, made in the browser), **Save the audiobook**
+  **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`
   lists every book.
 
