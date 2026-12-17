@@ -8579,7 +8579,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           planner: data.openPlanner === true,
         };
         chatState.messages.push(replyMsg);
-        watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
+        // Only a reply that started or spoke about a book watches it (the send flow also runs alone in tests).
+        if (replyMsg.videoBook && typeof watchTalkVideoBook === "function") watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
         else announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
