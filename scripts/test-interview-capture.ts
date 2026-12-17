@@ -222,5 +222,49 @@ check("wiring: capture is passed the pre-turn skipped set", /preTurnSkipped,\n\s
 check("wiring: a skip consumes the slot", /capture\.skipped && capture\.askedId/.test(src) && /jobDiscoverySkipped\.add\(capture\.askedId\)/.test(src));
 check("wiring: discovery_skipped is persisted", /JSON\.stringify\(\{ discovery, statements, discovery_skipped \}\)/.test(src));
 
+// 19. Review 17102 item 2 (regression at 1be49be7): narrowing the request
+//     guard to the you/we question-backs let clarifications through again —
+//     each of these was STORED word for word on the server path (the first
+//     five, in the next empty slot) or still stored at unit level. The guard
+//     must catch a wh + auxiliary question back whose rest adds no answer
+//     content, and the short clarification phrases — WITHOUT eating the
+//     item-1 answers pinned in section 15 ("Who did it was the plumber",
+//     "When did it happen: Nov 3" are re-checked there by the same run).
+const NON_ANSWERS_17102 = [
+  // server-path probes (17102): stored in complaint_text / what_happened /
+  // parties / policy_authority / desired_outcome on the review build
+  "what does that mean",
+  "Who is involved",
+  "What happened",
+  "Come again",
+  "Sorry what",
+  // unit-level probes (17102)
+  "Tell me what you mean",
+  "Meaning what",
+  "how so",
+  "and then what",
+  "wdym",
+  "sorry, can you repeat that",
+  // same family, capitalised — pins the case-insensitive apology strip
+  "Sorry, can you repeat that",
+  "repeat the question",
+  "not sure what you mean",
+];
+for (const n of NON_ANSWERS_17102) {
+  check(`17102 item 2: a non-answer is caught — ${JSON.stringify(n)}`, isNonAnswer(n), "isNonAnswer missed it");
+  const r = captureInterviewAnswer(COMPLAINT, onFile, { ...onFile }, n, ON);
+  check(`17102 item 2: nothing captured for it — ${JSON.stringify(n)}`, r.askedId === null && r.value === null, JSON.stringify(r));
+}
+
+// 20. Review 17102: the fix must not bring back the item-1 rejections. The
+//     wh + auxiliary shapes that ARE answers — a cleft naming the actor
+//     ("Who did it was the plumber") and a dated frame ("When did it happen:
+//     Nov 3") — are pinned here again so the question-back rule cannot eat
+//     them. Same strings as section 15; re-asserted because section 19's
+//     guard is the one that could break them.
+for (const a of ["Who did it was the plumber", "When did it happen: Nov 3", "No, the roof leaked as well", "I want to keep the customer", "I need a refund and an apology", "What happened next was the tenant called", "and then what happened was the tenant left"]) {
+  check(`17102: a real answer survives the question-back rule — ${JSON.stringify(a)}`, !isNonAnswer(a), "isNonAnswer rejected it");
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

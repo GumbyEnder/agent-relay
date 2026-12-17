@@ -50,6 +50,22 @@
  *    not the skipped one. Without it the first-empty picker named the skipped
  *    slot again and the parties answer was stored in what_happened.
  *
+ * Review 17102 (item 2 regressed in part at 1be49be7): narrowing the wh +
+ * auxiliary rule to the you/we forms let question-backs and clarifications
+ * through again — "what does that mean", "Who is involved", "What happened",
+ * "Come again", "Sorry what" were STORED in the next empty slot on the server
+ * path, and "Tell me what you mean", "Meaning what", "how so", "and then
+ * what", "wdym", "sorry, can you repeat that", "repeat the question", "not
+ * sure what you mean" were stored at unit level. The guard now also catches:
+ *  - a wh + auxiliary opener whose ENTIRE remainder is question-frame filler
+ *    (FRAME_FILLER) and carries no colon value — "what does that mean", "Who
+ *    is involved" — while a cleft answer ("Who did it was the plumber": a
+ *    non-filler word) or a dated frame ("When did it happen: Nov 3": a colon
+ *    value) is content and passes;
+ *  - the question echoed back ("What happened") and the short clarification /
+ *    repetition / explanation family above, including the apology-prefixed
+ *    second-person ask ("Sorry, can you repeat that").
+ *
  * run: npx tsx scripts/test-interview-capture.ts
  */
 
@@ -102,6 +118,25 @@ const SECOND_PERSON_ASK = /^(?:can|could|would|will)\s+you\b|^help me\b|^give me
 const GREETING = /^(?:hi|hey|hello|yo|sup)\b[,!]?\s+/i;
 /** A first-person desire ("I want…", "I'd like…", "I need…", "we'd like…"). */
 const FIRST_PERSON_DESIRE = /\b(?:i'?d like|i would like|i want|i need|we'?d like|we would like|we want)\b/i;
+/**
+ * Question-frame filler (review 17102 item 2): words that can appear inside a
+ * wh + auxiliary question frame without carrying the answer's content. A wh +
+ * aux opener whose ENTIRE remainder is filler (or empty) and carries no colon
+ * value is a question back — "what does that mean", "Who is involved", "How
+ * did it go" — the question bounced back without it. A cleft answer ("Who did
+ * it was the plumber") or a dated frame ("When did it happen: Nov 3") adds
+ * content beyond the filler — a word that is not frame vocabulary, or a colon
+ * value — and is an answer.
+ */
+const FRAME_FILLER = new Set([
+  "that", "this", "these", "those", "it", "its", "them", "you", "u", "your",
+  "yours", "we", "our", "us", "mean", "means", "meaning", "happen", "happens",
+  "happening", "involved", "work", "works", "working", "sound", "sounds",
+  "look", "looks", "feel", "feels", "go", "goes", "going", "went", "about",
+  "by", "in", "on", "at", "of", "to", "for", "with", "the", "a", "an", "is",
+  "are", "was", "were", "be", "been", "being", "do", "does", "did", "done",
+  "so", "such", "really", "exactly",
+]);
 
 /**
  * An explicit skip — the whole message is the owner declining to answer the
@@ -127,29 +162,46 @@ export function isExplicitSkip(text: string): boolean {
  * research brief please."). isCommandAnswer only catches turns that START with
  * a command verb, so it cannot see any of these.
  *
- * Deliberately balanced (17095): the guard must not swallow a real answer. A
- * bare "I want/need/like + goal" ("I want to keep the customer"), a cleft
- * answer that opens with a wh word ("Who did it was the plumber"), a "No, …"
- * that adds information ("No, the roof leaked as well") and a bare "Yes"/"No"/
- * "None" are all answers. The request guard fires only on a greeting, a
- * second-person ask, or a first-person desire naming a journey deliverable.
- * An arbitrary off-topic paragraph cannot be caught deterministically — that is
- * the model lane's job; this guard covers the shapes QA actually hit.
+ * Deliberately balanced (17095, re-tuned 17102): the guard must not swallow a
+ * real answer. A bare "I want/need/like + goal" ("I want to keep the
+ * customer"), a cleft answer that opens with a wh word ("Who did it was the
+ * plumber"), a "No, …" that adds information ("No, the roof leaked as well")
+ * and a bare "Yes"/"No"/"None" are all answers. The request guard fires only
+ * on a greeting, a second-person ask, or a first-person desire naming a
+ * journey deliverable. A wh + auxiliary question back is caught when it is
+ * aimed at you/we OR its remainder is question-frame filler with no colon
+ * value (17102); an arbitrary off-topic paragraph cannot be caught
+ * deterministically — that is the model lane's job; this guard covers the
+ * shapes QA actually hit.
  */
 export function isNonAnswer(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
 
   // ── A question back to BeeZilla rather than an answer to it ──────────────
-  // A trailing "?" is the clearest case. Without one, a wh + auxiliary aimed
-  // at BeeZilla ("What do you mean…", "Why don't you…") is still a question
-  // back; the you/we it is aimed at is what separates it from a cleft ANSWER
-  // that opens the same way ("Who did it was the plumber", "When did it happen:
-  // Nov 3"), which names the actor or the date and carries no you/we.
+  // A trailing "?" is the clearest case. Without one, a wh + auxiliary opener
+  // is still a question back when it is aimed at BeeZilla (you/we: "What do
+  // you mean…", "Why don't you…") or when the rest of the turn adds no answer
+  // content (17102 item 2: "what does that mean", "Who is involved", "How did
+  // it go"). A cleft ANSWER that opens the same way ("Who did it was the
+  // plumber") or a dated frame ("When did it happen: Nov 3") names the actor
+  // or the date — content beyond the question frame — and passes.
   if (t.endsWith("?")) return true;
-  if (/^(what|why|how|who|whom|when|where|which)\s+(do|does|did|is|are|was|were|can|could|would|should|shall|may|might)\b/i.test(t)
-    && /\b(you|u|your|yours|we|our|us)\b/i.test(t)) return true;
+  const WH_AUX_OPENER = /^(what|why|how|who|whom|when|where|which)\s+(do|does|did|is|are|was|were|can|could|would|should|shall|may|might)\b/i;
+  if (WH_AUX_OPENER.test(t)) {
+    if (/\b(you|u|your|yours|we|our|us)\b/i.test(t)) return true;
+    if (!/:/.test(t)) {
+      const words = t.replace(WH_AUX_OPENER, "").toLowerCase().split(/[^a-z']+/).filter(Boolean);
+      if (words.length === 0 || words.every((w) => FRAME_FILLER.has(w))) return true;
+    }
+  }
   if (/^(do|does|did|will)\s+(you|we)\b/i.test(t)) return true;
+  // The question echoed back instead of answered — "What happened", "How
+  // come" (17102 item 2): the owner repeats the slot's question; no facts.
+  // The echo rule is exact-shape only — a longer sentence that opens the same
+  // way ("What happened next was the tenant called") is a narrative answer.
+  if (/^(?:what|how|who|when|where|why)\s+(?:happened|go|went)\b[\s.!]*$/i.test(t)) return true;
+  if (/^how come\b/i.test(t)) return true;
 
   // ── A short clarification or confusion — no "?" but still not an answer ──
   // (17095 item 2): "Which one", "Huh", "I don't understand". These ask
@@ -158,6 +210,23 @@ export function isNonAnswer(text: string): boolean {
   if (/^(which|what)\s+(one|ones)\b[\s.?]*$/i.test(t)) return true;
   if (/^(?:i|i'?m|we|i am)\b(?:\s+\w+){0,2}\s*(?:don'?t|do\s+not|dont|am\s+not|'?m\s+not|are\s+not|'?re\s+not)\s*(?:understand|get\s+it|get\b|follow|be\s+following|know\s+what\s+you\s+mean|see\b|catch\b|be\s+sure\b)/i.test(t)) return true;
   if (/^(?:i'?m\s+lost|we'?re\s+lost)\b/i.test(t)) return true;
+  // 17102 item 2 — the clarifications QA actually hit, all still stored on the
+  // review build: a request to REPEAT ("Come again", "Sorry what", "sorry, can
+  // you repeat that", "repeat the question"), a request to EXPLAIN ("Tell me
+  // what you mean", "Meaning what", "not sure what you mean", "wdym") and the
+  // short bounces ("how so", "and then what"). None carries facts for a slot.
+  if (/^(?:come|say)\s+(?:that\s+|it\s+)?again\b/i.test(t)) return true;
+  if (/^(?:sorry|pardon),?\s+what\b/i.test(t)) return true;
+  if (/^repeat\b/i.test(t)) return true;
+  if (/^meaning what\b/i.test(t)) return true;
+  if (/^how (?:so|come)\b/i.test(t)) return true;
+  // "and then what" as a WHOLE turn is a bounce; "and then what happened was
+  // …" is a narrative answer, so the bounce is anchored to the exact shape.
+  if (/^(?:and\s+)?then what\b[\s.?]*$/i.test(t)) return true;
+  if (/^wdym\b/i.test(t)) return true;
+  if (/^tell me\s+(?:what|who|when|where|why|how)\b/i.test(t)) return true;
+  if (/^(?:i'?m\s+|i\s+am\s+|we'?re\s+|we\s+are\s+)?not sure\b\s+(?:what|who|when|where|why|how)\b/i.test(t)) return true;
+  if (/^(?:i'?m\s+|i\s+am\s+|we'?re\s+|we\s+are\s+)?not sure\b.*\byou mean\b/i.test(t)) return true;
 
   // ── A request to START the work — the journey opener — not an answer ─────
   // The vague opener that begins a journey ("Hi, I'd like a research brief
@@ -169,6 +238,11 @@ export function isNonAnswer(text: string): boolean {
   // the customer" (a goal), "I need a refund and an apology" (an outcome) or an
   // imperative like "Produce a clean sheet" is an ANSWER and is left here.
   if (SECOND_PERSON_ASK.test(t)) return true;
+  // A second-person ask behind an apology ("Sorry, can you repeat that" —
+  // 17102 item 2): the ask rule is prefix-strict, so strip the apology
+  // interjection and re-test. "Sorry, I meant …" is unaffected — no
+  // second-person ask inside it; the correction rule below owns that shape.
+  if (/^(?:sorry|pardon|oops)[,!]?\s+/i.test(t) && SECOND_PERSON_ASK.test(t.replace(/^(?:sorry|pardon|oops)[,!]?\s+/i, ""))) return true;
   if (GREETING.test(t) && (FIRST_PERSON_DESIRE.test(t) || /\bplease\b/i.test(t) || SECOND_PERSON_ASK.test(t))) return true;
   if (FIRST_PERSON_DESIRE.test(t) && DELIVERABLE.test(t)) return true;
 

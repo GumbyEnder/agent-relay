@@ -283,6 +283,15 @@ async function suite() {
       "Sorry, I meant the tenant only",
       "hello there",
       "What do you mean by what happened?",
+      // 17102 item 2 (regression at 1be49be7): the narrowed request guard let
+      // each of these through — on the review build it was STORED in the next
+      // empty slot (complaint_text, what_happened, parties, policy_authority,
+      // desired_outcome). None may be stored.
+      "what does that mean",
+      "Who is involved",
+      "What happened",
+      "Come again",
+      "Sorry what",
     ];
     for (const message of nonAnswers) {
       await say(cookie, jobId, message);
