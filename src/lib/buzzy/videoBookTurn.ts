@@ -62,6 +62,7 @@ const EDIT = /\b(?:add|give|use|make|change|redo|remake|revise|replace|edit|fix|
 const EXPLICIT_BOOK = /\b(?:(?:the|this|our|current|that)\s+(?:video[ -]?book|audio[ -]?book|book)|(?:continue|resume|pause|stop|finish|keep going)\s+(?:with\s+)?(?:video[ -]?book|audio[ -]?book|book))\b/i;
 const EXISTING_BOOK_TARGET = /\b(?:(?:the|this|our|that)\s+(?:book|video[ -]?book|audio[ -]?book|narrator|narration|storyboard)|(?:scene|chapter)\s+(?:\d+|one|two|three|four|five|six))\b/i;
 const EXPLICIT_SEPARATE = /\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:a|an|some)\b|\b(?:make|create|generate|design|build|produce|render|i want|i'd like)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+(?:(?:new|separate|unrelated|short)\s+)?(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?)\b|\b(?:new|separate|unrelated)\s+(?:song|music|image|picture|illustration|artwork|track|video\b|clip|animation|gif|3d\s+model)\b/i;
+const NEW_DELIVERABLE = /\b(?:separate|unrelated)\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b|\b(?:make|create|generate|design|build|produce|render)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+new\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b/i;
 type BookSubject = { title: string; cast: string[] };
 type EditJudge = (message: string, context: BookSubject) => Promise<boolean>;
 
@@ -87,6 +88,7 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   const { message } = opts;
   const control = isBookControl(message);
   const bookNamed = EXPLICIT_BOOK.test(message);
+  if (NEW_DELIVERABLE.test(message)) return null;
   if (opts.continuationOnly && !bookNamed && !(control && budgetInWords(message) != null)) return null;
   resumeOnce();
   const ask = opts.continuationOnly ? null : videoBookAsk(message);
@@ -97,6 +99,8 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   const live = row != null && (row.status === "running" || row.status === "held" || row.status === "stopped");
   const age = row ? (opts.now ?? Date.now()) - Date.parse(row.updated_at) : Infinity;
   const recent = row?.status === "done" && age >= 0 && age <= 86_400_000;
+  // A terminal provider failure can still receive an explicit retry or a budget.
+  if (row?.status === "failed" && (control || bookNamed && /\b(?:continue|resume|keep going)\b/i.test(message))) return { kind: "note", row };
   if (opts.continuationOnly) return row && (live || (recent && bookNamed)) ? { kind: "note", row } : null;
   if (row && (live || recent)) {
     if (live && control) return { kind: "note", row };
@@ -124,11 +128,22 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   return row.status === "running" || row.status === "held" || ABOUT_THE_BOOK.test(message) ? { kind: "note", row } : null;
 }
 
+/** Talk renders book replies as text, not Markdown. */
+export function plainBookReply(value: string): string {
+  return value.replace(/^\s{0,3}(?:#{1,6}|[-*+])\s+/gm, "")
+    .replace(/(\*{1,3}|_{1,3}|`)([^\n]+?)\1/g, "$2")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
+    .replace(/\s*\(\s*I\s+(?:am|['’]m)\s+going\s+with\s+this\s*\)/gi, "")
+    .trim();
+}
+
 export interface BookTurnResult {
   /** Added to the reply's instructions. */
   note: string;
   /** System-computed figures, separate from instructions or user/model text. */
   quoteEvidence?: string;
+  /** Plain, verified first reply. Never send the sizing model's guesses to Talk. */
+  replyText?: string;
   videoBook?: { id: string; title: string; status: string; started: boolean };
   refusal?: { code: string; error: string };
   mediaProgress?: BookMediaProgress;
@@ -170,7 +185,7 @@ export async function runBookTurn(opts: {
         refusal: { code: "not_configured", error: "Video books aren't switched on here yet." },
       };
     }
-    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "running", detail: "starting your video book — the storyboard goes up here" });
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "running", detail: "Sizing your book" });
     const brief = await quickBrief(opts.message);
     const started = await startVideoBook({ userId: opts.userId, sessionId: opts.sessionId, words: opts.message, ask: t.ask, brief });
     const chosen = started.estimates.find((e) => e.format === started.format)!;
@@ -179,7 +194,15 @@ export async function runBookTurn(opts: {
     const audioOnly = started.format === "audiobook";
     const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
     const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
-    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length} — the storyboard is going up on the Idea Board` });
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length}` });
+    const kind = audioOnly ? "audiobook" : "video book";
+    const replyText = [
+      `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
+      started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
+      started.budget != null ? `Your spending limit is ${dollars(started.budget)}.`
+        : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
+        : "Choose a budget to start making it.",
+    ].filter(Boolean).join(" ");
     const questions = started.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
     const money = started.budget != null
       ? `Their budget, in their own words: ${dollars(started.budget)} — ${started.fixedSeconds == null ? `the book is sized to fit it (${length})` : `the full fixed text takes about ${length} and would cost about ${dollars(chosenCost)}`}; it stops at that amount.`
@@ -209,7 +232,7 @@ export async function runBookTurn(opts: {
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }
     return {
-      note, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
+      note, replyText, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
       mediaProgress: { pictures: started.pictures && (started.budget ?? started.starter) > 0, pendingScenes: [] },
     };
   }
@@ -224,7 +247,7 @@ export async function runBookTurn(opts: {
     applied.queued ? "Their words were passed to the book; it folds them in at its next step (a change to a character remakes the pictures with that character in them)." : "",
   ].filter(Boolean).join(" ");
   return {
-    note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}`,
+    note: `${skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
     mediaProgress: bookMediaProgress(row),
   };

@@ -34,7 +34,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import { getSql, type Sql } from "@/lib/db";
-import { chatCompletion } from "./llm";
+import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
@@ -49,7 +49,7 @@ import { amountsIn } from "./budget";
 import { compactExactScenes } from "./videoBookExactPlan";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
-  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
@@ -408,7 +408,7 @@ export function statusLine(row: BookRow): string {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
-      : row.held_for === "provider" ? `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
+      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -474,7 +474,11 @@ const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|ma
 const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:with\s+)?(?:it|the (?:video ?book|book|video)))?(?:\s+please)?\s*[.!]*\s*$/i;
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
-  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim();
+  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
+    .replace(/^(?:(?:okay|ok|yes|sure)[,\s]+)+/, "")
+    .replace(/^go ahead(?:,\s*|\s+with\s+)/, "")
+    .replace(/^(?:you can\s+|i'll give (?:it|this)\s+)/, "")
+    .replace(/^#\s+(?:is fine|is good|works)[.!]*$/, "#");
   return /^(?:please\s+)?(?:(?:let's\s+)?(?:use|spend|add|set|increase|raise|top\s*up)(?:\s+(?:the\s+)?budget)?(?:\s+(?:to|by|up to|at most))?\s+|(?:my\s+|the\s+)?budget(?:\s+(?:is|of))?\s+|(?:up to|at most|max(?:imum)?)\s+|another\s+)?#(?:\s+(?:more|extra|on top|tops|max(?:imum)?|budget|or less|at most))?(?:\s+(?:for|on)\s+(?:it|this|(?:the|this)\s+(?:video ?book|audio ?book|book|video)))?(?:\s+please)?[.!]*$/.test(normalized);
 }
 
@@ -484,6 +488,7 @@ export function isBookControl(words: string): boolean {
   const text = words.trim().replace(/[.!?]+$/, "").trim();
   if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:please|with (?:it|the book|the video book)))?$/i.test(text)) return true;
   if (budgetInWords(text) == null) return false;
+  if (budgetOnly(text)) return true;
   return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
 }
 
@@ -518,9 +523,12 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
     const wantsGo = GO_WORDS.test(words) || said != null || out.queued;
     // A change to a finished book makes it again where it changed (only what changed is remade).
-    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT;
+    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT || (row.data.pictureFailures ?? 0) >= 2;
     if (wantsGo && (!exhausted || explicitResume) && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
-      if (explicitResume) delete row.data.providerFailure;
+      if (explicitResume) {
+        delete row.data.providerFailure;
+        delete row.data.pictureFailures;
+      }
       row.status = "running";
       row.held_for = null;
       row.resume_at = null;
@@ -615,6 +623,29 @@ function makerWords(maker?: ProviderMaker): string {
     default: return "a maker";
   }
 }
+const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
+class FailedPictureAttempt extends Error {}
+
+function pictureFailed(row: BookRow, context: string, cause: unknown): string {
+  const error = cause instanceof Error ? cause : new Error(String(cause));
+  const stack = (error.stack ?? error.message).replace(/data:image\/[^\s)]+/gi, "[image data]");
+  console.error("[video-book] " + context, row.id, stack);
+  if (!(cause instanceof FailedPictureAttempt)) row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+  const frames = stack.split("\n").slice(1).flatMap(frame => {
+    const hit = /^\s*at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/.exec(frame);
+    if (!hit) return [];
+    const path = hit[2]!.replaceAll("\\", "/");
+    const file = path.split("/").at(-1) ?? "";
+    if (!path.includes("/src/lib/") && !/\/(?:\.output\/server|dist\/server)\/(?:chunks|_ssr)\//.test(path)
+        && !/(?:videoBook|pictureChange|entitlements|^art[.-]|^server[.-])/i.test(file)) return [];
+    return [(hit[1] || "<anonymous>") + " (" + file + ":" + hit[3] + ")"];
+  }).slice(0, 2);
+  const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
+  log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
+  if ((row.data.pictureFailures ?? 0) >= 2) throw new Hold("provider", 0, PICTURE_PAUSE);
+  return message;
+}
+
 class Hold extends Error {
   constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker) {
     super(message || why);
@@ -723,6 +754,11 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     await planBook(sql, row);
     return true;
   }
+  if (d.brief.format === "audiobook" && readsFixedText(d) && !d.deepResearched) {
+    d.researched = d.deepResearched = true;
+    log(d, "Skipped web research because this audiobook reads the source word for word and has no pictures.");
+    return false;
+  }
   if (d.research.searches === 0 && !d.research.notes.length && !d.researched) {
     row.stage = "research";
     await research(sql, row);
@@ -768,7 +804,12 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     if (firstDone && !d.deepResearched && scene.state === "planned") {
       d.deepResearched = true;
       const spare = Math.max(0, budgetOf(row).left - restCost(row));
-      if (spare >= budgetOf(row).left * 0.2 + priceTable().planningPerMinute * 20) {
+      const prices = priceTable();
+      const left = budgetOf(row).left;
+      const enough = readsFixedText(d)
+        ? Math.min(spare, left * 0.1) >= prices.search * 4 + planningCallCost(prices) * 2
+        : spare >= left * 0.2 + prices.planningPerMinute * 20;
+      if (enough) {
         row.stage = "research";
         await deepResearch(sql, row);
         return true;
@@ -797,17 +838,24 @@ async function think(row: BookRow, system: string, user: string, maxTokens: numb
 
 async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: number): Promise<Record<string, unknown> | null> {
   // Writing costs money too: never past the ceiling, even by a cent.
-  if (!canSpend(budgetOf(row), priceTable().planningPerMinute / 2)) {
+  if (!canSpend(budgetOf(row), planningCallCost(priceTable()))) {
     throw new Hold("budget", 0, `The budget is used up (${dollars(budgetOf(row).spent)}). The rest would cost about ${dollars(restCost(row))}.`);
   }
   const verdict = await checkQuota({ userId: row.user_id, scope: "inference", units: 1 });
   if (!verdict.ok) throw new Hold("quota", 30 * 60_000, "The day's AI use is used up; carrying on when it resets.");
   const started = Date.now();
   let text = "";
+  let providerAnswered = false;
   row.data.spend.planningCalls++;
   try {
-    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], { maxTokens, temperature: 0.6, timeoutMs: 120_000 });
+    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], {
+      maxTokens, temperature: 0.6, timeoutMs: 120_000,
+      onLedger: (ledger) => { providerAnswered ||= ledger.entries.length > 0 || ledger.unreported > 0; },
+    });
   } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    const rejected = typeof status === "number" && status >= 400 && status <= 599;
+    if (!providerAnswered && (rejected || transportKind(e) != null)) row.data.spend.planningCalls--;
     await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan" });
     throw providerHold("writing");
   }
@@ -1071,37 +1119,56 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   log(d, ran ? `Looked things up: ${ran} searches.` : "No web search here; going on what I know.");
 }
 
+function readsFixedText(d: BookData): boolean {
+  return d.brief.source.kind === "text" && Boolean(d.sourceText?.trim() ||
+    (d.brief.source.url && d.brief.source.edition && d.scenes.some(scene => scene.passage?.trim())));
+}
+
 /**
  * The deep round: many categorically different searches (facts, the period's clothes and buildings,
- * names, how others told this story, references), as many as a fifth of what is left of their budget
- * buys, up to BZ_VB_MAX_SEARCHES (1,000). Four at a time; the two best results of each are read into
+ * names, how others told this story, references). Original books keep the existing one-fifth
+ * search allocation; a fixed-text video book uses at most one-tenth for the whole deep round,
+ * including search and model calls. Four at a time; the two best results of each are read into
  * notes for the scenes still to write. Without a search provider it says so and goes on.
  */
-async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
+async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise<void> {
   const d = row.data;
   const prices = priceTable();
   const b = budgetOf(row);
-  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search))));
+  const fixed = readsFixedText(d);
+  if (fixed && d.brief.format === "audiobook") return;
+  const cap = fixed ? Math.min(b.left * 0.1, Math.max(0, b.left - restCost(row))) : Infinity;
+  const leftInRound = () => cap - (b.left - budgetOf(row).left);
+  const canResearch = (cost: number) => canSpend(budgetOf(row), cost) && cost <= leftInRound() + 1e-9;
+  const researchThink = (system: string, prompt: string, maxTokens: number) => {
+    if (!fixed) return think(row, system, prompt, maxTokens);
+    return canResearch(planningCallCost(prices)) ? thinkOnce(row, system, prompt, maxTokens) : Promise.resolve(null);
+  };
+  const searchBudget = fixed ? Math.max(0, cap - planningCallCost(prices) * 2) : b.left * 0.2;
+  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor(searchBudget / Math.max(0.0001, prices.search))));
   if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
-  if (!canSpend(budgetOf(row), prices.search)) return;
-  const probe = await webSearch(`${d.brief.title} history`, { count: 1 });
+  if (!canResearch(prices.search)) return;
+  const probe = await search(`${d.brief.title} history`, { count: 1 });
   if (probe.ok || !/not configured/.test(probe.error ?? "")) d.spend.searches++;
   if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
   const queries: string[] = [];
-  const asked = Math.min(17, Math.ceil(want / 60));
-  for (let i = 0; i < asked && queries.length < want; i++) {
-    const j = await think(row, `You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, want - queries.length)} searches.`,
+  const maxQueries = fixed ? want - 1 : want; // The successful or rejected probe counts toward the fixed-book cap.
+  const asked = Math.min(17, Math.ceil(maxQueries / 60));
+  for (let i = 0; i < asked && queries.length < maxQueries; i++) {
+    const j = await researchThink(`You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, maxQueries - queries.length)} searches.`,
       `The book: "${d.brief.title}" for ${d.brief.audience}. Scenes: ${d.scenes.map((s) => s.title).join("; ")}.${queries.length ? `\nAlready planned (don't repeat): ${queries.slice(-60).join(" | ").slice(0, 3000)}` : ""}`, 3000);
     for (const q of (Array.isArray(j?.queries) ? j!.queries : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
-      if (!queries.includes(q) && queries.length < want) queries.push(q);
+      if (!queries.includes(q) && queries.length < maxQueries) queries.push(q);
     }
   }
   const snippets: string[] = [];
   const sources: string[] = [];
   let ran = probe.ok ? 1 : 0;
   for (let i = 0; i < queries.length; i += 4) {
-    if (!canSpend(budgetOf(row), prices.search * 4 + prices.planningPerMinute)) break;
-    const batch = await Promise.all(queries.slice(i, i + 4).map((q) => webSearch(q, { count: 3 })));
+    const batchSize = fixed ? Math.min(4, queries.length - i,
+      Math.floor((leftInRound() - planningCallCost(prices) + 1e-9) / Math.max(0.0001, prices.search))) : 4;
+    if (batchSize < 1 || !canResearch(prices.search * batchSize + (fixed ? planningCallCost(prices) : prices.planningPerMinute))) break;
+    const batch = await Promise.all(queries.slice(i, i + batchSize).map((q) => search(q, { count: 3 })));
     for (const r of batch) {
       if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
       if (!r.ok) continue;
@@ -1112,7 +1179,7 @@ async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
   d.research.searches += ran;
   const notes: string[] = [...d.research.notes];
   for (let i = 0; i < snippets.length && notes.length < 40; i += 120) {
-    const j = await think(row, `You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
+    const j = await researchThink(`You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
       `The book: "${d.brief.title}" — ${d.scenes.map((s) => s.title).join("; ")}\n\nSearch results:\n${snippets.slice(i, i + 120).join("\n").slice(0, 14_000)}`, 1500);
     for (const n of (Array.isArray(j?.notes) ? j!.notes : []).map((x) => String(x).slice(0, 240)).filter(Boolean)) if (!notes.includes(n)) notes.push(n);
   }
@@ -1196,9 +1263,15 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     if (made.ok && made.bytes) {
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
-    if (made.code === "not_configured") throw new Error("the picture maker is not configured");
+    // A rejected request is not part of the budget; an accepted but unusable result is.
+    if (["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "")) row.data.spend.pictures--;
+    row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+    if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
+      throw new FailedPictureAttempt(made.code === "response_error" ? made.error
+        : made.code ? "Image provider result: " + made.code : "The picture maker didn't return a picture");
+    }
   }
-  throw providerHold("pictures");
+  throw new FailedPictureAttempt("The picture maker didn't return a picture");
 }
 
 async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
@@ -1208,12 +1281,13 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
     const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
+    pictureFailed(row, `Couldn't make the sheet for ${c.name}`, e);
     c.sheetFailed = true;
-    log(d, `Couldn't make the sheet for ${c.name} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); the scenes will describe them instead.`);
   }
 }
 
@@ -1222,11 +1296,14 @@ async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string):
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
   row.data.spend.looks++;
+  let providerAnswered = false;
   try {
     const look = await lookAtPicture(sql, row.user_id, { id: assetId, why: "made here" }, {
+      onProviderAnswer: () => { providerAnswered = true; },
       question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
       timeoutMs: 20_000,
     });
+    if (!providerAnswered) row.data.spend.looks--;
     if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
   } catch {
     /* the camera falls back to the upper middle */
@@ -1472,7 +1549,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       delete sc.afterVoiceEdit;
     } else {
       sc.state = "voiced";
-      sc.shots = shotsFromBeats(sc, sc.shots);
+      sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
     }
     timeScenes(d.scenes);
     return true;
@@ -1480,7 +1557,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
   if (sc.state === "voiced") {
     row.stage = `scene:${sc.n}:pictures`;
     if (d.brief.format === "audiobook") { sc.state = "pictured"; return false; }
-    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots);
+    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
@@ -1504,32 +1581,32 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
 
 async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: number): Promise<void> {
   const d = row.data;
-  const refs: string[] = [];
-  const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
-  for (const id of shot.cast.slice(0, 3)) {
-    const c = d.cast.find((x) => x.id === id);
-    if (!c?.sheet) continue;
-    const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
-    if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
-  }
-  const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
-  if (prevShot?.picture && refs.length < 4) {
-    const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
-    if (url) { refs.push(url); roles.push({ role: "previous" }); }
-  }
-  const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
-    sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
   try {
+    const refs: string[] = [];
+    const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
+    for (const id of shot.cast.slice(0, 3)) {
+      const c = d.cast.find((x) => x.id === id);
+      if (!c?.sheet) continue;
+      const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
+      if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
+    }
+    const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
+    if (prevShot?.picture && refs.length < 4) {
+      const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
+      if (url) { refs.push(url); roles.push({ role: "previous" }); }
+    }
+    const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
+      sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
     const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles, words), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     const focus = await findFocus(sql, row, kept.assetId, shot.focusWords);
     shot.move = { ...shot.move, focus };
   } catch (e) {
     if (e instanceof Hold) throw e;
-    shot.failed = e instanceof Error ? e.message.slice(0, 200) : "error";
-    log(d, `Scene ${sc.n}, picture ${i + 1} didn't work (${shot.failed}); the one before stays on screen.`);
+    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e);
   }
 }
 
@@ -1546,6 +1623,7 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   d.spend.musicSeconds += seconds;
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
+    if (made.uncharged) d.spend.musicSeconds -= seconds;
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
     else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
       log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
@@ -1905,4 +1983,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { applyHold, attemptStep, providerHold, budgetOnly, fixedTextSeconds, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

@@ -278,6 +278,11 @@ export function spentDollars(s: SpendLine, prices: PriceTable = priceTable()): n
   return round2(committedDollars(s, prices));
 }
 
+/** A planning call is priced as half a minute in every quote and spend check. */
+export function planningCallCost(prices: PriceTable): number {
+  return prices.planningPerMinute / 2;
+}
+
 function committedDollars(s: SpendLine, prices: PriceTable): number {
   return s.pictures * prices.picture +
       s.looks * prices.look +
@@ -285,7 +290,7 @@ function committedDollars(s: SpendLine, prices: PriceTable): number {
       (s.musicSeconds / 60) * prices.musicPerMinute +
       s.clipSeconds * prices.clipPerSecond +
       s.searches * prices.search +
-      s.planningCalls * (prices.planningPerMinute / 2);
+      s.planningCalls * planningCallCost(prices);
 }
 
 export interface BudgetView {
@@ -503,6 +508,8 @@ export interface BookData {
   /** A public-domain passage already fetched before the first quote. */
   sourceText?: string;
   /** Persisted across worker retries/restarts; absent on older rows. */
+  /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
+  pictureFailures?: number;
   providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
 }
 
@@ -534,7 +541,23 @@ export const LEAD_IN = 0.4;
  */
 /** Two beats may share a picture up to this long: past 9 seconds the closer second picture splits it. */
 export const MERGE_MAX_SECONDS = 2 * SHOT_MAX_SECONDS;
-export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = []): Shot[] {
+function shotSubject(shot: Shot): string {
+  return (shot.focusWords || shot.prompt).toLowerCase().normalize("NFKD").replace(/['’]s\b/g, "")
+    .replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function distinctShot(shot: Shot, previous?: Shot): Shot {
+  if (!previous) return shot;
+  const a = shotSubject(shot), b = shotSubject(previous);
+  const repeatedCast = shot.cast.length === 1 && previous.cast.length === 1 && shot.cast[0] === previous.cast[0];
+  const plannedFocus = shot.focusWords || "the main subject";
+  const repeats = a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) || repeatedCast;
+  if (!repeats) return shot;
+  const focusWords = b.includes("setting and atmosphere") ? "an incidental background detail" : "the setting and atmosphere";
+  return { ...shot, focusWords, cast: [], prompt: "A cutaway to " + focusWords + " from this same moment. Keep the setting and action faithful to the narration. Do not center the prior subject (" + (previous.focusWords || plannedFocus) + ") or repeat its portrait." };
+}
+
+export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = [], previousSceneShot?: Shot): Shot[] {
   const kept = new Map(keep.map((s) => [s.id, s]));
   const drafts: Beat[][] = [];
   for (const b of scene.beats) {
@@ -563,17 +586,17 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
     // The picture is the one planned for the beat that is on screen longest.
     const main = d.reduce((a, b) => (beatSeconds(b) > beatSeconds(a) ? b : a), d[0]!);
     const id = `${scene.id}-${main.visualBeat ?? main.id}`;
-    out.push(withKept(kept.get(id), {
+    out.push(withKept(kept.get(id), distinctShot({
       id,
       beats: d.map((b) => b.id),
       prompt: main.picture,
       cast: main.cast,
       focusWords: main.focus,
       move: { type: main.move ?? "push" },
-    }));
+    }, out.at(-1) ?? previousSceneShot)));
     if (secsOf(d) > SHOT_MAX_SECONDS) {
       const cid = `${id}-c`;
-      out.push(withKept(kept.get(cid), {
+      out.push(withKept(kept.get(cid), distinctShot({
         id: cid,
         beats: [],
         prompt: main.picture,
@@ -581,7 +604,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
         focusWords: main.focus,
         move: { type: "push" },
         closer: true,
-      }));
+      }, out.at(-1) ?? previousSceneShot)));
     }
   }
   return out;
@@ -926,7 +949,7 @@ export function shotPrompt(
     if (r.role === "sheet") lines.push(`Image ${i + 1} is the reference sheet for ${r.name}: use ${r.name} exactly as on it — same face, ${/object|place/.test(r.name ?? "") ? "" : "hair, "}clothes and colours.`);
     else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change the camera angle and the action.`);
   });
-  if (shot.closer) lines.push(`A closer view of the same moment as the previous picture, nearer to ${shot.focusWords || "the subject"}.`);
+  if (shot.closer) lines.push(`A detail from this same moment; focus on ${shot.focusWords || "a different subject"}, not the previous picture's subject.`);
   lines.push(
     `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
     `The words being spoken while it shows: "${words.slice(0, 600)}". Show exactly what these words say at this moment.`,
@@ -978,7 +1001,7 @@ export interface Timeline {
   complete: boolean;
   palette: { bg: string; text: string; accent: string };
   font: string;
-  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  shots: Array<{ id: string; scene: number; start: number; end: number; motionEnd?: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
   voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
   music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
   captions: Array<{ start: number; end: number; text: string }>;
@@ -1026,7 +1049,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       shots.push({
         id: s.id,
         scene: sc.n,
-        start: first ? 0 : round2(s.start ?? scStart),
+        start: first && sc.n === 1 && i === 0 ? 0 : round2(s.start ?? scStart),
         end: round2(s.end ?? scEnd),
         fade: CROSSFADE,
         url: s.picture.url,
@@ -1040,6 +1063,15 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       music.push({ id: `m-${sc.id}`, start: round2(Math.max(0, scStart - 0.4)), end: round2(scEnd + SCENE_GAP), url: sc.music.url, gain: MUSIC_GAIN, fadeIn: 2, fadeOut: 3 });
     }
     madeUntil = scEnd + SCENE_GAP;
+  }
+  // Keep a good frame through missing shots or scenes without stretching its camera move.
+  for (let i = 0; i < shots.length; i++) {
+    const shot = shots[i]!;
+    const coverUntil = shots[i + 1]?.start ?? round2(madeUntil);
+    if (coverUntil > shot.end) {
+      shot.motionEnd = shot.end;
+      shot.end = coverUntil;
+    }
   }
   const complete = data.scenes.length > 0 && data.scenes.every((s) => s.state === "done");
   return {

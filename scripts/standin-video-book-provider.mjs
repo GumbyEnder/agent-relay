@@ -27,7 +27,8 @@ const arg = (flag, env, fallback) => {
 const PORT = Number(arg("--port", "STANDIN_PORT", 8250));
 const LOG = arg("--log", "STANDIN_LOG", "");
 const DELAY = Number(arg("--delay", "STANDIN_DELAY_MS", 0));
-const W = 960, H = 540;
+const LARGE_PICTURE_PROBE = arg("--large-picture-probe", "STANDIN_LARGE_PICTURE_PROBE", "0") === "1";
+const W = LARGE_PICTURE_PROBE ? 2752 : 960, H = LARGE_PICTURE_PROBE ? 1536 : 540;
 
 function note(entry) {
   if (!LOG) return;
@@ -40,6 +41,7 @@ const imagesIn = (m) => (Array.isArray(m?.content) ? m.content.filter((p) => p &
 let pictureCount = 0;
 function picture(seed) {
   const png = new PNG({ width: W, height: H });
+  let noise = seed | 0;
   const hue = (seed * 47) % 360;
   const [r, g, b] = hsl(hue, 0.35, 0.32);
   const fx = Math.round(W * 0.66), fy = Math.round(H * 0.32), fw = Math.round(W * 0.12), fh = Math.round(H * 0.2);
@@ -51,6 +53,10 @@ function picture(seed) {
       png.data[i] = inFace ? 235 : Math.round(r * shade);
       png.data[i + 1] = inFace ? 205 : Math.round(g * shade);
       png.data[i + 2] = inFace ? 180 : Math.round(b * shade);
+      if (LARGE_PICTURE_PROBE && !inFace) {
+        noise ^= noise << 13; noise ^= noise >>> 17; noise ^= noise << 5;
+        png.data[i] = noise & 255; png.data[i + 1] = (noise >>> 8) & 255; png.data[i + 2] = (noise >>> 16) & 255;
+      }
       png.data[i + 3] = 255;
     }
   }
@@ -185,6 +191,7 @@ function chatAnswer(body) {
       ? { cast: [{ id: "ezekiel", look: "a priest of about 60, grey beard, cream linen robe with a blue border", redo: true }], say: "Ezekiel is older now; his pictures are being remade." }
       : { answers: [{ q: "q1", answer: "children" }], brief: { audience: "children" }, say: "It's for children now." }) };
   }
+  if (/plan web research for a video book/.test(sys)) return { kind: "research-plan", text: JSON.stringify({ queries: Array.from({ length: 60 }, (_, i) => "Synthetic location and clothing detail " + i) }) };
   if (/turn search results into notes|keep BeeZilla's notes/.test(sys)) return { kind: "notes", text: JSON.stringify({ notes: ["Exiles wore wool tunics and cloaks.", "The river Kebar was a canal near Nippur."] }) };
   if (/Someone asked for a video\. Is it a short clip/.test(sys)) return { kind: "classify", text: /squirrel|dog|cat|running|jumping/i.test(user) ? "clip" : "book" };
   if (/You are BeeZilla's eyes/.test(user + sys)) {
@@ -224,7 +231,12 @@ const server = createServer((req, res) => {
         const prompt = msgs.map(textOf).join(" ");
         const sheetFor = (/^(?:Character|Reference) sheet for ([^,.\n]+)/.exec(prompt.trim()) || [])[1] || "";
         note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: Boolean(sheetFor), sheetFor, scene: (/Scene: ([^.\n]+)/.exec(prompt) || [])[1] || "", prompt: prompt.slice(0, 300) });
-        return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "", images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${picture(pictureCount)}` } }] }, finish_reason: "stop" }] });
+        const imageNumber = pictureCount;
+        if (LARGE_PICTURE_PROBE) await new Promise(resolve => setTimeout(resolve, 20_000));
+        return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "",
+          images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${picture(imageNumber)}` } }],
+          ...(LARGE_PICTURE_PROBE ? { reasoning_details: [{ type: "reasoning.summary", summary: "Synthetic image sizing trace" }] } : {}),
+        }, finish_reason: "stop" }] });
       }
       if (modalities.includes("audio")) {
         const spoken = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});

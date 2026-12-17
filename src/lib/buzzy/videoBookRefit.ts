@@ -1,5 +1,5 @@
 /** Refit only an original book's untouched tail. The made opening and the final story event survive. */
-import { NARRATOR, beatSeconds, round2, shotsFromBeats, type Beat, type BookData, type PriceTable, type Scene } from "./videoBook";
+import { NARRATOR, beatSeconds, planningCallCost, round2, shotsFromBeats, type Beat, type BookData, type PriceTable, type Scene } from "./videoBook";
 
 export interface RefitQuote {
   fullMinutes: number;
@@ -35,8 +35,8 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       const estimatedPictures = pictures ? pictures.filter((s) => !s.picture && !s.failed).length : Math.ceil(minutes * 60 / 7);
       cost += spoken * prices.voicePerMinute;
       if (!scene.music) cost += Math.max(10, Math.min(300, Math.round(minutes * 60 + 3))) / 60 * prices.musicPerMinute;
-      // One JSON retry per draft; an original cast scene may also need one speaker-correction draft.
-      if (!scene.beats.length) cost += prices.planningPerMinute * (data.brief.source.kind === "original" && originalSpeakerIds(data, scene).size ? 2 : 1);
+      // A planned call, plus a possible speaker correction for an original cast scene.
+      if (!scene.beats.length) cost += planningCallCost(prices) * (data.brief.source.kind === "original" && originalSpeakerIds(data, scene).size ? 2 : 1);
       if (needsSheets) cost += estimatedPictures * (prices.picture + prices.look);
     }
     return cost;
