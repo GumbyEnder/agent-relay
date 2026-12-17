@@ -403,6 +403,40 @@ ok("their rewrite of scene 2's card reached the book as their words", row.data.i
   ok(`every sheet before the scene that needs it (wheels sheet #${wheelsSheet}, first wheels picture #${wheelsPic})`, wheelsSheet >= 0 && wheelsPic > wheelsSheet, imgs.map((x) => x.sheetFor || x.scene));
 }
 
+// QA bug G (room 17139): the usage ledger's money is the meter's money. Every priced
+// piece writes a bz_usage row with the price the meter counted; refused and failed
+// attempts are rows at 0, never NULL-as-free; the pieces the ledger never had before
+// (looks, voice, music, searches) are units 0, so no quota moved.
+{
+  const usage = await sql.query<Record<string, unknown>>(
+    "SELECT scope, code, status, units, cost_usd FROM bz_usage WHERE user_id = $1",
+    [userId],
+  );
+  const priced = usage.filter((r) => r.cost_usd !== null && r.cost_usd !== undefined);
+  const total = priced.reduce((n, r) => n + Number(r.cost_usd), 0);
+  const meter = VB.spentDollars(row.data.spend);
+  ok(`the ledger's cost rows sum to the book's meter (${total.toFixed(2)} vs ${meter.toFixed(2)})`,
+    Math.abs(total - meter) < 0.005, { total, meter, spend: row.data.spend });
+  const pieces = usage.filter((r) => r.scope === "videobook");
+  ok("the ledger's new pieces (looks, voice, music, searches) are all rows at units 0 — no quota moved",
+    pieces.every((r) => Number(r.units) === 0), pieces.slice(0, 3));
+  ok("every refused or failed attempt is a row at 0, never null-as-free",
+    [...pieces, ...usage.filter((r) => r.code === "vb_plan")]
+      .filter((r) => r.status !== "ok")
+      .every((r) => r.cost_usd !== null && Number(r.cost_usd) === 0), "");
+  const okPics = usage.filter((r) => r.scope === "image" && r.status === "ok").length;
+  ok(`every picture the meter counted has one cost row (${okPics} vs ${row.data.spend.pictures})`,
+    okPics === row.data.spend.pictures, { okPics, pictures: row.data.spend.pictures });
+  const okLooks = usage.filter((r) => r.code === "look" && r.status === "ok").length;
+  ok(`every look has one cost row (${okLooks} vs ${row.data.spend.looks})`,
+    okLooks === row.data.spend.looks, { okLooks, looks: row.data.spend.looks });
+  const voiceRows = usage.filter((r) => r.code === "voice" && r.status === "ok");
+  const voiceSum = voiceRows.reduce((n, r) => n + Number(r.cost_usd), 0);
+  const voiceMeter = (Number(row.data.spend.voiceSeconds) / 60) * VB.priceTable().voicePerMinute;
+  ok(`the voice rows sum to the meter's voice line (${voiceSum.toFixed(4)} vs ${voiceMeter.toFixed(4)})`,
+    Math.abs(voiceSum - voiceMeter) < 0.005, { voiceSum, voiceMeter, seconds: row.data.spend.voiceSeconds });
+}
+
 // A change of character: only that character's pictures are made again.
 const before = calls().filter((x) => x.kind === "image").length;
 const wheelPicsBefore = row.data.scenes.flatMap((s) => s.shots.filter((x) => !x.cast.includes("ezekiel")).map((x) => x.picture?.assetId));

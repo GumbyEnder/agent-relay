@@ -458,11 +458,18 @@ export async function recordUsage(opts: {
   code?: string | null;
   model?: string | null;
   jti?: string | null;
+  /**
+   * USD this use cost at the meter's price table (0099). Omit or null = UNKNOWN —
+   * never zero: a caller that does not know the price must not claim the use was
+   * free. Refused and failed attempts pass 0 explicitly (they cost nothing), so
+   * the sum over the ledger matches what the meter counted.
+   */
+  costUsd?: number | null;
 }): Promise<void> {
   try {
     const sql = await sqlImpl();
     await sql`
-      INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti)
+      INSERT INTO bz_usage (user_id, scope, units, ms, status, code, model, jti, cost_usd)
       VALUES (
         ${opts.userId},
         ${opts.scope},
@@ -471,7 +478,8 @@ export async function recordUsage(opts: {
         ${opts.status},
         ${opts.code ?? null},
         ${opts.model ?? null},
-        ${opts.jti ?? null}
+        ${opts.jti ?? null},
+        ${opts.costUsd ?? null}
       )
     `;
   } catch (err) {
