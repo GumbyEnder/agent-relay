@@ -346,6 +346,26 @@ check(
   check("…and so does a want-to-know", asksForComplaintDeliverable("I want to know what the options are.") === false);
   check("a hold on production never arms it", asksForComplaintDeliverable("Don't write the letter yet.") === false);
   check("empty never arms it", asksForComplaintDeliverable("") === false);
+
+  // 8b. room 17150 review HOLD on head 4f8540ef: branch 3 counted "list" and
+  //     "draft" as production verbs wherever they appeared, so interview
+  //     narration carrying a deliverable noun armed the gate and would have
+  //     saved the answer as a Library draft — the 16249 shape again. These
+  //     are the reviewer's five narration lines plus the two outcomes he
+  //     flagged; none of them may arm.
+  check("a noun 'list' of facts never arms it", asksForComplaintDeliverable("Here is a list of the facts: bought Dec 2, broken on arrival.") === false);
+  check("'the list of options' narration never arms it", asksForComplaintDeliverable("See the list of options they gave me.") === false);
+  check("a noun 'draft' letter never arms it", asksForComplaintDeliverable("The draft letter they sent was rude.") === false);
+  check("'a draft reply from them' never arms it", asksForComplaintDeliverable("I have a draft reply from them.") === false);
+  check("'my list of choices' never arms it", asksForComplaintDeliverable("My list of choices is refund or replacement.") === false);
+  check("a wanted outcome from a third party never arms it", asksForComplaintDeliverable("I want a reply from them by Friday.") === false);
+  check("a conversational 'write back' never arms it", asksForComplaintDeliverable("Write back to me when you know.") === false);
+  // …and the narrowing must not defang a real ask: the same words in ask
+  //     position still arm.
+  check("a mid-sentence phrasal ask still arms it", asksForComplaintDeliverable("Could you possibly put together a case summary?") === true);
+  check("'I need a list of the options' still arms it", asksForComplaintDeliverable("I need a list of the options.") === true);
+  check("a material source still arms it", asksForComplaintDeliverable("I want a case summary from the records you sent.") === true);
+  check("'draft the reply' imperative still arms it", asksForComplaintDeliverable("Draft the reply please.") === true);
 }
 
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);
