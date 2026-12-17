@@ -193,6 +193,11 @@ async function main() {
     );
     check("…a seeded job WITH a user message is left alone", seeded["old-seeded"] === "Not started", seeded["old-seeded"]);
     check("…and a seeded job without one is 'Abandoned'", seeded["young-seeded"] === "Abandoned", seeded["young-seeded"]);
+    // The seed guard from brief 17051: only non-empty strings seed. An empty or
+    // whitespace-only first question writes no row and reports false.
+    check("an empty first question is not seeded", (await seedFirstQuestion(sql, { userId: "alice", jobId: "young-seeded", content: "   " })) === false);
+    const seedRows = ((await db.query(`SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE job_id = 'young-seeded' AND role = 'assistant'`)).rows) as Array<{ n: number }>;
+    check("…and writes no assistant row", seedRows[0].n === 1, String(seedRows[0].n));
   } finally {
     await db.close();
   }

@@ -6170,6 +6170,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: recipe.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: recipe.id, playbook: recipe.playbook } });
     setResponseStatus(event, 201);
