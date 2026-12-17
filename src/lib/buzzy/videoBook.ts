@@ -362,6 +362,9 @@ export interface CastMember {
   sheetFailed?: boolean;
   /** Their voice: one of the voice list, never shared with anyone else in the book. */
   voice?: string;
+  group?: boolean;
+  /** Additional exclusive voices for a speaking group; the first is still voice. */
+  groupVoices?: string[];
   /** How they speak, pasted into every line they say: "slow, weighty, warm authority". */
   direction?: string;
   sheet?: MadeFile & { w?: number; h?: number; prompt?: string; version: number };
@@ -375,6 +378,10 @@ export interface Beat {
   say: string;
   /** Who says them: "narrator" or a cast id. */
   who: string;
+  /** Model-only cast hints, one for each new double quote in this beat. */
+  quoteSpeakers?: string[];
+  /** All speech fragments of one visual beat keep the same shot. */
+  visualBeat?: string;
   /** What the picture for these words shows (the subject first, an action from the words). */
   picture: string;
   /** Cast ids in the picture. */
@@ -417,6 +424,8 @@ export interface Scene {
   shots: Shot[];
   music?: MadeFile & { seconds: number; prompt: string };
   state: SceneState;
+  /** Return here after replacing speech; keep this scene's existing pictures and music. */
+  afterVoiceEdit?: "voiced" | "pictured" | "done";
   /** When it starts in the finished book (seconds), once its voices are made. */
   start?: number;
   seconds?: number;
@@ -494,6 +503,12 @@ export function slug(s: string, max = 24): string {
   return (t || "x").slice(0, max);
 }
 
+/** Reserved narration role, including aliases emitted by older model prompts. */
+export function isNarratorAlias(value: unknown): boolean {
+  const id = slug(String(value ?? ""), 60).replace(/^(?:the-)/, "").replace(/-\d+$/, "");
+  return /^(?:narrators?(?:-voice|-role)?|voice-of-(?:the-)?narrator)$/.test(id);
+}
+
 // ── Beats become shots ────────────────────────────────────────────────────────────────────────
 
 /** The quiet between two lines, and the longer one between scenes. */
@@ -511,18 +526,23 @@ export const LEAD_IN = 0.4;
 export const MERGE_MAX_SECONDS = 2 * SHOT_MAX_SECONDS;
 export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = []): Shot[] {
   const kept = new Map(keep.map((s) => [s.id, s]));
-  const drafts: Beat[][] = scene.beats.map((b) => [b]);
+  const drafts: Beat[][] = [];
+  for (const b of scene.beats) {
+    const prior = drafts.at(-1);
+    if (b.visualBeat && prior?.[0]?.visualBeat === b.visualBeat) prior.push(b);
+    else drafts.push([b]);
+  }
   const secsOf = (d: Beat[]) => d.reduce((t, b) => t + beatSeconds(b), 0) + LINE_GAP * Math.max(0, d.length - 1);
   for (let i = 0; i < drafts.length && drafts.length > 1; i++) {
     const d = drafts[i]!;
-    if (secsOf(d) >= SHOT_MIN_SECONDS) continue;
+    if (secsOf(d) >= SHOT_MIN_SECONDS || d[0]?.visualBeat) continue;
     const prev = drafts[i - 1];
     const next = drafts[i + 1];
-    if (prev && secsOf(prev) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+    if (prev && !prev[0]?.visualBeat && secsOf(prev) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
       prev.push(...d);
       drafts.splice(i, 1);
       i--;
-    } else if (next && secsOf(next) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
+    } else if (next && !next[0]?.visualBeat && secsOf(next) + LINE_GAP + secsOf(d) <= MERGE_MAX_SECONDS) {
       next.unshift(...d);
       drafts.splice(i, 1);
       i--;
@@ -532,7 +552,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
   for (const d of drafts) {
     // The picture is the one planned for the beat that is on screen longest.
     const main = d.reduce((a, b) => (beatSeconds(b) > beatSeconds(a) ? b : a), d[0]!);
-    const id = `${scene.id}-${main.id}`;
+    const id = `${scene.id}-${main.visualBeat ?? main.id}`;
     out.push(withKept(kept.get(id), {
       id,
       beats: d.map((b) => b.id),
@@ -703,28 +723,26 @@ export function enforceBookVoiceCapacity(
   scenes: Array<Pick<Scene, "cast">>,
   voices: VoiceOption[],
   preferred: Record<string, string> = {},
-): { narrator: string; demoted: string[] } {
+): { narrator: string; demoted: string[]; shortGroups: string[] } {
   const score = (id: string) => scenes.filter((s) => s.cast.includes(id)).length;
   const importantFirst = [...cast].sort((a, b) => score(b.id) - score(a.id));
   const assigned = castVoices(importantFirst, { gender: "male" }, voices, preferred);
-  // VB1 supports group casting. A group uses the same unique inventory; extras
-  // are allocated after primary voices and a one-voice group speaks as one.
-  const groups = (assigned as { groupById?: Record<string, string[]> }).groupById;
+  // Groups use the same inventory; keep primary casts before optional extra voices.
+  const groups = assigned.groupById;
   const demoted: string[] = [];
   for (const c of cast) {
-    const member = c as CastMember & { groupVoices?: string[] };
     if (assigned.byId[c.id]) {
       c.voice = assigned.byId[c.id];
-      if (groups?.[c.id]) member.groupVoices = groups[c.id];
-      else delete member.groupVoices;
+      if (groups?.[c.id]) c.groupVoices = groups[c.id];
+      else delete c.groupVoices;
     } else {
       if (c.speaks) demoted.push(c.id);
       c.speaks = false;
       delete c.voice;
-      delete member.groupVoices;
+      delete c.groupVoices;
     }
   }
-  return { narrator: assigned.narrator, demoted };
+  return { narrator: assigned.narrator, demoted, shortGroups: assigned.short.filter((id) => !demoted.includes(id)) };
 }
 
 /**
@@ -734,47 +752,102 @@ export function enforceBookVoiceCapacity(
  * is kept. When there are more speakers than voices, the ones left are cast but flagged, never
  * silently doubled.
  */
+const TONE_FAMILIES = [
+  ["deep", "resonant", "majestic", "weighty", "authoritative", "authority", "firm", "confident"],
+  ["gentle", "soft", "tender", "warm", "comforting"],
+  ["calm", "smooth", "measured", "steady", "deliberate"],
+  ["dramatic", "dynamic", "expressive", "urgent", "forceful", "energetic"],
+  ["light", "bright", "friendly", "young", "cheerful"],
+  ["clear", "plain", "neutral", "balanced", "even"],
+];
+function toneFit(direction: string, tone: string): number {
+  const wanted = new Set(direction.toLowerCase().match(/[a-z]+/g) ?? []);
+  const offers = new Set(tone.toLowerCase().match(/[a-z]+/g) ?? []);
+  let score = [...wanted].filter((w) => offers.has(w)).length * 4;
+  for (const family of TONE_FAMILIES) {
+    if (family.some((w) => wanted.has(w)) && family.some((w) => offers.has(w))) score += 2;
+  }
+  return score;
+}
+type VoiceGender = CastMember["gender"];
+export interface VoiceEdit { voice?: unknown; gender?: unknown; direction?: unknown }
+
+/** Resolve provider IDs or ordinary casting directions; descriptors never become stored IDs. */
+export function resolveRoleVoice(edit: VoiceEdit, voices: VoiceOption[], unavailable: Set<string>, role: "narrator" | "character", fallbackGender: VoiceGender = "any"): string | undefined {
+  const request = String(edit.voice ?? "").trim();
+  const direction = [edit.direction, request].filter(Boolean).join(" ");
+  const described = direction.toLowerCase();
+  const gender = edit.gender === "female" || edit.gender === "male" || edit.gender === "any" ? edit.gender
+    : /\b(?:female|woman|women|feminine)\b/.test(described) ? "female"
+    : /\b(?:male|man|men|masculine)\b/.test(described) ? "male" : fallbackGender;
+  const named = voices.find((v) => v.name.toLowerCase() === request.toLowerCase() && !unavailable.has(v.name));
+  // A real voice name is an explicit choice; a gender descriptor instead requires a matching voice.
+  if (named && (edit.gender !== "female" && edit.gender !== "male" || named.gender === edit.gender)) return named.name;
+  return voices.filter((v) => !unavailable.has(v.name) && (gender === "any" || v.gender === gender))
+    .sort((a, b) =>
+      (role === "character" ? Number(/steady narrator/i.test(a.tone)) - Number(/steady narrator/i.test(b.tone)) : 0) ||
+      toneFit(direction, b.tone) - toneFit(direction, a.tone) ||
+      (role === "narrator" ? Number(/steady narrator/i.test(b.tone)) - Number(/steady narrator/i.test(a.tone)) : 0))[0]?.name;
+}
+
 export function castVoices(
-  cast: Array<Pick<CastMember, "id" | "speaks" | "gender" | "voice">>,
+  cast: Array<Pick<CastMember, "id" | "speaks" | "gender" | "voice" | "direction" | "group" | "groupVoices">>,
   narrator: { voice?: string; gender?: "male" | "female" | "any" },
   voices: VoiceOption[] = voiceList(),
   preferred: Record<string, string> = {},
-): { narrator: string; byId: Record<string, string>; short: string[] } {
+): { narrator: string; byId: Record<string, string>; groupById: Record<string, string[]>; short: string[] } {
   const taken = new Set<string>();
   const byId: Record<string, string> = {};
+  const groupById: Record<string, string[]> = {};
   const short: string[] = [];
   const known = new Set(voices.map((v) => v.name));
   const matches = (name: string, gender: "male" | "female" | "any") => voices.some((v) =>
     v.name === name && (gender === "any" || v.gender === gender || v.gender === "any"));
-  const pick = (gender: "male" | "female" | "any", want?: string): string | null => {
-    if (want && known.has(want) && !taken.has(want)) return want;
-    const fits = voices.filter((v) => !taken.has(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
-    const exact = fits.filter((v) => gender === "any" || v.gender === gender);
-    const v = (exact[0] ?? fits[0]) ?? null;
-    return v ? v.name : null;
+  const free = (name: string | undefined): name is string => !!name && known.has(name) && !taken.has(name);
+  const pick = (gender: CastMember["gender"], direction?: string, character = false): string | null => {
+    const fits = voices.filter((v) => free(v.name) && (gender === "any" || v.gender === gender || v.gender === "any"));
+    const ranked = fits.sort((a, b) =>
+      (character ? Number(/steady narrator/i.test(a.tone)) - Number(/steady narrator/i.test(b.tone)) : 0) ||
+      toneFit(direction ?? "", b.tone) - toneFit(direction ?? "", a.tone) ||
+      Number(b.gender === gender) - Number(a.gender === gender));
+    return ranked[0]?.name ?? null;
   };
-  const nv = pick(narrator.gender ?? "male", narrator.voice ?? preferred[NARRATOR]) ?? pick("any") ?? voices[0]!.name;
+  const wanted = narrator.voice ?? preferred[NARRATOR];
+  const nv = free(wanted) ? wanted : pick(narrator.gender ?? "male") ?? pick("any") ?? voices[0]!.name;
   taken.add(nv);
-  // Characters who already have a voice keep it first, so a new one can't take it.
-  const speakers = cast.filter((c) => c.speaks);
+  const speakers = cast.filter((c) => c.speaks && !isNarratorAlias(c.id));
+  // Reserve explicit voices before automatic casting. Never let a group displace a soloist.
   for (const c of speakers) {
     const want = c.voice ?? preferred[c.id];
-    if (want && known.has(want) && !taken.has(want) && matches(want, c.gender)) {
-      byId[c.id] = want;
-      taken.add(want);
+    if (free(want) && matches(want, c.gender)) { byId[c.id] = want; taken.add(want); }
+  }
+  for (const c of speakers) {
+    if (!byId[c.id]) {
+      const v = c.voice && !known.has(c.voice)
+        ? resolveRoleVoice({ voice: c.voice, direction: c.direction }, voices, taken, "character", c.gender)
+        : pick(c.gender, c.direction, true);
+      if (v) { byId[c.id] = v; taken.add(v); }
+      else short.push(c.id);
     }
   }
   for (const c of speakers) {
-    if (byId[c.id]) continue;
-    const v = pick(c.gender);
-    if (v) {
-      byId[c.id] = v;
-      taken.add(v);
-    } else {
-      short.push(c.id);
+    if (!c.group || !byId[c.id]) continue;
+    const group = [byId[c.id]!];
+    for (const want of c.groupVoices ?? []) {
+      if (group.length === 3) break;
+      if (free(want)) { group.push(want); taken.add(want); }
     }
+    groupById[c.id] = group;
   }
-  return { narrator: nv, byId, short };
+  // Each group gets a second distinct voice before any group takes a third.
+  for (const count of [2, 3]) for (const c of speakers) {
+    const group = groupById[c.id];
+    if (!group || group.length >= count) continue;
+    const v = pick(c.gender, c.direction, true);
+    if (v) { group.push(v); taken.add(v); }
+  }
+  for (const [id, group] of Object.entries(groupById)) if (group.length < 2) short.push(id);
+  return { narrator: nv, byId, groupById, short };
 }
 
 /** Two speakers on one voice is a mistake the book must not ship with. */
@@ -1256,13 +1329,17 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
     rules: arr(pr.rules).map((x) => str(x, 200)).filter(Boolean).slice(0, 10),
   };
   const ids = new Set<string>();
-  const cast: CastMember[] = arr(r.cast).slice(0, 14).map((x) => {
-    const c = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const voices = voiceList();
+  const rawCast = arr(r.cast).map((x) => (x && typeof x === "object" ? x : {}) as Record<string, unknown>);
+  const narratorEntry = rawCast.find((x) => isNarratorAlias(x.id) || isNarratorAlias(x.name));
+  const cast: CastMember[] = rawCast.filter((x) => !isNarratorAlias(x.id) && !isNarratorAlias(x.name)).slice(0, 14).map((c) => {
     let id = slug(str(c.id, 40) || str(c.name, 40), 24);
     while (ids.has(id) || id === NARRATOR) id = `${id}-2`;
     ids.add(id);
     const kind = (["person", "creature", "object", "place"] as const).find((k) => k === c.kind) ?? "person";
     const gender = c.gender === "female" ? "female" : c.gender === "male" ? "male" : "any";
+    const request = str(c.voice, 40);
+    const voice = voices.find((v) => v.name.toLowerCase() === request.toLowerCase())?.name;
     return {
       id,
       name: str(c.name, 80) || id,
@@ -1270,10 +1347,11 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
       look: str(c.look, 700),
       head: str(c.head, 400),
       speaks: c.speaks === true && (kind === "person" || kind === "creature"),
+      group: c.group === true && c.speaks === true && (kind === "person" || kind === "creature") || undefined,
       gender,
       age: str(c.age, 60),
-      voice: str(c.voice, 40) || undefined,
-      direction: str(c.direction, 300) || undefined,
+      voice,
+      direction: str(c.direction, 300) || (!voice ? request || undefined : undefined),
     } as CastMember;
   });
   const castIds = new Set(cast.map((c) => c.id));
@@ -1285,7 +1363,7 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
       title: str(s.title, 120) || `Scene ${i + 1}`,
       summary: str(s.summary, 600),
       emotion: str(s.emotion, 160),
-      cast: arr(s.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)),
+      cast: arr(s.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)),
       passage: str(s.passage, 4000) || undefined,
       beats: [],
       shots: [],
@@ -1296,7 +1374,10 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
     const q = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
     return { id: `q${i + 1}`, ask: str(q.ask, 200), why: str(q.why, 200), options: arr(q.options).map((o) => str(o, 60)).filter(Boolean).slice(0, 4) };
   }).filter((q) => q.ask);
-  return { v: 1, brief, pillars, cast, scenes, questions };
+  const narrator = r.narrator && typeof r.narrator === "object" ? r.narrator as Record<string, unknown> : narratorEntry;
+  const narratorVoice = narrator && (narrator.voice || narrator.gender === "male" || narrator.gender === "female")
+    ? resolveRoleVoice(narrator, voices, new Set(cast.flatMap((c) => c.voice ? [c.voice] : [])), "narrator") : undefined;
+  return { v: 1, brief, pillars, cast, scenes, questions, narratorVoice };
 }
 
 /** A scene's beats as a model wrote them, kept to the cast and the limits. */
@@ -1310,13 +1391,96 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
     return {
       id: `b${i + 1}`,
       say: String(b.say ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
-      who: castIds.has(who) ? who : NARRATOR,
+      who: !isNarratorAlias(b.who) && castIds.has(who) ? who : NARRATOR,
+      quoteSpeakers: Array.isArray(b.quoteSpeakers) ? b.quoteSpeakers.slice(0, 20).map((id) => {
+        const clean = slug(str(id, 40), 24);
+        return !isNarratorAlias(id) && castIds.has(clean) ? clean : NARRATOR;
+      }) : undefined,
       picture: str(b.picture, 900),
-      cast: arr(b.cast).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
+      cast: arr(b.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
       focus: str(b.focus, 120),
       move,
     };
   }).filter((b) => b.say && b.picture);
+}
+
+/** Walk only double quotation marks. Across beat boundaries the quote and its opener stay open. */
+function quotedParts(beats: Beat[], plainNarration: boolean) {
+  const usesQuotes = beats.some((b) => /["“”]/.test(b.say));
+  const parts: Array<{ beat: Beat; say: string; quote: number; who: string }> = [];
+  let quote = -1, count = 0, speaker = NARRATOR;
+  for (const beat of beats) {
+    let start = 0, hint = 0;
+    const emit = (end: number) => {
+      const say = beat.say.slice(start, end).trim();
+      if (say) parts.push({ beat, say, quote, who: usesQuotes ? (quote >= 0 ? speaker : NARRATOR) : plainNarration ? NARRATOR : beat.who });
+    };
+    for (const mark of beat.say.matchAll(/["“”]/g)) {
+      const index = mark.index!;
+      emit(index);
+      if (mark[0] === "”" || (mark[0] === '"' && quote >= 0)) {
+        quote = -1;
+      } else if (quote < 0) {
+        quote = count++;
+        speaker = beat.quoteSpeakers?.[hint++] ?? beat.who;
+      }
+      start = index + 1;
+    }
+    emit(beat.say.length);
+  }
+  return parts;
+}
+
+function speechWords(text: string): string[] {
+  return text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
+}
+
+/** Fallback quotes borrow their cue by word position, not from a dictionary of common words.
+ * Maximum scene/model size is bounded before this alignment (600 chars x 40 model beats). */
+function alignedQuoteSpeakers(
+  parts: ReturnType<typeof quotedParts>, model: Beat[],
+): Map<number, string> {
+  const exact = parts.flatMap((part) => speechWords(part.say).map((word) => ({ word, quote: part.quote })));
+  const cues = quotedParts(model, false).flatMap((part) => speechWords(part.say).map((word) => ({ word, who: part.who })));
+  const votes = new Map<number, Map<string, number>>();
+  const n = exact.length, m = cues.length;
+  if (!n || !m) return new Map();
+  const width = m + 1;
+  const lcs = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const k = i * width + j;
+    lcs[k] = exact[i]!.word === cues[j]!.word ? 1 + lcs[k + width + 1]! : Math.max(lcs[k + 1]!, lcs[k + width]!);
+  }
+  for (let i = 0, j = 0; i < n && j < m;) {
+    const a = exact[i]!, b = cues[j]!, k = i * width + j;
+    if (a.word === b.word) {
+      if (a.quote >= 0 && b.who !== NARRATOR) {
+        const tally = votes.get(a.quote) ?? new Map<string, number>();
+        tally.set(b.who, (tally.get(b.who) ?? 0) + 1);
+        votes.set(a.quote, tally);
+      }
+      i++; j++;
+    } else if (lcs[k + 1]! > lcs[k + width]!) j++;
+    else i++;
+  }
+  return new Map([...votes].map(([i, count]) => [i, [...count].sort((a, b) => b[1] - a[1])[0]![0]]));
+}
+
+/** Separate narration and speech once, after visual beats are chosen. Original-script speakers
+ * from older plans without any quote markup still retain their explicitly assigned lines. */
+export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[] } = {}): Beat[] {
+  const parts = quotedParts(beats, options.exact ?? false);
+  const aligned = options.model?.length ? alignedQuoteSpeakers(parts, options.model) : new Map<number, string>();
+  const ids = new Map<string, number>();
+  for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);
+  const sequence = new Map<string, number>();
+  return parts.map(({ beat, say, who, quote }) => {
+    const { quoteSpeakers: _hints, ...clean } = beat;
+    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, who: aligned.get(quote) ?? who };
+    const i = (sequence.get(beat.id) ?? 0) + 1;
+    sequence.set(beat.id, i);
+    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, who: aligned.get(quote) ?? who };
+  });
 }
 
 /** The face box a picture-looker reported, if it is a sensible box. */

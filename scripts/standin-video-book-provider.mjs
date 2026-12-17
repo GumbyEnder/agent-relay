@@ -135,6 +135,10 @@ function chatAnswer(body) {
     return { kind: "scene", text: JSON.stringify({ beats: beats(n ? Number(n[1]) : 1) }) };
   }
   if (/You apply a person's note to their video book/.test(sys)) {
+    if (/(?:Make the narrator a woman[’']s voice|would rather hear a female narrator)/i.test(user)) return { kind: "fold", text: JSON.stringify({
+      cast: [{ id: "narrator-voice", voice: "female", gender: "female", redo: true }],
+      say: "Changed the narrator to a female voice."
+    }) };
     if (/FAILFOLD/.test(user)) return { kind: "fold", text: "I could not work that out, sorry." };
     const older = /older/i.test(user);
     return { kind: "fold", text: JSON.stringify(older
@@ -187,7 +191,7 @@ const server = createServer((req, res) => {
         const spoken = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});
         const system = textOf(msgs.find((m) => m.role === "system") || {});
         note({ kind: "audio", voice: body.audio?.voice || "", words: spoken.split(/\s+/).filter(Boolean).length, direction: (/Performance: ([^.]*)/.exec(system) || [])[1] || "" });
-        const pcm = tone(Math.max(0.8, spoken.split(/\s+/).filter(Boolean).length * 0.4));
+        const pcm = tone(Math.max(0.8, spoken.split(/\s+/).filter(Boolean).length * 0.4), 24000, body.audio?.voice === "marin" ? 275 : 196);
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         const step = 9600;
         for (let i = 0; i < pcm.length; i += step) {

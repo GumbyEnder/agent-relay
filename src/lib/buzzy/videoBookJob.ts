@@ -49,9 +49,9 @@ import { amountsIn } from "./budget";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
   NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
-  emptySpend, estimateFormats, firstJson, fitMinutes, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
+  emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
-  coloursFromHtml, domainIn,
+  coloursFromHtml, domainIn, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
   type FormatEstimate, type Pillars,
 } from "./videoBook";
 
@@ -641,7 +641,7 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
     const firstDone = d.scenes.some((s) => s.state === "done");
-    if (firstDone && row.budget_cents == null) {
+    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
       throw new Hold("budget", 0, `The first scene is ready to watch. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
     }
     // Their own budget is there now: the deep round of research, sized by it, before the rest is written.
@@ -697,13 +697,13 @@ const PLAN_SYSTEM = `You plan a video book for BeeZilla: a narrated video of pic
 {
  "brief": {"title": "", "subtitle": "one line", "audience": "", "purpose": "what it should do for the people watching", "minutes": number, "language": "English", "source": {"kind": "original" | "text", "name": "", "edition": ""}},
  "pillars": {"brand": "colours and feel taken from their brand or the subject", "palette": ["3-5 colour words or #hex"], "look": "one look for every picture, decided once", "feel": "", "emotion": "the emotions the book moves through", "writing": "how the narration is written", "music": "the musical world: instruments of the time and place when nothing else is known", "era": "exact time and place: clothing, buildings, objects as they were then", "rules": ["rules this book keeps, one line each"]},
- "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
+ "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "group": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
  "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids in this scene"], "passage": "for an existing text only: the exact words this scene covers"}],
  "questions": [{"ask": "", "why": "I'm going with: <your guess>", "options": ["2-4 short answers"]}],
  "research": ["web searches that would make this book more accurate or better made (facts, the period's clothing and buildings, references); at most 8"]
 }
 Keep it compact: every text field under 30 words (a cast "look" under 50), at most 12 cast entries, at most 16 scenes, at most 6 rules. Reply with the JSON object only, nothing before or after it.
-Rules: scenes of 30–90 seconds of narration each (about 150 spoken words a minute), together about the minutes asked. Recurring characters, creatures, important objects and places each get a cast entry (they get a sheet); a one-off figure does not. The narrator is not in the cast. Never put God in the cast as a person to be pictured; if the divine voice speaks, add a cast entry with kind "person", speaks true, look "never shown — light, cloud and fire only" and the rule. Look first at what the person already has (their earlier books' characters and voices are given): reuse a character instead of inventing a new one. Keep every rule the subject needs (sacred texts, children, history) in pillars.rules.`;
+Rules: scenes of 30–90 seconds of narration each (about 150 spoken words a minute), together about the minutes asked. Recurring characters, creatures, important objects and places each get a cast entry (they get a sheet); a one-off figure does not. The narrator is not in the cast. If several people speak collectively (such as sailors), mark that speaking cast entry group true. Give every speaker a concrete voice direction (for example deep, resonant, majestic). Never put God in the cast as a person to be pictured; if the divine voice speaks, add a cast entry with kind "person", speaks true, look "never shown — light, cloud and fire only" and the rule. Look first at what the person already has (their earlier books' characters and voices are given): reuse a character instead of inventing a new one. Keep every rule the subject needs (sacred texts, children, history) in pillars.rules.`;
 
 async function planBook(sql: Sql, row: BookRow): Promise<void> {
   const d = row.data;
@@ -751,8 +751,9 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   plan.brief.idea = d.brief.idea;
   if (source) plan.brief.source = d.brief.source;
   plan.brief.minutes = d.brief.minutes;
-  const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, preferred);
+  const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, plan.narratorVoice ? { ...preferred, [NARRATOR]: plan.narratorVoice } : preferred);
   if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);
+  if (voices.shortGroups.length) log(d, `Not enough exclusive voices to make these groups an ensemble: ${voices.shortGroups.join(", ")}.`);
   const keepQuestions = d.questions.length ? d.questions : plan.questions;
   Object.assign(d, {
     brief: plan.brief,
@@ -821,11 +822,14 @@ export async function fetchSourceText(name: string): Promise<{ name: string; tex
  * so it is changed here; "the Lord Yahweh" becomes "the Lord GOD", the usual English rendering.
  */
 export function divineName(text: string): string {
+  // Opening dialogue marks may belong to the start of this sentence, not the previous one.
+  const start = String.raw`(^|[.!?]["'’”)]?\s+)(["“‘']?)`;
   return text
     .replace(/\b(the\s+)?Lord\s+(?:Yahweh|Jehovah)\b/g, (_m, the) => `${the ?? ""}Lord GOD`)
     .replace(/\bO\s+(?:Yahweh|Jehovah)\b/g, "O LORD")
-    .replace(/(^|[.!?]["'’”]?\s+)(?:Yahweh|Jehovah)(?=['’]s\b)/g, "$1The LORD")
-    .replace(/(^|[.!?]["'’”]?\s+)(?:Yahweh|Jehovah)\b/g, "$1The LORD")
+    .replace(new RegExp(start + String.raw`(?:Yahweh|Jehovah)(?=,)`, "g"), "$1$2LORD")
+    .replace(/(,\s*["“‘']?)(?:Yahweh|Jehovah)(?=[,.!?;:]|$)/g, "$1LORD")
+    .replace(new RegExp(start + String.raw`(?:Yahweh|Jehovah)\b`, "g"), "$1$2The LORD")
     .replace(/\b(?:Yahweh|Jehovah)\b/g, "the LORD")
     .replace(/\b([Tt])he\s+the LORD\b/g, "$1he LORD")
     .replace(/\bthe\s+The LORD\b/g, "the LORD");
@@ -1102,6 +1106,25 @@ export function wavFromPcm16(pcm: Buffer, rate = 24_000): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
+/** Record a crowd as separate mono 16-bit voices, staggered by 40ms in a single mix.
+ * Averaging in the integer sample domain gives a level ceiling without peak clipping. */
+export function mixGroupPcm16(parts: Buffer[], rate = 24_000): Buffer {
+  if (parts.length === 1) return parts[0]!;
+  const offsets = parts.map((_, i) => Math.round(i * .040 * rate));
+  const samples = Math.max(0, ...parts.map((part, i) => (part.length >> 1) + offsets[i]!));
+  const out = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    let sum = 0;
+    for (let j = 0; j < parts.length; j++) {
+      const take = parts[j]!;
+      const index = (i - offsets[j]!) * 2;
+      if (index >= 0 && index + 1 < take.length) sum += take.readInt16LE(index);
+    }
+    out.writeInt16LE(Math.round(sum / parts.length), i * 2);
+  }
+  return out;
+}
+
 /** Speech parts of at most ~280 characters, split at sentence ends (the voice lane's own limit). */
 function speechParts(text: string): string[] {
   const parts: string[] = [];
@@ -1146,8 +1169,8 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
 // ── A scene ───────────────────────────────────────────────────────────────────────────────────
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
-{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or a cast id who speaks", "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
+{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteSpeakers": ["one speaking cast id for each NEW double quote opened in this beat, in order"], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
+Put every character's spoken words in double quotation marks, with narration outside. For text sources keep their quotation marks exactly. If a quote continues into the next beat, do not add quotation marks or another quoteSpeakers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1171,12 +1194,12 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   let beats = cleanBeats(await think(row, SCENE_SYSTEM, user, 8000), castIds);
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
-    if (!beats.length || missingShare(sc.passage!, said) > 0.02 || missingShare(said, sc.passage!) > 0.02) {
+    if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       // The words must be the text's own: when the model's split drifts, split it here instead.
       beats = passageBeats(sc.passage!, beats);
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
-    }
-  }
+    } else beats = splitSpeechBeats(beats, { exact: true });
+  } else beats = splitSpeechBeats(beats);
   for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
@@ -1184,47 +1207,36 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
 }
 
 
-/** A passage split at sentence ends into beats of about 12–25 words, keeping every word. */
+/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
 export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
-  const sentences = passage.replace(/\s+/g, " ").trim().match(/[^.!?;:]+[.!?;:]+["'’”)]*\s*|[^.!?;:]+$/g) ?? [passage];
-  // Who said which words, as the model's own split had it: each new beat keeps the speaker most of its
-  // words came from, so a character's quoted words stay in their voice (never the narrator's).
-  const wordsOf = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
-  const voiceOf = new Map<string, string>();
-  for (const b of model) for (const w of wordsOf(b.say)) if (b.who !== NARRATOR) voiceOf.set(w, b.who);
-  const speakerFor = (t: string): string => {
-    const tally = new Map<string, number>();
-    const ws = wordsOf(t);
-    for (const w of ws) { const who = voiceOf.get(w); if (who) tally.set(who, (tally.get(who) ?? 0) + 1); }
-    const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
-    // Quoted words with a clear speaker go to them; plain narration stays the narrator's.
-    return best && best[1] >= Math.max(3, ws.length * 0.5) && /["“”‘’']/.test(t) ? best[0] : NARRATOR;
-  };
+  const source = passage.replace(/\s+/g, " ").trim();
+  // Split only after an end mark and then whitespace (or end of input), so an ellipsis,
+  // initial punctuation or an isolated quotation mark cannot disappear from a regex match.
+  const sentences = source.split(/(?<=[.!?;:]|[.!?;:]["”’')])\s+/);
   const out: Beat[] = [];
   let cur = "";
   const flush = () => {
-    if (!cur.trim()) return;
+    if (!cur) return;
     const i = out.length;
     const hint = model[Math.min(i, Math.max(0, model.length - 1))];
     out.push({
       id: `b${i + 1}`,
-      say: cur.trim(),
-      who: speakerFor(cur),
-      picture: hint?.picture || `Show: ${cur.trim()}`,
+      say: cur,
+      who: NARRATOR,
+      picture: hint?.picture || `Show: ${cur}`,
       cast: hint?.cast ?? [],
       focus: hint?.focus ?? "",
       move: hint?.move,
     });
     cur = "";
   };
-  for (const s of sentences) {
-    const words = (cur + s).trim().split(/\s+/).length;
-    if (words > 25 && cur.trim()) flush();
-    cur += s;
-    if (cur.trim().split(/\s+/).length >= 12) flush();
+  for (const part of sentences) {
+    if (cur && `${cur} ${part}`.split(/\s+/).length > 25) flush();
+    cur = cur ? `${cur} ${part}` : part;
+    if (cur.split(/\s+/).length >= 12) flush();
   }
   flush();
-  return out;
+  return splitSpeechBeats(out, { exact: true, model });
 }
 
 async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
@@ -1241,25 +1253,26 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     if (b) {
       const prices = priceTable();
       const secs = beatSeconds(b);
-      if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute)) {
+      const who = d.cast.find((c) => c.id === b.who);
+      if (who && (!who.voice || who.group && !who.groupVoices?.length)) recast(d);
+      // A speaking group is recorded on parallel lanes, but costs one take per voice.
+      const voices = who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
+      if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute * voices.length)) {
         throw new Hold("budget", 0, `The budget is used up. The rest would cost about ${dollars(restCost(row))}.`);
       }
-      const who = d.cast.find((c) => c.id === b.who);
-      if (who && !who.voice) recast(d);
-      // One voice per character, never the narrator's: a character still without a voice (more speakers
-      // than voices) has their words read as narration, and the book says so once.
-      const voice = who?.voice ?? narratorVoice;
       if (who && !who.voice && !d.log.some((l) => l.text.includes(`no voice of their own: ${who.name}`))) {
         log(d, `More speakers than voices — no voice of their own: ${who.name}; their lines are narrated.`);
       }
       const direction = who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
       try {
-        const got = await speak(row, b.say, voice, direction);
-        const wav = wavFromPcm16(got.pcm);
-        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${b.id.replace(/\D/g, "")} - ${who?.name ?? "Narrator"}.wav`, "audio/wav");
-        const seconds = round2(got.pcm.length / 2 / 24_000);
-        b.voice = { ...kept, seconds, transcript: got.transcript.slice(0, 600), incomplete: missingShare(b.say, got.transcript) > 0.125 };
-        d.spend.voiceSeconds += seconds;
+        const takes: Array<Awaited<ReturnType<typeof speak>>> = [];
+        for (const voice of voices) takes.push(await speak(row, b.say, voice, direction));
+        const pcm = mixGroupPcm16(takes.map((take) => take.pcm));
+        const wav = wavFromPcm16(pcm);
+        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${sc.beats.indexOf(b) + 1} - ${who?.name ?? "Narrator"}.wav`, "audio/wav");
+        const seconds = round2(pcm.length / 2 / 24_000);
+        b.voice = { ...kept, seconds, transcript: takes[0]!.transcript.slice(0, 600), incomplete: takes.some((take) => missingShare(b.say, take.transcript) > 0.125) };
+        d.spend.voiceSeconds += round2(takes.reduce((n, take) => n + take.pcm.length / 2 / 24_000, 0));
         await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
         if (e instanceof Hold) throw e;
@@ -1267,8 +1280,13 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       }
       return false;
     }
-    sc.state = "voiced";
-    sc.shots = shotsFromBeats(sc, sc.shots);
+    if (sc.afterVoiceEdit) {
+      sc.state = sc.afterVoiceEdit;
+      delete sc.afterVoiceEdit;
+    } else {
+      sc.state = "voiced";
+      sc.shots = shotsFromBeats(sc, sc.shots);
+    }
     timeScenes(d.scenes);
     return true;
   }
@@ -1352,15 +1370,70 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
 // ── The person's changes ──────────────────────────────────────────────────────────────────────
 
 const FOLD_SYSTEM = `You apply a person's note to their video book. Reply with ONLY one JSON object:
-{"answers": [{"q": "question id", "answer": "their answer"}], "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "direction": "", "redo": true}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
-Only include what the note changes; leave everything else out. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too.`;
+{"answers": [{"q": "question id", "answer": "their answer"}], "narrator": {"voice": "requested voice name, or description", "gender": "male|female|any", "direction": ""}, "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "voice": "requested voice name or description", "direction": "", "redo": true}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
+Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too.`;
+
+function reserveOtherVoices(d: BookData, except?: CastMember): Set<string> {
+  const used = new Set<string>();
+  for (const c of d.cast) {
+    if (c === except || !c.speaks || isNarratorAlias(c.id) || isNarratorAlias(c.name)) continue;
+    if (c.voice) used.add(c.voice);
+    for (const voice of c.groupVoices ?? []) used.add(voice);
+  }
+  if (except && d.narratorVoice) used.add(d.narratorVoice);
+  return used;
+}
+
+function queueVoiceEdit(sc: Scene, b: Beat): void {
+  if (!b.voice) return;
+  delete b.voice;
+  if (sc.state !== "planned" && sc.state !== "written") {
+    sc.afterVoiceEdit = sc.state;
+    sc.state = "written";
+  }
+}
+
+/** An old cast edit for the narrator is a narration setting, not a character edit. */
+function editNarrator(d: BookData, choice: VoiceEdit): boolean {
+  const voice = resolveRoleVoice(choice, voiceList(), reserveOtherVoices(d), "narrator");
+  if (!voice) {
+    log(d, "No free narrator voice fits the requested direction; the current narration was kept.");
+    return false;
+  }
+  const changed = voice !== d.narratorVoice;
+  d.narratorVoice = voice;
+  const aliases = new Set(d.cast.filter((c) => isNarratorAlias(c.id) || isNarratorAlias(c.name)).map((c) => c.id));
+  d.cast = d.cast.filter((c) => !aliases.has(c.id));
+  for (const sc of d.scenes) {
+    const allNarration = d.brief.source.kind === "text" && sc.passage && !/["“”]/.test(sc.passage);
+    for (const b of sc.beats) {
+      const was = b.who;
+      if (allNarration || aliases.has(was) || isNarratorAlias(was)) b.who = NARRATOR;
+      if (b.who === NARRATOR && (changed || was !== NARRATOR)) queueVoiceEdit(sc, b);
+    }
+  }
+  return changed;
+}
+
+function explicitNarratorVoiceNote(notes: string[]): VoiceEdit | undefined {
+  for (const text of [...notes].reverse()) {
+    const m = /\b(?:make|set|give|change|switch|use)\b[^.!?\n]{0,35}\bnarrator(?:['’]s)?\b([^.!?\n]{0,55})/i.exec(text);
+    if (!m) continue;
+    const tail = m[1]!;
+    if (/\b(?:woman|women|female|feminine)\b/i.test(tail)) return { gender: "female", direction: tail };
+    if (/\b(?:man|men|male|masculine)\b/i.test(tail)) return { gender: "male", direction: tail };
+  }
+  return undefined;
+}
 
 async function foldInbox(row: BookRow): Promise<void> {
   const d = row.data;
   // The notes leave the inbox only once a change list came back: a model that fails (or a hold) keeps
   // them for the next try, so a change the person asked for is never lost.
   const notes = d.inbox.slice();
+  const explicitNarrator = explicitNarratorVoiceNote(notes.map((n) => n.words));
   const plan = {
+    narrator: { voice: d.narratorVoice },
     brief: { audience: d.brief.audience, minutes: d.brief.minutes, format: d.brief.format },
     pillars: d.pillars,
     cast: d.cast.map((c) => ({ id: c.id, name: c.name, kind: c.kind, look: c.look.slice(0, 200), voice: c.voice })),
@@ -1372,6 +1445,7 @@ async function foldInbox(row: BookRow): Promise<void> {
   d.inbox = d.inbox.filter((n) => !taken.has(n.at + n.words));
   d.handled = [...(d.handled ?? []), ...notes.map((n) => n.at)].slice(-200);
   if (!j) {
+    if (explicitNarrator) editNarrator(d, explicitNarrator);
     log(d, "Couldn't read the person's note into changes; it's kept in their words for the scenes still to write.");
     d.inboxApplied = [...(d.inboxApplied ?? []), ...notes.map((n) => n.words.slice(0, 300))].slice(-10);
     return;
@@ -1396,17 +1470,41 @@ async function foldInbox(row: BookRow): Promise<void> {
   }
   if (Array.isArray(pl.palette) && pl.palette.length) d.pillars.palette = pl.palette.map((x) => String(x).slice(0, 40)).slice(0, 6);
   if (Array.isArray(pl.rules)) d.pillars.rules = [...new Set([...d.pillars.rules, ...pl.rules.map((x) => String(x).slice(0, 200))])].slice(0, 12);
-  for (const c of Array.isArray(j.cast) ? j.cast : []) {
-    const o = (c ?? {}) as Record<string, unknown>;
+  const castChanges = Array.isArray(j.cast) ? j.cast.filter((c): c is Record<string, unknown> => !!c && typeof c === "object") : [];
+  const narratorAlias = castChanges.find((x) => isNarratorAlias(x.id) || isNarratorAlias(x.name));
+  const narratorChoice = j.narrator && typeof j.narrator === "object" ? j.narrator as Record<string, unknown> : narratorAlias;
+  const narration = explicitNarrator ? { ...narratorChoice, ...explicitNarrator } : narratorChoice;
+  if (narration && (narration.voice || narration.direction || narration.gender === "female" || narration.gender === "male")) {
+    if (editNarrator(d, narration)) changes.push(`narrator voice: ${d.narratorVoice}`);
+  }
+  for (const o of castChanges) {
+    if (isNarratorAlias(o.id) || isNarratorAlias(o.name)) continue;
     const m = d.cast.find((x) => x.id === String(o.id));
     if (!m) continue;
     if (typeof o.look === "string" && o.look.trim()) m.look = o.look.slice(0, 700);
     if (typeof o.head === "string" && o.head.trim()) m.head = o.head.slice(0, 400);
     if (typeof o.direction === "string" && o.direction.trim()) m.direction = o.direction.slice(0, 300);
-    if (o.gender === "male" || o.gender === "female") {
-      if (m.gender !== o.gender) { m.gender = o.gender; m.voice = undefined; recast(d); }
+    const wantsVoice = typeof o.voice === "string" && !!o.voice.trim() ||
+      (o.gender === "male" || o.gender === "female") && o.gender !== m.gender;
+    if (wantsVoice && m.speaks) {
+      const voice = resolveRoleVoice(o, voiceList(), reserveOtherVoices(d, m), "character", m.gender);
+      if (voice) {
+        const before = m.voice;
+        if (o.gender === "male" || o.gender === "female") m.gender = o.gender;
+        else if (typeof o.voice === "string" && /\b(?:female|male|woman|man|feminine|masculine)\b/i.test(o.voice)) {
+          m.gender = voiceList().find((v) => v.name === voice)?.gender ?? m.gender;
+        }
+        m.voice = voice;
+        if (before !== voice) {
+          if (m.group) {
+            m.groupVoices = [voice, ...(m.groupVoices ?? []).filter((v) => v !== voice && v !== before)];
+            recast(d);
+          }
+          for (const sc of d.scenes) for (const b of sc.beats) if (b.who === m.id) queueVoiceEdit(sc, b);
+        }
+      } else log(d, `No free voice fits the requested direction for ${m.name}; their current voice was kept.`);
     }
-    if (o.redo === true) redoCast(d, m);
+    if (o.redo === true && (!wantsVoice || typeof o.look === "string" && !!o.look.trim() || typeof o.head === "string" && !!o.head.trim())) redoCast(d, m);
     changes.push(m.name);
   }
   for (const s of Array.isArray(j.scenes) ? j.scenes : []) {
@@ -1428,7 +1526,10 @@ async function foldInbox(row: BookRow): Promise<void> {
 
 function recast(d: BookData): void {
   const voices = castVoices(d.cast, { voice: d.narratorVoice }, voiceList());
-  for (const c of d.cast) if (voices.byId[c.id]) c.voice = voices.byId[c.id];
+  for (const c of d.cast) {
+    c.voice = voices.byId[c.id];
+    c.groupVoices = voices.groupById[c.id];
+  }
 }
 
 /** A character changed: a new sheet, and the made pictures with them in are made again. */
@@ -1447,6 +1548,7 @@ function redoCast(d: BookData, c: CastMember): void {
 function resetScene(sc: Scene): void {
   sc.beats = [];
   sc.shots = [];
+  delete sc.afterVoiceEdit;
   delete sc.music;
   sc.state = "planned";
 }

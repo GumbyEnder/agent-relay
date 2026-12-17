@@ -290,6 +290,131 @@ console.log("the timeline, the captions, the storyboard on the board:");
     cast.cast.length === 5 && new Set(cast.cast.filter((c) => c.speaks).map((c) => c.voice)).size === 3, { r, speakerIds });
 }
 
+// The final capacity pass must retain the actual narrator, and reserve voice slots for a group.
+{
+  const cast = VB.cleanPlan({
+    cast: [
+      { id: "narrator-voice", name: "The narrator's voice", speaks: true, voice: "female" },
+      { id: "mariners", speaks: true, group: true, gender: "male", direction: "warm, expressive" },
+      { id: "jonah", speaks: true, gender: "male", direction: "calm, measured" },
+    ],
+    scenes: [{ cast: ["mariners", "jonah"] }],
+  }, "Jonah 1", "Jonah 1");
+  const known = VB.DEFAULT_VOICES.filter((v) => ["marin", "ballad", "echo", "verse"].includes(v.name));
+  const plan = VB.enforceBookVoiceCapacity(cast.cast, cast.scenes, known, { [VB.NARRATOR]: cast.narratorVoice! });
+  const group = cast.cast[0]!.groupVoices!;
+  ok("cap reserves the selected female narrator and gives the Mariners distinct slots after Jonah",
+    plan.narrator === "marin" && cast.cast.length === 2 && group.length === 2 &&
+    new Set([plan.narrator, cast.cast[1]!.voice, ...group]).size === 4, { plan, group });
+}
+
+// ── WEB quote attribution, divine grammar and ensemble voices ──────────────────────────────────
+{
+  const { divineName, passageBeats, mixGroupPcm16, wavFromPcm16 } = await import("../src/lib/buzzy/videoBookJob");
+  const web = JSON.parse(readFileSync(new URL("./fixtures/video-book-web.json", import.meta.url), "utf8")) as {
+    jonah1: string[]; habakkuk3v2: string; psalms8v1: string; psalms23v1: string; psalms23: string[]; genesis15v8: string; samuel1_23v10: string;
+  };
+  const beat = (say: string, who: string, index: number) => ({ id: `b${index}`, say, who, picture: `Shot ${index}`, cast: [who], focus: "faces" });
+  const castByVerse: Record<number, string> = { 2: "lord", 6: "captain", 7: "mariners", 8: "mariners", 9: "jonah", 10: "mariners", 11: "mariners", 12: "jonah", 14: "mariners" };
+  const passage = divineName(web.jonah1.join(" "));
+  const hints = web.jonah1.flatMap((verse, i) => {
+    const parts = i === 7 ? divineName(verse).split(/(?<=occupation\?) /) : [divineName(verse)];
+    return parts.map((say, j) => beat(say, j ? VB.NARRATOR : castByVerse[i + 1] ?? VB.NARRATOR, (i + 1) * 10 + j));
+  });
+  const got = VB.splitSpeechBeats(hints, { exact: true });
+  const fallback = passageBeats(passage, hints.map((b, i) => i ? b : { ...b, say: b.say.replace("Now ", "") }));
+  const words = (t: string) => t.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
+  const expected = web.jonah1.flatMap((v, i) => divineName(v).split(/[“”]/).flatMap((part, j) =>
+    words(part).map((w) => [j % 2 ? castByVerse[i + 1] : VB.NARRATOR, w])));
+  const spoken = (lines: typeof got) => lines.flatMap((b) => words(b.say).map((w) => [b.who, w]));
+  ok("exact Jonah 1 model split: every word once, in order, spoken by its intended character", JSON.stringify(spoken(got)) === JSON.stringify(expected));
+  ok("exact Jonah 1 deterministic fallback: positional speaker cues, every word once, in order", JSON.stringify(spoken(fallback)) === JSON.stringify(expected));
+  ok("Jonah 1:8's questions stay with the Mariners past the original beat boundary", got.some((b) => b.id === "b81" && b.who === "mariners" && b.say.includes("Of what people are you?")));
+  const straight = VB.splitSpeechBeats([
+    { ...beat(`He said, "It’s a sailor’s ‘good day.’`, "captain", 1), quoteSpeakers: ["captain"] },
+    { ...beat(`Don't worry." Jonah answered, "I am ready." The crew waited.`, "narrator", 2), quoteSpeakers: ["jonah"] },
+  ], { exact: true });
+  ok("ASCII-quote carry, nested single quotes, apostrophes and a second speaker", JSON.stringify(straight.map(({ who, say }) => [who, say])) === JSON.stringify([
+    ["narrator", "He said,"], ["captain", "It’s a sailor’s ‘good day.’"], ["captain", "Don't worry."],
+    ["narrator", "Jonah answered,"], ["jonah", "I am ready."], ["narrator", "The crew waited."],
+  ]), straight);
+  const join = VB.shotsFromBeats({ id: "s1", beats: straight });
+  ok("all fragments keep their original visual beat, even when short", join.filter((s) => !s.closer).length === 2 &&
+    join[0]!.prompt === "Shot 1" && join[0]!.beats.length === 2 &&
+    join[1]!.prompt === "Shot 2" && join[1]!.beats.length === 4, join);
+  const firstVerse = divineName(web.jonah1[0]!);
+  const prayer = divineName(web.jonah1[13]!);
+  const expectedPrayer = "Therefore they cried to the LORD, and said, “We beg you, LORD, we beg you, don’t let us die for this man’s life, and don’t lay on us innocent blood; for you, LORD, have done as it pleased you.”";
+  ok("WEB Jonah 1:14: both vocatives are LORD; narrative Yahweh is the LORD", prayer === expectedPrayer, prayer);
+  ok("WEB Habakkuk 3:2: both opening and sentence-final direct address", divineName(web.habakkuk3v2) === "LORD, I have heard of your fame. I stand in awe of your deeds, LORD. Renew your work in the middle of the years. In the middle of the years make it known. In wrath, you remember mercy.");
+  ok("WEB Psalm 8:1: LORD, our Lord", divineName(web.psalms8v1) === "LORD, our Lord, how majestic is your name in all the earth, who has set your glory above the heavens!");
+  ok("WEB Psalm 23:1: The LORD is my shepherd", divineName(web.psalms23v1) === "The LORD is my shepherd: I shall lack nothing.");
+  ok("WEB Jonah 1:1, Genesis 15:8 and 1 Samuel 23:10: preserve possessive, Lord GOD, O LORD", firstVerse.startsWith("Now the LORD’s word") &&
+    divineName(web.genesis15v8) === "He said, “Lord GOD, how will I know that I will inherit it?”" &&
+    divineName(web.samuel1_23v10) === "Then David said, “O LORD, the God of Israel, your servant has surely heard that Saul seeks to come to Keilah, to destroy the city for my sake.");
+
+  const psalm = divineName(web.psalms23.join(" "));
+  const misleadingPsalm = web.psalms23.map((v, i) => beat(divineName(v), i % 2 ? "lord" : "the-narrators-voice", i + 1));
+  const psalmLines = VB.splitSpeechBeats(misleadingPsalm, { exact: true });
+  const psalmFallback = passageBeats(psalm, misleadingPsalm);
+  ok("all six WEB Psalm 23 verses are genuine narration on both paths, even if model assigns characters",
+    [psalmLines, psalmFallback].every((lines) => lines.every((b) => b.who === VB.NARRATOR) &&
+      lines.map((b) => b.say).join(" ") === psalm));
+  const aliasPlan = VB.cleanPlan({ cast: [
+    { id: "narrator", name: "Narrator", speaks: true, voice: "female" },
+    { id: "narrator-voice", name: "The Narrator’s Voice", speaks: true, voice: "male" },
+    { id: "psalm-reader-wrapper", name: "The narrator's voice", speaks: true, voice: "deep" },
+    { id: "jonah", name: "Jonah", speaks: true, voice: "deep" },
+  ] }, "Psalm 23", "Psalm 23");
+  ok("narrator aliases fold into the real slot; cast keeps only genuine characters and provider IDs",
+    aliasPlan.narratorVoice === "marin" && aliasPlan.cast.length === 1 && aliasPlan.cast[0]!.id === "jonah" && !aliasPlan.cast[0]!.voice, aliasPlan);
+  const aliasBeats = VB.cleanBeats({ beats: [
+    { who: "narrator-voice", say: "One", picture: "Shot" },
+    { who: "the narrator's voice", say: "Two", picture: "Shot" },
+    { who: "narrator-2", say: "Three", picture: "Shot" },
+  ] }, new Set(["narrator-voice", "the-narrators-voice", "narrator-2"]));
+  ok("old narrator IDs and display-name aliases cannot become a separate speaking role", aliasBeats.length === 3 && aliasBeats.every((b) => b.who === VB.NARRATOR));
+  const catalogue = VB.DEFAULT_VOICES;
+  const reserved = new Set(["marin"]);
+  ok("female, male and deep are directions, never IDs; a taken voice is skipped", [
+    VB.resolveRoleVoice({voice: "female"}, catalogue, reserved, "narrator"),
+    VB.resolveRoleVoice({voice: "male"}, catalogue, new Set(), "narrator"),
+    VB.resolveRoleVoice({voice: "deep"}, catalogue, new Set(), "narrator"),
+  ].every((v) => catalogue.some((c) => c.name === v) && v !== "marin"));
+  ok("no free female voice leaves the narrator unassigned, never colliding or choosing a man's voice",
+    VB.resolveRoleVoice({voice: "female"}, catalogue, new Set(catalogue.filter((v) => v.gender === "female").map((v) => v.name)), "narrator") === undefined);
+  if (process.argv.includes("--print-jonah")) for (const b of psalmLines) console.log(`PSALM ${b.who}: ${b.say}`);
+
+  const cleaned = VB.cleanPlan({ cast: [
+    { id: "lord", name: "The LORD’s Voice", speaks: true, gender: "any", direction: "deep, resonant, majestic" },
+    { id: "jonah", name: "Jonah", speaks: true, gender: "male", direction: "calm, measured" },
+    { id: "captain", name: "Ship Master", speaks: true, gender: "male", direction: "dramatic, dynamic" },
+    { id: "mariners", name: "Mariners", speaks: true, gender: "male", direction: "expressive, urgent", group: true },
+  ] }, "Jonah 1", "Jonah 1");
+  const cast = VB.castVoices(cleaned.cast, { gender: "male" }, VB.DEFAULT_VOICES);
+  const group = cast.groupById.mariners ?? [];
+  const allVoices = [cast.narrator, cast.byId.lord, cast.byId.jonah, cast.byId.captain, ...group];
+  ok("tone matching casts Jonah 1 and does not give the divine voice a narrator's tone", cast.narrator === "cedar" &&
+    cast.byId.lord === "ash" && cast.byId.jonah === "echo" && cast.byId.captain === "verse", cast);
+  ok("Mariners get at least two exclusive voices, and groups persist through cleanPlan", cleaned.cast.at(-1)?.group === true &&
+    group.length >= 2 && group.length <= 3 && new Set(allVoices).size === allVoices.length && group[0] === cast.byId.mariners, cast);
+  const voiced = VB.castVoices([{ ...cleaned.cast[0]!, voice: "marin" }, ...cleaned.cast.slice(1)], { voice: "cedar" }, VB.DEFAULT_VOICES);
+  ok("an explicitly chosen voice wins over tone matching", voiced.byId.lord === "marin", voiced);
+
+  const samples = (value: number) => { const out = Buffer.alloc(4_800 * 2); for (let i = 0; i < 4_800; i++) out.writeInt16LE(value, i * 2); return out; };
+  const mix = mixGroupPcm16([samples(32767), samples(32767), samples(32767)]);
+  const wav = wavFromPcm16(mix);
+  ok("three aligned voices enter at 0/40/80ms, with bounded levels and one playable PCM16 WAV",
+    wav.toString("ascii", 0, 4) === "RIFF" && wav.readUInt32LE(24) === 24_000 && wav.readUInt32LE(40) === mix.length &&
+    mix.length === (4800 + 1920) * 2 && mix.readInt16LE(0) === 10922 &&
+    mix.readInt16LE(960 * 2) === 21845 && mix.readInt16LE(1920 * 2) === 32767);
+  if (process.argv.includes("--print-jonah")) {
+    for (const b of got) console.log(`JONAH ${b.who}: ${b.say}`);
+    console.log("WEB " + [firstVerse, prayer, divineName(web.habakkuk3v2), divineName(web.psalms8v1), divineName(web.psalms23v1)].join("\nWEB "));
+    console.log("CAST " + JSON.stringify(cast));
+  }
+}
+
 // ── 8a. A website's colours ───────────────────────────────────────────────────────────────────
 console.log("a website named in their words dresses the book:");
 {
@@ -494,6 +619,77 @@ row = (await job.getBook(sql, started.id))!;
   ok("an audiobook makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");
+}
+
+// Replay the old model's bogus cast edit against a ready book. Psalm 23 was mislabeled by that model.
+{
+  const legacy = structuredClone(row);
+  const web = JSON.parse(readFileSync(new URL("./fixtures/video-book-web.json", import.meta.url), "utf8")) as { psalms23: string[] };
+  const psalm = job.divineName(web.psalms23.join(" "));
+  const existing = legacy.data.scenes[0]!.beats.find((b) => b.who === VB.NARRATOR && b.voice)!.voice!;
+  const alias = { id: "narrator-voice", name: "The narrator’s voice", kind: "person" as const, speaks: true,
+    gender: "female" as const, look: "", head: "", age: "", voice: "female" };
+  legacy.data.cast.push(alias);
+  legacy.data.brief.source.kind = "text";
+  const scene: import("../src/lib/buzzy/videoBook").Scene = {
+    ...structuredClone(legacy.data.scenes[0]!),
+    n: 3, id: "s3", title: "Psalm 23", passage: psalm, cast: [],
+    beats: job.passageBeats(psalm).map((b) => ({ ...b, who: alias.id, voice: { ...existing } })),
+  };
+  scene.shots = scene.shots.map((s, i) => ({ ...s, beats: scene.beats[i] ? [scene.beats[i]!.id] : [] }));
+  legacy.data.scenes.push(scene);
+  const collect = (book: typeof legacy) => ({
+    still: book.data.scenes.flatMap((s) => s.shots.map((shot) => shot.picture?.assetId)),
+    music: book.data.scenes.map((s) => s.music?.assetId),
+    castVoice: book.data.cast.filter((c) => c.id !== alias.id).map((c) => c.voice),
+    castLines: book.data.scenes.flatMap((s) => s.beats.filter((b) => b.who !== VB.NARRATOR && b.who !== alias.id).map((b) => b.voice?.assetId)),
+  });
+  const readOnly = collect(legacy);
+  const oldShape = structuredClone(legacy);
+  oldShape.data.inbox = [{ at: new Date().toISOString(), words: "I would rather hear a female narrator." }];
+  await job.__test.foldInbox(oldShape);
+  ok("legacy model alias/descriptor is handled even without the direct phrase guard",
+    oldShape.data.narratorVoice === "marin" && oldShape.data.scenes[2]!.beats.every((b) => b.who === VB.NARRATOR && !b.voice));
+  const calledBefore = calls().length;
+  await job.noteFromPerson(sql, legacy, "Make the narrator a woman’s voice");
+  await job.settled(legacy.id);
+  const after = (await job.getBook(sql, legacy.id))!;
+  const newCalls = calls().slice(calledBefore);
+  const voiced = newCalls.filter((c) => c.kind === "audio");
+  ok("legacy cast-shaped edit picks a real female narrator voice; narrator aliases are not cast",
+    after.data.narratorVoice === "marin" && !after.data.cast.some((c) => VB.isNarratorAlias(c.id) || VB.isNarratorAlias(c.name)));
+  ok("all six Psalm 23 verses are re-recorded in that female narrator's voice only, in order",
+    after.status === "done" && after.data.scenes[2]?.beats.every((b) => b.who === VB.NARRATOR && !!b.voice && b.voice.assetId !== existing.assetId) === true &&
+    after.data.scenes[2]!.beats.map((b) => b.say).join(" ") === psalm &&
+    voiced.length === after.data.scenes.flatMap((s) => s.beats).filter((b) => b.who === VB.NARRATOR).length &&
+    voiced.every((c) => c.voice === "marin"), { status: after.status, voiced, error: after.error });
+  ok("a narrator edit preserves pictures, music, and every other speaking role’s voice and recorded line",
+    JSON.stringify(readOnly) === JSON.stringify(collect(after)) && !newCalls.some((c) => c.kind === "image" || c.kind === "music"));
+  row = after;
+}
+
+// Run the actual worker line path against the stand-in, without opening a second production book.
+{
+  const ensemble = structuredClone(row);
+  const group = { id: "mariners", name: "Mariners", kind: "person" as const, speaks: true,
+    group: true, gender: "male" as const, look: "", head: "", age: "", voice: "ballad", groupVoices: ["ballad", "echo"] };
+  ensemble.data.cast.push(group);
+  const sc = {
+    ...ensemble.data.scenes[0]!, n: 90, id: "s90", state: "written" as const, shots: [],
+    beats: [{ id: "b1", who: group.id, say: "Come, let us cast lots to find out what happened here today.", picture: "The sailors", cast: [group.id], focus: "faces" }],
+  };
+  ensemble.data.scenes = [sc];
+  const beforeAudio = calls().filter((c) => c.kind === "audio").length;
+  const beforeSeconds = ensemble.data.spend.voiceSeconds;
+  await job.__test.sceneStep(sql, ensemble, sc);
+  const made = calls().filter((c) => c.kind === "audio").slice(beforeAudio);
+  const voice = (sc.beats[0] as import("../src/lib/buzzy/videoBook").Beat).voice;
+  const files = voice ? await sql<{ content_type: string; body: Buffer }>`SELECT content_type, body FROM buzzy_assets WHERE id = ${voice.assetId}` : [];
+  const pcm = Buffer.from(files[0]?.body ?? []);
+  ok("the group line makes two separate cast requests and stores one mixed WAV/timing asset",
+    JSON.stringify(made.map((c) => c.voice)) === JSON.stringify(group.groupVoices) &&
+    files.length === 1 && files[0]?.content_type === "audio/wav" && pcm.toString("ascii", 0, 4) === "RIFF" &&
+    !!voice && voice.seconds * 1.5 < ensemble.data.spend.voiceSeconds - beforeSeconds, { voices: made, voice });
 }
 
 standin.kill();
