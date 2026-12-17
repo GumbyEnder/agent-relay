@@ -180,10 +180,12 @@ async function fixture(t) {
   const feedLog = join(root, "feed.jsonl");
   const state = { ref: null, releases: {} };
   const requests = [];
-  const controls = { staleReads: 0 };
+  const controls = { staleReads: 0, feedReads: 0, hangAfter: Infinity };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     requests.push({ method: req.method, path: url.pathname, noCache: url.searchParams.get("noCache") });
+    // A feed that stops answering: the publisher's own deadline has to cut the request off.
+    if (req.method === "GET" && url.pathname === "/linux-channel/linux.json" && ++controls.feedReads > controls.hangAfter) return;
     const [status, headers, body] = serveFeed(req.method, url, controls, (name) => readFileSync(join(dist, name)));
     // Node 26's fetch takes about 0.9 s to reuse an idle keep-alive socket, which
     // these short verify budgets would read as a slow feed. Close each connection.
@@ -196,7 +198,7 @@ async function fixture(t) {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", resolve);
     });
-    t.after(() => new Promise((resolve) => server.close(resolve)));
+    t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
     feed = `http://127.0.0.1:${server.address().port}/linux-channel`;
   } catch (error) {
     if (!["EPERM", "EACCES"].includes(error.code)) throw error;
@@ -275,6 +277,7 @@ async function fixture(t) {
   return { root, dist, build, publish, state, oldAssets, asset, requests, files, feed,
     setStale: (count) => { controls.staleReads = count; },
     setWrongLength: (name) => { controls.wrongLength = name; },
+    setHangAfter: (count) => { controls.hangAfter = count; },
   };
 }
 
@@ -414,6 +417,16 @@ test("stale feed and incorrect redirected content-length report unconfirmed publ
   const wrong = await f.publish();
   assert.equal(wrong.code, 1);
   assert.match(wrong.stdout, /published, feed not yet confirmed .*7\/8 files.*HTTP 200, length/);
+});
+
+test("a feed check cut off by the deadline keeps what the feed last announced", async (t) => {
+  const f = await fixture(t);
+  f.setStale(Number.MAX_SAFE_INTEGER);
+  f.setHangAfter(1);
+  const result = await f.publish([], { timeout: 1500 });
+  assert.equal(result.code, 1);
+  assert.match(result.stdout,
+    /published, feed not yet confirmed .*GET attempted 2 time\(s\); linux\.json announces 9\.8\.6, expected .* \(the last check timed out\); file HEAD checks were not reached/);
 });
 
 test("authentication error while inspecting a release is not taken as absence", async (t) => {

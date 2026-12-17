@@ -166,7 +166,9 @@ async function verifyFeed(feed, version, files, assets, timeout) {
       const checked = `linux.json announced ${version} with matching package checksums after ${attempts} GET(s); HEAD lengths matched for ${checks.length - failures.length}/${checks.length} files`;
       return failures.length ? { checked: `${checked}; ${failures.join("; ")}` } : { ok: true, checked };
     } catch (error) {
-      last = error.message;
+      // A check cut off by the deadline says nothing new; keep what the feed last said.
+      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+      last = timedOut && last ? `${last.replace(/ \(the last check timed out\)$/, "")} (the last check timed out)` : error.message;
     }
     const remaining = deadline - performance.now();
     if (remaining <= 0) break;
