@@ -982,6 +982,25 @@ const SHEET_W = 300;
 const SHOT_W = 240;
 
 /**
+ * What an unstarted sheet card says when the book is not running (QA bug E). The book will not
+ * make this sheet at a budget hold, a quota or provider hold, a stop, a failure or once it is done —
+ * so the card waits, honestly, instead of spinning. `heldFor` shapes the hold wording.
+ */
+function sheetWaitLine(bookState: string | undefined, heldFor: string | null | undefined): string {
+  const s = bookState ?? "running";
+  if (s === "held") {
+    if (heldFor === "quota") return "Waiting for today's picture or music limit — made next when it resets";
+    if (heldFor === "provider") return "Waiting for the picture maker — made next when it answers";
+    if (heldFor === "budget") return "Waiting for the budget — made next when the book goes again";
+    return "Waiting for your answer — made next when the book goes again";
+  }
+  if (s === "stopped") return "Waiting — the book is stopped; made if it goes again";
+  if (s === "failed") return "Waiting — the book stopped by a problem; made if it goes again";
+  if (s === "done") return "The book is finished — this sheet was not made";
+  return "Waiting — made next when the book goes again";
+}
+
+/**
  * Where the storyboard sits: a heading and the player on top, then the pillars and questions, the
  * character and object sheets in a row, the scenes left to right under them (Scene 1, Scene 2, …),
  * and each scene's pictures under its card. A line runs from every sheet to every scene the
@@ -993,7 +1012,7 @@ export function layoutBoard(
   bookId: string,
   data: BookData,
   origin: { x: number; y: number },
-  opts: { playerState?: string; status?: string } = {},
+  opts: { playerState?: string; status?: string; bookState?: string; heldFor?: string | null } = {},
 ): { cards: BoardCard[]; links: BoardLink[]; area: string } {
   const p = cardPrefix(bookId);
   const cards: BoardCard[] = [];
@@ -1014,6 +1033,11 @@ export function layoutBoard(
   });
   cards.push({ id: `${p}-pillars`, kind: "note", title: "Pillars: look, feel, voice", body: pillarsText(data), x: x0 + 590, y: y0 + 90 });
   cards.push({ id: `${p}-questions`, kind: "note", title: "Questions while I work", body: questionsText(data), x: x0 + 830, y: y0 + 90 });
+  // A sheet not started is only "working" while the book is actually running. At a budget hold,
+  // stopped, failed or done it never starts — showing WORKING there is a lie (QA bug E, room 17135:
+  // two sheet cards spun for 25 min at the hold). The caller passes the raw row.status here; opts.status
+  // is the player card's display text, not the book status.
+  const bookRunning = (opts.bookState ?? "running") === "running";
   data.cast.forEach((c, i) => {
     const id = `${p}-cast-${slug(c.id, 16)}`;
     const noPicture = !c.sheet && c.sheetFailed;
@@ -1021,10 +1045,10 @@ export function layoutBoard(
       id,
       kind: c.sheet ? "image" : "note",
       title: `${c.kind === "object" || c.kind === "place" ? "Object sheet" : noPicture && c.speaks ? "Voice" : "Character sheet"} · ${c.name}`,
-      body: c.sheet ? undefined : noPicture ? `${c.look}${c.voice ? `\nVoice: ${c.voice}${c.direction ? ` — ${c.direction}` : ""}` : ""}` : `Making the sheet…\n${c.look}`,
+      body: c.sheet ? undefined : noPicture ? `${c.look}${c.voice ? `\nVoice: ${c.voice}${c.direction ? ` — ${c.direction}` : ""}` : ""}` : bookRunning ? `Making the sheet…\n${c.look}` : `${sheetWaitLine(opts.bookState, opts.heldFor)}\n${c.look}`,
       url: c.sheet?.url,
       contentType: c.sheet ? "image/jpeg" : undefined,
-      state: c.sheet || noPicture ? undefined : "running",
+      state: c.sheet || noPicture ? undefined : bookRunning ? "running" : "waiting",
       x: x0 + 30 + i * (SHEET_W + 20),
       y: sheetsY,
       w: c.sheet ? SHEET_W : undefined,
