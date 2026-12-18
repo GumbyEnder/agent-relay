@@ -203,6 +203,60 @@ expect(
   stripUnreadCitations("The margin is 33.3% (which is one third).", []),
   "The margin is 33.3% (which is one third).",
 );
+// (e) room 17302 hold on #824: the first inline-note strip was too broad — it
+// dropped EVERY "(Source: …)" parenthetical, edited code, and left the line's
+// leading space when the note opened it. A note only goes when it names a web
+// page: a domain or an http(s) URL. The person's own file, table or previous
+// answer stays, and so does anything inside a code span or a fenced block.
+expect(
+  "a note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (Source: qa-table-2026.csv).", []),
+  "Rows are in order (Source: qa-table-2026.csv).",
+);
+expect(
+  "a note naming a table in the conversation stays",
+  stripUnreadCitations("The total is 120 (Source: Table 2).", []),
+  "The total is 120 (Source: Table 2).",
+);
+expect(
+  "a note naming the person's previous answer stays",
+  stripUnreadCitations("As I said (Source: my previous answer), the margin is 33.3%.", []),
+  "As I said (Source: my previous answer), the margin is 33.3%.",
+);
+expect(
+  "a note inside a code span stays even when it names a domain",
+  stripUnreadCitations("Put `(Source: example.com)` after the total.", []),
+  "Put `(Source: example.com)` after the total.",
+);
+expect(
+  "a note inside a fenced block stays",
+  stripUnreadCitations("Notes:\n\n```\nTotal (Source: example.com)\n```", []),
+  "Notes:\n\n```\nTotal (Source: example.com)\n```",
+);
+expect(
+  "a note that opened its line takes the line's leading space with it",
+  stripUnreadCitations("(Source: marketingmargin.com) The margin is 33.3%.", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "an inline note naming a full URL goes when nothing is earned",
+  stripUnreadCitations(`The margin is 33.3% (Source: ${GAP30}).`, []),
+  "The margin is 33.3%.",
+);
+// (f) room 17302 hold item 2: a sentence period after the markdown link is not
+// prose. A bare URL's trailing punctuation is consumed by URL_IN_LINE's char
+// class; the linked form's period sits outside the closing paren and must go
+// the same way, or the unearned line survives on the period alone.
+expect(
+  "a sentence period after a markdown link does not keep the line",
+  stripUnreadCitations(`The margin is 33.3%.\n\nSource: [marketingmargin.com](${GAP30}).`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the same line with its period stays when the turn read the page",
+  stripUnreadCitations(`Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`, [`read ${GAP30} body`]),
+  `Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`,
+);
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 
 console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");
