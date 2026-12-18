@@ -166,6 +166,17 @@ jobs:
       - name: Probe — board cards never stack on each other (Bug 5)
         run: node scripts/test-board-card-stacking.mjs
 
+      # CR-85 (owner brief 17486, reviewer pins 17488): the follow-through
+      # ("Your next steps") gate is deterministic by contract — a date survives
+      # only as stated, ungrounded wording is labelled, a model failure falls
+      # back to the derivation, and a document with neither stated dates nor
+      # actionable text yields no card. scripts/test-follow-through.ts pins
+      # every one of those promises with no network and no server. Same rule as
+      # Bug 5 and #410 above: a test wired to nothing only fails when a person
+      # runs it.
+      - name: Test — follow-through gate (CR-85)
+        run: npx tsx scripts/test-follow-through.ts
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA

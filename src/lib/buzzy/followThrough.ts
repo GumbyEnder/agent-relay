@@ -1,0 +1,477 @@
+/**
+ * CR-85 — "Your next steps": the follow-through derived at the moment of
+ * approval (owner brief 17486, reviewer pins 17488).
+ *
+ * The approved document is the ONLY content input. One structured light-lane
+ * call proposes the steps; a deterministic server-side gate validates every
+ * field before anything is rendered or persisted:
+ *
+ *   - a date is kept ONLY when the document states that exact date
+ *     (membership in extractStatedDates' output — the same discipline as
+ *     planDates: the model never sets a fact-date);
+ *   - wording the document cannot ground is labelled "(inferred)", never
+ *     silently presented as the owner's own;
+ *   - an invalid kind or an unparseable proposal drops the item, never the
+ *     card; a model failure falls back to the deterministic derivation
+ *     (stated dates + action lines lifted from the text);
+ *   - a document with neither stated dates nor actionable text yields NO
+ *     card — silence is honest.
+ *
+ * Pure functions only: no database, no model call, no clock inside the
+ * builders (generatedAt is passed in, so tests are deterministic), exactly
+ * like calendarDates.ts.
+ */
+
+import { extractStatedDates, buildCalendarIcs, type StatedEvent } from "./calendarDates";
+import { documentIdForJob } from "./documents";
+
+export type FollowThroughKind = "do" | "expect" | "watch";
+
+/** One persisted step. Dates are null unless the document STATES them. */
+export interface FollowThroughItem {
+  /** One verb-first line, in the document's own words. */
+  text: string;
+  kind: FollowThroughKind;
+  /** YYYY-MM-DD, only when the document states this exact date. */
+  date: string | null;
+  /** A date was proposed but the document does not state it — demoted. */
+  inferred_date: boolean;
+  /** The wording is not grounded in the document — labelled, not hidden. */
+  inferred: boolean;
+  /** 1-based index into the follow-through .ics, for dated items only. */
+  ics_event: number | null;
+}
+
+/** What is persisted under buzzy_jobs.data.follow_through. */
+export interface FollowThrough {
+  v: 1;
+  generated_at: string;
+  /** "model" = the light-lane proposal (gated); "document" = the fallback. */
+  source: "model" | "document";
+  /** The canonical document the steps were derived from. */
+  source_document: string | null;
+  source_title: string | null;
+  /** The follow-through calendar row, when any item carries a stated date. */
+  calendar_doc: string | null;
+  items: FollowThroughItem[];
+}
+
+/** Hard ceiling on steps per card — named in the brief (3–7 items). */
+export const FOLLOW_THROUGH_MAX_ITEMS = 7;
+
+/** The follow-through calendar lives on its own row; the job's canonical
+ *  document (…_calendar for calendar turns) is never touched. Re-approve
+ *  replaces THIS row's version, never renumbers existing events. */
+export const FOLLOW_THROUGH_DOC_SUFFIX = "_followthrough";
+
+export function followThroughDocIdForJob(jobId: string): string {
+  return `${documentIdForJob(jobId)}${FOLLOW_THROUGH_DOC_SUFFIX}`;
+}
+
+// ── Deterministic derivation ────────────────────────────────────────────
+
+/** Lines starting with one of these are action lines the document itself
+ *  writes as next steps. Deliberately a closed list: the derivation lifts,
+ *  it never interprets. */
+const ACTION_VERBS = [
+  "send", "call", "book", "pay", "sign", "review", "confirm", "prepare",
+  "schedule", "deliver", "submit", "arrange", "set up", "follow up",
+  "check", "collect", "invoice", "notify", "upload", "print", "file",
+  "register", "renew", "cancel", "order", "hire", "train", "install",
+  "configure", "test", "publish", "announce", "share", "forward",
+  "remind", "update", "create", "draft", "finalize", "verify", "approve",
+  "complete", "finish", "start", "begin", "contact", "schedule a",
+  "book a", "pay the", "sign the", "send the", "set up the", "book an",
+  "pay an", "sign an",
+];
+
+/** Checkbox / list markers stripped from lifted lines. */
+const LIST_MARKER = /^(?:[-*•]|\d+[.)])\s+/;
+const CHECKBOX = /^\[[ xX]?\]\s*/;
+
+function cleanStepText(raw: string): string {
+  let t = String(raw ?? "").replace(/\s+/g, " ").trim();
+  t = t.replace(LIST_MARKER, "").replace(CHECKBOX, "").trim();
+  if (t.length > 160) {
+    const cut = t.slice(0, 160);
+    const sp = cut.lastIndexOf(" ");
+    t = (sp > 80 ? cut.slice(0, sp) : cut) + "…";
+  }
+  return t;
+}
+
+function startsWithActionVerb(line: string): boolean {
+  const lower = line.toLowerCase();
+  return ACTION_VERBS.some((v) => lower.startsWith(v + " ") || lower.startsWith(v + ","));
+}
+
+function normKey(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
+}
+
+export interface DerivedFollowThrough {
+  items: FollowThroughItem[];
+  /** False when the text holds neither stated dates nor action lines — the
+   *  card does not render at all (silence is honest). */
+  actionable: boolean;
+}
+
+/**
+ * Lift the next steps out of the approved text without any model:
+ *   1. every stated date (extractStatedDates) becomes a dated item — a line
+ *      that already reads as an action keeps kind "do", anything else is
+ *      something the person EXPECTS;
+ *   2. checkbox lines and imperative-verb lines become "do" items;
+ *   3. stated dates are attached to the item whose line states them.
+ * Items are lifted verbatim (the owner's own words), capped and ordered.
+ */
+export function deriveFollowThrough(text: string): DerivedFollowThrough {
+  const body = String(text ?? "");
+  const stated = extractStatedDates(body);
+  const statedEvents: StatedEvent[] = stated.ok ? stated.events : [];
+  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
+  const items: FollowThroughItem[] = [];
+  const seen = new Set<string>();
+
+  const push = (raw: string, kind: FollowThroughKind, date: string | null) => {
+    const t = cleanStepText(raw);
+    if (t.length < 3) return;
+    const key = normKey(t);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    items.push({ text: t, kind, date, inferred_date: false, inferred: false, ics_event: null });
+  };
+
+  // Stated-date lines first: they are the document's own dated commitments.
+  for (const ev of statedEvents) {
+    const line = String(ev.source ?? ev.title ?? "").trim();
+    if (!line) continue;
+    push(line, startsWithActionVerb(line) ? "do" : "expect", ev.date);
+  }
+  // Then the action lines that carry no date of their own.
+  for (const line of lines) {
+    const bare = line.replace(LIST_MARKER, "").replace(CHECKBOX, "").trim();
+    if (!bare) continue;
+    const isCheckbox = /^\[[ xX]?\]/.test(line) || CHECKBOX.test(line.replace(LIST_MARKER, ""));
+    if (!isCheckbox && !startsWithActionVerb(bare)) continue;
+    // Attach a stated date when this line is (or contains) the stated line.
+    let date: string | null = null;
+    const key = normKey(bare);
+    for (const ev of statedEvents) {
+      const evKey = normKey(String(ev.source ?? ""));
+      if (!evKey) continue;
+      if (key === evKey || key.includes(evKey) || evKey.includes(key)) {
+        date = ev.date;
+        break;
+      }
+    }
+    push(bare, "do", date);
+  }
+
+  // Order: do → expect → watch, dated items first inside each kind; cap 7.
+  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
+  items.sort((a, b) => {
+    if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
+    const ad = a.date ? 0 : 1;
+    const bd = b.date ? 0 : 1;
+    if (ad !== bd) return ad - bd;
+    return 0; // stable: document order inside a tie
+  });
+  const capped = items.slice(0, FOLLOW_THROUGH_MAX_ITEMS);
+  return { items: capped, actionable: capped.length > 0 };
+}
+
+// ── The deterministic gate ──────────────────────────────────────────────
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "that", "with", "have", "from", "this", "will",
+  "your", "their", "into", "onto", "over", "under", "about", "after",
+  "before", "when", "then", "than", "them", "they", "what", "which",
+  "who", "whom", "whose", "where", "there", "here", "been", "being",
+  "were", "was", "has", "had", "does", "did", "doing", "done", "could",
+  "would", "should", "can", "cannot", "shall", "may", "might", "must",
+  "also", "just", "only", "very", "more", "most", "other", "some",
+  "such", "into", "not", "but", "out", "its", "his", "her", "you",
+]);
+
+function contentWords(s: string): string[] {
+  return String(s ?? "").toLowerCase().match(/[a-z0-9']+/g)
+    ?.filter((w) => w.length >= 4 && !STOPWORDS.has(w)) ?? [];
+}
+
+/** Grounding: ≥60% of the step's content words appear in the document. */
+function groundedIn(stepText: string, docText: string): boolean {
+  const words = contentWords(stepText);
+  if (!words.length) return false; // nothing to ground against
+  const docWords = new Set(contentWords(docText));
+  const hits = words.filter((w) => docWords.has(w)).length;
+  return hits / words.length >= 0.6;
+}
+
+const KINDS: FollowThroughKind[] = ["do", "expect", "watch"];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Validate a model proposal against the document. Returns [] when nothing
+ * survives (caller falls back to the derivation — never an empty card).
+ * A proposed date is kept ONLY as stated; a date the document does not
+ * state is demoted (no value, no chip, labelled "inferred date").
+ */
+export function gateProposedItems(
+  proposed: unknown,
+  statedDates: string[],
+  docText: string,
+): FollowThroughItem[] {
+  if (!Array.isArray(proposed)) return [];
+  const stated = new Set(statedDates.filter((d) => typeof d === "string" && DATE_RE.test(d)));
+  const out: FollowThroughItem[] = [];
+  const seen = new Set<string>();
+  for (const p of proposed) {
+    if (!p || typeof p !== "object") continue;
+    const kind = (p as { kind?: unknown }).kind;
+    if (typeof kind !== "string" || !KINDS.includes(kind as FollowThroughKind)) continue;
+    const t = cleanStepText(String((p as { text?: unknown }).text ?? ""));
+    if (t.length < 3) continue;
+    const key = normKey(t);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const rawDate = (p as { date?: unknown }).date;
+    let date: string | null = null;
+    let inferredDate = false;
+    if (typeof rawDate === "string" && rawDate.trim()) {
+      const d = rawDate.trim();
+      if (DATE_RE.test(d) && stated.has(d)) date = d;
+      else inferredDate = true; // demoted: never a fact, never a chip
+    }
+    out.push({
+      text: t,
+      kind: kind as FollowThroughKind,
+      date,
+      inferred_date: inferredDate,
+      inferred: !groundedIn(t, docText),
+      ics_event: null,
+    });
+    if (out.length >= FOLLOW_THROUGH_MAX_ITEMS) break;
+  }
+  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
+  out.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  return out;
+}
+
+// ── Composition ─────────────────────────────────────────────────────────
+
+export interface ComposeContext {
+  jobId?: string;
+  title?: string | null;
+  /** Injected for deterministic tests; production callers omit it. */
+  generatedAt?: Date;
+}
+
+/**
+ * The whole derivation in one call: stated dates + the model proposal (or
+ * its fallback) → the card payload, or null when the document holds nothing
+ * actionable (no card, no calendar row, no persisted key — silence is honest).
+ */
+export function composeFollowThrough(
+  approvedText: string,
+  proposed: unknown,
+  ctx: ComposeContext = {},
+): FollowThrough | null {
+  const body = String(approvedText ?? "").trim();
+  if (!body) return null;
+  const generatedAt = ctx.generatedAt ?? new Date();
+  const derived = deriveFollowThrough(body);
+  if (!derived.actionable) return null;
+
+  const stated = extractStatedDates(body);
+  const statedDates = stated.ok ? stated.events.map((e) => e.date) : [];
+  const gated = gateProposedItems(proposed, statedDates, body);
+  const useModel = gated.length > 0;
+  let items = useModel ? gated : derived.items;
+
+  // Final order + cap, then number the dated items for the .ics chips.
+  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
+  items = items
+    .slice()
+    .sort((a, b) => rank[a.kind] - rank[b.kind])
+    .slice(0, FOLLOW_THROUGH_MAX_ITEMS);
+  let n = 0;
+  for (const it of items) {
+    it.ics_event = it.date ? ++n : null;
+  }
+
+  const jobId = typeof ctx.jobId === "string" && ctx.jobId ? ctx.jobId : null;
+  const dated = items.some((it) => it.date);
+  return {
+    v: 1,
+    generated_at: generatedAt.toISOString(),
+    source: useModel ? "model" : "document",
+    source_document: jobId ? documentIdForJob(jobId) : null,
+    source_title: typeof ctx.title === "string" && ctx.title ? ctx.title : null,
+    calendar_doc: jobId && dated ? followThroughDocIdForJob(jobId) : null,
+    items,
+  };
+}
+
+// ── The follow-through .ics ─────────────────────────────────────────────
+
+/**
+ * One small calendar document per approved job: the dated steps as all-day
+ * VEVENTs, in card order. Built by calendarDates' own packer, so the export
+ * route's format=ics and &event=N paths work unchanged. uidSeed is namespaced
+ * per job so the row never collides with a calendar-turn document.
+ */
+export function buildFollowThroughIcs(
+  ft: FollowThrough,
+  generatedAt: Date,
+  title: string | null,
+  uidSeed: string,
+): string {
+  const events: StatedEvent[] = ft.items
+    .filter((it) => typeof it.date === "string" && it.date)
+    .map((it) => ({ date: it.date as string, title: it.text, source: it.text }));
+  return buildCalendarIcs({
+    title: title ? `${title} — next steps` : "BeeZilla next steps",
+    events,
+    uidSeed: `${uidSeed}${FOLLOW_THROUGH_DOC_SUFFIX}`,
+    generatedAt,
+  });
+}
+
+// ── The light-lane proposal ─────────────────────────────────────────────
+
+const FOLLOW_THROUGH_SYSTEM = [
+  "You turn one approved document into the person's next steps.",
+  "Reply with ONLY a JSON array — no prose, no code fences.",
+  "",
+  "The array holds at most 7 objects:",
+  '{"text": "<one verb-first line, in the document\'s own words>", "kind": "do" | "expect" | "watch", "date": "<YYYY-MM-DD>"}',
+  "",
+  'Rules:',
+  '- "text": lift the step from the document. Never add a fact, a person, a number or a deadline the document does not contain. One line, verb-first.',
+  '- "kind": "do" = something the person does; "expect" = something they wait for; "watch" = a risk. For expect and watch, start "text" with the matching verb ("Expect …", "Watch out for …").',
+  '- "date": include ONLY when the document states that exact date for that step, using one of the stated dates listed below. Never compute, guess or shift a date. Omit "date" otherwise.',
+  "- Order: what the person does first, then what they expect, then what to watch.",
+  "- If the document has no actionable steps, reply with an empty array.",
+].join("\n");
+
+export interface ProposeOptions {
+  approvedText: string;
+  title: string | null;
+  /** The light-lane call, injected so tests never touch the network. */
+  callChat: (
+    messages: Array<{ role: string; content: string }>,
+    opts?: Record<string, unknown>,
+  ) => Promise<string>;
+}
+
+/** Parse the model's answer into candidate steps. null = unusable (the
+ *  caller falls back to the derivation — a failed call is never an error). */
+export function parseFollowThroughProposals(raw: string): Array<{ text: string; kind: string; date?: string }> | null {
+  let s = String(raw ?? "").trim();
+  if (!s) return null;
+  s = s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  const start = s.indexOf("[");
+  const end = s.lastIndexOf("]");
+  if (start < 0 || end <= start) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(s.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const out: Array<{ text: string; kind: string; date?: string }> = [];
+  for (const p of parsed) {
+    if (!p || typeof p !== "object") continue;
+    const text = (p as { text?: unknown }).text;
+    const kind = (p as { kind?: unknown }).kind;
+    if (typeof text !== "string" || typeof kind !== "string") continue;
+    const date = (p as { date?: unknown }).date;
+    out.push({ text, kind, ...(typeof date === "string" ? { date } : {}) });
+  }
+  return out;
+}
+
+/**
+ * The ONE structured light-lane call at approval. Any failure — timeout,
+ * empty completion, unparseable JSON — returns null and the caller renders
+ * the deterministic derivation instead. The document text is truncated for
+ * the prompt; the gate re-checks every item against the FULL text.
+ */
+export async function proposeFollowThroughSteps(opts: ProposeOptions): Promise<Array<{ text: string; kind: string; date?: string }> | null> {
+  try {
+    const stated = extractStatedDates(opts.approvedText);
+    const statedLines = stated.ok && stated.events.length
+      ? stated.events.map((e) => `${e.date} — "${String(e.source).slice(0, 100)}"`)
+      : ["(none — omit every date)"];
+    const user = [
+      opts.title ? `Work item title: ${opts.title}` : "",
+      "Dates the document states (use one of these EXACT values, or omit date):",
+      statedLines.join("\n"),
+      "",
+      "Approved document:",
+      opts.approvedText.slice(0, 6000),
+    ].filter((l) => l !== "").join("\n");
+    const raw = await opts.callChat(
+      [
+        { role: "system", content: FOLLOW_THROUGH_SYSTEM },
+        { role: "user", content: user },
+      ],
+      { temperature: 0.2, maxTokens: 600 },
+    );
+    return parseFollowThroughProposals(raw);
+  } catch {
+    return null;
+  }
+}
+
+// ── Read side (the prompt block + client validation) ────────────────────
+
+/** Validate a persisted payload's items (defensive: the row is read back by
+ *  the prompt builder and by the client after a reload). */
+export function followThroughItemsOf(ft: unknown): FollowThroughItem[] {
+  if (!ft || typeof ft !== "object") return [];
+  const items = (ft as { items?: unknown }).items;
+  if (!Array.isArray(items)) return [];
+  const out: FollowThroughItem[] = [];
+  for (const it of items) {
+    if (!it || typeof it !== "object") continue;
+    const text = (it as { text?: unknown }).text;
+    const kind = (it as { kind?: unknown }).kind;
+    if (typeof text !== "string" || !text.trim()) continue;
+    if (typeof kind !== "string" || !KINDS.includes(kind as FollowThroughKind)) continue;
+    const date = (it as { date?: unknown }).date;
+    out.push({
+      text: String(text),
+      kind: kind as FollowThroughKind,
+      date: typeof date === "string" && DATE_RE.test(date) ? date : null,
+      inferred_date: Boolean((it as { inferred_date?: unknown }).inferred_date),
+      inferred: Boolean((it as { inferred?: unknown }).inferred),
+      ics_event: Number.isInteger((it as { ics_event?: unknown }).ics_event)
+        ? Number((it as { ics_event?: unknown }).ics_event)
+        : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * The job-context prompt lines (server.ts): the persisted card is READ INTO
+ * the prompt block so "what do I do next?" is answered from the person's own
+ * approved steps — never invented. Read-only: nothing here writes.
+ */
+export function followThroughPromptLines(ft: unknown): string {
+  const items = followThroughItemsOf(ft).filter((it) => !it.inferred_date);
+  if (!items.length) return "";
+  const lines = items.map((it) => {
+    const date = it.date ? ` (by ${it.date})` : "";
+    const label = it.inferred ? " (inferred)" : "";
+    return `- ${it.text}${date}${label}`;
+  });
+  return (
+    "\n\nThe person's approved next steps are on file for this job — derived when they approved the document, read-only. " +
+    "If they ask what to do next, answer from this list only; never invent steps, dates or deadlines beyond it:\n" +
+    lines.join("\n")
+  );
+}

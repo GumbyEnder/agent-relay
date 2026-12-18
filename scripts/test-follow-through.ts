@@ -1,0 +1,229 @@
+/**
+ * CR-85 — follow-through ("Your next steps") gate tests.
+ *
+ * What is pinned here is the contract the brief (17486) and the reviewer pins
+ * (17488) made: the approved document is the only content input; a date
+ * survives the gate ONLY as stated; ungrounded wording is labelled, never
+ * hidden; a model failure falls back to the deterministic derivation; a
+ * document with neither stated dates nor actionable text yields NO card;
+ * the .ics is built by calendarDates' own packer and the per-event chip is a
+ * same-origin single-event .ics.
+ *
+ * Run: npx tsx scripts/test-follow-through.ts
+ */
+import {
+  deriveFollowThrough,
+  gateProposedItems,
+  composeFollowThrough,
+  buildFollowThroughIcs,
+  proposeFollowThroughSteps,
+  parseFollowThroughProposals,
+  followThroughItemsOf,
+  followThroughPromptLines,
+  followThroughDocIdForJob,
+  FOLLOW_THROUGH_MAX_ITEMS,
+  FOLLOW_THROUGH_DOC_SUFFIX,
+} from "../src/lib/buzzy/followThrough";
+import { looksLikeCalendarIcs, singleEventIcs } from "../src/lib/buzzy/calendarDates";
+
+let failures = 0;
+function check(label: string, condition: boolean, detail?: string) {
+  if (condition) {
+    console.log(`  ok   ${label}`);
+  } else {
+    failures += 1;
+    console.error(`  FAIL ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const DOC = [
+  "# Handover plan",
+  "",
+  "Send the report by 2026-12-20.",
+  "Call the supplier on 2026-12-22.",
+  "- [ ] Review the contract",
+  "The launch is on 2026-12-24.",
+  "",
+  "This document describes the project scope.",
+].join("\n");
+
+const GENERATED = new Date("2026-12-18T12:00:00Z");
+
+console.log("the derivation lifts stated dates and action lines, verbatim:");
+{
+  const d = deriveFollowThrough(DOC);
+  check("the document is actionable", d.actionable);
+  check("four items are lifted", d.items.length === 4, `got ${d.items.length}`);
+  const kinds = d.items.map((i) => i.kind).join(",");
+  check("do items come before the expect item", kinds === "do,do,do,expect", kinds);
+  const send = d.items.find((i) => i.text.startsWith("Send the report"));
+  check("a stated action line keeps its date", !!send && send.date === "2026-12-20", send ? String(send.date) : "missing");
+  const call = d.items.find((i) => i.text.startsWith("Call the supplier"));
+  check("the second stated action keeps its date", !!call && call.date === "2026-12-22", call ? String(call.date) : "missing");
+  const review = d.items.find((i) => i.text === "Review the contract");
+  check("the checkbox line is lifted clean and undated", !!review && review.date === null, review ? review.text : "missing");
+  const launch = d.items.find((i) => i.text.startsWith("The launch"));
+  check("a stated non-action line is an expectation", !!launch && launch.kind === "expect" && launch.date === "2026-12-24");
+  check("lifted items are grounded by construction", d.items.every((i) => !i.inferred));
+}
+
+console.log("silence is honest — no actionable text means no card:");
+{
+  const d = deriveFollowThrough("This document describes the project scope.\nIt explains the background of the matter in general terms.");
+  check("a text with no dates and no action lines is not actionable", !d.actionable);
+  check("no items are produced", d.items.length === 0);
+  const card = composeFollowThrough(
+    "This document describes the project scope.\nIt explains the background of the matter in general terms.",
+    [{ text: "do something", kind: "do" }],
+    { jobId: "job_x", generatedAt: GENERATED },
+  );
+  check("a model proposal cannot manufacture a card from nothing", card === null);
+  check("empty text yields no card", composeFollowThrough("", null) === null);
+}
+
+console.log("actions without dates still make a card (undated, no chip):");
+{
+  const d = deriveFollowThrough("- [ ] Review the contract\nSend the draft to the team.");
+  check("the text is actionable", d.actionable);
+  check("items carry no dates", d.items.every((i) => i.date === null));
+  check("the checkbox is stripped", d.items.some((i) => i.text === "Review the contract"));
+}
+
+console.log("the gate: a date survives only as stated:");
+{
+  const stated = ["2026-12-20", "2026-12-22", "2026-12-24"];
+  const kept = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-20" }], stated, DOC);
+  check("a stated date is kept", kept.length === 1 && kept[0]!.date === "2026-12-20" && !kept[0]!.inferred_date);
+  const demoted = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-25" }], stated, DOC);
+  check("a date the document does not state is demoted", demoted.length === 1 && demoted[0]!.date === null && demoted[0]!.inferred_date);
+  const malformed = gateProposedItems([{ text: "Send the report", kind: "do", date: "next friday" }], stated, DOC);
+  check("a non-ISO date is demoted, never parsed", malformed.length === 1 && malformed[0]!.date === null && malformed[0]!.inferred_date);
+  const badKind = gateProposedItems([{ text: "Send the report", kind: "maybe" }], stated, DOC);
+  check("an invalid kind drops the item", badKind.length === 0);
+  const noText = gateProposedItems([{ text: "  ", kind: "do" }], stated, DOC);
+  check("an empty text drops the item", noText.length === 0);
+}
+
+console.log("the gate: wording the document cannot ground is labelled:");
+{
+  const stated = ["2026-12-20"];
+  const grounded = gateProposedItems([{ text: "Send the report by 2026-12-20", kind: "do" }], stated, DOC);
+  check("grounded wording is not labelled", grounded.length === 1 && !grounded[0]!.inferred);
+  const ungrounded = gateProposedItems([{ text: "Launch the rocket to mars", kind: "do" }], stated, DOC);
+  check("ungrounded wording is labelled inferred", ungrounded.length === 1 && ungrounded[0]!.inferred);
+}
+
+console.log("the gate: cap and order:");
+{
+  const stated: string[] = [];
+  const many = Array.from({ length: 12 }, (_, i) => ({ text: `Step number ${i + 1} of the plan`, kind: "do" }));
+  const gated = gateProposedItems(many, stated, DOC + "\n" + many.map((m) => m.text).join("\n"));
+  check("the gate caps at the brief's ceiling", gated.length === FOLLOW_THROUGH_MAX_ITEMS, `got ${gated.length}`);
+  const mixed = gateProposedItems([
+    { text: "Watch out for the missing signature", kind: "watch" },
+    { text: "Expect the supplier to confirm", kind: "expect" },
+    { text: "Send the report", kind: "do" },
+  ], stated, DOC);
+  check("items are ordered do, expect, watch", mixed.map((i) => i.kind).join(",") === "do,expect,watch", mixed.map((i) => i.kind).join(","));
+}
+
+console.log("composition: the model path, the fallback, and the chips:");
+{
+  const proposed = [
+    { text: "Send the report by 2026-12-20", kind: "do", date: "2026-12-20" },
+    { text: "Call the supplier on 2026-12-22", kind: "do", date: "2026-12-22" },
+    { text: "Expect the launch on 2026-12-24", kind: "expect", date: "2026-12-25" }, // NOT stated -> demoted
+  ];
+  const ft = composeFollowThrough(DOC, proposed, { jobId: "job_x", title: "Handover", generatedAt: GENERATED });
+  check("a card is composed", !!ft);
+  check("the model path is recorded", ft?.source === "model");
+  check("the follow-through row id is namespaced", ft?.calendar_doc === followThroughDocIdForJob("job_x"));
+  check("the doc id suffix is stable", FOLLOW_THROUGH_DOC_SUFFIX === "_followthrough" && followThroughDocIdForJob("job_x") === "doc_job_x_followthrough");
+  const send = ft?.items.find((i) => i.text.startsWith("Send the report"));
+  const call = ft?.items.find((i) => i.text.startsWith("Call the supplier"));
+  const launch = ft?.items.find((i) => i.text.startsWith("Expect the launch"));
+  check("the stated date keeps its event index", !!send && send.ics_event === 1, String(send?.ics_event));
+  check("the second stated date is numbered next", !!call && call.ics_event === 2, String(call?.ics_event));
+  check("the demoted date has no value and no chip", !!launch && launch.date === null && launch.inferred_date && launch.ics_event === null);
+
+  const fb = composeFollowThrough(DOC, null, { jobId: "job_x", title: "Handover", generatedAt: GENERATED });
+  check("a model failure falls back to the derivation", fb?.source === "document" && !!fb && fb.items.length === 4);
+  const fbSend = fb?.items.find((i) => i.text.startsWith("Send the report"));
+  const fbReview = fb?.items.find((i) => i.text === "Review the contract");
+  const fbLaunch = fb?.items.find((i) => i.text.startsWith("The launch"));
+  check("fallback dated items are numbered", !!fbSend && fbSend.ics_event === 1 && !!fbLaunch && fbLaunch.ics_event === 3);
+  check("undated fallback items carry no chip", !!fbReview && fbReview.ics_event === null);
+
+  const emptyModel = composeFollowThrough(DOC, [], { jobId: "job_x", generatedAt: GENERATED });
+  check("an empty model answer still yields the derived card", emptyModel?.source === "document" && !!emptyModel && emptyModel.items.length > 0);
+
+  const noJob = composeFollowThrough(DOC, null, { generatedAt: GENERATED });
+  check("without a job there is no calendar row", noJob?.calendar_doc === null && noJob?.source_document === null);
+}
+
+console.log("the .ics is calendarDates' own packer, chip-by-chip:");
+{
+  const ft = composeFollowThrough(DOC, null, { jobId: "job_x", title: "Handover", generatedAt: GENERATED });
+  const ics = buildFollowThroughIcs(ft!, GENERATED, "Handover", "job_x");
+  check("the output is a calendar", looksLikeCalendarIcs(ics));
+  const eventCount = (ics.match(/BEGIN:VEVENT/g) ?? []).length;
+  const dated = ft!.items.filter((i) => i.date).length;
+  check("one VEVENT per dated item", eventCount === dated, `${eventCount} vs ${dated}`);
+  check("the first event is the first dated step", singleEventIcs(ics, 1)?.includes("Send the report") ?? false);
+  check("an index beyond the calendar is a clean null", singleEventIcs(ics, 9) === null);
+  check("the calendar names the work item", ics.includes("Handover — next steps"));
+}
+
+console.log("the light-lane call: parse, failure, and what it is told:");
+{
+  const parsed = parseFollowThroughProposals('```json\n[{"text":"Send the report","kind":"do","date":"2026-12-20"}]\n```');
+  check("a fenced JSON array parses", Array.isArray(parsed) && parsed.length === 1);
+  check("garbage parses to null", parseFollowThroughProposals("I cannot do that") === null);
+  check("a non-array parses to null", parseFollowThroughProposals('{"text":"x"}') === null);
+
+  const stored = {
+    items: [
+      { text: "Send the report", kind: "do", date: "2026-12-20", ics_event: 1 },
+      { text: "Bad kind", kind: "maybe" },
+      { text: "Bad date", kind: "do", date: "soon" },
+      "not an object",
+    ],
+  };
+  const items = followThroughItemsOf(stored);
+  check("the read side validates persisted items", items.length === 2 && items[0]!.date === "2026-12-20" && items[1]!.date === null);
+  check("a missing payload reads as no items", followThroughItemsOf(null).length === 0 && followThroughItemsOf({}).length === 0);
+
+  const lines = followThroughPromptLines({ items: [{ text: "Send the report", kind: "do", date: "2026-12-20" }, { text: "Guess", kind: "do", inferred_date: true }] });
+  check("the prompt block names the step and its stated date", lines.includes("Send the report") && lines.includes("(by 2026-12-20)"));
+  check("a demoted date never reaches the prompt", !lines.includes("Guess"));
+  check("no card means no prompt lines", followThroughPromptLines(null) === "" && followThroughPromptLines({ items: [] }) === "");
+
+  (async () => {
+    const thrown = await proposeFollowThroughSteps({
+      approvedText: DOC, title: "Handover",
+      callChat: async () => { throw new Error("timeout"); },
+    });
+    check("a failed call returns null (the caller falls back)", thrown === null);
+
+    let seenUser = "";
+    const ok = await proposeFollowThroughSteps({
+      approvedText: DOC, title: "Handover",
+      callChat: async (_messages, _opts) => { seenUser = String(_messages[1]?.content ?? ""); return '[{"text":"Send the report","kind":"do","date":"2026-12-20"}]'; },
+    });
+    check("a good call returns the proposal", Array.isArray(ok) && ok.length === 1);
+    check("the prompt carries the document", seenUser.includes("Send the report by 2026-12-20."));
+    check("the prompt lists the stated dates", seenUser.includes("2026-12-20"));
+
+    const emptyDates = await proposeFollowThroughSteps({
+      approvedText: "- [ ] Review the contract", title: null,
+      callChat: async () => "[]",
+    });
+    check("an empty proposal array is usable (falls back downstream)", Array.isArray(emptyDates) && emptyDates.length === 0);
+
+    if (failures) {
+      console.error(`\n${failures} FAILURE(S)`);
+      process.exit(1);
+    }
+    console.log("\nfollow-through: all checks passed");
+  })();
+}
