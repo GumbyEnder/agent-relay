@@ -43,6 +43,33 @@ export interface RenderResult {
 }
 
 /**
+ * Which export a rendered artifact must be served as, decided from its OWN MIME
+ * type — the same type the chat card shows.
+ *
+ * #783: the shape of this mapping is the whole bug. Every Office subtype is
+ * `application/vnd.openxmlformats-officedocument.*`, so a family test like
+ * `/word|officedocument/` matches the SPREADSHEET type as well. The card took its
+ * name from the sheet render (`quibbleflux-orders.xlsx`) while the link's format
+ * was decided by that family test, which answered "docx" — so the link served the
+ * turn's Word document. Match the exact subtype, never the family: a sheet is an
+ * .xlsx, slides are a .pptx, and only wordprocessingml is a .docx.
+ *
+ * Returns "md" for anything with no binary export of its own — the document
+ * route's Markdown export of the version's text.
+ */
+export type ArtifactExportFormat = "ics" | "xlsx" | "pptx" | "docx" | "pdf" | "md";
+
+export function artifactExportFormat(contentType: string | null | undefined): ArtifactExportFormat {
+  const ct = String(contentType ?? "").toLowerCase();
+  if (/text\/calendar/.test(ct)) return "ics";
+  if (/spreadsheetml\.sheet/.test(ct)) return "xlsx";
+  if (/presentationml\.presentation/.test(ct)) return "pptx";
+  if (/wordprocessingml\.document|application\/msword/.test(ct)) return "docx";
+  if (/application\/pdf/.test(ct)) return "pdf";
+  return "md";
+}
+
+/**
  * The person's saved brand (CR-45), already validated by `saveBrandKit`.
  *
  * This is the one place a document learns what the business looks like. The
