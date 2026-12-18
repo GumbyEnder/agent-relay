@@ -129,14 +129,29 @@ const NOTE_FILE_EXTENSION = new Set([
   "eml", "msg", "vcf", "ics",
 ]);
 
+/** Strip ** / __ emphasis markers (and the whitespace beside them) from the
+ *  edges of a captured note. Markdown bold can close on either side of the
+ *  colon — "(**Source:** x.com)", "(**Source: x.com**)", "(__Source:__ x.com)"
+ *  — so the captured text can still carry markers the hostname test below
+ *  would choke on (room 17350: "**" is not a valid hostname label, so the
+ *  invented citation survived). */
+function stripNoteEmphasis(raw: string): string {
+  return raw
+    .replace(/^\s*(?:\*\*|__)+\s*/, "")
+    .replace(/\s*(?:\*\*|__)+\s*$/, "")
+    .trim();
+}
+
 /**
  * Does an inline "(Source: …)" note name a web page? Only then is it an invented
  * citation on a turn that read none: an http(s) URL, or a hostname whose last
  * label is not a file extension. "Table 2", "my previous answer" and "your file"
  * have no hostname at all; "qa-table-2026.csv" has one that ends in an extension.
+ * Emphasis markers around a bold label are stripped first — they are label
+ * syntax, not note content (room 17350).
  */
 function isWebPageNote(raw: string): boolean {
-  const inner = raw.trim();
+  const inner = stripNoteEmphasis(raw);
   if (!inner) return false;
   if (/^https?:\/\//i.test(inner)) return true;
   const host = inner.split(/[/?#\s]/)[0]!;

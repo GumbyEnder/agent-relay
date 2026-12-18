@@ -257,6 +257,48 @@ expect(
   stripUnreadCitations(`Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`, [`read ${GAP30} body`]),
   `Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`,
 );
+// (g) room 17350 hold on #824: ** / __ around the label is label syntax, not
+// note content. The note regex allows bold on either side of the colon, so the
+// captured text can still carry the markers; they must not blind the page test
+// ("**" is not a valid hostname label — at 1406fe4e an invented citation in a
+// bold label survived).
+expect(
+  "a bold Source label naming a domain goes",
+  stripUnreadCitations("Margin 33.3% (**Source:** marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "bold closing after the note text goes too",
+  stripUnreadCitations("Margin 33.3% (**Source: marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "underscores behave like asterisks",
+  stripUnreadCitations("Margin 33.3% (__Source:__ marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "the same holds for a full URL in a bold label",
+  stripUnreadCitations(`Margin 33.3% (**Source:** ${GAP30}).`, []),
+  "Margin 33.3%.",
+);
+// Bold closing BEFORE the colon already worked; pinned so it cannot regress.
+expect(
+  "bold closing before the colon still goes",
+  stripUnreadCitations("Margin 33.3% (**Source**: marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+// Must-stay: a bold note naming the person's own file still names a file.
+expect(
+  "a bold note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (**Source:** qa-table-2026.csv).", []),
+  "Rows are in order (**Source:** qa-table-2026.csv).",
+);
+expect(
+  "the same bold file note with the markers inside stays",
+  stripUnreadCitations("Rows are in order (**Source: qa-table-2026.csv**).", []),
+  "Rows are in order (**Source: qa-table-2026.csv**).",
+);
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 
 console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");
