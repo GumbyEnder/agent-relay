@@ -114,3 +114,36 @@ for (const [name, text, expected] of [
   ["div wrapper over lines", '<div class="player">\n  <audio controls src="x"></audio>\n</div>\nEnjoy!', 'Enjoy!'],
   ["an empty pre is not a player wrapper", '<pre></pre> <audio src="x"></audio>', '<pre></pre>'],
 ]) test(`round 4: ${name}`, () => assert.equal(run(text, true), expected));
+
+for (const [name, expected] of [
+  [
+    "quoted fence ends at the end of its quote",
+    "> ```html\n> <audio src=\"example.wav\"></audio>\n\nTrack ready."
+  ],
+  [
+    "an unquoted line cannot lazily continue a quoted fenced code block",
+    "> ```html\n> <audio src=\"example.wav\"></audio>\nTrack ready."
+  ],
+  [
+    "a quote marker cannot close a top-level fence",
+    "```markdown\n> ```\n<audio src=\"example.wav\"></audio>\n```\n\nTrack ready."
+  ],
+  [
+    "outdenting a nested quote ends its inner fence",
+    "> > ```html\n> > <audio src=\"example.wav\"></audio>\n> Track ready."
+  ],
+  [
+    "an extra quote marker cannot close a quoted fence",
+    "> ```markdown\n> > ```\n> <audio src=\"example.wav\"></audio>\n> ```\n\nTrack ready."
+  ],
+  [
+    "an explicit closer at the opening quote depth still closes the fence",
+    "> ```html\n> <audio src=\"example.wav\"></audio>\n> ```\n\nTrack ready."
+  ]
+]) {
+  test(`quote-container regression: ${name}`, () => {
+    const text = expected + " <audio controls src=\"/fixture/audio.mp3\"></audio>";
+    assert.equal(run(text, true), expected);
+    assert.equal(run(text, false), text);
+  });
+}

@@ -65,7 +65,7 @@ export function sanitizeMemoryText(text: string): string {
 export function stripAttachedAudioMarkup(text: string): string {
   // A parallel mask lets tag matching cross lines without touching Markdown code.
   const protectedChars = new Uint8Array(text.length);
-  let fence: { char: string; length: number } | undefined;
+  let fence: { char: string; length: number; quoteDepth: number } | undefined;
   let offset = 0;
   let tagQuote: string | undefined;
   // An indented code block cannot interrupt a paragraph or an HTML block, so an
@@ -73,16 +73,22 @@ export function stripAttachedAudioMarkup(text: string): string {
   // after a heading (an indented <source> inside a player is still the player).
   let codeMayStart = true;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-    const body = line.replace(/\r?\n$/, "").replace(/^(?: {0,3}> ?)+/, "");
+    const rawBody = line.replace(/\r?\n$/, "");
+    const quotePrefix = rawBody.match(/^(?: {0,3}> ?)+/)?.[0] ?? "";
+    const quoteDepth = quotePrefix.match(/>/g)?.length ?? 0;
+    const body = rawBody.slice(quotePrefix.length);
+    // A quoted fence ends when its blockquote ends. In a fence, a closer
+    // with extra quote markers is literal text, not a closing fence.
+    if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
     const marker = body.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     const inFence = !!fence;
     let fenceMarker = false;
-    if (fence && marker && marker[1][0] === fence.char &&
+    if (fence && quoteDepth === fence.quoteDepth && marker && marker[1][0] === fence.char &&
         marker[1].length >= fence.length && /^\s*$/.test(marker[2])) {
       fence = undefined;
       fenceMarker = true;
     } else if (!fence && marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      fence = { char: marker[1][0], length: marker[1].length };
+      fence = { char: marker[1][0], length: marker[1].length, quoteDepth };
       fenceMarker = true;
     }
     const blank = !/\S/.test(body);
