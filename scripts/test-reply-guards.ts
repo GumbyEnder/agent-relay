@@ -288,6 +288,30 @@ expect(
   stripUnreadCitations("Margin 33.3% (**Source**: marketingmargin.com).", []),
   "Margin 33.3%.",
 );
+// (h) room 17364 hold on #824: when the LABEL and the note text are both bold,
+// the capture starts with TWO marker runs and a single strip left "**x.com"
+// for the hostname test to reject — the invented citation survived. The strip
+// now repeats until nothing more comes off.
+expect(
+  "a bold label AND a bold domain go",
+  stripUnreadCitations("Margin 33.3% (**Source:** **marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "the same with a full bold URL goes",
+  stripUnreadCitations("Margin 33.3% (**Source:** **https://www.marketingmargin.com/x**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "underscores on the label and asterisks on the text go",
+  stripUnreadCitations("Margin 33.3% (__Source:__ **marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "asterisks on the label and underscores on the text go",
+  stripUnreadCitations("Margin 33.3% (**Source:** __marketingmargin.com__).", []),
+  "Margin 33.3%.",
+);
 // Must-stay: a bold note naming the person's own file still names a file.
 expect(
   "a bold note naming the person's own file stays",
@@ -298,6 +322,13 @@ expect(
   "the same bold file note with the markers inside stays",
   stripUnreadCitations("Rows are in order (**Source: qa-table-2026.csv**).", []),
   "Rows are in order (**Source: qa-table-2026.csv**).",
+);
+// Control for (h): the repeated strip must not eat a FILE note just because it
+// is double-bold — emphasis removal, not blanket deletion.
+expect(
+  "a double-bold note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (**Source:** **qa-table-2026.csv**).", []),
+  "Rows are in order (**Source:** **qa-table-2026.csv**).",
 );
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 

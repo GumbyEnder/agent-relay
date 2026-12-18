@@ -134,12 +134,20 @@ const NOTE_FILE_EXTENSION = new Set([
  *  colon — "(**Source:** x.com)", "(**Source: x.com**)", "(__Source:__ x.com)"
  *  — so the captured text can still carry markers the hostname test below
  *  would choke on (room 17350: "**" is not a valid hostname label, so the
- *  invented citation survived). */
+ *  invented citation survived). Both the label AND the note text can carry
+ *  markers ("**Source:** **x.com**"), so one pass leaves the second run at an
+ *  edge; repeat until the string stops changing (room 17364). Every changing
+ *  pass removes a marker, so the loop ends. */
 function stripNoteEmphasis(raw: string): string {
-  return raw
-    .replace(/^\s*(?:\*\*|__)+\s*/, "")
-    .replace(/\s*(?:\*\*|__)+\s*$/, "")
-    .trim();
+  let out = raw;
+  for (;;) {
+    const next = out
+      .replace(/^\s*(?:\*\*|__)+\s*/, "")
+      .replace(/\s*(?:\*\*|__)+\s*$/, "")
+      .trim();
+    if (next === out) return out;
+    out = next;
+  }
 }
 
 /**
