@@ -155,6 +155,17 @@ jobs:
       - name: Install Chromium for the built-server probes
         run: npx playwright install --with-deps chromium
 
+      # Bug 5 (buzzygrok's brief 17453, Dec 2026): addCard placed cards as 200x130 even
+      # when they rendered ~260px tall, so a memory card with words on it could land on
+      # top of the card under it — and after 80 blocked scan steps, on top of everything.
+      # scripts/test-board-card-stacking.mjs mounts the real board and proves added cards
+      # never overlap, including the scan-exhausted case and 390 width. It serves its own
+      # page from source, so no built server is needed: it runs here, right after
+      # Chromium. Same rule as #410 and #684 above: a test wired to nothing only fails
+      # when a person runs it.
+      - name: Probe — board cards never stack on each other (Bug 5)
+        run: node scripts/test-board-card-stacking.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA
