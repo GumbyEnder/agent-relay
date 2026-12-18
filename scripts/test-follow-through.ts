@@ -24,7 +24,7 @@ import {
   FOLLOW_THROUGH_MAX_ITEMS,
   FOLLOW_THROUGH_DOC_SUFFIX,
 } from "../src/lib/buzzy/followThrough";
-import { looksLikeCalendarIcs, singleEventIcs } from "../src/lib/buzzy/calendarDates";
+import { looksLikeCalendarIcs, singleEventIcs, extractStatedDates } from "../src/lib/buzzy/calendarDates";
 
 let failures = 0;
 function check(label: string, condition: boolean, detail?: string) {
@@ -159,6 +159,50 @@ console.log("composition: the model path, the fallback, and the chips:");
 
   const noJob = composeFollowThrough(DOC, null, { generatedAt: GENERATED });
   check("without a job there is no calendar row", noJob?.calendar_doc === null && noJob?.source_document === null);
+}
+
+console.log("HOLD 17504 §1 — the model's list never drops a stated date:");
+{
+  // The reviewer's exact probe (room 17504): a document stating two dates in
+  // prose, and a model answer that carries no dates at all.
+  const PROBE = [
+    "Send the report by December 20, 2026.",
+    "The launch is on January 5, 2027.",
+    "- [ ] Review the contract",
+  ].join("\n");
+  const stated = extractStatedDates(PROBE);
+  const statedSet = stated.ok ? stated.events.map((e) => e.date) : [];
+  check("the probe document states two dates", statedSet.length === 2, JSON.stringify(statedSet));
+
+  const card = composeFollowThrough(PROBE, [
+    { text: "Send the report", kind: "do" },
+    { text: "Review the contract", kind: "do" },
+    { text: "Book the venue", kind: "do" },
+  ], { jobId: "job_probe", generatedAt: GENERATED });
+  const cardDates = (card?.items ?? []).filter((i) => i.date).map((i) => i.date);
+  for (const d of statedSet) {
+    check(`the stated date ${d} survives a dateless model list`, cardDates.includes(d), JSON.stringify(cardDates));
+  }
+  check("every dated item carries its .ics chip", (card?.items ?? []).every((i) => (i.date ? i.ics_event !== null : true)));
+  check("the dated steps materialize as a calendar row", card?.calendar_doc === followThroughDocIdForJob("job_probe"));
+  const sends = (card?.items ?? []).filter((i) => i.text.startsWith("Send the report"));
+  check("the step the model kept is not duplicated", sends.length === 1, JSON.stringify(sends.map((s) => s.text)));
+  check("the lent date is the stated one, never demoted", !!sends[0] && sends[0]!.date === "2026-12-20" && !sends[0]!.inferred_date);
+
+  // Second probe from 17504: a proposal of only the first dated step.
+  const card2 = composeFollowThrough(PROBE, [
+    { text: "Send the report by December 20, 2026", kind: "do", date: "2026-12-20" },
+  ], { jobId: "job_probe2", generatedAt: GENERATED });
+  const dates2 = (card2?.items ?? []).filter((i) => i.date).map((i) => i.date);
+  check("a one-step proposal does not drop the other stated date", dates2.includes("2027-01-05"), JSON.stringify(dates2));
+
+  // The cap still holds with the merge in play — and dated items outrank
+  // undated model steps when the ceiling bites.
+  const fiveDates = Array.from({ length: 5 }, (_, i) => `Send item ${i + 1} by 2027-02-0${i + 1}.`).join("\n");
+  const sevenSteps = Array.from({ length: 7 }, (_, i) => ({ text: `Step number ${i + 1} of the plan`, kind: "do" as const }));
+  const card3 = composeFollowThrough(fiveDates, sevenSteps, { generatedAt: GENERATED });
+  check("the merged card still caps at the brief's ceiling", (card3?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String(card3?.items?.length));
+  check("under the cap the dated items come first", (card3?.items ?? []).filter((i) => i.date).length === 5, String((card3?.items ?? []).filter((i) => i.date).length));
 }
 
 console.log("the .ics is calendarDates' own packer, chip-by-chip:");

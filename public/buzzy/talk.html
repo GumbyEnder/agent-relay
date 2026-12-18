@@ -7397,6 +7397,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (res && res.job && res.job.follow_through) {
           renderFollowThroughCard(res.job.follow_through,
             res.job.title || (chatState.jobContext && chatState.jobContext.title) || "");
+        } else if (res && res.job && res.job.follow_through === null) {
+          // CR-85 (reviewer HOLD 17504 §2): this approve derived nothing —
+          // the server removed the persisted card and says so with an
+          // explicit null. A card from an earlier approve must not survive
+          // it on screen, on reload or in the prompt block. Absence of the
+          // key is NOT the signal (a non-approve PATCH leaves it absent).
+          clearFollowThroughCard();
         }
         if (!draftBodyEl() || draftBodyEl().value !== text) return;
         chatState.approvedText = text;

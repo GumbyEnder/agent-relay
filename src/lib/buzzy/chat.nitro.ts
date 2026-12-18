@@ -4509,6 +4509,11 @@ export default defineEventHandler(async (event) => {
     let executionInfo: { projectId: string; created: boolean } | null = null;
     // CR-85: set when the approve tap derived a follow-through card for this job.
     let followThroughOut: FollowThrough | null = null;
+    // CR-85 (reviewer HOLD 17504 §2): set when this PATCH removed the
+    // persisted card — an approve that derives nothing, or a revocation. The
+    // reply then carries an explicit follow_through: null so the page clears
+    // any card still on screen.
+    let followThroughCleared = false;
     const sql = await getSql();
     // A stale approval (the text approved is no longer the current version) is refused
     // BEFORE anything is written: the job must not take an approval its document refuses.
@@ -4638,10 +4643,41 @@ export default defineEventHandler(async (event) => {
                 WHERE id = ${id} AND user_id = ${user.id}`;
               followThroughOut = ft;
             }
+            // CR-85 (reviewer HOLD 17504 §2): an approve that derives nothing
+            // must not leave the PREVIOUS card on file — it would stay on
+            // screen, come back on reload and stay in the prompt block.
+            // Remove the key (a separate jsonb write AFTER the approve gate,
+            // never in the dataPatch UPDATE above — reviewer pin 17488) and
+            // let the reply tell the page to clear the card. Fail-safe: a
+            // derivation error above leaves the old card alone rather than
+            // destroying it on a transient fault.
+            if (!followThroughOut) {
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughCleared = true;
+            }
           }
         } catch (fterr) {
           // Follow-through is additive — the approval itself already landed.
           console.error("[buzzy/follow-through] derivation failed:", fterr instanceof Error ? fterr.message : fterr);
+        }
+      }
+      // CR-85 (reviewer HOLD 17504 §2): revoking approval takes the card with
+      // it — the steps were derived for an approved document, and there is no
+      // longer an approved one.
+      if (body.approved === false) {
+        try {
+          await sql`
+            UPDATE buzzy_jobs
+            SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                updated_at = now()
+            WHERE id = ${id} AND user_id = ${user.id}`;
+          followThroughCleared = true;
+        } catch (fterr) {
+          console.error("[buzzy/follow-through] revoke clear failed:", fterr instanceof Error ? fterr.message : fterr);
         }
       }
     }
@@ -4737,8 +4773,15 @@ export default defineEventHandler(async (event) => {
         title: rows[0].title,
         status: rows[0].status,
         // CR-85: the derived card, so the Approve tap paints it without a
-        // second round trip. Absent when the document yielded nothing.
-        ...(followThroughOut ? { follow_through: followThroughOut } : {}),
+        // second round trip. An explicit null (reviewer HOLD 17504 §2) =
+        // this approve derived nothing or approval was revoked — the
+        // persisted key is gone and the page must clear any card still on
+        // screen. Absent when this PATCH was not an approval at all.
+        ...(followThroughOut
+          ? { follow_through: followThroughOut }
+          : followThroughCleared
+            ? { follow_through: null }
+            : {}),
       },
       ...(executionInfo ? { execution: executionInfo } : {}),
       ...(reminderChecks ? { reminderChecks } : {}),

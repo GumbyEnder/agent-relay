@@ -14,6 +14,10 @@
  *   - an invalid kind or an unparseable proposal drops the item, never the
  *     card; a model failure falls back to the deterministic derivation
  *     (stated dates + action lines lifted from the text);
+ *   - a model answer never drops the document's own dated lines: the
+ *     derivation's stated-date items are merged into the gated list
+ *     (reviewer HOLD 17504 §1) — a date the document states is a fact, and
+ *     the model's curation may not delete it;
  *   - a document with neither stated dates nor actionable text yields NO
  *     card — silence is honest.
  *
@@ -258,6 +262,55 @@ export function gateProposedItems(
   return out;
 }
 
+/**
+ * Reviewer HOLD 17504 §1 — merge the derivation's STATED-DATE items into the
+ * gated model list. A dateless (or partial) model answer used to replace the
+ * derivation entirely, and the document's own dates vanished with it.
+ *
+ *   - a dated derivation item whose step the gated list already holds (same
+ *     normalized text, or one containing the other — the same matching
+ *     deriveFollowThrough uses to attach dates) LENDS its date to that item;
+ *     a demoted (inferred) date described the model's rejected proposal, so
+ *     the lent stated date also clears inferred_date — the date now on the
+ *     item is the document's own;
+ *   - a step that already carries a DIFFERENT stated date keeps both lines,
+ *     so every date the document states survives on the card;
+ *   - anything else joins the list verbatim.
+ *
+ * Undated derivation lines stay replaceable — curating the steps is the
+ * model's job; protecting the document's dates is not. Mutates the gated
+ * items' date fields (fresh objects from gateProposedItems); derivation
+ * items are copied before joining.
+ */
+function mergeStatedDateItems(
+  derivedItems: FollowThroughItem[],
+  gated: FollowThroughItem[],
+): FollowThroughItem[] {
+  const out = gated.slice();
+  for (const d of derivedItems) {
+    if (!d.date) continue; // only stated-date items are protected
+    const dk = normKey(d.text);
+    if (!dk) continue;
+    if (out.some((g) => normKey(g.text) === dk && g.date === d.date)) continue; // already on the card
+    let matched: FollowThroughItem | null = null;
+    for (const g of out) {
+      const gk = normKey(g.text);
+      if (!gk) continue;
+      if (gk === dk || gk.includes(dk) || dk.includes(gk)) { matched = g; break; }
+    }
+    if (matched && !matched.date) {
+      matched.date = d.date;
+      matched.inferred_date = false;
+      continue;
+    }
+    if (matched && matched.date === d.date) continue; // this step already carries the date
+    // The model dropped this dated line (or holds a different date for it):
+    // the document's own dated line joins the card verbatim.
+    out.push({ ...d });
+  }
+  return out;
+}
+
 // ── Composition ─────────────────────────────────────────────────────────
 
 export interface ComposeContext {
@@ -287,13 +340,24 @@ export function composeFollowThrough(
   const statedDates = stated.ok ? stated.events.map((e) => e.date) : [];
   const gated = gateProposedItems(proposed, statedDates, body);
   const useModel = gated.length > 0;
-  let items = useModel ? gated : derived.items;
+  // HOLD 17504 §1: the model's list must not drop the document's own dated
+  // lines — merge the derivation's stated-date items into the gated list
+  // instead of letting the model answer replace the derivation outright.
+  let items = useModel ? mergeStatedDateItems(derived.items, gated) : derived.items;
 
   // Final order + cap, then number the dated items for the .ics chips.
+  // Dated-first inside each kind, exactly like the derivation's own order:
+  // under the 7-item ceiling a stated date outranks an undated step.
   const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
   items = items
     .slice()
-    .sort((a, b) => rank[a.kind] - rank[b.kind])
+    .sort((a, b) => {
+      if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
+      const ad = a.date ? 0 : 1;
+      const bd = b.date ? 0 : 1;
+      if (ad !== bd) return ad - bd;
+      return 0; // stable: proposal order inside a tie
+    })
     .slice(0, FOLLOW_THROUGH_MAX_ITEMS);
   let n = 0;
   for (const it of items) {
