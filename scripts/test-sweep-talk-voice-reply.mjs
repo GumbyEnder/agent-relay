@@ -16,13 +16,38 @@ function section(a, b) {
   assert.ok(start >= 0 && end > start, a);
   return talk.slice(start, end);
 }
+// A DOM node stub just capable enough for reply-markdown.js: appendChild, a
+// textContent that aggregates its children, and the attributes the renderer sets.
+// Bug 4 shape A paints the reply body as NODES, so the fake thread hands out
+// these as the [data-bz-reply] hosts and the tests assert on their text.
+function fakeNode() {
+  const node = {
+    children: [], _text: "", className: "", href: "",
+    appendChild(child) { this.children.push(child); return child; },
+    setAttribute(name, val) { this["attr:" + name] = val; },
+  };
+  Object.defineProperty(node, "textContent", {
+    get() { return this._text + this.children.map((ch) => (ch && ch.textContent != null ? ch.textContent : "")).join(""); },
+    set(v) { this._text = String(v); this.children = []; },
+  });
+  return node;
+}
 
 async function run(events, spoken = true) {
   let streamSignal, now = 0, requests = 0, starts = 0, fallback = 0, tick = 0;
   const timers = new Map();
   const thread = {
     insertBefore(el) { el.parentNode = this; }, removeChild(el) { el.parentNode = null; },
-    querySelectorAll: () => [],
+    _html: "", _hosts: [],
+    get innerHTML() { return this._html; },
+    // Assigning innerHTML rebuilds the children, so count the reply hosts in the
+    // new markup and hand back that many stubs for querySelectorAll to paint into.
+    set innerHTML(v) {
+      this._html = String(v);
+      const count = (this._html.match(/data-bz-reply/g) || []).length;
+      this._hosts = Array.from({ length: count }, () => fakeNode());
+    },
+    querySelectorAll(sel) { return sel === "[data-bz-reply]" ? this._hosts : []; },
   };
   const error = { classList: { add() {}, remove() {} } };
   const els = { chatInput: { value: "Read it", focus() {} }, chatSend: {}, chatMessages: thread,
@@ -30,7 +55,8 @@ async function run(events, spoken = true) {
   const voice = { replies: spoken, cutTurn: -1, turnSeq: 0, active: 0, nextTime: 0 };
   const c = vm.createContext({
     voice, chatEpoch: 0, chatState: { sessionId: "s", messages: [] }, bzAgent: null, pendingChoice: null,
-    window: {}, document: { getElementById: id => els[id], createElement: () => ({}), querySelector: () => null },
+    window: {}, document: { getElementById: id => els[id], createElement: () => fakeNode(),
+      createTextNode: (t) => { const n = fakeNode(); n._text = String(t); return n; }, querySelector: () => null },
     AbortController, DOMException, ReadableStream, TextDecoder, atob, crypto: { randomUUID: () => "fixture" },
     Date: class extends Date { static now() { return now; } }, performance: { now: () => now },
     setTimeout(fn, ms) { timers.set(++tick, { fn, at: now + ms }); return tick; },
@@ -68,12 +94,17 @@ async function run(events, spoken = true) {
     section("    function longTurnClock(", "    function draftBodyEl("),
     section("    var pendingExecute = false;", "    // ── Plan handed over from Orchestrate"),
   ].join("\n"), c);
+  // The real renderer, so the hosts are painted exactly the way production paints them.
+  vm.runInContext(readFileSync("public/buzzy/reply-markdown.js", "utf8"), c);
   await c.sendChatMessage();
   assert.equal(requests, 1);
   assert.equal(timers.size, 0, "timer survives stream cleanup");
   c.renderChatMessages(); // another repaint after the SSE reader and status line finish
-  return { starts, fallback, aborted: streamSignal.aborted, html: thread.innerHTML, announcement: els.chatAnnouncement.textContent,
-    error: error.textContent, messages: c.chatState.messages };
+  return { starts, fallback, aborted: streamSignal.aborted, html: thread.innerHTML,
+    // What the reply hosts actually show — the reply text is painted as nodes, so
+    // it is no longer part of the innerHTML string it used to live in.
+    paintedText: thread._hosts.map((h) => h.textContent).join("\n"),
+    announcement: els.chatAnnouncement.textContent, error: error.textContent, messages: c.chatState.messages };
 }
 
 test("a long active read ends once, with its entire reply", async () => {
@@ -81,7 +112,7 @@ test("a long active read ends once, with its entire reply", async () => {
   assert.equal(r.error, undefined);
   assert.equal(r.starts, 2);
   assert.equal(r.announcement, reply);
-  assert.ok(r.html.includes(reply) && !r.html.includes(notice));
+  assert.ok(r.paintedText.includes(reply) && !r.html.includes(notice));
 });
 
 for (const partial of [false, true]) test("incomplete read, audio started: " + partial, async () => {
@@ -89,7 +120,7 @@ for (const partial of [false, true]) test("incomplete read, audio started: " + p
   assert.equal(r.messages.at(-1).content, reply);
   assert.equal(r.announcement, notice + "\n" + reply);
   assert.equal(r.html.split(notice).length - 1, 1);
-  assert.ok(r.html.includes(reply));
+  assert.ok(r.paintedText.includes(reply));
   assert.equal(r.starts, Number(partial));
   assert.equal(r.fallback, 0);
 });
