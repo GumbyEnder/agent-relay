@@ -44,7 +44,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -2138,6 +2138,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !wantsVideo &&
     !scheduleJobAsk &&
     writtenAsk
+  ) {
+    requestedDraft = true;
+  }
+  // QA bug 1 (room 16851 item 1; hermetic replay: scripts/test-bug1-review-replay.mjs):
+  // the C-04 block above arms ONLY on a written-message ask (reminder/notice/
+  // letter/email nouns), so a go turn that DELIVERS the complaint journey's own
+  // output — "label the facts, the options and the timeline separately" — left
+  // the gate closed and shipped an unreviewed Case Summary (the replay
+  // reproduced a fabricated "December 16" date with review:null; the date
+  // detection itself probed clean — the gate never ran). A delivery ask IS a
+  // delivery turn: arm on the owner's own words, the way C-04 does. Interview
+  // answers are narration ("the customer wrote", "nobody has replied") and
+  // never match, and goHow === "fresh" keeps this to the FIRST delivery turn —
+  // an existing draft is never re-armed here (defect-1 ruling, room
+  // 16005/16043). Non-fresh go turns already arm above.
+  if (
+    step.kind === "go" &&
+    !requestedDraft &&
+    goHow === "fresh" &&
+    complaintJob &&
+    !wants3d &&
+    !wantsVideo &&
+    asksForComplaintDeliverable(message)
   ) {
     requestedDraft = true;
   }
