@@ -362,6 +362,17 @@
       .talk-field { padding-left: 0.85rem; border-radius: 18px; }
       .composer-card .talk-field #chatInput { font-size: 16px; }
     }
+    /* 360px phones: the placeholder clipped mid-word at the bar's right edge
+       ("What would you like to mak" — owner QA, 2026-12-16, board-360-after-move.png).
+       Reclaim the bar's padding and gaps, and draw the placeholder a touch smaller
+       so the full sentence fits with room for a wider system font. */
+    @media (max-width: 400px) {
+      .talk-bar { padding: 0.3rem; gap: 0.3rem; }
+      .talk-field { padding-inline: 0.3rem; }
+      .talk-extras { gap: 4px; padding-right: 2px; }
+      .talk-extras .privacy-btn { padding: 0 0.55rem; }
+      #chatInput::placeholder { font-size: 0.85em; }
+    }
     /* Once the box is more than one line, the pill's half-circle ends would cut into the
        words; the bar and the box keep the corners they had as one line and become
        rounded rectangles (the JS below sets .is-grown). */

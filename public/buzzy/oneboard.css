@@ -323,8 +323,10 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
 }
 @media (max-width: 400px) {
-  #obBoard .wb-dock .talk-bar { padding: .2rem; gap: .25rem; }
-  #obBoard .wb-dock .talk-field { padding-inline: .35rem; gap: .2rem; }
+  /* Keep the whole placeholder visible at 360: tighter bar chrome than the
+     640px rule above, plus the smaller ::placeholder from talk.html. */
+  #obBoard .wb-dock .talk-bar { padding: .15rem; gap: .2rem; }
+  #obBoard .wb-dock .talk-field { padding-inline: .25rem; gap: .2rem; }
   #obBoard .wb-dock .talk-send { min-width: 2.5rem; }
 }
 

@@ -18,7 +18,7 @@ const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is o
 const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
 const controls = ["#paperToggle", "#privacyBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
-const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [320, false], [320, true]];
+const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [360, false], [360, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
 async function run(base) {
@@ -98,6 +98,34 @@ async function run(base) {
     console.log(base ? "Before" : "After", width, agents ? "agents" : "", JSON.stringify(metrics));
     if (base) continue;
     assert.ok(metrics.input >= metrics.header * 0.4 && metrics.input >= 100, "room for text at " + width);
+    // The placeholder only shows while the box is empty — and then the send
+    // button is hidden, so the box is at its widest. Measure the fit in that
+    // state: at 360 it used to clip mid-word ("What would you like to mak").
+    // With the agents rail on, agents.css ellipsizes the placeholder instead —
+    // graceful truncation is the design there, a hard clip is not.
+    await input.fill("");
+    await settle();
+    const ph = await page.evaluate(() => {
+      const ta = document.getElementById("chatInput");
+      const tcs = getComputedStyle(ta), pcs = getComputedStyle(ta, "::placeholder");
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = `${pcs.fontStyle} ${pcs.fontWeight} ${pcs.fontSize} ${pcs.fontFamily}`;
+      const r = ta.getBoundingClientRect();
+      return { text: Math.round(ctx.measureText(ta.placeholder).width),
+               usable: Math.round(r.width - parseFloat(tcs.paddingLeft) - parseFloat(tcs.paddingRight)),
+               overflow: pcs.textOverflow, whiteSpace: pcs.whiteSpace };
+    });
+    await input.fill("A message");
+    await settle();
+    if (agents) {
+      // agents.css keeps the placeholder on one line there ("must not wrap into
+      // a second line"); Chromium computes ::placeholder text-overflow as clip,
+      // so the contract to check is the single-line nowrap.
+      assert.ok(ph.text <= ph.usable || ph.whiteSpace === "nowrap",
+        `placeholder graceful at ${width}: ${ph.text}px text in ${ph.usable}px, white-space=${ph.whiteSpace}`);
+    } else {
+      assert.ok(ph.text <= ph.usable, `placeholder fits at ${width}: ${ph.text}px text in ${ph.usable}px`);
+    }
     assert.ok(metrics.visible && metrics.below && metrics.fold && !metrics.overlap && !metrics.spills, "controls at " + width);
     await input.fill("Long message\n".repeat(10));
     await settle();
