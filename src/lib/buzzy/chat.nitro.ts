@@ -164,7 +164,9 @@ import {
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
-import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
+import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
+// CR-76: the follow-through ("Your next steps") derived at the approve tap.
+import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
 import {
@@ -4505,6 +4507,8 @@ export default defineEventHandler(async (event) => {
     if (hasDraft) dataPatch.draft = body.draft;
     if (hasDueDate) dataPatch.due_date = body.dueDate;
     let executionInfo: { projectId: string; created: boolean } | null = null;
+    // CR-76: set when the approve tap derived a follow-through card for this job.
+    let followThroughOut: FollowThrough | null = null;
     const sql = await getSql();
     // A stale approval (the text approved is no longer the current version) is refused
     // BEFORE anything is written: the job must not take an approval its document refuses.
@@ -4573,6 +4577,71 @@ export default defineEventHandler(async (event) => {
         } catch (exerr) {
           // Execution linkage is additive — the approval itself already landed.
           console.error("[buzzy/execution] board creation failed:", exerr instanceof Error ? exerr.message : exerr);
+        }
+      }
+      // CR-76 "Your next steps": derived at the moment of approval, from the
+      // exact text the person approved — the document is the only content
+      // input. The gate is deterministic (a date survives only as stated;
+      // ungrounded wording is labelled, never hidden); a model failure falls
+      // back to the derivation, and a document with neither stated dates nor
+      // actionable text yields no card at all (silence is honest). This is the
+      // SECOND jsonb merge: the dataPatch UPDATE above runs BEFORE the approve
+      // block, so follow_through cannot join it (reviewer pin 17488).
+      if (body.approved === true) {
+        try {
+          let ftSource = typeof body.draft === "string" ? body.draft : null;
+          if (!ftSource) {
+            // The client did not name the text: derive from the version the
+            // acceptance just accepted (its own stored text).
+            const accDoc = await acceptedDocumentForExecution(sql, user.id, id);
+            ftSource = accDoc ? accDoc.content : null;
+          }
+          if (ftSource && ftSource.trim()) {
+            const proposed = await proposeFollowThroughSteps({
+              approvedText: ftSource,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+              callChat: (messages, o) =>
+                chatCompletion(messages, {
+                  // The same light lane as slot extraction (BZ_EXTRACT_MODEL,
+                  // flash-lite default): the card's budget is the approve
+                  // round trip plus one fast call, never a slow one.
+                  model: process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite",
+                  temperature: 0.2,
+                  maxTokens: 600,
+                  timeoutMs: 6000,
+                  retry: false,
+                  ...o,
+                }),
+            });
+            const ft = composeFollowThrough(ftSource, proposed, {
+              jobId: id,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+            });
+            if (ft) {
+              if (ft.calendar_doc) {
+                // The dated steps materialize as ONE small calendar document
+                // on their own row — the job's canonical document and any
+                // calendar-turn row keep their versions, and existing events
+                // are never renumbered (re-approve replaces THIS row's version).
+                const ics = buildFollowThroughIcs(ft, new Date(), ft.source_title, id);
+                await materializeDraft(
+                  sql, user.id, id,
+                  ft.source_title ? `${ft.source_title} — next steps` : "Next steps",
+                  ics,
+                  { docId: ft.calendar_doc, type: "calendar", expert: "calendar", creator: user.id },
+                );
+              }
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ follow_through: ft })}::jsonb,
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughOut = ft;
+            }
+          }
+        } catch (fterr) {
+          // Follow-through is additive — the approval itself already landed.
+          console.error("[buzzy/follow-through] derivation failed:", fterr instanceof Error ? fterr.message : fterr);
         }
       }
     }
@@ -4663,7 +4732,14 @@ export default defineEventHandler(async (event) => {
       }
     }
     return {
-      job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
+      job: {
+        id: rows[0].id,
+        title: rows[0].title,
+        status: rows[0].status,
+        // CR-76: the derived card, so the Approve tap paints it without a
+        // second round trip. Absent when the document yielded nothing.
+        ...(followThroughOut ? { follow_through: followThroughOut } : {}),
+      },
       ...(executionInfo ? { execution: executionInfo } : {}),
       ...(reminderChecks ? { reminderChecks } : {}),
       ...(proposalChecks ? { proposalChecks } : {}),
