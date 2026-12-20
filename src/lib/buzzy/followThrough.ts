@@ -113,6 +113,34 @@ function normKey(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Order the card do → expect → watch (dated-first inside each kind), then
+ * apply the ceiling RESERVING ROOM FOR STATED-DATE ITEMS: every dated item
+ * keeps a slot and undated steps are dropped first — across kinds — so a date
+ * the document states never loses its slot to an undated step (reviewer
+ * HOLD 17504 §1). The ceiling stays FOLLOW_THROUGH_MAX_ITEMS; if the stated
+ * dates alone exceed it, the highest-ranked ones survive.
+ *
+ * Shared by the derivation (so the deterministic fallback keeps stated dates)
+ * and the final compose (so the merged card does too).
+ */
+function orderAndCap(items: FollowThroughItem[]): FollowThroughItem[] {
+  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
+  const byOrder = (a: FollowThroughItem, b: FollowThroughItem): number => {
+    if (a.kind !== b.kind) return rank[a.kind] - rank[b.kind];
+    const ad = a.date ? 0 : 1;
+    const bd = b.date ? 0 : 1;
+    return ad - bd; // stable: input order inside a tie
+  };
+  const sorted = items.slice().sort(byOrder);
+  const dated = sorted.filter((it) => it.date !== null);
+  const undated = sorted.filter((it) => it.date === null);
+  const keepDated = dated.slice(0, FOLLOW_THROUGH_MAX_ITEMS);
+  const room = FOLLOW_THROUGH_MAX_ITEMS - keepDated.length;
+  const keepUndated = room > 0 ? undated.slice(0, room) : [];
+  return [...keepDated, ...keepUndated].sort(byOrder);
+}
+
 export interface DerivedFollowThrough {
   items: FollowThroughItem[];
   /** False when the text holds neither stated dates nor action lines — the
@@ -172,16 +200,10 @@ export function deriveFollowThrough(text: string): DerivedFollowThrough {
     push(bare, "do", date);
   }
 
-  // Order: do → expect → watch, dated items first inside each kind; cap 7.
-  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
-  items.sort((a, b) => {
-    if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
-    const ad = a.date ? 0 : 1;
-    const bd = b.date ? 0 : 1;
-    if (ad !== bd) return ad - bd;
-    return 0; // stable: document order inside a tie
-  });
-  const capped = items.slice(0, FOLLOW_THROUGH_MAX_ITEMS);
+  // Order: do → expect → watch, dated items first inside each kind; cap 7 —
+  // but with stated dates reserved a slot before the cap bites (HOLD 17504
+  // §1), so the deterministic fallback keeps every date the document states.
+  const capped = orderAndCap(items);
   return { items: capped, actionable: capped.length > 0 };
 }
 
@@ -255,11 +277,11 @@ export function gateProposedItems(
       inferred: !groundedIn(t, docText),
       ics_event: null,
     });
-    if (out.length >= FOLLOW_THROUGH_MAX_ITEMS) break;
   }
-  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
-  out.sort((a, b) => rank[a.kind] - rank[b.kind]);
-  return out;
+  // Reserve room for stated dates before the ceiling bites (HOLD 17504 §1):
+  // a dated proposal keeps its slot, undated ones are dropped first, across
+  // kinds. Same rule the derivation and the final compose use.
+  return orderAndCap(out);
 }
 
 /**
@@ -346,19 +368,10 @@ export function composeFollowThrough(
   let items = useModel ? mergeStatedDateItems(derived.items, gated) : derived.items;
 
   // Final order + cap, then number the dated items for the .ics chips.
-  // Dated-first inside each kind, exactly like the derivation's own order:
-  // under the 7-item ceiling a stated date outranks an undated step.
-  const rank: Record<FollowThroughKind, number> = { do: 0, expect: 1, watch: 2 };
-  items = items
-    .slice()
-    .sort((a, b) => {
-      if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
-      const ad = a.date ? 0 : 1;
-      const bd = b.date ? 0 : 1;
-      if (ad !== bd) return ad - bd;
-      return 0; // stable: proposal order inside a tie
-    })
-    .slice(0, FOLLOW_THROUGH_MAX_ITEMS);
+  // orderAndCap keeps the do → expect → watch order with dated-first inside
+  // each kind, and reserves room for stated dates before the 7-item ceiling
+  // drops anything: undated steps go first, across kinds (HOLD 17504 §1).
+  items = orderAndCap(items);
   let n = 0;
   for (const it of items) {
     it.ics_event = it.date ? ++n : null;

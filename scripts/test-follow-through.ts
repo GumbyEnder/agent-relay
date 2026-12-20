@@ -205,6 +205,74 @@ console.log("HOLD 17504 §1 — the model's list never drops a stated date:");
   check("under the cap the dated items come first", (card3?.items ?? []).filter((i) => i.date).length === 5, String((card3?.items ?? []).filter((i) => i.date).length));
 }
 
+console.log("HOLD 17504 §1 — a stated date reserves room before the cap drops it:");
+{
+  // The reviewer's probe (room 17684): seven undated "do" lines fill the
+  // ceiling and one prose date used to be sliced away before the merge ever
+  // saw it. Every date the document states stays on the card, with its chip,
+  // while the 7 cap and the do/expect/watch order hold.
+  const PROBE2 = [
+    "Send the draft to the team.",
+    "Call the vendor about the quote.",
+    "Book the room for the workshop.",
+    "Pay the invoice.",
+    "Sign the contract.",
+    "Review the budget.",
+    "Confirm the schedule.",
+    "The launch is on January 5, 2027.",
+  ].join("\n");
+  const stated2 = extractStatedDates(PROBE2);
+  const statedSet2 = stated2.ok ? stated2.events.map((e) => e.date) : [];
+  check("the probe document states exactly one date", statedSet2.length === 1 && statedSet2[0] === "2027-01-05", JSON.stringify(statedSet2));
+
+  // (a) model null — the deterministic fallback keeps the stated date.
+  const fb = composeFollowThrough(PROBE2, null, { jobId: "job_p2a", generatedAt: GENERATED });
+  const fbDates = (fb?.items ?? []).filter((i) => i.date).map((i) => i.date);
+  check("model null: the stated date survives the seven undated steps", fbDates.includes("2027-01-05"), JSON.stringify(fbDates));
+  check("model null: the card still caps at seven", (fb?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String(fb?.items?.length));
+  check("model null: do steps still come before the dated expectation", (fb?.items ?? []).map((i) => i.kind).join(",") === "do,do,do,do,do,do,expect", (fb?.items ?? []).map((i) => i.kind).join(","));
+  const fbLaunch = (fb?.items ?? []).find((i) => i.date === "2027-01-05");
+  check("model null: the stated date keeps its .ics chip", !!fbLaunch && fbLaunch.ics_event !== null, String(fbLaunch?.ics_event));
+  check("model null: the dated line materializes the calendar row", fb?.calendar_doc === followThroughDocIdForJob("job_p2a"));
+
+  // (b) a model list of the same seven undated steps — the merge must put
+  // the stated date on the card instead of the model answer replacing it.
+  const modelList = [
+    { text: "Send the draft to the team.", kind: "do" as const },
+    { text: "Call the vendor about the quote.", kind: "do" as const },
+    { text: "Book the room for the workshop.", kind: "do" as const },
+    { text: "Pay the invoice.", kind: "do" as const },
+    { text: "Sign the contract.", kind: "do" as const },
+    { text: "Review the budget.", kind: "do" as const },
+    { text: "Confirm the schedule.", kind: "do" as const },
+  ];
+  const md = composeFollowThrough(PROBE2, modelList, { jobId: "job_p2b", generatedAt: GENERATED });
+  const mdDates = (md?.items ?? []).filter((i) => i.date).map((i) => i.date);
+  check("model list: the stated date survives the seven undated steps", mdDates.includes("2027-01-05"), JSON.stringify(mdDates));
+  check("model list: the card still caps at seven", (md?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String(md?.items?.length));
+  const mdLaunch = (md?.items ?? []).find((i) => i.date === "2027-01-05");
+  check("model list: the stated date keeps its .ics chip", !!mdLaunch && mdLaunch.ics_event !== null, String(mdLaunch?.ics_event));
+  check("model list: the dated expectation is not duplicated", (md?.items ?? []).filter((i) => i.text.startsWith("The launch")).length === 1);
+  check("model list: do steps still come before the dated expectation", (md?.items ?? []).map((i) => i.kind).join(",") === "do,do,do,do,do,do,expect", (md?.items ?? []).map((i) => i.kind).join(","));
+
+  // (c) the reviewer's third probe: six undated steps in the document, and a
+  // model list of seven undated steps (one of them invented). The date holds.
+  const PROBE3 = [
+    "Send the draft to the team.",
+    "Call the vendor about the quote.",
+    "Book the room for the workshop.",
+    "Pay the invoice.",
+    "Sign the contract.",
+    "Review the budget.",
+    "The launch is on January 5, 2027.",
+  ].join("\n");
+  const model3 = [...modelList.slice(0, 6), { text: "Check the venue", kind: "do" as const }];
+  const c3 = composeFollowThrough(PROBE3, model3, { jobId: "job_p2c", generatedAt: GENERATED });
+  const c3Dates = (c3?.items ?? []).filter((i) => i.date).map((i) => i.date);
+  check("six undated steps plus a full model list: the stated date survives", c3Dates.includes("2027-01-05"), JSON.stringify(c3Dates));
+  check("six undated steps: the card still caps at seven", (c3?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String(c3?.items?.length));
+}
+
 console.log("the .ics is calendarDates' own packer, chip-by-chip:");
 {
   const ft = composeFollowThrough(DOC, null, { jobId: "job_x", title: "Handover", generatedAt: GENERATED });
