@@ -166,6 +166,18 @@ jobs:
       - name: Probe — board cards never stack on each other (Bug 5)
         run: node scripts/test-board-card-stacking.mjs
 
+      # Bug B (buzzygrok's brief, room 17689/17710, Dec 2026): the header rebuild moves
+      # video-book's own Places nav out of <header> into the .bz-toolbar strip, so the
+      # page's `header nav a` rules stopped matching and the relocated links fell back
+      # to browser default — blue and underlined. nav.js style() now styles
+      # .bz-toolbar nav a exactly the way it styles #bzNav. This probe serves
+      # public/ itself (with the same serve-time chrome injection pages.nitro.ts does)
+      # and asserts computed color/text-decoration on all three links at 1280 and 390,
+      # plus the relocated-nav structure. Same rule as #410 and #684: a probe wired to
+      # nothing only fails when a person runs it.
+      - name: Probe — relocated toolbar nav links stay styled (Bug B)
+        run: node scripts/test-toolbar-nav-links.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA
