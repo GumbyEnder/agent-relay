@@ -91,7 +91,8 @@ console.log("actions without dates still make a card (undated, no chip):");
 
 console.log("the gate: a date survives only as stated:");
 {
-  const stated = ["2026-12-20", "2026-12-22", "2026-12-24"];
+  const gateStated = extractStatedDates(DOC);
+  const stated = gateStated.ok ? gateStated.events : [];
   const kept = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-20" }], stated, DOC);
   check("a stated date is kept", kept.length === 1 && kept[0]!.date === "2026-12-20" && !kept[0]!.inferred_date);
   const demoted = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-25" }], stated, DOC);
@@ -106,7 +107,7 @@ console.log("the gate: a date survives only as stated:");
 
 console.log("the gate: wording the document cannot ground is labelled:");
 {
-  const stated = ["2026-12-20"];
+  const stated = [{ date: "2026-12-20", source: "Send the report by 2026-12-20." }];
   const grounded = gateProposedItems([{ text: "Send the report by 2026-12-20", kind: "do" }], stated, DOC);
   check("grounded wording is not labelled", grounded.length === 1 && !grounded[0]!.inferred);
   const ungrounded = gateProposedItems([{ text: "Launch the rocket to mars", kind: "do" }], stated, DOC);
@@ -115,7 +116,7 @@ console.log("the gate: wording the document cannot ground is labelled:");
 
 console.log("the gate: cap and order:");
 {
-  const stated: string[] = [];
+  const stated: Array<{ date: string; source?: string }> = [];
   const many = Array.from({ length: 12 }, (_, i) => ({ text: `Step number ${i + 1} of the plan`, kind: "do" }));
   const gated = gateProposedItems(many, stated, DOC + "\n" + many.map((m) => m.text).join("\n"));
   check("the gate caps at the brief's ceiling", gated.length === FOLLOW_THROUGH_MAX_ITEMS, `got ${gated.length}`);
@@ -270,7 +271,76 @@ console.log("HOLD 17504 §1 — a stated date reserves room before the cap drops
   const c3 = composeFollowThrough(PROBE3, model3, { jobId: "job_p2c", generatedAt: GENERATED });
   const c3Dates = (c3?.items ?? []).filter((i) => i.date).map((i) => i.date);
   check("six undated steps plus a full model list: the stated date survives", c3Dates.includes("2027-01-05"), JSON.stringify(c3Dates));
-  check("six undated steps: the card still caps at seven", (c3?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String(c3?.items?.length));
+  check("six undated steps: the card still caps at seven", (c3?.items ?? []).length === FOLLOW_THROUGH_MAX_ITEMS, String((c3?.items ?? []).length));
+}
+
+// QA live run on c7e9febd (room 17850): approving a complaint draft returned
+// and persisted a card that listed past timeline facts and a current-date
+// line as next steps, and dated "Send the draft response to the customer" by
+// the current-date line even though the document sets no send deadline.
+const QA_DOC = [
+  "# Complaint response — printer delivery",
+  "",
+  "Timeline",
+  "December 2, 2026: The printer was delivered in a broken state with an open box.",
+  "The printer was delivered on December 2, 2026.",
+  "December 21, 2026: Current date; draft response prepared.",
+  "Facts",
+  "The customer purchased a printer on December 2, 2026.",
+  "Next step",
+  "Send the draft response to the customer.",
+  "Confirm the replacement delivery date with the supplier.",
+].join("\n");
+
+console.log("QA 17850 — the derivation lifts future steps, never record:");
+{
+  const d = deriveFollowThrough(QA_DOC);
+  check("the document is actionable (it holds future steps)", d.actionable);
+  check("exactly the two future actions are lifted", d.items.length === 2, JSON.stringify(d.items.map((i) => i.text)));
+  check("no past event is lifted as a step", d.items.every((i) => !/delivered|purchased|broken|open box/i.test(i.text)), JSON.stringify(d.items.map((i) => i.text)));
+  check("the current-date narration is not lifted", d.items.every((i) => !/current date|draft response prepared/i.test(i.text)), JSON.stringify(d.items.map((i) => i.text)));
+  check("no item carries a past or current-date date", d.items.every((i) => i.date !== "2026-12-02" && i.date !== "2026-12-21"), JSON.stringify(d.items.map((i) => i.date)));
+  const send = d.items.find((i) => i.text.startsWith("Send the draft response"));
+  check("the customer step is lifted undated — the document sets no send deadline", !!send && send.kind === "do" && send.date === null, send ? `${send.text} / ${String(send.date)}` : "missing");
+  const confirm = d.items.find((i) => i.text.startsWith("Confirm the replacement"));
+  check("the second future action is lifted undated", !!confirm && confirm.kind === "do" && confirm.date === null, confirm ? confirm.text : "missing");
+
+  // The card as persisted: the fallback derivation keeps the same promise.
+  const fb = composeFollowThrough(QA_DOC, null, { jobId: "job_qa", generatedAt: GENERATED });
+  check("the fallback card holds only future steps", !!fb && fb.items.length === 2 && fb.items.every((i) => i.date === null));
+  check("an undated card materializes no calendar row", fb?.calendar_doc === null);
+}
+
+console.log("QA 17850 — a date attaches only when the document ties it to the step:");
+{
+  const qaStated = extractStatedDates(QA_DOC);
+  const qaEvents = qaStated.ok ? qaStated.events : [];
+  // The exact QA failure: the model dates the customer step by the
+  // current-date line's 2026-12-21 — stated, but never tied to sending.
+  const tied = gateProposedItems(
+    [{ text: "Send the draft response to the customer", kind: "do", date: "2026-12-21" }],
+    qaEvents, QA_DOC,
+  );
+  check("a stated date on an unrelated line does not attach to the step", tied.length === 1 && tied[0]!.date === null && tied[0]!.inferred_date, JSON.stringify(tied[0]));
+  const docStated = extractStatedDates(DOC);
+  const docEvents = docStated.ok ? docStated.events : [];
+  const own = gateProposedItems(
+    [{ text: "Send the report", kind: "do", date: "2026-12-20" }],
+    docEvents, DOC,
+  );
+  check("a date on the step's own line is kept", own.length === 1 && own[0]!.date === "2026-12-20" && !own[0]!.inferred_date, JSON.stringify(own[0]));
+  const rephrased = gateProposedItems(
+    [{ text: "Deliver the replacement unit", kind: "do", date: "2026-12-20" }],
+    docEvents, DOC,
+  );
+  check("a date stated for a different step is demoted", rephrased.length === 1 && rephrased[0]!.date === null && rephrased[0]!.inferred_date, JSON.stringify(rephrased[0]));
+  // End to end: even a model that tries to borrow the current date cannot
+  // put it on the persisted card.
+  const card = composeFollowThrough(QA_DOC, [
+    { text: "Send the draft response to the customer", kind: "do", date: "2026-12-21" },
+    { text: "Confirm the replacement delivery date with the supplier", kind: "do", date: "2026-12-02" },
+  ], { jobId: "job_qa2", generatedAt: GENERATED });
+  check("the composed card carries no date at all", !!card && card.items.every((i) => i.date === null && i.inferred_date), JSON.stringify(card?.items.map((i) => [i.text, i.date, i.inferred_date])));
 }
 
 console.log("the .ics is calendarDates' own packer, chip-by-chip:");

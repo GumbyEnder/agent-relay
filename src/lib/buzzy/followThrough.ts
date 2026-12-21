@@ -6,9 +6,16 @@
  * call proposes the steps; a deterministic server-side gate validates every
  * field before anything is rendered or persisted:
  *
- *   - a date is kept ONLY when the document states that exact date
- *     (membership in extractStatedDates' output — the same discipline as
- *     planDates: the model never sets a fact-date);
+ *   - a date is kept ONLY when the document states that exact date AND ties
+ *     it to that step — the stated line carrying the date must ground the
+ *     step's own words (membership alone is not a tie: QA live run, room
+ *     17850 — "Send the draft response to the customer" was dated "by
+ *     2026-12-21" by an unrelated current-date line the document never tied
+ *     to sending);
+ *   - a dated line becomes a step only when it reads as future or action: a
+ *     past event ("The printer was delivered...") or a drafting-day note
+ *     ("Current date; draft response prepared") is record, never lifted
+ *     (QA live run, room 17850 — both were listed as next steps);
  *   - wording the document cannot ground is labelled "(inferred)", never
  *     silently presented as the owner's own;
  *   - an invalid kind or an unparseable proposal drops the item, never the
@@ -114,6 +121,39 @@ function normKey(s: string): string {
 }
 
 /**
+ * QA live run (room 17850, CR-85 content FAIL): the card listed past events
+ * and document narration as next steps — "December 2, 2026: The printer was
+ * delivered in a broken state...", "December 21, 2026: Current date; draft
+ * response prepared...". A dated line is a step only when it reads as
+ * future or action; a past event or a drafting-day note is record, not a
+ * step. Same closed-list philosophy as ACTION_VERBS: the derivation lifts,
+ * it never interprets — a line it cannot read as future stays off the card
+ * rather than risk presenting the owner's history as a to-do. An imperative
+ * line is never lost by this rule: the action-line pass below lifts it and
+ * re-attaches its date, because that pass keys on the leading verb alone.
+ */
+const PAST_AUX_RE = /\b(?:was|were|had|has been|have been)\b/i;
+const TRAILING_PARTICIPLE_RE = /\b\w+ed\b\s*[.:;]?\s*$/;
+const NARRATION_RE = /\bcurrent\s+(?:date|day)\b|\btoday\b|\btonight\b|\bthis\s+(?:document|draft|reply|response)\b/i;
+const PAST_TENSE_VERBS = [
+  "delivered", "purchased", "received", "ordered", "returned", "bought",
+  "paid", "sent", "arrived", "reported", "opened", "completed", "installed",
+  "failed", "expired", "started", "began", "broken", "issued", "shipped",
+  "dispatched", "refunded", "cancelled", "canceled", "billed", "charged",
+  "invoiced", "contacted", "signed", "collected",
+];
+const PAST_TENSE_RE = new RegExp(`\\b(?:${PAST_TENSE_VERBS.join("|")})\\b`, "i");
+
+function isRecordLine(line: string): boolean {
+  return (
+    PAST_AUX_RE.test(line) ||
+    TRAILING_PARTICIPLE_RE.test(line) ||
+    NARRATION_RE.test(line) ||
+    PAST_TENSE_RE.test(line)
+  );
+}
+
+/**
  * Order the card do → expect → watch (dated-first inside each kind), then
  * apply the ceiling RESERVING ROOM FOR STATED-DATE ITEMS: every dated item
  * keeps a slot and undated steps are dropped first — across kinds — so a date
@@ -152,9 +192,12 @@ export interface DerivedFollowThrough {
  * Lift the next steps out of the approved text without any model:
  *   1. every stated date (extractStatedDates) becomes a dated item — a line
  *      that already reads as an action keeps kind "do", anything else is
- *      something the person EXPECTS;
+ *      something the person EXPECTS — but only when the line reads as future
+ *      or action: a past event or a drafting-day note is record, not a step
+ *      (QA live run, room 17850);
  *   2. checkbox lines and imperative-verb lines become "do" items;
- *   3. stated dates are attached to the item whose line states them.
+ *   3. stated dates are attached to the item whose line states them — and a
+ *      record line's date never attaches to a step.
  * Items are lifted verbatim (the owner's own words), capped and ordered.
  */
 export function deriveFollowThrough(text: string): DerivedFollowThrough {
@@ -175,9 +218,13 @@ export function deriveFollowThrough(text: string): DerivedFollowThrough {
   };
 
   // Stated-date lines first: they are the document's own dated commitments.
+  // A past event or a drafting-day note is record, not a step (room 17850) —
+  // an imperative line is never lost by the skip: the action-line pass below
+  // lifts it and re-attaches its date from the same stated event.
   for (const ev of statedEvents) {
     const line = String(ev.source ?? ev.title ?? "").trim();
     if (!line) continue;
+    if (isRecordLine(line)) continue;
     push(line, startsWithActionVerb(line) ? "do" : "expect", ev.date);
   }
   // Then the action lines that carry no date of their own.
@@ -186,11 +233,15 @@ export function deriveFollowThrough(text: string): DerivedFollowThrough {
     if (!bare) continue;
     const isCheckbox = /^\[[ xX]?\]/.test(line) || CHECKBOX.test(line.replace(LIST_MARKER, ""));
     if (!isCheckbox && !startsWithActionVerb(bare)) continue;
-    // Attach a stated date when this line is (or contains) the stated line.
+    // Attach a stated date when this line is (or contains) the stated line —
+    // a record line's date never attaches: the document does not tie a past
+    // event's date to the step (room 17850).
     let date: string | null = null;
     const key = normKey(bare);
     for (const ev of statedEvents) {
-      const evKey = normKey(String(ev.source ?? ""));
+      const evSource = String(ev.source ?? "");
+      if (isRecordLine(evSource)) continue;
+      const evKey = normKey(evSource);
       if (!evKey) continue;
       if (key === evKey || key.includes(evKey) || evKey.includes(key)) {
         date = ev.date;
@@ -238,18 +289,40 @@ const KINDS: FollowThroughKind[] = ["do", "expect", "watch"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * QA live run (room 17850): "Send the draft response to the customer" was
+ * dated "by 2026-12-21" because the document stated that date SOMEWHERE —
+ * membership is not a tie. A date attaches to a step only when the document
+ * ties it to that step: the stated line carrying the date must ground the
+ * step's own words — the same ≥60% content-word rule the "(inferred)" label
+ * uses. An untied date is demoted exactly like an unstated one: no value, no
+ * chip, labelled "inferred date".
+ */
+function dateTiedToAction(
+  stepText: string,
+  date: string,
+  events: Array<{ date: string; source?: string }>,
+): boolean {
+  return events.some((ev) => ev.date === date && groundedIn(stepText, String(ev.source ?? "")));
+}
+
+/**
  * Validate a model proposal against the document. Returns [] when nothing
  * survives (caller falls back to the derivation — never an empty card).
- * A proposed date is kept ONLY as stated; a date the document does not
- * state is demoted (no value, no chip, labelled "inferred date").
+ * A proposed date is kept ONLY as stated AND tied to the step (room 17850);
+ * a date the document does not state, or states for some other step, is
+ * demoted (no value, no chip, labelled "inferred date").
  */
 export function gateProposedItems(
   proposed: unknown,
-  statedDates: string[],
+  statedEvents: Array<{ date: string; source?: string }>,
   docText: string,
 ): FollowThroughItem[] {
   if (!Array.isArray(proposed)) return [];
-  const stated = new Set(statedDates.filter((d) => typeof d === "string" && DATE_RE.test(d)));
+  const stated = new Set(
+    statedEvents
+      .map((ev) => (ev && typeof ev.date === "string" ? ev.date : ""))
+      .filter((d) => DATE_RE.test(d)),
+  );
   const out: FollowThroughItem[] = [];
   const seen = new Set<string>();
   for (const p of proposed) {
@@ -258,6 +331,12 @@ export function gateProposedItems(
     if (typeof kind !== "string" || !KINDS.includes(kind as FollowThroughKind)) continue;
     const t = cleanStepText(String((p as { text?: unknown }).text ?? ""));
     if (t.length < 3) continue;
+    // QA live run (room 17850): the model may propose the document's history
+    // as a step. A record-shaped proposal is not a step — unless it is
+    // written as the action it is: an imperative line ("Send the report that
+    // was damaged") or an Expect/Watch line ("Expect the unit to be delivered
+    // on January 5") survives; the timeline line itself does not.
+    if (isRecordLine(t) && !startsWithActionVerb(t) && !/^(?:expect|watch)\b/i.test(t)) continue;
     const key = normKey(t);
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -266,7 +345,7 @@ export function gateProposedItems(
     let inferredDate = false;
     if (typeof rawDate === "string" && rawDate.trim()) {
       const d = rawDate.trim();
-      if (DATE_RE.test(d) && stated.has(d)) date = d;
+      if (DATE_RE.test(d) && stated.has(d) && dateTiedToAction(t, d, statedEvents)) date = d;
       else inferredDate = true; // demoted: never a fact, never a chip
     }
     out.push({
@@ -359,8 +438,8 @@ export function composeFollowThrough(
   if (!derived.actionable) return null;
 
   const stated = extractStatedDates(body);
-  const statedDates = stated.ok ? stated.events.map((e) => e.date) : [];
-  const gated = gateProposedItems(proposed, statedDates, body);
+  const statedEvents = stated.ok ? stated.events : [];
+  const gated = gateProposedItems(proposed, statedEvents, body);
   const useModel = gated.length > 0;
   // HOLD 17504 §1: the model's list must not drop the document's own dated
   // lines — merge the derivation's stated-date items into the gated list
@@ -426,8 +505,9 @@ const FOLLOW_THROUGH_SYSTEM = [
   "",
   'Rules:',
   '- "text": lift the step from the document. Never add a fact, a person, a number or a deadline the document does not contain. One line, verb-first.',
+  '- A next step is a FUTURE action. A past event or a note about the document itself (a timeline entry, a current-date line, "draft response prepared") is record, not a step — leave it out even when it carries a date.',
   '- "kind": "do" = something the person does; "expect" = something they wait for; "watch" = a risk. For expect and watch, start "text" with the matching verb ("Expect …", "Watch out for …").',
-  '- "date": include ONLY when the document states that exact date for that step, using one of the stated dates listed below. Never compute, guess or shift a date. Omit "date" otherwise.',
+  '- "date": include ONLY when the document states that exact date ON THE STEP\'S OWN LINE, using one of the stated dates listed below. A date the document states elsewhere is not tied to your step — omit it. Never compute, guess or shift a date. Omit "date" otherwise.',
   "- Order: what the person does first, then what they expect, then what to watch.",
   "- If the document has no actionable steps, reply with an empty array.",
 ].join("\n");

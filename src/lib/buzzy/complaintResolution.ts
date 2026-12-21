@@ -208,6 +208,53 @@ export function datesSourcedCheck(draft: string, ownerText: string): ComplaintCh
   };
 }
 
+// ── CR-85 follow-up (QA live run on c7e9febd, room 17850): the draft never
+// dates itself. ──────────────────────────────────────────────────────────
+// The system prompt tells the model TODAY IS <date> so it can tell a
+// superseded price from the current one; the complaint draft turned that
+// into a timeline entry — "December 21, 2026: Current date; draft response
+// prepared..." — a date the owner never gave. This is the repair layer for
+// exactly that shape (same family as the #200/#201/#202 guards): a line
+// stating TODAY'S date is removed unless the owner supplied that date
+// themselves — the same datesIn comparison Dates traced uses. Narrow on
+// purpose: every OTHER unsourced date stays visible as a Dates traced
+// warning, because a warning the owner can act on beats a guard that
+// rewrites their document.
+const MONTH_NAMES = [
+  "january", "february", "march", "april", "may", "june", "july",
+  "august", "september", "october", "november", "december",
+];
+
+export function stripInventedCurrentDate(
+  text: string,
+  ownerText: string,
+  today: Date,
+): { text: string; stripped: string[] } {
+  const body = String(text ?? "");
+  // The same clock the prompt's TODAY IS block uses (the UTC date), in both
+  // forms datesIn can produce: the ISO one and the normalized named one.
+  const iso = today.toISOString().slice(0, 10);
+  const parts = iso.split("-").map(Number);
+  const named = normalizeNamedDate(`${MONTH_NAMES[(parts[1] ?? 1) - 1]} ${parts[2] ?? 1}`);
+  const ownerDates = new Set(datesIn(ownerText));
+  const kept: string[] = [];
+  const stripped: string[] = [];
+  for (const line of body.split("\n")) {
+    const statesToday = datesIn(line).some((d) => d === iso || d === named);
+    if (statesToday && !ownerDates.has(iso) && !ownerDates.has(named)) {
+      stripped.push(line.trim());
+    } else {
+      kept.push(line);
+    }
+  }
+  if (!stripped.length) return { text: body, stripped };
+  // A strip that empties the document is worse than the line it removed:
+  // leave the text to the Dates traced warning, which stays the backstop.
+  const out = kept.join("\n");
+  if (!out.trim()) return { text: body, stripped: [] };
+  return { text: out, stripped };
+}
+
 // ── C4: the reply never claims it went out, and never admits liability ──
 
 const SENT_CLAIM_RE =
@@ -369,4 +416,4 @@ export function asksForComplaintDeliverable(message: string): boolean {
 
 /** The rule, in the owner's words, for the artifact hint. */
 export const COMPLAINT_RULE =
-  "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability.";
+  "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability. The draft never dates itself: no current-date line, no note about drafting or preparing the reply — its dates are the record's dates.";

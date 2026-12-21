@@ -44,7 +44,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { asksForComplaintDeliverable, complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -6117,6 +6117,40 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         cleanReply = settled.text;
         console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
+    }
+  }
+  // ── CR-85 follow-up (QA live run on c7e9febd, room 17850): the complaint
+  // deliverable never carries a current-date line the owner never gave. The
+  // prompt says TODAY IS <date> so the model can tell a superseded price from
+  // the current one; the complaint reply turned that into a dated timeline
+  // entry — "December 21, 2026: Current date; draft response prepared..." —
+  // and the follow-through card then dated the customer step by it. Same
+  // shape as the #200/#201/#202 guards above: a deterministic repair before
+  // anything is persisted, checked or approved, so the strip, the Dates
+  // traced check, the persisted draft, the exported document and the
+  // follow-through derivation all see the same clean text. Narrow on purpose:
+  // only a line stating TODAY'S date goes, and only when the owner did not
+  // give that date — every other unsourced date stays as a Dates traced
+  // warning the owner can act on. (Not on a calendar turn — see calStaged
+  // above: the stored .ics must stay byte-identical to the packed file.)
+  if (complaintJob && !calStaged) {
+    const complaintOwnerText = [
+      message,
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...Object.values(jobDiscovery),
+    ].join("\n");
+    const complaintToday = new Date();
+    const docSettled = renderedDocText
+      ? stripInventedCurrentDate(renderedDocText, complaintOwnerText, complaintToday)
+      : null;
+    const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintToday);
+    if (docSettled && docSettled.text !== renderedDocText) {
+      renderedDocText = docSettled.text;
+      console.warn("[buzzy/complaint] removed the current-date line(s) the owner never gave:", docSettled.stripped.join(" | "));
+    }
+    if (noteSettled.text !== cleanReply) {
+      cleanReply = noteSettled.text;
+      console.warn("[buzzy/complaint] removed the current-date line(s) the owner never gave from the note:", noteSettled.stripped.join(" | "));
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
