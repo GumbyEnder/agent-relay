@@ -91,7 +91,8 @@ console.log("actions without dates still make a card (undated, no chip):");
 
 console.log("the gate: a date survives only as stated:");
 {
-  const stated = ["2026-12-20", "2026-12-22", "2026-12-24"];
+  const statedRes = extractStatedDates(DOC);
+  const stated = statedRes.ok ? statedRes.events : [];
   const kept = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-20" }], stated, DOC);
   check("a stated date is kept", kept.length === 1 && kept[0]!.date === "2026-12-20" && !kept[0]!.inferred_date);
   const demoted = gateProposedItems([{ text: "Send the report", kind: "do", date: "2026-12-25" }], stated, DOC);
@@ -104,18 +105,102 @@ console.log("the gate: a date survives only as stated:");
   check("an empty text drops the item", noText.length === 0);
 }
 
+// ── QA bug (room 17850, CR-85 FAIL on content): past events and narration
+// lines must not become steps, and a date attaches to an action only when the
+// document ties that date to that action. The live complaint draft carried:
+//   - "December 2, 2026: The printer was delivered in a broken state…" (past)
+//   - "The printer was delivered on December 2, 2026." (past, duplicate)
+//   - "December 21, 2026: Current date; draft response prepared…" (narration)
+//   - "Send the draft response to the customer" dated "by 2026-12-21" — the
+//     date lifted from the current-date line the document never ties to it.
+console.log("the derivation drops past timeline facts and narration lines:");
+{
+  const QA_DOC = [
+    "Case Summary — Customer complaint: printer delivered broken",
+    "",
+    "The facts:",
+    "- December 2, 2026: The printer was delivered in a broken state with an open box.",
+    "- The printer was delivered on December 2, 2026.",
+    "",
+    "Timeline:",
+    "- December 21, 2026: Current date; draft response prepared.",
+    "",
+    "Next steps:",
+    "- Send the draft response to the customer",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const d = deriveFollowThrough(QA_DOC, TODAY);
+  check("the QA document is actionable (the real step survives)", d.actionable);
+  const texts = d.items.map((i) => i.text).join(" | ");
+  check("past timeline facts are not steps", !d.items.some((i) => i.date === "2026-12-02"), texts);
+  check("the current-date narration line is not a step", !d.items.some((i) => /current date/i.test(i.text) && i.date === "2026-12-21"), texts);
+  check("only the send action is lifted", d.items.length === 1 && d.items[0]!.text === "Send the draft response to the customer" && d.items[0]!.date === null, texts);
+  // The narration filter is unconditional (a "Current date" note is never a
+  // step, whatever the clock says); only the PAST filter is today-gated. A
+  // past-dated line with no narration marker proves the split:
+  {
+    const PAST_DOC = "- Delivery expected on 2026-12-02.\n- Send the letter to the customer";
+    const withToday = deriveFollowThrough(PAST_DOC, TODAY);
+    check("with today a past-dated expectation is dropped", !withToday.items.some((i) => i.date === "2026-12-02"), withToday.items.map((i) => i.text).join(" | "));
+    const noToday = deriveFollowThrough(PAST_DOC);
+    check("without today the past filter is inert (opt-in)", noToday.items.some((i) => i.date === "2026-12-02"), noToday.items.map((i) => i.text).join(" | "));
+    check("the narration filter still applies without today (QA doc)", !deriveFollowThrough(QA_DOC).items.some((i) => /current date/i.test(i.text) || /was delivered/i.test(i.text)), deriveFollowThrough(QA_DOC).items.map((i) => i.text).join(" | "));
+  }
+}
+
+console.log("the gate: a stated date is a fact only for the line that states it:");
+{
+  const QA_DOC = [
+    "Timeline:",
+    "- December 21, 2026: Current date; draft response prepared.",
+    "- Pay the invoice by December 23, 2026.",
+  ].join("\n");
+  const statedResult = extractStatedDates(QA_DOC);
+  const events = statedResult.ok ? statedResult.events : [];
+  const looted = gateProposedItems(
+    [{ text: "Send the draft response to the customer", kind: "do", date: "2026-12-21" }],
+    events, QA_DOC,
+  );
+  check("a date stated only by an unrelated line is demoted", looted.length === 1 && looted[0]!.date === null && looted[0]!.inferred_date, JSON.stringify(looted));
+  const tied = gateProposedItems(
+    [{ text: "Pay the invoice", kind: "do", date: events.find((e) => e.date.endsWith("-23"))?.date ?? "" }],
+    events, QA_DOC,
+  );
+  check("a date the document ties to the action is kept", tied.length === 1 && tied[0]!.date !== null && !tied[0]!.inferred_date, JSON.stringify(tied));
+}
+
+console.log("compose: the QA card holds only the real step, undated:");
+{
+  const QA_DOC = [
+    "The facts:",
+    "- December 2, 2026: The printer was delivered in a broken state with an open box.",
+    "- December 21, 2026: Current date; draft response prepared.",
+    "- Send the draft response to the customer",
+  ].join("\n");
+  const card = composeFollowThrough(QA_DOC, [
+    { text: "Send the draft response to the customer", kind: "do", date: "2026-12-21" },
+    { text: "Review the delivery photos", kind: "do" },
+  ], { generatedAt: new Date("2026-12-21T12:00:00Z") });
+  check("the card renders", card !== null);
+  if (card) {
+    const joined = card.items.map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+    check("no past or narration item is on the card", card.items.every((i) => i.date === null || (i.date !== "2026-12-02" && !/current date/i.test(i.text))), joined);
+    check("the looted 2026-12-21 is demoted off the send step", card.items.every((i) => !(i.text.startsWith("Send the draft") && i.date === "2026-12-21")), joined);
+  }
+}
+
 console.log("the gate: wording the document cannot ground is labelled:");
 {
-  const stated = ["2026-12-20"];
-  const grounded = gateProposedItems([{ text: "Send the report by 2026-12-20", kind: "do" }], stated, DOC);
+  const g2 = extractStatedDates(DOC);
+  const grounded = gateProposedItems([{ text: "Send the report by 2026-12-20", kind: "do" }], g2.ok ? g2.events : [], DOC);
   check("grounded wording is not labelled", grounded.length === 1 && !grounded[0]!.inferred);
-  const ungrounded = gateProposedItems([{ text: "Launch the rocket to mars", kind: "do" }], stated, DOC);
+  const ungrounded = gateProposedItems([{ text: "Launch the rocket to mars", kind: "do" }], g2.ok ? g2.events : [], DOC);
   check("ungrounded wording is labelled inferred", ungrounded.length === 1 && ungrounded[0]!.inferred);
 }
 
 console.log("the gate: cap and order:");
 {
-  const stated: string[] = [];
+  const stated: Parameters<typeof gateProposedItems>[1] = [];
   const many = Array.from({ length: 12 }, (_, i) => ({ text: `Step number ${i + 1} of the plan`, kind: "do" }));
   const gated = gateProposedItems(many, stated, DOC + "\n" + many.map((m) => m.text).join("\n"));
   check("the gate caps at the brief's ceiling", gated.length === FOLLOW_THROUGH_MAX_ITEMS, `got ${gated.length}`);
