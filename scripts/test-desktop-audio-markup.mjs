@@ -478,6 +478,14 @@ for (const [name, text, expected] of [
   ["only the first kept line starts the paragraph", 'Intro\n\n<audio></audio>\n    Hello\n    again', 'Intro\n\nHello\n    again'],
   ["a removed indented line passes that on", '<audio></audio>\n    <audio></audio>\n    Hello', 'Hello'],
   ["indented code after a blank line stays code", 'Intro\n\n<audio></audio>\n\n    code', 'Intro\n\n    code'],
+  // Text that would open another block keeps its indentation instead: only
+  // an escape could keep it paragraph text, and a fence would take in the
+  // rest of the reply.
+  ["an indented fence-like line does not open a fence", '<audio></audio>\n    ```\n    x\n\nafter', '    ```\n    x\n\nafter'],
+  ["an indented heading-like line does not become a heading", 'Intro\n\n<audio></audio>\n    # x', 'Intro\n\n    # x'],
+  ["an indented item-like line does not become a list", 'Intro\n\n<audio></audio>\n    - x', 'Intro\n\n    - x'],
+  ["an indented quote-like line does not become a blockquote", 'Intro\n\n<audio></audio>\n    > x', 'Intro\n\n    > x'],
+  ["an indented tag line does not become an HTML block", 'Intro\n\n<audio></audio>\n    <div>', 'Intro\n\n    <div>'],
 ]) test(`eighth review: ${name}`, () => assert.equal(run(text, true), expected));
 
 // The two tag readers against references spelled out here, on random tags

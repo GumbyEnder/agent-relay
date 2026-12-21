@@ -204,6 +204,21 @@ export function stripAttachedAudioMarkup(text: string): string {
     if ((char === "-" || char === "*" || char === "_") && at <= ruleThird) return 1;
     return (char === "-" || char === "=") && at >= ruleRun ? 2 : 0;
   };
+  // Whether the text at `at` would open a block other than a paragraph, were
+  // it not indented as code: a blockquote, a thematic break, a list item, a
+  // fence, an HTML block or a heading.
+  const opensBlock = (at: number) => {
+    if (body[at] === ">" || isRule(at) === 1) return true;
+    itemAt.lastIndex = at;
+    fenceAt.lastIndex = at;
+    htmlAt.lastIndex = at;
+    blockTagAt.lastIndex = at;
+    loneTagAt.lastIndex = at;
+    headingAt.lastIndex = at;
+    const fence = fenceAt.exec(body);
+    return itemAt.test(body) || (fence !== null && !(fence[1][0] === "`" && fence[2].includes("`"))) ||
+      htmlAt.test(body) || blockTagAt.test(body) || loneTagAt.test(body) || headingAt.test(body);
+  };
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     body = line.replace(/\r?\n$/, "");
     pos = 0;
@@ -277,8 +292,12 @@ export function stripAttachedAudioMarkup(text: string): string {
             codeLine = true;
           } else {
             lineText = true;
-            deepLines.push({ paragraph: paragraphStart, prefixEnd: offset + pos, textStart: offset + runEnd,
-              lineEnd: offset + body.length });
+            // Text that would open another block keeps its indentation (so
+            // shows as code) if it comes to start its paragraph.
+            if (!opensBlock(runEnd)) {
+              deepLines.push({ paragraph: paragraphStart, prefixEnd: offset + pos, textStart: offset + runEnd,
+                lineEnd: offset + body.length });
+            }
           }
           break;
         }
@@ -735,7 +754,8 @@ export function stripAttachedAudioMarkup(text: string): string {
   // more past its containers. When everything of its paragraph before it is
   // removed and it keeps text, it starts the paragraph instead, where that
   // much indentation would make it code: then that indentation goes too (its
-  // containers' own indentation stays).
+  // containers' own indentation stays), unless its text would open another
+  // block there (a heading, a fence...), which only an escape could prevent.
   const dropped = new Uint8Array(n);
   const drops: number[] = [];
   if (deepLines.length > 0) {
