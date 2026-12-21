@@ -250,6 +250,106 @@ export function hasComplaintWarning(checks: ComplaintCheck[]): boolean {
   return checks.some((c) => c.verdict === "warning");
 }
 
+/**
+ * Does this message ask for the complaint deliverable itself?
+ *
+ * QA bug 1 (room 16851 item 1): the C-04 gate arms only on a written-message
+ * ask (reminder/notice/letter/email nouns), so a go turn that delivers the
+ * journey's own output — "label the facts, the options and the timeline
+ * separately" — left the deliverable gate closed and shipped an unreviewed
+ * Case Summary (hermetic replay: scripts/test-bug1-review-replay.mjs). The
+ * date detection probed clean; the gate never ran.
+ *
+ * This is the journey's own delivery signal, and it arms the gate so the
+ * complaint checks (and the review banner) run on the turn that delivers.
+ *
+ * Grammar over vocabulary (the deliveryClaims lesson): a production verb must
+ * sit in an ASK position — sentence-initial imperative, after a polite
+ * prefix, or after "I want/need/would like" — so a question ("Can you explain
+ * the options?") or past-tense narration ("the customer wrote on Dec 2")
+ * never matches. Known limitation: an explicit negation ("don't write the
+ * letter yet") still matches the loose branch; a false arm only surfaces
+ * review warnings, which never block, while a missed arm is the QA bug.
+ *
+ * Room 17150 (review HOLD on the first head): three noun/narration shapes
+ * armed the gate and would have saved an interview answer as a Library draft
+ * (the 16249 shape). Narrowed since:
+ *  - branch 3 skips a production verb that directly follows a determiner or
+ *    possessive ("a list of the facts", "the draft letter", "my list of
+ *    choices") — there the word is a noun, not an ask;
+ *  - branch 2 skips a deliverable noun sourced from a third-person pronoun
+ *    ("I want a reply from them") — a wanted outcome, not a request to write
+ *    one; "from you" and material sources ("from the records") still arm;
+ *  - branch 1 skips "write back" ("write back to me when you know") — a
+ *    conversational nudge, not a deliverable production ask.
+ */
+const DELIVERY_PRODUCTION_VERB =
+  String.raw`label|labelling|labeling|summarise|summarize|draft|write|compose|produce|prepare|list|outline|set\s+out|lay\s+out|put\s+together|break\s+down|spell\s+out`;
+const DELIVERY_NOUN =
+  String.raw`case\s+summar(?:y|ies)|summar(?:y|ies)|timeline|facts?|options?|remedies|choices?|reply|letter|document`;
+
+export function asksForComplaintDeliverable(message: string): boolean {
+  const m = String(message || "").toLowerCase();
+  if (!m.trim()) return false;
+
+  // 1. Imperative / polite request: the production verb sits right after the
+  //    (optional) prefix — "label the facts…", "please summarise…",
+  //    "can you write the reply…". A question word or a different verb after
+  //    the prefix does not match. "write back" is the exception: "write back
+  //    to me when you know" is a conversational nudge, not a deliverable
+  //    production ask (room 17150).
+  const imperative = new RegExp(
+    String.raw`^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?<verb>${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const imp = m.match(imperative);
+  if (imp) {
+    const writeBack =
+      imp.groups?.verb === "write" && /^\s*back\b/.test(m.slice(imp[0].length));
+    if (!writeBack) return true;
+  }
+
+  // 2. First-person want + the deliverable, allowing articles/pronouns between
+  //    ("I want a case summary", "I need you to write the reply"). "I want to
+  //    know what the options are" does NOT match: after "to" the next word
+  //    must be a production verb or the deliverable, and "know" is neither.
+  //    A deliverable noun sourced from a third-person pronoun ("I want a
+  //    reply from them by Friday") is a wanted outcome, not a request to
+  //    write one, and does not arm; "from you" and material sources ("a
+  //    timeline from the records") still do (room 17150).
+  const want = new RegExp(
+    String.raw`\bi\s+(?:want|need|would\s+like)\s+(?:(?:to|a|an|the|my|you\s+to)\s+)*(?:(?<verb>${DELIVERY_PRODUCTION_VERB})|(?<noun>${DELIVERY_NOUN}))\b`,
+  );
+  const w = m.match(want);
+  if (w) {
+    const reportedOutcome =
+      w.groups?.noun !== undefined &&
+      /^\s+from\s+(?:them|him|her|it|they)\b/.test(m.slice(w[0].length));
+    if (!reportedOutcome) return true;
+  }
+
+  // 3. A production verb anywhere PLUS the deliverable named in the same
+  //    message ("put together a case summary from what I told you"). The verb
+  //    must be a real production verb — "can you" alone is not one, so
+  //    "can you explain the options?" stays a question. An explicit
+  //    "don't produce" negation is a hold, not an ask, and skips this branch.
+  //    A verb directly after a determiner or possessive is the word used as a
+  //    NOUN ("a list of the facts", "the draft letter they sent", "my list of
+  //    choices") and does not arm — that was the 16249 shape on the first
+  //    head (room 17150). Residual limitation: an adjective between the
+  //    determiner and the noun ("the long list of options") still reads as an
+  //    ask; the false arm only surfaces review warnings, which never block.
+  const negated = new RegExp(
+    String.raw`\b(?:don't|do\s+not|doesn't|didn't|won't|will\s+not)\s+(?:you\s+)?(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const verb = new RegExp(
+    String.raw`(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)(?<!\bmy\s)(?<!\byour\s)(?<!\bhis\s)(?<!\bher\s)(?<!\bits\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bthis\s)(?<!\bthat\s)(?<!\bthese\s)(?<!\bthose\s)(?<!'s\s)\b(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const noun = new RegExp(String.raw`\b(?:${DELIVERY_NOUN})\b`);
+  if (verb.test(m) && noun.test(m) && !negated.test(m)) return true;
+
+  return false;
+}
+
 /** The rule, in the owner's words, for the artifact hint. */
 export const COMPLAINT_RULE =
   "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability.";
