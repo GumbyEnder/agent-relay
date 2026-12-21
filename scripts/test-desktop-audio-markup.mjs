@@ -278,7 +278,7 @@ for (const [name, text, expected] of [
 for (const [name, text, expected] of [
   ["a fence-like line inside a div block is not a fence", '<div>\n```\n<audio src="/x"></audio>\n</div>', '<div>\n```\n</div>'],
   ["backticks inside a div block are text", '<div>\n`<audio src="/x"></audio>`\n</div>', '<div>\n``\n</div>'],
-  ["a lone player tag opens a raw block", '<audio controls>\n```\n<source src="a.mp3">\n</audio>', '```'],
+  ["a lone player tag opens a raw block", '<audio controls>\n```\n<source src="a.mp3">\n</audio>', '\u200b```'],
   ["a lone tag cannot interrupt a paragraph", 'Text\n<audio controls>\n```\n<source src="a.mp3">', 'Text\n```\n<source src="a.mp3">'],
   ["an HTML block ends at a blank line", '<div>\n<audio src="/x"></audio>\n\n```\n<audio controls></audio>\n```', '<div>\n\n```\n<audio controls></audio>\n```'],
   ["a comment line is raw HTML to its end", '<!-- note --> `<audio src="/x"></audio>`', '<!-- note --> ``'],
@@ -472,7 +472,7 @@ for (const [name, text, expected] of [
   ["in a list item it keeps the item's own indentation", '- a\n\n  <audio></audio>\n      Hello', '- a\n\n  Hello'],
   ["in a blockquote", '> <audio></audio>\n>     Hello', '> Hello'],
   ["after a heading", '# Title\n<audio></audio>\n    Hello', '# Title\nHello'],
-  ["after a bare list marker", '- <audio></audio>\n      Hello', '-\n  Hello'],
+  ["after a bare list marker", '- <audio></audio>\n      Hello', '- \u200b\n  Hello'],
   ["indented with tabs", '<audio></audio>\n\t\tHello', 'Hello'],
   ["after kept text of its paragraph it goes on with it", 'Intro\n<audio></audio>\n    Hello', 'Intro\n    Hello'],
   ["only the first kept line starts the paragraph", 'Intro\n\n<audio></audio>\n    Hello\n    again', 'Intro\n\nHello\n    again'],
@@ -481,41 +481,141 @@ for (const [name, text, expected] of [
   // Text that would open another block keeps its indentation instead: only
   // an escape could keep it paragraph text, and a fence would take in the
   // rest of the reply.
-  ["an indented fence-like line does not open a fence", '<audio></audio>\n    ```\n    x\n\nafter', '    ```\n    x\n\nafter'],
-  ["an indented heading-like line does not become a heading", 'Intro\n\n<audio></audio>\n    # x', 'Intro\n\n    # x'],
-  ["an indented item-like line does not become a list", 'Intro\n\n<audio></audio>\n    - x', 'Intro\n\n    - x'],
-  ["an indented quote-like line does not become a blockquote", 'Intro\n\n<audio></audio>\n    > x', 'Intro\n\n    > x'],
-  ["an indented tag line does not become an HTML block", 'Intro\n\n<audio></audio>\n    <div>', 'Intro\n\n    <div>'],
+  ["an indented fence-like line does not open a fence", '<audio></audio>\n    ```\n    x\n\nafter', '\u200b```\n    x\n\nafter'],
+  ["an indented heading-like line does not become a heading", 'Intro\n\n<audio></audio>\n    # x', 'Intro\n\n\u200b# x'],
+  ["an indented item-like line does not become a list", 'Intro\n\n<audio></audio>\n    - x', 'Intro\n\n\u200b- x'],
+  ["an indented quote-like line does not become a blockquote", 'Intro\n\n<audio></audio>\n    > x', 'Intro\n\n\u200b> x'],
+  ["an indented tag line does not become an HTML block", 'Intro\n\n<audio></audio>\n    <div>', 'Intro\n\n\u200b<div>'],
 ]) test(`eighth review: ${name}`, () => assert.equal(run(text, true), expected));
 
 // Ninth review (DeepSeek, round 8): removing markup must not turn paragraph
-// text into another block. A line that only went on with a paragraph is
-// read as it will be left: when its paragraph keeps text before it and the
-// line would now open a block, the two are joined by a space (a line indented
-// four columns or more keeps that indentation instead); when nothing of its
-// paragraph before it is kept, an indented line keeps its indentation only if
-// its text would open a block there.
+// text into another block. A line that only went on with a paragraph, and
+// would now open a block, starts with a zero-width space instead (round 9
+// found that joining it to the line above could complete a tag or a rule
+// there); a line indented four columns or more keeps that indentation after
+// kept text, and loses it where it now starts the paragraph.
 for (const [name, text, expected] of [
-  ["a removed wrapper leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <div><audio src="/x"></audio></div>```\nafter', 'Intro\n\n    ```\nafter'],
-  ["a removed player leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <audio src="/x"></audio>```\nafter', 'Intro\n\n    ```\nafter'],
-  ["a removed player leaves a heading-like line indented", 'Intro\n\n<audio></audio>\n    <audio></audio># x', 'Intro\n\n    # x'],
-  ["after kept text a heading-like line joins it", 'Text\n<audio></audio># x', 'Text # x'],
-  ["after kept text a setext underline joins it", 'Text\n<audio></audio>===', 'Text ==='],
-  ["markup inside a rule-like line", 'Text\n-<audio></audio>--', 'Text ---'],
-  ["markup inside an item-like line", 'Text\n-<audio></audio> x', 'Text - x'],
-  ["markup inside a numbered item-like line", 'Text\n1<audio></audio>. x', 'Text 1. x'],
+  ["a removed wrapper leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <div><audio src="/x"></audio></div>```\nafter', 'Intro\n\n\u200b```\nafter'],
+  ["a removed player leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <audio src="/x"></audio>```\nafter', 'Intro\n\n\u200b```\nafter'],
+  ["a removed player leaves a heading-like line indented", 'Intro\n\n<audio></audio>\n    <audio></audio># x', 'Intro\n\n\u200b# x'],
+  ["after kept text a heading-like line stays text", 'Text\n<audio></audio># x', 'Text\n\u200b# x'],
+  ["after kept text a setext underline stays text", 'Text\n<audio></audio>===', 'Text\n\u200b==='],
+  ["markup inside a rule-like line", 'Text\n-<audio></audio>--', 'Text\n\u200b---'],
+  ["markup inside an item-like line", 'Text\n-<audio></audio> x', 'Text\n\u200b- x'],
+  ["markup inside a numbered item-like line", 'Text\n1<audio></audio>. x', 'Text\n\u200b1. x'],
   ["a 2. cannot interrupt a paragraph, so it stays on its line", 'Text\n2<audio></audio>. x', 'Text\n2. x'],
-  ["a quote-like line in a blockquote", '> Text\n> <audio></audio>> x', '> Text > x'],
-  ["a lazy line", '> Text\n<audio></audio># x', '> Text # x'],
+  ["a quote-like line in a blockquote", '> Text\n> <audio></audio>> x', '> Text\n> \u200b> x'],
+  ["a lazy line", '> Text\n<audio></audio># x', '> Text\n\u200b# x'],
   ["a lazy setext-like line stays (it cannot be an underline)", '> Text\n<audio></audio>===', '> Text\n==='],
-  ["in a list item", '- Text\n  <audio></audio># x', '- Text # x'],
+  ["in a list item", '- Text\n  <audio></audio># x', '- Text\n  \u200b# x'],
   ["an indented line keeps its indentation instead", 'Text\n    <audio></audio># x', 'Text\n    # x'],
-  ["a fence-like line joins and opens nothing", 'Text\n<audio></audio>```\nmore', 'Text ```\nmore'],
-  ["line after line", 'Text\n<audio></audio># a\n<audio></audio># b', 'Text # a # b'],
-  ["over a removed line", '> Text\n> <audio></audio>\n> <audio></audio># x', '> Text # x'],
-  ["an HTML-block-like line", 'Text\n<<audio></audio>div>', 'Text <div>'],
+  ["a fence-like line opens nothing", 'Text\n<audio></audio>```\nmore', 'Text\n\u200b```\nmore'],
+  ["line after line", 'Text\n<audio></audio># a\n<audio></audio># b', 'Text\n\u200b# a\n\u200b# b'],
+  ["over a removed line", '> Text\n> <audio></audio>\n> <audio></audio># x', '> Text\n> \u200b# x'],
+  ["an HTML-block-like line", 'Text\n<<audio></audio>div>', 'Text\n<\u200bdiv>'],
   ["plain text keeps its own line", 'Text\n<audio></audio>Hello', 'Text\nHello'],
 ]) test(`ninth review: ${name}`, () => assert.equal(run(text, true), expected));
+
+// Tenth review (DeepSeek, round 9): what a removal leaves must read as it
+// did beside the player. Joining a line to the one above could finish a tag
+// or a rule there, and the two sides of a removal could meet as a tag, a
+// comment, a code span or a block. A zero-width space (U+200B) keeps them
+// apart where they would; a line that held only removed markup and broke off
+// a paragraph leaves a blank line; an HTML block that lost its opening tag is
+// read again as the Markdown it now is.
+const tenthReview = [
+  ["a tag cut by a player on the next line stays text", '<audio src="/x"\n<audio></audio>>', '<\u200baudio src="/x"\n\u200b>'],
+  ["a tag over a removed line opens no HTML block", '<b\n<audio></audio>>\n```\n<audio src="/y"></audio>\n```', '<\u200bb\n\u200b>\n```\n<audio src="/y"></audio>\n```'],
+  ["a line left as *** stays text", '**\n<audio></audio>***', '**\n\u200b***'],
+  ["a removal cannot finish a player's <", '<<audio></audio>audio src=x>', '<\u200baudio src=x>'],
+  ["a removal cannot finish a player's name", '<au<audio></audio>dio src=x>', '<\u200baudio src=x>'],
+  ["a removal cannot finish a player's attributes", '<audio src="/x" <audio></audio>title=y>', '<\u200baudio src="/x" title=y>'],
+  ["a removal cannot finish a player's end", '<audio src="/x"<audio></audio>>', '<\u200baudio src="/x">'],
+  ["a removal cannot finish a player over a line end", '<audio\n<audio></audio>src="/x">', '<\u200baudio\nsrc="/x">'],
+  ["a removal cannot make an end tag", '</<audio></audio>audio>', '<\u200b/audio>'],
+  ["a rule after a line that went on", 'Text\n_ _\n<audio></audio>___', 'Text\n_ _\n\u200b___'],
+  ["a heading after an empty item that went on", 'Text\n1.\n<audio></audio># x', 'Text\n1.\n\u200b# x'],
+  ["backticks a removal brings together do not merge", '``<audio></audio>` <audio src=y> `', '``\u200b` <audio src=y> `'],
+  ["two code spans stay two", '`x`<audio></audio>`y`', '`x`\u200b`y`'],
+  ["a fence-like start of a paragraph stays text", '<audio></audio>```\nx\n```', '\u200b```\nx\n```'],
+  ["an HTML-block-like start of a paragraph stays text", '<audio></audio><div>\n```\n<audio src=y></audio>\n```', '\u200b<div>\n```\n<audio src=y></audio>\n```'],
+  ["a lone tag that now starts the paragraph stays text", '<audio></audio>\n<b>\n```\n<audio src=y></audio>\n```', '\u200b<b>\n```\n<audio src=y></audio>\n```'],
+  ["lines of an HTML block that lost its opening tag are Markdown", '<audio controls>\n```\n<b>hi</b>\n\n```\n<audio src=y></audio>\n```', '\u200b```\n<b>hi</b>\n\n```\n<audio src=y></audio>\n```'],
+  ["a player that only a browser's bogus comment hid goes with the block", '<div><audio></audio></div>\n</ <audio controls src="/x">', '</'],
+  ["a player after <!1 goes with the block", '<div><audio></audio></div>\n<!1 <audio controls src="/x">>', '<!1 >'],
+  ["an emptied block that broke off a paragraph leaves a blank line", 'Text\n<div><audio></audio></div>\nmore', 'Text\n\nmore'],
+  ["a block's first line left to a paragraph cannot finish a tag", 'Text <audio x\n<div><audio></audio></div> y>', 'Text <\u200baudio x\ny>'],
+  ["a block's first line left to a paragraph is no underline", 'Text\n<div><audio></audio></div>-- ', 'Text\n\u200b-- '],
+  ["an underline under removed text goes", '<audio></audio>\n===', 'Your track is attached below.'],
+  ["a --- underline under removed text goes", 'Intro\n\n<audio></audio>\n---\nmore', 'Intro\n\nmore'],
+  ["an item that held only a player goes with its marker", 'Text\n- <audio></audio>', 'Text'],
+  ["a rule after such an item stays a rule", 'Text\n- <audio></audio>\n---', 'Text\n\n---'],
+  ["an item with more keeps its marker", '- <audio></audio>\n  Hello', '- \u200b\n  Hello'],
+  ["an item with a lazy line keeps its marker", '- <audio></audio>\nfoo', '- \u200b\nfoo'],
+  ["a nested item with more keeps both markers", '- - <audio></audio>\n    x', '- - \u200b\n    x'],
+  ["an item with more after a paragraph is no underline", 'Text\n- <audio></audio>\n    Hello', 'Text\n- \u200b\n    Hello'],
+  ["markers and text that would make a rule", '* * <audio></audio>*', '* * \u200b*'],
+  ["markers alone go", '- - - <audio></audio>', 'Your track is attached below.'],
+  ["an item between items goes", '- A\n- <audio></audio>\n- C', '- A\n- C'],
+  ["an emptied item with more in a quote", '> a\n> - <audio></audio>\n> more', '> a\n> - \u200b\n> more'],
+  ["a quote line that broke off a paragraph leaves a blank line", 'Text\n> <audio></audio>\nfoo', 'Text\n\nfoo'],
+  ["so a lazy === stays text", 'Text\n> <audio></audio>\n===', 'Text\n\n==='],
+  ["so code spans keep their pairs", 'a `\n> <audio></audio>\n> b ` <audio src=y> `', 'a `\n\n> b ` <audio src=y> `'],
+  ["an entity cannot form", '&am<audio></audio>p;', '&am\u200bp;'],
+  ["a comment cannot close", 'Note <!-- a -<audio></audio>-> `x` <audio src=y>', 'Note <\u200b!-- a --> `x`'],
+  ["a processing instruction cannot close", 'Note <? a ?<audio></audio>> b', 'Note <\u200b? a ?> b'],
+  ["CDATA cannot close", 'Note <![CDATA[ a ]<audio></audio>]> b', 'Note <\u200b![CDATA[ a ]]> b'],
+  ["a comment cannot open", '<!<audio></audio>-- x --> <audio src=y>', '<\u200b!-- x -->'],
+  ["a < before a far removal it cannot reach stays plain", 'a <b> and <i x=`y`> then <audio></audio> end', 'a <b> and <i x=`y`> then end'],
+  ["an unclosed comment with no closer formed stays plain", 'x <!-- y <script> <audio src="x"></audio>', 'x <!-- y <script>'],
+];
+for (const [name, text, expected] of tenthReview) {
+  test(`tenth review: ${name}`, () => assert.equal(run(text, true), expected));
+}
+test("tenth review: a second pass finds nothing more in any of those", () => {
+  for (const [, text] of tenthReview) {
+    const once = sanitizer.stripAttachedAudioMarkup(text);
+    assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
+  }
+});
+// Random replies of tag, comment, code and line pieces with players among
+// them (a fixed seed): a second pass finds nothing more to remove (no player
+// was made or uncovered), and what is kept is the reply's own text.
+test("random stitches: a second pass finds nothing more", () => {
+  let seed = 20261221;
+  const random = count => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor(seed / 2147483648 * count);
+  };
+  const pieces = ["<", "<audio", "audio", " ", "\n", "\n\n", "    ", ">", "> ", "- ", "* ", "1. ", "```", "`", "``", "<div>",
+    "</div>", "<p>", "===", "---", "***", "-", "--", "->", "#", "# ", "</ ", "<?", "?", "!", "<!", "<!--", "]", "x", "y z", "<b",
+    " src=x", "&am", "p;", "\\"];
+  const players = ["<audio></audio>", "<source src=y>", "<audio controls>", "</audio>"];
+  const keptOnly = (kept, text) => {
+    let j = 0;
+    const small = kept.replace(/[\s\u200b]/g, "");
+    for (let i = 0; i < text.length && j < small.length; i++) if (text[i] === small[j]) j++;
+    return j === small.length;
+  };
+  for (let k = 0; k < 20000; k++) {
+    let text = "";
+    for (let count = 1 + random(14); count > 0; count--) {
+      text += random(3) === 0 ? players[random(players.length)] : pieces[random(pieces.length)];
+    }
+    const once = sanitizer.stripAttachedAudioMarkup(text);
+    assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
+    assert.ok(keptOnly(once, text), JSON.stringify(text));
+  }
+});
+
+test("speed: many removals after a long reply are processed quickly", () => {
+  // Each removal that left a line end read back into the output so far,
+  // which copied all of it each time: quadratic over many removals.
+  const text = 'x'.repeat(1_000_000) + '\n<audio src="x"></audio>\ny'.repeat(40_000);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, 'x'.repeat(1_000_000) + '\ny'.repeat(40_000));
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
 
 // The two tag readers against references spelled out here, on random tags
 // (a fixed seed, so the same cases every run): CommonMark's tag grammar as
@@ -607,8 +707,10 @@ for (const [name, text, expected] of [
       const player = /[\t\n\f\r />]/.test(text[11]);
       const expected = end < 0 || !player ? text : "Here " + text.slice(end + 1);
       // Where the tag ends is the point here, not how the spaces around a
-      // removal are tidied: runs of ASCII whitespace compare as one space.
-      const spaces = string => string.replace(/[ \t\r\n\f]+/g, " ");
+      // removal are tidied: runs of ASCII whitespace compare as one space,
+      // and the zero-width spaces that keep what a removal leaves reading as
+      // it did are left out.
+      const spaces = string => string.replace(/\u200b/g, "").replace(/[ \t\r\n\f]+/g, " ");
       assert.equal(spaces(run(text, true)), spaces(expected), JSON.stringify(text));
     }
     assert.ok(checked > 1000, `only ${checked} cases`);

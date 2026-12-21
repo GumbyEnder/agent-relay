@@ -64,6 +64,14 @@ export function sanitizeMemoryText(text: string): string {
 // and ordinary replies intact. This is display cleanup, not an HTML sanitizer.
 // Every step is linear in the length of the reply, however hostile the reply.
 export function stripAttachedAudioMarkup(text: string): string {
+  const once = stripAudioPass(text);
+  // An HTML block that lost its opening line is Markdown now, which can read
+  // its other lines differently (a player that a comment only the browser
+  // reads hid is a player then): that result is read once more.
+  return once.reread ? stripAudioPass(once.text).text : once.text;
+}
+
+function stripAudioPass(text: string): { text: string; reread: boolean } {
   const n = text.length;
   // A parallel mask lets tag matching cross lines without touching Markdown code.
   const protectedChars = new Uint8Array(n);
@@ -81,24 +89,45 @@ export function stripAttachedAudioMarkup(text: string): string {
   // not Markdown: a fence-like line inside it is not a fence. Keyed by the "<"
   // that opens the block; the value is where the block's last line ends.
   const htmlBlockEnds = new Map<number, number>();
-  // Every line that only goes on with a paragraph: where its paragraph's text
-  // starts, where the line starts, where its containers' prefix ends, where
-  // its own text starts and ends, whether that text is indented four columns
-  // or more past its containers, and whether the line is in all of them. See
-  // the line-start cleanup below.
-  const continuations: { paragraph: number; lineStart: number; prefixEnd: number; textStart: number; lineEnd: number;
-    deep: boolean; allMatched: boolean }[] = [];
+  // Every line of a paragraph, and of an HTML block a tag opens (CommonMark
+  // types 6 and 7, which run to a blank line), in order: where the text it
+  // goes on with starts (its paragraph's, its block's, or for a block's first
+  // line the paragraph it breaks off), where the line starts, where its
+  // containers' prefix ends, where list or quote markers it opens start (at
+  // its text when none), where its own text starts and ends, whether that
+  // text is indented four columns or more past its containers, whether the
+  // line is in all of them, and where its HTML block starts (-1 for a
+  // paragraph). See the cleanup of what a removal leaves, below.
+  const lines: { paragraph: number; lineStart: number; prefixEnd: number; markersFrom: number; textStart: number;
+    lineEnd: number; deep: boolean; allMatched: boolean; block: number }[] = [];
+  // Those HTML blocks, by start: whether a lone tag (type 7) opened it.
+  const tagBlocks = new Map<number, boolean>();
+  // Setext heading underlines: where the heading's text starts, and the underline.
+  const underlines: { paragraph: number; start: number; end: number }[] = [];
+  // List items: where the marker starts and ends, where its line ends, and
+  // the item. One that holds nothing past its first line loses its marker to
+  // a player that fills that line, as a quoted line loses its quote markers;
+  // one that holds more keeps it (see the cleanup below).
+  const items: { markerStart: number; markerEnd: number; lineEnd: number; container: { more: boolean } }[] = [];
+  const listMarkers = new Uint8Array(n);
+  // By where a line starts: whether it broke off a paragraph (a block opened
+  // on it while a paragraph was open), and whether its text is a run of "-"
+  // or "=" (a setext underline under a paragraph just above it).
+  const interrupts = new Uint8Array(n + 1);
+  const underlineLike = new Uint8Array(n + 1);
   let paragraphStart = 0;
   // The Markdown containers open at the current line, outermost first, as in
   // CommonMark: a blockquote, or a list item whose text starts `indent`
   // columns in from where its parent's text starts. `filled` says whether it
   // holds anything yet: a list item can begin with at most one blank line.
-  const containers: { quote: boolean; indent: number; filled: boolean }[] = [];
+  // `more` says whether a line after its first one holds anything in it.
+  const containers: { quote: boolean; indent: number; filled: boolean; more: boolean }[] = [];
   // Where the blockquotes are in `containers`, in order: a blank line stays in
   // every list item up to the next blockquote, found here in log time instead
   // of item by item (that was quadratic under a deep list).
   const quoteIndexes: number[] = [];
   const closeFrom = (depth: number) => {
+    for (let k = containers.length - 1; k > 0 && k >= depth; k--) if (containers[k].more) containers[k - 1].more = true;
     containers.length = depth;
     while (quoteIndexes.length > 0 && quoteIndexes[quoteIndexes.length - 1] >= depth) quoteIndexes.pop();
   };
@@ -264,6 +293,7 @@ export function stripAttachedAudioMarkup(text: string): string {
       }
     }
     const allMatched = matched === containers.length;
+    if (matched > 0 && runEnd < body.length) containers[matched - 1].more = true;
     let codeLine = false;
     let htmlLine = false;
     // Whether this line goes on with the paragraph or HTML block above it.
@@ -280,6 +310,11 @@ export function stripAttachedAudioMarkup(text: string): string {
         }
         codeLine = true;
       } else if (allMatched && leaf.kind === "html" && (leaf.end || runEnd < body.length)) {
+        if (!leaf.end) {
+          lines.push({ paragraph: leaf.start, lineStart: offset, prefixEnd: offset + pos, markersFrom: offset + runEnd,
+            textStart: offset + runEnd, lineEnd: offset + body.length, deep: runCol - col >= 4, allMatched: true,
+            block: leaf.start });
+        }
         if (leaf.end?.test(body.slice(pos))) {
           htmlBlockEnds.set(leaf.start, offset + line.length);
           leaf = undefined;
@@ -297,6 +332,7 @@ export function stripAttachedAudioMarkup(text: string): string {
       let started = false;
       let lineText = false;
       let opens: typeof leaf;
+      const markersFrom = offset + runEnd;
       // New containers and blocks, read from where the open containers end.
       while (runEnd < body.length) {
         const at = runEnd;
@@ -314,7 +350,7 @@ export function stripAttachedAudioMarkup(text: string): string {
           closeFrom(matched);
           if (matched > 0) containers[matched - 1].filled = true;
           quoteIndexes.push(matched);
-          containers.push({ quote: true, indent: 0, filled: false });
+          containers.push({ quote: true, indent: 0, filled: false, more: false });
           matched++;
           takeQuoteMarker(offset);
           started = true;
@@ -323,7 +359,14 @@ export function stripAttachedAudioMarkup(text: string): string {
         // A thematic break, or a setext underline under the paragraph (a lone
         // "-" elsewhere is an empty list item, and "=" is text).
         const rule = isRule(at);
-        if (rule === 1 || (rule === 2 && paragraphOpen && allMatched && !started)) break;
+        const dashes = rule !== 0 && /^(?:=+|-+)[ \t]*$/.test(body.slice(at));
+        if (dashes) underlineLike[offset] = 1;
+        if (rule === 1 || (rule === 2 && paragraphOpen && allMatched && !started)) {
+          if (dashes && paragraphOpen && allMatched && !started) {
+            underlines.push({ paragraph: paragraphStart, start: offset + at, end: offset + body.length });
+          }
+          break;
+        }
         itemAt.lastIndex = at;
         const item = itemAt.exec(body);
         if (item) {
@@ -345,7 +388,9 @@ export function stripAttachedAudioMarkup(text: string): string {
             const padding = empty || gap > 4 ? 1 : gap;
             closeFrom(matched);
             if (matched > 0) containers[matched - 1].filled = true;
-            containers.push({ quote: false, indent: markerCol - col + padding, filled: false });
+            const container = { quote: false, indent: markerCol - col + padding, filled: false, more: false };
+            containers.push(container);
+            items.push({ markerStart: offset + at, markerEnd: offset + markerEnd, lineEnd: offset + body.length, container });
             matched++;
             if (empty || gap <= 4) {
               pos = gapEnd;
@@ -378,8 +423,13 @@ export function stripAttachedAudioMarkup(text: string): string {
         }
         blockTagAt.lastIndex = at;
         loneTagAt.lastIndex = at;
-        if (blockTagAt.test(body) || ((!paragraphOpen || started) && loneTagAt.test(body))) {
+        const typeSix = blockTagAt.test(body);
+        if (typeSix || ((!paragraphOpen || started) && loneTagAt.test(body))) {
           opens = { kind: "html", start: offset + at, end: undefined };
+          tagBlocks.set(offset + at, !typeSix);
+          lines.push({ paragraph: paragraphOpen && !started ? paragraphStart : offset + at, lineStart: offset,
+            prefixEnd: offset + pos, markersFrom, textStart: offset + at, lineEnd: offset + body.length, deep: false,
+            allMatched, block: offset + at });
           htmlLine = true;
           break;
         }
@@ -390,13 +440,19 @@ export function stripAttachedAudioMarkup(text: string): string {
       if (lineText && paragraphOpen && !started) {
         // The paragraph goes on (lazily, when the line left some containers).
         continues = true;
-        continuations.push({ paragraph: paragraphStart, lineStart: offset, prefixEnd: offset + pos,
-          textStart: offset + runEnd, lineEnd: offset + body.length, deep: runCol - col >= 4, allMatched });
+        if (containers.length > 0) containers[containers.length - 1].more = true;
+        lines.push({ paragraph: paragraphStart, lineStart: offset, prefixEnd: offset + pos, markersFrom,
+          textStart: offset + runEnd, lineEnd: offset + body.length, deep: runCol - col >= 4, allMatched, block: -1 });
       } else {
         // Anything else closes the containers the line left, and the paragraph.
+        if (paragraphOpen && runEnd < body.length) interrupts[offset] = 1;
         closeFrom(matched);
         leaf = lineText ? { kind: "paragraph" } : opens;
-        if (lineText) paragraphStart = offset + runEnd;
+        if (lineText) {
+          paragraphStart = offset + runEnd;
+          lines.push({ paragraph: paragraphStart, lineStart: offset, prefixEnd: offset + pos, markersFrom,
+            textStart: offset + runEnd, lineEnd: offset + body.length, deep: false, allMatched: true, block: -1 });
+        }
       }
       // Whatever the line holds past its markers fills the innermost container.
       if (runEnd < body.length && containers.length > 0) containers[containers.length - 1].filled = true;
@@ -408,6 +464,8 @@ export function stripAttachedAudioMarkup(text: string): string {
     offset += line.length;
   }
   if (leaf?.kind === "html") htmlBlockEnds.set(leaf.start, n);
+  closeFrom(0);
+  for (const item of items) if (!item.container.more) listMarkers.fill(1, item.markerStart, item.markerEnd);
 
   // Where the paragraph around any position stops, in constant time.
   const nextStop = new Int32Array(n + 1);
@@ -422,20 +480,25 @@ export function stripAttachedAudioMarkup(text: string): string {
   // quadratic). A tag starts at "<" or "</" and a letter; it never runs past
   // its paragraph or into kept code, and reads straight through blockquote
   // markers. Each reader gives, for every "<", where the tag ends (its ">"),
-  // or -1 when it is no tag.
+  // or -1 when it is no tag, and where its reading stopped (the end of the
+  // reply when it never did).
   const END = -1;
   const FAIL = -2;
   const tagOpen = /<\/?[a-z]/iy;
   const readTags = (states: number, first: (close: boolean) => number, step: (state: number, p: number) => number) => {
     const ends = new Int32Array(n).fill(-1);
+    const reach = new Int32Array(n).fill(n);
     const nodeStart: number[] = [];
     const nodeNext: number[] = [];
     let heads = new Int32Array(states).fill(-1);
     let tails = new Int32Array(states);
     let nextHeads = new Int32Array(states);
     let nextTails = new Int32Array(states);
-    const settle = (node: number, end: number) => {
-      for (; node >= 0; node = nodeNext[node]) ends[nodeStart[node]] = end;
+    const settle = (node: number, end: number, at: number) => {
+      for (; node >= 0; node = nodeNext[node]) {
+        ends[nodeStart[node]] = end;
+        reach[nodeStart[node]] = at;
+      }
     };
     let reading = false;
     let start = -1;
@@ -474,8 +537,8 @@ export function stripAttachedAudioMarkup(text: string): string {
         const head = heads[state];
         if (head < 0) continue;
         const to = stops ? FAIL : step(state, p);
-        if (to === END) settle(head, p);
-        else if (to === FAIL) settle(head, -1);
+        if (to === END) settle(head, p, p);
+        else if (to === FAIL) settle(head, -1, p);
         else {
           if (nextHeads[to] < 0) nextHeads[to] = head;
           else nodeNext[nextTails[to]] = head;
@@ -487,7 +550,7 @@ export function stripAttachedAudioMarkup(text: string): string {
       [tails, nextTails] = [nextTails, tails];
       p++;
     }
-    return ends;
+    return { ends, reach };
   };
   // The browser's tag states, as far as they decide where a tag ends: 0 the
   // name, 1 before an attribute name (also after a quoted value or a "/"),
@@ -497,7 +560,7 @@ export function stripAttachedAudioMarkup(text: string): string {
   // an apostrophe in an unquoted value is just a letter); tab, line feed, form
   // feed, carriage return and space are whitespace. Outside a quoted value a
   // "<" means it was no tag.
-  const tagEnd = readTags(7, () => 0, (state, p) => {
+  const { ends: tagEnd, reach: tagReach } = readTags(7, () => 0, (state, p) => {
     const char = text[p];
     if (state === 4) return char === '"' ? 1 : 4;
     if (state === 5) return char === "'" ? 1 : 5;
@@ -519,7 +582,7 @@ export function stripAttachedAudioMarkup(text: string): string {
   // closing tag. In each pair of space states the second has seen a line end,
   // and a run of spaces may hold only one; a carriage return counts only as
   // part of "\r\n".
-  const grammarEnd = readTags(16, close => close ? 1 : 0, (state, p) => {
+  const { ends: grammarEnd, reach: grammarReach } = readTags(16, close => close ? 1 : 0, (state, p) => {
     const char = text[p];
     if (state === 11) return char === '"' ? 2 : 11;
     if (state === 12) return char === "'" ? 2 : 12;
@@ -618,6 +681,8 @@ export function stripAttachedAudioMarkup(text: string): string {
     protectedChars.fill(1, from, to);
     return to;
   };
+  // Where this pass reads a "<" as text (no tag, comment or other markup).
+  const textLts: number[] = [];
   // Left to right, as CommonMark reads inline text: a tag binds before a
   // backtick in its quoted value, and a code span before a "<" inside it.
   // Code spans, tags and inline comments end with their paragraph; escapes
@@ -711,6 +776,9 @@ export function stripAttachedAudioMarkup(text: string): string {
           continue;
         }
       }
+      textLts.push(i);
+      i++;
+      continue;
     }
     if (text[i] !== "`" || rawHtml[i]) { i++; continue; }
     let end = i;
@@ -723,7 +791,7 @@ export function stripAttachedAudioMarkup(text: string): string {
       i = end;
     }
   }
-  if (!removed.includes(1)) return text;
+  if (!removed.includes(1)) return { text, reread: false };
 
   // Remove only empty wrappers that actually held removed player markup,
   // however deeply nested: one pass with a stack over the wrapper tags read
@@ -761,86 +829,259 @@ export function stripAttachedAudioMarkup(text: string): string {
     p++;
   }
 
-  // Removing markup must not turn paragraph text into another block. A line
-  // that only went on with a paragraph can come to open one when markup goes
-  // from its start or from between its first characters ("<audio></audio># x"
-  // leaves "# x"; "-<audio></audio>--" leaves "---"):
-  // - when its paragraph keeps text before it, that text and the line are
-  //   joined by one space (a line indented four columns or more past its
-  //   containers keeps that indentation instead: then nothing can open);
-  // - when nothing of its paragraph before it is kept, it starts the
-  //   paragraph. Indented four columns or more past its containers, it keeps
-  //   that indentation when its text would open a block there (it shows as
-  //   indented code), and otherwise loses it (it would turn into code). Less
-  //   indented, its text opens what it opens: only an escape could prevent it.
-  const dropped = new Uint8Array(n);
-  const pinned = new Uint8Array(n);
-  const drops: number[] = [];
-  const joins = new Set<number>();
-  if (continuations.length > 0) {
-    const keptBefore = new Int32Array(n + 1);
-    const lastKept = new Int32Array(n + 1);
-    lastKept[0] = -1;
+  // What a removal leaves must read as it did beside the player, by the same
+  // CommonMark and browser rules. Where it would not, a zero-width space goes
+  // in (U+200B: no width and no line break, and not whitespace to CommonMark),
+  // or a blank line:
+  // - after a "<" read as text when a removal follows that its reading
+  //   reaches: a tag the browser or the grammar was still reading there (one
+  //   that could still be a player or a wrapper, for the browser's reading in
+  //   Markdown), a comment, processing instruction or CDATA whose closer the
+  //   removal could form, or any "<" right before a removal; else that "<"
+  //   could open a tag or a comment with what the removal brings to it
+  //   ("<<audio></audio>audio src=x>" would leave a player);
+  // - between two backticks that a removal brings together in Markdown (the
+  //   runs would merge and pair as other code), and between an unfinished
+  //   entity and the rest of it;
+  // - before a line's first character, when that line would now open a block
+  //   (a heading, a list item, a blockquote, a fence, a thematic break, a
+  //   setext underline or an HTML block) where it went on with a paragraph or
+  //   started one, or where it was a line of an HTML block whose opening tag
+  //   the removal took (that block's lines are Markdown now), or when the
+  //   list markers it opens and its text would now make a thematic break;
+  // - a line that held only removed markup and broke off a paragraph (a list
+  //   item, a blockquote line, an HTML block) leaves a blank line when the
+  //   next line would otherwise go on with that paragraph or underline it.
+  // A line indented four columns or more past its containers goes on with a
+  // paragraph after kept text whatever it holds; to start one it loses that
+  // indentation (it would be code). A setext heading whose text is all
+  // removed loses its underline too.
+  const ZWSP = "\u200b";
+  // Where a zero-width space goes: before or after the character there.
+  const BEFORE = 1;
+  const AFTER = 2;
+  const marks = new Uint8Array(n);
+  const keptCount = () => {
+    const counts = new Int32Array(n + 1);
     for (let p = 0; p < n; p++) {
       const char = text[p];
       const kept = !removed[p] && !quoteMarkers[p] && char !== " " && char !== "\t" && char !== "\r" && char !== "\n";
-      keptBefore[p + 1] = keptBefore[p] + (kept ? 1 : 0);
-      lastKept[p + 1] = kept ? p : lastKept[p];
+      counts[p + 1] = counts[p] + (kept ? 1 : 0);
     }
-    continuations.forEach((line, k) => {
-      const afterKept = keptBefore[line.lineStart] > keptBefore[line.paragraph];
-      if (!afterKept && !line.deep) return;
-      // The line's text as it will read: from its first kept character on.
-      let first = line.textStart;
-      while (first < line.lineEnd && (removed[first] || text[first] === " " || text[first] === "\t" || text[first] === "\r")) {
-        first++;
-      }
-      if (first >= line.lineEnd) return;
-      let rest = "";
-      let changed = first > line.textStart;
-      for (let p = first; p < line.lineEnd; p++) {
-        if (removed[p]) changed = true;
-        else rest += text[p];
-      }
-      if (afterKept) {
-        if (!changed || !opensBlock(rest, -2 - k, true, line.allMatched)) return;
-        if (line.deep) {
-          pinned.fill(1, line.prefixEnd, line.textStart);
-        } else {
-          removed.fill(1, lastKept[line.lineStart] + 1, first);
-          joins.add(first);
-        }
-      } else {
-        if (opensBlock(rest, -2 - k, false, true)) {
-          pinned.fill(1, line.prefixEnd, line.textStart);
-        } else {
-          dropped.fill(1, line.prefixEnd, line.textStart);
-          drops.push(line.prefixEnd, line.textStart);
-        }
-      }
-    });
+    return counts;
+  };
+  let keptBefore = keptCount();
+  let underlineGone = false;
+  for (const underline of underlines) {
+    if (keptBefore[underline.start] === keptBefore[underline.paragraph]) {
+      removed.fill(1, underline.start, underline.end);
+      underlineGone = true;
+    }
   }
-  // Copies text over without the indentation dropped above, left to right.
+  if (underlineGone) keptBefore = keptCount();
+  // A line's first kept character (not removed, not a space or tab), or -1.
+  const firstKept = (from: number, to: number) => {
+    while (from < to && (removed[from] || text[from] === " " || text[from] === "\t" || text[from] === "\r")) from++;
+    return from < to ? from : -1;
+  };
+  // What a line keeps from `from` on, with the zero-width spaces decided so far.
+  const keptText = (from: number, to: number) => {
+    let out = "";
+    for (let p = from; p < to; p++) if (!removed[p]) out += text[p] + (marks[p] & AFTER ? ZWSP : "");
+    return out;
+  };
+  const nextRemoved = new Int32Array(n + 1);
+  nextRemoved[n] = n;
+  for (let p = n - 1; p >= 0; p--) nextRemoved[p] = removed[p] ? p : nextRemoved[p + 1];
+  const nextRemovedFrom = (p: number) => nextRemoved[p];
+  // An HTML block a tag opened is gone when what its first line keeps opens
+  // no such block there any more; its lines are Markdown then.
+  const dissolved = new Set<number>();
+  for (const line of lines) {
+    if (line.block !== line.textStart) continue;
+    const first = firstKept(line.textStart, line.lineEnd);
+    if (first === line.textStart) continue;
+    if (first >= 0) {
+      const rest = keptText(first, line.lineEnd);
+      blockTagAt.lastIndex = 0;
+      loneTagAt.lastIndex = 0;
+      if (blockTagAt.test(rest) || (tagBlocks.get(line.block) && loneTagAt.test(rest))) continue;
+    }
+    dissolved.add(line.block);
+  }
+  // Lines of those blocks, and where such a line that keeps text starts.
+  const dissolvedLine = new Uint8Array(n + 1);
+  const dissolvedKept = new Uint8Array(n + 1);
+  for (const line of lines) {
+    if (line.block < 0 || !dissolved.has(line.block)) continue;
+    dissolvedLine.fill(1, line.lineStart, line.lineEnd + 1);
+    if (firstKept(line.textStart, line.lineEnd) >= 0) dissolvedKept[line.lineStart] = 1;
+  }
+  const dropped = new Uint8Array(n);
+  const drops: number[] = [];
+  // The lines to look at: each with its first kept character and whether
+  // text of its paragraph is kept before it. A line that keeps nothing, or
+  // that goes on inside a code span from the line above, cannot change.
+  const looks: { line: (typeof lines)[number]; k: number; first: number; afterKept: boolean }[] = [];
+  lines.forEach((line, k) => {
+    if (line.block >= 0 && !dissolved.has(line.block)) return;
+    const first = firstKept(line.textStart, line.lineEnd);
+    if (first < 0 || (first > 0 && protectedChars[first] && protectedChars[first - 1] && !removed[first - 1])) return;
+    const afterKept = keptBefore[line.lineStart] > keptBefore[line.paragraph];
+    if (line.deep) {
+      if (afterKept) return;
+      dropped.fill(1, line.prefixEnd, line.textStart);
+      drops.push(line.prefixEnd, line.textStart);
+    }
+    looks.push({ line, k, first, afterKept });
+  });
+  // A list item that holds more than its first line keeps its marker when a
+  // player filled that line, with a zero-width space as its text there: a
+  // bare marker would read as an empty item (one that cannot break off a
+  // paragraph, so a setext underline or text there) or join a thematic break.
+  const pinned = new Uint8Array(n);
+  for (const item of items) {
+    const gap = item.markerEnd;
+    if (!item.container.more || gap >= item.lineEnd || (text[gap] !== " " && text[gap] !== "\t")) continue;
+    if (firstKept(gap, item.lineEnd) >= 0 || nextRemovedFrom(gap) >= item.lineEnd) continue;
+    pinned[gap] = 1;
+    marks[gap] |= AFTER;
+  }
+
+  // Where removed markup joins two characters directly, as the collapse below
+  // joins them (no space or line end left between them), and those two could
+  // close a comment, a processing instruction or CDATA ("-" and "->", "?" and
+  // ">", "]" and "]>").
+  const collapsible = (p: number) => !protectedChars[p] && !dropped[p] && !pinned[p] &&
+    (text[p] === " " || text[p] === "\t" || text[p] === "\r" || text[p] === "\n");
+  const commentStitches: number[] = [];
+  const instructionStitches: number[] = [];
+  const cdataStitches: number[] = [];
+  for (let p = 0; p < n;) {
+    if (!removed[p]) { p++; continue; }
+    const first = p;
+    let last = p;
+    let lineBreak = false;
+    for (; p < n && (removed[p] || collapsible(p)); p++) {
+      if (removed[p]) last = p;
+      if (text[p] === "\n") lineBreak = true;
+    }
+    if (lineBreak || first === 0 || last + 1 !== p || p >= n || collapsible(first - 1)) continue;
+    const left = text[first - 1];
+    const right = text[p];
+    if (left === "-" && (right === "-" || right === ">")) commentStitches.push(first);
+    else if (left === "?" && right === ">") instructionStitches.push(first);
+    else if (left === "]" && (right === "]" || right === ">")) cdataStitches.push(first);
+  }
+  const nextCommentStitch = firstAtOrAfter(commentStitches);
+  const nextInstructionStitch = firstAtOrAfter(instructionStitches);
+  const nextCdataStitch = firstAtOrAfter(cdataStitches);
+  // Whether a closer that the removal forms comes before the paragraph ends.
+  const closes = (at: number, next: (from: number) => number) => {
+    const stitch = next(at);
+    return (stitch >= 0 && stitch < nextStop[at]) || !lasting(nextStop[at]);
+  };
+  // A paragraph end goes when the line after it is a line of an HTML block
+  // that is gone and keeps text: that text goes on with the paragraph now.
+  const lasting = (at: number) => at >= n || !paragraphEnds[at] || !dissolvedKept[at + 1];
+  const reachOf = (at: number) => lasting(at) ? at : n;
+  // Whether a tag from `at` could still be a player or a wrapper once the
+  // removal at `removal` is gone: its name runs into the removal, or it is one.
+  const namedTagAt = (at: number, removal: number) => {
+    let p = at + (text[at + 1] === "/" ? 2 : 1);
+    while (p < removal && !" \t\n\f\r/><".includes(text[p])) p++;
+    if (p >= removal || text[p] === "<") return true;
+    namedTag.lastIndex = at;
+    return namedTag.test(text);
+  };
+  for (const at of textLts) {
+    const removal = nextRemoved[at + 1];
+    if (removal >= n) break;
+    const second = text[at + 1];
+    let mark = removal === at + 1 || (second === "/" && removal === at + 2);
+    if (!mark && (second === "!" || second === "?")) {
+      // CommonMark's other raw HTML: an opener the removal cuts, or one left
+      // open whose closer the removal could form before the paragraph ends.
+      const cut = removal - at <= 8 ? text.slice(at, removal) : "";
+      if (cut && ("<!--".startsWith(cut) || "<![CDATA[".startsWith(cut))) mark = true;
+      else if (second === "?") mark = closes(at, nextInstructionStitch);
+      else if (text.startsWith("<!--", at)) mark = closes(at, nextCommentStitch);
+      else if (text.startsWith("<![CDATA[", at)) mark = closes(at, nextCdataStitch);
+      else if (/[a-z]/i.test(text[at + 2] ?? "")) mark = !lasting(nextStop[at]);
+    } else if (!mark) {
+      tagOpen.lastIndex = at;
+      if (tagOpen.test(text)) {
+        mark = reachOf(grammarReach[at]) >= removal ||
+          (reachOf(tagReach[at]) >= removal && (rawHtml[at] === 1 || namedTagAt(at, removal)));
+      }
+    }
+    if (mark) marks[at] |= AFTER;
+  }
+  for (const { line, k, first, afterKept } of looks) {
+    let opens = opensBlock(keptText(first, line.lineEnd), -2 - 2 * k, afterKept, line.allMatched);
+    if (!opens && line.markersFrom < line.textStart) {
+      body = keptText(line.markersFrom, line.lineEnd);
+      offset = -3 - 2 * k;
+      opens = isRule(0) === 1;
+    }
+    if (opens) marks[first] |= BEFORE;
+  }
+  const nextMark = new Int32Array(n + 1);
+  nextMark[n] = n;
+  for (let p = n - 1; p >= 0; p--) nextMark[p] = marks[p] ? p : nextMark[p + 1];
+
+  // Copies text over, left to right, with the zero-width spaces above and
+  // without the indentation dropped above.
+  const plain = (from: number, to: number) => {
+    let out = "";
+    for (let mark = nextMark[from]; mark < to; mark = nextMark[from]) {
+      out += text.slice(from, mark) + (marks[mark] & BEFORE ? ZWSP : "") + text[mark] + (marks[mark] & AFTER ? ZWSP : "");
+      from = mark + 1;
+    }
+    return out + text.slice(from, Math.max(from, to));
+  };
   let nextDrop = 0;
   const copy = (from: number, to: number) => {
     let out = "";
     while (nextDrop < drops.length && drops[nextDrop] < to) {
-      out += text.slice(from, Math.max(from, drops[nextDrop]));
+      out += plain(from, Math.max(from, drops[nextDrop]));
       from = Math.max(from, drops[nextDrop + 1]);
       nextDrop += 2;
     }
-    return out + text.slice(from, Math.max(from, to));
+    return out + plain(from, Math.max(from, to));
   };
 
   // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
   // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker, and
-  // so does indentation dropped or kept above, so that no removal's whitespace
-  // takes it in.
+  // so does indentation dropped above, so that no removal's whitespace takes
+  // it in.
   const view = text.split("").map((char, i) => removed[i] ? "\x01" : protectedChars[i] ? "\0" :
     dropped[i] || pinned[i] || char === "\0" || char === "\x01" ? "\x02" : char).join("");
 
   // Collapse only whitespace adjacent to a removal; protected code is opaque.
-  let result = "";
+  // The gap keeps its line ends: as many as its fullest stretch of whitespace
+  // held (a blank line at most), and one where only removed markup held one.
+  // The line where the text goes on keeps its own indentation, up to its
+  // first removal (not the whitespace after a removal).
+  // The output goes into pieces joined at the end: reading back into a string
+  // built by appending copies all of it each time (quadratic over many gaps),
+  // so what the gaps need to know of its end is kept beside it: how many line
+  // ends it ends with (up to two; a "\r" between them aside) and its last
+  // characters.
+  const pieces: string[] = [];
+  let emitted = 0;
+  let endBreaks = 0;
+  let tail = "";
+  const emit = (piece: string) => {
+    if (piece === "") return;
+    pieces.push(piece);
+    emitted += piece.length;
+    let c = piece.length - 1;
+    let breaks = 0;
+    for (; c >= 0 && (piece[c] === "\n" || piece[c] === "\r"); c--) if (piece[c] === "\n") breaks++;
+    endBreaks = Math.min(2, c < 0 ? endBreaks + breaks : breaks);
+    tail = (piece.length >= 33 ? piece : tail + piece).slice(-33);
+  };
   let cursor = 0;
   const whitespace = (char: string) => char === " " || char === "\t" || char === "\r" || char === "\n";
   let scan = 0;
@@ -848,45 +1089,86 @@ export function stripAttachedAudioMarkup(text: string): string {
     if (view[scan] !== "\x01") { scan++; continue; }
     const first = scan;
     let last = scan;
-    scan++;
-    while (scan < view.length && (view[scan] === "\x01" || whitespace(view[scan]))) {
-      if (view[scan] === "\x01") last = scan;
-      scan++;
+    let most = 0;
+    let stretch = 0;
+    let removedBreak = false;
+    let lineStart = -1;
+    let resume = -1;
+    for (; scan < view.length && (view[scan] === "\x01" || whitespace(view[scan])); scan++) {
+      if (view[scan] === "\x01") {
+        last = scan;
+        most = Math.max(most, stretch);
+        stretch = 0;
+        if (text[scan] === "\n") {
+          removedBreak = true;
+          lineStart = scan + 1;
+          resume = -1;
+        } else if (resume < 0) {
+          resume = scan;
+        }
+      } else if (view[scan] === "\n") {
+        stretch++;
+        lineStart = scan + 1;
+        resume = -1;
+      }
     }
     const end = scan;
     const after = view.slice(last + 1, end);
     let start = first;
-    // A player that filled a quoted line takes that line's quote markers along.
+    // A player that filled a quoted line or a list item's line takes that
+    // line's quote and list markers along.
     if (end === view.length || after.includes("\n")) {
       let back = start;
-      while (back > cursor && (view[back - 1] === " " || view[back - 1] === "\t" || quoteMarkers[back - 1])) back--;
+      while (back > cursor && (view[back - 1] === " " || view[back - 1] === "\t" || quoteMarkers[back - 1] ||
+        listMarkers[back - 1])) back--;
       if (back === 0 || view[back - 1] === "\n") start = back;
     }
     while (start > cursor && whitespace(view[start - 1])) start--;
-    result += copy(cursor, start);
+    // A line the gap takes whole that broke off a paragraph, when the line
+    // after the gap broke off none (it would go on with that paragraph) or
+    // would be its setext underline.
+    let breakOff = false;
+    if (end < n && lineStart >= 0 && (!interrupts[lineStart] || underlineLike[lineStart])) {
+      let from = start === 0 || text[start - 1] === "\n" ? start : -1;
+      for (let q = start; q < end && !breakOff; q++) {
+        if (text[q] !== "\n") continue;
+        if (from >= 0 && interrupts[from]) breakOff = true;
+        from = q + 1;
+      }
+    }
+    emit(copy(cursor, start));
     const before = view.slice(start, first);
+    const beforeBreaks = before.split("\n").length - 1;
+    const lineBreak = beforeBreaks > 0 || most > 0 || stretch > 0 || removedBreak;
+    const indent = lineStart >= 0 ? view.slice(lineStart, resume >= 0 ? resume : end) :
+      before.slice(before.lastIndexOf("\n") + 1);
     // Line ends go back only between kept text, never ahead of the first.
-    if (result.length > 0 && end < text.length) {
-      if (before.includes("\n") || after.includes("\n")) {
+    if (emitted > 0 && end < text.length) {
+      if (lineBreak) {
         const newline = (before + after).includes("\r\n") ? "\r\n" : "\n";
         // A code block's own line end just before the gap is already emitted; count it.
-        let kept = 0;
-        for (let k = result.length - 1; k >= 0 && (result[k] === "\n" || result[k] === "\r"); k--) {
-          if (result[k] === "\n") kept++;
+        const kept = endBreaks;
+        const want = Math.min(2, Math.max(kept + beforeBreaks, most, stretch, 1, breakOff ? 2 : 0));
+        emit(newline.repeat(Math.max(0, want - kept)) + indent);
+      } else if (quoteMarkers[start - 1]) {
+        // Right after a blockquote marker a line keeps only its own space.
+        emit(before);
+      } else if (before === "" && after === "") {
+        // Two characters the removal brings together (see above).
+        const markdown = !rawHtml[end] || dissolvedLine[end];
+        if (!tail.endsWith(ZWSP) && ((markdown && text[start - 1] === "`" && text[end] === "`") ||
+            (/&[#a-z0-9]{0,32}$/i.test(tail) && /^[#a-z0-9]{0,32};/i.test(text.slice(end, end + 33))))) {
+          emit(ZWSP);
         }
-        const want = Math.min(2, Math.max(kept + before.split("\n").length - 1, after.split("\n").length - 1));
-        result += newline.repeat(Math.max(0, want - kept));
-        // The next line keeps its own indentation (a nested list item stays nested).
-        if (after.includes("\n")) result += after.slice(after.lastIndexOf("\n") + 1);
       } else {
-        result += joins.has(end) ? " " : before || after;
+        emit(before || after);
       }
-    } else if (end < text.length && after.includes("\n")) {
-      // Before any kept text the next line still keeps its indentation (what
-      // would turn it into code went above).
-      result += after.slice(after.lastIndexOf("\n") + 1);
+    } else if (end < text.length && lineBreak) {
+      // Before any kept text the next line still keeps its own indentation.
+      emit(indent);
     }
     cursor = end;
   }
-  return result + copy(cursor, n);
+  emit(copy(cursor, n));
+  return { text: pieces.join(""), reread: dissolved.size > 0 };
 }
