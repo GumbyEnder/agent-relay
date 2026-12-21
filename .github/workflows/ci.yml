@@ -198,6 +198,15 @@ jobs:
       - name: Test — follow-through approve clear (CR-85)
         run: node scripts/test-follow-through-approve.mjs
 
+      # CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+      # never carries an invented current-date line, and the next-steps card
+      # never lists past events or narration. Pin both: the narrow strip
+      # (year-aware, Eastern-day, note-shaped) + the Dates traced backstop,
+      # and the derivation/gate content rules (a date attaches to a step only
+      # when the document ties it; future steps and their dates survive).
+      - name: Test — complaint current-date strip (CR-85 follow-up)
+        run: npx tsx scripts/test-complaint-current-date.ts
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA

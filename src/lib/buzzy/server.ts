@@ -44,7 +44,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { asksForComplaintDeliverable, complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -2496,7 +2496,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. Anything the owner has not supplied is an open question, not a guess.`
+      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. When you write the reply itself, the timeline lists ONLY the dates the owner gave you in their answers: never add a 'current date' entry, a 'draft prepared' note, a status line, or any other dated line the owner did not state — today's date is not part of their complaint history, and the dates-traced check flags every date the history does not support. Anything the owner has not supplied is an open question, not a guess.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
 
@@ -2615,8 +2615,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
-  // current one. It answered "78 cents" the day USPS's own page said 82.
-  const todayISO = new Date().toISOString().slice(0, 10);
+  // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
+  // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
+  // for them, so a UTC "TODAY IS" would name the wrong date five hours a day.
+  const todayISO = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const freshnessBlock =
     `\n\nTODAY IS ${todayISO}. When the request says current, now, today, latest or how much, ` +
     "prefer the most recent source you read and state the date it was published. " +
@@ -6126,6 +6133,39 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         cleanReply = settled.text;
         console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
+    }
+  }
+  // ── CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+  // never dates itself ────────────────────────────────────────────────────
+  // The prompt's TODAY IS block is what the model needs to tell a superseded
+  // price from the current one, and the QA run showed the draft turning it
+  // into a timeline entry — "December 21, 2026: Current date; draft response
+  // prepared…". #835's first strip matched on month-day alone and ate real
+  // deadlines, past-year lines and owner-supplied dates; this narrow repair
+  // removes only a current-date/drafting note (or a line that is nothing but
+  // the date) stating the owner's OWN calendar day — the Eastern day, so the
+  // evening hours are judged the way the owner reads them — and only when
+  // the owner did not give that date. Every other unsourced date stays for
+  // the Dates traced warning below. Not on a calendar turn: the stored .ics
+  // must stay byte-identical to the packed file (calStaged).
+  if (complaintJob && !calStaged) {
+    const complaintOwnerText = [
+      message,
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...Object.values(jobDiscovery),
+    ].join("\n");
+    const complaintNow = new Date();
+    const docSettled = renderedDocText
+      ? stripInventedCurrentDate(renderedDocText, complaintOwnerText, complaintNow)
+      : null;
+    const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
+    if (docSettled && docSettled.text !== renderedDocText) {
+      renderedDocText = docSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+    }
+    if (noteSettled.text !== cleanReply) {
+      cleanReply = noteSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──

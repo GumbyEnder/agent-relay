@@ -27,6 +27,7 @@
  */
 
 import { extractStatedDates, buildCalendarIcs, type StatedEvent } from "./calendarDates";
+import { draftTodayISO } from "./complaintResolution";
 import { documentIdForJob } from "./documents";
 
 export type FollowThroughKind = "do" | "expect" | "watch";
@@ -149,18 +150,45 @@ export interface DerivedFollowThrough {
 }
 
 /**
+ * Narration and past-tense markers: a stated-date line carrying one of these
+ * is the document TALKING ABOUT itself or the past — a timeline fact, a
+ * "current date" note, a status line — never a next step. The live QA
+ * (room 17850) caught all three on one card:
+ *   "December 2, 2026: The printer was delivered in a broken state…"
+ *   "December 21, 2026: Current date; draft response prepared…"
+ * Steps are future actions; the past belongs to the timeline, not the card.
+ */
+const NARRATION_MARKERS =
+  /\b(?:current date|today'?s? date|as of (?:today|now)|status update|draft (?:response |reply )?prepared|happened|occurred|was|were|has been|had been)\b/i;
+
+/** Future actions only: a stated event strictly before `today` is a past
+ *  timeline fact, not a step. Null (the default for direct callers) keeps the
+ *  filter inert — the compose path always passes the card's generatedAt.
+ *  The day boundary is the OWNER's Eastern day (draftTodayISO — the same
+ *  helper the date strip uses), not the UTC day: at 7:30 PM ET the UTC clock
+ *  has already rolled to the next day, and a step due today would be judged
+ *  past every evening. */
+function isPastStatedDate(evDate: string, today: Date | null): boolean {
+  if (!today) return false;
+  return evDate < draftTodayISO(today);
+}
+
+/**
  * Lift the next steps out of the approved text without any model:
  *   1. every stated date (extractStatedDates) becomes a dated item — a line
  *      that already reads as an action keeps kind "do", anything else is
- *      something the person EXPECTS;
+ *      something the person EXPECTS — but a line that is PAST (before
+ *      `today`) or mere narration (NARRATION_MARKERS) is a timeline fact,
+ *      not a step, and is never lifted (room 17850);
  *   2. checkbox lines and imperative-verb lines become "do" items;
  *   3. stated dates are attached to the item whose line states them.
  * Items are lifted verbatim (the owner's own words), capped and ordered.
  */
-export function deriveFollowThrough(text: string): DerivedFollowThrough {
+export function deriveFollowThrough(text: string, today: Date | null = null): DerivedFollowThrough {
   const body = String(text ?? "");
   const stated = extractStatedDates(body);
-  const statedEvents: StatedEvent[] = stated.ok ? stated.events : [];
+  const statedEvents: StatedEvent[] = (stated.ok ? stated.events : [])
+    .filter((ev) => !isPastStatedDate(ev.date, today));
   const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
   const items: FollowThroughItem[] = [];
   const seen = new Set<string>();
@@ -174,10 +202,14 @@ export function deriveFollowThrough(text: string): DerivedFollowThrough {
     items.push({ text: t, kind, date, inferred_date: false, inferred: false, ics_event: null });
   };
 
-  // Stated-date lines first: they are the document's own dated commitments.
+  // Stated-date lines first: they are the document's own dated commitments —
+  // but only when they read as the future (an action, or an expectation the
+  // document states without narrating). Past facts and status notes stay off
+  // the card (room 17850: the printer timeline and the current-date note).
   for (const ev of statedEvents) {
     const line = String(ev.source ?? ev.title ?? "").trim();
     if (!line) continue;
+    if (NARRATION_MARKERS.test(line)) continue;
     push(line, startsWithActionVerb(line) ? "do" : "expect", ev.date);
   }
   // Then the action lines that carry no date of their own.
@@ -238,18 +270,53 @@ const KINDS: FollowThroughKind[] = ["do", "expect", "watch"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * Strip date spellings out of a line so the WORDS can be compared: "Pay the
+ * invoice by December 23, 2026" and "Pay the invoice" must tie once the date
+ * tokens are gone. Covers ISO dates, month-name dates (with ordinals) in
+ * both orders, and numeric d/m/y — the same shapes extractStatedDates reads.
+ */
+const DATE_TEXT_RES: RegExp[] = [
+  /\b\d{4}-\d{2}-\d{2}\b/g,
+  /\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g,
+  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?\b/gi,
+  /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:,?\s*\d{4})?/gi,
+];
+
+function stripDateText(s: string): string {
+  let t = String(s ?? "");
+  for (const re of DATE_TEXT_RES) t = t.replace(re, " ");
+  return t;
+}
+
+/**
+ * The document ties a date to an action only when the line that STATES the
+ * date is about that action (room 17850: "Send the draft response" was
+ * dated "by 2026-12-21" — a date the draft only stated in its "Current
+ * date" note). Same matching discipline the derivation uses to attach
+ * dates, applied date-token-stripped so the date itself never manufactures
+ * the tie.
+ */
+function dateIsTiedTo(itemText: string, statedLine: string): boolean {
+  const a = normKey(stripDateText(itemText));
+  const b = normKey(stripDateText(statedLine));
+  if (!a || !b) return false; // a date-only line ties to nothing
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+/**
  * Validate a model proposal against the document. Returns [] when nothing
  * survives (caller falls back to the derivation — never an empty card).
- * A proposed date is kept ONLY as stated; a date the document does not
- * state is demoted (no value, no chip, labelled "inferred date").
+ * A proposed date is kept ONLY as stated AND tied: the line that states it
+ * must be about this step (dateIsTiedTo) — otherwise the date is demoted
+ * (no value, no chip, labelled "inferred date"), because a date the document
+ * states SOMEWHERE is not a date the document gives THIS step.
  */
 export function gateProposedItems(
   proposed: unknown,
-  statedDates: string[],
+  statedEvents: StatedEvent[],
   docText: string,
 ): FollowThroughItem[] {
   if (!Array.isArray(proposed)) return [];
-  const stated = new Set(statedDates.filter((d) => typeof d === "string" && DATE_RE.test(d)));
   const out: FollowThroughItem[] = [];
   const seen = new Set<string>();
   for (const p of proposed) {
@@ -266,7 +333,8 @@ export function gateProposedItems(
     let inferredDate = false;
     if (typeof rawDate === "string" && rawDate.trim()) {
       const d = rawDate.trim();
-      if (DATE_RE.test(d) && stated.has(d)) date = d;
+      const tiedLine = statedEvents.find((e) => e.date === d && dateIsTiedTo(t, String(e.source ?? e.title ?? "")));
+      if (DATE_RE.test(d) && tiedLine) date = d;
       else inferredDate = true; // demoted: never a fact, never a chip
     }
     out.push({
@@ -355,12 +423,25 @@ export function composeFollowThrough(
   const body = String(approvedText ?? "").trim();
   if (!body) return null;
   const generatedAt = ctx.generatedAt ?? new Date();
-  const derived = deriveFollowThrough(body);
+  // The past filter (room 17850) needs the card's own clock: a stated date
+  // before generatedAt is a timeline fact, not a next step.
+  const derived = deriveFollowThrough(body, generatedAt);
   if (!derived.actionable) return null;
 
   const stated = extractStatedDates(body);
-  const statedDates = stated.ok ? stated.events.map((e) => e.date) : [];
-  const gated = gateProposedItems(proposed, statedDates, body);
+  const statedEvents = stated.ok ? stated.events : [];
+  let gated = gateProposedItems(proposed, statedEvents, body);
+  // The gate keeps a date the document STATES and TIES — but a past date is
+  // a timeline fact however well-tied it is: the hostile QA proposal (the
+  // room 17850 replay) offered "December 2, 2026: The printer was delivered
+  // in a broken state…" as a dated step, and a stated, tied past date is
+  // still the past. The derivation drops past lines with the card's own
+  // clock; the gated list gets the same rule, same clock — and "today" is
+  // the owner's Eastern day (draftTodayISO), not the UTC day: at 7:30 PM ET
+  // the UTC clock has rolled to the next day, and a step due today would
+  // lose its date and its chip every evening.
+  const cardToday = draftTodayISO(generatedAt);
+  gated = gated.filter((it) => !it.date || it.date >= cardToday);
   const useModel = gated.length > 0;
   // HOLD 17504 §1: the model's list must not drop the document's own dated
   // lines — merge the derivation's stated-date items into the gated list
