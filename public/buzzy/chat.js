@@ -31,6 +31,18 @@
     return n;
   }
 
+  // Bug 4 shape A (room 17343): reply text is the bounded display subset — a line
+  // that is only *** or --- becomes hr, a ### line becomes h3, **...** becomes
+  // strong — built as nodes (createElement + textContent), never parsed as HTML;
+  // a <script> in a reply stays text. The streaming tick stays raw on purpose: a
+  // half-arrived marker would reflow every token — the final paint renders the
+  // subset. Falls back to plain text if the renderer script did not load.
+  function paintReplyText(node, text) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+    if (window.BeeZillaReplyMarkdown) window.BeeZillaReplyMarkdown.renderInto(node, text);
+    else node.textContent = text;
+  }
+
   // The owner's own timezone: the server dates a created job's first run in it, so a
   // 7am Monday job is not printed as the Sunday before because the box runs on UTC.
   function ownerTimeZone() {
@@ -49,6 +61,8 @@
       ".bzc-head{display:flex;align-items:center;gap:.5rem;font-weight:600;font-size:.9rem}",
       ".bzc-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:.45rem;padding-right:.2rem}",
       ".bzc-b{padding:.45rem .65rem;border-radius:10px;max-width:92%;white-space:pre-wrap;word-wrap:break-word}",
+      ".bzc-b h3{font-size:1.05em;font-weight:700;margin:.5em 0 .3em}",
+      ".bzc-b hr{border:0;border-top:1px solid #333;margin:.55em 0}",
       ".bzc-u{background:#1f1f1f;align-self:flex-end}",
       ".bzc-a{background:#101010;border:1px solid #242424;align-self:flex-start}",
       ".bzc-stage{color:#8d8d8d;font-size:.78rem}",
@@ -106,7 +120,8 @@
     host.appendChild(root);
 
     function bubble(kind, text) {
-      var b = el("div", "bzc-b " + kind, text || "");
+      var b = el("div", "bzc-b " + kind);
+      paintReplyText(b, text || "");
       log.appendChild(b);
       log.scrollTop = log.scrollHeight;
       return b;
@@ -320,7 +335,7 @@
         sendBtn.disabled = false;
         stage.textContent = Math.round(performance.now() - started) / 1000 + "s";
         if (data.sessionId) setSession(data.sessionId);
-        if (data.reply) live.textContent = data.reply;
+        if (data.reply) paintReplyText(live, data.reply);
         else if (!liveText) live.textContent = "(no reply)";
         (data.artifacts || []).forEach(card);
         if (data.audio && data.audio.url) card({ kind: "audio", url: data.audio.url, name: data.audio.name, bytes: data.audio.bytes });
