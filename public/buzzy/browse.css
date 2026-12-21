@@ -125,6 +125,26 @@
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 0.9rem;
 }
+
+/* ── Bug 6 (room 17452): float clearance ────────────────────────────────
+   Two fixed floats live in the bottom-right corner: the settings gear
+   (#bzDock, 44x44, bottom/right 16px on phones and 22px on desktop, z:45)
+   and the back-to-top button (.bz-totop, 3.3rem round, bottom 72px on
+   phones / 78px on desktop, z:40). The taller footprint measured up from
+   the viewport bottom is the totop: 72 + 52.8 = 124.8px on phones,
+   78 + 52.8 = 130.8px on desktop. The results grid and the recipes-shelf
+   lists reserve that plus a ~16px breathing margin below the last row, so
+   the end of the list can always scroll clear of BOTH floats — the covered
+   card area stays tappable, not just visible. The floats themselves stay
+   where they are (17452: "Keep the floats where they are"); a card only
+   passes under them transiently mid-scroll, the same accepted behaviour as
+   the sticky nav (17431 item 5). 148px = 130.8 + 17.2, rounded. */
+:root { --bz-float-clear: 148px; }
+.bz-results-grid,
+.ob-mine,
+.ob-ready {
+  padding-bottom: var(--bz-float-clear);
+}
 .bz-result {
   display: flex;
   align-items: center;

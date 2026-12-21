@@ -29,6 +29,11 @@ export function musicConfigured(): boolean {
   return Boolean(KEY);
 }
 
+/** Can music be made here at all: our own ElevenLabs key, or the managed gateway (the BeeZilla app). */
+export function musicAvailable(): boolean {
+  return Boolean(KEY) || Boolean(VIA_GATEWAY());
+}
+
 /** Human sentences for the two account-level refusals that will actually happen. */
 function explain(status: number, body: string): { code: string; error: string } {
   let detail: { code?: string; message?: string; status?: string } = {};
@@ -100,7 +105,7 @@ export const GENERATE_MUSIC_TOOL = {
 const VIA_GATEWAY = () => (process.env.BZ_MUSIC_VIA_GATEWAY ?? "").trim().replace(/\/+$/, "");
 const GATEWAY_TOKEN = () => (process.env.BZ_CHAT_KEY ?? "").trim();
 
-export async function generateMusic(prompt: string, lengthMs = 20000): Promise<MusicResult> {
+export async function generateMusic(prompt: string, lengthMs = 20000, opts: { instrumental?: boolean } = {}): Promise<MusicResult> {
   const via = VIA_GATEWAY();
   if (!via && !KEY) {
     return {
@@ -125,7 +130,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
       const res = await fetch(`${via}/music`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "audio/mpeg" },
-        body: JSON.stringify({ prompt: text, seconds: Math.round(ms / 1000) }),
+        body: JSON.stringify({ prompt: text, seconds: Math.round(ms / 1000), ...(opts.instrumental ? { instrumental: true } : {}) }),
         signal: AbortSignal.timeout(180000),
       });
       if (!res.ok) {
@@ -161,7 +166,8 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
       headers: { "xi-api-key": KEY, "content-type": "application/json", accept: "audio/mpeg" },
       // music_v2_5 is the current model; without model_id the API silently serves
       // music_v1, which is older and 128 kbps. Verified against the compose docs.
-      body: JSON.stringify({ prompt: text, music_length_ms: ms, model_id: "music_v2_5" }),
+      // force_instrumental: no voice at all, for music under narration (a video book's score).
+      body: JSON.stringify({ prompt: text, music_length_ms: ms, model_id: "music_v2_5", ...(opts.instrumental ? { force_instrumental: true } : {}) }),
       signal: AbortSignal.timeout(120000),
     });
     if (!res.ok) {
@@ -186,7 +192,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
  * plan=free, POST /api/buzzy/music → 200, 144,620 B). Every server-side call goes
  * through this function so there is one place that can spend our music quota.
  */
-export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000): Promise<MusicResult> {
+export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000, opts: { instrumental?: boolean } = {}): Promise<MusicResult> {
   const seconds = Math.max(3, Math.round(lengthMs / 1000));
   const { checkQuota, recordUsage } = await import("./entitlements");
   const verdict = await checkQuota({ userId, scope: "music", units: seconds });
@@ -203,7 +209,7 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
     return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached" };
   }
   const started = Date.now();
-  const made = await generateMusic(prompt, lengthMs);
+  const made = await generateMusic(prompt, lengthMs, opts);
   await recordUsage({
     userId,
     scope: "music",

@@ -352,7 +352,10 @@ export async function myUsageHistory(sql: Sql, userId: string, w: UsageWindow = 
            NULL::float8 AS prompt_tokens,
            NULL::float8 AS completion_tokens,
            u.units::float8 AS units,
-           NULL::float8 AS cost_usd,
+           -- 0099: bz_usage carries the price the meter counted for the piece (the
+           -- video book records spentDollars' per-piece amount here). NULL stays
+           -- NULL — unknown, never free — and the day totals sum it like any cost.
+           u.cost_usd::float8 AS cost_usd,
            NULL AS turn_id,
            NULL AS session_id,
            NULL AS job_id,
