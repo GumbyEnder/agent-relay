@@ -225,6 +225,19 @@ for (const [name, text, expected] of [
   ["a player at the start of a quoted line keeps the line", '> <audio src="/x"></audio> text', '> text'],
 ]) test(`containers: ${name}`, () => assert.equal(run(text, true), expected));
 
+// Numbered lists: as in CommonMark, "2." ends a paragraph inside a list (or when
+// it leaves a blockquote), and is ordinary text inside a paragraph.
+for (const [name, text, expected] of [
+  ["a second numbered item ends an unclosed code span", '1. Open `the player\n2. Listen <audio src="/x"></audio>\n3. Run `npm start`', '1. Open `the player\n2. Listen\n3. Run `npm start`'],
+  ["a list starting at 2 ends a code span at each item", 'Steps:\n\n2. Open `the player\n3. Listen <audio src="/x"></audio>\n4. Run `npm start`', 'Steps:\n\n2. Open `the player\n3. Listen\n4. Run `npm start`'],
+  ["a numbered item that leaves a quote ends the quote's code span", '> Use `x\n2. Listen <audio src="/x"></audio> `', '> Use `x\n2. Listen `'],
+  ["a numbered item after a lazy line ends the code span", '1. Open `the player\nlazy line\n2. Listen <audio src="/x"></audio>\n3. `x`', '1. Open `the player\nlazy line\n2. Listen\n3. `x`'],
+  ["a \"2.\" line inside a paragraph is text, so code across it is kept", 'Use `<audio\n2. controls>` in HTML.' + PLAYER, 'Use `<audio\n2. controls>` in HTML.'],
+  ["after a list ends, \"2.\" is text again", '1. a\n\nUse `<audio\n2. controls>` here.' + PLAYER, '1. a\n\nUse `<audio\n2. controls>` here.'],
+  ["a fence at the left edge ends the list", '1. a\n```\nc\n```\nText `<audio\n2. src=x>` z' + PLAYER, '1. a\n```\nc\n```\nText `<audio\n2. src=x>` z'],
+  ["a typical song reply in a numbered list", '1. **Title:** Sunrise\n2. **Listen:** <audio controls src="/a.mp3"></audio>\n3. **Mood:** calm', '1. **Title:** Sunrise\n2. **Listen:**\n3. **Mood:** calm'],
+]) test(`numbered lists: ${name}`, () => assert.equal(run(text, true), expected));
+
 test("speed: backtick runs of every length, none closed, are processed quickly", () => {
   // Each run looked for its partner to the end of the paragraph: about n^1.5.
   const runs = Array.from({ length: 1500 }, (_, i) => '`'.repeat(i + 1) + 'a').join('');
@@ -238,4 +251,59 @@ test("speed: many unclosed inline comments and scripts are processed quickly", (
   const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
   assert.equal(result, 'x <!-- y <script> '.repeat(20_000).trimEnd());
   assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+// Third outside review: list items are containers, as in CommonMark, so a fence
+// or an HTML block can open on an item's own line, and an item's lines are
+// indented to its text. The wrapper cleanup reads nothing inside kept text.
+for (const [name, text, expected] of [
+  ["a script block opened on a list item's line keeps its fence-like line", '- <script>\n  ```\n  </script>\n\n<audio src="/x"></audio>', '- <script>\n  ```\n  </script>'],
+  ["a fence opened on a list item's line keeps its example", '- ```html\n  <audio controls></audio>\n  ```\n\nSong:' + PLAYER, '- ```html\n  <audio controls></audio>\n  ```\n\nSong:'],
+  ["a fence in a nested list item keeps its example", '1. Add the player:\n   - In `index.html`:\n     ```html\n     <audio controls src="song.mp3"></audio>\n     ```\n\nHere:' + PLAYER, '1. Add the player:\n   - In `index.html`:\n     ```html\n     <audio controls src="song.mp3"></audio>\n     ```\n\nHere:'],
+  ["a fence in a list item ends with the item", '- ```\n  code\nOutside <audio src="/x"></audio>', '- ```\n  code\nOutside'],
+  ["an item's text indented four spaces is not code", '1. Listen:\n\n    <audio src="/x"></audio>\n\n2. Enjoy', '1. Listen:\n\n2. Enjoy'],
+  ["code in an item is indented four past the item's text", '1. Example:\n\n       <audio controls></audio>\n\nDone.' + PLAYER, '1. Example:\n\n       <audio controls></audio>\n\nDone.'],
+  ["a quote inside an item keeps code across its lines", '- > Use `<audio\n  > controls>` here.' + PLAYER, '- > Use `<audio\n  > controls>` here.'],
+  ["an empty item cannot interrupt a paragraph", 'Text `a\n*\n<audio src="/x"></audio> `', 'Text `a\n*\n<audio src="/x"></audio> `'],
+  ["a dash alone under text is a heading underline", 'Text `a\n-\n` <audio src="/x"></audio>', 'Text `a\n-\n`'],
+  ["a comment does not hide a wrapper's start", '<!-- <p title="-->\n"><audio></audio></p>', '<!-- <p title="-->\n"></p>'],
+  ["a script does not hide a wrapper's start", '<script>var x = \'<p title="\';</script>\n"><audio></audio></p>', '<script>var x = \'<p title="\';</script>\n"></p>'],
+  ["an escaped wrapper is text", '\\<p><audio src="/x"></audio></p>', '\\<p></p>'],
+  ["a reply's own control characters stay", 'A\x01B\0C<audio></audio>D', 'A\x01B\0CD'],
+]) test(`third review: ${name}`, () => assert.equal(run(text, true), expected));
+
+// Raw HTML blocks (CommonMark types 1-2, 6 and 7): no Markdown inside, so no
+// fence, code span or escape there, and a player there is a real player.
+for (const [name, text, expected] of [
+  ["a fence-like line inside a div block is not a fence", '<div>\n```\n<audio src="/x"></audio>\n</div>', '<div>\n```\n</div>'],
+  ["backticks inside a div block are text", '<div>\n`<audio src="/x"></audio>`\n</div>', '<div>\n``\n</div>'],
+  ["a lone player tag opens a raw block", '<audio controls>\n```\n<source src="a.mp3">\n</audio>', '```'],
+  ["a lone tag cannot interrupt a paragraph", 'Text\n<audio controls>\n```\n<source src="a.mp3">', 'Text\n```\n<source src="a.mp3">'],
+  ["an HTML block ends at a blank line", '<div>\n<audio src="/x"></audio>\n\n```\n<audio controls></audio>\n```', '<div>\n\n```\n<audio controls></audio>\n```'],
+  ["a comment line is raw HTML to its end", '<!-- note --> `<audio src="/x"></audio>`', '<!-- note --> ``'],
+  ["a figure around a player goes with it", '<figure>\n  <audio controls src="x.mp3"></audio>\n</figure>\n\nEnjoy', 'Enjoy'],
+]) test(`raw HTML blocks: ${name}`, () => assert.equal(run(text, true), expected));
+
+test("speed: blank lines under a deeply nested list are processed quickly", () => {
+  // Each blank line went through every open list item.
+  const list = '- '.repeat(50_000) + 'a';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(list + '\n'.repeat(100_000) + '<audio src="x"></audio>'));
+  assert.equal(result, list);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+test("speed: many list markers on one line are processed quickly", () => {
+  // A thematic-break check after each marker rescanned the rest of the line.
+  const markers = '- '.repeat(100_000) + 'a';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(markers + ' <audio src="x"></audio>'));
+  assert.equal(result, markers);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+test("speed: very deep wrappers around one player are processed quickly", () => {
+  // Each emptied wrapper refilled everything inside it: quadratic in the depth.
+  const text = 'Before' + '<p>'.repeat(200_000) + '<audio></audio>' + '</p>'.repeat(200_000) + 'After';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, 'BeforeAfter');
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
 });

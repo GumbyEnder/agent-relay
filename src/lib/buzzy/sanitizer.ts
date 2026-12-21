@@ -74,133 +74,278 @@ export function stripAttachedAudioMarkup(text: string): string {
   // list item, a deeper quote, code, an HTML block): code spans, tags and
   // inline comments end there.
   const paragraphEnds = new Uint8Array(n);
-  // An HTML block (a comment, or script/pre/style/textarea, opening a line) is
+  // Lines of an HTML block are raw HTML, not Markdown: a backtick or a
+  // backslash there is plain text, and a player there is a real player.
+  const rawHtml = new Uint8Array(n);
+  // An HTML block (a comment, or script/pre/style/textarea, opening a block) is
   // not Markdown: a fence-like line inside it is not a fence. Keyed by the "<"
   // that opens the block; the value is where the block's last line ends.
   const htmlBlockEnds = new Map<number, number>();
-  let fence: { char: string; length: number; quoteDepth: number } | undefined;
-  let htmlBlock: { start: number; end: RegExp; quoteDepth: number } | undefined;
+  // The Markdown containers open at the current line, outermost first, as in
+  // CommonMark: a blockquote, or a list item whose text starts `indent`
+  // columns in from where its parent's text starts.
+  const containers: { quote: boolean; indent: number }[] = [];
+  // Where the blockquotes are in `containers`, in order: a blank line stays in
+  // every list item up to the next blockquote, found here in log time instead
+  // of item by item (that was quadratic under a deep list).
+  const quoteIndexes: number[] = [];
+  const closeFrom = (depth: number) => {
+    containers.length = depth;
+    while (quoteIndexes.length > 0 && quoteIndexes[quoteIndexes.length - 1] >= depth) quoteIndexes.pop();
+  };
+  const nextQuote = (from: number) => {
+    let low = 0;
+    let high = quoteIndexes.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (quoteIndexes[middle] < from) low = middle + 1;
+      else high = middle;
+    }
+    return low < quoteIndexes.length ? quoteIndexes[low] : containers.length;
+  };
+  // The leaf block open in the innermost container.
+  let leaf:
+    | { kind: "paragraph" }
+    | { kind: "fence"; char: string; length: number }
+    | { kind: "html"; start: number; end: RegExp | undefined }
+    | { kind: "code" }
+    | undefined;
+  const fenceAt = /(`{3,}|~{3,})(.*)/y;
+  const htmlAt = /<(?:!--|(script|pre|style|textarea)(?=[\s>]|$))/iy;
+  // HTML blocks that run to a blank line: a block-level tag (CommonMark type 6),
+  // or any other lone complete tag where no paragraph goes on (type 7).
+  const blockTagAt = new RegExp("</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|" +
+    "colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|" +
+    "head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|" +
+    "search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \\t>]|/>|$)", "iy");
+  const loneTagAt = /<\/?(?!(?:script|style|pre|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?:[^<>"']|"[^"]*"|'[^']*')*>[ \t]*$/iy;
+  const headingAt = /#{1,6}(?:[ \t]|$)/y;
+  const itemAt = /(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/y;
+  // The line being read: `pos` indexes it and `col` is the column there (a
+  // tab runs to the next multiple of four); the whitespace at `pos` ends at
+  // `runEnd`, in column `runCol`.
+  let body = "";
+  let pos = 0;
+  let col = 0;
+  let runEnd = 0;
+  let runCol = 0;
+  const measure = () => {
+    runEnd = pos;
+    runCol = col;
+    while (runEnd < body.length && (body[runEnd] === " " || body[runEnd] === "\t")) {
+      runCol += body[runEnd] === "\t" ? 4 - runCol % 4 : 1;
+      runEnd++;
+    }
+  };
+  // Moves past the ">" at `runEnd` and one space after it; blockquote markers
+  // are container syntax, so a tag or a code span reads straight through them.
+  const takeQuoteMarker = (offset: number) => {
+    const from = pos;
+    pos = runEnd + 1;
+    col = runCol + 1;
+    if (body[pos] === " " || body[pos] === "\t") {
+      col += body[pos] === "\t" ? 4 - col % 4 : 1;
+      pos++;
+    }
+    quoteMarkers.fill(1, offset + from, offset + pos);
+    measure();
+  };
   let offset = 0;
-  let tagQuote: string | undefined;
-  // An indented code block cannot interrupt a paragraph or an HTML block, so an
-  // indented line is code only at the start, after a blank line, after code, or
-  // after a heading (an indented <source> inside a player is still the player).
-  let codeMayStart = true;
-  let previousDepth = 0;
-  let previousStandsAlone = false;
+  // Whether the rest of the line from `at` is a thematic break (1) or only a
+  // setext heading underline (2). Worked out once per line, from its end: a
+  // regular expression tried after each of many list markers was quadratic.
+  let ruleLine = -1;
+  let ruleChar = "";
+  let ruleFrom = 0;
+  let ruleThird = -1;
+  let ruleRun = 0;
+  const isRule = (at: number) => {
+    if (ruleLine !== offset) {
+      ruleLine = offset;
+      let end = body.length;
+      while (end > 0 && (body[end - 1] === " " || body[end - 1] === "\t")) end--;
+      ruleChar = end > 0 ? body[end - 1] : "";
+      // The last unbroken run of that character, and how far back the line
+      // holds only it and whitespace (with the third one from the end).
+      ruleRun = end;
+      while (ruleRun > 0 && body[ruleRun - 1] === ruleChar) ruleRun--;
+      ruleFrom = end;
+      ruleThird = -1;
+      let count = 0;
+      while (ruleFrom > 0 && (body[ruleFrom - 1] === ruleChar || body[ruleFrom - 1] === " " || body[ruleFrom - 1] === "\t")) {
+        ruleFrom--;
+        if (body[ruleFrom] === ruleChar && ++count === 3) ruleThird = ruleFrom;
+      }
+    }
+    const char = body[at];
+    if (char !== ruleChar || at < ruleFrom) return 0;
+    if ((char === "-" || char === "*" || char === "_") && at <= ruleThird) return 1;
+    return (char === "-" || char === "=") && at >= ruleRun ? 2 : 0;
+  };
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-    const rawBody = line.replace(/\r?\n$/, "");
-    const quotePrefix = rawBody.match(/^(?: {0,3}> ?)+/)?.[0] ?? "";
-    const quoteDepth = quotePrefix.match(/>/g)?.length ?? 0;
-    const body = rawBody.slice(quotePrefix.length);
-    quoteMarkers.fill(1, offset, offset + quotePrefix.length);
-    // A quoted fence or HTML block ends when its blockquote ends. In a fence, a
-    // closer with extra quote markers is literal text, not a closing fence.
-    if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
-    if (htmlBlock && quoteDepth < htmlBlock.quoteDepth) {
-      htmlBlockEnds.set(htmlBlock.start, offset);
-      htmlBlock = undefined;
-    }
-    const marker = body.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    const inFence = !!fence;
-    const inHtml = !!htmlBlock;
-    let fenceMarker = false;
-    if (fence) {
-      if (quoteDepth === fence.quoteDepth && marker && marker[1][0] === fence.char &&
-          marker[1].length >= fence.length && /^\s*$/.test(marker[2])) {
-        fence = undefined;
-        fenceMarker = true;
-      }
-    } else if (!htmlBlock && marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      fence = { char: marker[1][0], length: marker[1].length, quoteDepth };
-      fenceMarker = true;
-    }
-    const blank = !/\S/.test(body);
-    let columns = 0;
-    for (const char of body) {
-      if (char === " ") columns++;
-      else if (char === "\t") columns += 4 - columns % 4;
-      else break;
-      if (columns >= 4) break;
-    }
-    const heading = /^ {0,3}#{1,6}(?:\s|$)/.test(body);
-    // A thematic break or a setext underline.
-    const rule = /^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,}|=+\s*|-+\s*)$/.test(body);
-    // A list item that may interrupt a paragraph: a bullet, or "1." / "1)".
-    const listItem = /^ {0,3}(?:[-+*]|1[.)])[ \t]+\S/.test(body);
-    // A new block ends the paragraph before it, and any tag left open there.
-    const newBlock = !inFence && !inHtml &&
-      (blank || quoteDepth > previousDepth || previousStandsAlone || heading || rule || listItem);
-    if (newBlock) tagQuote = undefined;
-    const indentedCode: boolean = !inFence && !fenceMarker && !inHtml && !blank && codeMayStart &&
-      tagQuote === undefined && columns >= 4;
-    let htmlStart = false;
-    if (inHtml && htmlBlock && htmlBlock.end.test(body)) {
-      htmlBlockEnds.set(htmlBlock.start, offset + line.length);
-      htmlBlock = undefined;
-    } else if (!inFence && !fenceMarker && !inHtml && !indentedCode) {
-      const start = /^ {0,3}<(?:!--|(script|pre|style|textarea)(?=[\s>]|$))/i.exec(body);
-      if (start) {
-        htmlStart = true;
-        const at = offset + quotePrefix.length + start[0].indexOf("<");
-        const end = start[1] ? /<\/\s*(?:script|pre|style|textarea)\s*>/i : /-->/;
-        if (end.test(body)) htmlBlockEnds.set(at, offset + line.length);
-        else htmlBlock = { start: at, end, quoteDepth };
-      }
-    }
-    const htmlLine: boolean = inHtml || htmlStart;
-    const codeLine: boolean = inFence || fenceMarker || indentedCode;
-    if (offset > 0 && (newBlock || codeLine || htmlStart)) paragraphEnds[offset - 1] = 1;
-    if (codeLine) {
-      protectedChars.fill(1, offset, offset + line.length);
-    } else if (htmlLine) {
-      tagQuote = undefined;
-    } else {
-      // Continuation lines of a player tag are HTML, even when indented.
-      let i = quotePrefix.length;
-      const inlineCode = new Uint8Array(line.length);
-      const runs = [...line.matchAll(/`+/g)];
-      // A run closes at the next run of the same length. Find those in one
-      // backward pass: searching from the first run each time is quadratic.
-      const nextSameLength = new Int32Array(runs.length).fill(-1);
-      const laterRun = new Map<number, number>();
-      for (let r = runs.length - 1; r >= 0; r--) {
-        nextSameLength[r] = laterRun.get(runs[r][0].length) ?? -1;
-        laterRun.set(runs[r][0].length, r);
-      }
-      for (let r = 0; r < runs.length; r++) {
-        const close = nextSameLength[r];
-        if (close >= 0) {
-          inlineCode.fill(1, runs[r].index, runs[close].index + runs[close][0].length);
-          r = close;
-        }
-      }
-      while (i < line.length) {
-        if (tagQuote === undefined) {
-          // `\s*(?:\/\s*)?`, not `\s*\/?\s*`: two adjacent `\s*` backtrack
-          // quadratically on a "<" followed by a long run of whitespace.
-          const tag = /<\s*(?:\/\s*)?(?:audio|source|track)(?=[\s/>])/gi;
-          tag.lastIndex = i;
-          const start = tag.exec(line);
-          if (!start) break;
-          i = start.index + start[0].length;
-          if (inlineCode[start.index]) continue;
-          tagQuote = "";
-        }
-        for (; i < line.length; i++) {
-          const char = line[i];
-          if (tagQuote) { if (char === tagQuote) tagQuote = ""; }
-          else if (char === '"' || char === "'") tagQuote = char;
-          else if (char === ">") { tagQuote = undefined; i++; break; }
+    body = line.replace(/\r?\n$/, "");
+    pos = 0;
+    col = 0;
+    measure();
+    // Which of the open containers this line stays in.
+    let matched = 0;
+    for (; matched < containers.length; matched++) {
+      if (containers[matched].quote) {
+        if (runCol - col > 3 || body[runEnd] !== ">") break;
+        takeQuoteMarker(offset);
+      } else if (runEnd >= body.length) {
+        // A blank line does not end a list item.
+        matched = nextQuote(matched);
+        break;
+      } else {
+        // A list item goes on while its lines are indented to its text.
+        let want = containers[matched].indent;
+        if (runCol - col < want) break;
+        while (want > 0 && pos < runEnd) {
+          const width = body[pos] === "\t" ? 4 - col % 4 : 1;
+          pos++;
+          col += width;
+          want -= width;
         }
       }
     }
-    codeMayStart = blank || codeLine || htmlLine || heading || rule;
-    previousStandsAlone = codeLine || (htmlLine && !htmlBlock) || heading || rule;
-    previousDepth = quoteDepth;
+    const allMatched = matched === containers.length;
+    let codeLine = false;
+    let htmlLine = false;
+    // Whether this line goes on with the paragraph or HTML block above it.
+    let continues = false;
+    // A fence, an HTML block or indented code takes in the lines that stay in
+    // all its containers; any other line ends it (only a paragraph is lazy).
+    if (leaf && leaf.kind !== "paragraph") {
+      if (allMatched && leaf.kind === "fence") {
+        fenceAt.lastIndex = runEnd;
+        const close = runCol - col <= 3 ? fenceAt.exec(body) : null;
+        if (close && close[1][0] === leaf.char && close[1].length >= leaf.length && !/\S/.test(close[2])) {
+          leaf = undefined;
+        }
+        codeLine = true;
+      } else if (allMatched && leaf.kind === "html" && (leaf.end || runEnd < body.length)) {
+        if (leaf.end?.test(body.slice(pos))) {
+          htmlBlockEnds.set(leaf.start, offset + line.length);
+          leaf = undefined;
+        }
+        htmlLine = continues = true;
+      } else if (allMatched && leaf.kind === "code" && (runEnd >= body.length || runCol - col >= 4)) {
+        codeLine = true;
+      } else {
+        if (leaf.kind === "html") htmlBlockEnds.set(leaf.start, offset);
+        leaf = undefined;
+      }
+    }
+    if (!codeLine && !htmlLine) {
+      const paragraphOpen = leaf?.kind === "paragraph";
+      let started = false;
+      let lineText = false;
+      let opens: typeof leaf;
+      // New containers and blocks, read from where the open containers end.
+      while (runEnd < body.length) {
+        const at = runEnd;
+        if (runCol - col >= 4) {
+          // Indented code cannot interrupt a paragraph, not even a lazy one.
+          if (!paragraphOpen || started) {
+            opens = { kind: "code" };
+            codeLine = true;
+          } else {
+            lineText = true;
+          }
+          break;
+        }
+        if (body[at] === ">") {
+          closeFrom(matched);
+          quoteIndexes.push(matched);
+          containers.push({ quote: true, indent: 0 });
+          matched++;
+          takeQuoteMarker(offset);
+          started = true;
+          continue;
+        }
+        // A thematic break, or a setext underline under the paragraph (a lone
+        // "-" elsewhere is an empty list item, and "=" is text).
+        const rule = isRule(at);
+        if (rule === 1 || (rule === 2 && paragraphOpen && allMatched && !started)) break;
+        itemAt.lastIndex = at;
+        const item = itemAt.exec(body);
+        if (item) {
+          const markerEnd = itemAt.lastIndex;
+          const markerCol = runCol + markerEnd - at;
+          let gapEnd = markerEnd;
+          let gapCol = markerCol;
+          while (gapEnd < body.length && (body[gapEnd] === " " || body[gapEnd] === "\t")) {
+            gapCol += body[gapEnd] === "\t" ? 4 - gapCol % 4 : 1;
+            gapEnd++;
+          }
+          const empty = gapEnd >= body.length;
+          // Where the line could go on with a paragraph, only a bullet or "1."
+          // with text after it starts an item; in a list ("2." after "1.") or
+          // past a blockquote's end, any number does.
+          if (!(paragraphOpen && allMatched && !started) ||
+              (!empty && (item[1] === undefined || Number(item[1]) === 1))) {
+            const gap = gapCol - markerCol;
+            const padding = empty || gap > 4 ? 1 : gap;
+            closeFrom(matched);
+            containers.push({ quote: false, indent: markerCol - col + padding });
+            matched++;
+            if (empty || gap <= 4) {
+              pos = gapEnd;
+              col = gapCol;
+            } else {
+              // Five or more spaces: the text is indented code one space in.
+              pos = markerEnd + 1;
+              col = markerCol + (body[markerEnd] === "\t" ? 4 - markerCol % 4 : 1);
+            }
+            measure();
+            started = true;
+            continue;
+          }
+        }
+        fenceAt.lastIndex = at;
+        const fence = fenceAt.exec(body);
+        if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
+          opens = { kind: "fence", char: fence[1][0], length: fence[1].length };
+          codeLine = true;
+          break;
+        }
+        htmlAt.lastIndex = at;
+        const html = htmlAt.exec(body);
+        if (html) {
+          const end = html[1] ? /<\/\s*(?:script|pre|style|textarea)\s*>/i : /-->/;
+          if (end.test(body.slice(at))) htmlBlockEnds.set(offset + at, offset + line.length);
+          else opens = { kind: "html", start: offset + at, end };
+          htmlLine = true;
+          break;
+        }
+        blockTagAt.lastIndex = at;
+        loneTagAt.lastIndex = at;
+        if (blockTagAt.test(body) || ((!paragraphOpen || started) && loneTagAt.test(body))) {
+          opens = { kind: "html", start: offset + at, end: undefined };
+          htmlLine = true;
+          break;
+        }
+        headingAt.lastIndex = at;
+        lineText = !headingAt.test(body);
+        break;
+      }
+      if (lineText && paragraphOpen && !started) {
+        // The paragraph goes on (lazily, when the line left some containers).
+        continues = true;
+      } else {
+        // Anything else closes the containers the line left, and the paragraph.
+        closeFrom(matched);
+        leaf = lineText ? { kind: "paragraph" } : opens;
+      }
+    }
+    // Code spans, tags and inline comments end with their paragraph.
+    if (offset > 0 && !continues) paragraphEnds[offset - 1] = 1;
+    if (codeLine) protectedChars.fill(1, offset, offset + line.length);
+    if (htmlLine) rawHtml.fill(1, offset, offset + line.length);
     offset += line.length;
   }
-  if (htmlBlock) htmlBlockEnds.set(htmlBlock.start, n);
+  if (leaf?.kind === "html") htmlBlockEnds.set(leaf.start, n);
 
   // Where the paragraph around any position stops, in constant time.
   const nextStop = new Int32Array(n + 1);
@@ -229,9 +374,9 @@ export function stripAttachedAudioMarkup(text: string): string {
   // of its own length, so an unmatched run no longer rescans the paragraph.
   const runs = new Map<number, number[]>();
   for (let p = 0; p < n;) {
-    if (text[p] !== "`" || protectedChars[p]) { p++; continue; }
+    if (text[p] !== "`" || protectedChars[p] || rawHtml[p]) { p++; continue; }
     const start = p;
-    while (p < n && text[p] === "`" && !protectedChars[p]) p++;
+    while (p < n && text[p] === "`" && !protectedChars[p] && !rawHtml[p]) p++;
     byKey(runs, p - start, start);
   }
   const runFinders = new Map<number, (from: number) => number>();
@@ -247,13 +392,20 @@ export function stripAttachedAudioMarkup(text: string): string {
   const removed = new Uint8Array(n);
   const rawStart = /<(script|style|textarea)(?=[\s/>])/iy;
   const tagStart = /<\s*(?:\/\s*)?([a-z][a-z0-9-]*)(?=[\s/>])/iy;
+  // What this pass reads as literal text (an escaped character, an HTML comment,
+  // script/style/textarea content) is kept whole, and the wrapper cleanup
+  // below must not read a tag inside it either.
+  const keep = (from: number, to: number) => {
+    protectedChars.fill(1, from, to);
+    return to;
+  };
   // HTML tags bind before backticks in their attributes. Code spans, tags and
   // inline comments end with their paragraph; escapes count only outside a
   // code span.
   for (let i = 0; i < n;) {
     if (protectedChars[i]) { i++; continue; }
-    if (text[i] === "\\" && i + 1 < n && /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/.test(text[i + 1])) {
-      i += 2;
+    if (text[i] === "\\" && !rawHtml[i] && i + 1 < n && /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/.test(text[i + 1])) {
+      i = keep(i, i + 2);
       continue;
     }
     if (text[i] === "<") {
@@ -263,16 +415,16 @@ export function stripAttachedAudioMarkup(text: string): string {
       const blockEnd = htmlBlockEnds.get(i);
       if (text.startsWith("<!--", i)) {
         const close = nextCommentEnd(i + 2);
-        if (blockEnd !== undefined) { i = close >= 0 && close < blockEnd ? close + 3 : blockEnd; continue; }
-        if (close >= 0 && close < stop) { i = close + 3; continue; }
+        if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? close + 3 : blockEnd); continue; }
+        if (close >= 0 && close < stop) { i = keep(i, close + 3); continue; }
       }
       rawStart.lastIndex = i;
       const raw = rawStart.exec(text);
       if (raw) {
         const close = finder(rawFinders, rawEnds, raw[1].toLowerCase())(i + raw[0].length);
         const closeEnd = close >= 0 ? rawEndAfter.get(close) ?? n : n;
-        if (blockEnd !== undefined) { i = close >= 0 && close < blockEnd ? closeEnd : blockEnd; continue; }
-        if (close >= 0 && close < stop) { i = closeEnd; continue; }
+        if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? closeEnd : blockEnd); continue; }
+        if (close >= 0 && close < stop) { i = keep(i, closeEnd); continue; }
       }
       tagStart.lastIndex = i;
       const start = tagStart.exec(text);
@@ -296,7 +448,7 @@ export function stripAttachedAudioMarkup(text: string): string {
         }
       }
     }
-    if (text[i] !== "`") { i++; continue; }
+    if (text[i] !== "`" || rawHtml[i]) { i++; continue; }
     let end = i;
     while (end < n && text[end] === "`" && !protectedChars[end]) end++;
     const close = finder(runFinders, runs, end - i)(end);
@@ -309,21 +461,24 @@ export function stripAttachedAudioMarkup(text: string): string {
   }
   if (!removed.includes(1)) return text;
 
-  const mask = text.split("").map((char, i) => protectedChars[i] ? "\0" : char).join("");
+  // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
+  // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker.
+  const mask = text.split("").map((char, i) =>
+    protectedChars[i] ? "\0" : char === "\0" || char === "\x01" ? "\x02" : char).join("");
   let view = mask.split("").map((char, i) => removed[i] ? "\x01" : char).join("");
   // Remove only empty wrappers that actually held removed player markup,
-  // however deeply nested: one pass with a stack, not one pass per level.
-  // The control markers exist only in this temporary view.
+  // however deeply nested: one pass with a stack, not one pass per level, and
+  // each wrapper removes only its own two tags (what it held is gone already).
   // eslint-disable-next-line no-control-regex
   const wrapperOpen = /<\s*(p|figure|div|center|span)\b(?:[^<>"'\0\x01]|"[^"\0\x01]*"|'[^'\0\x01]*')*>/iy;
   const wrapperClose = /<\s*\/\s*(p|figure|div|center|span)\s*>/iy;
-  const wrappers: { name: string; start: number; held: boolean; empty: boolean }[] = [];
+  const wrappers: { name: string; start: number; openEnd: number; held: boolean; empty: boolean }[] = [];
   for (let p = 0; p < n;) {
     if (view[p] === "<") {
       wrapperOpen.lastIndex = p;
       const opened = wrapperOpen.exec(view);
       if (opened) {
-        wrappers.push({ name: opened[1].toLowerCase(), start: p, held: false, empty: true });
+        wrappers.push({ name: opened[1].toLowerCase(), start: p, openEnd: wrapperOpen.lastIndex, held: false, empty: true });
         p = wrapperOpen.lastIndex;
         continue;
       }
@@ -334,7 +489,8 @@ export function stripAttachedAudioMarkup(text: string): string {
         wrappers.pop();
         const outer = wrappers[wrappers.length - 1];
         if (inner.empty && inner.held) {
-          removed.fill(1, inner.start, wrapperClose.lastIndex);
+          removed.fill(1, inner.start, inner.openEnd);
+          removed.fill(1, p, wrapperClose.lastIndex);
           if (outer) outer.held = true;
         } else if (outer) {
           outer.empty = false;
