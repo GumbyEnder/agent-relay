@@ -64,7 +64,7 @@
  * computer, with a History to go back to (see "Saving" below). This browser keeps a
  * copy too (localStorage "bz.board.<id>", version 2): the board opens from it at once,
  * and it holds every edit while the account can't be reached.
- * Built from DOM nodes and textContent only — nothing from a card is ever HTML.
+ * Built from DOM nodes and textContent only — card fields stay textContent; reply text is the bounded subset as nodes (reply-markdown.js), never parsed as HTML.
  */
 (function () {
   "use strict";

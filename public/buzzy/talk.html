@@ -669,6 +669,12 @@
       color: #D8D8D8;
       font-size: 0.9rem;
     }
+    /* Bug 4 shape A: the reply body is nodes (reply-markdown.js). The host is
+       pre-wrap so a line break is the "\n" character, never a <br>; h3 and hr
+       stay at bubble scale instead of browser-default spacing. */
+    .bubble-text { white-space: pre-wrap; word-wrap: break-word; }
+    .bubble-text h3 { font-size: 1.05em; font-weight: 700; margin: 0.5em 0 0.3em; }
+    .bubble-text hr { border: 0; border-top: 1px solid #3A3A3A; margin: 0.55em 0; }
     .bubble.me {
       background: var(--bz-col);
       border-color: var(--bz-yellow-dim);
@@ -2132,6 +2138,7 @@
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/money-check.js"></script>
   <script src="/buzzy/promise-check.js"></script>
+  <script src="/buzzy/reply-markdown.js"></script>
   <script src="/buzzy/avatar.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
   <script>
@@ -3515,24 +3522,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
       return base ? base.charAt(0).toUpperCase() + base.slice(1) : "this document";
     }
-    /**
-     * W3 (brief 15988): a reply may carry a labelled markdown link to a document it
-     * made — "[Download the calendar (.ics)](/api/buzzy/documents/…?format=ics)".
-     * The bubble renders that as a download chip: the href stays same-origin, so the
-     * click goes out with the session cookie that makes an .ics actually download,
-     * and a bare route can never stand in the sentence as prose. Only same-origin
-     * document routes are chipped; every other bracket is left exactly as written.
-     */
-    function documentLinkChips(escapedText) {
-      return String(escapedText).replace(
-        /\[([^\[\]\n]{1,90})\]\((\/api\/buzzy\/documents\/[^)\s]+)\)/g,
-        function (_whole, label, href) {
-          var ics = /[?&]format=ics\b/.test(href);
-          var safe = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-          return '<a class="doc-chip" href="' + safe + '"' + (ics ? " download" : "") + ">" + label + "</a>";
-        },
-      );
-    }
+    // The W3 document-chip rule (brief 15988) lives in reply-markdown.js now: Bug 4
+    // shape A paints the bubble body as nodes, and this string renderer's one caller
+    // was that body. The rule moved with it — same regex, same same-origin
+    // /api/buzzy/documents/ surface, same doc-chip class and .ics download
+    // attribute — pinned in scripts/test-reply-markdown.ts and the W3 pins in
+    // scripts/test-reply-guards.ts.
 
     function renderFileCard(doc) {
       var name = String(doc.filename || "document");
@@ -3686,11 +3681,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })(chatState.messages);
       const html = ordered.map((m) => {
         const cls = m.role === "user" ? "bubble me" : "bubble";
-        // A question's suggested answer is its button (renderChoice); the "Suggested:"
-        // line stays in the stored text for voice and the other chat surfaces.
-        const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
-        const escaped = documentLinkChips(shown.replace(/</g, "&lt;").replace(/\n/g, "<br>"));
-        var bubble = '<div class="' + cls + '">' + escaped + "</div>";
+        // Bug 4 (QA 16851 item 4), shape A as called in 17343: the reply body is
+        // painted as NODES by the bounded markdown subset (reply-markdown.js) in
+        // the pass below — a line that is only *** or --- becomes hr, a ### line
+        // becomes h3, **...** becomes strong; createElement + textContent, never
+        // innerHTML, so a <script> in a reply stays text. Reply text never travels
+        // through this string pipeline: it carries only our own card markup. The
+        // draft textarea and documentToMarkdown keep their own text untouched.
+        var bubble = '<div class="' + cls + '"><div class="bubble-text" data-bz-reply></div></div>';
         // Keep the warning with this reply through repaints, outside the reply itself.
         if (m.role === "assistant" && m.voiceIncomplete) bubble = '<p role="note"><strong>' + VOICE_INCOMPLETE_NOTICE + "</strong></p>" + bubble;
         if (m.document && m.document.downloadUrl) {
@@ -3754,6 +3752,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return bubble;
       }).join("");
       container.innerHTML = html;
+      // Bug 4 shape A: paint every reply body from state as nodes — the bounded
+      // display subset plus the document-chip rule, never parsed as HTML. Hosts
+      // come back in message order, so ordered[i] is the message each host shows.
+      // If the renderer script did not load, the plain-text behaviour stands.
+      (function paintReplyBodies() {
+        var hosts = container.querySelectorAll("[data-bz-reply]");
+        for (var i = 0; i < hosts.length && i < ordered.length; i++) {
+          var msg = ordered[i];
+          // A question's suggested answer is its button (renderChoice); the "Suggested:"
+          // line stays in the stored text for voice and the other chat surfaces.
+          var shown = msg.choice && msg.choice.kind === "question" ? String(msg.content).replace(/\nSuggested: [\s\S]*$/, "") : String(msg.content);
+          var host = hosts[i];
+          if (window.BeeZillaReplyMarkdown) window.BeeZillaReplyMarkdown.renderInto(host, shown);
+          else host.textContent = shown;
+        }
+      })();
       fillTalkFaces(container);
       container.querySelectorAll(".bz-choice button").forEach(function (b) {
         b.addEventListener("click", function () { pressChoice(b); });
