@@ -179,7 +179,7 @@ import {
   type TurnTrace,
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
-import { asksTheLiveWorldThisTurn } from "./webPrepass";
+import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
@@ -1948,12 +1948,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
   const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history });
+  // CR-61 Bug B (room 16871/16873): the ask-classifiers read the ASK, not the
+  // paste. "update the landing page copy" inside pasted notes matched
+  // CHANGE_SOFTWARE in handsToAgents, the turn became agent work, and "What did
+  // we decide?" was answered with the budget question ($20/$50/$200) instead
+  // of the decision — the phrase leaked out of material nobody asked about.
+  // On a paste turn personWordsOutsidePaste returns the person's own words; on
+  // any other turn it returns null and the whole message is read as before.
+  const judgedMessage = personWordsOutsidePaste(message) ?? message;
   // Work handed to agents (a coding project, research at scale) costs more than a
   // reply: it needs a budget before it starts (askOrGo.ts). Lockdown sends nothing to
   // outside agents, and a maker lane makes its thing inside the turn.
-  const agentWork = !lockdown && !makerLane && handsToAgents(message);
+  const agentWork = !lockdown && !makerLane && handsToAgents(judgedMessage);
   const knownBudget = readBudget(factsText.find((f) => f.key === BUDGET_KEY)?.value);
-  const assessment = assessRequest(message, {
+  const assessment = assessRequest(judgedMessage, {
     priorTurns: history.filter((h) => h.role === "user").length,
     knownFacts: knownFacts.length,
     hasDraft: hasExistingDraft,
