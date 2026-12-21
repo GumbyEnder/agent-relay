@@ -7647,7 +7647,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (askedSession && chatState.sessionId === askedSession && !chatState.jobId && Array.isArray(data.pictures)) {
           chatState.picturesFor = { sessionId: askedSession, ids: data.pictures.slice(0, 6) };
         }
-        if (msgs.length >= 2) {
+        // QA bug 3: a one-row transcript is the seeded first question (the
+        // start route persists it as an assistant row), not a stray — restore
+        // it instead of falling through to the generic opener. A lone USER row
+        // is a turn that died mid-flight, not a question anyone asked, so it
+        // keeps falling through to the job opener (brief 17051). Empty
+        // transcripts still get the opener below.
+        if (msgs.length >= 2 || (msgs.length === 1 && msgs[0].role === "assistant")) {
           chatState.messages = msgs;
           // BZ-F004: restore the structured Decisions captured so far — the
           // box must show server state on reopen, not wait for the next turn.

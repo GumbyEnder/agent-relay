@@ -124,14 +124,48 @@ function run({ messages = [], transcript = null, jobId = null, sessionId = "s1",
   check("no extra opener is appended below it", got.length === 2, "got " + got.length);
 }
 
-// 5. CR-85: the card on screen belongs to the conversation being left — restore clears it first.
+// 5. QA bug 3 / brief 17051: a lone assistant row is the seeded first question
+//    (the start routes persist it at job creation) — restore it verbatim instead
+//    of letting the generic opener overwrite it. RED on main, where the gate
+//    demanded >= 2 rows and a one-row transcript fell through to the opener.
+{
+  const q = "Who is this handover for, and what are they taking over?";
+  const t = run({
+    jobId: "job_seeded",
+    transcript: { messages: [{ role: "assistant", content: q }] },
+  });
+  await t.ctx.restoreTranscript();
+  const got = t.ctx.chatState.messages;
+  check("a lone assistant row restores as the first question",
+    got.length === 1 && got[0].role === "assistant" && got[0].content === q, JSON.stringify(got));
+  check("no opener is pushed over the seeded question",
+    !(got[0] && got[0].content === OPENER), JSON.stringify(got));
+  check("the seeded conversation is shown, not the greeting",
+    t.calls.show === 1 && t.calls.render === 1, `show ${t.calls.show} render ${t.calls.render}`);
+}
+
+// 6. QA bug 3 / brief 17051: a lone USER row is a turn that died mid-flight,
+//    not a question anyone asked — it must keep falling through to the job
+//    opener. RED on a gate relaxed to >= 1, which restores any lone row.
+{
+  const t = run({
+    jobId: "job_dead_turn",
+    transcript: { messages: [{ role: "user", content: "the invoice is from" }] },
+  });
+  await t.ctx.restoreTranscript();
+  const got = t.ctx.chatState.messages;
+  check("a lone user row falls through to the opener",
+    got.length === 1 && got[0].content === OPENER, JSON.stringify(got));
+}
+
+// 7. CR-85: the card on screen belongs to the conversation being left — restore clears it first.
 {
   const { ctx, calls } = run({ messages: [] });
   await ctx.restoreTranscript();
   check("restore clears the follow-through card", calls.clear === 1, "clear " + calls.clear);
 }
 
-// 6. CR-85: a reload with a stored transcript paints it and returns without waiting on the job GET;
+// 8. CR-85: a reload with a stored transcript paints it and returns without waiting on the job GET;
 //    the card is then redrawn from the job row — the SAME card, never a regenerated one.
 {
   const t = run({
@@ -148,7 +182,7 @@ function run({ messages = [], transcript = null, jobId = null, sessionId = "s1",
   check("the card carries the job's title", t.calls.lastFollow && t.calls.lastFollow.title === "Ticket cut", t.calls.lastFollow && t.calls.lastFollow.title);
 }
 
-// 7. CR-85: the card is an addition, never a gate — a failed job GET draws nothing and costs
+// 9. CR-85: the card is an addition, never a gate — a failed job GET draws nothing and costs
 //    the transcript nothing.
 {
   const t = run({
@@ -162,7 +196,7 @@ function run({ messages = [], transcript = null, jobId = null, sessionId = "s1",
   check("the transcript survives a failed job GET", t.ctx.chatState.messages.length === 2);
 }
 
-// 8. CR-85: the opener path (no usable transcript) fetches the job row anyway — the card renders
+// 10. CR-85: the opener path (no usable transcript) fetches the job row anyway — the card renders
 //    from that same row, so a ?job= link opens with the card already on it.
 {
   const t = run({
@@ -172,6 +206,8 @@ function run({ messages = [], transcript = null, jobId = null, sessionId = "s1",
   await t.ctx.restoreTranscript();
   check("the opener path draws the card from the job row", t.calls.follow === 1 && t.calls.lastFollow && t.calls.lastFollow.ft.items[0].text === "Confirm the load-in", JSON.stringify(t.calls.lastFollow));
 }
+
+
 
 console.log(failed ? "FAIL — " + failed + " check(s)" : "PASS — the opener leads the conversation (" + passed + " checks)");
 process.exit(failed ? 1 : 0);

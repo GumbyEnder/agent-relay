@@ -1157,7 +1157,7 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
 {"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or a cast id who speaks", "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
+Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1329,10 +1329,8 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
     const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
     if (url) { refs.push(url); roles.push({ role: "previous" }); }
   }
-  const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
-    sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
   try {
-    const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles, words), refs);
+    const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail

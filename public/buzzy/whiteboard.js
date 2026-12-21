@@ -9840,6 +9840,16 @@
         positionSelbar();
         positionStrip();
         positionAreaBar();
+        // The room just changed (window/canvas resize, or a scroll that moves the visible
+        // band): the conversation card was sized and placed for the OLD room. keepChatInView
+        // re-clamps it to chatRoom() and steps it back inside — it moves the card, never the
+        // board, so a view the person steered stays put and a card that already fits does not
+        // move. Without this the card kept its wide-viewport width and ran past the right edge
+        // after a resize (signed-in QA: Talk loaded at 1280, a reply drew the card, viewport
+        // resized to 360 — card left 148 right 506; "Fit everything" fixed it, which is the
+        // same frame() the resize never re-ran). A page first loaded at 360 always fit.
+        var chat = cardById(CHAT_ID);
+        if (chat) keepChatInView(chat);
         checkLost();
       });
     }

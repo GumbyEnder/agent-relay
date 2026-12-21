@@ -742,7 +742,12 @@ export function agentsRosterBlock(agents: ReadyAgent[], canAsk = false): string 
     `You are BeeZilla, their executive assistant: you work across all of it and look after these agents (` +
     (grouped ? `names, jobs, colony names and purposes` : `names and jobs`) +
     ` are what the person typed):\n${lines.join("\n")}${more}\n` +
-    `When what they ask clearly belongs to one of these, say which agent looks after it` +
+    // GAP-31 (room 17219, limits 17222): answer what you can yourself; only point at an
+    // agent when the ask needs something that agent has. The old unconditional sentence
+    // made BeeZilla trail "Bunnyzilla handles calendar dates" onto weekday answers it
+    // could give itself. The pointer stays for asks that do need the agent.
+    `Answer what you can yourself — the date, the day, arithmetic on figures the person gave you. ` +
+    `Only when what they ask needs something an agent has and you do not — their files, accounts, history — say which agent looks after it` +
     (grouped ? ` (and the colony it is in, if it is in one)` : ``) +
     `: they open an agent by clicking its Zilla in the sidebar on the left. ` +
     (canAsk
