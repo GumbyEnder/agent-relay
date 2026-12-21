@@ -613,6 +613,14 @@
       // shelf gets the same call as the phone: the bar scrolls away and the shelf scrolls
       // clear of it. The 67px chrome head (company, account, feedback) stays pinned.
       "html.bz-on-recipes .bz-head{position:static}",
+      // Video book, on a phone: the Talk composer, See board, Inspiration search and
+      // the tab strip all rendered ABOVE the book list at 360/390/430 (QA bug F,
+      // buzzygrok, room 17135). The book list IS the page, and the head stack sitting
+      // on it is a defect, not a layout choice. The list is short and static, so the
+      // head has nothing to stay pinned over: it scrolls away with the page. Same call
+      // as the recipes shelf (15239) — static at every width; the recipes shelf is
+      // long, the book list is not, but neither needs the head pinned over it.
+      "html.bz-on-video-book .bz-head{position:static}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at
@@ -1834,6 +1842,11 @@
     // Same call as Library: unpin it and let the shelf scroll clear of it. Desktop keeps
     // the pinned bar.
     document.documentElement.classList.toggle("bz-on-recipes", section() === "recipes");
+    // Video book (QA bug F, room 17135): the Talk head stack rendered above the book
+    // list at 360/390/430. The book list is the page — unpin the head so it scrolls
+    // away, same call as the recipes shelf. section() returns "video-book" for
+    // /buzzy/video-book via the [a-z-]+ branch.
+    document.documentElement.classList.toggle("bz-on-video-book", section() === "video-book");
     // Sketch on a phone is a drawing surface, not a page with a canvas somewhere down
     // it: the bar above it scrolls away and #bzPage becomes exactly the screen under the
     // face row (see the bz-on-sketch rules in style() above). Desktop keeps the pinned
