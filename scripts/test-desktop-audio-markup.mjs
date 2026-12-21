@@ -362,3 +362,30 @@ test("speed: many attributes on a lone tag line are processed quickly", () => {
   assert.equal(result, line + '\n' + line + '>');
   assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
+
+// Fifth review (DeepSeek, round 4): a tag is delimited the way the browser
+// reads it (a quote opens a value only right after "="; a form feed ends a
+// name), an unquoted value holds no control character, and inline raw text
+// needs a whole opening tag.
+for (const [name, text, expected] of [
+  ["an apostrophe in an unquoted value opens no quote", "Here <audio title=don't controls> it's > world", "Here it's > world"],
+  ["a single apostrophe in an unquoted value", "Here <audio title=it's controls></audio> now.", "Here now."],
+  ["a double quote in an unquoted value", 'Here <audio title=a"b controls></audio> "x" > y', 'Here "x" > y'],
+  ["a quoted value after = still holds a >", 'Here <audio title="a > b" src=x=y></audio> now', 'Here now'],
+  ["a quoted value after = and spaces", "Here <audio title = 'a > b'></audio> now", 'Here now'],
+  ["a form feed in an unquoted value makes no tag", "<span x=a\u000cb>\n```\n<audio controls></audio>\n```", "<span x=a\u000cb>\n```\n<audio controls></audio>\n```"],
+  ["a control character in an unquoted value makes no tag", "<span x=a\u0001b>\n```\n<audio controls></audio>\n```", "<span x=a\u0001b>\n```\n<audio controls></audio>\n```"],
+  ["an invalid script opener starts no raw text", '<script/foo> <audio src="/x"></audio> </script>', '<script/foo> </script>'],
+  ["a forgiving script opener in an HTML block keeps its text", '<div>\n<script/foo>\n<audio src="/x"></audio>\n</script>\n</div>', '<div>\n<script/foo>\n<audio src="/x"></audio>\n</script>\n</div>'],
+  ["a form feed after a player's name", 'Here <audio\u000ccontrols src="/x"></audio> now.', 'Here now.'],
+  ["a form feed after a player's name in an HTML block", '<div>\n<audio\u000ccontrols src="/x"></audio>\n</div>', 'Your track is attached below.'],
+]) test(`fifth review: ${name}`, () => assert.equal(run(text, true), expected));
+
+test("speed: tags read at once through overlapping quoted values are processed quickly", () => {
+  // Each "<x " starts a tag that ends up in step with the one before it, so
+  // reading the tags one by one would read the rest of the reply each time.
+  const tags = '<x ' + '="<x =\'"\''.repeat(100_000);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(tags + '\n\n<audio src="x"></audio>'));
+  assert.equal(result, tags);
+  assert.ok(ms < 1500, `took ${ms.toFixed(1)} ms of CPU`);
+});
