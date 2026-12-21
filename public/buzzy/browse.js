@@ -172,7 +172,7 @@
     pdf: PAGE,
     file: PAGE,
     work: '<path d="M7.8 10H16.2V16H7.8Z"/><path d="M10.6 10V8.4H13.4V10"/><path d="M7.8 12.8H16.2"/>',
-    image: '<rect x="7.4" y="8.2" width="9.2" height="7.6" rx="1.2"/><path d="M7.8 15L10.8 11.8L12.8 13.8L14.1 12.5L16.2 14.8"/><circle cx="14.2" cy="10.4" r="0.9"/>',
+    image: '<rect x="7.4" y="8.2" width="9.2" height="7.6"/><path d="M7.8 15L10.8 11.8L12.8 13.8L14.1 12.5L16.2 14.8"/><circle cx="14.2" cy="10.4" r="0.9"/>',
     track: '<path d="M10 15.2V8.6L15.6 7.6V14.2"/><ellipse class="bz-ico-fill" cx="8.9" cy="15.3" rx="1.5" ry="1.2"/><ellipse class="bz-ico-fill" cx="14.5" cy="14.3" rx="1.5" ry="1.2"/>',
     model: '<path d="M7.8 11.2H13.6V16.6H7.8Z"/><path d="M7.8 11.2L10 8.6H15.8L13.6 11.2"/><path d="M15.8 8.6V14L13.6 16.6"/>',
     // The brain: the outline of Lucide's "brain" icon (ISC licence; the app already ships

@@ -119,13 +119,60 @@
     void getComputedStyle(el).backgroundImage;
     if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
   }
+  // Search boxes are hexagons like the buttons (owner, 2026-12-16; the clip is in shapes.css). A text
+  // field paints no ::before, so its outline is an SVG background: the polygon sits ON the clip edge
+  // at twice the border's width and the clip trims the outer half, which leaves the border's own
+  // width all the way round. A focused box gets a 2px line in place of the glow the clip cuts off.
+  var fieldSelector = '.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]';
+  var fields = new WeakMap();
+  var fieldResize = window.ResizeObserver && new ResizeObserver(function (entries) {
+    entries.forEach(function (entry) { outlineField(entry.target); });
+  });
+  function tipPx(s) {
+    var raw = s.getPropertyValue('--bz-tip').trim(), tip = parseFloat(raw) || 10;
+    return raw.endsWith('em') ? tip * parseFloat(s.fontSize) : tip;
+  }
+  function outlineField(el) {
+    if (!el.isConnected) return;
+    var original = fields.get(el);
+    if (!original) {
+      original = {image:el.style.getPropertyValue('background-image'), imagePriority:el.style.getPropertyPriority('background-image'),
+        origin:el.style.getPropertyValue('background-origin'), originPriority:el.style.getPropertyPriority('background-origin'),
+        repeat:el.style.getPropertyValue('background-repeat'), repeatPriority:el.style.getPropertyPriority('background-repeat')};
+      fields.set(el, original);
+      if (fieldResize) fieldResize.observe(el);
+    }
+    var oldTransition = el.style.getPropertyValue('transition'), oldPriority = el.style.getPropertyPriority('transition');
+    el.style.setProperty('transition', 'none', 'important');
+    ['image', 'origin', 'repeat'].forEach(function (k) {
+      if (original[k]) el.style.setProperty('background-' + k, original[k], original[k + 'Priority']);
+      else el.style.removeProperty('background-' + k);
+    });
+    var s = getComputedStyle(el), w = el.offsetWidth, h = el.offsetHeight;
+    var bw = parseFloat(s.borderTopWidth) || 0;
+    if (s.clipPath !== 'none' && w && h && bw > 0 && !/^(none|hidden)$/.test(s.borderTopStyle) && s.borderTopColor !== 'rgba(0, 0, 0, 0)') {
+      var line = el.matches(':focus-within') ? Math.max(2, bw) : bw, t = Math.min(w / 2, tipPx(s));
+      var points = [[t,0],[w-t,0],[w,h/2],[w-t,h],[t,h],[0,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="none" stroke="' + s.borderTopColor + '" stroke-width="' + (2 * line) + '" stroke-linejoin="miter"/></svg>';
+      var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+      var layers = s.backgroundImage === 'none' ? 0 : s.backgroundImage.split(/,(?![^(]*\))/).length;
+      el.style.setProperty('background-image', layers ? image + ', ' + s.backgroundImage : image, 'important');
+      // The outline layer is laid from the border edge, like the clip; the page's own layers keep theirs.
+      el.style.setProperty('background-origin', layers ? 'border-box, ' + s.backgroundOrigin : 'border-box', 'important');
+      el.style.setProperty('background-repeat', layers ? 'no-repeat, ' + s.backgroundRepeat : 'no-repeat', 'important');
+      void getComputedStyle(el).backgroundImage;
+    }
+    if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
+  }
   function scan(root) {
     if (root.nodeType !== 1) return;
     if (root.matches(selector)) outline(root);
     if (root.matches('select')) outlineSelect(root);
+    if (root.matches(fieldSelector)) outlineField(root);
     watchHexes(root);
     root.querySelectorAll(selector).forEach(outline);
     root.querySelectorAll('select').forEach(outlineSelect);
+    root.querySelectorAll(fieldSelector).forEach(outlineField);
   }
   // Captured outline colours go stale whenever the styles behind them change: re-read ALL of them
   // (scan alone skips controls already marked). A microtask, not a frame: it runs right after the
@@ -151,10 +198,14 @@
     new MutationObserver(scheduleRefresh).observe(document.documentElement, {attributes:true, attributeFilter:['data-bz-agent']});
     new MutationObserver(function (records) {
       var changed = new Set();
-      records.forEach(function (record) { if (record.target.matches(selector + ', select')) changed.add(record.target); });
+      records.forEach(function (record) { if (record.target.matches(selector + ', select, ' + fieldSelector)) changed.add(record.target); });
       records.forEach(function (r) { try { if (r.target.matches(iconSelector)) watchHex(r.target); } catch { /* no :has() */ } });
       queueHexes(Array.from(new Set(records.map(function (r) { return r.target; }))).filter(function (el) { try { return el.matches(iconSelector); } catch { return false; } }));
-      changed.forEach(function (el) { if (el.matches('select')) outlineSelect(el); else { el.removeAttribute('data-bz-outline'); outline(el); } });
+      changed.forEach(function (el) {
+        if (el.matches('select')) outlineSelect(el);
+        else if (el.matches(fieldSelector)) outlineField(el);
+        else { el.removeAttribute('data-bz-outline'); outline(el); }
+      });
     }).observe(document.documentElement, {attributes:true, subtree:true, attributeFilter:['class','aria-pressed','aria-selected','aria-checked','aria-expanded','disabled']});
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true}); else start();
@@ -167,7 +218,14 @@
   // Re-evaluate on interaction so a hover/focus border and fill are preserved.
   ['pointerover','pointerout','focusin','focusout'].forEach(function (type) {
     document.addEventListener(type, function (event) {
-      var el = event.target.closest && event.target.closest('[data-bz-outline], select');
+      if (!event.target.closest) return;
+      // A search box redraws when focus comes or goes anywhere inside it (its buttons included), and
+      // when the pointer crosses its own edge, not at every child it passes over.
+      var field = event.target.closest(fieldSelector);
+      if (field && (type.indexOf('focus') === 0 || !field.contains(event.relatedTarget))) {
+        requestAnimationFrame(function () { outlineField(field); });
+      }
+      var el = event.target.closest('[data-bz-outline], select');
       if (!el) return;
       if (el.matches('select')) { requestAnimationFrame(function () { outlineSelect(el); }); return; }
       el.removeAttribute('data-bz-outline');
@@ -185,7 +243,8 @@
     overlay.setAttribute('aria-hidden', 'true');
     overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483000;overflow:visible';
     var outer = document.createElementNS(ns, 'polygon'), inner = document.createElementNS(ns, 'polygon');
-    [outer, inner].forEach(function (line) { line.setAttribute('fill','none'); line.setAttribute('stroke-linejoin','round'); overlay.appendChild(line); });
+    // Sharp joins: nothing in BeeZilla is rounded, the focus ring included (owner, 2026-12-16).
+    [outer, inner].forEach(function (line) { line.setAttribute('fill','none'); line.setAttribute('stroke-linejoin','miter'); overlay.appendChild(line); });
     outer.setAttribute('stroke','#000'); outer.setAttribute('stroke-width','5');
     inner.setAttribute('stroke','#fff'); inner.setAttribute('stroke-width','2');
     document.body.appendChild(overlay);

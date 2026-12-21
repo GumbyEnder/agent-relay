@@ -1297,3 +1297,13 @@
   .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"] { display: none; }
   .wb-railundo { display: inline-flex; }
 }
+
+/* ── A video book's player on the board (whiteboard.js fillVideoBook, videobook.js) ── */
+/* Square corners, like everything BeeZilla draws now (owner, 2026-12-16). */
+.wb-card.wb-k-videobook { width: 520px; border-left: 4px solid var(--bz-accent, #FFC107); border-radius: 0; }
+.wb-vb-player { margin-top: 8px; background: #000; border-radius: 0; overflow: hidden; }
+.wb-vb-player canvas { display: block; width: 100%; height: auto; border-radius: 0; }
+.wb-vb-note { margin: 0; padding: 18px 12px; color: #9A9A9A; font-size: 0.85rem; text-align: center; }
+.wb-vb-status { margin: 8px 0 0; color: #D6D6D6; font-size: 0.82rem; line-height: 1.4; }
+.wb-vb-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wb-vb-acts .wb-open { border-radius: 0; }

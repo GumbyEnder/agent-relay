@@ -22,6 +22,7 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |
 | [The cloud comes down; this computer stays here](the-cloud-comes-down-this-computer-stays.md) | 2026-11-30 |

@@ -147,15 +147,8 @@
       heights[i] += (target - heights[i]) * 0.35;
       var bh = Math.max(3, heights[i] * h);
       g.fillStyle = "#141414";
-      var x = i * gap + (gap - bw) / 2, y = (h - bh) / 2, r = bw / 2;
-      g.beginPath();
-      g.moveTo(x + r, y);
-      g.arcTo(x + bw, y, x + bw, y + bh, r);
-      g.arcTo(x + bw, y + bh, x, y + bh, r);
-      g.arcTo(x, y + bh, x, y, r);
-      g.arcTo(x, y, x + bw, y, r);
-      g.closePath();
-      g.fill();
+      // Square-ended bars: nothing in BeeZilla is rounded (owner, 2026-12-16).
+      g.fillRect(i * gap + (gap - bw) / 2, (h - bh) / 2, bw, bh);
     }
     raf = requestAnimationFrame(draw);
   }
@@ -269,9 +262,16 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
+    // The real controls move with their listeners and privacy state intact.
+    // Keep the same tab order: message, paper, privacy, board actions.
+    var extras = composer.querySelector(".talk-extras");
+    if (tools && extras) tools.insertBefore(extras, tools.firstChild);
   }
   function unmountBoard() {
     if (!board) return;
+    var extras = board.root.querySelector(".wb-tools > .talk-extras");
+    var bar = composer.querySelector(".talk-bar");
+    if (bar && extras) bar.insertBefore(extras, bar.querySelector(".talk-drop-hint"));
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }

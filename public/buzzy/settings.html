@@ -15,6 +15,27 @@
         --err: #a4262c;
       }
       * { box-sizing: border-box; }
+      /* Square corners throughout, like the rest of BeeZilla (owner, 2026-12-16: "Make sure nothing
+         has rounded edges in the whole UI from end to end"). This window does not load shapes.css,
+         so the browser's round choice dots and drop-down are drawn here: a choice dot is a small
+         hexagon, as in the app. */
+      input[type="radio"] {
+        appearance: none; -webkit-appearance: none; flex: 0 0 auto; position: relative;
+        width: 16px; height: 16px; margin: 3px 0 0; padding: 0; border: 0; cursor: pointer;
+        background: var(--muted);
+        clip-path: polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%);
+      }
+      input[type="radio"]::before { content: ""; position: absolute; inset: 1.5px; clip-path: inherit; background: #fff; }
+      input[type="radio"]::after { content: ""; position: absolute; inset: 4px; clip-path: inherit; background: var(--accent); transform: scale(0); }
+      input[type="radio"]:checked { background: var(--accent); }
+      input[type="radio"]:checked::after { transform: scale(1); }
+      input[type="radio"]:focus-visible { outline: none; background: var(--ink); }
+      button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #bcd8c9; outline-offset: 1px; }
+      select {
+        appearance: none; -webkit-appearance: none; font: inherit; color: var(--ink); cursor: pointer;
+        padding: 8px 32px 8px 11px; border: 1px solid var(--line); border-radius: 0;
+        background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%235c6675'/%3E%3C/svg%3E") no-repeat right 11px center;
+      }
       body {
         margin: 0;
         font: 15px/1.5 -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
@@ -27,7 +48,6 @@
       section {
         background: #fff;
         border: 1px solid var(--line);
-        border-radius: 12px;
         padding: 20px;
         margin-bottom: 18px;
       }
@@ -39,7 +59,6 @@
         align-items: flex-start;
         padding: 10px;
         border: 1px solid var(--line);
-        border-radius: 10px;
         margin-bottom: 8px;
         cursor: pointer;
       }
@@ -50,7 +69,6 @@
         width: 100%;
         padding: 9px 11px;
         border: 1px solid var(--line);
-        border-radius: 8px;
         font: inherit;
         background: #fff;
       }
@@ -63,7 +81,6 @@
       button {
         font: inherit;
         padding: 9px 16px;
-        border-radius: 8px;
         border: 1px solid transparent;
         background: var(--accent);
         color: #fff;
@@ -76,13 +93,12 @@
       .status.warn { color: var(--warn); }
       .status.err { color: var(--err); }
       .current { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
-      code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+      code { background: #eef1f5; padding: 1px 5px; font-size: 12px; }
       .nobridge {
         display: none;
         border: 1px solid #f0d9a8;
         background: #fffaf0;
         color: var(--warn);
-        border-radius: 10px;
         padding: 14px;
         font-size: 13px;
       }
@@ -93,7 +109,7 @@
       /* Disabled, not hidden: see the comment on #byok-fields. */
       .locked { opacity: .45; }
       .locked input, .locked button, .locked summary { pointer-events: none; }
-      .mic-meter { height: 8px; background: #1c2128; border-radius: 4px; margin: 10px 0; overflow: hidden; }
+      .mic-meter { height: 8px; background: #1c2128; margin: 10px 0; overflow: hidden; }
       .mic-meter span { display: block; height: 100%; width: 0%; background: #3fb950; }
     </style>
     <main>

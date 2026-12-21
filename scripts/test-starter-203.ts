@@ -28,6 +28,7 @@ import { STARTERS, getStarter, discoveryFor, starterRulesBlock } from "../src/li
 import { TYPE_PLAYBOOKS, playbookChecks } from "../src/lib/buzzy/playbooks";
 import {
   COMPLAINT_DISCOVERY,
+  asksForComplaintDeliverable,
   complaintChecks,
   hasComplaintWarning,
 } from "../src/lib/buzzy/complaintResolution";
@@ -324,6 +325,47 @@ check(
     "they are spread into the review the client renders",
     /\.\.\.quoteChecks, \.\.\.complaintChecksList\]/.test(srvSrc),
   );
+}
+
+// 8. the delivery ask (QA bug 1, room 16851 item 1). The deliverable gate
+//    opens on the owner's delivery ask — and ONLY on it. Interview narration
+//    and questions must never arm it: a false arm would show a Library draft
+//    on an interview question, the 16249 shape this journey already fixed once.
+{
+  const t1 =
+    "The customer wrote on Dec 2 that the printer we sold them arrived dead, and nobody from your team has replied. I'm willing to offer a replacement.";
+  const t2 = "It was delivered broken on Dec 2, the box was open and nobody has replied since.";
+  check("the QA turn-3 delivery ask arms the gate", asksForComplaintDeliverable("Please label the facts, the options and the timeline separately.") === true);
+  check("…a bare imperative does too", asksForComplaintDeliverable("Summarise what happened.") === true);
+  check("…a polite request does too", asksForComplaintDeliverable("Can you write the reply?") === true);
+  check("…a first-person want does too", asksForComplaintDeliverable("I want a case summary.") === true);
+  check("…a loose production ask does too", asksForComplaintDeliverable("Put together a case summary from what I told you.") === true);
+  check("intake narration never arms it", asksForComplaintDeliverable(t1) === false);
+  check("detail narration never arms it", asksForComplaintDeliverable(t2) === false);
+  check("a question stays a question", asksForComplaintDeliverable("Can you explain the options?") === false);
+  check("…and so does a want-to-know", asksForComplaintDeliverable("I want to know what the options are.") === false);
+  check("a hold on production never arms it", asksForComplaintDeliverable("Don't write the letter yet.") === false);
+  check("empty never arms it", asksForComplaintDeliverable("") === false);
+
+  // 8b. room 17150 review HOLD on head 4f8540ef: branch 3 counted "list" and
+  //     "draft" as production verbs wherever they appeared, so interview
+  //     narration carrying a deliverable noun armed the gate and would have
+  //     saved the answer as a Library draft — the 16249 shape again. These
+  //     are the reviewer's five narration lines plus the two outcomes he
+  //     flagged; none of them may arm.
+  check("a noun 'list' of facts never arms it", asksForComplaintDeliverable("Here is a list of the facts: bought Dec 2, broken on arrival.") === false);
+  check("'the list of options' narration never arms it", asksForComplaintDeliverable("See the list of options they gave me.") === false);
+  check("a noun 'draft' letter never arms it", asksForComplaintDeliverable("The draft letter they sent was rude.") === false);
+  check("'a draft reply from them' never arms it", asksForComplaintDeliverable("I have a draft reply from them.") === false);
+  check("'my list of choices' never arms it", asksForComplaintDeliverable("My list of choices is refund or replacement.") === false);
+  check("a wanted outcome from a third party never arms it", asksForComplaintDeliverable("I want a reply from them by Friday.") === false);
+  check("a conversational 'write back' never arms it", asksForComplaintDeliverable("Write back to me when you know.") === false);
+  // …and the narrowing must not defang a real ask: the same words in ask
+  //     position still arm.
+  check("a mid-sentence phrasal ask still arms it", asksForComplaintDeliverable("Could you possibly put together a case summary?") === true);
+  check("'I need a list of the options' still arms it", asksForComplaintDeliverable("I need a list of the options.") === true);
+  check("a material source still arms it", asksForComplaintDeliverable("I want a case summary from the records you sent.") === true);
+  check("'draft the reply' imperative still arms it", asksForComplaintDeliverable("Draft the reply please.") === true);
 }
 
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);
