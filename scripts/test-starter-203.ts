@@ -178,6 +178,18 @@ check(
   server.includes("meetingInterview + researchInterview + complaintInterview;"),
 );
 
+// Live QA (room 17850, #832 PARTIAL): the model wrote a "December 21, 2026:
+// Current date; draft response prepared…" line into the complaint draft's
+// timeline — a date the owner never gave. The dates-traced check flags it
+// (that landed with the ordinal fix), but the draft must not write it: the
+// guidance says the timeline lists ONLY the owner's dates, never a
+// current-date entry, a draft-prepared note or a status line.
+check(
+  "the complaint guidance forbids a current-date timeline entry in the draft",
+  server.includes("the timeline lists ONLY the dates the owner gave you in their answers") &&
+    server.includes("never add a 'current date' entry, a 'draft prepared' note, a status line"),
+);
+
 // The browse pane is the third door: its Start posts to the recipe route, and
 // only for an id in STARTABLE.
 const browse = readFileSync(new URL("../public/buzzy/browse.js", import.meta.url), "utf8");
