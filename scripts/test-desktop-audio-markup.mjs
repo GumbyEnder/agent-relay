@@ -544,8 +544,8 @@ const tenthReview = [
   ["a player that only a browser's bogus comment hid goes with the block", '<div><audio></audio></div>\n</ <audio controls src="/x">', '</'],
   ["a player after <!1 goes with the block", '<div><audio></audio></div>\n<!1 <audio controls src="/x">>', '<!1 >'],
   ["an emptied block that broke off a paragraph leaves a blank line", 'Text\n<div><audio></audio></div>\nmore', 'Text\n\nmore'],
-  ["a block's first line left to a paragraph cannot finish a tag", 'Text <audio x\n<div><audio></audio></div> y>', 'Text <\u200baudio x\ny>'],
-  ["a block's first line left to a paragraph is no underline", 'Text\n<div><audio></audio></div>-- ', 'Text\n\u200b-- '],
+  ["what a block's first line keeps stays apart from the paragraph before it: no tag", 'Text <audio x\n<div><audio></audio></div> y>', 'Text <audio x\n\ny>'],
+  ["what a block's first line keeps stays apart from the paragraph before it: no underline", 'Text\n<div><audio></audio></div>-- ', 'Text\n\n-- '],
   ["an underline under removed text goes", '<audio></audio>\n===', 'Your track is attached below.'],
   ["a --- underline under removed text goes", 'Intro\n\n<audio></audio>\n---\nmore', 'Intro\n\nmore'],
   ["an item that held only a player goes with its marker", 'Text\n- <audio></audio>', 'Text'],
@@ -578,9 +578,120 @@ test("tenth review: a second pass finds nothing more in any of those", () => {
     assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
   }
 });
+// Eleventh review (DeepSeek, round 10): an HTML block whose opening line
+// loses what opened it is read again from the start as the paragraph it now
+// is, so Markdown decides what is code there before anything is removed (no
+// longer read back from the output). A list item goes with its marker when
+// none of its lines keeps text. Such a paragraph stays apart from text before
+// and after it that would otherwise run into it: a blank line, holding the
+// blockquote markers of the text before it so no blockquote splits in two.
+const eleventhReview = [
+  ["a player in a code span on a line of such a block stays code", '<audio controls>\nUse `<audio src="/x"></audio>` example.', 'Use `<audio src="/x"></audio>` example.'],
+  ["so does one after a paragraph the block broke off", 'Intro\n<div><audio></audio></div>\n`<audio></audio>`', 'Intro\n\n`<audio></audio>`'],
+  ["so does one after a wrapper that opened the block", '<div>\n<audio></audio>\n</div>\n`<audio></audio>`', '`<audio></audio>`'],
+  ["an escaped < on such a line stays text", '<div><audio></audio></div>\n\\<audio src=x>', '\\<audio src=x>'],
+  ["a comment only the browser ends hides no player there", '<div><audio></audio></div>\n<!-- <audio src=x> --!> y', '\u200b<!-- --!> y'],
+  ["a deep line that starts such a paragraph is no code: its player goes", '<div><audio></audio></div>\n    <audio src="/x"></audio>', 'Your track is attached below.'],
+  ["and its text stays, unindented", '<div><audio></audio></div>\n    x <audio src="/x"></audio>', 'x'],
+  ["an item whose lines held only players goes with its marker", '- <audio></audio>\n  <audio></audio>', 'Your track is attached below.'],
+  ["also with a wrapper on its later line", '- <audio></audio>\n  <p><audio></audio></p>', 'Your track is attached below.'],
+  ["also with quotes in it", '- > <audio></audio>\n  > <audio></audio>', 'Your track is attached below.'],
+  ["also with an item in it", '- <audio></audio>\n  - <audio></audio>', 'Your track is attached below.'],
+  ["also over a blank line", '1. <audio></audio>\n\n   <audio></audio>', 'Your track is attached below.'],
+  ["such a paragraph in a quote stays apart from a lazy line after it", '> <div><audio></audio></div>x\nlazy', '> x\n>\nlazy'],
+  ["also when its text is on its second line", '> <div><audio></audio></div>\n> text\nlazy', '> text\n>\nlazy'],
+  ["and from text after an emptied line", '> <div><audio></audio></div>x\n<audio></audio>\nlazy', '> x\n>\nlazy'],
+  ["and from indented code after it", '> <div><audio></audio></div>x\n    code <audio></audio>', '> x\n>\n    code <audio></audio>'],
+  ["and from a lone tag after it", '> <div><audio></audio></div>x\n<span>', '> x\n>\n<span>'],
+  ["and from the paragraph before it, in one quote", '> text\n> <div><audio></audio></div>x', '> text\n>\n> x'],
+  ["and from a quoted paragraph before it", '> text\n<div><audio></audio></div>x', '> text\n>\nx'],
+  ["inside nested quotes", '> > <div><audio></audio></div>x\n> y', '> > x\n> >\n> y'],
+  ["inside a quote in a list item", '- > <div><audio></audio></div>x\n  y', '- > x\n  >\n  y'],
+  ["inside a nested item (the list loosens)", '- a\n  - <div><audio></audio></div>x\n  y', '- a\n  - x\n\n  y'],
+  ["with Windows line ends", '> <div><audio></audio></div>x\r\nlazy', '> x\r\n>\r\nlazy'],
+  ["so code spans do not pair across it", '> a`\n> <div><audio></audio></div>x\n`<audio src=y>`', '> a`\n>\n> x\n>\n`<audio src=y>`'],
+  ["but not from a new item: the list stays tight", '- <div><audio></audio></div>x\n- y', '- x\n- y'],
+  ["nor from a heading", '> <div><audio></audio></div>x\n# h', '> x\n# h'],
+  ["two such blocks, in and after an item, stay apart", '- <track src=t>```\n<audio src=c3>\n```', '- \u200b```\n\n\u200b```'],
+  ["an emptied line before such a paragraph still breaks off the one above", '`a\n> <audio></audio>\n<div><audio></audio></div>x `', '`a\n\nx `'],
+  ["an emptied block in a quote still breaks off a lazy line", '> a\n> <div><audio></audio></div>\nb', '> a\n\nb'],
+  ["an emptied quote line keeps two backticks apart", '`<audio></audio>\n> <audio controls>\n`', '`\n\n`'],
+  ["a removal at a line's start never indents it into code", 'x\n\n<audio></audio>\n    <audio></audio>    more', 'x\n\nmore'],
+  ["nor after a code block", '```\nc\n```\n<audio></audio>    text', '```\nc\n```\ntext'],
+];
+for (const [name, text, expected] of eleventhReview) {
+  test(`eleventh review: ${name}`, () => assert.equal(run(text, true), expected));
+}
+test("eleventh review: a second pass finds nothing more in any of those", () => {
+  for (const [, text] of eleventhReview) {
+    const once = sanitizer.stripAttachedAudioMarkup(text);
+    assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
+  }
+});
+test("speed: many HTML blocks read as paragraphs and kept apart are processed quickly", () => {
+  const text = '> <div><audio></audio></div>x\nlazy\n'.repeat(20_000);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, '> x\n>\nlazy\n'.repeat(20_000));
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+test("speed: a blank line in very deep blockquotes is processed quickly", () => {
+  const text = '> '.repeat(200_000) + 'text\n<div><audio></audio></div>x';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, '> '.repeat(200_000) + 'text\n' + '> '.repeat(200_000).trimEnd() + '\nx');
+  assert.ok(ms < 1500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+// A line that held only player markup and left containers of the text before
+// it (a blockquote, a list item) goes; the line after it must not go on in
+// them where it did not (found by our own random checks). A blockquote stays
+// closed at a blank line in the containers the line stayed in, a list item at
+// a line of its own outside it (a zero-width space), with a blank line before
+// it where a paragraph would take it in, and one after it.
+const leftContainers = [
+  ["a list item line that left a quote: the next quote stays apart, its code span with it", '> a `\n- <audio></audio>\n> b ` <audio src=y> `', '> a `\n\n> b ` <audio src=y> `'],
+  ["a list item line that left a quote: the quotes stay two", '> a\n- <audio></audio>\n> b', '> a\n\n> b'],
+  ["a list item line that left an inner quote: a blank line in the outer one", '> > a\n> - <audio></audio>\n> > b', '> > a\n>\n> > b'],
+  ["a list item line that left a quote's HTML block: the next quote's code span stays code", '> <span>\n- <audio></audio>\n> `<audio src=c></audio>`', '> <span>\n\n> `<audio src=c></audio>`'],
+  ["a list item line that left a quote's fence: the next quote is no code", '> ```\n> <audio src=c>\n- <audio></audio>\n> x <audio></audio>', '> ```\n> <audio src=c>\n\n> x'],
+  ["a list item line that left a quote's comment block", '> <!-- x\n1. <audio controls>\n> `<audio src=c1></audio>`', '> <!-- x\n\n> `<audio src=c1></audio>`'],
+  ["a line that left a list item: indented code after it stays code", '- a\n<div><audio></audio></div>\n\n    code <audio></audio>', '- a\n\n\u200b\n\n    code <audio></audio>'],
+  ["a line that left a list item: a fence after it stays out of the item", '- a\n<div><audio></audio></div>\n\n  ```\n<audio src=c3>\n```\n', '- a\n\n\u200b\n\n  ```\n<audio src=c3>\n```\n'],
+  ["a quote line that left a list item: indented code after it stays code", '1. <span>\n><div><audio></audio></div>\n    <audio src=c2></audio><</span>\n', '1. <span>\n\u200b\n\n    <audio src=c2></audio><</span>\n'],
+  ["a quote line that left a list item's HTML block: a lazy code span stays code", '- <span>\n> <audio></audio>\n  `<audio src=c></audio>`', '- <span>\n\u200b\n\n  `<audio src=c></audio>`'],
+  ["a line that left a list item inside a quote: code after it stays code", '> - a\n> <div><audio></audio></div>\n>\n>     code <audio></audio>', '> - a\n>\n> \u200b\n>\n>\n>     code <audio></audio>'],
+  ["a player paragraph that left a list item: the text after it stays out of the item", '1. Verse\n\n<audio controls src="a.mp3"></audio>\n\n   More', '1. Verse\n\n\u200b\n\n   More'],
+  ["with Windows line ends", '> a\r\n- <audio></audio>\r\n> b', '> a\r\n\r\n> b'],
+  ["a lazy player line leaves nothing", '> a\n<audio controls>\n> b', '> a\n> b'],
+  ["nothing added when the text after does not go on in the item", '- a\n\n<audio controls src="a.mp3"></audio>\n\nMore', '- a\n\nMore'],
+  ["nor when the line left no container", 'Text\n- <audio></audio>\n> b', 'Text\n> b'],
+];
+for (const [name, text, expected] of leftContainers) {
+  test(`left containers: ${name}`, () => assert.equal(run(text, true), expected));
+}
+test("left containers: a second pass finds nothing more in any of those", () => {
+  for (const [, text] of leftContainers) {
+    const once = sanitizer.stripAttachedAudioMarkup(text);
+    assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
+  }
+});
+test("speed: many lines that left deep blockquotes are processed quickly", () => {
+  const text = ('> '.repeat(500) + 'a\n' + '> '.repeat(499) + '- <audio></audio>\n' + '> '.repeat(500) + 'b\n').repeat(400);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, ('> '.repeat(500) + 'a\n' + '> '.repeat(499).trimEnd() + '\n' + '> '.repeat(500) + 'b\n').repeat(400));
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+test("speed: many lines that left deep list items are processed quickly", () => {
+  const text = ('- '.repeat(300) + 'a\n' + ' '.repeat(598) + '> <audio></audio>\n' + ' '.repeat(600) + 'b\n').repeat(400);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, ('- '.repeat(300) + 'a\n\n' + ' '.repeat(598) + '\u200b\n\n' + ' '.repeat(600) + 'b\n').repeat(400));
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
 // Random replies of tag, comment, code and line pieces with players among
 // them (a fixed seed): a second pass finds nothing more to remove (no player
-// was made or uncovered), and what is kept is the reply's own text.
+// was made or uncovered), and what is kept is the reply's own text (a blank
+// line that keeps text apart, or the line that keeps a list item closed, may
+// hold blockquote markers).
 test("random stitches: a second pass finds nothing more", () => {
   let seed = 20261221;
   const random = count => {
@@ -593,7 +704,7 @@ test("random stitches: a second pass finds nothing more", () => {
   const players = ["<audio></audio>", "<source src=y>", "<audio controls>", "</audio>"];
   const keptOnly = (kept, text) => {
     let j = 0;
-    const small = kept.replace(/[\s\u200b]/g, "");
+    const small = kept.replace(/(^|\n)[ \t]*>[ \t>\u200b]*(?=\r?\n)/g, "$1").replace(/[\s\u200b]/g, "");
     for (let i = 0; i < text.length && j < small.length; i++) if (text[i] === small[j]) j++;
     return j === small.length;
   };
