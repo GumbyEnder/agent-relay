@@ -729,10 +729,14 @@ async function runBook(id: string): Promise<void> {
  * Save the row, keeping anything the person changed meanwhile: a budget they set and words that
  * reached the inbox while this step ran win over the worker's older copy.
  */
-async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
+export async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
   const now = await getBook(sql, row.id);
   if (now) {
-    if (now.budget_cents !== row.budget_cents && now.updated_at > row.updated_at) row.budget_cents = now.budget_cents;
+    // A budget the person set is theirs. The worker never changes a budget after it loads the book, so any
+    // difference from the database means the person changed it, and it wins. (Timestamps are whole seconds
+    // in the database, so a note saved in the same second as the worker's copy used to lose the comparison
+    // and was overwritten.)
+    if (now.budget_cents !== row.budget_cents) row.budget_cents = now.budget_cents;
     const known = new Set(row.data.inbox.map((n) => n.at + n.words));
     for (const n of now.data.inbox) if (!known.has(n.at + n.words) && !row.data.handled?.includes(n.at)) row.data.inbox.push(n);
     if (now.status === "stopped" && row.status === "running") row.status = "stopped";

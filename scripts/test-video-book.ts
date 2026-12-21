@@ -1305,6 +1305,16 @@ row = (await job.getBook(sql, started.id))!;
   await job.noteFromPerson(sql,before,"$10");
   await job.settled(start.id);
   const after = (await job.getBook(sql,start.id))!;
+  // The same-second race: the worker loaded the book, the person's "$10" was saved in the same second, and
+  // the worker's next save must keep the person's budget (the worker never sets a budget itself).
+  {
+    const stale = structuredClone(after);
+    stale.budget_cents = 500;
+    await sql`UPDATE buzzy_video_books SET budget_cents = 1000, updated_at = ${after.updated_at}::timestamptz WHERE id = ${after.id}`;
+    await job.mergeAndSave(sql, stale);
+    const kept = (await job.getBook(sql, after.id))!;
+    ok("a budget the person set in the same second as the worker's copy is kept, not overwritten", stale.budget_cents === 1000 && kept.budget_cents === 1000, {mine: stale.budget_cents, saved: kept.budget_cents});
+  }
   const last = after.data.scenes.at(-1);
   ok("Roman Republic: $10 finishes the ending and every retained scene, without remaking the opener",
     after.status === "done" && after.data.scenes.length < 14 && after.data.scenes.every((s)=>s.state === "done") &&
