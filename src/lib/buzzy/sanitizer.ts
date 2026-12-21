@@ -81,6 +81,12 @@ export function stripAttachedAudioMarkup(text: string): string {
   // not Markdown: a fence-like line inside it is not a fence. Keyed by the "<"
   // that opens the block; the value is where the block's last line ends.
   const htmlBlockEnds = new Map<number, number>();
+  // Lines that only go on with a paragraph though indented four columns or
+  // more past their containers: where their paragraph's text starts, where
+  // their containers' prefix ends, and where their own text starts and ends.
+  // See the indentation cleanup below.
+  const deepLines: { paragraph: number; prefixEnd: number; textStart: number; lineEnd: number }[] = [];
+  let paragraphStart = 0;
   // The Markdown containers open at the current line, outermost first, as in
   // CommonMark: a blockquote, or a list item whose text starts `indent`
   // columns in from where its parent's text starts. `filled` says whether it
@@ -271,6 +277,8 @@ export function stripAttachedAudioMarkup(text: string): string {
             codeLine = true;
           } else {
             lineText = true;
+            deepLines.push({ paragraph: paragraphStart, prefixEnd: offset + pos, textStart: offset + runEnd,
+              lineEnd: offset + body.length });
           }
           break;
         }
@@ -358,6 +366,7 @@ export function stripAttachedAudioMarkup(text: string): string {
         // Anything else closes the containers the line left, and the paragraph.
         closeFrom(matched);
         leaf = lineText ? { kind: "paragraph" } : opens;
+        if (lineText) paragraphStart = offset + runEnd;
       }
       // Whatever the line holds past its markers fills the innermost container.
       if (runEnd < body.length && containers.length > 0) containers[containers.length - 1].filled = true;
@@ -541,6 +550,7 @@ export function stripAttachedAudioMarkup(text: string): string {
   }
   const runFinders = new Map<number, (from: number) => number>();
   const nextCommentEnd = firstAtOrAfter([...text.matchAll(/-->/g)].map(m => m.index));
+  const nextBangCommentEnd = firstAtOrAfter([...text.matchAll(/--!>/g)].map(m => m.index));
   // CommonMark's other raw HTML: a processing instruction ends at "?>", a
   // declaration at its first ">" (not a blockquote marker), CDATA at "]]>".
   const nextInstructionEnd = firstAtOrAfter([...text.matchAll(/\?>/g)].map(m => m.index));
@@ -548,11 +558,20 @@ export function stripAttachedAudioMarkup(text: string): string {
   const closers: number[] = [];
   for (let p = text.indexOf(">"); p >= 0; p = text.indexOf(">", p + 1)) if (!quoteMarkers[p]) closers.push(p);
   const nextCloser = firstAtOrAfter(closers);
+  // An end tag ends raw text when only ASCII whitespace or "/" comes between
+  // its name and the ">" where the browser ends it, which is inside its
+  // paragraph or HTML block: a blockquote marker of a line it runs over is
+  // container syntax, never that ">". An end tag with attributes is not
+  // recognised.
   const rawEnds = new Map<string, number[]>();
   const rawEndAfter = new Map<number, number>();
-  for (const m of text.matchAll(/<\/(script|style|textarea)[\t\n\f\r ]*>/gi)) {
+  for (const m of text.matchAll(/<\/(script|style|textarea)(?=[\t\n\f\r />])/gi)) {
+    const end = tagEnd[m.index];
+    let p = m.index + m[0].length;
+    while (p < end && (quoteMarkers[p] || text[p] === "/" || " \t\n\f\r".includes(text[p]))) p++;
+    if (end < 0 || p < end) continue;
     byKey(rawEnds, m[1].toLowerCase(), m.index);
-    rawEndAfter.set(m.index, m.index + m[0].length);
+    rawEndAfter.set(m.index, end + 1);
   }
   const rawFinders = new Map<string, (from: number) => number>();
 
@@ -585,9 +604,17 @@ export function stripAttachedAudioMarkup(text: string): string {
       // included; a comment or raw text inside a paragraph must end there.
       const blockEnd = htmlBlockEnds.get(i);
       if (text.startsWith("<!--", i)) {
-        const close = nextCommentEnd(i + 2);
-        if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? close + 3 : blockEnd); continue; }
-        if (close >= 0 && close < stop) { i = keep(i, close + 3); continue; }
+        // CommonMark ends a comment at "-->" ("<!-->" and "<!--->" included).
+        // In an HTML block the browser reads it, and it also ends one at
+        // "--!>", though not at the "--!>" of "<!--!>" or "<!---!>".
+        const dash = nextCommentEnd(i + 2);
+        let close = dash >= 0 ? dash + 3 : -1;
+        if (rawHtml[i] === 1) {
+          const bang = nextBangCommentEnd(i + 4);
+          if (bang >= 0 && (close < 0 || bang + 4 < close)) close = bang + 4;
+        }
+        if (blockEnd !== undefined) { i = keep(i, close >= 0 && close <= blockEnd ? close : blockEnd); continue; }
+        if (close >= 0 && close <= stop) { i = keep(i, close); continue; }
         // In an HTML block an unclosed comment runs on to the block's end.
         if (rawHtml[i] === 1) { i = keep(i, stop); continue; }
       }
@@ -624,8 +651,8 @@ export function stripAttachedAudioMarkup(text: string): string {
       if (raw && (blockEnd !== undefined || (openEnd >= 0 && (rawHtml[i] === 1 || grammarEnd[i] === openEnd)))) {
         const close = finder(rawFinders, rawEnds, raw[1].toLowerCase())(openEnd >= 0 ? openEnd + 1 : i + raw[0].length);
         const closeEnd = close >= 0 ? rawEndAfter.get(close) ?? n : n;
-        if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? closeEnd : blockEnd); continue; }
-        if (close >= 0 && close < stop) { i = keep(i, closeEnd); continue; }
+        if (blockEnd !== undefined) { i = keep(i, close >= 0 && closeEnd <= blockEnd ? closeEnd : blockEnd); continue; }
+        if (close >= 0 && closeEnd <= stop) { i = keep(i, closeEnd); continue; }
         // In an HTML block unclosed raw text runs on to the block's end.
         if (rawHtml[i] === 1) { i = keep(i, stop); continue; }
       }
@@ -704,10 +731,44 @@ export function stripAttachedAudioMarkup(text: string): string {
     p++;
   }
 
+  // A line that only went on with a paragraph may be indented four columns or
+  // more past its containers. When everything of its paragraph before it is
+  // removed and it keeps text, it starts the paragraph instead, where that
+  // much indentation would make it code: then that indentation goes too (its
+  // containers' own indentation stays).
+  const dropped = new Uint8Array(n);
+  const drops: number[] = [];
+  if (deepLines.length > 0) {
+    const keptBefore = new Int32Array(n + 1);
+    for (let p = 0; p < n; p++) {
+      const char = text[p];
+      const kept = !removed[p] && !quoteMarkers[p] && char !== " " && char !== "\t" && char !== "\r" && char !== "\n";
+      keptBefore[p + 1] = keptBefore[p] + (kept ? 1 : 0);
+    }
+    for (const line of deepLines) {
+      if (keptBefore[line.textStart] === keptBefore[line.paragraph] && keptBefore[line.lineEnd] > keptBefore[line.textStart]) {
+        dropped.fill(1, line.prefixEnd, line.textStart);
+        drops.push(line.prefixEnd, line.textStart);
+      }
+    }
+  }
+  // Copies text over without the indentation dropped above, left to right.
+  let nextDrop = 0;
+  const copy = (from: number, to: number) => {
+    let out = "";
+    while (nextDrop < drops.length && drops[nextDrop] < to) {
+      out += text.slice(from, Math.max(from, drops[nextDrop]));
+      from = Math.max(from, drops[nextDrop + 1]);
+      nextDrop += 2;
+    }
+    return out + text.slice(from, Math.max(from, to));
+  };
+
   // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
-  // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker.
+  // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker, and
+  // so does dropped indentation, so that no removal's whitespace takes it in.
   const view = text.split("").map((char, i) =>
-    removed[i] ? "\x01" : protectedChars[i] ? "\0" : char === "\0" || char === "\x01" ? "\x02" : char).join("");
+    removed[i] ? "\x01" : protectedChars[i] ? "\0" : dropped[i] || char === "\0" || char === "\x01" ? "\x02" : char).join("");
 
   // Collapse only whitespace adjacent to a removal; protected code is opaque.
   let result = "";
@@ -733,7 +794,7 @@ export function stripAttachedAudioMarkup(text: string): string {
       if (back === 0 || view[back - 1] === "\n") start = back;
     }
     while (start > cursor && whitespace(view[start - 1])) start--;
-    result += text.slice(cursor, start);
+    result += copy(cursor, start);
     const before = view.slice(start, first);
     // Line ends go back only between kept text, never ahead of the first.
     if (result.length > 0 && end < text.length) {
@@ -752,14 +813,11 @@ export function stripAttachedAudioMarkup(text: string): string {
         result += before || after;
       }
     } else if (end < text.length && after.includes("\n")) {
-      // Before any kept text the next line still keeps its indentation,
-      // unless that much would turn it into indented code (four columns).
-      const indent = after.slice(after.lastIndexOf("\n") + 1);
-      let width = 0;
-      for (const char of indent) width += char === "\t" ? 4 - width % 4 : 1;
-      if (width < 4) result += indent;
+      // Before any kept text the next line still keeps its indentation (what
+      // would make it code went above).
+      result += after.slice(after.lastIndexOf("\n") + 1);
     }
     cursor = end;
   }
-  return result + text.slice(cursor);
+  return result + copy(cursor, n);
 }

@@ -447,6 +447,39 @@ for (const [name, text, expected] of [
   ["a declaration ends at a > that is no quote marker", '> Here <!x\n> <audio src="/x">> now', '> Here <!x\n> <audio src="/x">> now'],
 ]) test(`seventh review: ${name}`, () => assert.equal(run(text, true), expected));
 
+// Eighth review (DeepSeek, round 7): an end tag ends raw text only when it
+// closes inside its paragraph or HTML block (a blockquote marker is never its
+// ">"); in an HTML block the browser also ends a comment at "--!>"; and a line
+// that only went on with a paragraph, indented four columns or more, loses
+// that indentation when it now starts the paragraph, after kept text too.
+for (const [name, text, expected] of [
+  ["a script end tag past its paragraph is no end tag", 'Text <script> x </script\n\n> <audio src="/x"></audio>', 'Text <script> x </script'],
+  ["a style end tag past its paragraph is no end tag", 'Text <style> x </style\n\n> <audio src="/x"></audio>', 'Text <style> x </style'],
+  ["a textarea end tag past its paragraph is no end tag", 'Text <textarea> x </textarea\n\n> <audio src="/x"></audio>', 'Text <textarea> x </textarea'],
+  ["an end tag past its HTML block is no end tag", '<div>\n<script>\nx </script\n\n> <audio src="/x"></audio>', '<div>\n<script>\nx </script'],
+  ["a script block runs on past blank lines, and so does its end tag", '<script>\nx </script\n\n> <audio src="/x"></audio>', '<script>\nx </script\n\n>'],
+  ["a blockquote marker is never an end tag's >, so this script has none", '> a <script> <audio src="/x"></audio> </script\n> b', '> a <script> </script\n> b'],
+  ["in quoted lines of an HTML block an end tag reads through the markers", '> <div>\n> <script>\n> <audio src="/x">\n> </script\n> >\n> <audio src="/y"></audio>\n> </div>', '> <div>\n> <script>\n> <audio src="/x">\n> </script\n> >\n> </div>'],
+  ['a "/" before an end tag\'s ">" is fine', 'Here <script> <audio src="/x"> </script/> now', 'Here <script> <audio src="/x"> </script/> now'],
+  ["in an HTML block a comment ends at --!>", '<div>\n<!-- x --!> <audio controls src="/x"></audio>\n</div>', '<div>\n<!-- x --!>\n</div>'],
+  ["so does a comment that opens the block", '<!-- x --!> <audio controls src="/x"></audio>\n-->', '<!-- x --!>\n-->'],
+  ["but not the --!> of <!--!>", '<div>\n<!--!> <audio controls src="/x"></audio>\n</div>', '<div>\n<!--!> <audio controls src="/x"></audio>\n</div>'],
+  ["nor the --!> of <!---!>", '<div>\n<!---!> <audio controls src="/x"></audio>\n</div>', '<div>\n<!---!> <audio controls src="/x"></audio>\n</div>'],
+  ["<!----!> is a whole comment", '<div>\n<!----!> <audio controls src="/x"></audio>\n</div>', '<div>\n<!----!>\n</div>'],
+  ["<!--> is a whole comment", '<div>\n<!--> <audio controls src="/x"></audio>\n</div>', '<div>\n<!-->\n</div>'],
+  ["in Markdown only --> ends a comment", 'Here <!-- x --!> <audio src="/x"> --> now', 'Here <!-- x --!> <audio src="/x"> --> now'],
+  ["an indented line that now starts its paragraph is not code", 'Intro\n\n<audio></audio>\n    Hello', 'Intro\n\nHello'],
+  ["in a list item it keeps the item's own indentation", '- a\n\n  <audio></audio>\n      Hello', '- a\n\n  Hello'],
+  ["in a blockquote", '> <audio></audio>\n>     Hello', '> Hello'],
+  ["after a heading", '# Title\n<audio></audio>\n    Hello', '# Title\nHello'],
+  ["after a bare list marker", '- <audio></audio>\n      Hello', '-\n  Hello'],
+  ["indented with tabs", '<audio></audio>\n\t\tHello', 'Hello'],
+  ["after kept text of its paragraph it goes on with it", 'Intro\n<audio></audio>\n    Hello', 'Intro\n    Hello'],
+  ["only the first kept line starts the paragraph", 'Intro\n\n<audio></audio>\n    Hello\n    again', 'Intro\n\nHello\n    again'],
+  ["a removed indented line passes that on", '<audio></audio>\n    <audio></audio>\n    Hello', 'Hello'],
+  ["indented code after a blank line stays code", 'Intro\n\n<audio></audio>\n\n    code', 'Intro\n\n    code'],
+]) test(`eighth review: ${name}`, () => assert.equal(run(text, true), expected));
+
 // The two tag readers against references spelled out here, on random tags
 // (a fixed seed, so the same cases every run): CommonMark's tag grammar as
 // the regular expression the cleanup used to run per tag, and the browser's
@@ -542,5 +575,51 @@ for (const [name, text, expected] of [
       assert.equal(spaces(run(text, true)), spaces(expected), JSON.stringify(text));
     }
     assert.ok(checked > 1000, `only ${checked} cases`);
+  });
+  // Where the browser ends a comment that "<!--" at `from` opens (just past
+  // its ">"), by the tokenizer's comment states; -1 when it runs on. Each
+  // state gives the next one for a character, and whether that character is
+  // read again in the next state.
+  const commentStates = {
+    start: char => char === "-" ? ["startDash"] : char === ">" ? ["closed"] : ["comment", true],
+    startDash: char => char === "-" ? ["end"] : char === ">" ? ["closed"] : ["comment", true],
+    comment: char => char === "<" ? ["lessThan"] : char === "-" ? ["endDash"] : ["comment"],
+    lessThan: char => char === "!" ? ["lessThanBang"] : char === "<" ? ["lessThan"] : ["comment", true],
+    lessThanBang: char => char === "-" ? ["lessThanBangDash"] : ["comment", true],
+    lessThanBangDash: char => char === "-" ? ["lessThanBangDashDash"] : ["endDash", true],
+    lessThanBangDashDash: () => ["end", true],
+    endDash: char => char === "-" ? ["end"] : ["comment", true],
+    end: char => char === ">" ? ["closed"] : char === "!" ? ["endBang"] : char === "-" ? ["end"] : ["comment", true],
+    endBang: char => char === "-" ? ["endDash"] : char === ">" ? ["closed"] : ["comment", true],
+  };
+  const commentEnd = (text, from) => {
+    let state = "start";
+    for (let p = from + 4; p < text.length; p++) {
+      let again = true;
+      while (again) [state, again] = commentStates[state](text[p]);
+      if (state === "closed") return p + 1;
+    }
+    return -1;
+  };
+  test("random comments in an HTML block end where the browser's comment states end them", () => {
+    const parts = ["-", "-", "--", "!", ">", " ", "x", "-->", "--!>", "<!--", "<!x>"];
+    const counts = { kept: 0, removed: 0 };
+    for (let k = 0; k < 3000; k++) {
+      let line = "<!--";
+      for (let count = random(10); count > 0; count--) line += pick(parts);
+      const text = "<div>\n" + line + ' <audio controls src="/x"></audio>\n</div>';
+      const player = text.indexOf("<audio");
+      // The browser reads comments (and "<!x>", a bogus one) up to the player.
+      let kept = false;
+      for (let p = text.indexOf("<!"); p >= 0 && p < player;) {
+        const end = text.startsWith("<!--", p) ? commentEnd(text, p) : text.indexOf(">", p) + 1;
+        if (end <= 0 || end > player) { kept = true; break; }
+        p = text.indexOf("<!", end);
+      }
+      counts[kept ? "kept" : "removed"]++;
+      const expected = kept ? text : "<div>\n" + line.replace(/ +$/, "") + "\n</div>";
+      assert.equal(run(text, true), expected, JSON.stringify(text));
+    }
+    assert.ok(counts.kept > 500 && counts.removed > 500, JSON.stringify(counts));
   });
 }
