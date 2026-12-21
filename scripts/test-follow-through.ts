@@ -173,6 +173,264 @@ console.log("future steps and their stated dates survive the derivation (room 17
   check("no line was dropped", d.items.length === 5, shown);
 }
 
+// Live QA on a68595ff (room 17942, CR-85 card FAIL): the revised draft wrote
+// its Timeline as ONE paragraph — "December 2, 2026: Delivery of the initial
+// unit. December 23, 2026: Deadline to send… December 28, 2026: Deadline to
+// ship…" — and extractStatedDates keys events by (date, whole line), so the
+// card listed the WHOLE paragraph twice, both dated 2026-12-23, starting with
+// the past Dec 2 fact. The split must happen before the past/narration filter.
+console.log("a multi-sentence dated timeline lifts one item per dated sentence:");
+{
+  const PARA_DOC = [
+    "Next steps:",
+    "[Your business name] will send this response to Dana Ruiz by December 23, 2026. A replacement printer will be shipped by December 28, 2026. Dana Ruiz is asked to return the defective unit.",
+    "",
+    "Timeline:",
+    "December 2, 2026: Delivery of the initial unit. December 23, 2026: Deadline to send this response to Dana Ruiz. December 28, 2026: Deadline to ship the replacement printer.",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const d = deriveFollowThrough(PARA_DOC, TODAY);
+  const shown = d.items.map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("the paragraph document is actionable", d.actionable);
+  check("the past Dec 2 delivery fact is not on the card", !d.items.some((i) => i.date === "2026-12-02" || /initial unit/i.test(i.text)), shown);
+  check("the Dec 23 deadline survives with its own date", d.items.some((i) => i.date === "2026-12-23"), shown);
+  check("the Dec 28 deadline survives with its own date", d.items.some((i) => i.date === "2026-12-28"), shown);
+  check("no item is the whole timeline paragraph", !d.items.some((i) => /initial unit/.test(i.text) && /Deadline to ship/.test(i.text)), shown);
+  check("no item carries two stated dates", d.items.every((i) => (i.text.match(/December \d{1,2}, 2026/g) ?? []).length <= 1), shown);
+
+  // The compose path (model proposes the three real steps) must keep them
+  // separate and dated, and must never re-attach the paragraph.
+  const card = composeFollowThrough(PARA_DOC, [
+    { text: "Send this response to Dana Ruiz", kind: "do", date: "2026-12-23" },
+    { text: "Ship the replacement printer", kind: "do", date: "2026-12-28" },
+    { text: "Ask Dana Ruiz to return the defective unit", kind: "do" },
+  ], { jobId: "job_para", generatedAt: TODAY });
+  const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("the card renders", card !== null);
+  check("card: no past fact from the timeline paragraph", !(card?.items ?? []).some((i) => /initial unit/i.test(i.text)), cardShown);
+  check("card: the send step keeps December 23", (card?.items ?? []).some((i) => /send this response/i.test(i.text) && i.date === "2026-12-23"), cardShown);
+  check("card: the ship step keeps December 28", (card?.items ?? []).some((i) => /replacement printer/i.test(i.text) && i.date === "2026-12-28"), cardShown);
+  check("card: the undated return step stays undated", (card?.items ?? []).some((i) => /return the defective unit/i.test(i.text) && i.date === null), cardShown);
+  check("card: no whole-paragraph item", !(card?.items ?? []).some((i) => /initial unit/.test(i.text) && /Deadline/.test(i.text)), cardShown);
+
+  // The derivation-only fallback (model null) keeps the same promise.
+  const fb = composeFollowThrough(PARA_DOC, null, { jobId: "job_para2", generatedAt: TODAY });
+  const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("fallback: no past fact", !(fb?.items ?? []).some((i) => i.date === "2026-12-02" || /initial unit/i.test(i.text)), fbShown);
+  check("fallback: both future deadlines are dated separately", (fb?.items ?? []).some((i) => i.date === "2026-12-23") && (fb?.items ?? []).some((i) => i.date === "2026-12-28"), fbShown);
+
+  // Split-rule guards: no ". " + uppercase inside the sentence means ONE unit.
+  // (Abbreviated "Dec 23, 2026" states no event at all today — calendarDates
+  // maps "dec" to month 13, a pre-existing bug reported separately in room;
+  // this PR does not widen into that module.)
+  const guardDoc = "Send the summary by December 23, 2026 and confirm the schedule.";
+  const guardStated = extractStatedDates(guardDoc);
+  check("the guard sentence states one date", guardStated.ok && guardStated.events.length === 1 && guardStated.events[0]!.date === "2026-12-23", JSON.stringify(guardStated));
+  const guardItem = deriveFollowThrough(guardDoc, new Date("2026-12-21T12:00:00Z"));
+  check("a sentence with no '. ' boundary lifts as one item", guardItem.items.length === 1 && guardItem.items[0]!.text === guardDoc, JSON.stringify(guardItem.items));
+  const single = deriveFollowThrough("The launch is on January 5, 2027.", new Date("2026-12-21T12:00:00Z"));
+  check("a single-sentence line lifts unchanged", single.items.length === 1 && single.items[0]!.text === "The launch is on January 5, 2027." && single.items[0]!.date === "2027-01-05", JSON.stringify(single.items));
+}
+
+// Reviewer HOLD 17965 on 36517fc: the split is right, but Next steps and
+// Timeline restate the SAME deadline in different words, and each restatement
+// became its own item — the live card listed Dec 23 and Dec 28 twice (4 items
+// on the fallback path, and a 4th "A replacement printer will be shipped by
+// December 28, 2026." joining the model's three steps). Restatements of the
+// same step — same stated date, same content words after the date is
+// stripped — collapse to one item; two different steps sharing a date do not.
+console.log("restatements of the same step collapse to one item (HOLD 17965):");
+{
+  const PARA_DOC = [
+    "Next steps:",
+    "[Your business name] will send this response to Dana Ruiz by December 23, 2026. A replacement printer will be shipped by December 28, 2026. Dana Ruiz is asked to return the defective unit.",
+    "",
+    "Timeline:",
+    "December 2, 2026: Delivery of the initial unit. December 23, 2026: Deadline to send this response to Dana Ruiz. December 28, 2026: Deadline to ship the replacement printer.",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+
+  // Case 1 — the derivation / model-null fallback, the path the live card
+  // used: each deadline was listed twice. Collapse keeps one per step.
+  const fb = composeFollowThrough(PARA_DOC, null, { jobId: "job_para3", generatedAt: TODAY });
+  const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("fallback: one item per deadline, not two", (fb?.items ?? []).length === 2, fbShown);
+  check("fallback: December 23 is listed exactly once", (fb?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1, fbShown);
+  check("fallback: December 28 is listed exactly once", (fb?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1, fbShown);
+  check("fallback: the Timeline restatements are gone", !(fb?.items ?? []).some((i) => /deadline to/i.test(i.text)), fbShown);
+
+  // Case 2 — the model path: the model proposes the three real steps; the
+  // derivation's "A replacement printer will be shipped by December 28,
+  // 2026." restatement must NOT join as a 4th item.
+  const card = composeFollowThrough(PARA_DOC, [
+    { text: "Send this response to Dana Ruiz", kind: "do", date: "2026-12-23" },
+    { text: "Ship the replacement printer", kind: "do", date: "2026-12-28" },
+    { text: "Ask Dana Ruiz to return the defective unit", kind: "do" },
+  ], { jobId: "job_para4", generatedAt: TODAY });
+  const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("model path: the card holds the model's three steps only", (card?.items ?? []).length === 3, cardShown);
+  check("model path: the derivation's ship restatement did not join", !(card?.items ?? []).some((i) => /will be shipped/i.test(i.text)), cardShown);
+  check("model path: the ship step keeps December 28", (card?.items ?? []).some((i) => /ship the replacement printer/i.test(i.text) && i.date === "2026-12-28"), cardShown);
+
+  // Case 3 — the model copies the Next steps wording verbatim: the two
+  // Timeline sentences still join in the merge, then collapse back out.
+  const card2 = composeFollowThrough(PARA_DOC, [
+    { text: "[Your business name] will send this response to Dana Ruiz by December 23, 2026.", kind: "do", date: "2026-12-23" },
+    { text: "A replacement printer will be shipped by December 28, 2026.", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_para5", generatedAt: TODAY });
+  const card2Shown = (card2?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("copied wording: the Timeline restatements collapse too", (card2?.items ?? []).length === 2, card2Shown);
+  check("copied wording: each deadline is listed exactly once",
+    (card2?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1 && (card2?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1,
+    card2Shown);
+
+  // The guard: two DIFFERENT steps sharing one date both survive — the
+  // keep-list promise from room 17873 holds on the card, not just in the
+  // derivation.
+  const TWO_STEPS = [
+    "- December 30, 2026: Replacement delivery expected.",
+    "- December 30, 2026: Refund expected.",
+  ].join("\n");
+  const two = composeFollowThrough(TWO_STEPS, null, { jobId: "job_para6", generatedAt: TODAY });
+  const twoShown = (two?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("two different steps sharing a date are NOT collapsed",
+    (two?.items ?? []).length === 2 && (two?.items ?? []).every((i) => i.date === "2026-12-30"), twoShown);
+}
+
+// Reviewer Re 17992 on eba24557: the ≥2-shared-words + Jaccard ≥ 0.4 match
+// collapsed DIFFERENT steps that shared a date and a few content words —
+// shared names and objects (Dana, Ruiz, replacement) are not the step, and
+// the match ignored the verb. The tightened match collapses only equal
+// content-word sets, and collapses an undated restatement of a dated step
+// too. The 17965 cases above and the Dec 30 guard must keep holding.
+console.log("different steps sharing a date survive; same-step restatements collapse (Re 17992):");
+{
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+
+  // The reviewer's pairs 1–3: same date, shared names/objects, different
+  // verbs or objects — every line stays on the card. One step per line:
+  // extractStatedDates keys events by (date, whole line), so two same-date
+  // sentences on ONE line are a single stated unit — the pairs only reach
+  // the collapse as separate lines.
+  const PAIRS_DOC = [
+    "Timeline:",
+    "December 23, 2026: Send the invoice to Dana Ruiz.",
+    "December 23, 2026: Send the receipt to Dana Ruiz.",
+    "December 23, 2026: Review the response to Dana Ruiz.",
+    "December 23, 2026: Send the response to Dana Ruiz.",
+    "December 28, 2026: Ship the replacement printer.",
+    "December 28, 2026: Ship the replacement cable.",
+  ].join("\n");
+  const pairs = composeFollowThrough(PAIRS_DOC, null, { jobId: "job_17992a", generatedAt: TODAY });
+  const pairsShown = (pairs?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("pair 1: invoice and receipt both survive",
+    (pairs?.items ?? []).some((i) => /invoice/i.test(i.text)) && (pairs?.items ?? []).some((i) => /receipt/i.test(i.text)), pairsShown);
+  check("pair 2: review and send both survive",
+    (pairs?.items ?? []).some((i) => /review the response/i.test(i.text)) && (pairs?.items ?? []).some((i) => /send the response/i.test(i.text)), pairsShown);
+  check("pair 3: printer and cable both survive",
+    (pairs?.items ?? []).some((i) => /printer/i.test(i.text)) && (pairs?.items ?? []).some((i) => /cable/i.test(i.text)), pairsShown);
+  check("pairs 1–3: nothing collapsed, six items", (pairs?.items ?? []).length === 6, pairsShown);
+
+  // Pair 4: the model's dated call and the document's dated ship share Dana,
+  // Ruiz and the replacement printer — call ≠ ship, both stay.
+  const CALL_DOC = [
+    "Next steps:",
+    "Call Dana Ruiz about the replacement printer by December 28, 2026.",
+    "Timeline:",
+    "December 28, 2026: Ship the replacement printer to Dana Ruiz.",
+  ].join("\n");
+  const pair4 = composeFollowThrough(CALL_DOC, [
+    { text: "Call Dana Ruiz about the replacement printer", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_17992b", generatedAt: TODAY });
+  const pair4Shown = (pair4?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("pair 4: the call and the ship both survive",
+    (pair4?.items ?? []).some((i) => /call dana ruiz/i.test(i.text)) && (pair4?.items ?? []).some((i) => /ship the replacement printer/i.test(i.text)), pair4Shown);
+  check("pair 4: the call keeps its stated date",
+    (pair4?.items ?? []).some((i) => /call dana ruiz/i.test(i.text) && i.date === "2026-12-28"), pair4Shown);
+
+  // The undated ship: the model writes the step with its date inline, the
+  // gate demotes the date (the document states it on a differently-worded
+  // line), and the dated derivation restatement must not join as a second
+  // item — the undated line collapses into the dated one.
+  const SHIP_DOC = "Timeline:\nA replacement printer will be shipped by December 28, 2026.";
+  const ship = composeFollowThrough(SHIP_DOC, [
+    { text: "Ship the replacement printer by December 28, 2026.", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_17992c", generatedAt: TODAY });
+  const shipShown = (ship?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("undated ship: the step is listed once", (ship?.items ?? []).length === 1, shipShown);
+  check("undated ship: the surviving line carries December 28",
+    (ship?.items ?? []).some((i) => i.date === "2026-12-28"), shipShown);
+  check("undated ship: the demoted model line is gone",
+    !(ship?.items ?? []).some((i) => i.inferred_date), shipShown);
+}
+
+// Re 18016 on 1b6daac1: the equal-set collapse of Re 17992 stopped dropping
+// the ORIGINAL multi-sentence line when that line starts with an action verb
+// — the fallback card listed the container beside its own split units:
+//   "Send the response by December 23, 2026. Ship the replacement by
+//    December 28, 2026." → three items, the whole line next to both
+//    sentences. The split lifts the sentences; the container must not re-
+//    join. Structural containment only — the 17992 word-set pairs above
+//    keep holding, and the over-broad collapse never comes back.
+console.log("an action-verb paragraph lifts its sentences, not the container (re 18016):");
+{
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const FORMS: Array<[string, string, string, string]> = [
+    ["long form",
+      "Send the response by December 23, 2026. Ship the replacement by December 28, 2026.",
+      "Send the response by December 23, 2026.",
+      "Ship the replacement by December 28, 2026."],
+    ["Dec. form",
+      "Send the response by Dec. 23, 2026. Ship the replacement by Dec. 28, 2026.",
+      "Send the response by Dec. 23, 2026.",
+      "Ship the replacement by Dec. 28, 2026."],
+  ];
+  for (const [label, para, sendText, shipText] of FORMS) {
+    // The fallback (model null) — the path the live card used.
+    const fb = composeFollowThrough(para, null, { jobId: "job_18016a", generatedAt: TODAY });
+    const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}|${i.kind}]`).join(" | ");
+    check(`${label}: the fallback holds exactly the two sentences`, (fb?.items ?? []).length === 2, fbShown);
+    check(`${label}: the send sentence is one item, kind do, dated December 23`,
+      (fb?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1
+        && (fb?.items ?? []).some((i) => i.text === sendText && i.kind === "do"), fbShown);
+    check(`${label}: the ship sentence is one item, dated December 28`,
+      (fb?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1
+        && (fb?.items ?? []).some((i) => i.text === shipText), fbShown);
+    check(`${label}: the whole paragraph is not an item`, !(fb?.items ?? []).some((i) => i.text === para), fbShown);
+
+    // The model path stays two items — the container never joins.
+    const card = composeFollowThrough(para, [
+      { text: "Send the response", kind: "do", date: "2026-12-23" },
+      { text: "Ship the replacement", kind: "do", date: "2026-12-28" },
+    ], { jobId: "job_18016b", generatedAt: TODAY });
+    const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+    check(`${label} model path: the card holds two items`, (card?.items ?? []).length === 2, cardShown);
+    check(`${label} model path: the container never joins`, !(card?.items ?? []).some((i) => i.text === para), cardShown);
+  }
+
+  // A split line whose second sentence is a step the dated lift has not
+  // taken keeps that step — lifted in the container's place, never dropped.
+  const MIXED = "Send the response by December 23, 2026. Call Dana about it.";
+  const mixed = composeFollowThrough(MIXED, null, { jobId: "job_18016c", generatedAt: TODAY });
+  const mixedShown = (mixed?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("a split line with an undated step lifts the step in the container's place",
+    (mixed?.items ?? []).some((i) => i.text === "Call Dana about it." && i.date === null), mixedShown);
+  check("a split line with an undated step keeps the dated sentence",
+    (mixed?.items ?? []).some((i) => i.date === "2026-12-23"), mixedShown);
+  check("a split line with an undated step never lists the container",
+    !(mixed?.items ?? []).some((i) => i.text === MIXED), mixedShown);
+
+  // The room 17850 discipline survives the split: a past-dated sentence in
+  // the same line is a timeline fact, never a step in disguise.
+  const PAST_MIXED = "Send the report by December 2, 2026. Call Dana about it.";
+  const pastMixed = composeFollowThrough(PAST_MIXED, null, { jobId: "job_18016d", generatedAt: TODAY });
+  const pastShown = (pastMixed?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("a past sentence in a split line is not resurrected as an undated step",
+    !(pastMixed?.items ?? []).some((i) => /december 2, 2026/i.test(i.text)), pastShown);
+  check("a past sentence in a split line leaves the future step",
+    (pastMixed?.items ?? []).some((i) => i.text === "Call Dana about it."), pastShown);
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [

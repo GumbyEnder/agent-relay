@@ -115,6 +115,63 @@ function normKey(s: string): string {
 }
 
 /**
+ * QA bug (room 17942, CR-85 card FAIL): when a draft wrote its timeline as ONE
+ * paragraph — "December 2, 2026: Delivery… December 23, 2026: Deadline to send…
+ * December 28, 2026: Deadline to ship…" — extractStatedDates keyed events by
+ * (date, whole line), so every dated sentence in the paragraph lifted as the
+ * SAME whole-paragraph item: the past Dec 2 fact leaked onto the card and the
+ * Dec 28 step was swallowed (both items dated 2026-12-23). Splitting the line
+ * into sentence units BEFORE the past/narration filter keeps each stated step
+ * as its own item with its own date.
+ * Split rule: a period followed by whitespace and a NEW SENTENCE (next char
+ * uppercase). That never fires inside "2026.12" (no space), inside "Dec. 23"
+ * (digit follows), or inside an ellipsis (lowercase/period follows) — those
+ * lines keep the whole-line fallback, exactly today's behaviour.
+ */
+function sentenceUnits(line: string): string[] {
+  const parts = String(line ?? "")
+    .split(/(?<=\.)[ \t\n]+(?=[A-Z])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [String(line ?? "").trim()].filter(Boolean);
+}
+
+/**
+ * The sentence unit of `line` that states `date`, else null. extractStatedDates
+ * found the date in this line, so some unit states it; if none does (paranoia),
+ * the caller falls back to the whole line — never to nothing.
+ */
+function unitStatingDate(line: string, date: string): string | null {
+  for (const unit of sentenceUnits(line)) {
+    const r = extractStatedDates(unit);
+    if (r.ok && r.events.some((e) => e.date === date)) return unit.trim();
+  }
+  return null;
+}
+
+/**
+ * Rewrite every stated event's title/source to the sentence unit that states
+ * its date (room 17942). The past/narration filter, the date tie, the merge
+ * and the model prompt then each see ONE step, not the paragraph around it.
+ * An event whose date no unit states keeps its whole line — the split never
+ * drops an event. Same (date, unit) pairs from two lines collapse to one.
+ */
+function sentenceSplitEvents(events: StatedEvent[]): StatedEvent[] {
+  const seen = new Set<string>();
+  const out: StatedEvent[] = [];
+  for (const ev of events) {
+    const line = String(ev.source ?? ev.title ?? "").trim();
+    const unit = line ? unitStatingDate(line, ev.date) : null;
+    if (!unit) { out.push(ev); continue; }
+    const key = `${ev.date}|${unit}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ date: ev.date, title: unit.replace(/\s+/g, " ").slice(0, 100), source: unit });
+  }
+  return out;
+}
+
+/**
  * Order the card do → expect → watch (dated-first inside each kind), then
  * apply the ceiling RESERVING ROOM FOR STATED-DATE ITEMS: every dated item
  * keeps a slot and undated steps are dropped first — across kinds — so a date
@@ -187,7 +244,10 @@ function isPastStatedDate(evDate: string, today: Date | null): boolean {
 export function deriveFollowThrough(text: string, today: Date | null = null): DerivedFollowThrough {
   const body = String(text ?? "");
   const stated = extractStatedDates(body);
-  const statedEvents: StatedEvent[] = (stated.ok ? stated.events : [])
+  // Room 17942: split multi-date lines into sentence units BEFORE the
+  // past/narration filter, so a timeline written as ONE paragraph lifts each
+  // dated step separately and the past fact drops out with its own sentence.
+  const statedEvents: StatedEvent[] = sentenceSplitEvents(stated.ok ? stated.events : [])
     .filter((ev) => !isPastStatedDate(ev.date, today));
   const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
   const items: FollowThroughItem[] = [];
@@ -218,6 +278,32 @@ export function deriveFollowThrough(text: string, today: Date | null = null): De
     if (!bare) continue;
     const isCheckbox = /^\[[ xX]?\]/.test(line) || CHECKBOX.test(line.replace(LIST_MARKER, ""));
     if (!isCheckbox && !startsWithActionVerb(bare)) continue;
+    // Re 18016: when this line was split into sentence units, the
+    // stated-date loop above already lifted every dated unit as its own
+    // item — the container must not re-join the card beside its own units
+    // ("Send the response by December 23, 2026. Ship the replacement by
+    // December 28, 2026." listed the whole line next to both sentences).
+    // Structural containment only, never a word-set match: the units that
+    // carry no date of their own but still read as steps lift in the
+    // container's place, so the split never drops a step and the over-broad
+    // collapse of Re 17992 never comes back.
+    const units = sentenceUnits(bare);
+    if (units.length > 1) {
+      for (const u of units) {
+        const uk = normKey(cleanStepText(u));
+        if (!uk || seen.has(uk)) continue; // already on the card as its own item
+        if (NARRATION_MARKERS.test(u)) continue; // narration is never a step
+        const uStated = extractStatedDates(u);
+        const uEvents = uStated.ok ? uStated.events : [];
+        // A unit that states a past date is a timeline fact (room 17850) —
+        // the split never resurrects it as an undated step.
+        if (uEvents.some((ev) => isPastStatedDate(ev.date, today))) continue;
+        const uCheckbox = /^\[[ xX]?\]/.test(u) || CHECKBOX.test(u.replace(LIST_MARKER, ""));
+        if (!uCheckbox && !startsWithActionVerb(u)) continue; // not a step
+        push(u, "do", null);
+      }
+      continue;
+    }
     // Attach a stated date when this line is (or contains) the stated line.
     let date: string | null = null;
     const key = normKey(bare);
@@ -401,6 +487,102 @@ function mergeStatedDateItems(
   return out;
 }
 
+/**
+ * Reviewer HOLD 17965, tightened by Re 17992 — collapse restatements of the
+ * SAME step. Next steps and Timeline restate one deadline in different words
+ * ("…will be shipped by December 28, 2026." vs "December 28, 2026: Deadline
+ * to ship the replacement printer."), and the sentence split makes each
+ * restatement its own item — the live card listed both.
+ *
+ * One step = the SAME content words, as a set, after the date is stripped,
+ * template placeholders are dropped, and the verb is stemmed. Anything less
+ * does not collapse. The old ≥2-shared-words + Jaccard ≥ 0.4 match collapsed
+ * pairs that share a date and a few names/objects but are different steps —
+ * "Send the invoice to Dana Ruiz" vs "Send the receipt to Dana Ruiz",
+ * "Review the response" vs "Send the response", "Ship the replacement
+ * printer" vs "Ship the replacement cable", "Call Dana Ruiz about the
+ * replacement printer" vs "Ship the replacement printer to Dana Ruiz"
+ * (Re 17992): the shared names (Dana, Ruiz) and objects (replacement) are
+ * not the step — the verb and the object are. Equal word sets never miss a
+ * true restatement the old match caught (equality implies the old
+ * thresholds), and never collapse a pair it should not.
+ *
+ * An undated restatement of a dated step collapses too (Re 17992): the
+ * model's "Ship the replacement printer by December 28, 2026." loses its
+ * date at the gate (the document states the same step as "A replacement
+ * printer will be shipped by December 28, 2026."), and the two lines are
+ * one step — the dated line wins, the undated restatement drops. Items with
+ * DIFFERENT stated dates never collapse: a moved deadline is not a
+ * duplicate.
+ */
+/** Irregular past forms that the -ed/-ing rules cannot reach. */
+const IRREGULAR_STEMS: Record<string, string> = {
+  sent: "send", told: "tell", sold: "sell", kept: "keep", held: "hold",
+  left: "leave", meant: "mean", felt: "feel", lost: "lose", built: "build",
+  spent: "spend", found: "find", made: "make", wrote: "write", spoke: "speak",
+  chose: "choose", drove: "drive", gave: "give", took: "take", came: "come",
+  led: "lead", caught: "catch", taught: "teach", thought: "think",
+  brought: "bring", froze: "freeze", stole: "steal", wore: "wear",
+  drew: "draw", grew: "grow", knew: "know", threw: "throw",
+};
+
+/** Naive inflectional stem so "shipped" and "ship" compare equal (the two
+ *  restatements use different forms of the same verb). Doubling first, then
+ *  -ing/-ed, then the irregular map; anything it cannot stem compares as-is. */
+function stemWord(w: string): string {
+  if (w.endsWith("pped")) return w.slice(0, -4) + "p";
+  if (w.endsWith("tted")) return w.slice(0, -4) + "t";
+  if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3);
+  if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2);
+  return IRREGULAR_STEMS[w] ?? w;
+}
+
+/** Framing words that never make a step distinct: the global stopword list
+ *  plus "deadline" ("Deadline to send X" and "Send X" are the same step). */
+const COLLAPSE_STOP = new Set([...STOPWORDS, "deadline"]);
+
+/** The step's identity for collapse purposes: stemmed content words with
+ *  the date tokens gone and template placeholders ("[Your business name]")
+ *  dropped, so neither the date nor the draft chrome ever votes. Stemming
+ *  runs BEFORE the length filter so "asked" and "ask" compare as the same
+ *  (filtered-out) word, not as a set mismatch. */
+function stepSignature(text: string): Set<string> {
+  const bare = String(text ?? "").replace(/\[[^\]]*\]/g, " ");
+  const out = new Set<string>();
+  for (const raw of stripDateText(bare).toLowerCase().match(/[a-z0-9']+/g) ?? []) {
+    const w = stemWord(raw);
+    if (w.length >= 4 && !COLLAPSE_STOP.has(w)) out.add(w);
+  }
+  return out;
+}
+
+function sameSignature(a: Set<string>, b: Set<string>): boolean {
+  if (a.size < 2 || b.size < 2) return false; // too thin to compare — never collapse
+  if (a.size !== b.size) return false;
+  for (const w of a) if (!b.has(w)) return false;
+  return true;
+}
+
+function collapseRestatedSteps(items: FollowThroughItem[]): FollowThroughItem[] {
+  const out: FollowThroughItem[] = [];
+  const outSigs: Set<string>[] = [];
+  for (const it of items) {
+    const sig = stepSignature(it.text);
+    let dup = -1;
+    for (let i = 0; i < out.length; i++) {
+      if (sameSignature(sig, outSigs[i]!)) { dup = i; break; }
+    }
+    if (dup === -1) { out.push(it); outSigs.push(sig); continue; }
+    const kept = out[dup]!;
+    if (!it.date && !kept.date) { out.push(it); outSigs.push(sig); continue; } // two undated look-alikes (a numbered list) are not duplicates
+    if (!it.date) continue; // undated restatement of a dated step — it drops
+    if (!kept.date) { out[dup] = it; outSigs[dup] = sig; continue; } // the dated line wins
+    if (kept.date === it.date) continue; // same stated date — keep the first occurrence
+    out.push(it); outSigs.push(sig); // a different stated date is not a duplicate
+  }
+  return out;
+}
+
 // ── Composition ─────────────────────────────────────────────────────────
 
 export interface ComposeContext {
@@ -429,7 +611,7 @@ export function composeFollowThrough(
   if (!derived.actionable) return null;
 
   const stated = extractStatedDates(body);
-  const statedEvents = stated.ok ? stated.events : [];
+  const statedEvents = sentenceSplitEvents(stated.ok ? stated.events : []);
   let gated = gateProposedItems(proposed, statedEvents, body);
   // The gate keeps a date the document STATES and TIES — but a past date is
   // a timeline fact however well-tied it is: the hostile QA proposal (the
@@ -447,6 +629,12 @@ export function composeFollowThrough(
   // lines — merge the derivation's stated-date items into the gated list
   // instead of letting the model answer replace the derivation outright.
   let items = useModel ? mergeStatedDateItems(derived.items, gated) : derived.items;
+  // HOLD 17965: Next steps and Timeline restate the same deadline in
+  // different words; the sentence split made each restatement its own item.
+  // Collapse restatements of the SAME step (same stated date, same content
+  // words after the date is stripped) before ordering and numbering, so the
+  // chip indexes stay dense. Different steps sharing a date survive.
+  items = collapseRestatedSteps(items);
 
   // Final order + cap, then number the dated items for the .ics chips.
   // orderAndCap keeps the do → expect → watch order with dated-first inside
@@ -560,8 +748,10 @@ export function parseFollowThroughProposals(raw: string): Array<{ text: string; 
 export async function proposeFollowThroughSteps(opts: ProposeOptions): Promise<Array<{ text: string; kind: string; date?: string }> | null> {
   try {
     const stated = extractStatedDates(opts.approvedText);
+    // Room 17942: one dated sentence per stated line, so the model sees the
+    // step that states each date instead of a whole timeline paragraph.
     const statedLines = stated.ok && stated.events.length
-      ? stated.events.map((e) => `${e.date} — "${String(e.source).slice(0, 100)}"`)
+      ? sentenceSplitEvents(stated.events).map((e) => `${e.date} — "${String(e.source).slice(0, 100)}"`)
       : ["(none — omit every date)"];
     const user = [
       opts.title ? `Work item title: ${opts.title}` : "",
