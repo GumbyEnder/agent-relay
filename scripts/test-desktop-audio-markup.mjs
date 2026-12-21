@@ -43,7 +43,7 @@ for (const [name, text, expected] of [
   ["self closed player", 'Before <audio src="x" /> after', 'Before after'],
   ["loose source and track", 'Start <source src="x"> middle <track src="y"> end', 'Start middle end'],
   ["fallback markup", '<audio><source src="x"><span>Listen here</span><track src="y"></audio>', '<span>Listen here</span>'],
-  ["multiline and spaced tags", 'Ready\n< audio\n title="a > b" >\n< source src="x" >\n</ audio >', 'Ready'],
+  ["multiline tags", 'Ready\n<audio\n title="a > b" >\n<source src="x" >\n</audio >', 'Ready'],
   ["indented multiline attributes", "Ready\n<audio\n    src=\"x\"\n    controls>\n</audio>", "Ready"],
   ["player only", '<audio src="x" />', 'Your track is attached below.'],
   ["empty paragraph wrapper", 'Before\n\n<p><audio controls></audio></p>\n\nAfter', 'Before\n\nAfter'],
@@ -313,5 +313,49 @@ test("speed: a long unclosed tag name on its own line is processed quickly", () 
   const name = '<' + 'a'.repeat(100_000) + '!';
   const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(name + '\n\n<audio src="x"></audio>'));
   assert.equal(result, name);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+// Fourth review (DeepSeek, round 3): only ASCII spaces and tabs count as
+// whitespace in Markdown and HTML syntax; quote markers are not wrapper
+// content; a list item can begin with at most one blank line; tags follow
+// CommonMark's grammar, so a wrapper is exactly <p>, <div>, ... and what only
+// looks like a tag is text.
+for (const [name, text, expected] of [
+  ["no-break space after a closing fence", '```\ncode\n```\u00a0\n<audio src="/x"></audio>', '```\ncode\n```\u00a0\n<audio src="/x"></audio>'],
+  ["line separator and text after a closing fence", '```\ncode\n```\u2028x\n<audio src="/x"></audio>', '```\ncode\n```\u2028x\n<audio src="/x"></audio>'],
+  ["backtick after a line separator in a fence's info", '```a\u2028`\n<audio src="/x"></audio>\n```', '```a\u2028`\n```'],
+  ["spaces and tabs after a closing fence still close it", '```\ncode\n``` \t\n\n<audio src="/x"></audio>', '```\ncode\n``` \t\n'],
+  ["no-break space in a script end tag", '<script>\nvar x=1;\n</script\u00a0>\n<audio src="/x"></audio>', '<script>\nvar x=1;\n</script\u00a0>\n<audio src="/x"></audio>'],
+  ["space after </ in a script end tag", '<script>\nvar x=1;\n</ script>\n<audio src="/x"></audio>', '<script>\nvar x=1;\n</ script>\n<audio src="/x"></audio>'],
+  ["no-break space in a style end tag", '<style>\np{}\n</style\u00a0>\n<audio src="/x"></audio>', '<style>\np{}\n</style\u00a0>\n<audio src="/x"></audio>'],
+  ["no-break space after < is text", 'Hi <\u00a0audio> there <audio src="/x"></audio>', 'Hi <\u00a0audio> there'],
+  ["inline script closer with a no-break space does not close", 'Text <script>"<audio src=1>"</script\u00a0> more</script> <audio src="/x"></audio>', 'Text <script>"<audio src=1>"</script\u00a0> more</script>'],
+  ["wrapper across quoted lines", '> <p>\n> <audio src="x"></audio>\n> </p>', 'Your track is attached below.'],
+  ["quoted wrapper between paragraphs", 'Intro\n\n> <p>\n> <audio src="x"></audio>\n> </p>\n\nOutro', 'Intro\n\nOutro'],
+  ["wrapper open tag across a quoted line", '> <p\n> class="x"><audio src="x"></audio></p>', 'Your track is attached below.'],
+  ["quoted wrapper with text stays", '> <p>\n> Hello <audio src="x"></audio>\n> </p>', '> <p>\n> Hello\n> </p>'],
+  ["empty item, blank line, then a fence outside the list", '-\n\n  ```\n<audio src="/x"></audio>\n  ```', '-\n\n  ```\n<audio src="/x"></audio>\n  ```'],
+  ["empty item with a trailing space, blank line, paragraph", '- \n\n  foo <audio src="/x"></audio>', '- \n\n  foo'],
+  ["empty item then a fence without a blank line", '-\n  ```\n  <audio src="/x"></audio>\n  ```', '-\n  ```\n  <audio src="/x"></audio>\n  ```'],
+  ["item with text goes on over a blank line", '- a\n\n  ```\n  <audio src="/x"></audio>\n  ```', '- a\n\n  ```\n  <audio src="/x"></audio>\n  ```'],
+  ["empty quoted item ends at a quoted blank line", '> -\n>\n>   ```\n> <audio src="/x"></audio>\n>   ```', '> -\n>\n>   ```\n> <audio src="/x"></audio>\n>   ```'],
+  ["nested empty item ends, the outer item goes on", '- -\n\n  ```\n  <audio src="/x"></audio>\n  ```', '- -\n\n  ```\n  <audio src="/x"></audio>\n  ```'],
+  ["custom element named like p", 'Intro <p-custom><audio src="x"></audio></p> Outro', 'Intro <p-custom></p> Outro'],
+  ["custom element named like span", '<span-x><audio src="x"></audio></span-x>', '<span-x></span-x>'],
+  ["real wrapper with attributes still goes", 'Intro <div class="a"><audio src="x"></audio></div> Outro', 'Intro Outro'],
+  ["what only looks like a tag is text, so its backtick opens code", '<a x`y> <audio src=1>` <audio src="/x"></audio>', '<a x`y> <audio src=1>`'],
+  ["a spaced < audio > in prose is text", 'Compare: video < audio > text. <audio src="/x"></audio>', 'Compare: video < audio > text.'],
+  ["player with an unquoted address holding = still goes", 'Here: <audio controls src=https://x.test/a.mp3?v=1></audio>', 'Here:'],
+  ["look-alike player holding a backtick stays", 'Use <audio title=a`b=c> then `x` <audio src="/x"></audio>', 'Use <audio title=a`b=c> then `x`'],
+  ["tag across quoted lines", '> Ready <audio\n> controls\n> src="x"></audio>', '> Ready'],
+  ["wrapper inside a comment is not a wrapper", '<!-- <p> --><audio src="x"></audio></p>', '<!-- <p> --></p>'],
+]) test(`fourth review: ${name}`, () => assert.equal(run(text, true), expected));
+
+test("speed: many attributes on a lone tag line are processed quickly", () => {
+  const attributes = ' a=b'.repeat(50_000);
+  const line = '<x' + attributes + ' !';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(line + '\n' + line + '>\n\n<audio src="x"></audio>'));
+  assert.equal(result, line + '\n' + line + '>');
   assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });

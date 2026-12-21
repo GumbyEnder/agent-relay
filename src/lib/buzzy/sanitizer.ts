@@ -83,8 +83,9 @@ export function stripAttachedAudioMarkup(text: string): string {
   const htmlBlockEnds = new Map<number, number>();
   // The Markdown containers open at the current line, outermost first, as in
   // CommonMark: a blockquote, or a list item whose text starts `indent`
-  // columns in from where its parent's text starts.
-  const containers: { quote: boolean; indent: number }[] = [];
+  // columns in from where its parent's text starts. `filled` says whether it
+  // holds anything yet: a list item can begin with at most one blank line.
+  const containers: { quote: boolean; indent: number; filled: boolean }[] = [];
   // Where the blockquotes are in `containers`, in order: a blank line stays in
   // every list item up to the next blockquote, found here in log time instead
   // of item by item (that was quadratic under a deep list).
@@ -110,17 +111,28 @@ export function stripAttachedAudioMarkup(text: string): string {
     | { kind: "html"; start: number; end: RegExp | undefined }
     | { kind: "code" }
     | undefined;
-  const fenceAt = /(`{3,}|~{3,})(.*)/y;
-  const htmlAt = /<(?:!--|(script|pre|style|textarea)(?=[\s>]|$))/iy;
+  // HTML and CommonMark syntax takes ASCII whitespace only, never "\s": a
+  // no-break space or a line separator is text there.
+  const fenceAt = /(`{3,}|~{3,})([\s\S]*)/y;
+  const htmlAt = /<(?:!--|(script|pre|style|textarea)(?=[ \t>]|$))/iy;
+  // CommonMark ends a script/pre/style/textarea block at a literal end tag.
+  const rawBlockEnd = /<\/(?:script|pre|style|textarea)>/i;
   // HTML blocks that run to a blank line: a block-level tag (CommonMark type 6),
   // or any other lone complete tag where no paragraph goes on (type 7).
   const blockTagAt = new RegExp("</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|" +
     "colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|" +
     "head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|" +
     "search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \\t>]|/>|$)", "iy");
-  // The name must end where the attributes start: a name that could also be
-  // read as attribute text made a long unclosed "<aaaa..." quadratic.
-  const loneTagAt = /<\/?(?!(?:script|style|pre|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>[ \t]*$/iy;
+  // CommonMark's tag grammar: an open tag (a name, then attributes each after
+  // spaces, tabs or one line end, each with an optional value, then ">" or
+  // "/>") or a closing tag. What only looks like a tag is text. Each part can
+  // only be read one way, so a failing match gives back linearly.
+  const space = "(?:[ \\t]+(?:\\r?\\n[ \\t]*)?|\\r?\\n[ \\t]*)";
+  const optionalSpace = "[ \\t]*(?:\\r?\\n[ \\t]*)?";
+  const tagGrammar = "(?:[a-z][a-z0-9-]*(?:" + space + "[a-z_:][a-z0-9_.:-]*(?:" + optionalSpace + "=" + optionalSpace +
+    "(?:[^ \\t\\r\\n\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*" + optionalSpace + "\\/?|\\/[a-z][a-z0-9-]*" + optionalSpace + ")>";
+  const wholeTag = new RegExp("^<" + tagGrammar + "$", "i");
+  const loneTagAt = new RegExp("<(?!\\/?(?:script|style|pre|textarea)(?![a-z0-9-]))" + tagGrammar + "[ \\t]*$", "iy");
   const headingAt = /#{1,6}(?:[ \t]|$)/y;
   const itemAt = /(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/y;
   // The line being read: `pos` indexes it and `col` is the column there (a
@@ -196,8 +208,10 @@ export function stripAttachedAudioMarkup(text: string): string {
         if (runCol - col > 3 || body[runEnd] !== ">") break;
         takeQuoteMarker(offset);
       } else if (runEnd >= body.length) {
-        // A blank line does not end a list item.
+        // A blank line does not end a list item, unless the item is still
+        // empty (only the innermost container can be).
         matched = nextQuote(matched);
+        if (matched === containers.length && !containers[matched - 1].filled) matched--;
         break;
       } else {
         // A list item goes on while its lines are indented to its text.
@@ -222,7 +236,8 @@ export function stripAttachedAudioMarkup(text: string): string {
       if (allMatched && leaf.kind === "fence") {
         fenceAt.lastIndex = runEnd;
         const close = runCol - col <= 3 ? fenceAt.exec(body) : null;
-        if (close && close[1][0] === leaf.char && close[1].length >= leaf.length && !/\S/.test(close[2])) {
+        // Only spaces and tabs may follow a closing fence.
+        if (close && close[1][0] === leaf.char && close[1].length >= leaf.length && /^[ \t]*$/.test(close[2])) {
           leaf = undefined;
         }
         codeLine = true;
@@ -259,8 +274,9 @@ export function stripAttachedAudioMarkup(text: string): string {
         }
         if (body[at] === ">") {
           closeFrom(matched);
+          if (matched > 0) containers[matched - 1].filled = true;
           quoteIndexes.push(matched);
-          containers.push({ quote: true, indent: 0 });
+          containers.push({ quote: true, indent: 0, filled: false });
           matched++;
           takeQuoteMarker(offset);
           started = true;
@@ -290,7 +306,8 @@ export function stripAttachedAudioMarkup(text: string): string {
             const gap = gapCol - markerCol;
             const padding = empty || gap > 4 ? 1 : gap;
             closeFrom(matched);
-            containers.push({ quote: false, indent: markerCol - col + padding });
+            if (matched > 0) containers[matched - 1].filled = true;
+            containers.push({ quote: false, indent: markerCol - col + padding, filled: false });
             matched++;
             if (empty || gap <= 4) {
               pos = gapEnd;
@@ -315,7 +332,7 @@ export function stripAttachedAudioMarkup(text: string): string {
         htmlAt.lastIndex = at;
         const html = htmlAt.exec(body);
         if (html) {
-          const end = html[1] ? /<\/\s*(?:script|pre|style|textarea)\s*>/i : /-->/;
+          const end = html[1] ? rawBlockEnd : /-->/;
           if (end.test(body.slice(at))) htmlBlockEnds.set(offset + at, offset + line.length);
           else opens = { kind: "html", start: offset + at, end };
           htmlLine = true;
@@ -340,6 +357,8 @@ export function stripAttachedAudioMarkup(text: string): string {
         closeFrom(matched);
         leaf = lineText ? { kind: "paragraph" } : opens;
       }
+      // Whatever the line holds past its markers fills the innermost container.
+      if (runEnd < body.length && containers.length > 0) containers[containers.length - 1].filled = true;
     }
     // Code spans, tags and inline comments end with their paragraph.
     if (offset > 0 && !continues) paragraphEnds[offset - 1] = 1;
@@ -385,15 +404,29 @@ export function stripAttachedAudioMarkup(text: string): string {
   const nextCommentEnd = firstAtOrAfter([...text.matchAll(/-->/g)].map(m => m.index));
   const rawEnds = new Map<string, number[]>();
   const rawEndAfter = new Map<number, number>();
-  for (const m of text.matchAll(/<\/\s*(script|style|textarea)\s*>/gi)) {
+  for (const m of text.matchAll(/<\/(script|style|textarea)[\t\n\f\r ]*>/gi)) {
     byKey(rawEnds, m[1].toLowerCase(), m.index);
     rawEndAfter.set(m.index, m.index + m[0].length);
   }
   const rawFinders = new Map<string, (from: number) => number>();
 
   const removed = new Uint8Array(n);
-  const rawStart = /<(script|style|textarea)(?=[\s/>])/iy;
-  const tagStart = /<\s*(?:\/\s*)?([a-z][a-z0-9-]*)(?=[\s/>])/iy;
+  const rawStart = /<(script|style|textarea)(?=[\t\n\f\r />])/iy;
+  const tagStart = /<\/?([a-z][a-z0-9-]*)(?=[ \t\r\n/>])/iy;
+  // Whether a delimited candidate is a tag by CommonMark's grammar, read
+  // through the blockquote markers inside it (they are container syntax).
+  const isTag = (from: number, to: number) => {
+    let candidate = "";
+    for (let k = from; k < to;) {
+      const run = k;
+      while (k < to && !quoteMarkers[k]) k++;
+      candidate += text.slice(run, k);
+      while (k < to && quoteMarkers[k]) k++;
+    }
+    return wholeTag.test(candidate);
+  };
+  // The wrapper tags read here, in order, for the wrapper cleanup below.
+  const wrapperTags: { start: number; end: number; name: string; close: boolean }[] = [];
   // What this pass reads as literal text (an escaped character, an HTML comment,
   // script/style/textarea content) is kept whole, and the wrapper cleanup
   // below must not read a tag inside it either.
@@ -401,9 +434,10 @@ export function stripAttachedAudioMarkup(text: string): string {
     protectedChars.fill(1, from, to);
     return to;
   };
-  // HTML tags bind before backticks in their attributes. Code spans, tags and
-  // inline comments end with their paragraph; escapes count only outside a
-  // code span.
+  // Left to right, as CommonMark reads inline text: a tag binds before a
+  // backtick in its quoted value, and a code span before a "<" inside it.
+  // Code spans, tags and inline comments end with their paragraph; escapes
+  // count only outside a code span.
   for (let i = 0; i < n;) {
     if (protectedChars[i]) { i++; continue; }
     if (text[i] === "\\" && !rawHtml[i] && i + 1 < n && /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/.test(text[i + 1])) {
@@ -434,6 +468,8 @@ export function stripAttachedAudioMarkup(text: string): string {
         // No length cap: a scan only goes on past a "<" inside a quoted value,
         // and scans still running at any point are each in a different quote
         // state (none, " or '), so at most three ever cover a character.
+        // A tag by the grammar also ends at the first ">" outside a quoted
+        // value, so this scan delimits it; the grammar then decides.
         let end = i + start[0].length;
         let quote = "";
         for (; end < stop; end++) {
@@ -444,9 +480,24 @@ export function stripAttachedAudioMarkup(text: string): string {
           else if (char === ">" || char === "<") break;
         }
         if (end < stop && text[end] === ">") {
-          if (/^(?:audio|source|track)$/i.test(start[1])) removed.fill(1, i, end + 1);
-          i = end + 1;
-          continue;
+          const name = start[1].toLowerCase();
+          const player = name === "audio" || name === "source" || name === "track";
+          const wrapper = /^(?:p|figure|div|center|span)$/.test(name);
+          // Text that only looks like a player or wrapper tag (say, with an
+          // unquoted address holding "=") is still the model's markup, so it
+          // counts too, but only when nothing inside it could start code or
+          // other markup.
+          let counts = isTag(i, end + 1);
+          if (!counts && (player || wrapper)) {
+            counts = true;
+            for (let k = i + 1; counts && k < end; k++) counts = text[k] !== "`" && text[k] !== "<";
+          }
+          if (counts) {
+            if (player) removed.fill(1, i, end + 1);
+            else if (wrapper) wrapperTags.push({ start: i, end: end + 1, name, close: text[i + 1] === "/" });
+            i = end + 1;
+            continue;
+          }
         }
       }
     }
@@ -463,52 +514,46 @@ export function stripAttachedAudioMarkup(text: string): string {
   }
   if (!removed.includes(1)) return text;
 
-  // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
-  // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker.
-  const mask = text.split("").map((char, i) =>
-    protectedChars[i] ? "\0" : char === "\0" || char === "\x01" ? "\x02" : char).join("");
-  let view = mask.split("").map((char, i) => removed[i] ? "\x01" : char).join("");
   // Remove only empty wrappers that actually held removed player markup,
-  // however deeply nested: one pass with a stack, not one pass per level, and
-  // each wrapper removes only its own two tags (what it held is gone already).
-  // eslint-disable-next-line no-control-regex
-  const wrapperOpen = /<\s*(p|figure|div|center|span)\b(?:[^<>"'\0\x01]|"[^"\0\x01]*"|'[^'\0\x01]*')*>/iy;
-  const wrapperClose = /<\s*\/\s*(p|figure|div|center|span)\s*>/iy;
-  const wrappers: { name: string; start: number; openEnd: number; held: boolean; empty: boolean }[] = [];
-  for (let p = 0; p < n;) {
-    if (view[p] === "<") {
-      wrapperOpen.lastIndex = p;
-      const opened = wrapperOpen.exec(view);
-      if (opened) {
-        wrappers.push({ name: opened[1].toLowerCase(), start: p, openEnd: wrapperOpen.lastIndex, held: false, empty: true });
-        p = wrapperOpen.lastIndex;
-        continue;
-      }
-      wrapperClose.lastIndex = p;
-      const closed = wrapperClose.exec(view);
-      const inner = wrappers[wrappers.length - 1];
-      if (closed && inner && inner.name === closed[1].toLowerCase()) {
+  // however deeply nested: one pass with a stack over the wrapper tags read
+  // above (so never one inside kept text), and each wrapper removes only its
+  // own two tags (what it held is gone already). Blockquote markers are
+  // container syntax, not content.
+  const wrappers: { name: string; start: number; end: number; held: boolean; empty: boolean }[] = [];
+  for (let p = 0, next = 0; p < n;) {
+    const tag = wrapperTags[next];
+    const inner = wrappers[wrappers.length - 1];
+    if (tag?.start === p) {
+      next++;
+      if (!tag.close) {
+        wrappers.push({ name: tag.name, start: tag.start, end: tag.end, held: false, empty: true });
+      } else if (inner?.name === tag.name) {
         wrappers.pop();
         const outer = wrappers[wrappers.length - 1];
         if (inner.empty && inner.held) {
-          removed.fill(1, inner.start, inner.openEnd);
-          removed.fill(1, p, wrapperClose.lastIndex);
+          removed.fill(1, inner.start, inner.end);
+          removed.fill(1, tag.start, tag.end);
           if (outer) outer.held = true;
         } else if (outer) {
           outer.empty = false;
         }
-        p = wrapperClose.lastIndex;
-        continue;
+      } else if (inner) {
+        inner.empty = false;
       }
+      p = tag.end;
+      continue;
     }
-    const inner = wrappers[wrappers.length - 1];
     if (inner) {
-      if (view[p] === "\x01") inner.held = true;
-      else if (!/\s/.test(view[p])) inner.empty = false;
+      if (removed[p]) inner.held = true;
+      else if (protectedChars[p] || (!quoteMarkers[p] && !/\s/.test(text[p]))) inner.empty = false;
     }
     p++;
   }
-  view = mask.split("").map((char, i) => removed[i] ? "\x01" : char).join("");
+
+  // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
+  // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker.
+  const view = text.split("").map((char, i) =>
+    removed[i] ? "\x01" : protectedChars[i] ? "\0" : char === "\0" || char === "\x01" ? "\x02" : char).join("");
 
   // Collapse only whitespace adjacent to a removal; protected code is opaque.
   let result = "";
@@ -536,7 +581,8 @@ export function stripAttachedAudioMarkup(text: string): string {
     while (start > cursor && whitespace(view[start - 1])) start--;
     result += text.slice(cursor, start);
     const before = view.slice(start, first);
-    if (start > 0 && end < text.length) {
+    // Line ends go back only between kept text, never ahead of the first.
+    if (result.length > 0 && end < text.length) {
       if (before.includes("\n") || after.includes("\n")) {
         const newline = (before + after).includes("\r\n") ? "\r\n" : "\n";
         // A code block's own line end just before the gap is already emitted; count it.
