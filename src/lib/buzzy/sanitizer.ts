@@ -81,11 +81,13 @@ export function stripAttachedAudioMarkup(text: string): string {
   // not Markdown: a fence-like line inside it is not a fence. Keyed by the "<"
   // that opens the block; the value is where the block's last line ends.
   const htmlBlockEnds = new Map<number, number>();
-  // Lines that only go on with a paragraph though indented four columns or
-  // more past their containers: where their paragraph's text starts, where
-  // their containers' prefix ends, and where their own text starts and ends.
-  // See the indentation cleanup below.
-  const deepLines: { paragraph: number; prefixEnd: number; textStart: number; lineEnd: number }[] = [];
+  // Every line that only goes on with a paragraph: where its paragraph's text
+  // starts, where the line starts, where its containers' prefix ends, where
+  // its own text starts and ends, whether that text is indented four columns
+  // or more past its containers, and whether the line is in all of them. See
+  // the line-start cleanup below.
+  const continuations: { paragraph: number; lineStart: number; prefixEnd: number; textStart: number; lineEnd: number;
+    deep: boolean; allMatched: boolean }[] = [];
   let paragraphStart = 0;
   // The Markdown containers open at the current line, outermost first, as in
   // CommonMark: a blockquote, or a list item whose text starts `indent`
@@ -204,20 +206,33 @@ export function stripAttachedAudioMarkup(text: string): string {
     if ((char === "-" || char === "*" || char === "_") && at <= ruleThird) return 1;
     return (char === "-" || char === "=") && at >= ruleRun ? 2 : 0;
   };
-  // Whether the text at `at` would open a block other than a paragraph, were
-  // it not indented as code: a blockquote, a thematic break, a list item, a
-  // fence, an HTML block or a heading.
-  const opensBlock = (at: number) => {
-    if (body[at] === ">" || isRule(at) === 1) return true;
-    itemAt.lastIndex = at;
-    fenceAt.lastIndex = at;
-    htmlAt.lastIndex = at;
-    blockTagAt.lastIndex = at;
-    loneTagAt.lastIndex = at;
-    headingAt.lastIndex = at;
-    const fence = fenceAt.exec(body);
-    return itemAt.test(body) || (fence !== null && !(fence[1][0] === "`" && fence[2].includes("`"))) ||
-      htmlAt.test(body) || blockTagAt.test(body) || loneTagAt.test(body) || headingAt.test(body);
+  // Whether a line's text would open a block other than a paragraph, by the
+  // checks the line loop below makes: where it would interrupt a paragraph
+  // (`interrupting`; lazily, out of some containers, when not `allMatched`)
+  // or where it would start one. Used after that loop, on the text a line
+  // keeps; `key` tells lines apart for `isRule`.
+  const opensBlock = (line: string, key: number, interrupting: boolean, allMatched: boolean) => {
+    body = line;
+    offset = key;
+    const rule = isRule(0);
+    if (line[0] === ">" || rule === 1 || (interrupting && allMatched && rule === 2)) return true;
+    itemAt.lastIndex = 0;
+    const item = itemAt.exec(line);
+    if (item) {
+      let gapEnd = itemAt.lastIndex;
+      while (gapEnd < line.length && (line[gapEnd] === " " || line[gapEnd] === "\t")) gapEnd++;
+      if (!interrupting || !allMatched || (gapEnd < line.length && (item[1] === undefined || Number(item[1]) === 1))) {
+        return true;
+      }
+    }
+    fenceAt.lastIndex = 0;
+    const fence = fenceAt.exec(line);
+    if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) return true;
+    htmlAt.lastIndex = 0;
+    blockTagAt.lastIndex = 0;
+    loneTagAt.lastIndex = 0;
+    headingAt.lastIndex = 0;
+    return htmlAt.test(line) || blockTagAt.test(line) || (!interrupting && loneTagAt.test(line)) || headingAt.test(line);
   };
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     body = line.replace(/\r?\n$/, "");
@@ -292,12 +307,6 @@ export function stripAttachedAudioMarkup(text: string): string {
             codeLine = true;
           } else {
             lineText = true;
-            // Text that would open another block keeps its indentation (so
-            // shows as code) if it comes to start its paragraph.
-            if (!opensBlock(runEnd)) {
-              deepLines.push({ paragraph: paragraphStart, prefixEnd: offset + pos, textStart: offset + runEnd,
-                lineEnd: offset + body.length });
-            }
           }
           break;
         }
@@ -381,6 +390,8 @@ export function stripAttachedAudioMarkup(text: string): string {
       if (lineText && paragraphOpen && !started) {
         // The paragraph goes on (lazily, when the line left some containers).
         continues = true;
+        continuations.push({ paragraph: paragraphStart, lineStart: offset, prefixEnd: offset + pos,
+          textStart: offset + runEnd, lineEnd: offset + body.length, deep: runCol - col >= 4, allMatched });
       } else {
         // Anything else closes the containers the line left, and the paragraph.
         closeFrom(matched);
@@ -750,27 +761,64 @@ export function stripAttachedAudioMarkup(text: string): string {
     p++;
   }
 
-  // A line that only went on with a paragraph may be indented four columns or
-  // more past its containers. When everything of its paragraph before it is
-  // removed and it keeps text, it starts the paragraph instead, where that
-  // much indentation would make it code: then that indentation goes too (its
-  // containers' own indentation stays), unless its text would open another
-  // block there (a heading, a fence...), which only an escape could prevent.
+  // Removing markup must not turn paragraph text into another block. A line
+  // that only went on with a paragraph can come to open one when markup goes
+  // from its start or from between its first characters ("<audio></audio># x"
+  // leaves "# x"; "-<audio></audio>--" leaves "---"):
+  // - when its paragraph keeps text before it, that text and the line are
+  //   joined by one space (a line indented four columns or more past its
+  //   containers keeps that indentation instead: then nothing can open);
+  // - when nothing of its paragraph before it is kept, it starts the
+  //   paragraph. Indented four columns or more past its containers, it keeps
+  //   that indentation when its text would open a block there (it shows as
+  //   indented code), and otherwise loses it (it would turn into code). Less
+  //   indented, its text opens what it opens: only an escape could prevent it.
   const dropped = new Uint8Array(n);
+  const pinned = new Uint8Array(n);
   const drops: number[] = [];
-  if (deepLines.length > 0) {
+  const joins = new Set<number>();
+  if (continuations.length > 0) {
     const keptBefore = new Int32Array(n + 1);
+    const lastKept = new Int32Array(n + 1);
+    lastKept[0] = -1;
     for (let p = 0; p < n; p++) {
       const char = text[p];
       const kept = !removed[p] && !quoteMarkers[p] && char !== " " && char !== "\t" && char !== "\r" && char !== "\n";
       keptBefore[p + 1] = keptBefore[p] + (kept ? 1 : 0);
+      lastKept[p + 1] = kept ? p : lastKept[p];
     }
-    for (const line of deepLines) {
-      if (keptBefore[line.textStart] === keptBefore[line.paragraph] && keptBefore[line.lineEnd] > keptBefore[line.textStart]) {
-        dropped.fill(1, line.prefixEnd, line.textStart);
-        drops.push(line.prefixEnd, line.textStart);
+    continuations.forEach((line, k) => {
+      const afterKept = keptBefore[line.lineStart] > keptBefore[line.paragraph];
+      if (!afterKept && !line.deep) return;
+      // The line's text as it will read: from its first kept character on.
+      let first = line.textStart;
+      while (first < line.lineEnd && (removed[first] || text[first] === " " || text[first] === "\t" || text[first] === "\r")) {
+        first++;
       }
-    }
+      if (first >= line.lineEnd) return;
+      let rest = "";
+      let changed = first > line.textStart;
+      for (let p = first; p < line.lineEnd; p++) {
+        if (removed[p]) changed = true;
+        else rest += text[p];
+      }
+      if (afterKept) {
+        if (!changed || !opensBlock(rest, -2 - k, true, line.allMatched)) return;
+        if (line.deep) {
+          pinned.fill(1, line.prefixEnd, line.textStart);
+        } else {
+          removed.fill(1, lastKept[line.lineStart] + 1, first);
+          joins.add(first);
+        }
+      } else {
+        if (opensBlock(rest, -2 - k, false, true)) {
+          pinned.fill(1, line.prefixEnd, line.textStart);
+        } else {
+          dropped.fill(1, line.prefixEnd, line.textStart);
+          drops.push(line.prefixEnd, line.textStart);
+        }
+      }
+    });
   }
   // Copies text over without the indentation dropped above, left to right.
   let nextDrop = 0;
@@ -786,9 +834,10 @@ export function stripAttachedAudioMarkup(text: string): string {
 
   // A temporary view: "\0" marks kept text and "\x01" removed markup. A reply's
   // own "\0" or "\x01" shows as "\x02", so it can never pass for a marker, and
-  // so does dropped indentation, so that no removal's whitespace takes it in.
-  const view = text.split("").map((char, i) =>
-    removed[i] ? "\x01" : protectedChars[i] ? "\0" : dropped[i] || char === "\0" || char === "\x01" ? "\x02" : char).join("");
+  // so does indentation dropped or kept above, so that no removal's whitespace
+  // takes it in.
+  const view = text.split("").map((char, i) => removed[i] ? "\x01" : protectedChars[i] ? "\0" :
+    dropped[i] || pinned[i] || char === "\0" || char === "\x01" ? "\x02" : char).join("");
 
   // Collapse only whitespace adjacent to a removal; protected code is opaque.
   let result = "";
@@ -830,11 +879,11 @@ export function stripAttachedAudioMarkup(text: string): string {
         // The next line keeps its own indentation (a nested list item stays nested).
         if (after.includes("\n")) result += after.slice(after.lastIndexOf("\n") + 1);
       } else {
-        result += before || after;
+        result += joins.has(end) ? " " : before || after;
       }
     } else if (end < text.length && after.includes("\n")) {
       // Before any kept text the next line still keeps its indentation (what
-      // would make it code went above).
+      // would turn it into code went above).
       result += after.slice(after.lastIndexOf("\n") + 1);
     }
     cursor = end;

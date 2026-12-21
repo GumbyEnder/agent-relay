@@ -488,6 +488,35 @@ for (const [name, text, expected] of [
   ["an indented tag line does not become an HTML block", 'Intro\n\n<audio></audio>\n    <div>', 'Intro\n\n    <div>'],
 ]) test(`eighth review: ${name}`, () => assert.equal(run(text, true), expected));
 
+// Ninth review (DeepSeek, round 8): removing markup must not turn paragraph
+// text into another block. A line that only went on with a paragraph is
+// read as it will be left: when its paragraph keeps text before it and the
+// line would now open a block, the two are joined by a space (a line indented
+// four columns or more keeps that indentation instead); when nothing of its
+// paragraph before it is kept, an indented line keeps its indentation only if
+// its text would open a block there.
+for (const [name, text, expected] of [
+  ["a removed wrapper leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <div><audio src="/x"></audio></div>```\nafter', 'Intro\n\n    ```\nafter'],
+  ["a removed player leaves a fence-like line indented", 'Intro\n\n<audio></audio>\n    <audio src="/x"></audio>```\nafter', 'Intro\n\n    ```\nafter'],
+  ["a removed player leaves a heading-like line indented", 'Intro\n\n<audio></audio>\n    <audio></audio># x', 'Intro\n\n    # x'],
+  ["after kept text a heading-like line joins it", 'Text\n<audio></audio># x', 'Text # x'],
+  ["after kept text a setext underline joins it", 'Text\n<audio></audio>===', 'Text ==='],
+  ["markup inside a rule-like line", 'Text\n-<audio></audio>--', 'Text ---'],
+  ["markup inside an item-like line", 'Text\n-<audio></audio> x', 'Text - x'],
+  ["markup inside a numbered item-like line", 'Text\n1<audio></audio>. x', 'Text 1. x'],
+  ["a 2. cannot interrupt a paragraph, so it stays on its line", 'Text\n2<audio></audio>. x', 'Text\n2. x'],
+  ["a quote-like line in a blockquote", '> Text\n> <audio></audio>> x', '> Text > x'],
+  ["a lazy line", '> Text\n<audio></audio># x', '> Text # x'],
+  ["a lazy setext-like line stays (it cannot be an underline)", '> Text\n<audio></audio>===', '> Text\n==='],
+  ["in a list item", '- Text\n  <audio></audio># x', '- Text # x'],
+  ["an indented line keeps its indentation instead", 'Text\n    <audio></audio># x', 'Text\n    # x'],
+  ["a fence-like line joins and opens nothing", 'Text\n<audio></audio>```\nmore', 'Text ```\nmore'],
+  ["line after line", 'Text\n<audio></audio># a\n<audio></audio># b', 'Text # a # b'],
+  ["over a removed line", '> Text\n> <audio></audio>\n> <audio></audio># x', '> Text # x'],
+  ["an HTML-block-like line", 'Text\n<<audio></audio>div>', 'Text <div>'],
+  ["plain text keeps its own line", 'Text\n<audio></audio>Hello', 'Text\nHello'],
+]) test(`ninth review: ${name}`, () => assert.equal(run(text, true), expected));
+
 // The two tag readers against references spelled out here, on random tags
 // (a fixed seed, so the same cases every run): CommonMark's tag grammar as
 // the regular expression the cleanup used to run per tag, and the browser's
