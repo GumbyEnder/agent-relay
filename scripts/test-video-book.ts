@@ -279,6 +279,28 @@ console.log('"a video about …": footage for a small subject, a book for a big 
   ok('"make a video on the end of the Roman Republic" is a book', (await bookOrClip("the end of the Roman Republic", "make a video on the end of the Roman Republic")) === "book");
 }
 
+// ── 8c. The picture prompt paints the moment, never the words (QA bug D, room 17135) ───────────
+console.log("the picture prompt carries no spoken words:");
+{
+  const pillars: import("../src/lib/buzzy/videoBook").Pillars = {
+    brand: "honey", palette: ["#F4C600", "#3B2F2F"], look: "realistic cinematic photographs, natural light",
+    feel: "wonder", emotion: "wonder", writing: "spoken to one person, plain words", music: "warm strings",
+    era: "a modern apiary", rules: ["no invented facts"],
+  };
+  const shot: import("../src/lib/buzzy/videoBook").Shot = {
+    id: "s1-b1", beats: ["b1"], prompt: "a beekeeper lifting a frame from a hive, sunlight on the smoke",
+    cast: [], focusWords: "the frame", move: { type: "pull" },
+  };
+  const scene = { n: 1, id: "s1", title: "The first frame", summary: "", emotion: "wonder", cast: [], beats: [], shots: [], state: "voiced" as const } as unknown as Parameters<typeof VB.shotPrompt>[1];
+  const narration = "The beekeeper lifts the frame slowly, and the whole hive turns to look at him.";
+  const prompt = VB.shotPrompt(shot, scene, pillars, [{ role: "sheet", name: "The Queen" }]);
+  ok("the spoken words are never painted into the picture", !prompt.includes(narration) && !prompt.includes("beekeeper lifts the frame") && !/words being spoken/i.test(prompt), prompt.slice(0, 160));
+  ok("the no-words clause stays", prompt.includes("No words, letters, numbers, captions or watermarks in the image."));
+  ok("the moment is still described", prompt.includes("a beekeeper lifting a frame from a hive") && prompt.includes("The first frame"));
+  const { __test: vbJob } = await import("../src/lib/buzzy/videoBookJob");
+  ok("the scene writer never opens narration with a greeting", /Never open narration with a greeting/.test(vbJob.prompts.SCENE_SYSTEM));
+}
+
 // ── 9. The whole job ──────────────────────────────────────────────────────────────────────────
 console.log("the whole job, with a stand-in for every model:");
 const job = await import("../src/lib/buzzy/videoBookJob");
@@ -365,6 +387,40 @@ ok("their rewrite of scene 2's card reached the book as their words", row.data.i
   const wheelsSheet = imgs.findIndex((x) => /wheels/i.test(String(x.sheetFor)));
   const wheelsPic = imgs.findIndex((x) => /wheels/i.test(String(x.scene)));
   ok(`every sheet before the scene that needs it (wheels sheet #${wheelsSheet}, first wheels picture #${wheelsPic})`, wheelsSheet >= 0 && wheelsPic > wheelsSheet, imgs.map((x) => x.sheetFor || x.scene));
+}
+
+// QA bug G (room 17139): the usage ledger's money is the meter's money. Every priced
+// piece writes a bz_usage row with the price the meter counted; refused and failed
+// attempts are rows at 0, never NULL-as-free; the pieces the ledger never had before
+// (looks, voice, music, searches) are units 0, so no quota moved.
+{
+  const usage = await sql.query<Record<string, unknown>>(
+    "SELECT scope, code, status, units, cost_usd FROM bz_usage WHERE user_id = $1",
+    [userId],
+  );
+  const priced = usage.filter((r) => r.cost_usd !== null && r.cost_usd !== undefined);
+  const total = priced.reduce((n, r) => n + Number(r.cost_usd), 0);
+  const meter = VB.spentDollars(row.data.spend);
+  ok(`the ledger's cost rows sum to the book's meter (${total.toFixed(2)} vs ${meter.toFixed(2)})`,
+    Math.abs(total - meter) < 0.005, { total, meter, spend: row.data.spend });
+  const pieces = usage.filter((r) => r.scope === "videobook");
+  ok("the ledger's new pieces (looks, voice, music, searches) are all rows at units 0 — no quota moved",
+    pieces.every((r) => Number(r.units) === 0), pieces.slice(0, 3));
+  ok("every refused or failed attempt is a row at 0, never null-as-free",
+    [...pieces, ...usage.filter((r) => r.code === "vb_plan")]
+      .filter((r) => r.status !== "ok")
+      .every((r) => r.cost_usd !== null && Number(r.cost_usd) === 0), "");
+  const okPics = usage.filter((r) => r.scope === "image" && r.status === "ok").length;
+  ok(`every picture the meter counted has one cost row (${okPics} vs ${row.data.spend.pictures})`,
+    okPics === row.data.spend.pictures, { okPics, pictures: row.data.spend.pictures });
+  const okLooks = usage.filter((r) => r.code === "look" && r.status === "ok").length;
+  ok(`every look has one cost row (${okLooks} vs ${row.data.spend.looks})`,
+    okLooks === row.data.spend.looks, { okLooks, looks: row.data.spend.looks });
+  const voiceRows = usage.filter((r) => r.code === "voice" && r.status === "ok");
+  const voiceSum = voiceRows.reduce((n, r) => n + Number(r.cost_usd), 0);
+  const voiceMeter = (Number(row.data.spend.voiceSeconds) / 60) * VB.priceTable().voicePerMinute;
+  ok(`the voice rows sum to the meter's voice line (${voiceSum.toFixed(4)} vs ${voiceMeter.toFixed(4)})`,
+    Math.abs(voiceSum - voiceMeter) < 0.005, { voiceSum, voiceMeter, seconds: row.data.spend.voiceSeconds });
 }
 
 // A change of character: only that character's pictures are made again.
