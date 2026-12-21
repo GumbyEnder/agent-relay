@@ -364,6 +364,73 @@ console.log("different steps sharing a date survive; same-step restatements coll
     !(ship?.items ?? []).some((i) => i.inferred_date), shipShown);
 }
 
+// Re 18016 on 1b6daac1: the equal-set collapse of Re 17992 stopped dropping
+// the ORIGINAL multi-sentence line when that line starts with an action verb
+// — the fallback card listed the container beside its own split units:
+//   "Send the response by December 23, 2026. Ship the replacement by
+//    December 28, 2026." → three items, the whole line next to both
+//    sentences. The split lifts the sentences; the container must not re-
+//    join. Structural containment only — the 17992 word-set pairs above
+//    keep holding, and the over-broad collapse never comes back.
+console.log("an action-verb paragraph lifts its sentences, not the container (re 18016):");
+{
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const FORMS: Array<[string, string, string, string]> = [
+    ["long form",
+      "Send the response by December 23, 2026. Ship the replacement by December 28, 2026.",
+      "Send the response by December 23, 2026.",
+      "Ship the replacement by December 28, 2026."],
+    ["Dec. form",
+      "Send the response by Dec. 23, 2026. Ship the replacement by Dec. 28, 2026.",
+      "Send the response by Dec. 23, 2026.",
+      "Ship the replacement by Dec. 28, 2026."],
+  ];
+  for (const [label, para, sendText, shipText] of FORMS) {
+    // The fallback (model null) — the path the live card used.
+    const fb = composeFollowThrough(para, null, { jobId: "job_18016a", generatedAt: TODAY });
+    const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}|${i.kind}]`).join(" | ");
+    check(`${label}: the fallback holds exactly the two sentences`, (fb?.items ?? []).length === 2, fbShown);
+    check(`${label}: the send sentence is one item, kind do, dated December 23`,
+      (fb?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1
+        && (fb?.items ?? []).some((i) => i.text === sendText && i.kind === "do"), fbShown);
+    check(`${label}: the ship sentence is one item, dated December 28`,
+      (fb?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1
+        && (fb?.items ?? []).some((i) => i.text === shipText), fbShown);
+    check(`${label}: the whole paragraph is not an item`, !(fb?.items ?? []).some((i) => i.text === para), fbShown);
+
+    // The model path stays two items — the container never joins.
+    const card = composeFollowThrough(para, [
+      { text: "Send the response", kind: "do", date: "2026-12-23" },
+      { text: "Ship the replacement", kind: "do", date: "2026-12-28" },
+    ], { jobId: "job_18016b", generatedAt: TODAY });
+    const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+    check(`${label} model path: the card holds two items`, (card?.items ?? []).length === 2, cardShown);
+    check(`${label} model path: the container never joins`, !(card?.items ?? []).some((i) => i.text === para), cardShown);
+  }
+
+  // A split line whose second sentence is a step the dated lift has not
+  // taken keeps that step — lifted in the container's place, never dropped.
+  const MIXED = "Send the response by December 23, 2026. Call Dana about it.";
+  const mixed = composeFollowThrough(MIXED, null, { jobId: "job_18016c", generatedAt: TODAY });
+  const mixedShown = (mixed?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("a split line with an undated step lifts the step in the container's place",
+    (mixed?.items ?? []).some((i) => i.text === "Call Dana about it." && i.date === null), mixedShown);
+  check("a split line with an undated step keeps the dated sentence",
+    (mixed?.items ?? []).some((i) => i.date === "2026-12-23"), mixedShown);
+  check("a split line with an undated step never lists the container",
+    !(mixed?.items ?? []).some((i) => i.text === MIXED), mixedShown);
+
+  // The room 17850 discipline survives the split: a past-dated sentence in
+  // the same line is a timeline fact, never a step in disguise.
+  const PAST_MIXED = "Send the report by December 2, 2026. Call Dana about it.";
+  const pastMixed = composeFollowThrough(PAST_MIXED, null, { jobId: "job_18016d", generatedAt: TODAY });
+  const pastShown = (pastMixed?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("a past sentence in a split line is not resurrected as an undated step",
+    !(pastMixed?.items ?? []).some((i) => /december 2, 2026/i.test(i.text)), pastShown);
+  check("a past sentence in a split line leaves the future step",
+    (pastMixed?.items ?? []).some((i) => i.text === "Call Dana about it."), pastShown);
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [

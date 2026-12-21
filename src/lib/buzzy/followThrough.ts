@@ -278,6 +278,32 @@ export function deriveFollowThrough(text: string, today: Date | null = null): De
     if (!bare) continue;
     const isCheckbox = /^\[[ xX]?\]/.test(line) || CHECKBOX.test(line.replace(LIST_MARKER, ""));
     if (!isCheckbox && !startsWithActionVerb(bare)) continue;
+    // Re 18016: when this line was split into sentence units, the
+    // stated-date loop above already lifted every dated unit as its own
+    // item — the container must not re-join the card beside its own units
+    // ("Send the response by December 23, 2026. Ship the replacement by
+    // December 28, 2026." listed the whole line next to both sentences).
+    // Structural containment only, never a word-set match: the units that
+    // carry no date of their own but still read as steps lift in the
+    // container's place, so the split never drops a step and the over-broad
+    // collapse of Re 17992 never comes back.
+    const units = sentenceUnits(bare);
+    if (units.length > 1) {
+      for (const u of units) {
+        const uk = normKey(cleanStepText(u));
+        if (!uk || seen.has(uk)) continue; // already on the card as its own item
+        if (NARRATION_MARKERS.test(u)) continue; // narration is never a step
+        const uStated = extractStatedDates(u);
+        const uEvents = uStated.ok ? uStated.events : [];
+        // A unit that states a past date is a timeline fact (room 17850) —
+        // the split never resurrects it as an undated step.
+        if (uEvents.some((ev) => isPastStatedDate(ev.date, today))) continue;
+        const uCheckbox = /^\[[ xX]?\]/.test(u) || CHECKBOX.test(u.replace(LIST_MARKER, ""));
+        if (!uCheckbox && !startsWithActionVerb(u)) continue; // not a step
+        push(u, "do", null);
+      }
+      continue;
+    }
     // Attach a stated date when this line is (or contains) the stated line.
     let date: string | null = null;
     const key = normKey(bare);
