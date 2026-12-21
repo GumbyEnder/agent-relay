@@ -11,6 +11,14 @@ assert.ok(start >= 0 && end > start);
 const settle = new Function("sanitizedReply", "renderedAudio", "stripSlotMarkers", "stripAttachedAudioMarkup",
   source.slice(start, end) + "\nreturn guardedReply;");
 const run = (text, audio) => settle(text, audio ? { url: "/fixture/audio.mp3" } : null, x => x, sanitizer.stripAttachedAudioMarkup);
+// Speed checks count CPU time, not wall time: a busy machine must not fail
+// them, while a quadratic scan still takes whole seconds of CPU at these sizes.
+const cpuMs = fn => {
+  const before = process.cpuUsage();
+  const result = fn();
+  const used = process.cpuUsage(before);
+  return [result, (used.user + used.system) / 1000];
+};
 
 for (const [name, text, audio, expected] of [
   ["keeps an explanation beside real audio", 'Here is your track. <audio src="/fixture/audio.mp3" controls></audio>', true, "Here is your track."],
@@ -64,11 +72,9 @@ for (const [name, text, expected] of [
 
 test("review: long leading whitespace is processed quickly", () => {
   const text = 'Intro\n' + ' '.repeat(200_000) + 'a <audio src="x"></audio>';
-  const start = performance.now();
-  const result = sanitizer.stripAttachedAudioMarkup(text);
-  const elapsed = performance.now() - start;
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
   assert.equal(result, 'Intro\n' + ' '.repeat(200_000) + 'a');
-  assert.ok(elapsed < 1000, `took ${elapsed.toFixed(1)} ms`);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
 for (const [name, text, expected] of [
@@ -89,18 +95,17 @@ for (const [name, text, expected] of [
 
 test("round 3: unclosed tags are processed quickly", () => {
   const text = '<audio '.repeat(40_000);
-  const start = performance.now();
-  assert.equal(sanitizer.stripAttachedAudioMarkup(text), text);
-  assert.ok(performance.now() - start < 1000, `took ${(performance.now() - start).toFixed(1)} ms`);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, text);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
 test("round 3: nested wrappers are processed quickly", () => {
   const text = 'Before' + '<p>'.repeat(8000) + '<audio></audio>' + '</p>'.repeat(8000) + 'After';
-  const start = performance.now();
-  const result = sanitizer.stripAttachedAudioMarkup(text);
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
   assert.ok(!result.includes('<audio>'));
   assert.ok(result.startsWith('Before') && result.endsWith('After'));
-  assert.ok(performance.now() - start < 1000, `took ${(performance.now() - start).toFixed(1)} ms`);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
 for (const [name, text, expected] of [
@@ -145,5 +150,42 @@ for (const [name, expected] of [
     const text = expected + " <audio controls src=\"/fixture/audio.mp3\"></audio>";
     assert.equal(run(text, true), expected);
     assert.equal(run(text, false), text);
+  });
+}
+
+// The outside review of f0e10070 found two must-fixes. Every case below
+// failed on f0e10070's single regular expression.
+const PLAYER = ' <audio src="/fixture/audio.mp3"></audio>';
+for (const [name, text, expected] of [
+  // 1. Code examples lost protection: a fence "closed" by a line with text after
+  //    the backticks, an unclosed fence, and inline code spanning two lines.
+  ["a fence line with text after it does not close the fence", '```md\n``` inside\n<audio src="x.mp3"></audio>\n```\n\nTrack ready.' + PLAYER, '```md\n``` inside\n<audio src="x.mp3"></audio>\n```\n\nTrack ready.'],
+  ["a tilde line with text after it does not close the fence", '~~~\n~~~ not a closer\n<audio controls></audio>\n~~~\n\nDone.' + PLAYER, '~~~\n~~~ not a closer\n<audio controls></audio>\n~~~\n\nDone.'],
+  ["an unclosed fence keeps its example to the end", 'Example:\n```html\n<audio src="x.mp3"></audio>', 'Example:\n```html\n<audio src="x.mp3"></audio>'],
+  ["an unclosed tilde fence keeps its example to the end", '~~~\n<audio src="x.mp3"></audio>', '~~~\n<audio src="x.mp3"></audio>'],
+  ["inline code across two lines keeps its example", 'Use `<audio\ncontrols>` in HTML.' + PLAYER, 'Use `<audio\ncontrols>` in HTML.'],
+  ["double-backtick code across two lines keeps its example", 'Write ``<audio\nsrc="a.mp3">`` to embed.' + PLAYER, 'Write ``<audio\nsrc="a.mp3">`` to embed.'],
+  // 2. The duplicate player's <source> tag stayed visible next to fallback text.
+  ["the review's own example", '<audio controls><source src=x>fallback</audio>', 'fallback'],
+  ["source and fallback after a caption", 'Here it is. <audio controls><source src="x.mp3" type="audio/mpeg">Your browser cannot play this.</audio>', 'Here it is. Your browser cannot play this.'],
+  ["two sources and fallback on their own lines", '<audio controls>\n  <source src="a.ogg">\n  <source src="a.mp3">\n  Not supported.\n</audio>', 'Not supported.'],
+]) test(`f0e10070 review: ${name}`, () => assert.equal(run(text, true), expected));
+
+// Two scans were quadratic: pairing many backtick runs on one line, and a "<"
+// followed by a long run of whitespace. Each took seconds at these sizes.
+test("speed: a line with many backtick runs is processed quickly", () => {
+  const text = '`a'.repeat(50_000) + ' <audio src="x"></audio>';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, '`a'.repeat(50_000));
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+for (const [name, gap] of [["spaces", " "], ["line breaks", "\n"]]) {
+  test(`speed: "<" followed by a long run of ${name} is processed quickly`, () => {
+    // "=" cannot start a tag name, so a backtracking pattern retries every split of the run.
+    const text = 'Ready <' + gap.repeat(60_000) + '= <audio src="x"></audio>';
+    const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+    assert.equal(result, 'Ready <' + gap.repeat(60_000) + '=');
+    assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
   });
 }

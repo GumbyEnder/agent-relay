@@ -109,8 +109,16 @@ export function stripAttachedAudioMarkup(text: string): string {
       let i = 0;
       const inlineCode = new Uint8Array(line.length);
       const runs = [...line.matchAll(/`+/g)];
+      // A run closes at the next run of the same length. Find those in one
+      // backward pass: searching from the first run each time is quadratic.
+      const nextSameLength = new Int32Array(runs.length).fill(-1);
+      const laterRun = new Map<number, number>();
+      for (let r = runs.length - 1; r >= 0; r--) {
+        nextSameLength[r] = laterRun.get(runs[r][0].length) ?? -1;
+        laterRun.set(runs[r][0].length, r);
+      }
       for (let r = 0; r < runs.length; r++) {
-        const close = runs.findIndex((run, index) => index > r && run[0].length === runs[r][0].length);
+        const close = nextSameLength[r];
         if (close >= 0) {
           inlineCode.fill(1, runs[r].index, runs[close].index + runs[close][0].length);
           r = close;
@@ -118,7 +126,9 @@ export function stripAttachedAudioMarkup(text: string): string {
       }
       while (i < line.length) {
         if (tagQuote === undefined) {
-          const tag = /<\s*\/?\s*(?:audio|source|track)(?=[\s/>])/gi;
+          // `\s*(?:\/\s*)?`, not `\s*\/?\s*`: two adjacent `\s*` backtrack
+          // quadratically on a "<" followed by a long run of whitespace.
+          const tag = /<\s*(?:\/\s*)?(?:audio|source|track)(?=[\s/>])/gi;
           tag.lastIndex = i;
           const start = tag.exec(line);
           if (!start) break;
@@ -162,7 +172,7 @@ export function stripAttachedAudioMarkup(text: string): string {
         i = end ? closing.lastIndex : text.length;
         continue;
       }
-      const start = /^<\s*\/?\s*([a-z][a-z0-9-]*)(?=[\s/>])/i.exec(text.slice(i));
+      const start = /^<\s*(?:\/\s*)?([a-z][a-z0-9-]*)(?=[\s/>])/i.exec(text.slice(i));
       if (start) {
         let end = i + start[0].length;
         let quote = "";
