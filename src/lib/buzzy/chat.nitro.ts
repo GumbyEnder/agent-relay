@@ -182,7 +182,7 @@ import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
-import { readTurns, type TurnsViewer } from "./turnTrace";
+import { readTurns, readTurnSummary, type TurnsViewer } from "./turnTrace";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
@@ -2680,13 +2680,21 @@ export default defineEventHandler(async (event) => {
   //   GET /api/buzzy/admin/turns                     the account's newest turns
   //   GET /api/buzzy/admin/turns?session=&day=&tool=&guard=&error=   filtered
   //   GET /api/buzzy/admin/turns/:turnId             one turn, with its tool calls
+  //   GET /api/buzzy/admin/turns/summary?day=        one day's counts (CR-63 AC5 clause A)
   //
   // Access: owner or admin OF THE ACCOUNT (team.ts roles). A member or reviewer gets 403 —
   // a trace names the tools and errors of somebody else's run. Reading across accounts needs
   // the deployment's admin list (BZ_ADMIN_EMAILS) plus ?account=<id>, never a role on one
   // account. There is no message text in this table to leak: capturing it is CR-58's scope.
-  const turnOne = path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
-  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnOne)) {
+  //
+  // "summary" is matched BEFORE the :turnId branch on purpose: it is seven characters of
+  // [A-Za-z0-9:_-], so the one-turn regex would happily swallow it and answer 404 "no such
+  // turn". test-turn-summary.ts pins that /summary returns the summary, not a turn lookup.
+  const turnSummary = path === "/api/buzzy/admin/turns/summary";
+  const turnOne = turnSummary
+    ? null
+    : path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
+  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnSummary || turnOne)) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
       setResponseStatus(event, 401);
@@ -2701,16 +2709,21 @@ export default defineEventHandler(async (event) => {
       email: user.email ?? null,
     };
     const limit = queryValue(fullPath, "limit");
-    const answer = await readTurns(sql, viewer, {
-      sessionId: queryValue(fullPath, "session"),
-      day: queryValue(fullPath, "day"),
-      tool: queryValue(fullPath, "tool"),
-      guard: queryValue(fullPath, "guard"),
-      error: queryValue(fullPath, "error"),
-      account: queryValue(fullPath, "account"),
-      limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
-      turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
-    });
+    const answer = turnSummary
+      ? await readTurnSummary(sql, viewer, {
+          day: queryValue(fullPath, "day"),
+          account: queryValue(fullPath, "account"),
+        })
+      : await readTurns(sql, viewer, {
+          sessionId: queryValue(fullPath, "session"),
+          day: queryValue(fullPath, "day"),
+          tool: queryValue(fullPath, "tool"),
+          guard: queryValue(fullPath, "guard"),
+          error: queryValue(fullPath, "error"),
+          account: queryValue(fullPath, "account"),
+          limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
+          turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
+        });
     setResponseStatus(event, answer.status);
     return answer.body;
   }
