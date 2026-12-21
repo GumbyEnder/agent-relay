@@ -342,6 +342,7 @@
 .wb-badge { font-size: 0.66rem; padding: 1px 7px; border-radius: 999px; letter-spacing: 0.02em; }
 .wb-badge-run { background: color-mix(in srgb, var(--bz-accent) 16.0%, transparent); color: var(--bzag-text, var(--bz-accent)); }
 .wb-badge-fail { background: rgba(224, 122, 122, 0.16); color: var(--ob-red); }
+.wb-badge-wait { background: rgba(255, 255, 255, 0.08); color: var(--ob-muted); }
 .wb-name { display: block; font-weight: 700; font-size: 0.95rem; line-height: 1.3; word-break: break-word; }
 .wb-body-text {
   margin: 6px 0 0;

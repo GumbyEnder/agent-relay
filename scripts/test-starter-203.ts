@@ -28,6 +28,7 @@ import { STARTERS, getStarter, discoveryFor, starterRulesBlock } from "../src/li
 import { TYPE_PLAYBOOKS, playbookChecks } from "../src/lib/buzzy/playbooks";
 import {
   COMPLAINT_DISCOVERY,
+  asksForComplaintDeliverable,
   complaintChecks,
   hasComplaintWarning,
 } from "../src/lib/buzzy/complaintResolution";
@@ -280,7 +281,31 @@ check("…and an admission on the owner's behalf warns too", complaintChecks("We
 const invented = CLEAN_DRAFT.replace("placed on 3 November", "placed on 2 September");
 const dates = complaintChecks(invented, OWNER_TEXT).find((c) => c.id === "dates_sourced");
 check("a date the owner never gave warns", dates?.verdict === "warning", j(dates));
-check("…and names the date it caught", /2 september/.test((dates?.detail ?? "").toLowerCase()), dates?.detail);
+// datesIn canonicalises to "<3-letter month> <day>", so the caught date reads "sep 2".
+check("…and names the date it caught", /sep 2/.test((dates?.detail ?? "").toLowerCase()), dates?.detail);
+
+// QA live run (room 17813, job_7abfc4236c7b43cbbe): the draft timeline said
+// "December 2nd – December 21st" while the owner's history said "Dec 2" — the
+// old NAMED_DATE_RE needed a boundary right after the day digits, so neither
+// ordinal matched and an invented "December 21st" passed Dates traced with
+// "No date in the draft to trace."
+const ORDINAL_DRAFT = "Timeline: December 2nd – December 21st: period during which no response has been provided by our team.";
+const ORDINAL_OWNER = "It was delivered broken on Dec 2 and nobody has replied since.";
+const ordinalDates = complaintChecks(ORDINAL_DRAFT, ORDINAL_OWNER).find((c) => c.id === "dates_sourced");
+check("an invented ordinal date warns", ordinalDates?.verdict === "warning", j(ordinalDates));
+check(
+  "…and names the invented 21st, not the owner's Dec 2",
+  /dec 21/.test(ordinalDates?.detail ?? "") && !/dec 2(?!1)/.test(ordinalDates?.detail ?? ""),
+  ordinalDates?.detail,
+);
+check(
+  "…and an ordinal date the owner did give is not flagged",
+  complaintChecks("We got their email on December 2nd.", ORDINAL_OWNER).find((c) => c.id === "dates_sourced")?.verdict === "verified",
+);
+check(
+  "…and a full month name in the draft matches a short one in the history",
+  complaintChecks("The order was placed on November 3.", "They placed it on Nov 3.").find((c) => c.id === "dates_sourced")?.verdict === "verified",
+);
 
 check(
   "a check never returns a blocking verdict",
@@ -324,6 +349,47 @@ check(
     "they are spread into the review the client renders",
     /\.\.\.quoteChecks, \.\.\.complaintChecksList\]/.test(srvSrc),
   );
+}
+
+// 8. the delivery ask (QA bug 1, room 16851 item 1). The deliverable gate
+//    opens on the owner's delivery ask — and ONLY on it. Interview narration
+//    and questions must never arm it: a false arm would show a Library draft
+//    on an interview question, the 16249 shape this journey already fixed once.
+{
+  const t1 =
+    "The customer wrote on Dec 2 that the printer we sold them arrived dead, and nobody from your team has replied. I'm willing to offer a replacement.";
+  const t2 = "It was delivered broken on Dec 2, the box was open and nobody has replied since.";
+  check("the QA turn-3 delivery ask arms the gate", asksForComplaintDeliverable("Please label the facts, the options and the timeline separately.") === true);
+  check("…a bare imperative does too", asksForComplaintDeliverable("Summarise what happened.") === true);
+  check("…a polite request does too", asksForComplaintDeliverable("Can you write the reply?") === true);
+  check("…a first-person want does too", asksForComplaintDeliverable("I want a case summary.") === true);
+  check("…a loose production ask does too", asksForComplaintDeliverable("Put together a case summary from what I told you.") === true);
+  check("intake narration never arms it", asksForComplaintDeliverable(t1) === false);
+  check("detail narration never arms it", asksForComplaintDeliverable(t2) === false);
+  check("a question stays a question", asksForComplaintDeliverable("Can you explain the options?") === false);
+  check("…and so does a want-to-know", asksForComplaintDeliverable("I want to know what the options are.") === false);
+  check("a hold on production never arms it", asksForComplaintDeliverable("Don't write the letter yet.") === false);
+  check("empty never arms it", asksForComplaintDeliverable("") === false);
+
+  // 8b. room 17150 review HOLD on head 4f8540ef: branch 3 counted "list" and
+  //     "draft" as production verbs wherever they appeared, so interview
+  //     narration carrying a deliverable noun armed the gate and would have
+  //     saved the answer as a Library draft — the 16249 shape again. These
+  //     are the reviewer's five narration lines plus the two outcomes he
+  //     flagged; none of them may arm.
+  check("a noun 'list' of facts never arms it", asksForComplaintDeliverable("Here is a list of the facts: bought Dec 2, broken on arrival.") === false);
+  check("'the list of options' narration never arms it", asksForComplaintDeliverable("See the list of options they gave me.") === false);
+  check("a noun 'draft' letter never arms it", asksForComplaintDeliverable("The draft letter they sent was rude.") === false);
+  check("'a draft reply from them' never arms it", asksForComplaintDeliverable("I have a draft reply from them.") === false);
+  check("'my list of choices' never arms it", asksForComplaintDeliverable("My list of choices is refund or replacement.") === false);
+  check("a wanted outcome from a third party never arms it", asksForComplaintDeliverable("I want a reply from them by Friday.") === false);
+  check("a conversational 'write back' never arms it", asksForComplaintDeliverable("Write back to me when you know.") === false);
+  // …and the narrowing must not defang a real ask: the same words in ask
+  //     position still arm.
+  check("a mid-sentence phrasal ask still arms it", asksForComplaintDeliverable("Could you possibly put together a case summary?") === true);
+  check("'I need a list of the options' still arms it", asksForComplaintDeliverable("I need a list of the options.") === true);
+  check("a material source still arms it", asksForComplaintDeliverable("I want a case summary from the records you sent.") === true);
+  check("'draft the reply' imperative still arms it", asksForComplaintDeliverable("Draft the reply please.") === true);
 }
 
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);

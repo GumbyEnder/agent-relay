@@ -155,6 +155,58 @@ jobs:
       - name: Install Chromium for the built-server probes
         run: npx playwright install --with-deps chromium
 
+      # Bug 5 (buzzygrok's brief 17453, Dec 2026): addCard placed cards as 200x130 even
+      # when they rendered ~260px tall, so a memory card with words on it could land on
+      # top of the card under it — and after 80 blocked scan steps, on top of everything.
+      # scripts/test-board-card-stacking.mjs mounts the real board and proves added cards
+      # never overlap, including the scan-exhausted case and 390 width. It serves its own
+      # page from source, so no built server is needed: it runs here, right after
+      # Chromium. Same rule as #410 and #684 above: a test wired to nothing only fails
+      # when a person runs it.
+      - name: Probe — board cards never stack on each other (Bug 5)
+        run: node scripts/test-board-card-stacking.mjs
+
+      # Bug B (buzzygrok's brief, room 17689/17710, Dec 2026): the header rebuild moves
+      # video-book's own Places nav out of <header> into the .bz-toolbar strip, so the
+      # page's `header nav a` rules stopped matching and the relocated links fell back
+      # to browser default — blue and underlined. nav.js style() now styles
+      # .bz-toolbar nav a exactly the way it styles #bzNav. This probe serves
+      # public/ itself (with the same serve-time chrome injection pages.nitro.ts does)
+      # and asserts computed color/text-decoration on all three links at 1280 and 390,
+      # plus the relocated-nav structure. Same rule as #410 and #684: a probe wired to
+      # nothing only fails when a person runs it.
+      - name: Probe — relocated toolbar nav links stay styled (Bug B)
+        run: node scripts/test-toolbar-nav-links.mjs
+
+      # CR-85 (owner brief 17486, reviewer pins 17488): the follow-through
+      # ("Your next steps") gate is deterministic by contract — a date survives
+      # only as stated, ungrounded wording is labelled, a model failure falls
+      # back to the derivation, and a document with neither stated dates nor
+      # actionable text yields no card. scripts/test-follow-through.ts pins
+      # every one of those promises with no network and no server. Same rule as
+      # Bug 5 and #410 above: a test wired to nothing only fails when a person
+      # runs it.
+      - name: Test — follow-through gate (CR-85)
+        run: npx tsx scripts/test-follow-through.ts
+
+      # CR-85 reviewer HOLD 17504 §2: a later approve that derives nothing
+      # must clear the previous card, not leave it on screen, on reload and in
+      # the prompt block. scripts/test-follow-through-approve.mjs slices the
+      # real onApproveDraft() out of talk.html and runs it in a vm against
+      # stubs — hermetic, no network, no server. Same wiring rule: a test
+      # wired to nothing only fails when a person runs it.
+      - name: Test — follow-through approve clear (CR-85)
+        run: node scripts/test-follow-through-approve.mjs
+
+      # CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+      # never carries an invented current-date line, and the next-steps card
+      # never lists past events or narration. Pin both: the narrow strip
+      # (year-aware, Eastern-day, note-shaped) + the Dates traced backstop,
+      # and the derivation/gate content rules (a date attaches to a step only
+      # when the document ties it; future steps and their dates survive).
+      - name: Test — complaint current-date strip (CR-85 follow-up)
+        run: npx tsx scripts/test-complaint-current-date.ts
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA
@@ -162,6 +214,18 @@ jobs:
       # ephemeral port and needs no account, so it runs here on the same .output.
       - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
         run: node scripts/probe-sketch-tools.mjs
+
+      # Bug 6 (buzzygrok's repro 17431 / scope 17452, Dec 2026): the fixed bottom-right
+      # floats — the #bzDock gear (z:45) and .bz-totop (z:40) — sat on the recipes shelf,
+      # and the gear takes the TAP, not just the pixels, so the last cards could not be
+      # worked. scripts/test-recipes-float-clearance.mjs serves the real Talk page and the
+      # real shelf with stubbed APIs and proves, at 360x800/390x844/430x932, that at max
+      # scroll the visually last row intersects neither float and the list carries the
+      # 148px bottom reservation that makes that clearance reachable. It serves its own
+      # pages from source, so no built server is needed. Same rule as #410 and #684: a
+      # probe wired to nothing only fails when a person runs it.
+      - name: Probe — recipes shelf clears the floats at every width (Bug 6)
+        run: node scripts/test-recipes-float-clearance.mjs
 
       # #684: Sketch's footer was clipped on a phone, Create cut and the status hint
       # entirely off screen, and no source-level test can see a layout. Same rule as

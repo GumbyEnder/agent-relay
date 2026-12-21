@@ -150,13 +150,30 @@ export function refundAuthorityCheck(draft: string, ownerText: string): Complain
 
 const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
 const MONTHS = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
-const NAMED_DATE_RE = new RegExp(`\\b(?:\\d{1,2}\\s+${MONTHS}|${MONTHS}\\s+\\d{1,2})\\b`, "gi");
+// A date in a live draft is written the way people write dates — "December 2nd",
+// "the 21st". The old pattern demanded a word boundary right after the day
+// digits, so an ordinal never matched: an invented "December 21st" sailed past
+// Dates traced while the review said there was no date to trace (QA live run,
+// room 17813).
+const ORDINAL = "(?:st|nd|rd|th)";
+const NAMED_DATE_RE = new RegExp(`\\b(?:\\d{1,2}(?:${ORDINAL})?\\s+${MONTHS}|${MONTHS}\\s+\\d{1,2}(?:${ORDINAL})?)\\b`, "gi");
+
+// Canonical form is "<3-letter month> <day>" ("dec 2") so a draft's
+// "December 2nd" and the owner's "Dec 2" compare equal — without this the
+// ordinal fix would flag the owner's own date as invented.
+function normalizeNamedDate(d: string): string {
+  const t = d.replace(/\s+/g, " ").trim().toLowerCase().replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, "$1");
+  const dayFirst = t.match(new RegExp(`^(\\d{1,2})\\s+(${MONTHS})$`));
+  if (dayFirst) return `${dayFirst[2].slice(0, 3)} ${dayFirst[1]}`;
+  return t.replace(new RegExp(`^(${MONTHS})`), (m) => m.slice(0, 3));
+}
 
 function datesIn(text: string): string[] {
   const body = String(text || "");
-  return [...(body.match(ISO_DATE_RE) ?? []), ...(body.match(NAMED_DATE_RE) ?? [])].map((d) =>
-    d.replace(/\s+/g, " ").trim().toLowerCase(),
-  );
+  return [
+    ...(body.match(ISO_DATE_RE) ?? []).map((d) => d.toLowerCase()),
+    ...(body.match(NAMED_DATE_RE) ?? []).map(normalizeNamedDate),
+  ];
 }
 
 /**
@@ -189,6 +206,167 @@ export function datesSourcedCheck(draft: string, ownerText: string): ComplaintCh
     verdict: "verified",
     detail: `All ${stated.length} date${stated.length === 1 ? "" : "s"} in the draft come from your history.`,
   };
+}
+
+// ── CR-85 follow-up (QA live run, room 17850/17873): the draft never dates
+// itself. ─────────────────────────────────────────────────────────────────
+// The system prompt tells the model TODAY IS <date> so it can tell a
+// superseded price from the current one; the complaint draft turned that
+// into a timeline entry — "December 21, 2026: Current date; draft response
+// prepared…" — a date the owner never gave. #835 shipped a first repair
+// that stripped EVERY line mentioning today's month-day; the reviewer held
+// it (room 17873): it ate real deadlines ("Deadline: 2026-12-21"), lines
+// from another year ("- December 21, 2025: The printer was purchased."),
+// and the strip judged "today" in UTC, so after 7 PM ET the invented line
+// survived. This is the narrow repair: a line goes only when it states
+// TODAY — the owner's calendar day, year and all — AND it is a
+// current-date/drafting note or nothing but the date itself. Every OTHER
+// unsourced date stays visible as a Dates traced warning, because a warning
+// the owner can act on beats a guard that rewrites their document.
+const MONTH_NAMES = [
+  "january", "february", "march", "april", "may", "june", "july",
+  "august", "september", "october", "november", "december",
+];
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * "Today" is the calendar day the draft is written FOR: the owner's, not
+ * UTC's. After 7 PM ET, UTC is already tomorrow, and a UTC-judged strip
+ * let the invented current-date line the owner was reading stay (room
+ * 17873, defect 4). America/New_York carries the DST rule itself.
+ */
+export function draftTodayISO(now: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * Every FULL date a line states (a year present), as YYYY-MM-DD. Unlike
+ * datesIn — which drops the year on purpose so a draft's "December 2nd"
+ * and the owner's "Dec 2" compare equal — the strip must SEE the year:
+ * "- December 21, 2025: The printer was purchased." is not today, and
+ * matching it on month-day alone was defect 3.
+ */
+function fullDatesIn(line: string): string[] {
+  const out: string[] = [];
+  const ok = (y: number, mo: number, d: number) =>
+    y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31;
+  // ISO: 2026-12-21.
+  for (const m of line.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    if (ok(Number(m[1]), Number(m[2]), Number(m[3]))) out.push(m[0]);
+  }
+  // "December 21, 2026" / "Dec 21st 2026" (month first, year present).
+  for (const m of line.matchAll(new RegExp(`\\b(${MONTHS})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "gi"))) {
+    const mo = MONTH_INDEX[m[1]!.toLowerCase().slice(0, 3)];
+    const d = Number(m[2]), y = Number(m[3]);
+    if (mo && ok(y, mo, d)) out.push(`${y}-${pad2(mo)}-${pad2(d)}`);
+  }
+  // "21 December 2026" / "the 21st of December 2026" (day first, year present).
+  for (const m of line.matchAll(new RegExp(`\\b(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTHS})\\.?,?\\s+(\\d{4})\\b`, "gi"))) {
+    const mo = MONTH_INDEX[m[2]!.toLowerCase().slice(0, 3)];
+    const d = Number(m[1]), y = Number(m[3]);
+    if (mo && ok(y, mo, d)) out.push(`${y}-${pad2(mo)}-${pad2(d)}`);
+  }
+  // Numeric with year: "12/21/2026" (US month-first), "21/12/2026"
+  // (day-first), "2026/12/21". An ambiguous pair is read BOTH ways — a
+  // line that could state today either way is treated as stating today.
+  for (const m of line.matchAll(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/g)) {
+    const a = Number(m[1]), b = Number(m[2]), y = Number(m[3]);
+    if (y >= 1900 && y <= 2999) {
+      if (a >= 1 && a <= 12 && b >= 1 && b <= 31) out.push(`${y}-${pad2(a)}-${pad2(b)}`);
+      if (b >= 1 && b <= 12 && a >= 1 && a <= 31) out.push(`${y}-${pad2(b)}-${pad2(a)}`);
+    }
+  }
+  for (const m of line.matchAll(/\b(\d{4})[./-](\d{1,2})[./-](\d{1,2})\b/g)) {
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (ok(y, mo, d)) out.push(`${y}-${pad2(mo)}-${pad2(d)}`);
+  }
+  return [...new Set(out)];
+}
+
+/** The line's text with every full-date form blanked, so a bare month-day
+ *  match can never come from a date the line actually states a year for. */
+function withoutFullDates(line: string): string {
+  return line
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ")
+    .replace(new RegExp(`\\b(${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`, "gi"), " ")
+    .replace(new RegExp(`\\b(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTHS}\\.?,?\\s+\\d{4}\\b`, "gi"), " ")
+    .replace(/\b\d{4}[./-]\d{1,2}[./-]\d{1,2}\b/g, " ")
+    .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b/g, " ");
+}
+
+/** Month-day pairs stated WITHOUT a year, in datesIn's "dec 21" form —
+ *  the only form a year-less line ("December 21: Current date") has. */
+function bareMonthDaysIn(line: string): string[] {
+  const rest = withoutFullDates(line);
+  return [...new Set((rest.match(NAMED_DATE_RE) ?? []).map(normalizeNamedDate))];
+}
+
+/**
+ * The two shapes the QA run showed (room 17850/17873): a line asserting
+ * WHICH DAY IT IS, or a line about the act of drafting the reply. A
+ * deadline, an expectation or a past fact never carries these — and note
+ * what is deliberately absent: "as of" (a letter's own framing, which the
+ * reviewer pinned as a KEEP), "was/were" (narration is the follow-through
+ * card's job, not this strip's).
+ */
+const CURRENT_DATE_NOTE_MARKERS =
+  /\b(?:current date|today'?s? date|date today|today is\b|draft\s+(?:\w+\s+){0,2}(?:prepared|ready|completed?)|(?:reply|response)\s+(?:was\s+)?(?:prepared|ready)|status update)\b/i;
+
+export function stripInventedCurrentDate(
+  text: string,
+  ownerText: string,
+  now: Date,
+): { text: string; stripped: string[] } {
+  const body = String(text ?? "");
+  // The owner's calendar day, not UTC's (defect 4): the hours that matter
+  // are the ones the owner reads the draft in.
+  const todayISO = draftTodayISO(now);
+  const parts = todayISO.split("-").map(Number);
+  const todayNamed = normalizeNamedDate(`${MONTH_NAMES[(parts[1] ?? 1) - 1]} ${parts[2] ?? 1}`);
+  // The owner gave the date themselves → their date, their line: keep it.
+  // (Same two forms Dates traced compares: the ISO one and the named one.)
+  const ownerFull = new Set(fullDatesIn(String(ownerText ?? "")));
+  const ownerNamed = new Set(datesIn(String(ownerText ?? "")));
+  const ownerSuppliedToday = ownerFull.has(todayISO) || ownerNamed.has(todayNamed);
+  const kept: string[] = [];
+  const stripped: string[] = [];
+  for (const line of body.split("\n")) {
+    if (ownerSuppliedToday) {
+      kept.push(line);
+      continue;
+    }
+    const statesFullToday = fullDatesIn(line).includes(todayISO);
+    const statesBareToday = bareMonthDaysIn(line).includes(todayNamed);
+    // A line that is NOTHING BUT the date states no fact — it is a
+    // self-dating anchor, the shape the invented timeline line takes.
+    const rest = withoutFullDates(line).replace(NAMED_DATE_RE, " ");
+    const dateOnly = !/[a-z0-9]/i.test(rest);
+    const isNote = CURRENT_DATE_NOTE_MARKERS.test(line);
+    const strip =
+      (statesFullToday && isNote) || // "December 21, 2026: Current date; draft response prepared."
+      (statesBareToday && isNote) || // "December 21: Current date" — year-less, but a note
+      ((statesFullToday || statesBareToday) && dateOnly); // a line that is only today's date
+    if (strip) stripped.push(line.trim());
+    else kept.push(line);
+  }
+  if (!stripped.length) return { text: body, stripped };
+  // A strip that empties the document is worse than the line it removed:
+  // leave the text to the Dates traced warning, which stays the backstop.
+  const out = kept.join("\n");
+  if (!out.trim()) return { text: body, stripped: [] };
+  return { text: out, stripped };
 }
 
 // ── C4: the reply never claims it went out, and never admits liability ──
@@ -250,6 +428,106 @@ export function hasComplaintWarning(checks: ComplaintCheck[]): boolean {
   return checks.some((c) => c.verdict === "warning");
 }
 
+/**
+ * Does this message ask for the complaint deliverable itself?
+ *
+ * QA bug 1 (room 16851 item 1): the C-04 gate arms only on a written-message
+ * ask (reminder/notice/letter/email nouns), so a go turn that delivers the
+ * journey's own output — "label the facts, the options and the timeline
+ * separately" — left the deliverable gate closed and shipped an unreviewed
+ * Case Summary (hermetic replay: scripts/test-bug1-review-replay.mjs). The
+ * date detection probed clean; the gate never ran.
+ *
+ * This is the journey's own delivery signal, and it arms the gate so the
+ * complaint checks (and the review banner) run on the turn that delivers.
+ *
+ * Grammar over vocabulary (the deliveryClaims lesson): a production verb must
+ * sit in an ASK position — sentence-initial imperative, after a polite
+ * prefix, or after "I want/need/would like" — so a question ("Can you explain
+ * the options?") or past-tense narration ("the customer wrote on Dec 2")
+ * never matches. Known limitation: an explicit negation ("don't write the
+ * letter yet") still matches the loose branch; a false arm only surfaces
+ * review warnings, which never block, while a missed arm is the QA bug.
+ *
+ * Room 17150 (review HOLD on the first head): three noun/narration shapes
+ * armed the gate and would have saved an interview answer as a Library draft
+ * (the 16249 shape). Narrowed since:
+ *  - branch 3 skips a production verb that directly follows a determiner or
+ *    possessive ("a list of the facts", "the draft letter", "my list of
+ *    choices") — there the word is a noun, not an ask;
+ *  - branch 2 skips a deliverable noun sourced from a third-person pronoun
+ *    ("I want a reply from them") — a wanted outcome, not a request to write
+ *    one; "from you" and material sources ("from the records") still arm;
+ *  - branch 1 skips "write back" ("write back to me when you know") — a
+ *    conversational nudge, not a deliverable production ask.
+ */
+const DELIVERY_PRODUCTION_VERB =
+  String.raw`label|labelling|labeling|summarise|summarize|draft|write|compose|produce|prepare|list|outline|set\s+out|lay\s+out|put\s+together|break\s+down|spell\s+out`;
+const DELIVERY_NOUN =
+  String.raw`case\s+summar(?:y|ies)|summar(?:y|ies)|timeline|facts?|options?|remedies|choices?|reply|letter|document`;
+
+export function asksForComplaintDeliverable(message: string): boolean {
+  const m = String(message || "").toLowerCase();
+  if (!m.trim()) return false;
+
+  // 1. Imperative / polite request: the production verb sits right after the
+  //    (optional) prefix — "label the facts…", "please summarise…",
+  //    "can you write the reply…". A question word or a different verb after
+  //    the prefix does not match. "write back" is the exception: "write back
+  //    to me when you know" is a conversational nudge, not a deliverable
+  //    production ask (room 17150).
+  const imperative = new RegExp(
+    String.raw`^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?<verb>${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const imp = m.match(imperative);
+  if (imp) {
+    const writeBack =
+      imp.groups?.verb === "write" && /^\s*back\b/.test(m.slice(imp[0].length));
+    if (!writeBack) return true;
+  }
+
+  // 2. First-person want + the deliverable, allowing articles/pronouns between
+  //    ("I want a case summary", "I need you to write the reply"). "I want to
+  //    know what the options are" does NOT match: after "to" the next word
+  //    must be a production verb or the deliverable, and "know" is neither.
+  //    A deliverable noun sourced from a third-person pronoun ("I want a
+  //    reply from them by Friday") is a wanted outcome, not a request to
+  //    write one, and does not arm; "from you" and material sources ("a
+  //    timeline from the records") still do (room 17150).
+  const want = new RegExp(
+    String.raw`\bi\s+(?:want|need|would\s+like)\s+(?:(?:to|a|an|the|my|you\s+to)\s+)*(?:(?<verb>${DELIVERY_PRODUCTION_VERB})|(?<noun>${DELIVERY_NOUN}))\b`,
+  );
+  const w = m.match(want);
+  if (w) {
+    const reportedOutcome =
+      w.groups?.noun !== undefined &&
+      /^\s+from\s+(?:them|him|her|it|they)\b/.test(m.slice(w[0].length));
+    if (!reportedOutcome) return true;
+  }
+
+  // 3. A production verb anywhere PLUS the deliverable named in the same
+  //    message ("put together a case summary from what I told you"). The verb
+  //    must be a real production verb — "can you" alone is not one, so
+  //    "can you explain the options?" stays a question. An explicit
+  //    "don't produce" negation is a hold, not an ask, and skips this branch.
+  //    A verb directly after a determiner or possessive is the word used as a
+  //    NOUN ("a list of the facts", "the draft letter they sent", "my list of
+  //    choices") and does not arm — that was the 16249 shape on the first
+  //    head (room 17150). Residual limitation: an adjective between the
+  //    determiner and the noun ("the long list of options") still reads as an
+  //    ask; the false arm only surfaces review warnings, which never block.
+  const negated = new RegExp(
+    String.raw`\b(?:don't|do\s+not|doesn't|didn't|won't|will\s+not)\s+(?:you\s+)?(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const verb = new RegExp(
+    String.raw`(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)(?<!\bmy\s)(?<!\byour\s)(?<!\bhis\s)(?<!\bher\s)(?<!\bits\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bthis\s)(?<!\bthat\s)(?<!\bthese\s)(?<!\bthose\s)(?<!'s\s)\b(?:${DELIVERY_PRODUCTION_VERB})\b`,
+  );
+  const noun = new RegExp(String.raw`\b(?:${DELIVERY_NOUN})\b`);
+  if (verb.test(m) && noun.test(m) && !negated.test(m)) return true;
+
+  return false;
+}
+
 /** The rule, in the owner's words, for the artifact hint. */
 export const COMPLAINT_RULE =
-  "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability.";
+  "Label what the record shows separately from what you could offer. Every amount and every date comes from what the owner supplied; a figure or date they did not give is a gap, never a guess. The draft never says the reply was sent and never admits liability. The draft never dates itself: no current-date line, no note about drafting or preparing the reply — its dates are the record's dates.";

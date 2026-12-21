@@ -18,10 +18,10 @@ const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is o
 const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
 const controls = ["#paperToggle", "#privacyBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
-const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [320, false], [320, true]];
+const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [360, false], [360, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
-async function run(base) {
+async function run(base, closed) {
   const read = name => base && ["oneboard.css", "voice-stage.js"].includes(name)
     ? execFileSync("git", ["show", base + ":public/buzzy/" + name], { encoding: "utf8" }) : source(name);
   const page = await browser.newPage({ reducedMotion: "reduce", serviceWorkers: "block" });
@@ -63,13 +63,40 @@ async function run(base) {
   }
   const input = page.locator("#chatInput");
   assert.deepEqual(errors, []);
-  await page.locator(".ob-see-board").click();
+  if (!closed) await page.locator(".ob-see-board").click();
   assert.deepEqual(errors, []);
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  // The placeholder is only visible while the box is empty — and then the send
+  // button is hidden, so the box is at its widest. Measure the fit in that state.
+  const phMeasure = () => {
+    const ta = document.getElementById("chatInput");
+    const tcs = getComputedStyle(ta), pcs = getComputedStyle(ta, "::placeholder");
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = `${pcs.fontStyle} ${pcs.fontWeight} ${pcs.fontSize} ${pcs.fontFamily}`;
+    const r = ta.getBoundingClientRect();
+    return { text: Math.round(ctx.measureText(ta.placeholder).width),
+             usable: Math.round(r.width - parseFloat(tcs.paddingLeft) - parseFloat(tcs.paddingRight)),
+             overflow: pcs.textOverflow, whiteSpace: pcs.whiteSpace };
+  };
   const measurements = [];
   for (const [width, agents] of cases) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(on => document.documentElement.classList.toggle("bz-has-agents", on), agents);
+    // The <=360px copy swap hangs off a matchMedia event; call it directly so
+    // the measurement never races the event queue.
+    await page.evaluate(() => window.bzFitNarrowPlaceholder && window.bzFitNarrowPlaceholder());
+    if (closed) {
+      // Board closed: the composer on the Talk page. The rail eats 40px here
+      // too (agents.css), and before the widened nowrap rule the placeholder
+      // wrapped to a clipped second line (review 16992).
+      await input.fill("");
+      await settle();
+      const cph = await page.evaluate(phMeasure);
+      console.log("Closed", width, agents ? "agents" : "", JSON.stringify(cph));
+      assert.ok(cph.text <= cph.usable, `placeholder fits closed at ${width}: ${cph.text}px text in ${cph.usable}px`);
+      if (agents) assert.ok(cph.whiteSpace === "nowrap", `rail placeholder stays one line closed at ${width}: ${cph.whiteSpace}`);
+      continue;
+    }
     // On the old layout the box can collapse to zero pixels. Measure that
     // failure even when browser-visible input would be impossible.
     if (base) await input.evaluate(el => { el.value = "A message"; });
@@ -90,7 +117,36 @@ async function run(base) {
         input: Math.round(message.width), header: Math.round(head.width), visible, overlap,
         ...(overlap ? { bounds: buttons.map(r => [r.x, r.y, r.width, r.height].map(Math.round)) } : {}),
         below: buttons.every(r => r.top >= bar.bottom - 1),
-        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 40,
+        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 44,
+        // "Fold away" stays on one line: a wrapped label grows the button past
+        // the 44px touch target (review 17019/17023). A Range's client rects
+        // are one per line fragment, so 1 rect == one rendered line.
+        foldLines: (() => {
+          const r = document.createRange();
+          r.selectNodeContents(document.querySelector(".wb-fold .wb-btn-label"));
+          return r.getClientRects().length;
+        })(),
+        // sell / privacy / extras must stay inside their grid cells: no
+        // horizontal content overflow, and every visible child inside the
+        // element box. Hidden children (.wb-soon <=760px, .pv-icons <=640px)
+        // report 0x0 and are skipped. Review 17023.
+        cellFit: (() => {
+          const out = {};
+          for (const [name, sel] of [["sell", ".wb-sell-btn"], ["privacy", ".privacy-btn"], ["extras", ".talk-extras"]]) {
+            const el = document.querySelector(sel);
+            if (!el) { out[name] = false; continue; }
+            const er = el.getBoundingClientRect();
+            let fits = el.scrollWidth <= el.clientWidth + 1;
+            for (const kid of el.querySelectorAll("button, span, svg")) {
+              const kr = kid.getBoundingClientRect();
+              if (kr.width === 0 && kr.height === 0) continue;
+              if (kr.left < er.left - 1 || kr.right > er.right + 1 ||
+                  kr.top < er.top - 1 || kr.bottom > er.bottom + 1) { fits = false; break; }
+            }
+            out[name] = fits;
+          }
+          return out;
+        })(),
         spills: document.querySelector(".wb-head").scrollWidth > head.width + 1,
       };
     }, controls);
@@ -98,7 +154,24 @@ async function run(base) {
     console.log(base ? "Before" : "After", width, agents ? "agents" : "", JSON.stringify(metrics));
     if (base) continue;
     assert.ok(metrics.input >= metrics.header * 0.4 && metrics.input >= 100, "room for text at " + width);
+    await input.fill("");
+    await settle();
+    const ph = await page.evaluate(phMeasure);
+    await input.fill("A message");
+    await settle();
+    // With the <=360px copy swap and the 0.8em/0.75em placeholder steps, the
+    // sentence fits at every case now — including the agents rail, where the
+    // old "graceful nowrap is enough" ruling was upgraded by review 16992.
+    // The nowrap stays as a one-line safety net, not an excuse for a clip.
+    assert.ok(ph.text <= ph.usable, `placeholder fits at ${width}: ${ph.text}px text in ${ph.usable}px`);
+    if (agents) assert.ok(ph.whiteSpace === "nowrap", `rail placeholder stays one line at ${width}: ${ph.whiteSpace}`);
     assert.ok(metrics.visible && metrics.below && metrics.fold && !metrics.overlap && !metrics.spills, "controls at " + width);
+    // Review 17023: the fold label stays on one line (a wrap grows the button
+    // past the 44px touch target) and sell/privacy/extras hold their content
+    // inside their cells — at every width and both rail states.
+    assert.ok(metrics.foldLines === 1, `fold label on one line at ${width}${agents ? " + rail" : ""}: ${metrics.foldLines} line rects`);
+    assert.ok(metrics.cellFit.sell && metrics.cellFit.privacy && metrics.cellFit.extras,
+      `cells hold their content at ${width}${agents ? " + rail" : ""}: ${JSON.stringify(metrics.cellFit)}`);
     await input.fill("Long message\n".repeat(10));
     await settle();
     assert.ok(await page.evaluate(() => document.querySelector(".wb-tools").getBoundingClientRect().top >=
@@ -121,7 +194,7 @@ async function run(base) {
     assert.ok(await page.locator("#privacyBtn").evaluate(el => document.activeElement === el));
     assert.equal(await input.inputValue(), "A message");
   }
-  if (!base) {
+  if (!base && !closed) {
     await page.locator(".wb-new").click();
     assert.equal(await page.evaluate(() => window.freshClicks), 1);
     await page.locator(".wb-sell-btn").click();
@@ -147,6 +220,7 @@ try {
   if (base) assert.match(base, /^[a-f0-9]{40}$/);
   const before = base && await run(base);
   const after = await run();
+  await run(null, true);
   if (before) assert.ok(after[0] > before[0], "desktop composer grew");
 } finally {
   await browser.close();

@@ -44,7 +44,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -106,6 +106,7 @@ import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
+import { resolveJobTitle } from "./jobTitle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -130,6 +131,8 @@ import {
   type StatedEvent,
   type NeedsDateLine,
 } from "./calendarDates";
+// CR-85: the approved next steps, read into the job-context prompt block.
+import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
@@ -154,6 +157,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
+import { captureInterviewAnswer } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -1198,6 +1202,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
+  // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
+  // picker moves on instead of naming it again and catching the next answer in
+  // the wrong slot (repro: "skip" on what_happened, then the parties answer was
+  // stored in what_happened). Persisted as data.discovery_skipped — an array of
+  // ids, never a value, so it cannot make anything owner evidence (the BRIEF 2
+  // discovery_form stored-date trap does not apply to it).
+  const jobDiscoverySkipped = new Set<string>();
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
@@ -1249,6 +1261,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
         for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
       }
+      // 17095 item 3: read the skipped-slot ids the capture persisted. An array
+      // of ids is the shape persistJourneyData writes; an older row has none.
+      const skippedTag = data.discovery_skipped;
+      if (Array.isArray(skippedTag)) {
+        for (const v of skippedTag) if (typeof v === "string" && v.trim()) jobDiscoverySkipped.add(v.trim());
+      }
       // CR-47 B4: a command is not a discovery answer. A job written by the old
       // extractor carries "Put the confirmed actions on the board" as its
       // meeting_actions; that slot is evidence the meeting guard traces against,
@@ -1267,8 +1285,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // do not have access to information about a specific project" — technically true,
   // uselessly so. The server owns this data; it should hand it over.
   let musicLines = "";
+  let followThroughLines = "";
   if (jobId) {
     try { musicLines = await musicContextForAgent(userId, jobId); } catch (_) { /* optional */ }
+    // CR-85: the approved next steps live on the job row (written at the
+    // approve tap). The client's jobContext omits data, so read them from the
+    // row here — "what do I do next?" is answered from the person's own
+    // approved steps. Read-only, never a gate.
+    try {
+      const ftRows = await sql`SELECT data->'follow_through' AS ft FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1`;
+      followThroughLines = followThroughPromptLines((ftRows[0] as { ft?: unknown } | undefined)?.ft ?? null);
+    } catch (_) { /* optional */ }
   }
   let effectiveContext = jobContext;
   if (!effectiveContext && jobId) {
@@ -1423,9 +1450,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const q of journeyDiscovery) {
         if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
       }
+      // QA bug 2 review item 4 (room 17066): the capture's "owner said this"
+      // mark must NOT be persisted. The VALUE it marks lands in `discovery`
+      // above and survives; the tag lives for the turn only. The repair path
+      // treats every persisted discovery_form tag as owner evidence on later
+      // turns (BRIEF 2), so a persisted capture tag made the previous turn's
+      // verbatim value count as owner evidence there — a date the owner stated
+      // on an earlier turn then survived the strip on a later draft turn (the
+      // BRIEF2 probe failed with this write in place). Same-turn repair still
+      // cites the tag in memory (jobDiscoveryForm, capture block below).
+      // 17095 item 3: the skipped slots ride along as ids only — never a value,
+      // so this write cannot make anything owner evidence (BRIEF 2).
+      const discovery_skipped: string[] = [];
+      for (const q of journeyDiscovery) {
+        if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
+      }
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
@@ -1441,6 +1483,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
   }
   await persistJourneyData();
+
+  // QA bug 2 review item 1 (room 17066): snapshot discovery BEFORE the
+  // extractor's results can merge. Capture decides the asked slot from this
+  // pre-turn state — over the merged state "first empty" names the NEXT slot,
+  // not the one the interview asked (repro: complaint_text on file,
+  // what_happened filled by the extractor this turn, and the what_happened
+  // answer was stored in parties). The fill itself re-checks the slot is still
+  // empty at capture time (interviewCapture.ts).
+  const preTurnDiscovery: Record<string, string> = { ...jobDiscovery, ...discoveryValues };
+  // 17095 item 3: the skipped-slot snapshot BEFORE this turn can add to it.
+  // Capture decides the asked slot over the slots open at turn start; a skip
+  // made THIS turn consumes the slot afterwards, not retroactively.
+  const preTurnSkipped = new Set(jobDiscoverySkipped);
 
   // A command turn ("Build the minutes", "Put the cards on the board") is not
   // answering a discovery question; for a meeting job the extractor used to fill
@@ -2146,6 +2201,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   ) {
     requestedDraft = true;
   }
+  // QA bug 1 (room 16851 item 1; hermetic replay: scripts/test-bug1-review-replay.mjs):
+  // the C-04 block above arms ONLY on a written-message ask (reminder/notice/
+  // letter/email nouns), so a go turn that DELIVERS the complaint journey's own
+  // output — "label the facts, the options and the timeline separately" — left
+  // the gate closed and shipped an unreviewed Case Summary (the replay
+  // reproduced a fabricated "December 16" date with review:null; the date
+  // detection itself probed clean — the gate never ran). A delivery ask IS a
+  // delivery turn: arm on the owner's own words, the way C-04 does. Interview
+  // answers are narration ("the customer wrote", "nobody has replied") and
+  // never match, and goHow === "fresh" keeps this to the FIRST delivery turn —
+  // an existing draft is never re-armed here (defect-1 ruling, room
+  // 16005/16043). Non-fresh go turns already arm above.
+  if (
+    step.kind === "go" &&
+    !requestedDraft &&
+    goHow === "fresh" &&
+    complaintJob &&
+    !wants3d &&
+    !wantsVideo &&
+    asksForComplaintDeliverable(message)
+  ) {
+    requestedDraft = true;
+  }
   // ── Brief 1 (room 16257, condition 1): the memory-only clear ─────────
   // This sits deliberately AFTER every assignment above. "I told you during
   // this session" is an execute command, so the step can be "go" — the goHow
@@ -2194,6 +2272,80 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+  // #791: interviewPending above is PROMPT-side only. It leaves the competing go
+  // note out, and nothing checks what the reply actually is — so the research-brief
+  // opener still wrote a placeholder brief on live (3 openers in 8, room 16555)
+  // and no test on main could notice. While the journey's discovery questions are
+  // unanswered and no draft exists, the ask IS the turn: the opener may not write.
+  // The predicate is interviewPending narrowed to this one journey, so the
+  // deliberate skip (how "skipped"/"ticket"/"budget" — the person chose to stop
+  // answering) keeps its own door, exactly as it does for the prompt gate.
+  const researchOpenerAsk = interviewPending && researchJob;
+  // The ask is product copy, not model copy: the discovery questions in the
+  // order the recipe declares them, two at a time (the interview block's own
+  // cadence), never the model's guess at what to ask.
+  const researchOpenerLine = researchOpenerAsk
+    ? journeyDiscovery
+        .filter((q) => !(q.id in jobDiscovery))
+        .slice(0, 2)
+        .map((q) => q.prompt)
+        .join(" ")
+    : "";
+
+
+  // QA bug 2 (room 17049, review fixes 17066): deterministic capture. The
+  // interview asks its discovery questions in order — ONE AT A TIME, so the
+  // first empty slot is unambiguous — and tracks what it already has, so the
+  // first question with no value is the one the owner is answering RIGHT NOW.
+  // Until this fix the only path from an answer to a stored value was the model
+  // extractor, and a paraphrase of a dated, sequence-heavy answer fails the
+  // discoveryTokensOwned gate — what_happened lost 4 of 5 in QA, and the
+  // turn-4 repair could not cite the owner's account afterwards. Now the
+  // owner's own words go straight into the first empty slot, verbatim and
+  // owner-stated by construction — the VALUE persists in data.discovery, the
+  // jobDiscoveryForm tag lives for this turn only (persisting the tag would
+  // make it owner evidence on later turns: the BRIEF2 stored-date trap);
+  // the extractor keeps every slot it fills first — capture only fills what it
+  // missed. The asked slot is decided from preTurnDiscovery (the state BEFORE
+  // this turn's extractor merge — over the merged state "first empty" names the
+  // NEXT slot: 17066 item 1 repro stored a what_happened answer in parties),
+  // and non-answers — questions back, skips, corrections, small talk — are
+  // never stored word for word (isNonAnswer, 17066 item 2). NOTE:
+  // interviewPending above deliberately omits complaintJob — flagging, not
+  // fixing, per the 17049 scope call (adjacent to #764).
+  const journeyInterviewOn =
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
+    !hasExistingDraft &&
+    goHow === "fresh";
+  const capture = captureInterviewAnswer(
+    journeyDiscovery,
+    preTurnDiscovery,
+    discoveryValues,
+    message,
+    {
+      interviewActive: journeyInterviewOn,
+      answerTurn:
+        !requestedDraft &&
+        !wantsLibraryFile &&
+        !asksForPaperCards(message) &&
+        !wantsVideo &&
+        !wants3d &&
+        !animateAsk &&
+        !isCommandAnswer(message),
+    },
+    preTurnSkipped,
+  );
+  if (capture.skipped && capture.askedId) {
+    // 17095 item 3: the owner skipped the asked slot — consume it so the NEXT
+    // turn's answer lands in the following slot, not the skipped one. No value
+    // is stored; the id rides in data.discovery_skipped.
+    jobDiscoverySkipped.add(capture.askedId);
+    await persistJourneyData();
+  } else if (capture.askedId && capture.value) {
+    discoveryValues[capture.askedId] = capture.value;
+    jobDiscoveryForm.add(capture.askedId);
+    await persistJourneyData();
+  }
   const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
@@ -2278,7 +2430,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the recipe's five questions — never the invoice playbook's tax/due-date/late-fee
   // set. `late_fee` is the invented-penalty trap; the boundary forbids it by name.
   const reminderInterview = reminderJob && !hasExistingDraft
-    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one or two at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2288,7 +2440,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the requirements themselves — a proposal that never asked for them cannot
   // answer them — and there is deliberately no sixth fence question.
   const proposalInterview = proposalJob && !hasExistingDraft
-    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2298,14 +2450,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // executable (teamHandover.ts); this block is the interview that fills them.
   // No pricing, no offer, no presentation — a handover is an operating document.
   const handoverInterview = handoverJob && !hasExistingDraft
-    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
   const quoteInterview = quoteJob && !hasExistingDraft
-    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2326,7 +2478,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // shape as theirs: the questions in order, the already-answered list, and
   // the journey's own fence (an invented URL is this journey's failure mode).
   const researchInterview = researchJob && !hasExistingDraft
-    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2337,11 +2489,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // them. The remedy question never becomes a permission: an offer stays a
   // labelled option until the owner approves it.
   const complaintInterview = complaintJob && !hasExistingDraft
-    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. Anything the owner has not supplied is an open question, not a guess.`
+      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. When you write the reply itself, the timeline lists ONLY the dates the owner gave you in their answers: never add a 'current date' entry, a 'draft prepared' note, a status line, or any other dated line the owner did not state — today's date is not part of their complaint history, and the dates-traced check flags every date the history does not support. Anything the owner has not supplied is an open question, not a guess.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
 
@@ -2369,6 +2521,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           ? ". Problem on file: " + String(effectiveContext.problem).slice(0, 300)
           : "") +
         (musicLines ? "\n\n" + musicLines : "") +
+        followThroughLines +
         (Array.isArray((effectiveContext as any).deliverables) && (effectiveContext as any).deliverables.length
           ? ". Deliverables on file: " + (effectiveContext as any).deliverables
               .map((d: any) => `${d.label} (${d.kb} KB)`).join(", ")
@@ -2459,8 +2612,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
-  // current one. It answered "78 cents" the day USPS's own page said 82.
-  const todayISO = new Date().toISOString().slice(0, 10);
+  // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
+  // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
+  // for them, so a UTC "TODAY IS" would name the wrong date five hours a day.
+  const todayISO = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const freshnessBlock =
     `\n\nTODAY IS ${todayISO}. When the request says current, now, today, latest or how much, ` +
     "prefer the most recent source you read and state the date it was published. " +
@@ -5311,6 +5471,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (
       step.kind === "go" &&
       (goHow !== "fresh" || goMakesSomething) &&
+      // #791: a research-brief opener whose discovery questions are unanswered
+      // is SUPPOSED to ask. Without this the guard treats the interview's own
+      // question as the old plan mode creeping back, retries with "do it now",
+      // and the retry is the placeholder brief this ticket exists to stop.
+      !researchOpenerAsk &&
       !renderedDocText &&
       reply.toolCalls.length === 0 &&
       asksInsteadOfDoing(reply.content)
@@ -5527,7 +5692,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
   // A 3D turn delivers the model, not a document: in a conversation that already
   // holds a draft, "make a 3D model of it" must not become the draft's next version.
-  const deliversThisTurn = !wants3d && producesDeliverable({
+  // #791: an opener that still owes its discovery questions delivers NOTHING — no
+  // draft, no draftText, no document, no job art (that whole block sits inside this
+  // predicate), so a model that wrote a brief anyway cannot leave one behind.
+  const deliversThisTurn = !wants3d && !researchOpenerAsk && producesDeliverable({
     renderedDocText,
     requestedDraft,
     draftGateOpen,
@@ -5804,6 +5972,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       .replace(new RegExp(`(?:https?://\\S+?)?/api/buzzy/assets/${id}(?=[\\s.,;:!?)]|$)`, "gi"), "")
       .replace(/[ \t]{2,}/g, " ");
   }
+  // ── #791: the research-brief opener asks, in code ─────────────────────
+  // Everything above settles WHAT the model said; this decides whether it is
+  // allowed to have said it. While the journey's discovery questions are
+  // unanswered, a written brief is not a style the model may choose: the reply
+  // IS the ask, so the server writes it from the recipe's own questions. That
+  // also drops any brief prose the model volunteered — on this journey the
+  // invented figure or the unread source rides in exactly that prose. A turn
+  // that obeyed loses nothing but its phrasing.
+  if (researchOpenerAsk && researchOpenerLine && cleanReply.trim() !== researchOpenerLine) {
+    console.warn("[buzzy/research-brief] the opener wrote instead of asking — the reply is the discovery ask");
+    noteGuard(trace, "research_opener_ask");
+    cleanReply = researchOpenerLine;
+  }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -5949,6 +6130,39 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         cleanReply = settled.text;
         console.warn("[buzzy/meeting] repaired the note:", settled.settled.join(", "));
       }
+    }
+  }
+  // ── CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+  // never dates itself ────────────────────────────────────────────────────
+  // The prompt's TODAY IS block is what the model needs to tell a superseded
+  // price from the current one, and the QA run showed the draft turning it
+  // into a timeline entry — "December 21, 2026: Current date; draft response
+  // prepared…". #835's first strip matched on month-day alone and ate real
+  // deadlines, past-year lines and owner-supplied dates; this narrow repair
+  // removes only a current-date/drafting note (or a line that is nothing but
+  // the date) stating the owner's OWN calendar day — the Eastern day, so the
+  // evening hours are judged the way the owner reads them — and only when
+  // the owner did not give that date. Every other unsourced date stays for
+  // the Dates traced warning below. Not on a calendar turn: the stored .ics
+  // must stay byte-identical to the packed file (calStaged).
+  if (complaintJob && !calStaged) {
+    const complaintOwnerText = [
+      message,
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...Object.values(jobDiscovery),
+    ].join("\n");
+    const complaintNow = new Date();
+    const docSettled = renderedDocText
+      ? stripInventedCurrentDate(renderedDocText, complaintOwnerText, complaintNow)
+      : null;
+    const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
+    if (docSettled && docSettled.text !== renderedDocText) {
+      renderedDocText = docSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+    }
+    if (noteSettled.text !== cleanReply) {
+      cleanReply = noteSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
@@ -6729,16 +6943,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // whatever this turn's message happened to say ("Make the actual Word
     // document of the AC letter now, as a downloadable file."). The owner can
     // still rename it with PATCH /api/buzzy/jobs/:id.
-    const baseTitle =
-      renderedDocTitle && renderedDocTitle.trim()
-        ? renderedDocTitle
-        : previousTitle
-          ? previousTitle
-          : slotValues.end_goal && slotValues.end_goal !== "skipped"
-            ? slotValues.end_goal
-            : slotValues.challenge && slotValues.challenge !== "skipped"
-              ? slotValues.challenge
-              : message;
+    //
+    // The opening goal comes before the slots. `end_goal` and `challenge` are
+    // rewritten by every later turn, so a work item created on the draft turn was
+    // named after the last interview answer — measured 2026-12-14 on 42d46876,
+    // walking the five-step journey, the item was called "What would make you
+    // incredibly satisfied" while the person had opened with their goal. The
+    // conversation's first substantive owner turn is what the job is for;
+    // jobTitle.ts states the whole order and the single-message case it leaves
+    // exactly as it was.
+    const baseTitle = resolveJobTitle({
+      renderedDocTitle,
+      previousTitle,
+      history,
+      message,
+      endGoal: slotValues.end_goal,
+      challenge: slotValues.challenge,
+    });
     // Review (room 15364), now room 15403: the SAME hoisted calTurnNoDraft that
     // kept the panel shut above drives the job-save rule here — a calendar turn
     // merges an empty patch (the || below changes nothing) and rides the

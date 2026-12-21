@@ -62,7 +62,7 @@ import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
-import { displayJobStatus } from "./jobLifecycle";
+import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
@@ -164,7 +164,9 @@ import {
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
-import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
+import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
+// CR-85: the follow-through ("Your next steps") derived at the approve tap.
+import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
 import {
@@ -180,7 +182,7 @@ import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
-import { readTurns, type TurnsViewer } from "./turnTrace";
+import { readTurns, readTurnSummary, type TurnsViewer } from "./turnTrace";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
@@ -2678,13 +2680,21 @@ export default defineEventHandler(async (event) => {
   //   GET /api/buzzy/admin/turns                     the account's newest turns
   //   GET /api/buzzy/admin/turns?session=&day=&tool=&guard=&error=   filtered
   //   GET /api/buzzy/admin/turns/:turnId             one turn, with its tool calls
+  //   GET /api/buzzy/admin/turns/summary?day=        one day's counts (CR-63 AC5 clause A)
   //
   // Access: owner or admin OF THE ACCOUNT (team.ts roles). A member or reviewer gets 403 —
   // a trace names the tools and errors of somebody else's run. Reading across accounts needs
   // the deployment's admin list (BZ_ADMIN_EMAILS) plus ?account=<id>, never a role on one
   // account. There is no message text in this table to leak: capturing it is CR-58's scope.
-  const turnOne = path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
-  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnOne)) {
+  //
+  // "summary" is matched BEFORE the :turnId branch on purpose: it is seven characters of
+  // [A-Za-z0-9:_-], so the one-turn regex would happily swallow it and answer 404 "no such
+  // turn". test-turn-summary.ts pins that /summary returns the summary, not a turn lookup.
+  const turnSummary = path === "/api/buzzy/admin/turns/summary";
+  const turnOne = turnSummary
+    ? null
+    : path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
+  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnSummary || turnOne)) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
       setResponseStatus(event, 401);
@@ -2699,16 +2709,21 @@ export default defineEventHandler(async (event) => {
       email: user.email ?? null,
     };
     const limit = queryValue(fullPath, "limit");
-    const answer = await readTurns(sql, viewer, {
-      sessionId: queryValue(fullPath, "session"),
-      day: queryValue(fullPath, "day"),
-      tool: queryValue(fullPath, "tool"),
-      guard: queryValue(fullPath, "guard"),
-      error: queryValue(fullPath, "error"),
-      account: queryValue(fullPath, "account"),
-      limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
-      turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
-    });
+    const answer = turnSummary
+      ? await readTurnSummary(sql, viewer, {
+          day: queryValue(fullPath, "day"),
+          account: queryValue(fullPath, "account"),
+        })
+      : await readTurns(sql, viewer, {
+          sessionId: queryValue(fullPath, "session"),
+          day: queryValue(fullPath, "day"),
+          tool: queryValue(fullPath, "tool"),
+          guard: queryValue(fullPath, "guard"),
+          error: queryValue(fullPath, "error"),
+          account: queryValue(fullPath, "account"),
+          limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
+          turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
+        });
     setResponseStatus(event, answer.status);
     return answer.body;
   }
@@ -3997,7 +4012,7 @@ export default defineEventHandler(async (event) => {
       ? await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id} AND company_id = ${companyFilter}
@@ -4008,7 +4023,7 @@ export default defineEventHandler(async (event) => {
       : await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id}
@@ -4050,7 +4065,7 @@ export default defineEventHandler(async (event) => {
       const rows = await sql`
         SELECT id, template, title, status, company_id, data, created_at, updated_at,
           (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
            OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
         FROM buzzy_jobs
         WHERE id = ${id} AND user_id = ${user.id}
@@ -4505,6 +4520,13 @@ export default defineEventHandler(async (event) => {
     if (hasDraft) dataPatch.draft = body.draft;
     if (hasDueDate) dataPatch.due_date = body.dueDate;
     let executionInfo: { projectId: string; created: boolean } | null = null;
+    // CR-85: set when the approve tap derived a follow-through card for this job.
+    let followThroughOut: FollowThrough | null = null;
+    // CR-85 (reviewer HOLD 17504 §2): set when this PATCH removed the
+    // persisted card — an approve that derives nothing, or a revocation. The
+    // reply then carries an explicit follow_through: null so the page clears
+    // any card still on screen.
+    let followThroughCleared = false;
     const sql = await getSql();
     // A stale approval (the text approved is no longer the current version) is refused
     // BEFORE anything is written: the job must not take an approval its document refuses.
@@ -4573,6 +4595,102 @@ export default defineEventHandler(async (event) => {
         } catch (exerr) {
           // Execution linkage is additive — the approval itself already landed.
           console.error("[buzzy/execution] board creation failed:", exerr instanceof Error ? exerr.message : exerr);
+        }
+      }
+      // CR-85 "Your next steps": derived at the moment of approval, from the
+      // exact text the person approved — the document is the only content
+      // input. The gate is deterministic (a date survives only as stated;
+      // ungrounded wording is labelled, never hidden); a model failure falls
+      // back to the derivation, and a document with neither stated dates nor
+      // actionable text yields no card at all (silence is honest). This is the
+      // SECOND jsonb merge: the dataPatch UPDATE above runs BEFORE the approve
+      // block, so follow_through cannot join it (reviewer pin 17488).
+      if (body.approved === true) {
+        try {
+          let ftSource = typeof body.draft === "string" ? body.draft : null;
+          if (!ftSource) {
+            // The client did not name the text: derive from the version the
+            // acceptance just accepted (its own stored text).
+            const accDoc = await acceptedDocumentForExecution(sql, user.id, id);
+            ftSource = accDoc ? accDoc.content : null;
+          }
+          if (ftSource && ftSource.trim()) {
+            const proposed = await proposeFollowThroughSteps({
+              approvedText: ftSource,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+              callChat: (messages, o) =>
+                chatCompletion(messages, {
+                  // The same light lane as slot extraction (BZ_EXTRACT_MODEL,
+                  // flash-lite default): the card's budget is the approve
+                  // round trip plus one fast call, never a slow one.
+                  model: process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite",
+                  temperature: 0.2,
+                  maxTokens: 600,
+                  timeoutMs: 6000,
+                  retry: false,
+                  ...o,
+                }),
+            });
+            const ft = composeFollowThrough(ftSource, proposed, {
+              jobId: id,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+            });
+            if (ft) {
+              if (ft.calendar_doc) {
+                // The dated steps materialize as ONE small calendar document
+                // on their own row — the job's canonical document and any
+                // calendar-turn row keep their versions, and existing events
+                // are never renumbered (re-approve replaces THIS row's version).
+                const ics = buildFollowThroughIcs(ft, new Date(), ft.source_title, id);
+                await materializeDraft(
+                  sql, user.id, id,
+                  ft.source_title ? `${ft.source_title} — next steps` : "Next steps",
+                  ics,
+                  { docId: ft.calendar_doc, type: "calendar", expert: "calendar", creator: user.id },
+                );
+              }
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ follow_through: ft })}::jsonb,
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughOut = ft;
+            }
+            // CR-85 (reviewer HOLD 17504 §2): an approve that derives nothing
+            // must not leave the PREVIOUS card on file — it would stay on
+            // screen, come back on reload and stay in the prompt block.
+            // Remove the key (a separate jsonb write AFTER the approve gate,
+            // never in the dataPatch UPDATE above — reviewer pin 17488) and
+            // let the reply tell the page to clear the card. Fail-safe: a
+            // derivation error above leaves the old card alone rather than
+            // destroying it on a transient fault.
+            if (!followThroughOut) {
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughCleared = true;
+            }
+          }
+        } catch (fterr) {
+          // Follow-through is additive — the approval itself already landed.
+          console.error("[buzzy/follow-through] derivation failed:", fterr instanceof Error ? fterr.message : fterr);
+        }
+      }
+      // CR-85 (reviewer HOLD 17504 §2): revoking approval takes the card with
+      // it — the steps were derived for an approved document, and there is no
+      // longer an approved one.
+      if (body.approved === false) {
+        try {
+          await sql`
+            UPDATE buzzy_jobs
+            SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                updated_at = now()
+            WHERE id = ${id} AND user_id = ${user.id}`;
+          followThroughCleared = true;
+        } catch (fterr) {
+          console.error("[buzzy/follow-through] revoke clear failed:", fterr instanceof Error ? fterr.message : fterr);
         }
       }
     }
@@ -4663,7 +4781,21 @@ export default defineEventHandler(async (event) => {
       }
     }
     return {
-      job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
+      job: {
+        id: rows[0].id,
+        title: rows[0].title,
+        status: rows[0].status,
+        // CR-85: the derived card, so the Approve tap paints it without a
+        // second round trip. An explicit null (reviewer HOLD 17504 §2) =
+        // this approve derived nothing or approval was revoked — the
+        // persisted key is gone and the page must clear any card still on
+        // screen. Absent when this PATCH was not an approval at all.
+        ...(followThroughOut
+          ? { follow_through: followThroughOut }
+          : followThroughCleared
+            ? { follow_through: null }
+            : {}),
+      },
       ...(executionInfo ? { execution: executionInfo } : {}),
       ...(reminderChecks ? { reminderChecks } : {}),
       ...(proposalChecks ? { proposalChecks } : {}),
@@ -5667,6 +5799,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: starter.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: starter.id, playbook: starter.playbook } });
     setResponseStatus(event, 201);
@@ -5722,11 +5863,20 @@ export default defineEventHandler(async (event) => {
                 approved: false,
               })}::jsonb, now())
     `;
+    // QA bug 3: same seeding as the start route — a reload after Repeat must
+    // show the same opener the person saw at creation. The string below is
+    // the single source for both the seed and the response body.
+    const firstQuestion = "Same kind of job as before — what time period is this for, who is it for, and what's changed?";
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId: newId, content: firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId: newId, err });
+    }
     setResponseStatus(event, 201);
     return {
       ok: true,
       job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
-      firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
+      firstQuestion,
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
   }
@@ -6152,6 +6302,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: recipe.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: recipe.id, playbook: recipe.playbook } });
     setResponseStatus(event, 201);

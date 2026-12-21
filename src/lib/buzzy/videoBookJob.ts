@@ -1474,7 +1474,7 @@ export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeech
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
 {"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1709,9 +1709,7 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
       const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
       if (url) { refs.push(url); roles.push({ role: "previous" }); }
     }
-    const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
-      sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
-    const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles, words), refs);
+    const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
     delete d.pictureFailures;
@@ -1981,6 +1979,10 @@ export async function drawBoard(sql: Sql, row: BookRow): Promise<void> {
     const layout = layoutBoard(row.id, d, origin, {
       playerState: row.status === "done" ? "done" : row.status === "failed" ? "failed" : "running",
       status: statusLine(row),
+      // The book's raw status, not the player card's display text: an unstarted sheet waits when
+      // the book is held/stopped/failed/done and only spins while it truly runs (QA bug E).
+      bookState: row.status,
+      heldFor: row.held_for,
     });
     const removed = new Set(d.removed ?? []);
     const cards = state.cards.filter((c) => !String(c.id).startsWith(prefix));

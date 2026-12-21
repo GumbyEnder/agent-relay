@@ -323,9 +323,18 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
 }
 @media (max-width: 400px) {
-  #obBoard .wb-dock .talk-bar { padding: .2rem; gap: .25rem; }
-  #obBoard .wb-dock .talk-field { padding-inline: .35rem; gap: .2rem; }
+  /* Keep the whole placeholder visible at 360: tighter bar chrome than the
+     640px rule above, plus the smaller ::placeholder from talk.html. */
+  #obBoard .wb-dock .talk-bar { padding: .15rem; gap: .2rem; }
+  #obBoard .wb-dock .talk-field { padding-inline: .15rem; gap: .2rem; }
   #obBoard .wb-dock .talk-send { min-width: 2.5rem; }
+  /* Fold away gets its own full-width tools row at phone widths. In the 2-column
+     <=640 grid its cell was too narrow for "Fold away" with the agents rail on
+     (320 + rail: ~115px cell) and the label wrapped to a second line. The tools
+     grid is always 2-col below 640, so spanning both columns drops the fold to a
+     full-width row everywhere this block applies — no coupling to the rail class.
+     Review 17019/17023 (buzzygrok); pinned by test-board-composer-layout.mjs. */
+  #obBoard .wb-tools .wb-fold { grid-column: 1 / -1; }
 }
 
 /* Search results: pictures look like pictures, music shows its waveform. */

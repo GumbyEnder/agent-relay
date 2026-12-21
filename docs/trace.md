@@ -91,6 +91,51 @@ The list is indexed for the reads it actually serves: `(user_id, started_at DESC
 newest turns, `(session_id, started_at DESC)` for one conversation, and GIN indexes on
 `tools_called` / `guards_fired` for the containment filters.
 
+## The daily summary: `GET /api/buzzy/admin/turns/summary` (CR-63 AC5, clause A)
+
+```
+GET /api/buzzy/admin/turns/summary                 today's counts (UTC)
+GET /api/buzzy/admin/turns/summary?day=YYYY-MM-DD  that day's counts
+GET /api/buzzy/admin/turns/summary?account=<id>    another account — platform admins only
+```
+
+```json
+{ "ok": true, "account": "…", "day": "2026-12-16",
+  "summary": { "turns": 3, "errors": 1, "toolLimitHit": 1,
+               "guardFires": 3, "turnsWithGuards": 2,
+               "costUsd": 0.6, "costUnknownTurns": 1 } }
+```
+
+Access is **the list's door, unchanged** — owner or admin of the account 200 scoped to that
+account; member or reviewer 403; signed out 401; `?account=` for `BZ_ADMIN_EMAILS` only.
+The summary is the same rows counted, so it adds no privilege and names nothing.
+
+Counting rules, which `scripts/test-turn-summary.ts` pins:
+
+* **Day boundaries are UTC and identical to `?day=` on the list** (the same predicate,
+  verbatim): a turn at 23:59:59.999 UTC belongs to its own day; 00:00:00.000 UTC belongs to
+  the next. An omitted `day` means the current UTC day, computed when the request is served.
+* **`errors`** counts a turn whose `ok = false` **or** whose `error_code` is set — a turn
+  carrying both counts **once**.
+* **`toolLimitHit`** counts turns with `tool_limit_hit = true`.
+* **`guardFires` unnests `guards_fired`**: one turn with two guards counts **twice** here and
+  **once** in `turns`; `turnsWithGuards` is the per-turn count (turns where at least one
+  guard fired).
+* **`costUsd` is the sum of KNOWN costs**, and `costUnknownTurns` says how many turns carry
+  no cost. A day whose turns are **all** unknown-cost answers `costUsd: null` — unknown is
+  never 0 (the rule 0094 set). **An empty day answers `costUsd: 0`** with every count 0:
+  nothing ran, so nothing cost anything — 0 is the known answer there, and this paragraph is
+  the statement of which it is.
+* **Metadata only**: no message text (the table has no column for it), no new columns, no
+  migration.
+
+Route note: `/summary` is matched **before** the `:turnId` branch, because the one-turn id
+pattern would otherwise swallow the word "summary" (seven characters, all in its class) and
+answer 404 "no such turn".
+
+No scheduler and no room post: the summary is computed on read. "Posts once a day" stays a
+separate, still-held decision.
+
 ## Retention
 
 Nothing prunes yet, on purpose: the issue's 90-day retention job is a separate piece of work,
