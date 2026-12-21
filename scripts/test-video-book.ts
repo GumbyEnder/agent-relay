@@ -279,6 +279,28 @@ console.log('"a video about …": footage for a small subject, a book for a big 
   ok('"make a video on the end of the Roman Republic" is a book', (await bookOrClip("the end of the Roman Republic", "make a video on the end of the Roman Republic")) === "book");
 }
 
+// ── 8c. The picture prompt paints the moment, never the words (QA bug D, room 17135) ───────────
+console.log("the picture prompt carries no spoken words:");
+{
+  const pillars: import("../src/lib/buzzy/videoBook").Pillars = {
+    brand: "honey", palette: ["#F4C600", "#3B2F2F"], look: "realistic cinematic photographs, natural light",
+    feel: "wonder", emotion: "wonder", writing: "spoken to one person, plain words", music: "warm strings",
+    era: "a modern apiary", rules: ["no invented facts"],
+  };
+  const shot: import("../src/lib/buzzy/videoBook").Shot = {
+    id: "s1-b1", beats: ["b1"], prompt: "a beekeeper lifting a frame from a hive, sunlight on the smoke",
+    cast: [], focusWords: "the frame", move: { type: "pull" },
+  };
+  const scene = { n: 1, id: "s1", title: "The first frame", summary: "", emotion: "wonder", cast: [], beats: [], shots: [], state: "voiced" as const } as unknown as Parameters<typeof VB.shotPrompt>[1];
+  const narration = "The beekeeper lifts the frame slowly, and the whole hive turns to look at him.";
+  const prompt = VB.shotPrompt(shot, scene, pillars, [{ role: "sheet", name: "The Queen" }]);
+  ok("the spoken words are never painted into the picture", !prompt.includes(narration) && !prompt.includes("beekeeper lifts the frame") && !/words being spoken/i.test(prompt), prompt.slice(0, 160));
+  ok("the no-words clause stays", prompt.includes("No words, letters, numbers, captions or watermarks in the image."));
+  ok("the moment is still described", prompt.includes("a beekeeper lifting a frame from a hive") && prompt.includes("The first frame"));
+  const { __test: vbJob } = await import("../src/lib/buzzy/videoBookJob");
+  ok("the scene writer never opens narration with a greeting", /Never open narration with a greeting/.test(vbJob.prompts.SCENE_SYSTEM));
+}
+
 // ── 9. The whole job ──────────────────────────────────────────────────────────────────────────
 console.log("the whole job, with a stand-in for every model:");
 const job = await import("../src/lib/buzzy/videoBookJob");
