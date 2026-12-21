@@ -27,6 +27,7 @@
  */
 
 import { extractStatedDates, buildCalendarIcs, type StatedEvent } from "./calendarDates";
+import { draftTodayISO } from "./complaintResolution";
 import { documentIdForJob } from "./documents";
 
 export type FollowThroughKind = "do" | "expect" | "watch";
@@ -162,10 +163,14 @@ const NARRATION_MARKERS =
 
 /** Future actions only: a stated event strictly before `today` is a past
  *  timeline fact, not a step. Null (the default for direct callers) keeps the
- *  filter inert — the compose path always passes the card's generatedAt. */
+ *  filter inert — the compose path always passes the card's generatedAt.
+ *  The day boundary is the OWNER's Eastern day (draftTodayISO — the same
+ *  helper the date strip uses), not the UTC day: at 7:30 PM ET the UTC clock
+ *  has already rolled to the next day, and a step due today would be judged
+ *  past every evening. */
 function isPastStatedDate(evDate: string, today: Date | null): boolean {
   if (!today) return false;
-  return evDate < today.toISOString().slice(0, 10);
+  return evDate < draftTodayISO(today);
 }
 
 /**
@@ -431,8 +436,11 @@ export function composeFollowThrough(
   // room 17850 replay) offered "December 2, 2026: The printer was delivered
   // in a broken state…" as a dated step, and a stated, tied past date is
   // still the past. The derivation drops past lines with the card's own
-  // clock; the gated list gets the same rule, same clock.
-  const cardToday = generatedAt.toISOString().slice(0, 10);
+  // clock; the gated list gets the same rule, same clock — and "today" is
+  // the owner's Eastern day (draftTodayISO), not the UTC day: at 7:30 PM ET
+  // the UTC clock has rolled to the next day, and a step due today would
+  // lose its date and its chip every evening.
+  const cardToday = draftTodayISO(generatedAt);
   gated = gated.filter((it) => !it.date || it.date >= cardToday);
   const useModel = gated.length > 0;
   // HOLD 17504 §1: the model's list must not drop the document's own dated

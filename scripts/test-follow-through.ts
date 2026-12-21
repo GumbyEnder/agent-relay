@@ -214,6 +214,59 @@ console.log("compose: the QA card holds only the real step, undated:");
   }
 }
 
+// Reviewer HOLD on 6c644f85: the card's past-date rule judged "today" on the
+// UTC day, so every evening (ET evening = UTC next day) a step due TODAY lost
+// its date and its calendar chip. "Today" is the owner's Eastern day.
+console.log("the card's today is the owner's Eastern day, not the UTC day (7:30 PM ET):");
+{
+  // 2026-12-22T00:30Z is 7:30 PM on December 21 for the owner: the UTC clock
+  // has already rolled to December 22, but the owner's day has not.
+  const EVENING = new Date("2026-12-22T00:30:00Z");
+  const NOON = new Date("2026-12-21T17:00:00Z"); // noon ET, same Eastern day
+  const dueTodayDoc = "- Pay the invoice by December 21, 2026.";
+  const dueTodayProposal = [{ text: "Pay the invoice", kind: "do", date: "2026-12-21" }];
+
+  const derivedEvening = deriveFollowThrough(dueTodayDoc, EVENING);
+  check(
+    "7:30 PM ET: a step due today keeps its date through the past filter",
+    derivedEvening.items.some((i) => i.date === "2026-12-21"),
+    JSON.stringify(derivedEvening.items.map((i) => `${i.text} [${i.date ?? "-"}]`)),
+  );
+
+  const cardEvening = composeFollowThrough(dueTodayDoc, dueTodayProposal, { generatedAt: EVENING });
+  const eveningItem = cardEvening?.items.find((i) => /pay the invoice/i.test(i.text));
+  check(
+    "7:30 PM ET: the card still lists the step due today",
+    eveningItem !== undefined,
+    JSON.stringify(cardEvening?.items.map((i) => i.text)),
+  );
+  check(
+    "7:30 PM ET: the dated chip stays on the card",
+    eveningItem?.date === "2026-12-21",
+    String(eveningItem?.date),
+  );
+
+  const cardNoon = composeFollowThrough(dueTodayDoc, dueTodayProposal, { generatedAt: NOON });
+  const noonItem = cardNoon?.items.find((i) => /pay the invoice/i.test(i.text));
+  check(
+    "noon ET: the same step is listed with the same date",
+    noonItem?.date === "2026-12-21",
+    String(noonItem?.date),
+  );
+
+  const yesterdayDoc = "- Pay the invoice by December 20, 2026.\n- Confirm the receipt.";
+  const cardYesterday = composeFollowThrough(yesterdayDoc, [
+    { text: "Pay the invoice", kind: "do", date: "2026-12-20" },
+    { text: "Confirm the receipt", kind: "do" },
+  ], { generatedAt: EVENING });
+  const yesterdayTexts = (cardYesterday?.items ?? []).map((i) => i.text);
+  check(
+    "7:30 PM ET: a step due yesterday is still dropped",
+    !yesterdayTexts.some((t) => /pay the invoice/i.test(t)),
+    JSON.stringify(yesterdayTexts),
+  );
+}
+
 console.log("the gate: wording the document cannot ground is labelled:");
 {
   const g2 = extractStatedDates(DOC);
