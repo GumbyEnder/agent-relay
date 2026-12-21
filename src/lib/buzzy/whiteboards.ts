@@ -101,6 +101,9 @@ const CARD_FIELDS: Record<string, Field> = {
   // frames (Library pictures and drawings) and how it plays. Both re-checked by checkBoardJson.
   chat: { kind: "text", max: CHAT_TEXT_MAX },
   frames: { kind: "text", max: FRAMES_TEXT_MAX },
+  // A video book's player (kind "videobook", videoBookJob.ts): which book it plays. The page fetches
+  // the book's timeline by this id from the person's own account; nothing else rides on the card.
+  book: { kind: "text", max: 32 },
 };
 
 export type WhiteboardCard = Record<string, string | number | boolean>;

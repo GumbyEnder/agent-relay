@@ -131,11 +131,15 @@ export async function searchWork(sql: Sql, userId: string, opts: SearchWorkOptio
   // LIKE's own wildcards are escaped so "%" is a literal percent, not "anything".
   const pattern = "%" + query.slice(0, SEARCH_QUERY_MAX).replace(/[%_]/g, (m) => "\\" + m) + "%";
 
+  // has_started is role-scoped like the five checks in chat.nitro.ts,
+  // reapAbandonedJobs and the retention sweep: the seeded assistant first
+  // question (QA bug 3) is not a turn, so a seeded job that was never
+  // answered must read 'Not started' here too, not 'In progress'.
   const jobRows = typeFilter === "documents" ? [] : await sql`
       SELECT j.id, j.title, j.status, j.company_id, c.name AS company_name, j.updated_at,
         COALESCE(j.data->>'problem', j.data->'slots'->>'challenge', '') AS snippet,
         (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                  WHERE m.job_id = j.id AND m.user_id = j.user_id)
+                  WHERE m.job_id = j.id AND m.user_id = j.user_id AND m.role = 'user')
          OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)) AS has_started
       FROM buzzy_jobs j
       LEFT JOIN buzzy_companies c ON c.id = j.company_id AND c.user_id = j.user_id

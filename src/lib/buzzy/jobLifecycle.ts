@@ -61,7 +61,8 @@ export async function markJobStarted(sql: Sql, jobId: string, userId: string): P
  * same two checks the sweeper uses (see reapAbandonedJobs):
  *
  *   (EXISTS (SELECT 1 FROM buzzy_chat_messages m
- *             WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+ *             WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id
+ *             AND m.role = 'user')
  *    OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id))
  *
  * The message check carries user_id as well as job_id so it can use
@@ -81,9 +82,13 @@ export function displayJobStatus(status: unknown, hasStarted: boolean): string {
  * are old. Bumping the timestamp would sort them to the top of the Library and
  * hide the only fact they carry.
  *
- * "Never got a turn" is two negative checks, not one: no chat message carrying
- * the job id AND no job event. A job with a message is a real conversation;
- * a job with events (including a delete) is already accounted for.
+ * "Never got a turn" is two negative checks, not one: no USER chat message
+ * carrying the job id AND no job event. A job with a user message is a real
+ * conversation; a job with events (including a delete) is already accounted
+ * for. The message check is role-scoped on purpose: every started job now
+ * carries a seeded assistant first question (seedFirstQuestion below), and
+ * BeeZilla talking is not a turn — an any-message check would make every
+ * started job permanently un-reapable.
  *
  * A third negative check: no filed paper. paper.ts savePaper() creates its own
  * 'Not started' job when a document is dropped with no job and no session, and
@@ -101,10 +106,41 @@ export async function reapAbandonedJobs(sql: Sql, days = 14): Promise<number> {
        SET status = 'Abandoned'
      WHERE j.status IN ('Not started', 'Discovering', 'Empty')
        AND j.created_at < now() - (${age} || ' days')::interval
-       AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id)
+       AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id AND m.role = 'user')
        AND NOT EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)
        AND NOT EXISTS (SELECT 1 FROM buzzy_papers p WHERE p.job_id = j.id)
     RETURNING j.id
   `) as Array<{ id: string }>;
   return rows.length;
+}
+
+/**
+ * Persist a starter's first question as the job's opening assistant row.
+ *
+ * QA bug 3: the start and repeat routes return the first question in the HTTP
+ * body and the client keeps it in chatState only, so a reload read an empty
+ * transcript and the generic opener overwrote the job's actual question. The
+ * row is written at creation so the transcript is the source of truth.
+ *
+ * session_id stays NULL on purpose: the job thread is keyed by job_id (the
+ * client detaches the session when a job starts), and a NULL session_id keeps
+ * the row out of session transcripts and out of the session last_activity
+ * derivation (migrations/0042). Never set session_id here.
+ *
+ * The row is deliberately assistant-role and does not count as a turn:
+ * reapAbandonedJobs and the has_started evidence checks key on role = 'user'
+ * (see the comments above). Call sites treat this as best-effort — the job row
+ * is the contract; a failed seed degrades to the pre-fix opener behaviour.
+ */
+export async function seedFirstQuestion(
+  sql: Sql,
+  args: { userId: string; jobId: string; content: string },
+): Promise<boolean> {
+  const text = typeof args.content === "string" ? args.content.trim() : "";
+  if (!text) return false;
+  await sql`
+    INSERT INTO buzzy_chat_messages (user_id, job_id, role, content)
+    VALUES (${args.userId}, ${args.jobId}, 'assistant', ${text})
+  `;
+  return true;
 }
