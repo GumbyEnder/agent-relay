@@ -1514,6 +1514,10 @@ export async function drawBoard(sql: Sql, row: BookRow): Promise<void> {
     const layout = layoutBoard(row.id, d, origin, {
       playerState: row.status === "done" ? "done" : row.status === "failed" ? "failed" : "running",
       status: statusLine(row),
+      // The book's raw status, not the player card's display text: an unstarted sheet waits when
+      // the book is held/stopped/failed/done and only spins while it truly runs (QA bug E).
+      bookState: row.status,
+      heldFor: row.held_for,
     });
     const removed = new Set(d.removed ?? []);
     const cards = state.cards.filter((c) => !String(c.id).startsWith(prefix));

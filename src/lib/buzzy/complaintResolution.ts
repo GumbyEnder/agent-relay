@@ -150,13 +150,30 @@ export function refundAuthorityCheck(draft: string, ownerText: string): Complain
 
 const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
 const MONTHS = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
-const NAMED_DATE_RE = new RegExp(`\\b(?:\\d{1,2}\\s+${MONTHS}|${MONTHS}\\s+\\d{1,2})\\b`, "gi");
+// A date in a live draft is written the way people write dates — "December 2nd",
+// "the 21st". The old pattern demanded a word boundary right after the day
+// digits, so an ordinal never matched: an invented "December 21st" sailed past
+// Dates traced while the review said there was no date to trace (QA live run,
+// room 17813).
+const ORDINAL = "(?:st|nd|rd|th)";
+const NAMED_DATE_RE = new RegExp(`\\b(?:\\d{1,2}(?:${ORDINAL})?\\s+${MONTHS}|${MONTHS}\\s+\\d{1,2}(?:${ORDINAL})?)\\b`, "gi");
+
+// Canonical form is "<3-letter month> <day>" ("dec 2") so a draft's
+// "December 2nd" and the owner's "Dec 2" compare equal — without this the
+// ordinal fix would flag the owner's own date as invented.
+function normalizeNamedDate(d: string): string {
+  const t = d.replace(/\s+/g, " ").trim().toLowerCase().replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, "$1");
+  const dayFirst = t.match(new RegExp(`^(\\d{1,2})\\s+(${MONTHS})$`));
+  if (dayFirst) return `${dayFirst[2].slice(0, 3)} ${dayFirst[1]}`;
+  return t.replace(new RegExp(`^(${MONTHS})`), (m) => m.slice(0, 3));
+}
 
 function datesIn(text: string): string[] {
   const body = String(text || "");
-  return [...(body.match(ISO_DATE_RE) ?? []), ...(body.match(NAMED_DATE_RE) ?? [])].map((d) =>
-    d.replace(/\s+/g, " ").trim().toLowerCase(),
-  );
+  return [
+    ...(body.match(ISO_DATE_RE) ?? []).map((d) => d.toLowerCase()),
+    ...(body.match(NAMED_DATE_RE) ?? []).map(normalizeNamedDate),
+  ];
 }
 
 /**

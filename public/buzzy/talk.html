@@ -362,6 +362,25 @@
       .talk-field { padding-left: 0.85rem; border-radius: 18px; }
       .composer-card .talk-field #chatInput { font-size: 16px; }
     }
+    /* 360px phones: the placeholder clipped mid-word at the bar's right edge
+       ("What would you like to mak" — owner QA, 2026-12-16, board-360-after-move.png).
+       Reclaim the bar's padding and gaps, and draw the placeholder a touch smaller
+       so the full sentence fits with room for a wider system font. */
+    @media (max-width: 400px) {
+      .talk-bar { padding: 0.3rem; gap: 0.3rem; }
+      .talk-field { padding-inline: 0.15rem; }
+      .talk-extras { gap: 4px; padding-right: 2px; }
+      .talk-extras .privacy-btn { padding: 0 0.55rem; }
+      #chatInput::placeholder { font-size: 0.8em; }
+    }
+    /* 320-360px with the agents rail (40px of the bar) or on the board-closed
+       Talk page: the full sentence no longer fits at any readable size (review
+       16992 — 191px of placeholder in 182px at 360 closed, 168px at 320 open).
+       Draw it smaller, and wireTalkBar below swaps in a shorter sentence at
+       this width so it fits with real-font margin instead of clipping. */
+    @media (max-width: 360px) {
+      #chatInput::placeholder { font-size: 0.75em; }
+    }
     /* Once the box is more than one line, the pill's half-circle ends would cut into the
        words; the bar and the box keep the corners they had as one line and become
        rounded rectangles (the JS below sets .is-grown). */
@@ -707,6 +726,48 @@
     }
     .doc-chip::before { content: "\2193"; }
     .doc-chip:hover { border-color: var(--yellow, #f5c518); }
+
+    /* CR-85 "Your next steps": the follow-through card, a sibling under the
+       draft banner. Anchored to the JOB (persisted in data.follow_through), so
+       a reload or a compacted conversation repaints the SAME card — it is
+       never regenerated from the conversation text. */
+    .follow-through-card {
+      margin: 0.75rem 1rem;
+      padding: 0.7rem 0.9rem;
+      border: 1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);
+      border-radius: 12px;
+      background: #161616;
+    }
+    .follow-through-card .ft-head {
+      margin: 0 0 0.45rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--yellow, #f5c518);
+    }
+    .follow-through-card ul.ft-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .follow-through-card li.ft-item {
+      margin: 0.3rem 0;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .follow-through-card .ft-meta {
+      display: inline-block;
+      margin-left: 0.45rem;
+      font-size: 0.8rem;
+      color: #9a9a9a;
+    }
+    /* The calendar chip is an ADD, not a download of a file already held:
+       the shared chip's arrow becomes a plus, the pill itself is unchanged. */
+    .follow-through-card .doc-chip::before { content: "+"; }
+    .follow-through-card .ft-item .doc-chip {
+      margin: 0.15rem 0 0.15rem 0.45rem;
+      font-size: 0.78rem;
+    }
 
     .file-card {
       display: flex;
@@ -2002,6 +2063,10 @@
               <p id="outwardNote" class="muted"></p>
             </div>
           </div>
+          <!-- CR-85: "Your next steps" — the follow-through card. Painted from
+               the approve response and from the job row on reload; the job row
+               is its anchor, so it survives a reload and a compacted thread. -->
+          <div id="followThroughCard" class="follow-through-card hidden" aria-live="polite"></div>
           <div class="chat-header-row">
             <div class="chat-header-left">
               <div class="chat-mascot">
@@ -7217,6 +7282,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (onote) onote.textContent = "";
       var banner = document.getElementById("draftBanner");
       if (banner) banner.classList.add("hidden");
+      // CR-85: the follow-through card belongs to the conversation being left;
+      // the job row repaints it when that job is reopened.
+      clearFollowThroughCard();
       chatState.moneyBlocks = false;
       var list = document.getElementById("moneyCheck");
       if (list) { list.classList.add("hidden"); list.innerHTML = ""; }
@@ -7285,6 +7353,57 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
     }
 
+    // CR-85: the follow-through card ("Your next steps"). Everything is
+    // escaped; a date renders only when the document STATES it, and the
+    // add-to-calendar chip is a same-origin .ics download (never a compose
+    // link). Undated steps say "no date in your document" and carry no add
+    // affordance; a demoted date says "(inferred date)" with no value.
+    function ftEsc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    function clearFollowThroughCard() {
+      var card = document.getElementById("followThroughCard");
+      if (card) { card.classList.add("hidden"); card.innerHTML = ""; }
+    }
+    function renderFollowThroughCard(ft, title) {
+      var card = document.getElementById("followThroughCard");
+      if (!card) return;
+      var items = ft && Array.isArray(ft.items) ? ft.items : [];
+      if (!items.length) { clearFollowThroughCard(); return; }
+      var headTitle = typeof title === "string" ? title.trim() : "";
+      var html = '<p class="ft-head">Your next steps' +
+        (headTitle ? " — from your approved \"" + ftEsc(headTitle) + "\"" : "") +
+        '</p><ul class="ft-list">';
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i] || {};
+        var text = ftEsc(typeof it.text === "string" ? it.text : "");
+        var meta = "";
+        var chip = "";
+        var hasDate = typeof it.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(it.date) && !it.inferred_date;
+        if (hasDate) {
+          meta = '<span class="ft-meta">by ' + ftEsc(it.date) + "</span>";
+          if (it.inferred) meta += ' <span class="ft-meta">(inferred)</span>';
+          var calDoc = ft && typeof ft.calendar_doc === "string" ? ft.calendar_doc : "";
+          var ev = it.ics_event;
+          if (calDoc && Number.isInteger(ev) && ev >= 1) {
+            chip = ' <a class="doc-chip" href="/api/buzzy/documents/' + encodeURIComponent(calDoc) +
+              '?format=ics&amp;event=' + ev + '" download>+ calendar (.ics)</a>';
+          }
+        } else if (it.inferred_date) {
+          meta = '<span class="ft-meta">(inferred date) — no date in your document</span>';
+        } else {
+          meta = '<span class="ft-meta">no date in your document</span>';
+          if (it.inferred) meta += ' <span class="ft-meta">(inferred)</span>';
+        }
+        html += '<li class="ft-item">' + text + meta + chip + "</li>";
+      }
+      html += "</ul>";
+      card.innerHTML = html;
+      card.classList.remove("hidden");
+    }
+
     function onApproveDraft() {
       var check = renderMoneyCheck();
       if (chatState.moneyBlocks || (check && check.blocksApproval)) {
@@ -7312,6 +7431,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!response.ok) {
           var failure = await response.json().catch(function () { return {}; });
           throw new Error(failure.error || "Approval could not be saved.");
+        }
+        var res = await response.json().catch(function () { return null; });
+        // CR-85: paint the follow-through card from the approve response —
+        // the card the server derived from this exact document.
+        if (res && res.job && res.job.follow_through) {
+          renderFollowThroughCard(res.job.follow_through,
+            res.job.title || (chatState.jobContext && chatState.jobContext.title) || "");
+        } else if (res && res.job && res.job.follow_through === null) {
+          // CR-85 (reviewer HOLD 17504 §2): this approve derived nothing —
+          // the server removed the persisted card and says so with an
+          // explicit null. A card from an earlier approve must not survive
+          // it on screen, on reload or in the prompt block. Absence of the
+          // key is NOT the signal (a non-approve PATCH leaves it absent).
+          clearFollowThroughCard();
         }
         if (!draftBodyEl() || draftBodyEl().value !== text) return;
         chatState.approvedText = text;
@@ -7532,6 +7665,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     async function restoreTranscript() {
       const askedSession = chatState.jobId ? null : chatState.sessionId;
+      // CR-85: the card on screen belongs to the previous conversation until
+      // this job's row says otherwise (the job GET below repaints it).
+      clearFollowThroughCard();
       try {
         const q = chatState.jobId
         ? "?jobId=" + encodeURIComponent(chatState.jobId)
@@ -7569,6 +7705,25 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           renderSlotChecklist();
           setChatMascot("12-content");
           showConversation();
+          // CR-85 acceptance 4: a reload with 2+ messages never GETs the job,
+          // so fetch it (non-blocking — the transcript is already on screen)
+          // and repaint the persisted follow-through card from the job row.
+          // The card is the SAME one, never a regenerated one.
+          if (chatState.jobId) {
+            fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
+              credentials: "same-origin",
+              signal: AbortSignal.timeout(8000),
+            }).then(function (jr) { return jr.ok ? jr.json() : null; })
+              .then(function (jd) {
+                if (!jd || !jd.job) return;
+                var d = jd.job.data && typeof jd.job.data === "object" ? jd.job.data : {};
+                var ft = d.follow_through;
+                if (ft && Array.isArray(ft.items) && ft.items.length) {
+                  renderFollowThroughCard(ft, jd.job.title || (chatState.jobContext && chatState.jobContext.title) || "");
+                }
+              })
+              .catch(function () { /* the card is an addition, never a gate */ });
+          }
           return;
         }
       } catch (_) { /* signed out, empty, or unreachable — fall through */ }
@@ -7587,6 +7742,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (jr.ok) {
             var jd = await jr.json();
             if (jd && jd.job) chatState.jobContext = bzJobCtx(jd.job);
+            // CR-85: this path already has the job row (data included) — the
+            // persisted follow-through card renders from it, same as the
+            // transcript path above.
+            if (jd && jd.job && jd.job.data && typeof jd.job.data === "object" &&
+                jd.job.data.follow_through && Array.isArray(jd.job.data.follow_through.items) &&
+                jd.job.data.follow_through.items.length) {
+              renderFollowThroughCard(jd.job.data.follow_through, jd.job.title || "");
+            }
           }
         } catch (_) { /* keep the plain greeting */ }
       }
@@ -8947,6 +9110,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var bar = document.getElementById("talkBar");
       var input = document.getElementById("chatInput");
       if (!bar || !input) return;
+      // Narrow-screen placeholder: at <=360px the full sentence needs ~190px and
+      // the box has 142-187px (agents rail eats 40px; review 16992). Swap in a
+      // shorter sentence that fits at any real font instead of clipping it.
+      // An active agent owns the placeholder (agents.js data-bzag-ph), so leave
+      // that alone; agents.js calls this again after it restores the default.
+      var PH_DEFAULT = "What would you like to make?";
+      var PH_NARROW = "What shall we make?";
+      var phNarrowQ = window.matchMedia("(max-width: 360px)");
+      function fitNarrowPlaceholder() {
+        if (input.getAttribute("data-bzag-ph") !== null) return;
+        var ph = input.getAttribute("placeholder") || "";
+        if (ph !== PH_DEFAULT && ph !== PH_NARROW) return;
+        var next = phNarrowQ.matches ? PH_NARROW : PH_DEFAULT;
+        if (ph !== next) input.setAttribute("placeholder", next);
+        input.setAttribute("aria-label", next);
+      }
+      if (phNarrowQ.addEventListener) phNarrowQ.addEventListener("change", fitNarrowPlaceholder);
+      else if (phNarrowQ.addListener) phNarrowQ.addListener(fitNarrowPlaceholder);
+      window.bzFitNarrowPlaceholder = fitNarrowPlaceholder;
+      fitNarrowPlaceholder();
       var depth = 0;
       bar.addEventListener("dragenter", function (e) {
         if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0) return;

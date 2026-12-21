@@ -166,9 +166,27 @@ ok("BeeZilla's own new steps don't pull the view away while the person zooms", (
 });
 
 ok("a board that opens with nothing in sight is fitted into view, and a button brings cards back", () => {
-  truthy(/if \(state\.cards\.length && \(!state\.viewSet \|\| back\.length \|\| !anyInView\(\)\)\) \{ fit\(\);/.test(source));
+  truthy(/if \(state\.cards\.length && \(!state\.viewSet \|\| back\.length \|\| !anyInView\(\)\)\) \{\s*\n\s*if \(!state\.viewSet\) openFit\(\); else fit\(\);/.test(source),
+    "a first open keeps the readability floor, a board brought back into sight is fitted whole");
   truthy(/var lost = el\("button", "wb-lost"\);/.test(source) && /cards are out of sight\. Show them/.test(source));
   truthy(/if \(!num\(view\.x\) \|\| !num\(view\.y\) \|\| !num\(view\.z\) \|\| view\.z < ZMIN \|\| view\.z > ZMAX\)/.test(source), "a broken saved view starts again");
+});
+
+// Video-book QA bug E's bundled minor (room 17135: "Fit everything" zooms to 20% on a phone,
+// cards unreadable; conversation cards cut off at the left edge) plus the honest WAITING badge.
+ok("fit never shrinks a board below the readability floor, and a waiting card says so", () => {
+  truthy(/var FIT_FLOOR = 0\.5;/.test(source), "the readability floor is defined");
+  truthy(/function frame\(list, maxZ, opening\) \{/.test(source), "frame() takes an opening flag");
+  truthy(/if \(opening && raw < FIT_FLOOR\) \{/.test(source), "only the opening view branches on the floor");
+  truthy(/view\.x = a\.x \+ 20 - b\.x1 \* z;/.test(source) && /view\.y = a\.y \+ 20 - b\.y1 \* z;/.test(source), "the floor lands top-left anchored, so the first cards are not cut off");
+  truthy(/function fit\(\) \{ frame\(state\.cards, 1\); \}/.test(source), "Fit everything and Show them keep the plain centred fit");
+  truthy(/function openFit\(\) \{ frame\(state\.cards, 1, true\); \}/.test(source), "the opening view is the only floored fit");
+  const opens = source.match(/openFit\(\);/g) || [];
+  eq(opens.length, 2, "openFit is called only where a board opens (cloud arrival + first open)");
+  truthy(/else if \(c\.state === "waiting"\) bits\.push\("waiting — made next when the book goes again"\);/.test(source), "the card's spoken gist says it waits");
+  truthy(/else if \(c\.state === "waiting"\) top\.appendChild\(el\("span", "wb-badge wb-badge-wait", "Waiting"\)\);/.test(source), "the card wears a Waiting badge");
+  const css = readFileSync("public/buzzy/whiteboard.css", "utf8");
+  truthy(/\.wb-badge-wait \{ background: rgba\(255, 255, 255, 0\.08\); color: var\(--ob-muted\); \}/.test(css), "the badge is neutral grey, not a spinner");
 });
 
 console.log(`\nboard zoom: ${pass} passed, ${fail} failed`);

@@ -1231,6 +1231,8 @@
         input.setAttribute("placeholder", input.getAttribute("data-bzag-ph"));
         input.setAttribute("aria-label", input.getAttribute("data-bzag-aria") || "What would you like to make?");
         input.removeAttribute("data-bzag-ph"); input.removeAttribute("data-bzag-aria");
+        // talk.html swaps a shorter placeholder at <=360px; re-fit what we just restored.
+        if (window.bzFitNarrowPlaceholder) window.bzFitNarrowPlaceholder();
       }
       if (window.BeeZillaShapesRefresh) window.BeeZillaShapesRefresh();
       S.current = "bzilla";
