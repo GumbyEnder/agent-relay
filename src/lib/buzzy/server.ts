@@ -2607,8 +2607,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
-  // current one. It answered "78 cents" the day USPS's own page said 82.
-  const todayISO = new Date().toISOString().slice(0, 10);
+  // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
+  // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
+  // for them, so a UTC "TODAY IS" would name the wrong date five hours a day.
+  const todayISO = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const freshnessBlock =
     `\n\nTODAY IS ${todayISO}. When the request says current, now, today, latest or how much, ` +
     "prefer the most recent source you read and state the date it was published. " +
