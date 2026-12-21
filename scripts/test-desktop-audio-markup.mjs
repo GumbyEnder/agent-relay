@@ -350,6 +350,9 @@ for (const [name, text, expected] of [
   ["look-alike player holding a backtick stays", 'Use <audio title=a`b=c> then `x` <audio src="/x"></audio>', 'Use <audio title=a`b=c> then `x`'],
   ["tag across quoted lines", '> Ready <audio\n> controls\n> src="x"></audio>', '> Ready'],
   ["wrapper inside a comment is not a wrapper", '<!-- <p> --><audio src="x"></audio></p>', '<!-- <p> --></p>'],
+  ["look-alike wrapper around a player goes too", '<p class=a=b><audio src="x"></audio></p>', 'Your track is attached below.'],
+  ["in an HTML block a forgiving tag's quoted value is no player", '<div>\n<b x=a=b title="<audio src=x>"> <audio src="/x"></audio>\n</div>', '<div>\n<b x=a=b title="<audio src=x>">\n</div>'],
+  ["in an HTML block a forgiving player goes, and its empty div", '<div>\n<audio src=a`b=c></audio>\n</div>', 'Your track is attached below.'],
 ]) test(`fourth review: ${name}`, () => assert.equal(run(text, true), expected));
 
 test("speed: many attributes on a lone tag line are processed quickly", () => {

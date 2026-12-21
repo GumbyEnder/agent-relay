@@ -483,11 +483,12 @@ export function stripAttachedAudioMarkup(text: string): string {
           const name = start[1].toLowerCase();
           const player = name === "audio" || name === "source" || name === "track";
           const wrapper = /^(?:p|figure|div|center|span)$/.test(name);
-          // Text that only looks like a player or wrapper tag (say, with an
-          // unquoted address holding "=") is still the model's markup, so it
-          // counts too, but only when nothing inside it could start code or
-          // other markup.
-          let counts = isTag(i, end + 1);
+          // In an HTML block the browser reads tags, and it forgives what
+          // CommonMark's grammar does not. Elsewhere, text that only looks like
+          // a player or wrapper tag (say, with an unquoted address holding "=")
+          // is still the model's markup, so it counts too, but only when nothing
+          // inside it could start code or other markup.
+          let counts = rawHtml[i] === 1 || isTag(i, end + 1);
           if (!counts && (player || wrapper)) {
             counts = true;
             for (let k = i + 1; counts && k < end; k++) counts = text[k] !== "`" && text[k] !== "<";
