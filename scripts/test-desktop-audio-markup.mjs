@@ -389,3 +389,28 @@ test("speed: tags read at once through overlapping quoted values are processed q
   assert.equal(result, tags);
   assert.ok(ms < 1500, `took ${ms.toFixed(1)} ms of CPU`);
 });
+
+// Sixth review (DeepSeek, round 5): a "=" before any attribute name starts a
+// name, as in the browser (only a "=" after a name opens a value), a tag's
+// name runs to where the browser ends it, and each tag's grammar check is
+// read in one shared pass instead of once per tag.
+for (const [name, text, expected] of [
+  ["a = before any name opens no quote", 'Here <audio =" >z"> after', 'Here z"> after'],
+  ["a = before any name opens no single quote", "Here <audio =' >z'> after", "Here z'> after"],
+  ["a script block's opening tag ends at its first >", '<script =" ></script> <audio src="/x"></audio>', '<script =" ></script>'],
+  ["a = right after a quoted value starts a name", 'Here <audio title="a"=" >z"> now', 'Here z"> now'],
+  ["a = right after a / starts a name", 'Here <audio/=" >z"> now', 'Here z"> now'],
+  ["a = after an unquoted value and a space starts a name", 'Here <audio src=x =" >z"> now', 'Here z"> now'],
+  ["a = after a name and a space still opens a value", 'Here <audio title ="a > b"></audio> now', 'Here now'],
+  ["an odd tag name in an HTML block is one tag", '<div>\n<audio.x title="<audio controls>">\n</div>', '<div>\n<audio.x title="<audio controls>">\n</div>'],
+  ["an odd tag name in Markdown is text", 'Here <audio.x title="<audio controls>"> now', 'Here <audio.x title=""> now'],
+]) test(`sixth review: ${name}`, () => assert.equal(run(text, true), expected));
+
+test("speed: many tags that all end at one far > are checked quickly", () => {
+  // Every "<x " here runs to the last ">"; checking each against the grammar
+  // from its own start would read the rest of the reply again for each one.
+  const tags = '<x ' + '="<x =\'"\''.repeat(100_000) + '>';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(tags + '\n\n<audio src="x"></audio>'));
+  assert.equal(result, tags);
+  assert.ok(ms < 1500, `took ${ms.toFixed(1)} ms of CPU`);
+});

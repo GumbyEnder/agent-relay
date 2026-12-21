@@ -127,12 +127,13 @@ export function stripAttachedAudioMarkup(text: string): string {
   // spaces, tabs or one line end, each with an optional value, then ">" or
   // "/>") or a closing tag; an unquoted value holds no control character, as
   // in commonmark.js. What only looks like a tag is text. Each part can only
-  // be read one way, so a failing match gives back linearly.
+  // be read one way, so a failing match gives back linearly. Here it checks a
+  // lone tag line; inside paragraphs the tag reader below reads the same
+  // grammar.
   const space = "(?:[ \\t]+(?:\\r?\\n[ \\t]*)?|\\r?\\n[ \\t]*)";
   const optionalSpace = "[ \\t]*(?:\\r?\\n[ \\t]*)?";
   const tagGrammar = "(?:[a-z][a-z0-9-]*(?:" + space + "[a-z_:][a-z0-9_.:-]*(?:" + optionalSpace + "=" + optionalSpace +
     "(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\"))?)*" + optionalSpace + "\\/?|\\/[a-z][a-z0-9-]*" + optionalSpace + ")>";
-  const wholeTag = new RegExp("^<" + tagGrammar + "$", "i");
   const loneTagAt = new RegExp("<(?!\\/?(?:script|style|pre|textarea)(?![a-z0-9-]))" + tagGrammar + "[ \\t]*$", "iy");
   const headingAt = /#{1,6}(?:[ \t]|$)/y;
   const itemAt = /(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/y;
@@ -373,86 +374,142 @@ export function stripAttachedAudioMarkup(text: string): string {
   const nextStop = new Int32Array(n + 1);
   nextStop[n] = n;
   for (let p = n - 1; p >= 0; p--) nextStop[p] = protectedChars[p] || paragraphEnds[p] ? p : nextStop[p + 1];
-  // Where the tag starting at each "<" ends (its ">"), or -1. Read as the
-  // browser reads a tag: a quote opens a value only right after "=" (an
-  // apostrophe in an unquoted value is just a letter), and outside a quoted
-  // value a "<" means it was no tag; a tag never runs past its paragraph or
-  // into kept code, and reads straight through blockquote markers. Every tag
-  // being read is carried along in one pass: tags in the same state at the
-  // same place read on alike from there, so they travel together as one
-  // list, and a character costs at most five steps however many tags overlap.
-  // States: 0 names, 1 after "=", 2 an unquoted value, 3 and 4 a value in
-  // double or single quotes.
-  const tagEnd = new Int32Array(n).fill(-1);
-  const tagName = /<\/?[a-z][a-z0-9-]*(?=[\t\n\f\r />])/iy;
-  const nodeStart: number[] = [];
-  const nodeNext: number[] = [];
-  let heads = [-1, -1, -1, -1, -1];
-  let tails = [-1, -1, -1, -1, -1];
-  let nextHeads = [-1, -1, -1, -1, -1];
-  let nextTails = [-1, -1, -1, -1, -1];
-  const settle = (node: number, end: number) => {
-    for (; node >= 0; node = nodeNext[node]) tagEnd[nodeStart[node]] = end;
-  };
-  let reading = false;
-  let nameEnd = -1;
-  let nameStart = -1;
-  for (let p = 0; p < n;) {
-    if (p === nameEnd) {
-      // A tag's name ends here: it starts reading in state 0.
-      const node = nodeStart.push(nameStart) - 1;
-      nodeNext.push(-1);
-      if (heads[0] < 0) heads[0] = node;
-      else nodeNext[tails[0]] = node;
-      tails[0] = node;
-      reading = true;
-      nameEnd = -1;
-    }
-    if (!reading && nameEnd < 0) {
-      // Nothing is being read: go straight to the next "<".
-      const next = text.indexOf("<", p);
-      if (next < 0) break;
-      p = next;
-    }
-    const char = text[p];
-    if (char === "<") {
-      tagName.lastIndex = p;
-      if (tagName.test(text)) {
-        nameStart = p;
-        nameEnd = tagName.lastIndex;
-      }
-    }
-    if (!reading || quoteMarkers[p]) { p++; continue; }
-    const stops = protectedChars[p] === 1 || paragraphEnds[p] === 1;
-    const space = char === " " || char === "\t" || char === "\n" || char === "\r" || char === "\f";
-    reading = false;
-    for (let state = 0; state < 5; state++) nextHeads[state] = nextTails[state] = -1;
-    for (let state = 0; state < 5; state++) {
-      const head = heads[state];
-      if (head < 0) continue;
-      // The next state, or 5 for the end of the tag, or 6 for no tag.
-      let to: number;
-      if (stops) to = 6;
-      else if (state === 3) to = char === '"' ? 0 : 3;
-      else if (state === 4) to = char === "'" ? 0 : 4;
-      else if (char === ">") to = 5;
-      else if (char === "<") to = 6;
-      else if (state === 0) to = char === "=" ? 1 : 0;
-      else if (state === 1) to = space ? 1 : char === '"' ? 3 : char === "'" ? 4 : 2;
-      else to = space ? 0 : 2;
-      if (to === 5) settle(head, p);
-      else if (to === 6) settle(head, -1);
-      else {
-        if (nextHeads[to] < 0) nextHeads[to] = head;
-        else nodeNext[nextTails[to]] = head;
-        nextTails[to] = tails[state];
+  // Every tag is read two ways: as the browser reads it (where it ends) and
+  // by CommonMark's tag grammar (whether it is one). Each reader carries all
+  // the tags being read along at once: tags in the same state at the same
+  // place read on alike from there, so they travel together as one list,
+  // settled when the list ends, and a character costs at most one step per
+  // state however many tags overlap (read one by one, overlapping tags were
+  // quadratic). A tag starts at "<" or "</" and a letter; it never runs past
+  // its paragraph or into kept code, and reads straight through blockquote
+  // markers. Each reader gives, for every "<", where the tag ends (its ">"),
+  // or -1 when it is no tag.
+  const END = -1;
+  const FAIL = -2;
+  const tagOpen = /<\/?[a-z]/iy;
+  const readTags = (states: number, first: (close: boolean) => number, step: (state: number, p: number) => number) => {
+    const ends = new Int32Array(n).fill(-1);
+    const nodeStart: number[] = [];
+    const nodeNext: number[] = [];
+    let heads = new Int32Array(states).fill(-1);
+    let tails = new Int32Array(states);
+    let nextHeads = new Int32Array(states);
+    let nextTails = new Int32Array(states);
+    const settle = (node: number, end: number) => {
+      for (; node >= 0; node = nodeNext[node]) ends[nodeStart[node]] = end;
+    };
+    let reading = false;
+    let start = -1;
+    let startAt = -1;
+    let startState = 0;
+    for (let p = 0; p < n;) {
+      if (p === startAt) {
+        // Past the tag's first letter: it reads on with the others.
+        const node = nodeStart.push(start) - 1;
+        nodeNext.push(-1);
+        if (heads[startState] < 0) heads[startState] = node;
+        else nodeNext[tails[startState]] = node;
+        tails[startState] = node;
         reading = true;
+        startAt = -1;
       }
+      if (!reading && startAt < 0) {
+        // Nothing is being read: go straight to the next "<".
+        const next = text.indexOf("<", p);
+        if (next < 0) break;
+        p = next;
+      }
+      if (text[p] === "<") {
+        tagOpen.lastIndex = p;
+        if (tagOpen.test(text)) {
+          start = p;
+          startAt = tagOpen.lastIndex;
+          startState = first(text[p + 1] === "/");
+        }
+      }
+      if (!reading || quoteMarkers[p]) { p++; continue; }
+      const stops = protectedChars[p] === 1 || paragraphEnds[p] === 1;
+      reading = false;
+      nextHeads.fill(-1);
+      for (let state = 0; state < states; state++) {
+        const head = heads[state];
+        if (head < 0) continue;
+        const to = stops ? FAIL : step(state, p);
+        if (to === END) settle(head, p);
+        else if (to === FAIL) settle(head, -1);
+        else {
+          if (nextHeads[to] < 0) nextHeads[to] = head;
+          else nodeNext[nextTails[to]] = head;
+          nextTails[to] = tails[state];
+          reading = true;
+        }
+      }
+      [heads, nextHeads] = [nextHeads, heads];
+      [tails, nextTails] = [nextTails, tails];
+      p++;
     }
-    [heads, nextHeads] = [nextHeads, heads];
-    [tails, nextTails] = [nextTails, tails];
-    p++;
-  }
+    return ends;
+  };
+  // The browser's tag states, as far as they decide where a tag ends: 0 the
+  // name, 1 before an attribute name (also after a quoted value or a "/"),
+  // 2 an attribute name or after one, 3 before a value, 4 and 5 a value in
+  // double or single quotes, 6 an unquoted value. A quote opens a value only
+  // after an attribute name and "=" (a "=" before any name starts a name, and
+  // an apostrophe in an unquoted value is just a letter); tab, line feed, form
+  // feed, carriage return and space are whitespace. Outside a quoted value a
+  // "<" means it was no tag.
+  const tagEnd = readTags(7, () => 0, (state, p) => {
+    const char = text[p];
+    if (state === 4) return char === '"' ? 1 : 4;
+    if (state === 5) return char === "'" ? 1 : 5;
+    if (char === ">") return END;
+    if (char === "<") return FAIL;
+    const space = char === " " || char === "\t" || char === "\n" || char === "\r" || char === "\f";
+    if (state === 3) return space ? 3 : char === '"' ? 4 : char === "'" ? 5 : 6;
+    if (state === 6) return space ? 1 : 6;
+    if (space) return state === 2 ? 2 : 1;
+    if (char === "/") return 1;
+    if (state === 0) return 0;
+    return state === 2 && char === "=" ? 3 : 2;
+  });
+  // CommonMark's tag grammar (the one `tagGrammar` spells out), read the same
+  // way: 0 an open tag's name, 1 a closing tag's name, 2 after a name or a
+  // value, 3 and 4 spaces after that, 5 an attribute name, 6 and 7 spaces
+  // after it, 8 and 9 after "=" and spaces, 10 an unquoted value, 11 and 12 a
+  // value in double or single quotes, 13 after "/", 14 and 15 spaces in a
+  // closing tag. In each pair of space states the second has seen a line end,
+  // and a run of spaces may hold only one; a carriage return counts only as
+  // part of "\r\n".
+  const grammarEnd = readTags(16, close => close ? 1 : 0, (state, p) => {
+    const char = text[p];
+    if (state === 11) return char === '"' ? 2 : 11;
+    if (state === 12) return char === "'" ? 2 : 12;
+    if (char === "\r") return text[p + 1] === "\n" ? state : FAIL;
+    const code = text.charCodeAt(p);
+    const letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    const digit = code >= 48 && code <= 57;
+    if (state < 2) {
+      if (letter || digit || char === "-") return state;
+      state = state === 0 ? 2 : 14;
+    }
+    if (char === "\n") {
+      return state === 2 || state === 3 || state === 10 ? 4 : state === 5 || state === 6 ? 7 :
+        state === 8 ? 9 : state === 14 ? 15 : FAIL;
+    }
+    if (char === " " || char === "\t") return state === 2 || state === 10 ? 3 : state === 5 ? 6 : state === 13 ? FAIL : state;
+    if (char === ">") return state === 8 || state === 9 ? FAIL : END;
+    if (state >= 13) return FAIL;
+    const unquoted = code > 32 && char !== '"' && char !== "'" && char !== "=" && char !== "<" && char !== "`";
+    if (state === 8 || state === 9) return char === '"' ? 11 : char === "'" ? 12 : unquoted ? 10 : FAIL;
+    if (state === 10) return unquoted ? 10 : FAIL;
+    if (char === "/") return 13;
+    if (state === 5) {
+      return letter || digit || char === "_" || char === "." || char === ":" || char === "-" ? 5 : char === "=" ? 8 : FAIL;
+    }
+    if (char === "=") return state === 6 || state === 7 ? 8 : FAIL;
+    // An attribute starts only after spaces.
+    return state !== 2 && (letter || char === "_" || char === ":") ? 5 : FAIL;
+  });
 
   // Sorted positions read through a cursor that only moves forward, as the scan
   // below does, so every lookup is amortized constant time.
@@ -494,19 +551,8 @@ export function stripAttachedAudioMarkup(text: string): string {
 
   const removed = new Uint8Array(n);
   const rawStart = /<(script|style|textarea)(?=[\t\n\f\r />])/iy;
-  const tagStart = /<\/?([a-z][a-z0-9-]*)(?=[\t\n\f\r />])/iy;
-  // Whether a delimited candidate is a tag by CommonMark's grammar, read
-  // through the blockquote markers inside it (they are container syntax).
-  const isTag = (from: number, to: number) => {
-    let candidate = "";
-    for (let k = from; k < to;) {
-      const run = k;
-      while (k < to && !quoteMarkers[k]) k++;
-      candidate += text.slice(run, k);
-      while (k < to && quoteMarkers[k]) k++;
-    }
-    return wholeTag.test(candidate);
-  };
+  // Players and wrappers by name, where the browser ends a name.
+  const namedTag = /<\/?(audio|source|track|p|figure|div|center|span)(?=[\t\n\f\r />])/iy;
   // The wrapper tags read here, in order, for the wrapper cleanup below.
   const wrapperTags: { start: number; end: number; name: string; close: boolean }[] = [];
   // What this pass reads as literal text (an escaped character, an HTML comment,
@@ -541,27 +587,26 @@ export function stripAttachedAudioMarkup(text: string): string {
       // Raw text opens with a whole tag: by CommonMark's grammar in Markdown,
       // any the browser reads in an HTML block (or a script block's start).
       const openEnd = raw ? tagEnd[i] : -1;
-      if (raw && (blockEnd !== undefined || (openEnd >= 0 && (rawHtml[i] === 1 || isTag(i, openEnd + 1))))) {
+      if (raw && (blockEnd !== undefined || (openEnd >= 0 && (rawHtml[i] === 1 || grammarEnd[i] === openEnd)))) {
         const close = finder(rawFinders, rawEnds, raw[1].toLowerCase())(openEnd >= 0 ? openEnd + 1 : i + raw[0].length);
         const closeEnd = close >= 0 ? rawEndAfter.get(close) ?? n : n;
         if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? closeEnd : blockEnd); continue; }
         if (close >= 0 && close < stop) { i = keep(i, closeEnd); continue; }
       }
-      tagStart.lastIndex = i;
-      const start = tagStart.exec(text);
       // A tag by the grammar ends where the browser's reading ends it, so
-      // the pass above delimits it; the grammar then decides.
-      const end = start ? tagEnd[i] : -1;
-      if (start && end >= 0) {
-        const name = start[1].toLowerCase();
+      // the browser's reading delimits a tag; the grammar then decides.
+      const end = tagEnd[i];
+      if (end >= 0) {
+        namedTag.lastIndex = i;
+        const name = namedTag.exec(text)?.[1].toLowerCase() ?? "";
         const player = name === "audio" || name === "source" || name === "track";
-        const wrapper = /^(?:p|figure|div|center|span)$/.test(name);
+        const wrapper = name !== "" && !player;
         // In an HTML block the browser reads tags, and it forgives what
         // CommonMark's grammar does not. Elsewhere, text that only looks like
         // a player or wrapper tag (say, with an unquoted address holding "=")
         // is still the model's markup, so it counts too, but only when nothing
         // inside it could start code or other markup.
-        let counts = rawHtml[i] === 1 || isTag(i, end + 1);
+        let counts = rawHtml[i] === 1 || grammarEnd[i] === end;
         if (!counts && (player || wrapper)) {
           counts = true;
           for (let k = i + 1; counts && k < end; k++) counts = text[k] !== "`" && text[k] !== "<";
