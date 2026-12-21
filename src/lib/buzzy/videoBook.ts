@@ -791,7 +791,6 @@ export function shotPrompt(
   scene: Scene,
   p: Pillars,
   refs: Array<{ role: "sheet" | "previous"; name?: string }>,
-  words: string,
 ): string {
   const lines: string[] = [];
   refs.forEach((r, i) => {
@@ -801,7 +800,6 @@ export function shotPrompt(
   if (shot.closer) lines.push(`A closer view of the same moment as the previous picture, nearer to ${shot.focusWords || "the subject"}.`);
   lines.push(
     `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
-    `The words being spoken while it shows: "${words.slice(0, 600)}". Show exactly what these words say at this moment.`,
     `Scene: ${scene.title}. Feeling: ${scene.emotion}.`,
     `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim(),
     p.palette.length ? `Colour feel: ${p.palette.join(", ")}.` : "",
