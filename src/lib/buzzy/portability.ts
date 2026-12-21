@@ -60,6 +60,13 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
       SELECT meshy_id, kind, purpose, prompt, texture_prompt, picture_id, parent_id, created_at
       FROM buzzy_model3d_jobs WHERE user_id = ${userId} ORDER BY created_at ASC`;
   } catch { /* an older schema: nothing to export */ }
+  // Their video books (0098): the idea in their own words, the plan BeeZilla made from it, where each
+  // stands and what it cost. The pictures, voices and music are Library files, exported with those.
+  let videoBooks: any[] = [];
+  try {
+    videoBooks = await sql`
+      SELECT id, title, status, budget_cents, data, created_at FROM buzzy_video_books WHERE user_id = ${userId} ORDER BY created_at ASC`;
+  } catch { /* an older schema: nothing to export */ }
   // The colonies those agents are grouped into (0066), each with the person's own words for
   // its purpose. Read apart from the agents so a database that has not had 0066 yet still
   // exports every agent, just with no colony named.
@@ -126,6 +133,16 @@ export async function buildExportBundle(sql: any, userId: string): Promise<Expor
   }
   // A step names its parent the way the parent's own row is named ("txt.…", "ref.…").
   const jobName = new Map<string, string>(models3d.map((m: any) => [String(m.meshy_id), `${m.kind}.${m.meshy_id}`]));
+  if (videoBooks.length) {
+    zip.file("video_books.csv", toCsv(videoBooks.map((b: any) => {
+      const d = (typeof b.data === "string" ? JSON.parse(b.data) : b.data) ?? {};
+      return {
+        id: b.id, title: b.title, status: b.status, idea: d.brief?.idea ?? "", format: d.brief?.format ?? "",
+        minutes: d.brief?.minutes ?? "", scenes: (d.scenes ?? []).map((s: any) => s.title).join(" | "),
+        budget_dollars: b.budget_cents == null ? "" : Number(b.budget_cents) / 100, created_at: b.created_at,
+      };
+    })));
+  }
   zip.file("3d_models.csv", toCsv(models3d.map((m: any) => ({
     job: `${m.kind}.${m.meshy_id}`,
     step_of: m.parent_id ? (jobName.get(String(m.parent_id)) ?? String(m.parent_id)) : "",
@@ -205,6 +222,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_turns: "DELETE FROM buzzy_turns WHERE user_id = $1 RETURNING 1",
   buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
   buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
+  // A person's video books (videoBookJob.ts): the whole record, budget and plan included. The shared
+  // technique notes (buzzy_video_book_notes) hold nothing of anyone's and stay.
+  buzzy_video_books: "DELETE FROM buzzy_video_books WHERE user_id = $1 RETURNING 1",
   buzzy_graph_revisions: "DELETE FROM buzzy_graph_revisions WHERE user_id = $1 RETURNING 1",
   buzzy_graph_runs: "DELETE FROM buzzy_graph_runs WHERE user_id = $1 RETURNING 1",
   buzzy_graphs: "DELETE FROM buzzy_graphs WHERE user_id = $1 RETURNING 1",

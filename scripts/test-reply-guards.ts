@@ -153,6 +153,183 @@ expect(
   stripUnreadCitations(`Rows are in order.\n\nSource: q3.csv and https://made.up`, []) ,
   `Rows are in order.\n\nSource: q3.csv and https://made.up`,
 );
+// (d) room 17260 / GAP-30: a model-written Source on a turn that read no page.
+// The trailing markdown link left "[x]()" behind URL removal and read as prose;
+// the inline "(Source: …)" is not a line the scanner can ever see. Both go when
+// nothing is earned, and both stay when the turn really read the page.
+const GAP30 = "https://www.marketingmargin.com/cost-profit-margin-markup-calculator/";
+expect(
+  "a trailing markdown link in a Source line is a citation, not prose",
+  stripUnreadCitations(`The margin is 33.3%.\n\nSource: [marketingmargin.com](${GAP30})`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the bold bullet form of the same line goes too",
+  stripUnreadCitations(`The margin is 33.3%.\n\n- **Source:** [marketingmargin.com](${GAP30})`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "an inline (Source: domain) note goes when nothing is earned",
+  stripUnreadCitations("The margin is 33.3% (Source: marketingmargin.com).", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "prose around an unearned inline note keeps its words",
+  stripUnreadCitations("Cost 40, sell 60, so the margin is 33.3% (Source: marketingmargin.com). Want the markup too?", []),
+  "Cost 40, sell 60, so the margin is 33.3%. Want the markup too?",
+);
+expect(
+  "a standalone (Source: domain) line goes when nothing is earned",
+  stripUnreadCitations("The margin is 33.3%.\n\n(Source: marketingmargin.com)", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the same markdown link stays when the turn read the page",
+  stripUnreadCitations(`Here is the page.\n\nSource: [marketingmargin.com](${GAP30})`, [`read ${GAP30} body`]),
+  `Here is the page.\n\nSource: [marketingmargin.com](${GAP30})`,
+);
+expect(
+  "an inline note stays when the turn read a page",
+  stripUnreadCitations("The margin is 33.3% (Source: marketingmargin.com).", [`read ${GAP30} body`]),
+  "The margin is 33.3% (Source: marketingmargin.com).",
+);
+expect(
+  "an inline note that is the whole reply never empties it",
+  stripUnreadCitations("(Source: marketingmargin.com)", []),
+  "(Source: marketingmargin.com)",
+);
+expect(
+  "a parenthetical that is not a source note is left alone",
+  stripUnreadCitations("The margin is 33.3% (which is one third).", []),
+  "The margin is 33.3% (which is one third).",
+);
+// (e) room 17302 hold on #824: the first inline-note strip was too broad — it
+// dropped EVERY "(Source: …)" parenthetical, edited code, and left the line's
+// leading space when the note opened it. A note only goes when it names a web
+// page: a domain or an http(s) URL. The person's own file, table or previous
+// answer stays, and so does anything inside a code span or a fenced block.
+expect(
+  "a note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (Source: qa-table-2026.csv).", []),
+  "Rows are in order (Source: qa-table-2026.csv).",
+);
+expect(
+  "a note naming a table in the conversation stays",
+  stripUnreadCitations("The total is 120 (Source: Table 2).", []),
+  "The total is 120 (Source: Table 2).",
+);
+expect(
+  "a note naming the person's previous answer stays",
+  stripUnreadCitations("As I said (Source: my previous answer), the margin is 33.3%.", []),
+  "As I said (Source: my previous answer), the margin is 33.3%.",
+);
+expect(
+  "a note inside a code span stays even when it names a domain",
+  stripUnreadCitations("Put `(Source: example.com)` after the total.", []),
+  "Put `(Source: example.com)` after the total.",
+);
+expect(
+  "a note inside a fenced block stays",
+  stripUnreadCitations("Notes:\n\n```\nTotal (Source: example.com)\n```", []),
+  "Notes:\n\n```\nTotal (Source: example.com)\n```",
+);
+expect(
+  "a note that opened its line takes the line's leading space with it",
+  stripUnreadCitations("(Source: marketingmargin.com) The margin is 33.3%.", []),
+  "The margin is 33.3%.",
+);
+expect(
+  "an inline note naming a full URL goes when nothing is earned",
+  stripUnreadCitations(`The margin is 33.3% (Source: ${GAP30}).`, []),
+  "The margin is 33.3%.",
+);
+// (f) room 17302 hold item 2: a sentence period after the markdown link is not
+// prose. A bare URL's trailing punctuation is consumed by URL_IN_LINE's char
+// class; the linked form's period sits outside the closing paren and must go
+// the same way, or the unearned line survives on the period alone.
+expect(
+  "a sentence period after a markdown link does not keep the line",
+  stripUnreadCitations(`The margin is 33.3%.\n\nSource: [marketingmargin.com](${GAP30}).`, []),
+  "The margin is 33.3%.",
+);
+expect(
+  "the same line with its period stays when the turn read the page",
+  stripUnreadCitations(`Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`, [`read ${GAP30} body`]),
+  `Here is the page.\n\nSource: [marketingmargin.com](${GAP30}).`,
+);
+// (g) room 17350 hold on #824: ** / __ around the label is label syntax, not
+// note content. The note regex allows bold on either side of the colon, so the
+// captured text can still carry the markers; they must not blind the page test
+// ("**" is not a valid hostname label — at 1406fe4e an invented citation in a
+// bold label survived).
+expect(
+  "a bold Source label naming a domain goes",
+  stripUnreadCitations("Margin 33.3% (**Source:** marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "bold closing after the note text goes too",
+  stripUnreadCitations("Margin 33.3% (**Source: marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "underscores behave like asterisks",
+  stripUnreadCitations("Margin 33.3% (__Source:__ marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "the same holds for a full URL in a bold label",
+  stripUnreadCitations(`Margin 33.3% (**Source:** ${GAP30}).`, []),
+  "Margin 33.3%.",
+);
+// Bold closing BEFORE the colon already worked; pinned so it cannot regress.
+expect(
+  "bold closing before the colon still goes",
+  stripUnreadCitations("Margin 33.3% (**Source**: marketingmargin.com).", []),
+  "Margin 33.3%.",
+);
+// (h) room 17364 hold on #824: when the LABEL and the note text are both bold,
+// the capture starts with TWO marker runs and a single strip left "**x.com"
+// for the hostname test to reject — the invented citation survived. The strip
+// now repeats until nothing more comes off.
+expect(
+  "a bold label AND a bold domain go",
+  stripUnreadCitations("Margin 33.3% (**Source:** **marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "the same with a full bold URL goes",
+  stripUnreadCitations("Margin 33.3% (**Source:** **https://www.marketingmargin.com/x**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "underscores on the label and asterisks on the text go",
+  stripUnreadCitations("Margin 33.3% (__Source:__ **marketingmargin.com**).", []),
+  "Margin 33.3%.",
+);
+expect(
+  "asterisks on the label and underscores on the text go",
+  stripUnreadCitations("Margin 33.3% (**Source:** __marketingmargin.com__).", []),
+  "Margin 33.3%.",
+);
+// Must-stay: a bold note naming the person's own file still names a file.
+expect(
+  "a bold note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (**Source:** qa-table-2026.csv).", []),
+  "Rows are in order (**Source:** qa-table-2026.csv).",
+);
+expect(
+  "the same bold file note with the markers inside stays",
+  stripUnreadCitations("Rows are in order (**Source: qa-table-2026.csv**).", []),
+  "Rows are in order (**Source: qa-table-2026.csv**).",
+);
+// Control for (h): the repeated strip must not eat a FILE note just because it
+// is double-bold — emphasis removal, not blanket deletion.
+expect(
+  "a double-bold note naming the person's own file stays",
+  stripUnreadCitations("Rows are in order (**Source:** **qa-table-2026.csv**).", []),
+  "Rows are in order (**Source:** **qa-table-2026.csv**).",
+);
 expect("urlsIn finds both links", urlsIn(`a ${HELP} b ${CSV}.`).join(" "), [HELP, CSV].join(" "));
 
 console.log("a live figure the turn never checked is not left in the bubble (CR-41 pass 5):");

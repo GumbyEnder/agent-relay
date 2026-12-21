@@ -23,6 +23,11 @@ running up trees" — the whole message and the decision are in
 | Job id | `clip-<provider id>` | the kit's id |
 | Switched on by | `BZ_CLIP_KEY` (or an OpenRouter `BZ_CHAT_KEY`) | `BZ_VIDEO_BASE` + `BZ_VIDEO_KIT_TOKEN` |
 
+A third maker since 2026-12-16: the **video book** (docs/beezilla/VIDEO-BOOK.md) — "a video book",
+"an audiobook", "a documentary", "the book of Ezekiel as a video", or "a video on <a subject of some
+size>" make minutes of narration over slowly moving pictures, planned and drawn on the Idea Board;
+it has its own job table (`buzzy_video_books`) and renders its MP4 in the person's browser.
+
 Both share `buzzy_video_jobs` (ownership; recipe `clip` for footage), the flat daily cap, the
 poll route `GET /api/buzzy/video/<id>` and the Library. A clip's finished file is kept once and
 the row's `message` says which (`asset:<id>`), so a later poll never asks the provider again.
