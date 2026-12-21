@@ -118,7 +118,9 @@ export function stripAttachedAudioMarkup(text: string): string {
     "colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|" +
     "head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|" +
     "search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \\t>]|/>|$)", "iy");
-  const loneTagAt = /<\/?(?!(?:script|style|pre|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?:[^<>"']|"[^"]*"|'[^']*')*>[ \t]*$/iy;
+  // The name must end where the attributes start: a name that could also be
+  // read as attribute text made a long unclosed "<aaaa..." quadratic.
+  const loneTagAt = /<\/?(?!(?:script|style|pre|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>[ \t]*$/iy;
   const headingAt = /#{1,6}(?:[ \t]|$)/y;
   const itemAt = /(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/y;
   // The line being read: `pos` indexes it and `col` is the column there (a

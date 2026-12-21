@@ -307,3 +307,11 @@ test("speed: very deep wrappers around one player are processed quickly", () => 
   assert.equal(result, 'BeforeAfter');
   assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
 });
+
+test("speed: a long unclosed tag name on its own line is processed quickly", () => {
+  // A lone-tag check let the name and the attributes split it every way.
+  const name = '<' + 'a'.repeat(100_000) + '!';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(name + '\n\n<audio src="x"></audio>'));
+  assert.equal(result, name);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
