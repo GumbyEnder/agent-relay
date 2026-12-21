@@ -38,6 +38,17 @@
     .hidden { display: none !important; }
     #player { border: 1px solid var(--bz-line); background: #000; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0 0.4rem; }
+    /* The save row reserves the gear column, the convention the browse History rows (browse.css
+       #714) and the library search row (CR-73) use: #bzGear is 44px (nav.js:355) and the dock
+       sits 16px inside the bottom-right corner at <=640px (nav.js:410), so the row must not
+       reach into the rightmost 60px. QA of #810 (buzzygrok, 2026-12-17): at 390 the gear at
+       (330,784)-(374,828) covered the right end of "Save the audiobook" (195,777)-(371,817),
+       so tapping the button's right end opened Settings. Measured: the widest button then ends
+       17.6px left of the gear's column at 360/390/430. Above 640px the buttons sit from the
+       left, and the reservation changes nothing. */
+    @media (max-width: 640px) {
+      .acts { padding-right: 60px; }
+    }
     button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.9rem; padding: 0.5rem 1rem; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
     button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
     button.btn:disabled { opacity: .55; cursor: default; }
@@ -108,7 +119,17 @@
     function get(url) {
       return fetch(url, { credentials: "same-origin" }).then(function (r) {
         if (r.status === 401) { signIn(); throw new Error("signed out"); }
-        return r.json().then(function (j) { if (!r.ok || !j.ok) throw new Error((j && j.error) || ("status " + r.status)); return j; });
+        return r.json().then(function (j) {
+          if (!r.ok || !j.ok) {
+            // Carry the status: poll() ends on a 404 — a book that is not here never appears —
+            // and retries the hiccups. The API answers a bad or unknown id with 404 "No such
+            // video book" (videoBook.nitro.ts:58/60).
+            var e = new Error((j && j.error) || ("status " + r.status));
+            e.status = r.status;
+            throw e;
+          }
+          return j;
+        });
       });
     }
     function money(n) { n = Number(n) || 0; return "$" + (n >= 100 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2).replace(/\.00$/, "")); }
@@ -138,6 +159,8 @@
     $("one").classList.remove("hidden");
     $("saveVtt").href = "/api/buzzy/video-books/" + encodeURIComponent(id) + "/captions.vtt";
     var player = null, timeline = null, saving = null;
+    // A book that is not here never appears: once the API has said 404, the page stops following.
+    var dead = false;
     function setStatus(text, bad) { var s = $("status"); s.textContent = text || ""; s.classList.toggle("bad", !!bad); }
     function label() {
       var part = timeline && !timeline.complete ? " (what's made so far)" : "";
@@ -157,6 +180,7 @@
       $("money").textContent = money(b.spent) + " of " + money(b.ceiling) + (b.budgetIsTheirs ? "" : " (the starter amount, until you say a budget)");
     }
     function poll() {
+      if (dead) return;
       get("/api/buzzy/video-books/" + encodeURIComponent(id)).then(function (j) {
         showSummary(j.book, timeline);
         return BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(id) + "/timeline").then(function (t) {
@@ -171,6 +195,18 @@
         });
       }).catch(function (e) {
         if (e.message === "signed out") return;
+        if (e.status === 404) {
+          // QA of #810 (buzzygrok, 2026-12-17): /buzzy/video-book?id=vb_doesnotexist1 showed the
+          // 404 message, kept polling every 20s forever, and left all three saves enabled. Say it
+          // once, stop the loop, and take the saves away — there is nothing to save from a book
+          // that is not here. Everything else is a hiccup and still retries below.
+          dead = true;
+          $("saveMp4").disabled = true;
+          $("saveAudio").disabled = true;
+          $("saveVtt").classList.add("hidden");
+          setStatus(e.message + " — nothing to save from a book that is not here.", true);
+          return;
+        }
         setStatus(e.message + " Trying again shortly…", true);
         setTimeout(poll, 20000);   // a hiccup never stops the page following the book
       });
