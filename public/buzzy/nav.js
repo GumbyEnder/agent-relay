@@ -493,6 +493,14 @@
       "#bzNav a:hover{color:#f2f2f2}",
       "#bzNav a:focus-visible{outline:2px solid var(--bz-accent);outline-offset:3px;border-radius:4px}",
       "#bzNav a.active{color:var(--bzag-text, var(--bz-accent));font-weight:700}",
+      // Bug B (video-book, room 17689/17710): the header rebuild moves a page's own
+      // <nav> out of <header> into the .bz-toolbar strip below it, so the page's
+      // `header nav a` rules stop matching and the relocated links fell back to the
+      // browser default — blue and underlined. The toolbar is chrome, so the chrome
+      // styles its links exactly the way it styles #bzNav. Restyle, never hide: the
+      // relocated nav stays visible.
+      ".bz-toolbar nav a{color:#9a9a9a;text-decoration:none;font-size:.86rem;font-weight:500;white-space:nowrap}",
+      ".bz-toolbar nav a:hover{color:#f2f2f2}",
       ".bz-chrome-scroll{overflow-x:auto;scrollbar-width:none}",
       "#bzChrome .bz-account{display:block;flex:0 1 auto;min-width:0!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:#8d8d8d;font-size:.82rem;text-decoration:none;white-space:nowrap}",
       "#bzChrome button.bz-ask{flex:0 0 auto}",
