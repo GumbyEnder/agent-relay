@@ -461,6 +461,57 @@ function mergeStatedDateItems(
   return out;
 }
 
+/**
+ * Reviewer HOLD 17965 — collapse restatements of the SAME step. Next steps
+ * and Timeline restate one deadline in different words ("…will be shipped by
+ * December 28, 2026." vs "December 28, 2026: Deadline to ship the
+ * replacement printer."), and the sentence split makes each restatement its
+ * own item — the live card listed both. Same stated date AND the same
+ * content words after the date is stripped = one step: keep the first
+ * occurrence (merge order puts the model's curation ahead of the derivation's
+ * restatements). Two different steps that share a date never collapse: the
+ * signature needs ≥2 shared content words and ≥40% Jaccard overlap, so
+ * "Replacement delivery expected" and "Refund expected" (one shared word)
+ * both survive, exactly as the keep-list test pins.
+ */
+/** Naive inflectional stem so "shipped" and "ship" compare equal (the two
+ *  restatements use different forms of the same verb). Doubling first, then
+ *  -ing/-ed; anything it cannot stem compares as-is. */
+function stemWord(w: string): string {
+  if (w.endsWith("pped")) return w.slice(0, -4) + "p";
+  if (w.endsWith("tted")) return w.slice(0, -4) + "t";
+  if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3);
+  if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2);
+  return w;
+}
+
+/** The step's identity for collapse purposes: stemmed content words with the
+ *  date tokens gone, so "by December 23, 2026" never votes. */
+function stepSignature(text: string): string[] {
+  return contentWords(stripDateText(text)).map(stemWord);
+}
+
+function isSameStep(a: string[], b: string[]): boolean {
+  if (a.length < 2 || b.length < 2) return false; // too thin to compare — never collapse
+  const setB = new Set(b);
+  const shared = a.filter((w) => setB.has(w)).length;
+  if (shared < 2) return false;
+  const union = new Set([...a, ...b]).size;
+  return shared / union >= 0.4;
+}
+
+function collapseRestatedSteps(items: FollowThroughItem[]): FollowThroughItem[] {
+  const out: FollowThroughItem[] = [];
+  for (const it of items) {
+    if (!it.date) { out.push(it); continue; } // no stated date — the rule does not apply
+    const sig = stepSignature(it.text);
+    const dup = out.find((o) => o.date === it.date && isSameStep(sig, stepSignature(o.text)));
+    if (dup) continue;
+    out.push(it);
+  }
+  return out;
+}
+
 // ── Composition ─────────────────────────────────────────────────────────
 
 export interface ComposeContext {
@@ -507,6 +558,12 @@ export function composeFollowThrough(
   // lines — merge the derivation's stated-date items into the gated list
   // instead of letting the model answer replace the derivation outright.
   let items = useModel ? mergeStatedDateItems(derived.items, gated) : derived.items;
+  // HOLD 17965: Next steps and Timeline restate the same deadline in
+  // different words; the sentence split made each restatement its own item.
+  // Collapse restatements of the SAME step (same stated date, same content
+  // words after the date is stripped) before ordering and numbering, so the
+  // chip indexes stay dense. Different steps sharing a date survive.
+  items = collapseRestatedSteps(items);
 
   // Final order + cap, then number the dated items for the .ics chips.
   // orderAndCap keeps the do → expect → watch order with dated-first inside

@@ -232,6 +232,71 @@ console.log("a multi-sentence dated timeline lifts one item per dated sentence:"
   check("a single-sentence line lifts unchanged", single.items.length === 1 && single.items[0]!.text === "The launch is on January 5, 2027." && single.items[0]!.date === "2027-01-05", JSON.stringify(single.items));
 }
 
+// Reviewer HOLD 17965 on 36517fc: the split is right, but Next steps and
+// Timeline restate the SAME deadline in different words, and each restatement
+// became its own item — the live card listed Dec 23 and Dec 28 twice (4 items
+// on the fallback path, and a 4th "A replacement printer will be shipped by
+// December 28, 2026." joining the model's three steps). Restatements of the
+// same step — same stated date, same content words after the date is
+// stripped — collapse to one item; two different steps sharing a date do not.
+console.log("restatements of the same step collapse to one item (HOLD 17965):");
+{
+  const PARA_DOC = [
+    "Next steps:",
+    "[Your business name] will send this response to Dana Ruiz by December 23, 2026. A replacement printer will be shipped by December 28, 2026. Dana Ruiz is asked to return the defective unit.",
+    "",
+    "Timeline:",
+    "December 2, 2026: Delivery of the initial unit. December 23, 2026: Deadline to send this response to Dana Ruiz. December 28, 2026: Deadline to ship the replacement printer.",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+
+  // Case 1 — the derivation / model-null fallback, the path the live card
+  // used: each deadline was listed twice. Collapse keeps one per step.
+  const fb = composeFollowThrough(PARA_DOC, null, { jobId: "job_para3", generatedAt: TODAY });
+  const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("fallback: one item per deadline, not two", (fb?.items ?? []).length === 2, fbShown);
+  check("fallback: December 23 is listed exactly once", (fb?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1, fbShown);
+  check("fallback: December 28 is listed exactly once", (fb?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1, fbShown);
+  check("fallback: the Timeline restatements are gone", !(fb?.items ?? []).some((i) => /deadline to/i.test(i.text)), fbShown);
+
+  // Case 2 — the model path: the model proposes the three real steps; the
+  // derivation's "A replacement printer will be shipped by December 28,
+  // 2026." restatement must NOT join as a 4th item.
+  const card = composeFollowThrough(PARA_DOC, [
+    { text: "Send this response to Dana Ruiz", kind: "do", date: "2026-12-23" },
+    { text: "Ship the replacement printer", kind: "do", date: "2026-12-28" },
+    { text: "Ask Dana Ruiz to return the defective unit", kind: "do" },
+  ], { jobId: "job_para4", generatedAt: TODAY });
+  const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("model path: the card holds the model's three steps only", (card?.items ?? []).length === 3, cardShown);
+  check("model path: the derivation's ship restatement did not join", !(card?.items ?? []).some((i) => /will be shipped/i.test(i.text)), cardShown);
+  check("model path: the ship step keeps December 28", (card?.items ?? []).some((i) => /ship the replacement printer/i.test(i.text) && i.date === "2026-12-28"), cardShown);
+
+  // Case 3 — the model copies the Next steps wording verbatim: the two
+  // Timeline sentences still join in the merge, then collapse back out.
+  const card2 = composeFollowThrough(PARA_DOC, [
+    { text: "[Your business name] will send this response to Dana Ruiz by December 23, 2026.", kind: "do", date: "2026-12-23" },
+    { text: "A replacement printer will be shipped by December 28, 2026.", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_para5", generatedAt: TODAY });
+  const card2Shown = (card2?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("copied wording: the Timeline restatements collapse too", (card2?.items ?? []).length === 2, card2Shown);
+  check("copied wording: each deadline is listed exactly once",
+    (card2?.items ?? []).filter((i) => i.date === "2026-12-23").length === 1 && (card2?.items ?? []).filter((i) => i.date === "2026-12-28").length === 1,
+    card2Shown);
+
+  // The guard: two DIFFERENT steps sharing one date both survive — the
+  // keep-list promise from room 17873 holds on the card, not just in the
+  // derivation.
+  const TWO_STEPS = [
+    "- December 30, 2026: Replacement delivery expected.",
+    "- December 30, 2026: Refund expected.",
+  ].join("\n");
+  const two = composeFollowThrough(TWO_STEPS, null, { jobId: "job_para6", generatedAt: TODAY });
+  const twoShown = (two?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("two different steps sharing a date are NOT collapsed",
+    (two?.items ?? []).length === 2 && (two?.items ?? []).every((i) => i.date === "2026-12-30"), twoShown);
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [
