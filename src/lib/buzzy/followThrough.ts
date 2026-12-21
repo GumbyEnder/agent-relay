@@ -425,7 +425,15 @@ export function composeFollowThrough(
 
   const stated = extractStatedDates(body);
   const statedEvents = stated.ok ? stated.events : [];
-  const gated = gateProposedItems(proposed, statedEvents, body);
+  let gated = gateProposedItems(proposed, statedEvents, body);
+  // The gate keeps a date the document STATES and TIES — but a past date is
+  // a timeline fact however well-tied it is: the hostile QA proposal (the
+  // room 17850 replay) offered "December 2, 2026: The printer was delivered
+  // in a broken state…" as a dated step, and a stated, tied past date is
+  // still the past. The derivation drops past lines with the card's own
+  // clock; the gated list gets the same rule, same clock.
+  const cardToday = generatedAt.toISOString().slice(0, 10);
+  gated = gated.filter((it) => !it.date || it.date >= cardToday);
   const useModel = gated.length > 0;
   // HOLD 17504 §1: the model's list must not drop the document's own dated
   // lines — merge the derivation's stated-date items into the gated list

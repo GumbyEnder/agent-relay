@@ -148,6 +148,31 @@ console.log("the derivation drops past timeline facts and narration lines:");
   }
 }
 
+console.log("future steps and their stated dates survive the derivation (room 17873 keep-list):");
+{
+  // #835's derivation ate these and dropped the stated dates from two of
+  // them; the card keeps every FUTURE step, dated exactly as the document
+  // states it. ("Delivery expected on 2026-12-02." — the past case — is
+  // pinned above with today-gating.)
+  const KEEP_DOC = [
+    "Next steps:",
+    "- December 30, 2026: Replacement delivery expected.",
+    "- December 30, 2026: Refund expected.",
+    "- January 5, 2027: Follow up if no reply received.",
+    "- Follow up on January 5, 2027 if no reply is received.",
+    "- Call the supplier on December 28, 2026 as planned.",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const d = deriveFollowThrough(KEEP_DOC, TODAY);
+  const shown = d.items.map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  const byDate = (iso: string) => d.items.filter((i) => i.date === iso).length;
+  check("both December 30, 2026 lines survive with their date", byDate("2026-12-30") === 2, shown);
+  check("both January 5, 2027 lines survive with their date", byDate("2027-01-05") === 2, shown);
+  check("the inline 'Follow up on January 5, 2027' keeps its stated date", d.items.some((i) => i.text.startsWith("Follow up on January 5, 2027") && i.date === "2027-01-05"), shown);
+  check("'Call the supplier on December 28, 2026' keeps its stated date", d.items.some((i) => i.text.startsWith("Call the supplier") && i.date === "2026-12-28"), shown);
+  check("no line was dropped", d.items.length === 5, shown);
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [
